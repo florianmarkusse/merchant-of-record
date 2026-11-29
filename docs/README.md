@@ -38,6 +38,11 @@ the flows are small. Order: shipments with tracking first (its matches
 take no lock by design), then settlement with the bank, then payment and
 order; a soak target with a measured budget; planted bugs to check it.
 
+Before the next concurrent run: **replayable fuzzing**
+(`plan-replay.md`): soak failures replay in the repo and carry their
+`@reproduce_failure` line, and the concurrent runs become scheduled
+Hypothesis tests, so an interleaving is replayed and shrunk.
+
 Then the slices of the whole flow (`plan-architecture.md` §2), each
 designed first where it adds tables or message shapes:
 
