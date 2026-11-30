@@ -7,15 +7,23 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 
 ## Where this stands
 
-Steps 1 and 2 are built. **Next: step 3.**
+Steps 1 and 2 are built and pushed (`1a152a4`); nothing is deployed, there
+is no server. **Next: step 3**, which depends on neither of these:
 
-- Waits on the user: dropping `mor_dev_libc` and `mor_sandbox_libc`; blocks
-  nothing.
+- Waits on the user: dropping `mor_dev_libc` and `mor_sandbox_libc`; and
+  whether `recruitment` gets the two test cluster rules of `postgresql.md`
+  (its `tests/pg_cluster.py` has a long `deadlock_timeout` without a
+  scheduler, and resumes paused backends before any lock).
 - Before starting: the last soak
-  (`~/.local/state/mor-soak/logs`). The first one on the test cluster, over
-  the concurrent runs (`shipment-runs`) and with the 45 minute guard of
-  `properties`, starts 01-Dec-2026 01:00 UTC. A finding in it comes first.
-  `shipment-flow` reaches "matched by both sides" in 0.45% of runs at worst,
+  (`~/.local/state/mor-soak/logs`). The first full one on the test cluster,
+  over the concurrent runs (`shipment-runs`) and with the 45 minute guard of
+  `properties`, starts 01-Dec-2026 01:00 UTC. A finding in it comes first,
+  and a target near its guard means the cluster is slower on a full budget
+  than measured (step 2). A quick one, 50 examples a target, passed on
+  `cf37cda`.
+- The server on 8741 runs on `mor_sandbox`, its log in
+  `~/.local/state/mor-server/serve.log`; no worker runs.
+- `shipment-flow` reaches "matched by both sides" in 0.45% of runs at worst,
   under its floor of 0.5% (28-Nov-2026), so it can fail by chance.
 
 Why now, before 6b step 3: 6b still adds six steps of tables, messages and
@@ -28,10 +36,23 @@ gains little: the echo flow is 2,600 lines of source, but 6 of the 37
 - A step is a session of its own, ending with `/handoff`; step 4 is four
   (4a to 4d). It is one commit or a few, self-reviewed, pushed.
 - The full checks run before each commit of code
-  (`claude_hook.py checks`, about 5 minutes here); the Stop hook runs only
+  (`claude_hook.py checks`, about 2.5 minutes here); the Stop hook runs only
   the static ones.
 - Tracked files change through Edit or Write. The mechanical conversions
-  (ids, placeholders) may be a codemod over many files.
+  (ids, placeholders) may be a codemod over many files. An Edit that adds an
+  import comes after the Edit that uses it: the hook's ruff fix removes an
+  import nothing uses yet.
+- A bug is planted in a copy of the tree outside the repo, with Edit; the
+  copy makes a test cluster of its own, to stop afterwards.
+- A change to the test setup, the cluster or a fuzzer is timed before it is
+  kept, the one part alone (a loop over `empty_tables`, first hundreds
+  against last): a whole fuzzer run beside other work hides the difference.
+  The reach floors fail the order fuzzer at 600 examples under the soak
+  profile, which is the small budget and not a finding.
+- A change to `deploy/soak.sh` is tried on the commit, beside the real one:
+  `XDG_STATE_HOME=<scratch> SOAK_QUICK=1 SOAK_DRY_ALERT=1 deploy/soak.sh`
+  (6 minutes), then its worktree removed. The 02:00 timer runs the working
+  tree's script on `main`, so the script is not left ahead of `main`.
 - A check goes on in the step that converts what it covers, never ahead
   of it. Files the step leaves failing go into that rule's `ignores` (a
   copied candidate: `sgconfig.yml`; a shared rule:
@@ -90,8 +111,14 @@ checkout has its own, and `mor_test` is the one name; the browser suite's
 
 ## 3. The transaction helper
 
-`only-transaction-begins-or-commits` finds 105 places in `src` (24 in the
-whole tree are echo's) and 222 with the tests.
+`only-transaction-begins-or-commits` finds 106 places in `src` (`1a152a4`;
+24 in the whole tree are echo's) and 222 with the tests (`0028715`). Most
+are in `fakes/psp.py` 17, `fakes/carrier.py` 16, `web/buyer.py` 10,
+`web/api.py` 10, `db/migrate.py` 6. The migration runner takes session locks
+and commits per file, so it needs autocommit connections too, and
+`tests/db/test_migrate.py` and `tests/conftest.py` open theirs without
+`connect`. `empty_tables` (`tests/helpers.py`) ends in a `VACUUM`, which
+runs in no transaction.
 
 - `mor.db.connect.connect` always opens autocommit; `transaction(conn)`
   (an async context manager on psycopg's) is the only code that begins or
