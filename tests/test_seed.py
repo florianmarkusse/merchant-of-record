@@ -9,7 +9,7 @@ from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import carrier_account
 from mor.carriers.records import PriceExpiry
 from mor.config import Environment, Settings
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.db.fetch import one_value
 from mor.echo.flow import create_echo_job
 from mor.echo.port import EchoProvider, EventMode
@@ -49,10 +49,9 @@ async def _seed(url: str, wired: Wired) -> list[SeededEchoAccount]:
         self_url=SELF_URL,
         fake_psp_origin="http://psp.mor",
     )
-    async with await connect(url) as conn:
+    async with await connect(url) as conn, transaction(conn):
         seeded = await seed_accounts(conn, settings, NOW)
         assert not isinstance(seeded, SeedInProd)
-        await conn.commit()
     assert await subscribe_webhooks(wired.control, settings, seeded) is None
     return seeded
 
@@ -102,16 +101,15 @@ def test_a_seeded_push_account_receives_the_vendors_events(database_url: str) ->
         async with (
             wired.http,
             wired.control,
-            await connect(database_url, autocommit=True) as worker,
+            await connect(database_url) as worker,
         ):
             seeded = await _seed(database_url, wired)
             url = base_url(SELF_URL, EchoProvider.FAKE_KEYED, EventMode.PUSH)
             account = [a for a in seeded if a.base_url == url][0]
-            async with await connect(database_url) as conn:
+            async with await connect(database_url) as conn, transaction(conn):
                 job_id = await create_echo_job(
                     conn, account.account_id, "hi", Actor(ActorKind.SYSTEM, "t"), NOW
                 )
-                await conn.commit()
             for _ in range(5):
                 for result in await drain_once(worker, wired.http, ENV, NOW):
                     assert not isinstance(result, Failed), result
@@ -148,14 +146,13 @@ def test_each_routed_carrier_gets_one_account_at_the_fake(
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
         )
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await load_market(
                 conn, live_market(), "live", Actor(ActorKind.SYSTEM, "t"), NOW
             )
             first = await seed_carriers(conn, settings)
             again = await seed_carriers(conn, settings)
             account = await carrier_account(conn, CarrierCode("carrier"))
-            await conn.commit()
         assert not isinstance(first, SeedInProd)
         assert not isinstance(again, SeedInProd)
         assert [seeded.created for seeded in first] == [True]
@@ -175,7 +172,7 @@ def test_the_sandbox_merchant_gets_one_key_shown_once(database_url: str) -> None
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
         )
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             first = await seed_merchant(conn, settings, NOW)
             again = await seed_merchant(conn, settings, NOW)
             assert isinstance(first, NewKey) and again is None
@@ -190,7 +187,6 @@ def test_the_sandbox_merchant_gets_one_key_shown_once(database_url: str) -> None
                 ),
                 NOW,
             )
-            await conn.commit()
         assert found is not None and found.merchant.display_name == "Sandbox Shop"
         assert isinstance(refused, SeedInProd)
         assert await count_rows(database_url, "SELECT count(*) FROM merchant") == 1
@@ -212,10 +208,9 @@ def test_psp_accounts_are_seeded_once_per_wiring_with_one_default_route(
         try:
             names: set[str] = set()
             for _ in range(2):
-                async with await connect(database_url) as conn:
+                async with await connect(database_url) as conn, transaction(conn):
                     accounts = await seed_psp_accounts(conn, settings, NOW)
                     assert not isinstance(accounts, SeedInProd)
-                    await conn.commit()
                 assert await set_up_fake_psp(wired.control, settings, accounts) is None
                 names = {account.name for account in accounts}
             assert len(names) == 12
@@ -251,12 +246,11 @@ def test_a_bank_account_per_currency_is_seeded_once_with_every_psp_paying_in(
             psp_count = 0
             bank_count = 0
             for _ in range(2):
-                async with await connect(database_url) as conn:
+                async with await connect(database_url) as conn, transaction(conn):
                     psps = await seed_psp_accounts(conn, settings, NOW)
                     assert not isinstance(psps, SeedInProd)
                     banks = await seed_bank_accounts(conn, settings, psps, NOW)
                     assert not isinstance(banks, SeedInProd)
-                    await conn.commit()
                 assert await set_up_fake_psp(wired.control, settings, psps) is None
                 assert await set_up_fake_bank(wired.control, banks, psps) is None
                 psp_count = len(psps)

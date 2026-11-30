@@ -10,7 +10,7 @@ import httpx2
 
 import mor.payments.flow
 from mor.audit import Actor, ActorKind
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.echo.flow import create_echo_account, create_echo_job
 from mor.echo.port import EchoProvider
 from mor.fakes.echo import make_app
@@ -60,7 +60,7 @@ WORKERS = 6
 
 
 async def _worker(url: str, results: list[RunResult]) -> None:
-    async with await connect(url, autocommit=True) as conn:
+    async with await connect(url) as conn:
         idle_rounds = 0
         while idle_rounds < 3:
             round_results = await drain_once(conn, NO_HTTP, ENV, NOW, limit=20)
@@ -75,10 +75,9 @@ async def _worker(url: str, results: list[RunResult]) -> None:
 
 def test_many_workers_finish_every_probe_once(database_url: str) -> None:
     async def scenario() -> list[RunResult]:
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             for _ in range(PROBES):
                 await start_probe(conn, Actor(ActorKind.SYSTEM, "test"), NOW)
-            await conn.commit()
         results: list[RunResult] = []
         await asyncio.gather(*[_worker(database_url, results) for _ in range(WORKERS)])
         return results
@@ -117,7 +116,7 @@ ECHO_JOBS_PER_PROVIDER = 30
 async def _echo_worker(
     url: str, http: httpx2.AsyncClient, results: list[RunResult]
 ) -> None:
-    async with await connect(url, autocommit=True) as conn:
+    async with await connect(url) as conn:
         idle_rounds = 0
         while idle_rounds < 3:
             round_results = await drain_once(conn, http, ENV, NOW, limit=20)
@@ -135,7 +134,7 @@ def test_many_workers_send_every_echo_once_across_the_call(database_url: str) ->
     # Without it a second worker sees a `sent` request with no answer and,
     # on `plain`, hands a job that is being sent to a person.
     async def scenario() -> list[RunResult]:
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             for provider in EchoProvider:
                 flavour = provider.value.removeprefix("fake_")
                 account_id = await create_echo_account(
@@ -148,7 +147,6 @@ def test_many_workers_send_every_echo_once_across_the_call(database_url: str) ->
                     await create_echo_job(
                         conn, account_id, "hello", Actor(ActorKind.SYSTEM, "test"), NOW
                     )
-            await conn.commit()
         results: list[RunResult] = []
         transport = httpx2.ASGITransport(
             app=make_app(database_url, NO_HTTP, hang_a_minute)
@@ -179,7 +177,7 @@ INVOICED_ORDERS = 24
 
 
 async def _invoice_worker(url: str, now: datetime, results: list[RunResult]) -> None:
-    async with await connect(url, autocommit=True) as conn:
+    async with await connect(url) as conn:
         idle_rounds = 0
         while idle_rounds < 3:
             round_results = await drain_once(conn, NO_HTTP, ENV, now, limit=5)
@@ -254,7 +252,7 @@ def test_a_webhook_is_applied_while_the_capture_call_is_out(
         (attempt,) = await attempts_of(setup)
         await release(setup, attempt, "paid")
         now = setup.clock[0]
-        other = await connect(setup.url, autocommit=True)
+        other = await connect(setup.url)
         # Everything up to the capture: the authorised webhook.
         capture = None
         for _ in range(20):
@@ -267,14 +265,14 @@ def test_a_webhook_is_applied_while_the_capture_call_is_out(
             if capture is not None:
                 break
         assert capture is not None
-        capturing = await connect(setup.url, autocommit=True)
+        capturing = await connect(setup.url)
         try:
             async with other:
                 # The capture: prepared, the call made (the fake pushes the
                 # `captured` webhook during it), no `complete` yet.
                 assert await try_lock_aggregate(capturing, capture)
                 attempt_id = PaymentAttemptId(capture.aggregate_id)
-                async with capturing.transaction():
+                async with transaction(capturing):
                     prepared = await mor.payments.flow.prepare_capture(
                         capturing, attempt_id, now
                     )
@@ -299,7 +297,7 @@ def test_a_webhook_is_applied_while_the_capture_call_is_out(
                 (attempt,) = await attempts_of(setup)
                 assert attempt.state == AttemptState.CAPTURED
 
-            async with capturing.transaction():
+            async with transaction(capturing):
                 completed = await mor.payments.flow.complete_capture(
                     capturing, attempt_id, prepared, answer, now
                 )

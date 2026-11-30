@@ -9,7 +9,7 @@ import dataclasses
 from mor.bank.accounts import create_bank_account, set_payout_destination
 from mor.bank.fetch import start_reading
 from mor.bank.port import BankAccount, BankProvider
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.db.fetch import one_value
 from mor.ledger.account import Bank, BankSuspense, PayoutInTransit
 from mor.ledger.store import balance
@@ -36,7 +36,7 @@ async def open_bank(setup: Setup, read_settlement: bool = True) -> BankAccount:
     """Our SGD account at the fake bank, the PSP account paying out into it
     on both sides, and the bank's reader started; the PSP's settlement
     reader too unless the test starts it later (`start_settlement`)."""
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         bank = await create_bank_account(
             conn,
             BANK,
@@ -52,7 +52,6 @@ async def open_bank(setup: Setup, read_settlement: bool = True) -> BankAccount:
         await start_reading(conn, bank.id, ACTOR, NOW)
         if read_settlement:
             await start_settlement_reading(conn, setup.shop.account.id, ACTOR, NOW)
-        await conn.commit()
     control = setup.wired.control
     opened = await control.post(f"{bank.base_url}/setup", json={"currency": "SGD"})
     assert opened.status_code == 204, opened.text
@@ -65,11 +64,10 @@ async def open_bank(setup: Setup, read_settlement: bool = True) -> BankAccount:
 
 
 async def start_settlement(setup: Setup) -> None:
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         assert await start_settlement_reading(
             conn, setup.shop.account.id, ACTOR, setup.clock[0]
         )
-        await conn.commit()
 
 
 async def pay_again(setup: Setup) -> Setup:

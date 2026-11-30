@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 import httpx2
 
 from mor.config import Settings
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.db.fetch import one_value
 from mor.echo.port import EchoProvider, EventMode
 from mor.messaging.worker import Failed, drain_once
@@ -32,10 +32,9 @@ async def _with_seed(url: str, body: Callable[[Wired], Awaitable[None]]) -> None
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
         )
-        async with await connect(url) as conn:
+        async with await connect(url) as conn, transaction(conn):
             seeded = await seed_accounts(conn, settings, NOW)
             assert not isinstance(seeded, SeedInProd)
-            await conn.commit()
         assert await subscribe_webhooks(wired.control, settings, seeded) is None
         await body(wired)
 
@@ -55,7 +54,7 @@ async def _post(wired: Wired, path: str, form: dict[str, str]) -> httpx2.Respons
 
 
 async def _drain(url: str, wired: Wired) -> None:
-    async with await connect(url, autocommit=True) as worker:
+    async with await connect(url) as worker:
         for _ in range(10):
             for result in await drain_once(worker, wired.http, ENV, NOW):
                 assert not isinstance(result, Failed), result

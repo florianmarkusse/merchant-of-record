@@ -6,7 +6,7 @@ import psycopg
 import pytest
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.ids import (
     CarrierCode,
     CountryCode,
@@ -73,9 +73,8 @@ def _capture(key: str, merchant_account: Account = MERCHANT_1) -> JournalEntry:
 
 
 async def _record_and_commit(url: str, entry: JournalEntry) -> object:
-    async with await connect(url) as conn:
+    async with await connect(url) as conn, transaction(conn):
         result = await record_entry(conn, entry)
-        await conn.commit()
     return result
 
 
@@ -85,10 +84,9 @@ async def _balance(url: str, account: Account) -> Money:
 
 
 async def _execute_and_commit(url: str, *statements: bytes) -> None:
-    async with await connect(url) as conn:
+    async with await connect(url) as conn, transaction(conn):
         for statement in statements:
             await conn.execute(statement)
-        await conn.commit()
 
 
 def test_recorded_entry_shows_in_each_accounts_balance(database_url: str) -> None:

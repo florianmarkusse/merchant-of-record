@@ -53,7 +53,7 @@ from psycopg.rows import class_row
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.checkout import addresses
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
 from mor.fakes.carrier import SCRIPTS, Script
 from mor.ids import CarrierAccountId, CarrierCode, ShipmentId
@@ -200,7 +200,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
-        self.worker: Connection = self.run(connect(TEST_URL, autocommit=True))
+        self.worker: Connection = self.run(connect(TEST_URL))
         self.guard = DuplicateGuard.VENDOR_CONSTRAINT
         self.mode = CarrierTrackingMode.POLL
         self.account_id: CarrierAccountId | None = None
@@ -270,7 +270,7 @@ class ShipmentFlow(RuleBasedStateMachine):
                     guard=DuplicateGuard.VENDOR_CONSTRAINT,
                 ),
             )
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 self.account_id = await create_carrier_account(
                     conn,
                     CarrierCode("carrier"),
@@ -284,7 +284,6 @@ class ShipmentFlow(RuleBasedStateMachine):
                     tracking_mode=mode,
                     webhook_secret=WEBHOOK_SECRET,
                 )
-                await conn.commit()
             match mode:
                 case CarrierTrackingMode.PUSH_FAT | CarrierTrackingMode.PUSH_THIN:
                     subscribed = await self.control.post(
@@ -307,7 +306,7 @@ class ShipmentFlow(RuleBasedStateMachine):
                 session_id, option = await quoted_session(
                     TEST_URL, shop.merchant_id, SGD_PRICE, self.now, buyer=buyer
                 )
-                async with await connect(TEST_URL) as conn:
+                async with await connect(TEST_URL) as conn, transaction(conn):
                     paid = await pay(
                         conn,
                         session_id,
@@ -317,7 +316,6 @@ class ShipmentFlow(RuleBasedStateMachine):
                         ACTOR,
                         self.now,
                     )
-                    await conn.commit()
                 assert isinstance(paid, Paying), paid
                 await self._catch_up_but_shipping()
                 waiting_id = await one_value(
@@ -571,9 +569,8 @@ class ShipmentFlow(RuleBasedStateMachine):
         return [ShipmentId(row[0]) for row in await cur.fetchall()]
 
     async def _book_again(self, shipment_id: ShipmentId) -> None:
-        async with await connect(TEST_URL) as conn:
+        async with await connect(TEST_URL) as conn, transaction(conn):
             await book_again(conn, shipment_id, ACTOR, self.now)
-            await conn.commit()
 
     def _draw(
         self, data: strategies.DataObject, kind: type[Local] | type[Effect] | None
@@ -627,11 +624,10 @@ class ShipmentFlow(RuleBasedStateMachine):
         )
         assert page.status_code == 200, page.text
         assert self.account_id is not None
-        async with await connect(TEST_URL) as conn:
+        async with await connect(TEST_URL) as conn, transaction(conn):
             await store_inbox(
                 conn, self.account_id, CarrierTrackingMode.POLL, page.content, self.now
             )
-            await conn.commit()
 
     async def _labels_with_news(self) -> list[_FakeLabel]:
         """Live labels at the fake with steps not released yet, ours or not
@@ -718,7 +714,8 @@ class ShipmentFlow(RuleBasedStateMachine):
         return reached | (self.met & set(MILESTONES))
 
     async def _drain_and_check(self) -> None:
-        await self.worker.execute("DELETE FROM fake_vendor.carrier_fault")
+        async with transaction(self.worker):
+            await self.worker.execute("DELETE FROM fake_vendor.carrier_fault")
         self.network.refuse_next = 0
         for _ in range(10):
             self.now += timedelta(minutes=5)

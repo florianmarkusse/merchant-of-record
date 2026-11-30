@@ -14,9 +14,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-import psycopg
-
 from mor.config import Environment, load_settings
+from mor.db.connect import READ_ONLY_OPTIONS, open_connection, transaction
 from mor.db.migrate import Migrated, MigrationRefused, migrate, read_migrations
 
 
@@ -36,11 +35,11 @@ async def migrate_fakes(
     files = await read_migrations(FAKE_MIGRATIONS_DIR)
     if isinstance(files, MigrationRefused):
         return files
-    async with await psycopg.AsyncConnection.connect(
-        database_url, options="-c search_path=fake_vendor"
+    async with await open_connection(
+        database_url, f"-c search_path=fake_vendor {READ_ONLY_OPTIONS}"
     ) as conn:
-        await conn.execute("CREATE SCHEMA IF NOT EXISTS fake_vendor")
-        await conn.commit()
+        async with transaction(conn):
+            await conn.execute("CREATE SCHEMA IF NOT EXISTS fake_vendor")
         return await migrate(conn, files, now)
 
 

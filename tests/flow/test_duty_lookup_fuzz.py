@@ -34,7 +34,7 @@ from hypothesis.stateful import (
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
 from mor.duties.lookups import (
     NoVendorAccount,
@@ -104,7 +104,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
-        self.worker: Connection = self.run(connect(TEST_URL, autocommit=True))
+        self.worker: Connection = self.run(connect(TEST_URL))
         self.run(self._set_up())
         self.lookups: dict[RateQuestion, DutyLookupId] = {}
         # What was scripted; what was used is that minus what still waits
@@ -139,9 +139,8 @@ class DutyLookupFlow(RuleBasedStateMachine):
     @rule(question=strategies.sampled_from(QUESTIONS))
     def ask_about_a_combination(self, question: RateQuestion) -> None:
         async def step() -> DutyLookupId:
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 asked = await request_duty_rate(conn, "acme", question, ACTOR, self.now)
-                await conn.commit()
             assert not isinstance(asked, NoVendorAccount)
             return asked
 
@@ -283,7 +282,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
     async def _set_up(self) -> None:
         market = parse(market_texts(SG_GST + TH_BORDER, hs_rows=TH_HS))
         assert not isinstance(market, list)
-        async with await connect(TEST_URL) as conn:
+        async with await connect(TEST_URL) as conn, transaction(conn):
             await load_market(conn, market, "fuzz", ACTOR, self.now)
             await create_vendor_account(
                 conn,
@@ -293,7 +292,6 @@ class DutyLookupFlow(RuleBasedStateMachine):
                 "http://mor/_fake/duty/acct",
                 VENDOR_TIMEOUT,
             )
-            await conn.commit()
 
     async def _faults_waiting(self) -> int:
         return await one_value(
@@ -351,7 +349,8 @@ class DutyLookupFlow(RuleBasedStateMachine):
 
     async def _drain_and_check(self) -> None:
         # Faults off, clock far ahead: every lookup must finish.
-        await self.worker.execute("DELETE FROM fake_vendor.duty_fault")
+        async with transaction(self.worker):
+            await self.worker.execute("DELETE FROM fake_vendor.duty_fault")
         self.network.refuse_next = 0
         for _ in range(20):
             self.now += timedelta(hours=2)

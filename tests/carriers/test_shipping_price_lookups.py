@@ -31,7 +31,7 @@ from mor.carriers.records import (
     PriceState,
 )
 from mor.config import Environment
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.ids import CarrierCode, CountryCode, ServiceCode, ShippingPriceLookupId
 from mor.markets.store import Loaded, load_market
 from mor.messaging.worker import drain_once
@@ -67,8 +67,8 @@ class Setup:
 
 async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> None:
     wired = wire(url, lambda: NOW)
-    async with await connect(url, autocommit=True) as worker:
-        async with await connect(url) as conn:
+    async with await connect(url) as worker:
+        async with await connect(url) as conn, transaction(conn):
             await create_carrier_account(
                 conn,
                 CarrierCode("carrier"),
@@ -79,7 +79,6 @@ async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> Non
                 VALID_FOR,
                 PriceExpiry.CARRIER_FIRST,
             )
-            await conn.commit()
         try:
             await body(Setup(url, wired, worker))
         finally:
@@ -88,9 +87,8 @@ async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> Non
 
 
 async def _ask(setup: Setup, now: datetime = NOW) -> ShippingPriceLookupId:
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         asked = await request_shipping_price(conn, TO_SG, ACTOR, now)
-        await conn.commit()
     assert not isinstance(asked, NoCarrierAccount)
     return asked
 
@@ -188,9 +186,8 @@ def test_our_cards_price_for_the_same_lane_is_stored_beside_it(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             loaded = await load_market(conn, quote_market(), "test", ACTOR, NOW)
-            await conn.commit()
         assert isinstance(loaded, Loaded)
         await _carrier_rate(setup, None)
         await _ask(setup)
@@ -231,11 +228,10 @@ def test_the_carriers_own_validity_ends_a_price_unless_the_account_says_otherwis
         assert (await _latest(setup)).usable_until == carrier_until
 
         # Switched: the same stored price is now used for our full period.
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             await set_price_rule(
                 conn, CarrierCode("carrier"), VALID_FOR, PriceExpiry.OWN_PERIOD
             )
-            await conn.commit()
         assert (await _latest(setup)).usable_until == NOW + VALID_FOR
 
     asyncio.run(_with_setup(database_url, body))

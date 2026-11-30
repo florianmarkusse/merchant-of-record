@@ -17,7 +17,7 @@ import mor.psp.registry
 import mor.shipments.inbound
 from mor.carriers.accounts import read_carrier_account
 from mor.carriers.records import CarrierTrackingMode
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.echo import registry
 from mor.echo.fake_client import SIGNATURE_HEADER
 from mor.echo.inbound import inbound_account, store_inbox
@@ -33,7 +33,7 @@ async def echo_webhook(request: Request, database_url: str, now: datetime) -> Re
     except ValueError:
         return Response(status_code=404)
     body = await request.body()
-    async with await connect(database_url) as conn:
+    async with await connect(database_url) as conn, transaction(conn):
         inbound = await inbound_account(conn, account_id)
         if inbound is None or inbound.event_mode not in (
             EventMode.PUSH,
@@ -46,7 +46,6 @@ async def echo_webhook(request: Request, database_url: str, now: datetime) -> Re
         ):
             return Response(status_code=401)
         await store_inbox(conn, account_id, inbound.event_mode, body, now)
-        await conn.commit()
     # Stored now or before: either way the vendor may stop sending it.
     return Response(status_code=200)
 
@@ -58,7 +57,7 @@ async def psp_webhook(request: Request, database_url: str, now: datetime) -> Res
     except ValueError:
         return Response(status_code=404)
     body = await request.body()
-    async with await connect(database_url) as conn:
+    async with await connect(database_url) as conn, transaction(conn):
         account = await read_psp_account(conn, account_id)
         if account is None or account.status_mode == StatusMode.POLL:
             return Response(status_code=404)
@@ -68,7 +67,6 @@ async def psp_webhook(request: Request, database_url: str, now: datetime) -> Res
         await mor.payments.inbound.store_inbox(
             conn, account_id, InboundMode(account.status_mode.value), body, None, now
         )
-        await conn.commit()
     # Stored now or before: either way the PSP may stop sending it.
     return Response(status_code=200)
 
@@ -83,7 +81,7 @@ async def carrier_webhook(
     except ValueError:
         return Response(status_code=404)
     body = await request.body()
-    async with await connect(database_url) as conn:
+    async with await connect(database_url) as conn, transaction(conn):
         account = await read_carrier_account(conn, account_id)
         if account is None or account.tracking_mode == CarrierTrackingMode.POLL:
             return Response(status_code=404)
@@ -93,6 +91,5 @@ async def carrier_webhook(
         await mor.shipments.inbound.store_inbox(
             conn, account_id, account.tracking_mode, body, now
         )
-        await conn.commit()
     # Stored now or before: either way the carrier may stop sending it.
     return Response(status_code=200)

@@ -43,7 +43,7 @@ from mor.carriers.prices import (
 from mor.carriers.records import Parcel, PriceHeld, PriceQuestion
 from mor.checkout.quotes import session_quotes
 from mor.checkout.sessions import address_countries, recent_sessions, session_by_id
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.duties.lookups import (
     NoVendorAccount,
     agreement,
@@ -413,7 +413,7 @@ async def ask_vendor(request: Request, database_url: str, now: datetime) -> Resp
     hs_code = HsCode(form.hs.replace(".", "").replace(" ", ""))
     if not hs_code.isdigit() or not 4 <= len(hs_code) <= 10:
         return Response("HS code: 4 to 10 digits", status_code=400)
-    async with await connect(database_url) as conn:
+    async with await connect(database_url) as conn, transaction(conn):
         market = await market_in_force(conn)
         if market is None:
             return Response("no market data loaded", status_code=409)
@@ -429,7 +429,6 @@ async def ask_vendor(request: Request, database_url: str, now: datetime) -> Resp
         )
         if isinstance(asked, NoVendorAccount):
             return Response(f"no account for {asked.vendor}", status_code=409)
-        await conn.commit()
     separator = "&" if "?" in form.back else "?"
     note = urlencode({"asked": str(asked)})
     return RedirectResponse(f"{form.back}{separator}{note}", status_code=303)
@@ -463,7 +462,7 @@ async def ask_carrier(request: Request, database_url: str, now: datetime) -> Res
         weight_g=sizes[0], length_mm=sizes[1], width_mm=sizes[2], height_mm=sizes[3]
     )
     country = CountryCode(form.country.strip().upper())
-    async with await connect(database_url) as conn:
+    async with await connect(database_url) as conn, transaction(conn):
         market = await market_in_force(conn)
         if market is None:
             return Response("no market data loaded", status_code=409)
@@ -481,7 +480,6 @@ async def ask_carrier(request: Request, database_url: str, now: datetime) -> Res
         asked = await request_shipping_price(conn, question, PERSON, now)
         if isinstance(asked, NoCarrierAccount):
             return Response(f"no account for {asked.carrier}", status_code=409)
-        await conn.commit()
     separator = "&" if "?" in form.back else "?"
     note = urlencode({"priced": str(asked)})
     return RedirectResponse(f"{form.back}{separator}{note}", status_code=303)

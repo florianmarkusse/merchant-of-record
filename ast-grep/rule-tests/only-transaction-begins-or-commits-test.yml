@@ -1,0 +1,29 @@
+id: only-transaction-begins-or-commits
+valid:
+  - |
+    async def transaction(db):
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            await db.execute("ROLLBACK")
+            raise
+        await db.execute("COMMIT")
+  - |
+    def transaction(connection):
+        try:
+            yield
+        except BaseException:
+            connection.rollback()
+            raise
+        connection.commit()
+  - |
+    async with persistence.transaction(db):
+        await persistence.record_skipped_item(db, source_id, article)
+  - "printer.warning(url, 'beginning the sweep')"
+invalid:
+  - "await db.commit()"
+  - "connection.rollback()"
+  - "await db.execute('BEGIN;')"
+  - "await db.execute('begin immediate')"
+  - "await db.execute('COMMIT')"

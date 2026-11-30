@@ -1,0 +1,42 @@
+id: connections-are-autocommit
+language: python
+severity: error
+message: >-
+  Every connection is autocommit and only `transaction` (mor.db.connect)
+  begins one. Psycopg's default begins a transaction at the first statement
+  and commits it when the connection's block ends; its own
+  `conn.transaction()` makes a savepoint of a nested one. Use `connect` and
+  `transaction`, or pass `autocommit=True` (a test's admin connection).
+files:
+  - src/**/*.py
+  - tests/**/*.py
+  - tests_browser/**/*.py
+ignores:
+  # Transitional, with the echo flow (docs/README.md, slice 6): its fake
+  # keeps psycopg's default until it is removed, and this ignore goes with it.
+  - src/mor/fakes/echo.py
+rule:
+  any:
+    - all:
+        - any:
+            - pattern: psycopg.connect($$$ARGS)
+            - pattern: psycopg.AsyncConnection.connect($$$ARGS)
+            - pattern: psycopg.Connection.connect($$$ARGS)
+        - not:
+            has:
+              stopBy: end
+              pattern:
+                context: f(autocommit=True)
+                selector: keyword_argument
+    - pattern: $C.set_autocommit($$$)
+    - all:
+        - pattern: $C.transaction($$$)
+        - not:
+            pattern: mor.db.connect.transaction($$$)
+        - not:
+            inside:
+              stopBy: end
+              kind: function_definition
+              has:
+                field: name
+                regex: ^transaction$

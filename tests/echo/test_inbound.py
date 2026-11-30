@@ -13,7 +13,7 @@ import pytest
 import mor.fakes.echo
 from mor.audit import Actor, ActorKind
 from mor.config import Environment, Settings
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
 from mor.echo.flow import create_echo_account, create_echo_job
 from mor.echo.inbound import JobNotFound, record_manual_event, store_inbox
@@ -49,7 +49,7 @@ class Setup:
 async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> None:
     setup_box: list[Setup] = []
     wired = wire(url, lambda: setup_box[0].now)
-    async with wired.http, wired.control, await connect(url, autocommit=True) as worker:
+    async with wired.http, wired.control, await connect(url) as worker:
         setup_box.append(Setup(url=url, wired=wired, worker=worker, now=NOW))
         await body(setup_box[0])
 
@@ -61,7 +61,7 @@ async def _account(
     poll_interval: timedelta = timedelta(minutes=5),
 ) -> tuple[uuid.UUID, str]:
     base_url = f"http://fake/_fake/echo/keyed/{name}"
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         account_id = await create_echo_account(
             conn,
             EchoProvider.FAKE_KEYED,
@@ -71,7 +71,6 @@ async def _account(
             webhook_secret=SECRET,
             poll_interval=poll_interval,
         )
-        await conn.commit()
     if mode in (EventMode.PUSH, EventMode.PUSH_THIN):
         response = await setup.wired.control.post(
             f"{base_url}/webhooks",
@@ -96,9 +95,8 @@ async def _drain(setup: Setup) -> list[RunResult]:
 
 
 async def _echoed_job(setup: Setup, account_id: uuid.UUID) -> tuple[uuid.UUID, str]:
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         job_id = await create_echo_job(conn, account_id, "hello", ACTOR, NOW)
-        await conn.commit()
     for result in await _drain(setup):
         assert not isinstance(result, Failed), result
     async with await connect(setup.url) as conn:
@@ -236,11 +234,10 @@ def test_a_none_account_moves_only_by_hand(database_url: str) -> None:
         await _drain(setup)
         assert await _status(setup, job_id) == "none"
 
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             recorded = await record_manual_event(
                 conn, job_id, EventKind.CONFIRMED, NOW, PERSON, NOW
             )
-            await conn.commit()
         assert isinstance(recorded, uuid.UUID)
         await _drain(setup)
         assert await _status(setup, job_id) == "confirmed"
@@ -259,14 +256,13 @@ def test_a_manual_event_beside_a_vendor_one_changes_nothing_twice(
 
         await _release(setup, base_url, echo_id)
         await _drain(setup)
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             await record_manual_event(
                 conn, job_id, EventKind.CONFIRMED, NOW, PERSON, NOW
             )
             missing = await record_manual_event(
                 conn, uuid.uuid7(), EventKind.CONFIRMED, NOW, PERSON, NOW
             )
-            await conn.commit()
         assert isinstance(missing, JobNotFound)
         await _drain(setup)
         assert await _status(setup, job_id) == "confirmed"
@@ -280,9 +276,8 @@ def test_an_undecodable_body_stays_and_its_delivery_fails_visibly(
 ) -> None:
     async def body(setup: Setup) -> None:
         account_id, _ = await _account(setup, EventMode.PUSH, "push-6")
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             await store_inbox(conn, account_id, EventMode.PUSH, b"not json", NOW)
-            await conn.commit()
         results = await drain_once(setup.worker, setup.wired.http, ENV, NOW)
         assert len(results) == 1 and isinstance(results[0], Failed)
         assert "UndecodableInbox" in results[0].error
@@ -476,9 +471,8 @@ def test_a_backlog_of_reports_is_read_in_short_looks(database_url: str) -> None:
 
 async def _file_account(setup: Setup, name: str) -> tuple[uuid.UUID, str]:
     account_id, base_url = await _account(setup, EventMode.FILE, name)
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         await start_report_schedule(conn, account_id, ACTOR, setup.now)
-        await conn.commit()
     return account_id, base_url
 
 

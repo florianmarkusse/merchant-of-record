@@ -14,7 +14,7 @@ import pytest
 from hypothesis import given, strategies
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.ids import CountryCode
 from mor.markets.changes import describe_changes
 from mor.markets.load import MARKETS_DIR
@@ -93,10 +93,10 @@ def test_the_research_files_load_once_and_read_back_as_loaded(
 
     async def body() -> None:
         async with await connect(database_url) as conn:
-            first = await load_market(conn, market, "abc123", LOADER, NOW)
-            await conn.commit()
-            again = await load_market(conn, market, "abc123", LOADER, NOW)
-            await conn.commit()
+            async with transaction(conn):
+                first = await load_market(conn, market, "abc123", LOADER, NOW)
+            async with transaction(conn):
+                again = await load_market(conn, market, "abc123", LOADER, NOW)
             assert isinstance(first, Loaded)
             assert again == Unchanged(first.load_id)
             stored = await read_market(conn, first.load_id)
@@ -125,10 +125,9 @@ def test_an_edited_rate_is_a_new_load_showing_only_that_change(
     after = _market(market_texts(SG_GST.replace("percent,9,", "percent,10,", 1)))
 
     async def body() -> None:
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             first = await load_market(conn, before, "one", LOADER, NOW)
             second = await load_market(conn, after, "two", LOADER, NOW)
-            await conn.commit()
         assert isinstance(first, Loaded) and isinstance(second, Loaded)
         assert second.previous is not None
         assert second.previous.id == first.load_id
@@ -143,10 +142,13 @@ def test_an_edited_rate_is_a_new_load_showing_only_that_change(
 def test_loaded_rows_cannot_be_changed_in_place(database_url: str) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn:
-            await load_market(conn, _market(market_texts(SG_GST)), "one", LOADER, NOW)
-            await conn.commit()
+            async with transaction(conn):
+                await load_market(
+                    conn, _market(market_texts(SG_GST)), "one", LOADER, NOW
+                )
             with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
-                await conn.execute("UPDATE landed_rate SET source = 'edited'")
+                async with transaction(conn):
+                    await conn.execute("UPDATE landed_rate SET source = 'edited'")
 
     asyncio.run(body())
 

@@ -40,7 +40,7 @@ from hypothesis.stateful import (
 )
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_row
 from mor.echo.events import VendorStatus, derive_status, rank
 from mor.echo.flow import create_echo_account, create_echo_job
@@ -104,7 +104,7 @@ class EchoFlow(RuleBasedStateMachine):
         self.http = wired.http
         # Test control (faults, releases) bypasses the refusing network.
         self.control = wired.control
-        self.worker: Connection = self.run(connect(TEST_URL, autocommit=True))
+        self.worker: Connection = self.run(connect(TEST_URL))
         self.accounts: dict[tuple[EchoProvider, EventMode], uuid.UUID] = {}
         self.base_urls: dict[uuid.UUID, str] = {}
         for provider in EchoProvider:
@@ -143,11 +143,10 @@ class EchoFlow(RuleBasedStateMachine):
         account_id = self.accounts[(provider, mode)]
 
         async def step() -> uuid.UUID:
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 job_id = await create_echo_job(
                     conn, account_id, "hello", ACTOR, self.now
                 )
-                await conn.commit()
             return job_id
 
         job_id = self.run(step())
@@ -199,11 +198,10 @@ class EchoFlow(RuleBasedStateMachine):
         job_id = data.draw(strategies.sampled_from(sorted(self.jobs)))
 
         async def step() -> None:
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 recorded = await record_manual_event(
                     conn, job_id, kind, self.now, PERSON, self.now
                 )
-                await conn.commit()
             assert isinstance(recorded, uuid.UUID)
 
         self.run(step())
@@ -239,19 +237,17 @@ class EchoFlow(RuleBasedStateMachine):
         self.crashed_jobs.add(candidate.aggregate_id)
 
         async def step() -> None:
-            crashing = await connect(TEST_URL, autocommit=True)
-            try:
-                match consumer_kind(candidate.consumer):
-                    case Local(consumer=local):
-                        # One transaction: run it, die before COMMIT.
-                        await crashing.execute("BEGIN")
+            match consumer_kind(candidate.consumer):
+                case Local(consumer=local):
+                    # One transaction: run it, die before COMMIT.
+                    crashing = await connect(TEST_URL)
+                    async with transaction(crashing):
                         await handle_delivery(crashing, candidate, local, ENV, self.now)
-                    case Effect():
-                        await crash_around_a_call(
-                            candidate, with_call, self.http, self.network, self.now
-                        )
-            finally:
-                await crash(crashing)
+                        await crash(crashing)
+                case Effect():
+                    await crash_around_a_call(
+                        candidate, with_call, self.http, self.network, self.now
+                    )
 
         self.run(step())
 
@@ -352,7 +348,7 @@ class EchoFlow(RuleBasedStateMachine):
 
     async def _account(self, provider: EchoProvider, mode: EventMode) -> uuid.UUID:
         base_url = f"http://fake/_fake/echo/{FLAVOUR[provider]}/acct-{mode.value}"
-        async with await connect(TEST_URL) as conn:
+        async with await connect(TEST_URL) as conn, transaction(conn):
             account_id = await create_echo_account(
                 conn,
                 provider,
@@ -362,12 +358,10 @@ class EchoFlow(RuleBasedStateMachine):
                 webhook_secret=SECRET,
                 poll_interval=timedelta(minutes=1),
             )
-            await conn.commit()
         self.base_urls[account_id] = base_url
         if mode == EventMode.FILE:
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 await start_report_schedule(conn, account_id, ACTOR, self.now)
-                await conn.commit()
         if mode in PUSHED:
             response = await self.control.post(
                 f"{base_url}/webhooks",
@@ -530,7 +524,8 @@ class EchoFlow(RuleBasedStateMachine):
 
     async def _drain_and_check(self) -> None:
         # Faults off, clock far ahead: everything must finish.
-        await self.worker.execute("DELETE FROM fake_vendor.echo_fault")
+        async with transaction(self.worker):
+            await self.worker.execute("DELETE FROM fake_vendor.echo_fault")
         self.network.refuse_next = 0
         # Each round: the vendor releases and cuts, the worker catches up.
         # A `file` account looks for reports forever, and a look reads one

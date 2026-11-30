@@ -9,7 +9,7 @@ import uuid
 
 from mor.audit import ActorKind
 from mor.checkout.records import SESSION_LIFETIME, AfterPayment
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.ids import CountryCode
 from mor.merchants.records import KeyEnv, KybState
 from mor.merchants.store import create_api_key, create_merchant, set_kyb_state
@@ -49,9 +49,8 @@ async def _order_page_url(setup: Setup) -> str:
 
 
 async def _key(setup: Setup) -> dict[str, str]:
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         key = await create_api_key(conn, setup.shop.merchant_id, KeyEnv.TEST, NOW)
-        await conn.commit()
     return {"authorization": f"Bearer {key.text}"}
 
 
@@ -138,19 +137,19 @@ def test_invoice_numbers_run_on_across_orders_and_a_redelivery_takes_none(
             order = await order_by_session(conn, setup.session_id)
             assert order is not None
             # `order_paid` delivered again: the invoice is there already.
-            again = await run_local(
-                conn,
-                ConsumerName.INVOICE_ISSUE,
-                OrderPaidV1(
-                    order_id=order.id,
-                    checkout_session_id=order.session_id,
-                    merchant_id=order.merchant_id,
-                ),
-                ENV,
-                setup.clock[0],
-            )
+            async with transaction(conn):
+                again = await run_local(
+                    conn,
+                    ConsumerName.INVOICE_ISSUE,
+                    OrderPaidV1(
+                        order_id=order.id,
+                        checkout_session_id=order.session_id,
+                        merchant_id=order.merchant_id,
+                    ),
+                    ENV,
+                    setup.clock[0],
+                )
             assert isinstance(again, Stale)
-            await conn.commit()
             cur = await conn.execute("SELECT number_text FROM invoice ORDER BY number")
             numbers = [row[0] for row in await cur.fetchall()]
             cur = await conn.execute(
@@ -215,9 +214,8 @@ def test_merchant_page_sends_the_paid_buyer_to_return_url_with_the_session_id(
 def test_a_merchant_without_approved_kyb_takes_no_payment(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         for state in (KybState.PENDING, KybState.SUSPENDED):
-            async with await connect(setup.url) as conn:
+            async with await connect(setup.url) as conn, transaction(conn):
                 await set_kyb_state(conn, setup.shop.merchant_id, state, ACTOR, NOW)
-                await conn.commit()
             page = words((await setup.wired.control.get(setup.page)).text)
             assert "This shop can't take payments right now" in page
             assert "Pay with" not in page
@@ -293,12 +291,11 @@ def test_the_orders_api_shows_the_merchant_its_own_order_with_the_invoice(
 
 
 async def _other_merchant_key(setup: Setup) -> dict[str, str]:
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         other = await create_merchant(
             conn, "Other Shop Co.", "Other Shop", CountryCode("TH"), 100, ACTOR, NOW
         )
         key = await create_api_key(conn, other.id, KeyEnv.TEST, NOW)
-        await conn.commit()
     return {"authorization": f"Bearer {key.text}"}
 
 
@@ -367,7 +364,7 @@ def test_a_crash_while_issuing_gives_the_invoice_number_back(
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain_all_but_invoices(setup)
-        crashing = await connect(setup.url, autocommit=True)
+        crashing = await connect(setup.url)
         try:
             (candidate,) = [
                 found
@@ -375,7 +372,7 @@ def test_a_crash_while_issuing_gives_the_invoice_number_back(
                 if found.consumer == ConsumerName.INVOICE_ISSUE
             ]
             try:
-                async with crashing.transaction():
+                async with transaction(crashing):
                     await handle_delivery(
                         crashing,
                         candidate,

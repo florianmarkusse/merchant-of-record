@@ -1,0 +1,24 @@
+id: transaction-only-in-callers
+language: python
+severity: error
+message: >-
+  Persistence functions never commit, so they open no `transaction` either:
+  the caller opens it around what belongs together (a handler, a CLI, the
+  worker and `run_steps`, the migration runners, a fake).
+# Not tests/: a test is the outermost caller and commits for real, so
+# commit-time triggers (the ledger balance check) run as in prod.
+files:
+  - src/**/*.py
+ignores:
+  - src/mor/web/**
+  - src/mor/fakes/**
+  - src/mor/**/__main__.py
+  - src/mor/db/migrate.py
+  - src/mor/markets/load.py
+  - src/mor/messaging/delivery.py
+  - src/mor/messaging/worker.py
+  - src/mor/seed.py
+rule:
+  any:
+    - pattern: transaction($C)
+    - pattern: mor.db.connect.transaction($C)

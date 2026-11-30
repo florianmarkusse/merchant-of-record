@@ -20,7 +20,7 @@ import httpx2
 from psycopg.rows import class_row
 
 from mor.config import Environment
-from mor.db.connect import Connection
+from mor.db.connect import Connection, transaction
 from mor.db.fetch import one_value
 from mor.messaging.facts import (
     AggregateType,
@@ -220,13 +220,13 @@ async def run_steps[S, C, R](
     candidate = run.candidate
     now = run.now
     for _ in range(MAX_EFFECT_STEPS):
-        async with conn.transaction():
+        async with transaction(conn):
             prepared = await prepare(conn, subject, now)
             if isinstance(prepared, NoCall):
                 await finish_delivery(conn, candidate, now)
                 return Ran(prepared.outcome)
         result = await call(run.http, run.environment, prepared)
-        async with conn.transaction():
+        async with transaction(conn):
             step = await complete(conn, subject, prepared, result, now)
             match step:
                 case Done(outcome=outcome):

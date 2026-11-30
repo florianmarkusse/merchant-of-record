@@ -71,6 +71,11 @@ this project.
     hidden global state. HTML: htpy (typed functions, escaped by default).
   - Database: psycopg 3 (async) with hand-written SQL, rows read into
     frozen dataclasses; migrations run by a small runner of our own.
+    A connection comes from `mor.db.connect.connect` and is read-only
+    until `transaction(conn)` begins; only callers open one (a handler, a
+    CLI, the worker, a fake), never a persistence function, and never
+    across an outside call. A `return` out of it commits: a refusal after
+    a write sets `tx.force_rollback = True` first.
     Every database enum loads as its StrEnum through `mor.db.enums`,
     so `class_row` reads a row straight into its
     domain record; `tests/db/test_enums.py` keeps that table complete.

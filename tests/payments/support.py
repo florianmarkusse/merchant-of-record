@@ -20,7 +20,7 @@ from mor.checkout.flow import submit_address
 from mor.checkout.quotes import MadeQuote, read_quote
 from mor.checkout.records import AfterPayment, Customs, SessionDraft, SoldLine
 from mor.checkout.sessions import create_session, session_by_id
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.ids import (
     CheckoutSessionId,
     CountryCode,
@@ -116,7 +116,7 @@ async def make_shop(
 ) -> Shop:
     """The merchant, the market (`quote_market()` unless given), and one
     PSP account routed by default."""
-    async with await connect(url) as conn:
+    async with await connect(url) as conn, transaction(conn):
         await load_market(
             conn, quote_market() if market is None else market, "test", ACTOR, NOW
         )
@@ -141,7 +141,6 @@ async def make_shop(
             NOW,
         )
         await add_route(conn, account.id, None, None, NOW, ACTOR, NOW)
-        await conn.commit()
     pushes = wiring.status_mode != StatusMode.POLL
     response = await control.post(
         f"http://mor/_fake/psp/{name}/setup",
@@ -173,25 +172,27 @@ async def quoted_session(
     """A session quoted for a Singapore address (`buyer`'s form fields):
     its id and the key of `service`'s option, or of the cheapest."""
     async with await connect(url) as conn:
-        classification_id = await classify(conn, merchant_id, SKU, HS_CODE, ACTOR, now)
-        session = await create_session(
-            conn,
-            merchant_id,
-            SessionDraft(
-                lines=(line(price, classification_id),),
-                parcel=PARCEL,
-                merchant_reference="order-1",
-                return_url="https://shop.example/thanks",
-                cancel_url="https://shop.example/cart",
-                after_payment=after_payment,
-            ),
-            ACTOR,
-            now,
-        )
-        address = parse_address(buyer, frozenset({CountryCode("SG")}))
-        assert not isinstance(address, dict), address
-        await submit_address(conn, session.id, address, ENV, now)
-        await conn.commit()
+        async with transaction(conn):
+            classification_id = await classify(
+                conn, merchant_id, SKU, HS_CODE, ACTOR, now
+            )
+            session = await create_session(
+                conn,
+                merchant_id,
+                SessionDraft(
+                    lines=(line(price, classification_id),),
+                    parcel=PARCEL,
+                    merchant_reference="order-1",
+                    return_url="https://shop.example/thanks",
+                    cancel_url="https://shop.example/cart",
+                    after_payment=after_payment,
+                ),
+                ACTOR,
+                now,
+            )
+            address = parse_address(buyer, frozenset({CountryCode("SG")}))
+            assert not isinstance(address, dict), address
+            await submit_address(conn, session.id, address, ENV, now)
         quoted = await session_by_id(conn, session.id)
         assert quoted is not None and quoted.quote_id is not None
         quote = await read_quote(conn, quoted.quote_id)
@@ -268,7 +269,7 @@ async def pay_on_page(setup: Setup, method: str = "card") -> httpx2.Response:
 
 async def drain(setup: Setup, rounds: int = 20) -> None:
     """Run the worker until idle, moving the clock past any retry's wait."""
-    async with await connect(setup.url, autocommit=True) as worker:
+    async with await connect(setup.url) as worker:
         for _ in range(rounds):
             if not await drain_once(worker, setup.wired.http, ENV, setup.clock[0]):
                 setup.clock[0] += timedelta(minutes=2)
@@ -317,7 +318,7 @@ async def approve_at_the_psp(setup: Setup) -> None:
 async def drain_all_but_invoices(setup: Setup) -> None:
     """The worker, holding back the invoice: the moments between payment
     and invoice, made to last."""
-    async with await connect(setup.url, autocommit=True) as worker:
+    async with await connect(setup.url) as worker:
         for _ in range(50):
             ran = False
             for candidate in await find_candidates(worker, setup.clock[0], 50):

@@ -39,7 +39,7 @@ from psycopg.rows import class_row
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.checkout import addresses
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
 from mor.fakes.carrier import SCRIPTS, Script
 from mor.ids import (
@@ -201,7 +201,7 @@ async def _make_accounts(
     accounts: list[_Account] = []
     for (carrier, _), guard, mode in zip(CARRIERS, guards, modes, strict=True):
         base = f"http://mor/_fake/carrier/{carrier_flavour(guard)}/{carrier}"
-        async with await connect(TEST_URL) as conn:
+        async with await connect(TEST_URL) as conn, transaction(conn):
             account_id = await create_carrier_account(
                 conn,
                 carrier,
@@ -215,7 +215,6 @@ async def _make_accounts(
                 tracking_mode=mode,
                 webhook_secret=WEBHOOK_SECRET,
             )
-            await conn.commit()
         match mode:
             case CarrierTrackingMode.PUSH_FAT | CarrierTrackingMode.PUSH_THIN:
                 subscribed = await control.post(
@@ -242,7 +241,7 @@ async def _pay(state: _Shipments, session: _Session) -> None:
     """A buyer presses pay. On a session paying already, or whose quote
     lapsed, it is refused as a value, and nothing is committed but what
     `pay` made."""
-    async with await connect(TEST_URL) as conn:
+    async with await connect(TEST_URL) as conn, transaction(conn):
         await pay(
             conn,
             session.id,
@@ -252,7 +251,6 @@ async def _pay(state: _Shipments, session: _Session) -> None:
             ACTOR,
             state.run.clock[0],
         )
-        await conn.commit()
 
 
 async def _waiting_payments(conn: Connection) -> list[str]:
@@ -402,11 +400,10 @@ async def _fetch_page(state: _Shipments, label: _Tracked, account: _Account) -> 
         f"{account.base}/tracking", params={"tracking_number": label.tracking_number}
     )
     assert page.status_code == 200, page.text
-    async with await connect(TEST_URL) as conn:
+    async with await connect(TEST_URL) as conn, transaction(conn):
         await store_inbox(
             conn, account.id, CarrierTrackingMode.POLL, page.content, state.run.clock[0]
         )
-        await conn.commit()
 
 
 async def _a_fault_is_scripted(state: _Shipments) -> None:
@@ -424,7 +421,7 @@ async def _a_fault_is_scripted(state: _Shipments) -> None:
 
 
 async def _a_local_step_crashes(state: _Shipments) -> None:
-    async with await connect(TEST_URL, autocommit=True) as conn:
+    async with await connect(TEST_URL) as conn:
         due = await find_candidates(conn, state.run.clock[0], 50)
     local: list[Candidate] = []
     for candidate in due:
@@ -435,7 +432,7 @@ async def _a_local_step_crashes(state: _Shipments) -> None:
 
 
 async def _a_fact_is_met_again(state: _Shipments) -> None:
-    async with await connect(TEST_URL, autocommit=True) as conn:
+    async with await connect(TEST_URL) as conn:
         handled = await handled_locally(conn)
     if handled:
         await meet_again(state.rng.choice(handled), state.run.clock[0])
@@ -455,9 +452,8 @@ async def _stuck() -> list[ShipmentId]:
 
 
 async def _book_again(state: _Shipments, shipment_id: ShipmentId) -> None:
-    async with await connect(TEST_URL) as conn:
+    async with await connect(TEST_URL) as conn, transaction(conn):
         await book_again(conn, shipment_id, ACTOR, state.run.clock[0])
-        await conn.commit()
 
 
 async def _act(state: _Shipments, action: str) -> None:
@@ -543,9 +539,8 @@ async def _drive(state: _Shipments) -> None:
         await _act(state, state.rng.choices(names, weights)[0])
         await pause(state.rng)
     # Faults off; a crash scripted and never met is dropped too.
-    async with await connect(TEST_URL) as conn:
+    async with await connect(TEST_URL) as conn, transaction(conn):
         await conn.execute("DELETE FROM fake_vendor.carrier_fault")
-        await conn.commit()
     state.network.refuse_next = 0
     state.network.crash_next = None
     await _all_paid(state)
@@ -564,7 +559,7 @@ async def _drive(state: _Shipments) -> None:
 
 
 async def _check_drained(state: _Shipments) -> None:
-    async with await connect(TEST_URL, autocommit=True) as conn:
+    async with await connect(TEST_URL) as conn:
         await check_every_action(conn)
         await check_drained(conn)
         await check_events_routed(conn)

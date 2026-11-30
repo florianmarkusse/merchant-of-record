@@ -15,7 +15,7 @@ from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.config import Environment, Settings
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.ids import CarrierCode, CountryCode, HsCode, MerchantSku
 from mor.markets.records import Category, MarketSet
 from mor.markets.store import load_market
@@ -72,7 +72,7 @@ async def _shop(
 ) -> Shop:
     """A merchant with a key; unless told otherwise, its ship-from address
     set and LINE's SKU classified as the merchant's own code says."""
-    async with await connect(url) as conn:
+    async with await connect(url) as conn, transaction(conn):
         if market is not None:
             await load_market(conn, market, "test", ACTOR, NOW)
         seller = await create_merchant(
@@ -84,7 +84,6 @@ async def _shop(
             conn, seller.id, MerchantSku("LIN-01"), HsCode("610910"), ACTOR, NOW
         )
         key = await create_api_key(conn, seller.id, KeyEnv.TEST, NOW)
-        await conn.commit()
     return Shop(seller, key.text)
 
 
@@ -136,11 +135,10 @@ def _error(response: httpx2.Response) -> dict[str, str | None]:
 def test_every_failed_authentication_gets_the_same_answer(database_url: str) -> None:
     async def body() -> None:
         shop = await _shop(database_url, quote_market())
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             live = await create_api_key(conn, shop.merchant.id, KeyEnv.LIVE, NOW)
             revoked = await create_api_key(conn, shop.merchant.id, KeyEnv.TEST, NOW)
             await revoke_api_key(conn, revoked.id, NOW)
-            await conn.commit()
         parts = shop.key.split("_")
         wrong_secret = "_".join(parts[:3] + ["a" * len(parts[3])])
         unknown_id = "_".join(parts[:2] + ["aaaaaaaaaaaaa", parts[3]])
@@ -291,6 +289,29 @@ def test_a_refused_request_leaves_its_key_free(database_url: str) -> None:
     asyncio.run(body())
 
 
+def test_a_request_we_were_not_ready_for_leaves_its_key_free(
+    database_url: str,
+) -> None:
+    async def post(key: str) -> httpx2.Response:
+        return await _call(
+            database_url, "POST", "/v1/checkout_sessions", key, SESSION, "k-1"
+        )
+
+    async def body() -> None:
+        shop = await _shop(database_url, ships_from=False)
+        no_market = await post(shop.key)
+        assert _error(no_market)["code"] == "no_market_data"
+        async with await connect(database_url) as conn, transaction(conn):
+            await load_market(conn, quote_market(), "test", ACTOR, NOW)
+        no_address = await post(shop.key)
+        assert _error(no_address)["code"] == "ship_from_missing"
+        async with await connect(database_url) as conn, transaction(conn):
+            await set_ship_from(conn, shop.merchant.id, WAREHOUSE, ACTOR, NOW)
+        assert (await post(shop.key)).status_code == 201
+
+    asyncio.run(body())
+
+
 def test_bad_requests_name_what_is_wrong(database_url: str) -> None:
     async def body() -> None:
         shop = await _shop(database_url, quote_market())
@@ -410,9 +431,8 @@ def test_an_estimate_lists_each_option_with_parts_that_sum_to_its_total(
 def test_prod_does_not_estimate_on_a_placeholder_fee(database_url: str) -> None:
     async def body() -> None:
         shop = await _shop(database_url, quote_market())
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             live = await create_api_key(conn, shop.merchant.id, KeyEnv.LIVE, NOW)
-            await conn.commit()
         response = await _call(
             database_url,
             "POST",
@@ -459,7 +479,7 @@ def test_a_live_price_is_fetched_once_while_the_merchant_waits(
     async def body() -> None:
         shop = await _shop(database_url, live_market())
         wired = wire(database_url, lambda: NOW)
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await create_carrier_account(
                 conn,
                 CarrierCode("carrier"),
@@ -470,7 +490,6 @@ def test_a_live_price_is_fetched_once_while_the_merchant_waits(
                 timedelta(hours=24),
                 PriceExpiry.CARRIER_FIRST,
             )
-            await conn.commit()
         try:
             for _ in range(2):
                 pending = await _call(
@@ -488,7 +507,7 @@ def test_a_live_price_is_fetched_once_while_the_merchant_waits(
             assert await count_rows(database_url, lookups) == 1
             asks = "SELECT coalesce(sum(asks), 0) FROM merchant_vendor_asks"
             assert await count_rows(database_url, asks) == 1
-            async with await connect(database_url, autocommit=True) as worker:
+            async with await connect(database_url) as worker:
                 await drain_once(worker, wired.http, ENV, NOW)
             ready = await _call(
                 database_url,
@@ -510,7 +529,7 @@ def test_a_live_price_is_fetched_once_while_the_merchant_waits(
 def test_new_lookups_over_the_daily_limit_are_not_asked(database_url: str) -> None:
     async def body() -> None:
         shop = await _shop(database_url, live_market(), daily_vendor_asks=0)
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await create_carrier_account(
                 conn,
                 CarrierCode("carrier"),
@@ -521,7 +540,6 @@ def test_new_lookups_over_the_daily_limit_are_not_asked(database_url: str) -> No
                 timedelta(hours=24),
                 PriceExpiry.CARRIER_FIRST,
             )
-            await conn.commit()
         response = await _call(
             database_url,
             "POST",
@@ -535,6 +553,26 @@ def test_new_lookups_over_the_daily_limit_are_not_asked(database_url: str) -> No
         assert response.headers["retry-after"] == str(14 * 3600 + 30 * 60)
         lookups = "SELECT count(*) FROM shipping_price_lookup"
         assert await count_rows(database_url, lookups) == 0
+        counted = "SELECT count(*) FROM merchant_vendor_asks"
+        assert await count_rows(database_url, counted) == 0
+
+    asyncio.run(body())
+
+
+def test_an_ask_without_a_vendor_account_is_not_counted(database_url: str) -> None:
+    async def body() -> None:
+        shop = await _shop(database_url, live_market())  # no carrier account
+        response = await _call(
+            database_url,
+            "POST",
+            "/v1/estimates",
+            shop.key,
+            _estimate(CountryCode("SG")),
+        )
+        assert response.status_code == 503
+        assert _error(response)["code"] == "pricing_unavailable"
+        counted = "SELECT count(*) FROM merchant_vendor_asks"
+        assert await count_rows(database_url, counted) == 0
 
     asyncio.run(body())
 

@@ -9,7 +9,7 @@ import pytest
 
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.duties.lookups import create_vendor_account
 from mor.duties.port import DutyProvider
 from mor.ids import CarrierCode
@@ -18,7 +18,7 @@ from mor.provider_accounts import ProviderAccountKind
 
 def test_a_fake_carrier_cannot_be_a_live_account(database_url: str) -> None:
     async def body() -> None:
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await create_carrier_account(
                 conn,
                 CarrierCode("carrier"),
@@ -36,7 +36,7 @@ def test_a_fake_carrier_cannot_be_a_live_account(database_url: str) -> None:
 
 def test_a_fake_duty_vendor_cannot_be_a_sandbox_account(database_url: str) -> None:
     async def body() -> None:
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await create_vendor_account(
                 conn,
                 "acme",

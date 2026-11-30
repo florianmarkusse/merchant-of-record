@@ -14,7 +14,7 @@ from fractions import Fraction
 import pytest
 from psycopg.rows import class_row
 
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.db.fetch import one_value
 from mor.fakes.psp import HELD_BACK_MINOR
 from mor.ids import PspPaymentId, SettlementLineId, SettlementPayoutId
@@ -82,9 +82,8 @@ async def _pay(setup: Setup) -> Setup:
 
 
 async def _start_reading(setup: Setup) -> None:
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         assert await start_settlement_reading(conn, setup.shop.account.id, ACTOR, NOW)
-        await conn.commit()
 
 
 async def _cut(setup: Setup, *faults: str) -> list[str]:
@@ -321,7 +320,7 @@ def test_a_payout_whose_lines_are_not_listed_yet_waits_open(
         # The look comes due, and the cut lands just then.
         setup.clock[0] += setup.shop.account.settlement_interval
         await _cut(setup)
-        async with await connect(setup.url, autocommit=True) as worker:
+        async with await connect(setup.url) as worker:
             for _ in range(10):
                 for candidate in await find_candidates(worker, setup.clock[0], 50):
                     result = await run_one(
@@ -376,7 +375,7 @@ def test_settlement_ahead_of_our_books_waits_for_the_order(database_url: str) ->
         await _start_reading(setup)
         await _cut(setup)
         setup.clock[0] += setup.shop.account.settlement_interval
-        async with await connect(setup.url, autocommit=True) as worker:
+        async with await connect(setup.url) as worker:
             for _ in range(20):
                 for candidate in await find_candidates(worker, setup.clock[0], 50):
                     if candidate.consumer in (
@@ -418,7 +417,7 @@ def test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first(
         await _cut(setup, "settled_again")
         reading = (ConsumerName.PSP_SETTLEMENT_FETCH, ConsumerName.PSP_INBOX_DECODE)
         setup.clock[0] += setup.shop.account.settlement_interval
-        async with await connect(setup.url, autocommit=True) as worker:
+        async with await connect(setup.url) as worker:
             for _ in range(20):
                 for candidate in await find_candidates(worker, setup.clock[0], 50):
                     if candidate.consumer in reading:
@@ -462,7 +461,7 @@ def test_a_payout_and_its_pages_add_up_in_whatever_order_they_are_decoded(
         setup.clock[0] += setup.shop.account.settlement_interval
         now = setup.clock[0]
         decoding = ConsumerName.PSP_INBOX_DECODE
-        async with await connect(setup.url, autocommit=True) as worker:
+        async with await connect(setup.url) as worker:
             # The payout and both pages of its lines fetched, none decoded.
             for _ in range(10):
                 for candidate in await find_candidates(worker, now, 50):
@@ -538,7 +537,7 @@ def test_a_line_for_a_payment_we_did_not_capture_books_nothing(
         assert attempt.provider_payment_id is not None
         entries = await count_rows(setup.url, "SELECT count(*) FROM journal_entry")
 
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             await store_inbox(
                 conn,
                 setup.shop.account.id,
@@ -553,7 +552,6 @@ def test_a_line_for_a_payment_we_did_not_capture_books_nothing(
                 None,
                 setup.clock[0],
             )
-            await conn.commit()
         await drain(setup)
 
         assert await _exceptions(setup) == kinds
@@ -579,7 +577,7 @@ def test_a_line_and_a_payout_met_again_book_nothing_more(database_url: str) -> N
         await _cut(setup)
         await _read_settlement(setup)
         entries = await count_rows(setup.url, "SELECT count(*) FROM journal_entry")
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             line_id = SettlementLineId(
                 await one_value(conn, "SELECT id FROM settlement_line", None, uuid.UUID)
             )
@@ -604,7 +602,6 @@ def test_a_line_and_a_payout_met_again_book_nothing_more(database_url: str) -> N
             reconcile = ConsumerName.SETTLEMENT_PAYOUT_RECONCILE
             for fact in (line_fact, payout_fact):
                 await run_local(conn, reconcile, fact, ENV, now)
-            await conn.commit()
         assert await _reconciliations(setup) == ["balanced"]
         assert await count_rows(setup.url, "SELECT count(*) FROM journal_entry") == (
             entries
@@ -641,11 +638,10 @@ def test_a_failing_read_is_tried_again_and_reads_once(database_url: str) -> None
 
 def test_reading_starts_once_per_account(database_url: str) -> None:
     async def body(setup: Setup) -> None:
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             account_id = setup.shop.account.id
             assert await start_settlement_reading(conn, account_id, ACTOR, NOW)
             assert not await start_settlement_reading(conn, account_id, ACTOR, NOW)
-            await conn.commit()
         assert (
             await count_rows(
                 setup.url,

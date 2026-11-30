@@ -67,6 +67,9 @@ _.order_url
 # journal entry.
 _.entry_id  # ledger.store Recorded, AlreadyRecorded
 
+# Read by psycopg when the transaction's block ends (mor.db.connect).
+_.force_rollback
+
 # Named by string: uvicorn's factory "mor.web.serve:create_app".
 _.create_app
 

@@ -28,7 +28,7 @@ from mor.checkout.quotes import MadeQuote, RefusedQuote, read_quote
 from mor.checkout.records import AfterPayment, CheckoutSession, SessionState
 from mor.checkout.sessions import read_address, session_by_id
 from mor.config import Settings
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.ids import CheckoutSessionId, CountryCode
 from mor.markets.records import MarketSet, MarketStatus
 from mor.markets.rules import Open, country_rules
@@ -39,8 +39,6 @@ from mor.orders.store import order_by_session
 from mor.payments.attempts import Attempt, session_attempts
 from mor.payments.flow import (
     AlreadyPaying,
-    CancelAsked,
-    NotCancellable,
     NotPayable,
     Paying,
     pay,
@@ -261,24 +259,23 @@ async def post_address(request: Request, settings: Settings, now: datetime) -> R
         if isinstance(parsed, dict):
             view = await _view(conn, settings, session, market, now, "", values, parsed)
             return HTMLResponse(render_buyer_page(view), status_code=400)
-        result = await submit_address(
-            conn, session_id, parsed, settings.environment, now
-        )
+        async with transaction(conn):
+            # A refusal comes before its first write.
+            result = await submit_address(
+                conn, session_id, parsed, settings.environment, now
+            )
         match result:
             case NoSession():
-                await conn.rollback()
                 return NOT_FOUND
             case SessionOver():
-                await conn.rollback()
                 return RedirectResponse(session.cancel_url, status_code=303)
             case TooManyAddresses():
-                await conn.rollback()
                 view = await _view(
                     conn, settings, session, market, now, "", values, None, TOO_MANY
                 )
                 return HTMLResponse(render_buyer_page(view), status_code=429)
             case _:
-                await conn.commit()
+                pass  # the page shows the quote, or what it waits for
     return RedirectResponse(f"/c/{session_public_id(session_id)}", status_code=303)
 
 
@@ -288,11 +285,10 @@ async def post_refresh(request: Request, settings: Settings, now: datetime) -> R
     session_id = _session_id(request)
     if session_id is None:
         return NOT_FOUND
-    async with await connect(settings.database_url) as conn:
+    async with await connect(settings.database_url) as conn, transaction(conn):
         result = await refresh_quote(conn, session_id, settings.environment, now)
         if isinstance(result, NoSession):
             return NOT_FOUND
-        await conn.commit()
     return RedirectResponse(f"/c/{session_public_id(session_id)}", status_code=303)
 
 
@@ -318,30 +314,29 @@ async def post_pay(request: Request, settings: Settings, now: datetime) -> Respo
         return Response("bad form", status_code=400)
     page = _page_url(session_id)
     return_url = str(request.base_url).rstrip("/") + page
-    async with await connect(settings.database_url) as conn:
+    async with await connect(settings.database_url) as conn, transaction(conn):
         result = await pay(
             conn, session_id, form.option, form.method, return_url, BUYER, now
         )
-        match result:
-            case Paying():
-                await conn.commit()
-            case AlreadyPaying():
-                await conn.rollback()  # a double submit: the page shows it
-            case NotPayable(reason=reason):
-                await conn.rollback()
-                match reason:
-                    case "no_session":
-                        return NOT_FOUND
-                    case "unknown_option" | "unknown_method":
-                        return Response("bad form", status_code=400)
-                    case (
-                        "not_quoted"
-                        | "session_over"
-                        | "quote_lapsed"
-                        | "no_route"
-                        | "merchant_not_approved"
-                    ):
-                        pass  # the page shows why, as it now stands
+    match result:
+        case Paying():
+            pass
+        case AlreadyPaying():
+            pass  # a double submit: the page shows it
+        case NotPayable(reason=reason):
+            match reason:
+                case "no_session":
+                    return NOT_FOUND
+                case "unknown_option" | "unknown_method":
+                    return Response("bad form", status_code=400)
+                case (
+                    "not_quoted"
+                    | "session_over"
+                    | "quote_lapsed"
+                    | "no_route"
+                    | "merchant_not_approved"
+                ):
+                    pass  # the page shows why, as it now stands
     return RedirectResponse(page, status_code=303)
 
 
@@ -353,13 +348,9 @@ async def post_another_way(
     session_id = _session_id(request)
     if session_id is None:
         return NOT_FOUND
-    async with await connect(settings.database_url) as conn:
-        result = await pay_another_way(conn, session_id, BUYER, now)
-        match result:
-            case CancelAsked():
-                await conn.commit()
-            case NotCancellable():
-                await conn.rollback()
+    async with await connect(settings.database_url) as conn, transaction(conn):
+        # Cancel asked, or nothing to cancel: the page shows it as it is.
+        await pay_another_way(conn, session_id, BUYER, now)
     return RedirectResponse(_page_url(session_id), status_code=303)
 
 

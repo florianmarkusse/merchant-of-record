@@ -17,7 +17,7 @@ from mor.carriers.accounts import create_carrier_account
 from mor.carriers.fake_client import SIGNATURE_HEADER
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.db.fetch import one_value
 from mor.ids import CarrierAccountId, TrackingNumber
 from mor.messaging.delivery import Candidate
@@ -66,7 +66,7 @@ async def _carrier(
     """A carrier account in the mode asked for, its webhook subscribed at
     the fake as on the carrier's dashboard."""
     base = f"http://mor/_fake/carrier/{carrier_flavour(guard)}/acct"
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         account_id = await create_carrier_account(
             conn,
             CARRIER,
@@ -80,7 +80,6 @@ async def _carrier(
             tracking_mode=mode,
             webhook_secret=CARRIER_SECRET,
         )
-        await conn.commit()
     match mode:
         case CarrierTrackingMode.PUSH_FAT | CarrierTrackingMode.PUSH_THIN:
             payload = "fat" if mode == CarrierTrackingMode.PUSH_FAT else "thin"
@@ -331,7 +330,7 @@ def test_an_event_before_the_label_is_ours_is_matched_once_it_is(
 
 async def _run_only(setup: Setup, consumer: ConsumerName) -> None:
     """The worker, running only `consumer`'s deliveries until none is due."""
-    async with await connect(setup.url, autocommit=True) as worker:
+    async with await connect(setup.url) as worker:
         for _ in range(20):
             due: list[Candidate] = []
             for candidate in await find_candidates(worker, setup.clock[0], 50):
@@ -386,16 +385,15 @@ def test_an_event_decoded_while_its_label_commits_is_matched_by_its_own_fact(
             f"{carrier.base}/tracking", params={"tracking_number": found}
         )
         assert page.status_code == 200
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             stored = await store_inbox(
                 conn, carrier.id, CarrierTrackingMode.POLL, page.content, setup.clock[0]
             )
-            await conn.commit()
         assert isinstance(stored, Stored)
 
         # The decoder's transaction: no shipment has the number yet, so the
         # event is kept unmatched; not committed yet.
-        async with await connect(setup.url) as decoding:
+        async with await connect(setup.url) as decoding, transaction(decoding):
             await decode_inbox(
                 decoding,
                 CarrierInboxStoredV1(
@@ -413,8 +411,6 @@ def test_an_event_decoded_while_its_label_commits_is_matched_by_its_own_fact(
             assert labelled.tracking_number == found
             await _run_only(setup, ConsumerName.CARRIER_EVENT_MATCH)
             assert await _received(setup) == []
-
-            await decoding.commit()
 
         # The stored event's own fact runs the match, which now sees both.
         await _run_only(setup, ConsumerName.CARRIER_EVENT_MATCH)
@@ -471,12 +467,11 @@ def test_webhooks_for_no_pushing_account_or_badly_signed_are_refused(
         assert unknown.status_code == 404
         polling = await _carrier(setup, CarrierTrackingMode.POLL)
         assert await _post_carrier(setup, polling, _fat("TE-1", "TN-1")) == 404
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             await conn.execute(
                 "UPDATE carrier_account SET tracking_mode = 'push_fat' WHERE id = %s",
                 (polling.id,),
             )
-            await conn.commit()
         wrong = await _post_carrier(
             setup, polling, _fat("TE-1", "TN-1"), secret="not-the-secret"
         )

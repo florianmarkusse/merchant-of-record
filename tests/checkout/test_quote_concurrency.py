@@ -22,7 +22,7 @@ from mor.checkout.addresses import Address
 from mor.checkout.flow import Waiting, submit_address
 from mor.checkout.records import AfterPayment, Customs, SessionDraft, SoldLine
 from mor.checkout.sessions import create_session, session_by_id
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.ids import (
     CarrierCode,
     CheckoutSessionId,
@@ -76,7 +76,7 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
     async def body() -> None:
         wired = wire(database_url, lambda: NOW)
         sessions: list[CheckoutSessionId] = []
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await load_market(conn, live_market(), "test", ACTOR, NOW)
             seller = await create_merchant(
                 conn, "Test Shop Co.", "Test Shop", CountryCode("VN"), 100, ACTOR, NOW
@@ -131,9 +131,8 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
             assert isinstance(
                 await submit_address(conn, sessions[0], SG, ENV, NOW), Waiting
             )
-            await conn.commit()
 
-        worker = await connect(database_url, autocommit=True)
+        worker = await connect(database_url)
         completer = await connect(database_url)
         buyer = await connect(database_url)
         try:
@@ -146,30 +145,30 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
             ]
             assert await try_lock_aggregate(worker, candidate)
             lookup_id = ShippingPriceLookupId(candidate.aggregate_id)
-            async with worker.transaction():
+            async with transaction(worker):
                 prepared = await mor.carriers.prices.prepare_rate(
                     worker, lookup_id, NOW
                 )
             assert isinstance(prepared, PriceCall)
             result = await mor.carriers.prices.ask_rate(wired.http, ENV, prepared)
-            await mor.carriers.prices.complete_rate(
-                completer, lookup_id, prepared, result, NOW
-            )
-            await finish_delivery(completer, candidate, NOW)
+            async with transaction(buyer):
+                async with transaction(completer):
+                    await mor.carriers.prices.complete_rate(
+                        completer, lookup_id, prepared, result, NOW
+                    )
+                    await finish_delivery(completer, candidate, NOW)
 
-            # The second buyer's step builds while the price still reads as
-            # open, then commits only after the price's completion has been
-            # announced: the worst order for it.
-            stepping = asyncio.create_task(
-                submit_address(buyer, sessions[1], SG, ENV, NOW)
-            )
-            await asyncio.sleep(SETTLE_S)
-            await completer.commit()
-            await unlock_aggregate(worker, candidate)
-            await stepping
-            for _ in range(5):
-                await drain_once(worker, wired.http, ENV, NOW)
-            await buyer.commit()
+                    # The second buyer's step builds while the price still
+                    # reads as open, then commits only after the price's
+                    # completion has been announced: the worst order for it.
+                    stepping = asyncio.create_task(
+                        submit_address(buyer, sessions[1], SG, ENV, NOW)
+                    )
+                    await asyncio.sleep(SETTLE_S)
+                await unlock_aggregate(worker, candidate)
+                await stepping
+                for _ in range(5):
+                    await drain_once(worker, wired.http, ENV, NOW)
             for _ in range(5):
                 await drain_once(worker, wired.http, ENV, NOW)
 

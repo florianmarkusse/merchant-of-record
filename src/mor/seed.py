@@ -71,7 +71,7 @@ from mor.carriers.records import (
 )
 from mor.checkout.addresses import Address
 from mor.config import Environment, Settings, load_settings
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.duties.lookups import create_vendor_account, vendor_account
 from mor.duties.port import DutyProvider
 from mor.echo.flow import create_echo_account
@@ -557,7 +557,7 @@ async def subscribe_webhooks(
 
 async def _main() -> int:
     settings = load_settings(os.environ)
-    async with await connect(settings.database_url) as conn:
+    async with await connect(settings.database_url) as conn, transaction(conn):
         seeded = await seed_accounts(conn, settings, datetime.now(UTC))
         if isinstance(seeded, SeedInProd):
             print("refused: the seed never runs in prod")
@@ -572,7 +572,6 @@ async def _main() -> int:
         assert not isinstance(psps, SeedInProd)
         banks = await seed_bank_accounts(conn, settings, psps, datetime.now(UTC))
         assert not isinstance(banks, SeedInProd)
-        await conn.commit()
     async with httpx2.AsyncClient() as http:
         unreachable = await subscribe_webhooks(http, settings, seeded)
         if unreachable is None:

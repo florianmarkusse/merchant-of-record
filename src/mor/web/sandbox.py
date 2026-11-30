@@ -36,7 +36,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.dates import format_moment
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.echo.events import VendorStatus
 from mor.echo.flow import create_echo_job
 from mor.echo.inbound import JobNotFound, record_manual_event
@@ -413,11 +413,10 @@ async def create_job(
     form = await read_form(request, CreateJobForm)
     if form is None:
         return Response("bad form", status_code=400)
-    async with await connect(database_url) as conn:
+    async with await connect(database_url) as conn, transaction(conn):
         job_id = await create_echo_job(
             conn, form.account_id, form.message, PERSON, clock()
         )
-        await conn.commit()
     return _back(f"created job {job_id}")
 
 
@@ -430,11 +429,10 @@ async def record_by_hand(
     if form is None:
         return Response("bad form", status_code=400)
     now = clock()
-    async with await connect(database_url) as conn:
+    async with await connect(database_url) as conn, transaction(conn):
         recorded = await record_manual_event(
             conn, form.job_id, EventKind(form.kind), now, PERSON, now
         )
-        await conn.commit()
     if isinstance(recorded, JobNotFound):
         return _back(f"no job {form.job_id}")
     return _back(f"recorded {form.kind} by hand for {form.job_id}")

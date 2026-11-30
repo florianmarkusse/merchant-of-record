@@ -8,7 +8,7 @@ import uuid
 
 from mor.bank.accounts import create_bank_account
 from mor.bank.port import BankProvider
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.db.fetch import one_value
 from mor.ledger.account import BankSuspense, PayoutInTransit
 from mor.messaging.guard import DuplicateGuard
@@ -165,7 +165,7 @@ def test_bank_accounts_are_listed_by_name_whatever_the_case(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             for name in ("Beta", "alpha", "Älfa"):
                 await create_bank_account(
                     conn,
@@ -178,7 +178,6 @@ def test_bank_accounts_are_listed_by_name_whatever_the_case(
                     NOW,
                     VENDOR_TIMEOUT,
                 )
-            await conn.commit()
         for url in ("http://mor/staff/bank", "http://mor/_fake/"):
             text = words((await setup.wired.control.get(url)).text)
             assert text.index("Älfa") < text.index("alpha") < text.index("Beta"), url

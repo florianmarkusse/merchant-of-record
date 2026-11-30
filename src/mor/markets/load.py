@@ -19,7 +19,7 @@ from pathlib import Path
 
 from mor.audit import Actor, ActorKind
 from mor.config import load_settings
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.markets.changes import describe_changes
 from mor.markets.records import MarketSet
 from mor.markets.source import parse, read_texts
@@ -70,14 +70,12 @@ async def _main(directory: Path, write: bool) -> int:
             old = await read_market(conn, previous.id)
         changes = describe_changes(old, market)
         if not write:
-            await conn.rollback()
             _print_changes(changes, previous is not None)
             print("dry run: run again with --write to load")
             return 0
-        result = await load_market(
-            conn, market, git_version(directory), LOADER, datetime.now(UTC)
-        )
-        await conn.commit()
+        version = git_version(directory)
+        async with transaction(conn):
+            result = await load_market(conn, market, version, LOADER, datetime.now(UTC))
     match result:
         case Unchanged(load_id=load_id):
             print(f"unchanged: load {load_id} already holds these files")

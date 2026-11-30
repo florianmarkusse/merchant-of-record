@@ -282,7 +282,9 @@ def _loads_table(loads: list[LoadRow]) -> htpy.Node:
         )
     return htpy.div(class_="scroll")[
         htpy.table(class_="grid")[
-            htpy.tr[htpy.th["Loaded"], htpy.th["Commit"], htpy.th["Load"], htpy.th[""]],
+            htpy.tr[
+                htpy.th["Loaded"], htpy.th["Git commit"], htpy.th["Load"], htpy.th[""]
+            ],
             rows,
         ]
     ]

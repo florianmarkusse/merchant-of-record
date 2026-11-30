@@ -21,7 +21,7 @@ from typing import LiteralString
 
 import httpx2
 
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
 from mor.messaging.delivery import Ran
 from mor.messaging.worker import Failed, drain_once
@@ -71,7 +71,7 @@ async def _worker(run: Run) -> None:
     scripted by the driver) kills its connection as a dead process would,
     and a new worker takes its place."""
     while not run.stop.is_set():
-        conn = await connect(run.url, autocommit=True)
+        conn = await connect(run.url)
         try:
             while not run.stop.is_set():
                 ran = False
@@ -94,9 +94,9 @@ async def _worker(run: Run) -> None:
 async def _monitor(run: Run, checks: Callable[[Connection], Awaitable[None]]) -> None:
     """The run's checks, each round in one REPEATABLE READ snapshot, so
     each sees one moment of the database, ours and the fakes' alike."""
-    async with await connect(run.url, autocommit=True) as conn:
+    async with await connect(run.url) as conn:
         while not run.stop.is_set():
-            async with conn.transaction():
+            async with transaction(conn):
                 await conn.execute(
                     "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
                 )
@@ -136,7 +136,7 @@ UNSTRETCH = "DROP FUNCTION IF EXISTS stretch_for_concurrent_run() CASCADE"
 
 
 async def _stretch(url: str, sql: LiteralString) -> None:
-    async with await connect(url, autocommit=True) as conn:
+    async with await connect(url) as conn, transaction(conn):
         await conn.execute(sql)
 
 
@@ -180,7 +180,7 @@ async def _due(conn: Connection, now: datetime) -> int:
 async def until_quiet(run: Run) -> None:
     """Wait until no delivery is due at the run's time, twice in a row a
     moment apart (one may be open on a worker, not yet handled)."""
-    async with await connect(run.url, autocommit=True) as conn:
+    async with await connect(run.url) as conn:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + QUIET_WITHIN_S
         quiet = 0

@@ -84,7 +84,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from mor.db.connect import SESSION_OPTIONS
+from mor.db.connect import READ_ONLY_OPTIONS, open_connection, transaction
 from mor.db.fetch import one_value
 from mor.fakes.bank import BankFault, credit_payout
 from mor.fakes.hang import Hang
@@ -245,8 +245,8 @@ def sign(secret: str, body: bytes) -> str:
 
 
 async def _connect(database_url: str) -> FakeConnection:
-    return await psycopg.AsyncConnection.connect(
-        database_url, options=f"-c search_path=fake_vendor {SESSION_OPTIONS}"
+    return await open_connection(
+        database_url, f"-c search_path=fake_vendor {READ_ONLY_OPTIONS}"
     )
 
 
@@ -629,7 +629,7 @@ async def handle_setup(request: Request, database_url: str) -> Response:
         body = msgspec.json.decode(await request.body(), type=SetupBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         await conn.execute(
             """
             INSERT INTO psp_fake_account
@@ -651,7 +651,6 @@ async def handle_setup(request: Request, database_url: str) -> Response:
                 body.webhook_payload,
             ),
         )
-        await conn.commit()
     return Response(status_code=204)
 
 
@@ -665,14 +664,13 @@ async def handle_create(
         return _error(400, "invalid_body")
     key = request.headers.get("idempotency-key")
     base = _base(request)
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         known = await _account(conn, account)
         if known is None:
             return _error(404, "unknown_account")
         keyed = known.keyed
         fault = await _take_fault(conn, account, "create")
         if fault == "fail_500":
-            await conn.commit()
             return _error(500, "internal_error")
         declined = fault == "decline"
         expires = clock() + QR_LIFETIME if body.method == "qr" else None
@@ -721,7 +719,6 @@ async def handle_create(
             status = 200
         assert row is not None
         psp_payment = _payment(row, base)
-        await conn.commit()
     if fault == "fail_500_after_work":
         return _error(500, "internal_error")
     if fault == "timeout_after_work":
@@ -737,8 +734,8 @@ async def handle_find(request: Request, database_url: str, hang: Hang) -> Respon
         return _error(400, "reference_required")
     base = _base(request)
     async with await _connect(database_url) as conn:
-        fault = await _take_fault(conn, request.path_params["account"], "get")
-        await conn.commit()
+        async with transaction(conn):
+            fault = await _take_fault(conn, request.path_params["account"], "get")
         if fault in ("fail_500", "fail_500_after_work"):
             return _error(500, "internal_error")
         rows = await _payment_rows(
@@ -762,8 +759,8 @@ async def handle_find(request: Request, database_url: str, hang: Hang) -> Respon
 async def handle_get(request: Request, database_url: str, hang: Hang) -> Response:
     account = request.path_params["account"]
     async with await _connect(database_url) as conn:
-        fault = await _take_fault(conn, account, "get")
-        await conn.commit()
+        async with transaction(conn):
+            fault = await _take_fault(conn, account, "get")
         if fault in ("fail_500", "fail_500_after_work"):
             return _error(500, "internal_error")
         psp_payment = await _read_payment(
@@ -791,14 +788,13 @@ async def handle_capture(
         return _error(400, "invalid_body")
     key = request.headers.get("idempotency-key")
     base = _base(request)
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         known = await _account(conn, account)
         if known is None:
             return _error(404, "unknown_account")
         keyed = known.keyed
         fault = await _take_fault(conn, account, "capture")
         if fault == "fail_500":
-            await conn.commit()
             return _error(500, "internal_error")
         psp_payment = await _lock_payment(
             conn, account, request.path_params["payment_id"], base
@@ -821,7 +817,6 @@ async def handle_capture(
         elif psp_payment.status != "authorised" or body.amount_minor != (
             psp_payment.amount_minor
         ):
-            await conn.commit()
             return _error(409, "not_capturable", psp_payment)
         else:
             psp_payment = await _set_status(conn, psp_payment, "captured", base)
@@ -829,7 +824,6 @@ async def handle_capture(
             await _record_event(
                 conn, account, psp_payment, "captured", "once", outgoing, clock
             )
-        await conn.commit()
     if fault == "fail_500_after_work":
         return _error(500, "internal_error")
     if fault == "timeout_after_work":
@@ -846,10 +840,9 @@ async def handle_cancel(
 ) -> Response:
     account = request.path_params["account"]
     base = _base(request)
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, account, "cancel")
         if fault == "fail_500":
-            await conn.commit()
             return _error(500, "internal_error")
         psp_payment = await _lock_payment(
             conn, account, request.path_params["payment_id"], base
@@ -857,13 +850,11 @@ async def handle_cancel(
         if psp_payment is None:
             return _error(404, "unknown_payment")
         if psp_payment.status not in ("requires_action", "authorised"):
-            await conn.commit()
             return _error(409, "already_final", psp_payment)
         psp_payment = await _set_status(conn, psp_payment, "cancelled", base)
         await _record_event(
             conn, account, psp_payment, "cancelled", "once", outgoing, clock
         )
-        await conn.commit()
     if fault == "fail_500_after_work":
         return _error(500, "internal_error")
     if fault == "timeout_after_work":
@@ -924,7 +915,7 @@ async def handle_release(
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     base = _base(request)
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         psp_payment = await _lock_payment(
             conn, account, request.path_params["payment_id"], base
         )
@@ -933,7 +924,6 @@ async def handle_release(
         event = await _release(
             conn, account, psp_payment, body.outcome, body.push, base, outgoing, clock
         )
-        await conn.commit()
     if event is None:
         return _error(409, "not_waiting", psp_payment)
     return _json(event)
@@ -948,7 +938,7 @@ async def handle_redeliver(
         body = msgspec.json.decode(raw or b"{}", type=RedeliverBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         rows = await _event_rows(
             conn,
             """
@@ -971,7 +961,6 @@ async def handle_redeliver(
             )
             if push == "delivered":
                 delivered += 1
-        await conn.commit()
     return JSONResponse({"redelivered": delivered})
 
 
@@ -1190,7 +1179,7 @@ async def _answer(
 ) -> Response:
     """The buyer's choice, released as the PSP's news; then back to the
     merchant's return_url."""
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         async with conn.cursor(row_factory=class_row(_HostedRow)) as cur:
             await cur.execute(
                 "SELECT account, return_url FROM psp_fake_payment WHERE id = %s",
@@ -1206,7 +1195,6 @@ async def _answer(
         await _release(
             conn, account, psp_payment, outcome, "once", base, outgoing, clock
         )
-        await conn.commit()
     return RedirectResponse(return_url, status_code=303)
 
 
@@ -1234,7 +1222,7 @@ async def handle_cut_settlement(
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     faults = set(body.faults)
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         cur = await conn.execute(
             "SELECT 1 FROM psp_fake_account WHERE name = %s FOR UPDATE", (account,)
         )
@@ -1446,7 +1434,6 @@ async def handle_cut_settlement(
                 bank_faults = frozenset(body.bank_faults)
             await credit_payout(conn, account, currency, batch_id, net, bank_faults)
             made.append(batch_id)
-        await conn.commit()
     return _json({"batches": made})
 
 
@@ -1511,9 +1498,8 @@ async def _batch_lines(conn: FakeConnection, batch_id: str) -> list[_BatchLineRo
 
 
 async def _read_fault(conn: FakeConnection, account: str) -> Fault | None:
-    fault = await _take_fault(conn, account, "settlements")
-    await conn.commit()
-    return fault
+    async with transaction(conn):
+        return await _take_fault(conn, account, "settlements")
 
 
 async def handle_list_files(
@@ -1686,13 +1672,12 @@ async def handle_script_fault(request: Request, database_url: str) -> Response:
         body = msgspec.json.decode(await request.body(), type=FaultBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         await conn.execute(
             "INSERT INTO psp_fake_fault_next (account, operation, fault)"
             " VALUES (%s, %s, %s)",
             (body.account, body.operation, body.fault),
         )
-        await conn.commit()
     return Response(status_code=204)
 
 

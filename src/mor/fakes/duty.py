@@ -30,7 +30,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from mor.db.connect import SESSION_OPTIONS
+from mor.db.connect import READ_ONLY_OPTIONS, open_connection, transaction
 from mor.fakes.hang import Hang
 
 
@@ -75,8 +75,8 @@ type FakeConnection = psycopg.AsyncConnection[TupleRow]
 
 
 async def _connect(database_url: str) -> FakeConnection:
-    return await psycopg.AsyncConnection.connect(
-        database_url, options=f"-c search_path=fake_vendor {SESSION_OPTIONS}"
+    return await open_connection(
+        database_url, f"-c search_path=fake_vendor {READ_ONLY_OPTIONS}"
     )
 
 
@@ -124,10 +124,9 @@ async def handle_ask(
         body = msgspec.json.decode(await request.body(), type=AskBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn)
         if fault == "fail_500":
-            await conn.commit()
             return _error(500, "internal_error")
         await conn.execute(
             """
@@ -144,7 +143,6 @@ async def handle_ask(
             ),
         )
         duty, tax = await _formulas(conn, body.destination, body.hs_code)
-        await conn.commit()
     match fault:
         case "timeout_after_work":
             await hang()
@@ -173,7 +171,7 @@ async def handle_set_rate(request: Request, database_url: str) -> Response:
         body = msgspec.json.decode(await request.body(), type=RateBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         await conn.execute(
             """
             INSERT INTO duty_rate
@@ -185,7 +183,6 @@ async def handle_set_rate(request: Request, database_url: str) -> Response:
             """,
             (body.destination, body.hs_prefix, body.duty, body.tax),
         )
-        await conn.commit()
     return Response(status_code=204)
 
 
@@ -194,9 +191,8 @@ async def handle_script_fault(request: Request, database_url: str) -> Response:
         body = msgspec.json.decode(await request.body(), type=FaultBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         await conn.execute("INSERT INTO duty_fault (fault) VALUES (%s)", (body.fault,))
-        await conn.commit()
     return Response(status_code=204)
 
 

@@ -1,0 +1,16 @@
+id: transaction-only-in-callers
+valid:
+  - |
+    async def transaction(conn):
+        yield
+  - await record_transaction(conn)
+invalid:
+  - |
+    async with transaction(conn):
+        pass
+  - |
+    async with transaction(run.conn) as tx:
+        pass
+  - |
+    async with mor.db.connect.transaction(conn):
+        pass

@@ -84,7 +84,7 @@ from starlette.routing import Route
 from weasyprint import HTML
 from weasyprint.urls import URLFetcher
 
-from mor.db.connect import SESSION_OPTIONS
+from mor.db.connect import READ_ONLY_OPTIONS, open_connection, transaction
 from mor.db.fetch import one_value
 from mor.fakes.hang import Hang
 
@@ -358,8 +358,8 @@ def script_of(receiver_line1: str) -> Script:
 
 
 async def _connect(database_url: str) -> FakeConnection:
-    return await psycopg.AsyncConnection.connect(
-        database_url, options=f"-c search_path=fake_vendor {SESSION_OPTIONS}"
+    return await open_connection(
+        database_url, f"-c search_path=fake_vendor {READ_ONLY_OPTIONS}"
     )
 
 
@@ -442,10 +442,9 @@ async def handle_ask(
         body = msgspec.json.decode(await request.body(), type=AskBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "rate")
         if fault == "fail_500":
-            await conn.commit()
             return _error(500, "internal_error")
         await conn.execute(
             """
@@ -467,7 +466,6 @@ async def handle_ask(
             ),
         )
         rate = await _rate(conn, body.service, body.destination)
-        await conn.commit()
     currency = rate.currency
     parts = _parts(rate, billed_half_kilos(body))
     valid_until = rate.valid_until
@@ -511,7 +509,7 @@ async def handle_set_rate(request: Request, database_url: str) -> Response:
         body = msgspec.json.decode(await request.body(), type=RateBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         await conn.execute(
             """
             INSERT INTO carrier_rate
@@ -537,7 +535,6 @@ async def handle_set_rate(request: Request, database_url: str) -> Response:
                 body.valid_until,
             ),
         )
-        await conn.commit()
     return Response(status_code=204)
 
 
@@ -548,12 +545,11 @@ async def handle_script_fault(request: Request, database_url: str) -> Response:
         return _error(400, "invalid_body")
     if body.fault not in OPERATION_FAULTS[body.operation]:
         return _error(400, "fault_not_for_operation")
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         await conn.execute(
             "INSERT INTO carrier_fault (fault, operation) VALUES (%s, %s)",
             (body.fault, body.operation),
         )
-        await conn.commit()
     return Response(status_code=204)
 
 
@@ -674,19 +670,16 @@ async def handle_book(
     key = request.headers.get("idempotency-key")
     if flavour == "keyed" and not key:
         return _error(400, "idempotency_key_required")
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "book")
         if fault == "fail_500":
-            await conn.commit()
             return _error(500, "internal_error")
         if flavour == "keyed" and key is not None:
             earlier = await _keyed_label(conn, account, key)
             if earlier is not None:
-                await conn.commit()
                 return _label_json(earlier, 201)
         refused = _refusal(body)
         if refused is not None:
-            await conn.commit()
             return refused
         tracking_number = await _new_id(conn, "FK")
         export_declaration_no = await _new_id(conn, "EX")
@@ -733,7 +726,6 @@ async def handle_book(
             earlier = await _keyed_label(conn, account, key)
             assert earlier is not None
             answer = earlier
-        await conn.commit()
     match fault:
         case "fail_500_after_work":
             return _error(500, "internal_error")
@@ -760,8 +752,8 @@ async def handle_find(request: Request, database_url: str, hang: Hang) -> Respon
     if not reference:
         return _error(400, "reference_required")
     async with await _connect(database_url) as conn:
-        fault = await _take_fault(conn, "find")
-        await conn.commit()
+        async with transaction(conn):
+            fault = await _take_fault(conn, "find")
         if fault == "fail_500":
             return _error(500, "internal_error")
         cur = await conn.execute(
@@ -799,10 +791,9 @@ async def handle_cancel(request: Request, database_url: str, hang: Hang) -> Resp
         return _error(404, "unknown_flavour")
     if flavour != "cancellable":
         return _error(405, "not_cancellable")
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "cancel")
         if fault == "fail_500":
-            await conn.commit()
             return _error(500, "internal_error")
         cur = await conn.execute(
             """
@@ -813,7 +804,6 @@ async def handle_cancel(request: Request, database_url: str, hang: Hang) -> Resp
             (request.path_params["account"], request.path_params["tracking_number"]),
         )
         cancelled = await cur.fetchone()
-        await conn.commit()
     if cancelled is None:
         return _error(404, "not_found")
     match fault:
@@ -845,7 +835,7 @@ async def handle_subscribe(request: Request, database_url: str) -> Response:
         body = msgspec.json.decode(await request.body(), type=WebhookBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         await conn.execute(
             """
             INSERT INTO carrier_webhook (flavour, account, url, secret, payload)
@@ -862,7 +852,6 @@ async def handle_subscribe(request: Request, database_url: str) -> Response:
                 body.payload,
             ),
         )
-        await conn.commit()
     return Response(status_code=204)
 
 
@@ -993,71 +982,71 @@ async def handle_release(
     if body.all and body.step is not None:
         return _error(400, "step_or_all")
     async with await _connect(database_url) as conn:
-        async with conn.cursor(row_factory=class_row(_LabelRow)) as cur:
-            await cur.execute(
-                """
-                SELECT s.reference, s.state::text AS state,
-                       s.script::text AS script, s.created_at,
-                       array(SELECT step FROM carrier_track_event e
-                             WHERE e.tracking_number = s.tracking_number)
-                         AS released
-                FROM carrier_shipment s
-                WHERE s.flavour = %s AND s.account = %s
-                  AND s.tracking_number = %s
-                FOR UPDATE
-                """,
-                (flavour, account, body.tracking_number),
-            )
-            label = await cur.fetchone()
-        if label is None:
-            return _error(404, "unknown_tracking_number")
-        if label.state == "cancelled":
-            return _error(409, "label_cancelled")
-        script = _script(label.script)
-        steps = _steps_to_release(body, script, label.released)
-        if isinstance(steps, JSONResponse):
-            return steps
-        webhook = await _webhook(conn, flavour, account)
-        events: list[TrackEvent] = []
-        for step in steps:
-            event = TrackEvent(
-                id=await _new_id(conn, "TE"),
-                tracking_number=body.tracking_number,
-                reference=label.reference,
-                code=SCRIPTS[script][step],
-                occurred_at=label.created_at + STEP_GAP * (step + 1),
-            )
-            # `failed` until pushed, so a crash before the push leaves it
-            # to a redelivery.
-            await conn.execute(
-                """
-                INSERT INTO carrier_track_event
-                  (id, tracking_number, step, code, occurred_at, released_at,
-                   push)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                """,
-                (
-                    event.id,
-                    event.tracking_number,
-                    step,
-                    event.code,
-                    event.occurred_at,
-                    clock(),
-                    "not_subscribed" if webhook is None else "failed",
-                ),
-            )
-            events.append(event)
-        await conn.commit()
+        async with transaction(conn):
+            async with conn.cursor(row_factory=class_row(_LabelRow)) as cur:
+                await cur.execute(
+                    """
+                    SELECT s.reference, s.state::text AS state,
+                           s.script::text AS script, s.created_at,
+                           array(SELECT step FROM carrier_track_event e
+                                 WHERE e.tracking_number = s.tracking_number)
+                             AS released
+                    FROM carrier_shipment s
+                    WHERE s.flavour = %s AND s.account = %s
+                      AND s.tracking_number = %s
+                    FOR UPDATE
+                    """,
+                    (flavour, account, body.tracking_number),
+                )
+                label = await cur.fetchone()
+            if label is None:
+                return _error(404, "unknown_tracking_number")
+            if label.state == "cancelled":
+                return _error(409, "label_cancelled")
+            script = _script(label.script)
+            steps = _steps_to_release(body, script, label.released)
+            if isinstance(steps, JSONResponse):
+                return steps
+            webhook = await _webhook(conn, flavour, account)
+            events: list[TrackEvent] = []
+            for step in steps:
+                event = TrackEvent(
+                    id=await _new_id(conn, "TE"),
+                    tracking_number=body.tracking_number,
+                    reference=label.reference,
+                    code=SCRIPTS[script][step],
+                    occurred_at=label.created_at + STEP_GAP * (step + 1),
+                )
+                # `failed` until pushed, so a crash before the push leaves
+                # it to a redelivery.
+                await conn.execute(
+                    """
+                    INSERT INTO carrier_track_event
+                      (id, tracking_number, step, code, occurred_at, released_at,
+                       push)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        event.id,
+                        event.tracking_number,
+                        step,
+                        event.code,
+                        event.occurred_at,
+                        clock(),
+                        "not_subscribed" if webhook is None else "failed",
+                    ),
+                )
+                events.append(event)
         released: list[Released] = []
         for event in events:
             push: Push = "not_subscribed"
             if webhook is not None:
                 push = await _push(webhook, event, body.push, outgoing)
-                await conn.execute(
-                    "UPDATE carrier_track_event SET push = %s WHERE id = %s",
-                    (push, event.id),
-                )
-                await conn.commit()
+                async with transaction(conn):
+                    await conn.execute(
+                        "UPDATE carrier_track_event SET push = %s WHERE id = %s",
+                        (push, event.id),
+                    )
             released.append(Released(event, push))
     return Response(
         msgspec.json.encode(ReleaseAnswer(released)), media_type="application/json"
@@ -1097,11 +1086,11 @@ async def handle_redeliver(
         # Newest first: an older event arrives after a newer one.
         for row in rows:
             push = await _push(webhook, _event(row), "once", outgoing)
-            await conn.execute(
-                "UPDATE carrier_track_event SET push = %s WHERE id = %s",
-                (push, row.id),
-            )
-            await conn.commit()
+            async with transaction(conn):
+                await conn.execute(
+                    "UPDATE carrier_track_event SET push = %s WHERE id = %s",
+                    (push, row.id),
+                )
             if push == "delivered":
                 delivered += 1
     return JSONResponse({"redelivered": delivered})
@@ -1117,8 +1106,8 @@ async def handle_tracking(request: Request, database_url: str, hang: Hang) -> Re
     if not tracking_number:
         return _error(400, "tracking_number_required")
     async with await _connect(database_url) as conn:
-        fault = await _take_fault(conn, "track")
-        await conn.commit()
+        async with transaction(conn):
+            fault = await _take_fault(conn, "track")
         if fault == "fail_500":
             return _error(500, "internal_error")
         known = await conn.execute(

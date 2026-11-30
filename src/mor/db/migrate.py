@@ -21,7 +21,7 @@ from typing import Literal
 from psycopg.rows import class_row
 
 from mor.config import load_settings
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
 
 
@@ -124,8 +124,8 @@ async def migrate(
     """Apply pending files, each in its own committed transaction. A failing
     file raises (a broken migration is a bug); only its own transaction is
     rolled back.
-    Unlike persistence functions, this commits: it is a runner, not a step
-    inside someone else's transaction.
+    Unlike persistence functions, this opens its transactions: it is a
+    runner, not a step inside someone else's.
 
     Only a database that sorts text by code point (`builtin`, `C.UTF-8`) is
     migrated, so dev, the tests and prod sort alike and no OS upgrade can
@@ -137,28 +137,26 @@ async def migrate(
         None,
         str,
     )
-    await conn.rollback()
     if locale != "b C.UTF-8":
         return MigrationRefused("wrong_locale", locale)
     await conn.execute("SELECT pg_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
-    await conn.commit()
     try:
-        await conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS schema_migration (
-              version     int PRIMARY KEY,
-              name        text NOT NULL,
-              sha256      text NOT NULL,
-              applied_at  timestamptz NOT NULL
+        async with transaction(conn):
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS schema_migration (
+                  version     int PRIMARY KEY,
+                  name        text NOT NULL,
+                  sha256      text NOT NULL,
+                  applied_at  timestamptz NOT NULL
+                )
+                """
             )
-            """
-        )
         async with conn.cursor(row_factory=class_row(AppliedMigration)) as cur:
             await cur.execute(
                 "SELECT version, name, sha256 FROM schema_migration ORDER BY version"
             )
             applied = await cur.fetchall()
-        await conn.commit()
 
         pending = pending_migrations(files, applied)
         if isinstance(pending, MigrationRefused):
@@ -166,31 +164,27 @@ async def migrate(
 
         done: list[str] = []
         for file in pending:
-            # bytes, not str: psycopg types its query as LiteralString,
-            # which a file's text cannot be. A query without parameters may
-            # hold several statements.
-            await conn.execute(file.sql.encode("utf-8"))
-            await conn.execute(
-                """
-                INSERT INTO schema_migration (version, name, sha256, applied_at)
-                VALUES (%(version)s, %(name)s, %(sha256)s, %(applied_at)s)
-                """,
-                {
-                    "version": file.version,
-                    "name": file.name,
-                    "sha256": file.sha256,
-                    "applied_at": now,
-                },
-            )
-            await conn.commit()
+            async with transaction(conn):
+                # bytes, not str: psycopg types its query as LiteralString,
+                # which a file's text cannot be. A query without parameters
+                # may hold several statements.
+                await conn.execute(file.sql.encode("utf-8"))
+                await conn.execute(
+                    """
+                    INSERT INTO schema_migration (version, name, sha256, applied_at)
+                    VALUES (%(version)s, %(name)s, %(sha256)s, %(applied_at)s)
+                    """,
+                    {
+                        "version": file.version,
+                        "name": file.name,
+                        "sha256": file.sha256,
+                        "applied_at": now,
+                    },
+                )
             done.append(file.name)
         return Migrated(tuple(done))
     finally:
-        # Ends a failed file's transaction (a no-op after a commit), so the
-        # unlock can run; the exception then carries on.
-        await conn.rollback()
         await conn.execute("SELECT pg_advisory_unlock(%s)", (MIGRATION_LOCK_KEY,))
-        await conn.commit()
 
 
 async def _main(directory: Path) -> int:

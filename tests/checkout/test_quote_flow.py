@@ -28,7 +28,7 @@ from mor.checkout.records import (
     SoldLine,
 )
 from mor.checkout.sessions import create_session, session_by_id
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.ids import (
     CarrierCode,
     CheckoutSessionId,
@@ -119,7 +119,7 @@ async def _with_setup(
 ) -> None:
     clock = [NOW]
     wired = wire(url, lambda: clock[0])
-    async with await connect(url) as conn:
+    async with await connect(url) as conn, transaction(conn):
         await load_market(conn, market or quote_market(), "test", ACTOR, NOW)
         seller = await create_merchant(
             conn, "Test Shop Co.", "Test Shop", CountryCode("VN"), 100, ACTOR, NOW
@@ -152,7 +152,6 @@ async def _with_setup(
             timedelta(hours=24),
             PriceExpiry.CARRIER_FIRST,
         )
-        await conn.commit()
     try:
         await body(
             Setup(
@@ -171,7 +170,7 @@ async def _post(setup: Setup, path: str, data: dict[str, str]) -> httpx2.Respons
 
 
 async def _drain(setup: Setup) -> None:
-    async with await connect(setup.url, autocommit=True) as worker:
+    async with await connect(setup.url) as worker:
         for _ in range(10):
             if not await drain_once(worker, setup.wired.http, ENV, setup.clock[0]):
                 return

@@ -126,7 +126,7 @@ async def pay(
 ) -> Paying | AlreadyPaying | NotPayable:
     """Under the session's lock: is this quote still payable? Then the
     attempt and the fact that starts it, and the session `paying`. Never
-    commits; the caller commits on `Paying`, and rolls back otherwise."""
+    commits; every refusal comes before the first write."""
     session = await lock_session(conn, session_id)
     if session is None:
         return NotPayable("no_session")

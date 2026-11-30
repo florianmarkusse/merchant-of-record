@@ -12,7 +12,7 @@ import httpx2
 
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.echo.flow import (
     create_echo_account,
     create_echo_job,
@@ -64,13 +64,13 @@ async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> Non
     )
     async with (
         httpx2.AsyncClient(transport=network) as http,
-        await connect(url, autocommit=True) as worker,
+        await connect(url) as worker,
     ):
         await body(Setup(url=url, http=http, network=network, worker=worker))
 
 
 async def _job(setup: Setup, provider: EchoProvider) -> uuid.UUID:
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         account_id = await create_echo_account(
             conn,
             provider,
@@ -78,7 +78,6 @@ async def _job(setup: Setup, provider: EchoProvider) -> uuid.UUID:
             timedelta(milliseconds=200),
         )
         job_id = await create_echo_job(conn, account_id, "hello", ACTOR, NOW)
-        await conn.commit()
     return job_id
 
 

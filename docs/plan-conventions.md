@@ -7,8 +7,8 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 
 ## Where this stands
 
-Steps 1 and 2 are built and pushed (`1a152a4`); nothing is deployed, there
-is no server. **Next: step 3**, after a look at the last soak.
+Steps 1 to 3 are built and pushed; nothing is deployed, there is no
+server. **Next: step 4a**, after a look at the last soak.
 
 - Waits on the user, blocking nothing: dropping `mor_dev_libc` and `mor_sandbox_libc`; and
   whether `recruitment` gets the two test cluster rules of `postgresql.md`
@@ -16,8 +16,10 @@ is no server. **Next: step 3**, after a look at the last soak.
   scheduler, and resumes paused backends before any lock).
 - Before starting: the last soak
   (`~/.local/state/mor-soak/logs`). The first full one on the test cluster,
-  over the concurrent runs (`shipment-runs`) and with the 45 minute guard of
-  `properties`, starts 01-Dec-2026 01:00 UTC. A finding in it comes first,
+  over the concurrent runs (`shipment-runs`), with the 45 minute guard of
+  `properties` and over step 3, starts 01-Dec-2026 01:00 UTC. The one
+  before it (30-Nov-2026) found nothing, but its `properties` was cut off
+  by the 30 minute guard. A finding in it comes first,
   and a target near its guard means the cluster is slower on a full budget
   than measured (step 2). A quick one, 50 examples a target, passed on
   `cf37cda`.
@@ -75,6 +77,14 @@ holds as written until decided.
 - **The worked example** (`postgresql.md`) is this project's
   `plan-architecture.md` §1 and §4, which follow the rules on locks but
   not yet those on order (step 4).
+- **How the helper begins** (the candidate's message says `postgresql.md`
+  gives it, which it does not). To propose there: step 3's autocommit
+  connections, read-only outside `transaction`, and `tx.force_rollback`
+  for a refusal after a write. Nothing waits on it.
+- **The candidate `only-transaction-begins-or-commits`** matches any string
+  starting with "Commit", such as a table heading; ours became "Git
+  commit". To propose: match only strings that are the whole statement.
+  Nothing waits on it.
 
 ## 1. Serial replay, and the checks that pass already (built)
 
@@ -110,31 +120,34 @@ checkout has its own, and `mor_test` is the one name; the browser suite's
 - `deadlock_timeout` is PostgreSQL's default and paused backends are resumed
   before the run lock, both until step 5.
 
-## 3. The transaction helper
+## 3. The transaction helper (built)
 
-`only-transaction-begins-or-commits` finds 106 places in `src` (`1a152a4`;
-24 in the whole tree are echo's) and 222 with the tests (`0028715`). Most
-are in `fakes/psp.py` 17, `fakes/carrier.py` 16, `web/buyer.py` 10,
-`web/api.py` 10, `db/migrate.py` 6. The migration runner takes session locks
-and commits per file, so it needs autocommit connections too, and
-`tests/db/test_migrate.py` and `tests/conftest.py` open theirs without
-`connect`. `empty_tables` (`tests/helpers.py`) ends in a `VACUUM`, which
-runs in no transaction.
+`src/mor/db/connect.py`: `connect` always opens autocommit, and
+`transaction(conn)` is the only code that begins, commits or rolls back,
+so it is the one place that marks a step's boundaries for the scheduler.
 
-- `mor.db.connect.connect` always opens autocommit; `transaction(conn)`
-  (an async context manager on psycopg's) is the only code that begins or
-  commits. The worker already works so.
-- A returned failure after a write rolls back with `raise
-  psycopg.Rollback()` inside the block, and the response is built after
-  it. The handlers read in the audit already roll back wherever they
-  return a failure after a write (`web/api.py`, `web/buyer.py`).
-- Reads outside a transaction see each statement's own snapshot, as under
-  `READ COMMITTED` today.
-- Our rule `commit-only-in-callers` is replaced. "Persistence functions
-  never commit" then means they never open `transaction` either; its
-  successor keeps the list of callers.
-- Before the scheduler: it is the one place that marks a step's
-  boundaries.
+- **Read-only outside `transaction`.** The session's
+  `default_transaction_read_only` is on and `transaction` begins `READ
+  WRITE`, so PostgreSQL refuses a write outside it, and a row lock, which
+  would be gone as soon as it was taken. A forgotten `transaction` then
+  fails at its first write, where autocommit would have committed each
+  statement alone. Session advisory locks and `LISTEN` work outside it.
+- **A transaction inside another is refused**: psycopg would make it a
+  savepoint, whose end commits nothing.
+- **A refusal after a write** sets `tx.force_rollback = True`. Not `raise
+  psycopg.Rollback()`: pyright takes a raise in the block to leave the
+  function, so after the block it has dropped the refused case and leaves
+  the code for it unchecked (checked 01-Dec-2026). A test fails for each
+  of the five that are left out. A refusal before the first write just
+  returns.
+- Reads outside a transaction see each statement's own snapshot, as inside
+  one (`READ COMMITTED`).
+- Three rules hold it: the candidate `only-transaction-begins-or-commits`,
+  copied; `connections-are-autocommit` (psycopg's own `transaction()`, or
+  a connection left at its default); and `transaction-only-in-callers`,
+  which lists the callers. Only `src/mor/fakes/echo.py` is ignored; the
+  echo tests open their connections with `connect`, so they are converted.
+- Each was tried by planting what it must catch.
 
 ## 4. Order, clock, randomness, ids
 
@@ -213,6 +226,12 @@ without one were read by hand, and none decides by order.
 what is still to convert. 15 findings in 9 files, all tests, among them
 `tests/concurrent/run.py` and the payment fuzzer's double submit. Each
 goes onto the scheduler or is pinned as a two-connection test.
+
+The fake PSP pushes its webhook inside its own transaction
+(`fakes/psp.py`, `_record_event` and `handle_redeliver`), an outside call
+under a row lock, which `transaction` is not for; the fake carrier commits
+first. Under the scheduler the webhook's statements would gate while the
+fake's lock is held, so it is changed here, before the fakes are gated.
 
 Two changes in `tests/cluster.py` belong to this step (`postgresql.md`, Test
 Cluster):

@@ -1,0 +1,23 @@
+id: connections-are-autocommit
+valid:
+  - await connect(database_url)
+  - |
+    async with transaction(conn):
+        pass
+  - |
+    async with mor.db.connect.transaction(conn):
+        pass
+  - "psycopg.connect(url, autocommit=True)"
+  - "await psycopg.AsyncConnection.connect(url, autocommit=True, options=options)"
+  - |
+    async def transaction(conn):
+        async with conn.transaction() as tx:
+            yield tx
+invalid:
+  - psycopg.connect(url)
+  - "await psycopg.AsyncConnection.connect(url, options=options)"
+  - "await psycopg.AsyncConnection.connect(url, autocommit=False)"
+  - await conn.set_autocommit(False)
+  - |
+    async with conn.transaction():
+        pass

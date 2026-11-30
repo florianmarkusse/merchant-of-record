@@ -30,9 +30,10 @@ The checks that run after every change (ruff, pyright strict, vulture,
 Slice 5 is done, 6a is built and 6b is being built.
 
 First, before 6b step 3: **the shared conventions**
-(`plan-conventions.md`), steps 1 to 5: serial replay and a test
-cluster per checkout (both built), the transaction helper, then order,
-clock, randomness and ids that replay, then the scheduler for parallel runs (`plan-replay.md`). 6b's
+(`plan-conventions.md`), steps 1 to 5: serial replay, a test cluster
+per checkout and the transaction helper (all built), then order, clock,
+randomness and ids that replay, then the scheduler for parallel runs
+(`plan-replay.md`). 6b's
 remaining steps are then written under these rules. Its step 6 runs beside
 the slices.
 

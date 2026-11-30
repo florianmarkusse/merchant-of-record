@@ -6,7 +6,7 @@ address here is made up."""
 import asyncio
 import uuid
 
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.db.fetch import one_value
 from mor.messaging.guard import DuplicateGuard
 from mor.provider_accounts import ProviderAccountKind
@@ -46,9 +46,8 @@ async def _settled_with(setup: Setup, fault: str) -> None:
     """A paid order, then a settlement cut on the sandbox page and read."""
     await approve_at_the_psp(setup)
     await drain(setup)
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         await start_settlement_reading(conn, setup.shop.account.id, ACTOR, NOW)
-        await conn.commit()
     cut = await setup.wired.control.post(
         "http://mor/_fake/sandbox/settlement",
         data={"account_id": str(setup.shop.account.id), "fault": fault},
@@ -64,7 +63,7 @@ def test_psp_accounts_are_listed_by_name_whatever_the_case(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             for name in ("Beta", "alpha", "Älfa"):
                 await create_psp_account(
                     conn,
@@ -81,7 +80,6 @@ def test_psp_accounts_are_listed_by_name_whatever_the_case(
                     WIRING.settlement_mode,
                     NOW,
                 )
-            await conn.commit()
         for url in ("http://mor/staff/settlement", "http://mor/_fake/"):
             text = words((await setup.wired.control.get(url)).text)
             assert text.index("Älfa") < text.index("alpha") < text.index("Beta"), url

@@ -14,7 +14,7 @@ from mor.bank.matching import (
     lock_bank_account,
 )
 from mor.bank.port import BankAccount
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.fakes.bank import CHARGE_MINOR, DEBIT_MINOR, UNANNOUNCED_MINOR
 from mor.ids import BankEntryId, SettlementPayoutId
 from mor.ledger.account import Bank, BankSuspense, PayoutInTransit
@@ -129,7 +129,7 @@ def test_a_credit_without_its_reference_stays_in_suspense_for_a_person(
         assert await amount_in(setup, PayoutInTransit(setup.shop.account.id)) == net
 
         # A person links it: booked as a rule's match would be.
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             cur = await conn.execute("SELECT id FROM bank_entry")
             entry_id = BankEntryId((await cur.fetchall())[0][0])
             cur = await conn.execute("SELECT id FROM settlement_payout")
@@ -139,17 +139,15 @@ def test_a_credit_without_its_reference_stays_in_suspense_for_a_person(
                 await link(conn, account, entry_id, payout_id, ACTOR, setup.clock[0])
                 == Linked()
             )
-            await conn.commit()
         assert await amount_in(setup, BankSuspense(bank.id)) == 0
         assert await amount_in(setup, PayoutInTransit(setup.shop.account.id)) == 0
 
         # Linked once: a second link is refused and books nothing.
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             account = await lock_bank_account(conn, bank.id)
             again = await link(
                 conn, account, entry_id, payout_id, ACTOR, setup.clock[0]
             )
-            await conn.commit()
         assert isinstance(again, NotLinkable)
         assert await _matches(setup) == 1
 

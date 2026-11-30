@@ -20,7 +20,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.dates import format_moment
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.ids import MerchantSku
 from mor.merchants.classifications import (
     SkuClassification,
@@ -75,11 +75,10 @@ async def set_code(request: Request, database_url: str, now: datetime) -> Respon
     hs_code = parse_our_code(form.hs_code)
     if hs_code is None:
         return _back("not classified: an HS code is 6 to 10 digits")
-    async with await connect(database_url) as conn:
+    async with await connect(database_url) as conn, transaction(conn):
         if await read_merchant(conn, merchant_id) is None:
             return Response("no such merchant", status_code=404)
         await classify(conn, merchant_id, MerchantSku(sku), hs_code, PERSON, now)
-        await conn.commit()
     return _back(f"{sku} is now {hs_code}")
 
 

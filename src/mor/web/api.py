@@ -20,7 +20,7 @@ from mor.audit import Actor, ActorKind
 from mor.checkout.quotes import StoredQuote, read_made_quote, read_quote
 from mor.checkout.sessions import create_session, read_address, read_session
 from mor.config import Settings
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.ids import ApiIdempotencyKey, CountryCode
 from mor.invoices.store import invoice_for_order
 from mor.markets.store import market_in_force
@@ -91,6 +91,12 @@ AUTH_FAILED = ApiError(
     code="authentication_failed",
     message="send a valid API key as `Authorization: Bearer sk_…`",
 )
+KEY_REUSED = ApiError(
+    status=409,
+    type=ErrorType.IDEMPOTENCY,
+    code="idempotency_key_reused",
+    message="this Idempotency-Key was used for a different request",
+)
 NO_MARKET = ApiError(
     status=503,
     type=ErrorType.UNAVAILABLE,
@@ -128,44 +134,40 @@ async def create_checkout_session(
         if isinstance(decoded, ApiError):
             return error_response(decoded)
         merchant_id = auth.merchant.id
-        claim = await claim_key(
-            conn, merchant_id, key, request_sha256("checkout_sessions", decoded), now
-        )
-        match claim:
-            case Replay(status=status, response=stored):
-                await conn.rollback()
-                return json_response(status, stored)
-            case KeyReused():
-                await conn.rollback()
-                return error_response(
-                    ApiError(
-                        status=409,
-                        type=ErrorType.IDEMPOTENCY,
-                        code="idempotency_key_reused",
-                        message="this Idempotency-Key was used for a different request",
-                    )
-                )
-            case Claimed():
-                pass
-        market = await market_in_force(conn)
-        if market is None:
-            await conn.rollback()
-            return error_response(NO_MARKET)
-        if await ship_from_in_force(conn, merchant_id) is None:
-            await conn.rollback()
-            return error_response(SHIP_FROM_MISSING)
-        classifications = await classifications_of(
-            conn, merchant_id, line_skus(decoded.lines)
-        )
-        draft = session_draft(market, classifications, decoded)
-        if isinstance(draft, ApiError):
-            await conn.rollback()
-            return error_response(draft)
-        actor = Actor(ActorKind.MERCHANT_API_KEY, auth.key_id)
-        session = await create_session(conn, merchant_id, draft, actor, now)
-        body = session_out(session, settings.self_url, None, None, None)
-        await store_response(conn, merchant_id, key, 201, body)
-        await conn.commit()
+        async with transaction(conn) as tx:
+            claim = await claim_key(
+                conn,
+                merchant_id,
+                key,
+                request_sha256("checkout_sessions", decoded),
+                now,
+            )
+            match claim:
+                case Replay(status=status, response=stored):
+                    return json_response(status, stored)
+                case KeyReused():
+                    return error_response(KEY_REUSED)
+                case Claimed():
+                    pass
+            # A refusal from here on rolls the claim back.
+            market = await market_in_force(conn)
+            if market is None:
+                tx.force_rollback = True
+                return error_response(NO_MARKET)
+            if await ship_from_in_force(conn, merchant_id) is None:
+                tx.force_rollback = True
+                return error_response(SHIP_FROM_MISSING)
+            classifications = await classifications_of(
+                conn, merchant_id, line_skus(decoded.lines)
+            )
+            draft = session_draft(market, classifications, decoded)
+            if isinstance(draft, ApiError):
+                tx.force_rollback = True
+                return error_response(draft)
+            actor = Actor(ActorKind.MERCHANT_API_KEY, auth.key_id)
+            session = await create_session(conn, merchant_id, draft, actor, now)
+            body = session_out(session, settings.self_url, None, None, None)
+            await store_response(conn, merchant_id, key, 201, body)
     return json_response(201, body)
 
 
@@ -283,12 +285,12 @@ async def post_merchant_settings(
         if isinstance(decoded, ApiError):
             return error_response(decoded)
         actor = Actor(ActorKind.MERCHANT_API_KEY, auth.key_id)
-        await set_support_email(
-            conn, auth.merchant.id, decoded.support_email, actor, now
-        )
+        async with transaction(conn):
+            await set_support_email(
+                conn, auth.merchant.id, decoded.support_email, actor, now
+            )
         seller = await read_merchant(conn, auth.merchant.id)
         assert seller is not None
-        await conn.commit()
     return json_response(200, merchant_out(seller))
 
 
@@ -380,26 +382,26 @@ async def _ask(
     if count == 0:
         return pending
     seller = auth.merchant
-    if not await take_vendor_asks(
-        conn, seller.id, now.date(), count, seller.daily_vendor_asks
-    ):
-        await conn.rollback()
-        return ApiError(
-            status=429,
-            type=ErrorType.RATE_LIMITED,
-            code="rate_limited",
-            message="today's limit of new duty and carrier lookups is reached",
-            retry_after_s=_next_utc_midnight_s(now),
-        )
     actor = Actor(ActorKind.MERCHANT_API_KEY, auth.key_id)
-    asked = await ask_missing(conn, missing, actor, now)
-    if isinstance(asked, NoAccount):
-        await conn.rollback()
-        return ApiError(
-            status=503,
-            type=ErrorType.UNAVAILABLE,
-            code="pricing_unavailable",
-            message=f"pricing through {asked.name} is not set up here",
-        )
-    await conn.commit()
+    async with transaction(conn) as tx:
+        if not await take_vendor_asks(
+            conn, seller.id, now.date(), count, seller.daily_vendor_asks
+        ):
+            tx.force_rollback = True
+            return ApiError(
+                status=429,
+                type=ErrorType.RATE_LIMITED,
+                code="rate_limited",
+                message="today's limit of new duty and carrier lookups is reached",
+                retry_after_s=_next_utc_midnight_s(now),
+            )
+        asked = await ask_missing(conn, missing, actor, now)
+        if isinstance(asked, NoAccount):
+            tx.force_rollback = True
+            return ApiError(
+                status=503,
+                type=ErrorType.UNAVAILABLE,
+                code="pricing_unavailable",
+                message=f"pricing through {asked.name} is not set up here",
+            )
     return pending

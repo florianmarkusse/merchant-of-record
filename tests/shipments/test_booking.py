@@ -14,7 +14,7 @@ from psycopg.rows import class_row
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.checkout import addresses
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.db.fetch import one_value
 from mor.ids import CountryCode
 from mor.merchants.records import KeyEnv
@@ -50,7 +50,7 @@ from tests.shipments.support import CARRIER, fault, shipment_of_session
 
 
 async def _carrier_account(setup: Setup, guard: DuplicateGuard) -> None:
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         await create_carrier_account(
             conn,
             CARRIER,
@@ -62,7 +62,6 @@ async def _carrier_account(setup: Setup, guard: DuplicateGuard) -> None:
             PriceExpiry.CARRIER_FIRST,
             book_guard=guard,
         )
-        await conn.commit()
 
 
 async def _paid(setup: Setup) -> None:
@@ -231,10 +230,9 @@ def test_a_ship_from_moved_after_the_quote_fails_without_asking_the_carrier(
         await _carrier_account(setup, DuplicateGuard.VENDOR_CONSTRAINT)
         # Quoted from VN; by the time the buyer pays, the merchant ships
         # from TH, where no service of ours leaves from.
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             moved = replace(WAREHOUSE, country=CountryCode("TH"))
             await set_ship_from(conn, setup.shop.merchant_id, moved, ACTOR, NOW)
-            await conn.commit()
         await _paid(setup)
         shipment = await shipment_of_session(setup)
         assert shipment.booking_state == BookingState.LABEL_FAILED
@@ -291,13 +289,12 @@ def test_the_merchant_gets_its_label_and_no_other_merchant_does(
         await _paid(setup)
         shipment = await shipment_of_session(setup)
         public = order_public_id(shipment.order_id)
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             ours = await create_api_key(conn, setup.shop.merchant_id, KeyEnv.TEST, NOW)
             other = await create_merchant(
                 conn, "Other Shop Co.", "Other Shop", CountryCode("TH"), 100, ACTOR, NOW
             )
             theirs = await create_api_key(conn, other.id, KeyEnv.TEST, NOW)
-            await conn.commit()
         auth = {"authorization": f"Bearer {ours.text}"}
 
         order = await setup.wired.control.get(
@@ -333,10 +330,9 @@ def test_a_shipment_with_no_account_and_a_moved_ship_from_waits_for_the_account(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             moved = replace(WAREHOUSE, country=CountryCode("TH"))
             await set_ship_from(conn, setup.shop.merchant_id, moved, ACTOR, NOW)
-            await conn.commit()
         await _paid(setup)
         shipment = await shipment_of_session(setup)
         assert shipment.booking_state == BookingState.LABEL_FAILED

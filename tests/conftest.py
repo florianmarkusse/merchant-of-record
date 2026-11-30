@@ -8,6 +8,7 @@ import pytest
 from hypothesis import HealthCheck, settings
 
 from mor.config import Environment
+from mor.db.connect import connect
 from mor.db.migrate import (
     MIGRATIONS_DIR,
     Migrated,
@@ -78,7 +79,7 @@ async def _recreate_scratch_database_sorting_by_libc() -> None:
 async def _migrate_test_database() -> None:
     files = await read_migrations(MIGRATIONS_DIR)
     assert not isinstance(files, MigrationRefused), files
-    async with await psycopg.AsyncConnection.connect(TEST_URL) as conn:
+    async with await connect(TEST_URL) as conn:
         result = await migrate(conn, files, datetime.now(UTC))
     assert not isinstance(result, MigrationRefused), result
     fakes = await migrate_fakes(TEST_URL, Environment.TEST, datetime.now(UTC))

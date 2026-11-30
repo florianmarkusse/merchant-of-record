@@ -37,7 +37,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from mor.db.connect import SESSION_OPTIONS
+from mor.db.connect import READ_ONLY_OPTIONS, open_connection, transaction
 from mor.db.fetch import one_value
 from mor.fakes.hang import Hang
 
@@ -107,8 +107,8 @@ class Page(msgspec.Struct, frozen=True, rename="camel"):
 
 
 async def _connect(database_url: str) -> FakeConnection:
-    return await psycopg.AsyncConnection.connect(
-        database_url, options=f"-c search_path=fake_vendor {SESSION_OPTIONS}"
+    return await open_connection(
+        database_url, f"-c search_path=fake_vendor {READ_ONLY_OPTIONS}"
     )
 
 
@@ -235,7 +235,7 @@ async def handle_setup(request: Request, database_url: str) -> Response:
         body = msgspec.json.decode(await request.body(), type=SetupBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         await conn.execute(
             """
             INSERT INTO bank_fake_account (name, currency) VALUES (%s, %s)
@@ -243,7 +243,6 @@ async def handle_setup(request: Request, database_url: str) -> Response:
             """,
             (request.path_params["account"], body.currency),
         )
-        await conn.commit()
     return Response(status_code=204)
 
 
@@ -261,19 +260,19 @@ async def handle_destination(request: Request, database_url: str) -> Response:
         if row is None:
             return _error(404, "unknown_account")
         try:
-            await conn.execute(
-                """
-                INSERT INTO bank_fake_destination
-                  (psp_account, currency, bank_account)
-                VALUES (%s, %s, %s)
-                ON CONFLICT (psp_account, currency)
-                DO UPDATE SET bank_account = excluded.bank_account
-                """,
-                (body.psp_account, row[0], account),
-            )
+            async with transaction(conn):
+                await conn.execute(
+                    """
+                    INSERT INTO bank_fake_destination
+                      (psp_account, currency, bank_account)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (psp_account, currency)
+                    DO UPDATE SET bank_account = excluded.bank_account
+                    """,
+                    (body.psp_account, row[0], account),
+                )
         except psycopg.errors.ForeignKeyViolation:
             return _error(404, "unknown_psp_account")
-        await conn.commit()
     return Response(status_code=204)
 
 
@@ -293,7 +292,7 @@ async def handle_book(
     """The day's booking: every pending transaction, in the order it came."""
     account = request.path_params["account"]
     booked: list[str] = []
-    async with await _connect(database_url) as conn:
+    async with await _connect(database_url) as conn, transaction(conn):
         cur = await conn.execute(
             "SELECT balance_minor FROM bank_fake_account WHERE name = %s FOR UPDATE",
             (account,),
@@ -358,7 +357,6 @@ async def handle_book(
             "UPDATE bank_fake_account SET balance_minor = %s WHERE name = %s",
             (balance, account),
         )
-        await conn.commit()
     return JSONResponse({"booked": booked})
 
 
@@ -384,12 +382,12 @@ async def handle_list(request: Request, database_url: str, hang: Hang) -> Respon
         if row is None:
             return _error(404, "unknown_account")
         currency: str = row[0]
-        cur = await conn.execute(
-            "DELETE FROM bank_fake_scripted WHERE account = %s RETURNING fault",
-            (account,),
-        )
-        scripted = await cur.fetchone()
-        await conn.commit()
+        async with transaction(conn):
+            cur = await conn.execute(
+                "DELETE FROM bank_fake_scripted WHERE account = %s RETURNING fault",
+                (account,),
+            )
+            scripted = await cur.fetchone()
         if scripted is not None:
             if scripted[0] == "timeout":
                 await hang()
@@ -438,16 +436,16 @@ async def handle_fault(request: Request, database_url: str) -> Response:
         return _error(400, "invalid_body")
     async with await _connect(database_url) as conn:
         try:
-            await conn.execute(
-                """
-                INSERT INTO bank_fake_scripted (account, fault) VALUES (%s, %s)
-                ON CONFLICT (account) DO UPDATE SET fault = excluded.fault
-                """,
-                (body.account, body.fault),
-            )
+            async with transaction(conn):
+                await conn.execute(
+                    """
+                    INSERT INTO bank_fake_scripted (account, fault) VALUES (%s, %s)
+                    ON CONFLICT (account) DO UPDATE SET fault = excluded.fault
+                    """,
+                    (body.account, body.fault),
+                )
         except psycopg.errors.ForeignKeyViolation:
             return _error(404, "unknown_account")
-        await conn.commit()
     return Response(status_code=204)
 
 

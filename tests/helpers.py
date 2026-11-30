@@ -42,7 +42,9 @@ async def empty_tables(database_url: str) -> None:
     The server lists both, so a new one needs no name here. `RESTART
     IDENTITY` restarts the sequences a column owns; the loop restarts the
     others (the fakes' `fake_id`)."""
-    async with await psycopg.AsyncConnection.connect(database_url) as conn:
+    async with await psycopg.AsyncConnection.connect(
+        database_url, autocommit=True
+    ) as conn:
         await conn.execute(
             """
             DO $$
@@ -75,11 +77,9 @@ async def empty_tables(database_url: str) -> None:
             END $$
             """
         )
-        await conn.commit()
         # Every TRUNCATE rewrites the catalog's rows, which the cluster's
         # autovacuum=off leaves: without this, 2,400 examples left 114 MB
         # and slowed each emptying from 55 to 77 ms.
-        await conn.set_autocommit(True)
         await conn.execute("VACUUM pg_class")
 
 
@@ -87,7 +87,7 @@ async def advisory_locks_held(database_url: str) -> int:
     """Advisory locks held in this database by any session: a worker must
     leave none. Only this database: the run itself holds one in another
     (`tests.cluster.only_run`)."""
-    async with await psycopg.AsyncConnection.connect(database_url) as conn:
+    async with await connect(database_url) as conn:
         return await one_value(
             conn,
             "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
@@ -244,7 +244,7 @@ async def crash_around_a_call(
     if it died; False if the delivery called no vendor (it ran to its end,
     or was busy, not due or handled)."""
     network.crash_next = "after_answer" if with_call else "before_send"
-    crashing = await connect(TEST_URL, autocommit=True)
+    crashing = await connect(TEST_URL)
     try:
         try:
             await run_one(crashing, http, ENV, candidate, now)

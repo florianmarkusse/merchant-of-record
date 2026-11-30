@@ -11,7 +11,7 @@ from datetime import datetime
 import httpx2
 from psycopg.rows import class_row
 
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_row
 from mor.ids import CheckoutSessionId
 from mor.messaging import consumers
@@ -569,10 +569,10 @@ class _CrashBeforeCommit(Exception):
 async def crash_in_a_local_step(candidate: Candidate, now: datetime) -> None:
     """A local consumer's work done, and the worker gone before its one
     commit: nothing of it may stay (an invoice number taken, say)."""
-    crashing = await connect(TEST_URL, autocommit=True)
+    crashing = await connect(TEST_URL)
     try:
         try:
-            async with crashing.transaction():
+            async with transaction(crashing):
                 await handle_delivery(
                     crashing, candidate, local_consumer(candidate), ENV, now
                 )
@@ -634,9 +634,9 @@ async def meet_again(chosen: Handled, now: datetime) -> None:
         aggregate_type=AggregateType(chosen.aggregate_type),
         aggregate_id=chosen.aggregate_id,
     )
-    conn = await connect(TEST_URL, autocommit=True)
+    conn = await connect(TEST_URL)
     try:
-        async with conn.transaction():
+        async with transaction(conn):
             await consumers.run_local(conn, local_consumer(candidate), fact, ENV, now)
     finally:
         await crash(conn)

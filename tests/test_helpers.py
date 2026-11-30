@@ -5,7 +5,7 @@ import asyncio
 
 import psycopg
 
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.db.fetch import one_value
 from tests.cluster import ADMIN_URL
 from tests.helpers import advisory_locks_held, empty_tables
@@ -27,7 +27,7 @@ def test_emptying_the_database_restarts_every_sequence(database_url: str) -> Non
     """Those a column owns, and `fake_id`, which no column does."""
 
     async def body() -> None:
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await conn.execute(
                 "SELECT nextval(format('%%I.%%I', schemaname, sequencename))"
                 " FROM pg_sequences"
@@ -35,7 +35,6 @@ def test_emptying_the_database_restarts_every_sequence(database_url: str) -> Non
                 " ORDER BY schemaname, sequencename",
                 {},
             )
-            await conn.commit()
         assert await _sequences_used(database_url) > 1
         await empty_tables(database_url)
         assert await _sequences_used(database_url) == 0

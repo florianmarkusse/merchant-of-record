@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 from mor.audit import Actor, ActorKind
 from mor.config import load_settings
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.probe.flow import probe_state, start_probe
 from mor.probe.records import ProbeState
 
@@ -25,15 +25,14 @@ POLL_SECONDS = 0.2
 async def _main() -> int:
     settings = load_settings(os.environ)
     async with await connect(settings.database_url) as conn:
-        probe_id = await start_probe(
-            conn, Actor(ActorKind.SYSTEM, "probe_cli"), datetime.now(UTC)
-        )
-        await conn.commit()
+        async with transaction(conn):
+            probe_id = await start_probe(
+                conn, Actor(ActorKind.SYSTEM, "probe_cli"), datetime.now(UTC)
+            )
         print(f"started probe {probe_id}")
         state: ProbeState | None = None
         for _ in range(int(WAIT_SECONDS / POLL_SECONDS)):
             state = await probe_state(conn, probe_id)
-            await conn.commit()
             if state == ProbeState.FINISHED:
                 print("finished: the worker is running")
                 return 0

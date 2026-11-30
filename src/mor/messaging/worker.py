@@ -23,7 +23,7 @@ from watchfiles import PythonFilter
 
 from mor.config import Environment, Settings, load_settings
 from mor.dates import format_moment
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
 from mor.messaging import consumers
 from mor.messaging.delivery import (
@@ -132,11 +132,11 @@ async def run_one(
     delivery's row lock and locks the rows it changes. An effect consumer
     spans commits, so it also holds the aggregate's advisory lock: without
     it a second worker's `prepare` would take a call still in flight for a
-    dead one. `conn` is the worker's dedicated autocommit connection."""
+    dead one. `conn` is the worker's own connection, held for its life."""
     match consumer_kind(candidate.consumer):
         case Local(consumer=local):
             try:
-                async with conn.transaction():
+                async with transaction(conn):
                     return await handle_delivery(
                         conn, candidate, local, environment, now
                     )
@@ -148,7 +148,7 @@ async def run_one(
             try:
                 # Its own short transaction: the advisory lock keeps every
                 # other worker off this delivery until the consumer ends it.
-                async with conn.transaction():
+                async with transaction(conn):
                     fact = await open_delivery(conn, candidate, now)
                 if isinstance(fact, Skipped):
                     return fact
@@ -164,7 +164,7 @@ async def run_one(
 async def _record_failure(
     conn: Connection, candidate: Candidate, error: str, now: datetime
 ) -> Failed:
-    async with conn.transaction():
+    async with transaction(conn):
         not_before = await defer_delivery(conn, candidate, error, now)
     return Failed(error, not_before)
 
@@ -215,7 +215,7 @@ def idle_wait(
 
 
 async def listen(conn: Connection) -> None:
-    """Subscribe the worker's autocommit connection to new deliveries.
+    """Subscribe the worker's connection to new deliveries.
     psycopg queues notifications that arrive while the worker is busy, so
     one sent during a drain still wakes the next wait at once."""
     await conn.execute("LISTEN outbox_delivery")
@@ -233,7 +233,7 @@ async def run_worker(settings: Settings) -> None:
     retry or the fallback poll. Runs until cancelled or killed: a step in
     flight rolls back, and its advisory lock goes with the connection."""
     async with (
-        await connect(settings.database_url, autocommit=True) as conn,
+        await connect(settings.database_url) as conn,
         httpx2.AsyncClient() as http,
     ):
         await listen(conn)

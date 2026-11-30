@@ -17,7 +17,7 @@ import pytest
 import mor.psp.fake_client
 from mor.checkout.flow import QUOTE_VALID_FOR
 from mor.checkout.records import SESSION_LIFETIME
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.ledger.account import FxPosition, MerchantPayable, PspClearing
 from mor.ledger.store import balance
 from mor.messaging.facts import PaymentDeclinedV1
@@ -111,7 +111,8 @@ def test_card_payment_completes_the_session_with_one_order_and_its_entry(
         # The order is a fact: it refuses a change.
         async with await connect(setup.url) as conn:
             with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
-                await conn.execute("UPDATE order_ SET buyer_token = 'other'")
+                async with transaction(conn):
+                    await conn.execute("UPDATE order_ SET buyer_token = 'other'")
         # The merchant is owed exactly its price: 2 × 25.00 SGD.
         assert merchant_balance == Money(-5000, Currency.SGD)
         # The paid checkout link leads to the order page (`our_page`).
@@ -250,7 +251,7 @@ def test_an_earlier_attempts_end_met_again_leaves_the_open_one_paying(
         await drain(setup)
         assert await session_state(setup) == "paying"
 
-        async with await connect(setup.url) as conn:
+        async with await connect(setup.url) as conn, transaction(conn):
             await append_fact(
                 conn,
                 PaymentDeclinedV1(
@@ -261,7 +262,6 @@ def test_an_earlier_attempts_end_met_again_leaves_the_open_one_paying(
                 ACTOR,
                 setup.clock[0],
             )
-            await conn.commit()
         await drain(setup)
 
         assert await session_state(setup) == "paying"

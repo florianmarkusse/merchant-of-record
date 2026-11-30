@@ -50,7 +50,7 @@ from mor.carriers.records import (
     PriceQuestion,
     PriceState,
 )
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
 from mor.ids import CarrierCode, CountryCode, ServiceCode, ShippingPriceLookupId
 from mor.messaging.delivery import (
@@ -129,7 +129,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
-        self.worker: Connection = self.run(connect(TEST_URL, autocommit=True))
+        self.worker: Connection = self.run(connect(TEST_URL))
         self.run(self._set_up())
         # The model: the request each question has open, as an ask saw it.
         self.open: dict[PriceQuestion, ShippingPriceLookupId] = {}
@@ -160,8 +160,10 @@ class ShippingPriceFlow(RuleBasedStateMachine):
     def ask_for_a_price(self, question: PriceQuestion) -> None:
         async def step() -> None:
             async with await connect(TEST_URL) as conn:
-                asked = await request_shipping_price(conn, question, ACTOR, self.now)
-                await conn.commit()
+                async with transaction(conn):
+                    asked = await request_shipping_price(
+                        conn, question, ACTOR, self.now
+                    )
                 assert not isinstance(asked, NoCarrierAccount)
                 held = await read_price(conn, question)
             if held.open_id == asked:
@@ -241,9 +243,8 @@ class ShippingPriceFlow(RuleBasedStateMachine):
     @rule(expiry=strategies.sampled_from(PriceExpiry))
     def the_expiry_rule_is_switched(self, expiry: PriceExpiry) -> None:
         async def step() -> None:
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 await set_price_rule(conn, CarrierCode("carrier"), VALID_FOR, expiry)
-                await conn.commit()
 
         self.run(step())
 
@@ -344,7 +345,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
     # --- helpers ---------------------------------------------------------
 
     async def _set_up(self) -> None:
-        async with await connect(TEST_URL) as conn:
+        async with await connect(TEST_URL) as conn, transaction(conn):
             await create_carrier_account(
                 conn,
                 CarrierCode("carrier"),
@@ -355,7 +356,6 @@ class ShippingPriceFlow(RuleBasedStateMachine):
                 VALID_FOR,
                 PriceExpiry.CARRIER_FIRST,
             )
-            await conn.commit()
 
     async def _is_open(self, lookup_id: ShippingPriceLookupId) -> bool:
         state = await one_value(
@@ -422,7 +422,8 @@ class ShippingPriceFlow(RuleBasedStateMachine):
 
     async def _drain_and_check(self) -> None:
         # Faults off, clock ahead: every request must finish.
-        await self.worker.execute("DELETE FROM fake_vendor.carrier_fault")
+        async with transaction(self.worker):
+            await self.worker.execute("DELETE FROM fake_vendor.carrier_fault")
         self.network.refuse_next = 0
         for _ in range(20):
             self.now += timedelta(hours=2)

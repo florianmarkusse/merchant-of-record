@@ -6,7 +6,7 @@ import psycopg
 import pytest
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.ids import ProbeId
 from mor.messaging.delivery import (
     Candidate,
@@ -42,9 +42,8 @@ CLI = Actor(ActorKind.SYSTEM, "test")
 
 
 async def _start(url: str) -> ProbeId:
-    async with await connect(url) as conn:
+    async with await connect(url) as conn, transaction(conn):
         probe_id = await start_probe(conn, CLI, NOW)
-        await conn.commit()
     return probe_id
 
 
@@ -71,7 +70,7 @@ async def _only_candidate(conn: Connection, now: datetime) -> Candidate:
 def test_worker_takes_a_probe_through_both_steps(database_url: str) -> None:
     async def scenario() -> None:
         probe_id = await _start(database_url)
-        async with await connect(database_url, autocommit=True) as worker:
+        async with await connect(database_url) as worker:
             first = await drain_once(worker, NO_HTTP, ENV, NOW)
             assert first == [Ran(Applied())]
             assert await _state(database_url, probe_id) == ProbeState.ECHOED
@@ -89,7 +88,7 @@ def test_worker_takes_a_probe_through_both_steps(database_url: str) -> None:
 def test_a_handled_delivery_is_not_run_again(database_url: str) -> None:
     async def scenario() -> None:
         await _start(database_url)
-        async with await connect(database_url, autocommit=True) as worker:
+        async with await connect(database_url) as worker:
             candidate = await _only_candidate(worker, NOW)
             assert await run_one(worker, NO_HTTP, ENV, candidate, NOW) == Ran(Applied())
             # Picked before the run finished, as a second worker would have.
@@ -108,13 +107,12 @@ def test_a_later_fact_of_one_aggregate_may_run_first_and_the_other_is_stale(
     async def scenario() -> None:
         probe_id = await _start(database_url)
         # The same fact appended again, as a producer retrying would.
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             repeat_id = await append_fact(
                 conn, ProbeStartedV1(probe_id=probe_id), CLI, NOW
             )
-            await conn.commit()
         repeat = _echo_candidate(repeat_id, probe_id)
-        async with await connect(database_url, autocommit=True) as worker:
+        async with await connect(database_url) as worker:
             candidates = await find_candidates(worker, NOW, 10)
             assert len(candidates) == 2
             first = candidates[0]
@@ -132,7 +130,7 @@ def test_two_aggregates_proceed_independently(database_url: str) -> None:
     async def scenario() -> None:
         first = await _start(database_url)
         second = await _start(database_url)
-        async with await connect(database_url, autocommit=True) as worker:
+        async with await connect(database_url) as worker:
             results = await drain_once(worker, NO_HTTP, ENV, NOW)
         assert results == [Ran(Applied()), Ran(Applied())]
         assert await _state(database_url, first) == ProbeState.ECHOED
@@ -148,10 +146,9 @@ def test_a_failing_consumer_is_retried_later_and_holds_only_its_aggregate(
         broken = await _start(database_url)
         healthy = await _start(database_url)
         # A real fault, not a patched function: the probe's row is gone.
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await conn.execute("DELETE FROM probe WHERE id = %s", (broken,))
-            await conn.commit()
-        async with await connect(database_url, autocommit=True) as worker:
+        async with await connect(database_url) as worker:
             results = await drain_once(worker, NO_HTTP, ENV, NOW)
             assert len(results) == 2
             failed = results[0]
@@ -162,13 +159,12 @@ def test_a_failing_consumer_is_retried_later_and_holds_only_its_aggregate(
             assert await _state(database_url, healthy) == ProbeState.ECHOED
 
             # The row is put back; before not_before nothing is due for it.
-            async with await connect(database_url) as conn:
+            async with await connect(database_url) as conn, transaction(conn):
                 await conn.execute(
                     "INSERT INTO probe (id, state, created_at)"
                     " VALUES (%s, 'started', %s)",
                     (broken, NOW),
                 )
-                await conn.commit()
             soon = NOW + timedelta(seconds=1)
             pending = await find_candidates(worker, soon, 10)
             assert broken not in [c.aggregate_id for c in pending]
@@ -188,19 +184,19 @@ def test_a_worker_skips_a_delivery_another_holds_until_it_dies(
 ) -> None:
     async def scenario() -> None:
         probe_id = await _start(database_url)
-        async with await connect(database_url, autocommit=True) as worker:
+        async with await connect(database_url) as worker:
             candidate = await _only_candidate(worker, NOW)
-            other = await connect(database_url, autocommit=True)
-            await other.execute("BEGIN")
-            await other.execute(
-                "SELECT 1 FROM outbox_delivery WHERE message_id = %s FOR UPDATE",
-                (candidate.message_id,),
-            )
-            assert await run_one(worker, NO_HTTP, ENV, candidate, NOW) == Skipped(
-                "busy"
-            )
-            # The holder's connection dies: no timeout, the lock is gone.
-            await crash(other)
+            other = await connect(database_url)
+            async with transaction(other):
+                await other.execute(
+                    "SELECT 1 FROM outbox_delivery WHERE message_id = %s FOR UPDATE",
+                    (candidate.message_id,),
+                )
+                assert await run_one(worker, NO_HTTP, ENV, candidate, NOW) == Skipped(
+                    "busy"
+                )
+                # The holder's connection dies: no timeout, the lock is gone.
+                await crash(other)
             assert await run_one(worker, NO_HTTP, ENV, candidate, NOW) == Ran(Applied())
         assert await _state(database_url, probe_id) == ProbeState.ECHOED
 
@@ -215,9 +211,9 @@ def test_a_local_consumer_runs_while_another_holds_its_aggregate(
 
     async def scenario() -> None:
         probe_id = await _start(database_url)
-        async with await connect(database_url, autocommit=True) as worker:
+        async with await connect(database_url) as worker:
             candidate = await _only_candidate(worker, NOW)
-            other = await connect(database_url, autocommit=True)
+            other = await connect(database_url)
             assert await try_lock_aggregate(other, candidate)
             assert await run_one(worker, NO_HTTP, ENV, candidate, NOW) == Ran(Applied())
             await crash(other)
@@ -231,17 +227,17 @@ def test_a_crash_before_commit_leaves_nothing_and_frees_the_delivery(
 ) -> None:
     async def scenario() -> None:
         probe_id = await _start(database_url)
-        crashing = await connect(database_url, autocommit=True)
+        crashing = await connect(database_url)
         candidate = await _only_candidate(crashing, NOW)
-        await crashing.execute("BEGIN")
-        assert await handle_delivery(
-            crashing, candidate, local_consumer(candidate), ENV, NOW
-        ) == Ran(Applied())
-        await crash(crashing)  # dies before COMMIT
+        async with transaction(crashing):
+            assert await handle_delivery(
+                crashing, candidate, local_consumer(candidate), ENV, NOW
+            ) == Ran(Applied())
+            await crash(crashing)  # dies before COMMIT
 
         assert await _state(database_url, probe_id) == ProbeState.STARTED
         assert await advisory_locks_held(database_url) == 0
-        async with await connect(database_url, autocommit=True) as worker:
+        async with await connect(database_url) as worker:
             assert await run_one(worker, NO_HTTP, ENV, candidate, NOW) == Ran(Applied())
         echoed = "SELECT count(*) FROM outbox WHERE message_type = 'probe_echoed'"
         assert await count_rows(database_url, echoed) == 1
@@ -254,7 +250,7 @@ def test_database_refuses_reopening_a_handled_delivery_or_editing_a_fact(
 ) -> None:
     async def scenario() -> None:
         await _start(database_url)
-        async with await connect(database_url, autocommit=True) as worker:
+        async with await connect(database_url) as worker:
             await drain_once(worker, NO_HTTP, ENV, NOW)
         for statement, message in [
             (b"UPDATE outbox_delivery SET handled_at = NULL", "already handled"),
@@ -264,6 +260,7 @@ def test_database_refuses_reopening_a_handled_delivery_or_editing_a_fact(
         ]:
             async with await connect(database_url) as conn:
                 with pytest.raises(psycopg.errors.RaiseException, match=message):
-                    await conn.execute(statement)
+                    async with transaction(conn):
+                        await conn.execute(statement)
 
     asyncio.run(scenario())

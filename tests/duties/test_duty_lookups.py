@@ -13,7 +13,7 @@ import pytest
 
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.duties import registry
 from mor.duties.lookups import (
     NoVendorAccount,
@@ -58,9 +58,9 @@ async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> Non
     )
     async with (
         httpx2.AsyncClient(transport=network) as http,
-        await connect(url, autocommit=True) as worker,
+        await connect(url) as worker,
     ):
-        async with await connect(url) as conn:
+        async with await connect(url) as conn, transaction(conn):
             await create_vendor_account(
                 conn,
                 "acme",
@@ -69,14 +69,12 @@ async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> Non
                 "http://fake/_fake/duty/acct",
                 timedelta(milliseconds=200),
             )
-            await conn.commit()
         await body(Setup(url=url, http=http, network=network, worker=worker))
 
 
 async def _ask(setup: Setup, question: RateQuestion = T_SHIRT) -> DutyLookupId:
-    async with await connect(setup.url) as conn:
+    async with await connect(setup.url) as conn, transaction(conn):
         asked = await request_duty_rate(conn, "acme", question, ACTOR, NOW)
-        await conn.commit()
     assert not isinstance(asked, NoVendorAccount)
     return asked
 
@@ -131,9 +129,8 @@ async def _vendor_rate(setup: Setup, hs_prefix: HsCode, duty: str, tax: str) -> 
 async def _load_market(url: str) -> None:
     market = parse(market_texts(SG_GST + TH_BORDER, hs_rows=TH_HS))
     assert not isinstance(market, list)
-    async with await connect(url) as conn:
+    async with await connect(url) as conn, transaction(conn):
         await load_market(conn, market, "test", ACTOR, NOW)
-        await conn.commit()
 
 
 def test_a_combination_is_asked_once_and_its_rates_stored(database_url: str) -> None:

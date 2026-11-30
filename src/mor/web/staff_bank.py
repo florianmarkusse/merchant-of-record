@@ -44,7 +44,7 @@ from mor.bank.review import (
     linkable_payouts,
 )
 from mor.dates import format_day, format_moment
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.ids import BankAccountId, BankEntryId, SettlementPayoutId
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -276,12 +276,11 @@ async def link_entry(request: Request, database_url: str, now: datetime) -> Resp
         payout_id = SettlementPayoutId(uuid.UUID(form.payout))
     except ValueError:
         return Response("bad form", status_code=400)
-    async with await connect(database_url) as conn:
+    async with await connect(database_url) as conn, transaction(conn):
         if await bank_summary(conn, account_id) is None:
             return Response("no such account", status_code=404)
         account = await lock_bank_account(conn, account_id)
         result = await link(conn, account, entry_id, payout_id, PERSON, now)
-        await conn.commit()
     match result:
         case Linked():
             return _back(account_id, "linked")
@@ -299,9 +298,8 @@ async def note_on_entry(request: Request, database_url: str, now: datetime) -> R
     form = await read_form(request, NoteForm)
     if form is None:
         return Response("bad form", status_code=400)
-    async with await connect(database_url) as conn:
+    async with await connect(database_url) as conn, transaction(conn):
         result = await note_entry(conn, account_id, entry_id, form.note, PERSON, now)
-        await conn.commit()
     match result:
         case Noted():
             return _back(account_id, "noted")

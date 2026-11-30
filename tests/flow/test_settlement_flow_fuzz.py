@@ -57,7 +57,7 @@ from psycopg.rows import class_row
 from mor.bank.accounts import create_bank_account, set_payout_destination
 from mor.bank.fetch import start_reading
 from mor.bank.port import BankProvider
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_row, one_value
 from mor.fakes.bank import BANK_FAULTS, BankFault, ListFault
 from mor.fakes.psp import CUT_FAULTS, CutFault
@@ -186,7 +186,7 @@ class SettlementFlow(RuleBasedStateMachine):
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
-        self.worker: Connection = self.run(connect(TEST_URL, autocommit=True))
+        self.worker: Connection = self.run(connect(TEST_URL))
         self.sessions: list[CheckoutSessionId] = []
         self.guard = DuplicateGuard.VENDOR_CONSTRAINT
         self.settlement_interval = timedelta(hours=1)
@@ -261,7 +261,7 @@ class SettlementFlow(RuleBasedStateMachine):
                 ),
             )
             self.settlement_interval = shop.account.settlement_interval
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 await start_settlement_reading(conn, shop.account.id, ACTOR, self.now)
                 bank = await create_bank_account(
                     conn,
@@ -277,7 +277,6 @@ class SettlementFlow(RuleBasedStateMachine):
                 )
                 await set_payout_destination(conn, shop.account.id, bank, self.now)
                 await start_reading(conn, bank.id, ACTOR, self.now)
-                await conn.commit()
             opened = await self.control.post(
                 f"http://mor/_fake/bank/{BANK}/setup", json={"currency": "SGD"}
             )
@@ -291,7 +290,7 @@ class SettlementFlow(RuleBasedStateMachine):
                 session_id, option = await quoted_session(
                     TEST_URL, shop.merchant_id, SGD_PRICE, self.now
                 )
-                async with await connect(TEST_URL) as conn:
+                async with await connect(TEST_URL) as conn, transaction(conn):
                     paid = await pay(
                         conn,
                         session_id,
@@ -301,7 +300,6 @@ class SettlementFlow(RuleBasedStateMachine):
                         ACTOR,
                         self.now,
                     )
-                    await conn.commit()
                 assert isinstance(paid, Paying), paid
                 await catch_up(self.worker, self.http, self.now)
                 # The payment waits on the buyer.
@@ -718,8 +716,9 @@ class SettlementFlow(RuleBasedStateMachine):
 
     async def _drain_and_check(self) -> None:
         # Faults off: a read scripted to fail and not yet tried goes.
-        await self.worker.execute("DELETE FROM fake_vendor.psp_fake_fault_next")
-        await self.worker.execute("DELETE FROM fake_vendor.bank_fake_scripted")
+        async with transaction(self.worker):
+            await self.worker.execute("DELETE FROM fake_vendor.psp_fake_fault_next")
+            await self.worker.execute("DELETE FROM fake_vendor.bank_fake_scripted")
         await self.control.post(
             "http://mor/_fake/psp/acct/events/redeliver", json={"all": False}
         )

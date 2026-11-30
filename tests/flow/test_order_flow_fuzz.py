@@ -35,7 +35,7 @@ from hypothesis.stateful import (
 )
 
 from mor.checkout.records import SESSION_LIFETIME
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
 from mor.ids import CheckoutSessionId
 from mor.messaging.delivery import (
@@ -100,7 +100,7 @@ class OrderFlow(RuleBasedStateMachine):
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
-        self.worker: Connection = self.run(connect(TEST_URL, autocommit=True))
+        self.worker: Connection = self.run(connect(TEST_URL))
         self.sessions: list[CheckoutSessionId] = []
         self.guard = DuplicateGuard.VENDOR_CONSTRAINT
         self.met: set[str] = set()
@@ -150,7 +150,7 @@ class OrderFlow(RuleBasedStateMachine):
                 session_id, option = await quoted_session(
                     TEST_URL, shop.merchant_id, SGD_PRICE, self.now
                 )
-                async with await connect(TEST_URL) as conn:
+                async with await connect(TEST_URL) as conn, transaction(conn):
                     paid = await pay(
                         conn,
                         session_id,
@@ -160,7 +160,6 @@ class OrderFlow(RuleBasedStateMachine):
                         ACTOR,
                         self.now,
                     )
-                    await conn.commit()
                 assert isinstance(paid, Paying), paid
                 await catch_up(self.worker, self.http, self.now)
                 # The payment waits on the buyer.

@@ -24,7 +24,7 @@ from mor.audit import Actor, ActorKind
 from mor.checkout import addresses
 from mor.checkout.addresses import Address, parse_address
 from mor.config import load_settings
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.markets.store import market_in_force
 from mor.merchants.records import DEFAULT_DAILY_VENDOR_ASKS, KybState
 from mor.merchants.ship_from import set_ship_from, ship_from_countries
@@ -80,16 +80,16 @@ async def _main(argv: list[str]) -> int:
     async with await connect(settings.database_url) as conn:
         match args.command:
             case "create":
-                seller = await create_merchant(
-                    conn,
-                    args.legal_name,
-                    args.display_name,
-                    args.country,
-                    args.daily_vendor_asks,
-                    OPERATOR,
-                    now,
-                )
-                await conn.commit()
+                async with transaction(conn):
+                    seller = await create_merchant(
+                        conn,
+                        args.legal_name,
+                        args.display_name,
+                        args.country,
+                        args.daily_vendor_asks,
+                        OPERATOR,
+                        now,
+                    )
                 print(merchant_public_id(seller.id))
             case "list":
                 for seller in await merchants(conn):
@@ -107,27 +107,31 @@ async def _main(argv: list[str]) -> int:
                 ):
                     print(f"no merchant {args.merchant}", file=sys.stderr)
                     return 1
-                new = await create_api_key(
-                    conn, merchant_id, key_env(settings.environment), now
-                )
-                await conn.commit()
+                async with transaction(conn):
+                    new = await create_api_key(
+                        conn, merchant_id, key_env(settings.environment), now
+                    )
                 print(new.text)
                 print(f"key id {new.id}: shown once, store it now", file=sys.stderr)
             case "revoke":
-                if not await revoke_api_key(conn, args.key_id, now):
+                async with transaction(conn):
+                    revoked = await revoke_api_key(conn, args.key_id, now)
+                if not revoked:
                     print(f"no active key {args.key_id}", file=sys.stderr)
                     return 1
-                await conn.commit()
                 print(f"revoked {args.key_id}")
             case "kyb":
                 merchant_id = parse_merchant_id(args.merchant)
                 state = KybState(args.state)
-                if merchant_id is None or not await set_kyb_state(
-                    conn, merchant_id, state, OPERATOR, now
-                ):
+                known = False
+                if merchant_id is not None:
+                    async with transaction(conn):
+                        known = await set_kyb_state(
+                            conn, merchant_id, state, OPERATOR, now
+                        )
+                if not known:
                     print(f"no merchant {args.merchant}", file=sys.stderr)
                     return 1
-                await conn.commit()
                 print(f"{args.merchant} kyb {state}")
             case "ship-from":
                 merchant_id = parse_merchant_id(args.merchant)
@@ -159,8 +163,8 @@ async def _main(argv: list[str]) -> int:
                     for field, problem in sorted(parsed.items()):
                         print(f"{field}: {problem}", file=sys.stderr)
                     return 1
-                await set_ship_from(conn, merchant_id, parsed, OPERATOR, now)
-                await conn.commit()
+                async with transaction(conn):
+                    await set_ship_from(conn, merchant_id, parsed, OPERATOR, now)
                 print(f"{args.merchant} ships from {parsed.city}, {parsed.country}")
             case _:
                 raise AssertionError(args.command)

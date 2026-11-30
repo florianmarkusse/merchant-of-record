@@ -21,7 +21,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.dates import format_moment
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.public_ids import order_public_id, parse_shipment_id, shipment_public_id
 from mor.shipments.flow import (
     BookingRetried,
@@ -57,11 +57,10 @@ async def book(request: Request, database_url: str, now: datetime) -> Response:
     shipment_id = parse_shipment_id(request.path_params["shipment_id"])
     if shipment_id is None:
         return Response("no such shipment", status_code=404)
-    async with await connect(database_url) as conn:
+    async with await connect(database_url) as conn, transaction(conn):
         retried = await book_again(conn, shipment_id, PERSON, now)
         match retried:
             case BookingRetried():
-                await conn.commit()
                 return _back(f"{shipment_public_id(shipment_id)} is booked again")
             case NotRetryable(reason=reason):
                 return _back(f"not booked again: {_not_retryable(reason)}")

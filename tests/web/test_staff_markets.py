@@ -14,7 +14,7 @@ from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.config import Environment, Settings
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.duties.lookups import create_vendor_account
 from mor.duties.port import DutyProvider
 from mor.ids import CarrierCode
@@ -41,9 +41,8 @@ async def _load(
 ) -> None:
     market = parse(market_texts(rows, hs_rows=hs_rows, duty_sources=duty_sources))
     assert not isinstance(market, list)
-    async with await connect(url) as conn:
+    async with await connect(url) as conn, transaction(conn):
         await load_market(conn, market, commit, LOADER, NOW)
-        await conn.commit()
 
 
 async def _get(url: str, environment: Environment, path: str) -> httpx2.Response:
@@ -160,7 +159,7 @@ def test_a_vendor_country_is_asked_from_the_page_and_its_answer_shown(
     async def body() -> None:
         await _load(database_url, SG_GST + TH_BORDER, "one", TH_HS, "TH,vendor,acme,\n")
         wired = wire(database_url, lambda: NOW)
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await create_vendor_account(
                 conn,
                 "acme",
@@ -169,7 +168,6 @@ def test_a_vendor_country_is_asked_from_the_page_and_its_answer_shown(
                 "http://mor/_fake/duty/acct",
                 timedelta(seconds=5),
             )
-            await conn.commit()
         rate = await wired.control.post(
             "http://mor/_fake/duty/rates",
             json={"destination": "TH", "hs_prefix": "61", "duty": "25%", "tax": "7%"},
@@ -191,7 +189,7 @@ def test_a_vendor_country_is_asked_from_the_page_and_its_answer_shown(
         waiting = (await wired.control.get(f"http://mor{CHECK}")).text
         assert "waiting for the answer" in waiting and "Ask acme" not in waiting
 
-        async with await connect(database_url, autocommit=True) as worker:
+        async with await connect(database_url) as worker:
             await drain_once(worker, wired.http, ENV, NOW)
         after = (await wired.control.get(f"http://mor{CHECK}")).text
         said = _words(after)
@@ -232,9 +230,8 @@ def test_with_a_parcel_the_check_shows_each_option_and_its_parts(
     database_url: str,
 ) -> None:
     async def body() -> None:
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await load_market(conn, quote_market(), "quote", LOADER, NOW)
-            await conn.commit()
         page = await _get(
             database_url,
             Environment.TEST,
@@ -280,9 +277,8 @@ def test_pressing_quote_marks_each_field_a_quote_still_needs(
     database_url: str,
 ) -> None:
     async def body() -> None:
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await load_market(conn, quote_market(), "quote", LOADER, NOW)
-            await conn.commit()
         empty = (await _get(database_url, Environment.TEST, "/staff/markets?go=1")).text
         assert _error(empty, "country") == "Choose where it ships to."
         assert _error(empty, "goods") == "Enter the merchant's price."
@@ -313,9 +309,8 @@ def test_an_option_named_in_the_address_is_the_one_explained(
     database_url: str,
 ) -> None:
     async def body() -> None:
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await load_market(conn, quote_market(), "quote", LOADER, NOW)
-            await conn.commit()
         # Under the GST band, nothing is due at the border: both cards carry.
         order = (
             "/staff/markets?country=SG&goods=50.00&currency=SGD&hs=610910"
@@ -349,7 +344,7 @@ def test_a_live_route_is_priced_by_asking_the_carrier_from_the_page(
     database_url: str,
 ) -> None:
     async def body() -> None:
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await load_market(conn, live_market(), "live", LOADER, NOW)
             await create_carrier_account(
                 conn,
@@ -361,7 +356,6 @@ def test_a_live_route_is_priced_by_asking_the_carrier_from_the_page(
                 timedelta(hours=24),
                 PriceExpiry.CARRIER_FIRST,
             )
-            await conn.commit()
         wired = wire(database_url, lambda: NOW)
 
         before = (await wired.control.get(f"http://mor{LIVE_QUOTE}")).text
@@ -385,7 +379,7 @@ def test_a_live_route_is_priced_by_asking_the_carrier_from_the_page(
         waiting = (await wired.control.get(f"http://mor{LIVE_QUOTE}")).text
         assert "Waiting for the carrier." in waiting
 
-        async with await connect(database_url, autocommit=True) as worker:
+        async with await connect(database_url) as worker:
             await drain_once(worker, wired.http, ENV, NOW)
         after = (await wired.control.get(f"http://mor{LIVE_QUOTE}")).text
         assert 'data-option="live:exp"' in after
@@ -401,9 +395,8 @@ def test_a_live_route_is_priced_by_asking_the_carrier_from_the_page(
 
 def test_asking_a_carrier_from_another_site_is_refused(database_url: str) -> None:
     async def body() -> None:
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await load_market(conn, live_market(), "live", LOADER, NOW)
-            await conn.commit()
         wired = wire(database_url, lambda: NOW)
         refused = await wired.control.post(
             "http://mor/staff/markets/shipping_prices",
@@ -431,9 +424,8 @@ def test_a_carrier_without_an_account_here_is_not_offered_to_ask(
     database_url: str,
 ) -> None:
     async def body() -> None:
-        async with await connect(database_url) as conn:
+        async with await connect(database_url) as conn, transaction(conn):
             await load_market(conn, live_market(), "live", LOADER, NOW)
-            await conn.commit()
         page = (await _get(database_url, Environment.TEST, LIVE_QUOTE)).text
         assert "There is no carrier account in this environment" in page
         assert "Ask carrier for exp" not in page

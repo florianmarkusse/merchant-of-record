@@ -196,5 +196,5 @@ def only_run(key: RunLock, config: pytest.Config) -> Generator[None]:
 
 if __name__ == "__main__":
     ensure_cluster()
-    with psycopg.connect(ADMIN_URL) as server:
+    with psycopg.connect(ADMIN_URL, autocommit=True) as server:
         print(server.info.parameter_status("server_version"))

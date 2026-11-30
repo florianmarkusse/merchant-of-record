@@ -44,7 +44,7 @@ from hypothesis.stateful import (
 
 from mor.checkout.flow import QUOTE_VALID_FOR, refresh_quote
 from mor.checkout.records import SESSION_LIFETIME
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
 from mor.fakes.psp import QR_LIFETIME
 from mor.ids import CheckoutSessionId
@@ -109,7 +109,7 @@ class PaymentFlow(RuleBasedStateMachine):
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
-        self.worker: Connection = self.run(connect(TEST_URL, autocommit=True))
+        self.worker: Connection = self.run(connect(TEST_URL))
         self.sessions: list[CheckoutSessionId] = []
         self.options: dict[CheckoutSessionId, str] = {}
         # The clock's jumps past a quote's hold or a session's life wait
@@ -185,7 +185,7 @@ class PaymentFlow(RuleBasedStateMachine):
         session_id = self.sessions[session]
 
         async def one() -> None:
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 paid = await pay(
                     conn,
                     session_id,
@@ -195,7 +195,6 @@ class PaymentFlow(RuleBasedStateMachine):
                     ACTOR,
                     self.now,
                 )
-                await conn.commit()
             if isinstance(paid, Paying):
                 self.attempted = True
 
@@ -225,7 +224,7 @@ class PaymentFlow(RuleBasedStateMachine):
         session_id = self.sessions[session]
 
         async def step() -> None:
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 paid = await pay(
                     conn,
                     session_id,
@@ -235,7 +234,6 @@ class PaymentFlow(RuleBasedStateMachine):
                     ACTOR,
                     self.now,
                 )
-                await conn.commit()
             if not isinstance(paid, Paying):
                 return
             self.attempted = True
@@ -243,9 +241,8 @@ class PaymentFlow(RuleBasedStateMachine):
                 return
             await catch_up(self.worker, self.http, self.now)
             if answer == "another_way":
-                async with await connect(TEST_URL) as conn:
+                async with await connect(TEST_URL) as conn, transaction(conn):
                     await pay_another_way(conn, session_id, ACTOR, self.now)
-                    await conn.commit()
                 return
             cur = await self.worker.execute(
                 "SELECT id FROM fake_vendor.psp_fake_payment"
@@ -266,18 +263,16 @@ class PaymentFlow(RuleBasedStateMachine):
     @rule(session=strategies.integers(0, 1))
     def the_buyer_pays_another_way(self, session: int) -> None:
         async def step() -> None:
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 await pay_another_way(conn, self.sessions[session], ACTOR, self.now)
-                await conn.commit()
 
         self.run(step())
 
     @rule(session=strategies.integers(0, 1))
     def the_buyer_asks_for_the_current_price(self, session: int) -> None:
         async def step() -> None:
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 await refresh_quote(conn, self.sessions[session], ENV, self.now)
-                await conn.commit()
 
         self.run(step())
 
@@ -426,7 +421,8 @@ class PaymentFlow(RuleBasedStateMachine):
         return {row[0] for row in await cur.fetchall()} & set(MILESTONES)
 
     async def _drain_and_check(self) -> None:
-        await self.worker.execute("DELETE FROM fake_vendor.psp_fake_fault_next")
+        async with transaction(self.worker):
+            await self.worker.execute("DELETE FROM fake_vendor.psp_fake_fault_next")
         self.network.refuse_next = 0
         # Webhooks the PSP could not deliver are sent again, as it would.
         await self.control.post(

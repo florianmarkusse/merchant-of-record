@@ -47,7 +47,7 @@ from mor.checkout.records import (
     SoldLine,
 )
 from mor.checkout.sessions import create_session
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
 from mor.ids import (
     CarrierCode,
@@ -139,7 +139,7 @@ class QuoteFlow(RuleBasedStateMachine):
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
-        self.worker: Connection = self.run(connect(TEST_URL, autocommit=True))
+        self.worker: Connection = self.run(connect(TEST_URL))
         self.sessions: list[CheckoutSessionId] = self.run(self._set_up())
         self.given = 0
 
@@ -168,7 +168,7 @@ class QuoteFlow(RuleBasedStateMachine):
         self.given += 1
 
         async def step() -> None:
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 await submit_address(
                     conn,
                     self.sessions[session],
@@ -176,7 +176,6 @@ class QuoteFlow(RuleBasedStateMachine):
                     ENV,
                     self.now,
                 )
-                await conn.commit()
 
         self.run(step())
 
@@ -188,7 +187,7 @@ class QuoteFlow(RuleBasedStateMachine):
     ) -> None:
         async def step() -> None:
             crashing = await connect(TEST_URL)
-            try:
+            async with transaction(crashing):
                 await submit_address(
                     crashing,
                     self.sessions[session],
@@ -196,17 +195,15 @@ class QuoteFlow(RuleBasedStateMachine):
                     ENV,
                     self.now,
                 )
-            finally:
-                await crash(crashing)
+                await crash(crashing)  # dies before COMMIT
 
         self.run(step())
 
     @rule(session=strategies.integers(0, 1))
     def the_buyer_asks_for_the_current_price(self, session: int) -> None:
         async def step() -> None:
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 await refresh_quote(conn, self.sessions[session], ENV, self.now)
-                await conn.commit()
 
         self.run(step())
 
@@ -376,7 +373,7 @@ class QuoteFlow(RuleBasedStateMachine):
     # --- helpers ---------------------------------------------------------
 
     async def _set_up(self) -> list[CheckoutSessionId]:
-        async with await connect(TEST_URL) as conn:
+        async with await connect(TEST_URL) as conn, transaction(conn):
             await load_market(conn, live_market(), "fuzz", ACTOR, T0)
             seller = await create_merchant(
                 conn, "Fuzz Shop Co.", "Fuzz Shop", CountryCode("VN"), 100, ACTOR, T0
@@ -427,7 +424,6 @@ class QuoteFlow(RuleBasedStateMachine):
                     T0,
                 )
                 sessions.append(session.id)
-            await conn.commit()
         return sessions
 
     async def _faults_waiting(self) -> int:
@@ -454,7 +450,8 @@ class QuoteFlow(RuleBasedStateMachine):
     async def _drain_and_check(self) -> None:
         # Faults off; the clock moves only by retry backoffs, so a session
         # still alive must finish quoting before its life ends.
-        await self.worker.execute("DELETE FROM fake_vendor.carrier_fault")
+        async with transaction(self.worker):
+            await self.worker.execute("DELETE FROM fake_vendor.carrier_fault")
         self.network.refuse_next = 0
         for _ in range(30):
             self.now += timedelta(minutes=5)

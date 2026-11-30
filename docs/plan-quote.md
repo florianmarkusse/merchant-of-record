@@ -719,7 +719,7 @@ not exist.
      no-clocks, no-memory rule and would not survive several processes.
 
 Six planted bugs were each caught by a test, including a refusal after
-the key's claim not rolled back: psycopg commits on a clean exit, which
+the key's claim not rolled back: `transaction` commits on a `return`, which
 would have committed a key with no response.
 
 ### 4d-2: the stored quote, its waiting flow and the buyer pages

@@ -32,7 +32,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 import mor.bank.matching
 from mor.audit import Actor, ActorKind
 from mor.dates import format_day, format_moment
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.ids import PspAccountId, SettlementExceptionId, SettlementPayoutId
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -376,11 +376,10 @@ async def resolve(request: Request, database_url: str, now: datetime) -> Respons
     form = await read_form(request, ResolveForm)
     if form is None:
         return Response("bad form", status_code=400)
-    async with await connect(database_url) as conn:
+    async with await connect(database_url) as conn, transaction(conn):
         result = await resolve_exception(
             conn, account_id, exception_id, form.note, PERSON, now
         )
-        await conn.commit()
     match result:
         case Resolved():
             note = "resolved"
@@ -413,11 +412,10 @@ async def note_on_payout(
     form = await read_form(request, NoteForm)
     if form is None:
         return Response("bad form", status_code=400)
-    async with await connect(database_url) as conn:
+    async with await connect(database_url) as conn, transaction(conn):
         result = await mor.bank.matching.note_payout(
             conn, account_id, payout_id, form.note, PERSON, now
         )
-        await conn.commit()
     match result:
         case mor.bank.matching.Noted():
             note = "noted"

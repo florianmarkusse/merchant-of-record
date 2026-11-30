@@ -5,6 +5,7 @@ from pathlib import Path
 import psycopg
 import pytest
 
+from mor.db.connect import connect
 from mor.db.migrate import (
     Migrated,
     MigrationFile,
@@ -25,12 +26,12 @@ async def _files(directory: Path) -> list[MigrationFile]:
 
 async def _run(url: str, directory: Path) -> Migrated | MigrationRefused:
     files = await _files(directory)
-    async with await psycopg.AsyncConnection.connect(url) as conn:
+    async with await connect(url) as conn:
         return await migrate(conn, files, NOW)
 
 
 async def _tables(url: str) -> list[str]:
-    async with await psycopg.AsyncConnection.connect(url) as conn:
+    async with await connect(url) as conn:
         cur = await conn.execute(
             "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
             " ORDER BY tablename"

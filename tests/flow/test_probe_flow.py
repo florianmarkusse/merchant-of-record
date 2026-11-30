@@ -30,7 +30,7 @@ from hypothesis.stateful import (
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import Connection, connect
+from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
 from mor.ids import ProbeId
 from mor.messaging.delivery import (
@@ -80,7 +80,7 @@ class ProbeFlow(RuleBasedStateMachine):
         super().__init__()
         self.loop = asyncio.new_event_loop()
         self.run(empty_tables(TEST_URL))
-        self.worker: Connection = self.run(connect(TEST_URL, autocommit=True))
+        self.worker: Connection = self.run(connect(TEST_URL))
         self.now = T0
         # The model: the furthest state each probe was seen in. States
         # only move forward.
@@ -101,9 +101,8 @@ class ProbeFlow(RuleBasedStateMachine):
     @rule()
     def start(self) -> None:
         async def step() -> ProbeId:
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 probe_id = await start_probe(conn, ACTOR, self.now)
-                await conn.commit()
             return probe_id
 
         self.seen[self.run(step())] = ProbeState.STARTED
@@ -136,12 +135,12 @@ class ProbeFlow(RuleBasedStateMachine):
         candidate = data.draw(strategies.sampled_from(candidates))
 
         async def step() -> None:
-            crashing = await connect(TEST_URL, autocommit=True)
-            await crashing.execute("BEGIN")
-            await handle_delivery(
-                crashing, candidate, local_consumer(candidate), ENV, self.now
-            )
-            await crash(crashing)  # dies before COMMIT
+            crashing = await connect(TEST_URL)
+            async with transaction(crashing):
+                await handle_delivery(
+                    crashing, candidate, local_consumer(candidate), ENV, self.now
+                )
+                await crash(crashing)  # dies before COMMIT
 
         self.run(step())
 
@@ -153,14 +152,14 @@ class ProbeFlow(RuleBasedStateMachine):
         candidate = data.draw(strategies.sampled_from(candidates))
 
         async def step() -> None:
-            crashing = await connect(TEST_URL, autocommit=True)
-            await crashing.execute("BEGIN")
-            await crashing.execute(
-                "SELECT 1 FROM outbox_delivery"
-                " WHERE message_id = %s AND consumer = %s FOR UPDATE",
-                (candidate.message_id, candidate.consumer),
-            )
-            await crash(crashing)
+            crashing = await connect(TEST_URL)
+            async with transaction(crashing):
+                await crashing.execute(
+                    "SELECT 1 FROM outbox_delivery"
+                    " WHERE message_id = %s AND consumer = %s FOR UPDATE",
+                    (candidate.message_id, candidate.consumer),
+                )
+                await crash(crashing)
 
         self.run(step())
 
@@ -179,11 +178,10 @@ class ProbeFlow(RuleBasedStateMachine):
         probe_id = data.draw(strategies.sampled_from(sorted(self.seen)))
 
         async def step() -> None:
-            async with await connect(TEST_URL) as conn:
+            async with await connect(TEST_URL) as conn, transaction(conn):
                 await append_fact(
                     conn, ProbeStartedV1(probe_id=probe_id), ACTOR, self.now
                 )
-                await conn.commit()
 
         self.run(step())
 
