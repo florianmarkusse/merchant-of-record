@@ -123,6 +123,7 @@ deploy/soak.sh                           # the nightly soak, now; `install` sets
 npx tsc                                  # compile ts/ into static/js/ (after `npm install` once)
 uv run pytest                            # drops and recreates mor_test, then runs the suite
 HYPOTHESIS_PROFILE=soak uv run pytest    # the long property and fuzz run
+CONCURRENT_SEED=<seed> uv run pytest tests/concurrent  # replay a concurrent flow run's seed (printed, and on a failure)
 uv run pytest tests_browser              # the browser smoke suite: its own mor_smoke, server and worker on 8742
 uv run python -m tests.messaging.fact_schemas  # record a new fact version's shape (never rewrites an existing one)
 ```
@@ -139,6 +140,9 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 - A new property test or fuzzer joins a target in `deploy/soak.sh` in the
   same change, with a budget from a timed run; `tests/test_soak_targets.py`
   fails until it does.
+- A flow with a layer 2 machine that moves money or calls a vendor also
+  gets a concurrent run in `tests/concurrent/` and its soak target
+  (`docs/plan-architecture.md` §10, layer 3).
 - A state machine fuzzer lists its milestones and records its reach
   (`tests/flow/reach.py`); the soak fails a milestone reached by fewer than
   1 run in 200. Depth comes from structure (machines split by stage, a deep

@@ -27,8 +27,10 @@ from mor.ids import (
     HsCode,
     MerchantId,
     MerchantSku,
+    ServiceCode,
     SkuClassificationId,
 )
+from mor.markets.records import MarketSet
 from mor.markets.store import load_market
 from mor.merchants.classifications import classify
 from mor.merchants.records import KybState
@@ -106,11 +108,18 @@ class Shop:
 
 
 async def make_shop(
-    url: str, control: httpx2.AsyncClient, wiring: Wiring, name: str = "acct"
+    url: str,
+    control: httpx2.AsyncClient,
+    wiring: Wiring,
+    name: str = "acct",
+    market: MarketSet | None = None,
 ) -> Shop:
-    """The merchant, the market, and one PSP account routed by default."""
+    """The merchant, the market (`quote_market()` unless given), and one
+    PSP account routed by default."""
     async with await connect(url) as conn:
-        await load_market(conn, quote_market(), "test", ACTOR, NOW)
+        await load_market(
+            conn, quote_market() if market is None else market, "test", ACTOR, NOW
+        )
         seller = await create_merchant(
             conn, "Test Shop Co.", "Test Shop", CountryCode("VN"), 100, ACTOR, NOW
         )
@@ -159,9 +168,10 @@ async def quoted_session(
     now: datetime = NOW,
     after_payment: AfterPayment = AfterPayment.OUR_PAGE,
     buyer: dict[str, str] = SG_ADDRESS,
+    service: ServiceCode | None = None,
 ) -> tuple[CheckoutSessionId, str]:
     """A session quoted for a Singapore address (`buyer`'s form fields):
-    its id and the cheapest option's key."""
+    its id and the key of `service`'s option, or of the cheapest."""
     async with await connect(url) as conn:
         classification_id = await classify(conn, merchant_id, SKU, HS_CODE, ACTOR, now)
         session = await create_session(
@@ -186,7 +196,12 @@ async def quoted_session(
         assert quoted is not None and quoted.quote_id is not None
         quote = await read_quote(conn, quoted.quote_id)
     assert isinstance(quote, MadeQuote), quote
-    return session.id, quote.options[0].key
+    if service is None:
+        return session.id, quote.options[0].key
+    for option in quote.options:
+        if option.service == service:
+            return session.id, option.key
+    raise AssertionError(f"no option for {service}: {quote.options}")
 
 
 SGD_PRICE = Money(2500, Currency.SGD)

@@ -69,7 +69,9 @@ UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 # 15 s (25-Nov-2026). The shipment fuzzer about 0.3 s an example, so about
 # 20 minutes (26-Nov-2026), still so with tracking (27-Nov-2026); the
 # carrier properties about 0.2 ms an example, about 1 minute more
-# (27-Nov-2026). Every
+# (27-Nov-2026). The concurrent shipment runs (tests/concurrent/, no
+# Hypothesis: the budget is its number of seeds) about 4.2 s a run, so
+# about 21 minutes (27-Nov-2026). Every
 # test file using Hypothesis must be in a target: tests/test_soak_targets.py
 # fails otherwise.
 TARGETS=(
@@ -82,6 +84,7 @@ TARGETS=(
   "order-flow|6000|45m|tests/flow/test_order_flow_fuzz.py"
   "settlement-flow|6000|60m|tests/flow/test_settlement_flow_fuzz.py"
   "shipment-flow|4000|40m|tests/flow/test_shipment_flow_fuzz.py"
+  "shipment-runs|300|40m|tests/concurrent/test_shipment_runs.py"
   "browser-smoke|1|10m|tests_browser"
   "properties|100000|30m|tests/money tests/echo/test_events.py tests/messaging/test_facts.py tests/markets/test_markets.py tests/tax/test_tax_paths.py tests/tax/test_duty_modes.py tests/quote/test_quote_properties.py tests/api/test_api_properties.py tests/checkout/test_addresses.py tests/payments/test_payment_properties.py tests/settlement/test_settlement_properties.py tests/bank/test_bank_properties.py tests/carriers/test_carrier_properties.py"
 )

@@ -378,7 +378,9 @@ async def check_no_advisory_lock_is_held(conn: Connection) -> None:
     assert await cur.fetchone() == (0,)
 
 
-async def check_every_action(conn: Connection) -> None:
+async def check_every_moment(conn: Connection) -> None:
+    """The rules that hold in any snapshot, also while workers run
+    (tests/concurrent/)."""
     await check_sessions_match_their_attempts(conn)
     await check_orders_are_booked(conn)
     await check_the_psp_charged_nothing_twice_or_unseen(conn)
@@ -386,6 +388,12 @@ async def check_every_action(conn: Connection) -> None:
     await check_invoice_numbers(conn)
     await check_settlement_is_booked_once(conn)
     await check_bank_is_booked_once(conn)
+
+
+async def check_every_action(conn: Connection) -> None:
+    """Between two serial actions, when no worker is mid-step: also no
+    advisory lock held."""
+    await check_every_moment(conn)
     await check_no_advisory_lock_is_held(conn)
 
 

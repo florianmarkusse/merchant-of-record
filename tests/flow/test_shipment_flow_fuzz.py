@@ -68,6 +68,7 @@ from mor.seed import carrier_flavour
 from mor.shipments.flow import book_again
 from mor.shipments.inbound import store_inbox
 from tests.flow import reach
+from tests.flow.label_checks import check_labels, label_counts
 from tests.flow.payment_checks import (
     check_drained,
     check_every_action,
@@ -187,63 +188,6 @@ def _unreleased(label: _FakeLabel) -> list[int]:
 @dataclass(frozen=True)
 class _Tracked:
     tracking_number: str
-
-
-@dataclass(frozen=True, kw_only=True)
-class _LabelCount:
-    """One shipment beside what the fake carrier holds for it."""
-
-    id: ShipmentId
-    booking_state: str
-    tracking_number: str | None
-    labels: int
-    live: int
-    ours_live: int  # live labels with our tracking number: 0 or 1
-    documents: int
-
-
-async def _label_counts(conn: Connection) -> list[_LabelCount]:
-    async with conn.cursor(row_factory=class_row(_LabelCount)) as cur:
-        await cur.execute(
-            """
-            SELECT s.id, s.booking_state::text AS booking_state,
-                   s.tracking_number,
-                   count(c.tracking_number)::int AS labels,
-                   (count(c.tracking_number)
-                     FILTER (WHERE c.state = 'live'))::int AS live,
-                   (count(c.tracking_number)
-                     FILTER (WHERE c.state = 'live'
-                             AND c.tracking_number = s.tracking_number))::int
-                     AS ours_live,
-                   (SELECT count(*) FROM shipment_document d
-                    WHERE d.shipment_id = s.id)::int AS documents
-            FROM shipment s
-            LEFT JOIN fake_vendor.carrier_shipment c ON c.reference = s.id::text
-            GROUP BY s.id ORDER BY s.id
-            """
-        )
-        return await cur.fetchall()
-
-
-async def check_labels(conn: Connection, guard: DuplicateGuard) -> None:
-    for shipment in await _label_counts(conn):
-        match guard:
-            case DuplicateGuard.VENDOR_CONSTRAINT | DuplicateGuard.NONE:
-                # Its key replays a booking, or it is never sent again
-                # unless a person saw no label: never a second label.
-                assert shipment.labels <= 1, shipment
-            case DuplicateGuard.COMPENSABLE:
-                if shipment.booking_state not in ("booking", "deduplicating"):
-                    assert shipment.live <= 1, shipment
-        match shipment.booking_state:
-            case "labelled":
-                assert shipment.ours_live == 1, shipment
-                assert shipment.documents == 2, shipment
-            case "label_failed" | "needs_person":
-                assert shipment.live == 0, shipment
-                assert shipment.documents == 0, shipment
-            case _:
-                assert shipment.documents == 0, shipment
 
 
 class ShipmentFlow(RuleBasedStateMachine):
@@ -572,10 +516,14 @@ class ShipmentFlow(RuleBasedStateMachine):
     @invariant()
     def the_payment_and_label_rules_hold(self) -> None:
         self.run(check_every_action(self.worker))
-        self.run(check_labels(self.worker, self.guard))
+        self.run(check_labels(self.worker, self._account(), self.guard))
         self.run(check_events_routed(self.worker))
 
     # --- helpers ---------------------------------------------------------
+
+    def _account(self) -> CarrierAccountId:
+        assert self.account_id is not None  # made by the deep start
+        return self.account_id
 
     async def _catch_up_but_shipping(self) -> None:
         for _ in range(100):
@@ -776,7 +724,7 @@ class ShipmentFlow(RuleBasedStateMachine):
             self.now += timedelta(minutes=5)
             await self._catch_up()
         await check_every_action(self.worker)
-        await check_labels(self.worker, self.guard)
+        await check_labels(self.worker, self._account(), self.guard)
         await check_drained(self.worker)
         # Not one shipment left booking; a person books the stuck ones again
         # (on a carrier without keys, after checking it holds no label).
@@ -785,8 +733,8 @@ class ShipmentFlow(RuleBasedStateMachine):
         for _ in range(10):
             self.now += timedelta(minutes=5)
             await self._catch_up()
-        await check_labels(self.worker, self.guard)
-        counts = await _label_counts(self.worker)
+        await check_labels(self.worker, self._account(), self.guard)
+        counts = await label_counts(self.worker, self._account())
         assert len(counts) == self.orders, counts
         failed = 0
         for shipment in counts:
@@ -811,7 +759,7 @@ class ShipmentFlow(RuleBasedStateMachine):
             self.now += timedelta(minutes=5)
             await self._catch_up()
         await check_events_routed(self.worker)
-        await check_tracking_drained(self.worker, self.mode)
+        await check_tracking_drained(self.worker, self._account(), self.mode)
 
 
 def _examples() -> int:

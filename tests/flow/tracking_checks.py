@@ -15,6 +15,7 @@ from psycopg.rows import class_row
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection
 from mor.db.fetch import one_value
+from mor.ids import CarrierAccountId
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -54,20 +55,26 @@ class _Missing:
     tracking_number: str
 
 
-async def check_tracking_drained(conn: Connection, mode: CarrierTrackingMode) -> None:
+async def check_tracking_drained(
+    conn: Connection, account_id: CarrierAccountId, mode: CarrierTrackingMode
+) -> None:
+    """For one carrier account: its labels are the fake's labels that carry
+    the reference of one of its shipments (an extra label carries it too)."""
     async with conn.cursor(row_factory=class_row(_Missing)) as cur:
         await cur.execute(
             """
             SELECT e.id AS carrier_event_id, e.tracking_number
             FROM fake_vendor.carrier_track_event e
             JOIN shipment s ON s.tracking_number = e.tracking_number
-            WHERE NOT EXISTS (
-              SELECT 1 FROM outbox o
-              WHERE o.message_type = 'carrier_event_received'
-                AND o.payload->>'shipment_id' = s.id::text
-                AND o.payload->>'carrier_event_id' = e.id)
+            WHERE s.carrier_account_id = %s
+              AND NOT EXISTS (
+                SELECT 1 FROM outbox o
+                WHERE o.message_type = 'carrier_event_received'
+                  AND o.payload->>'shipment_id' = s.id::text
+                  AND o.payload->>'carrier_event_id' = e.id)
             ORDER BY e.seq
-            """
+            """,
+            (account_id,),
         )
         unreached = await cur.fetchall()
     assert unreached == [], f"kept labels' events never reached: {unreached}"
@@ -78,21 +85,31 @@ async def check_tracking_drained(conn: Connection, mode: CarrierTrackingMode) ->
                     """
                     SELECT e.id AS carrier_event_id, e.tracking_number
                     FROM fake_vendor.carrier_track_event e
-                    WHERE NOT EXISTS (
+                    JOIN fake_vendor.carrier_shipment c USING (tracking_number)
+                    WHERE c.reference IN (
+                      SELECT id::text FROM shipment
+                      WHERE carrier_account_id = %(account)s)
+                    AND NOT EXISTS (
                       SELECT 1 FROM shipment s
                       WHERE s.tracking_number = e.tracking_number)
                     AND NOT EXISTS (
                       SELECT 1 FROM carrier_event_unmatched u
-                      WHERE u.carrier_event_id = e.id
+                      WHERE u.account_id = %(account)s
+                        AND u.carrier_event_id = e.id
                         AND u.tracking_number = e.tracking_number)
                     ORDER BY e.seq
-                    """
+                    """,
+                    {"account": account_id},
                 )
                 lost = await cur.fetchall()
             assert lost == [], f"other labels' events neither kept nor sent on: {lost}"
         case CarrierTrackingMode.POLL:
             unmatched = await one_value(
-                conn, "SELECT count(*)::int FROM carrier_event_unmatched", None, int
+                conn,
+                "SELECT count(*)::int FROM carrier_event_unmatched"
+                " WHERE account_id = %s",
+                (account_id,),
+                int,
             )
             assert unmatched == 0, "a poll fetches only our own labels"
 

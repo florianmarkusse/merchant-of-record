@@ -18,6 +18,7 @@ Status as of 27-Nov-2026.
 | 5a–5c-3 | Payments against the fake PSP in every mode, the order, the invoice, settlement with each payout reconciled, the bank: every entry booked, each payout matched to its credit; card fields, the CSP the app sends, the browser smoke suite | `plan-payments.md` |
 | 6a-1 | What checkout refuses: apparel only, our classification per SKU and its staff page, the merchant's ship-from address | `plan-shipments.md` |
 | 6a-2 | Booking a paid order's label against the fake carrier under each duplicate guard, quotes from the ship-from's country, the staff shipments page, the label through the orders API | `plan-shipments.md` |
+| Layer 3 | Concurrent flow runs: shipments with tracking (eight workers, a driver and a monitor at once, writes stretched) | `plan-architecture.md` §10 |
 | 6b-1, 6b-2 | The fake carrier's tracking; the carrier inbox: webhooks stored raw, decoded into our event kinds, an event before its label is ours matched once it is; every inbox on one shared shape, and a PSP event naming no payment kept as a row | `plan-shipments.md`, `plan-messaging.md` §7 |
 
 The checks that run after every change (ruff, pyright strict, vulture,
@@ -29,14 +30,17 @@ The checks that run after every change (ruff, pyright strict, vulture,
 Slice 5 is done, 6a is built and 6b is being built.
 
 First, before 6b step 3: **concurrent flow runs** (`plan-architecture.md`
-§10, layer 3). The serial fuzzers cannot show a missing lock, a step
-reading rows it does not lock, a deadlock, or a webhook landing inside a
-worker's step; the payment, settlement, bank and shipment flows have
-never run under real concurrency. Building it now means every later
+§10, layer 3, `tests/concurrent/`). The serial fuzzers cannot show a
+missing lock, a step reading rows it does not lock, a deadlock, or a
+webhook landing inside a worker's step. Building it now means every later
 step is checked by it from the start, and what it finds is fixed while
-the flows are small. Order: shipments with tracking first (its matches
-take no lock by design), then settlement with the bank, then payment and
-order; a soak target with a measured budget; planted bugs to check it.
+the flows are small. Shipments with tracking is built, with its soak
+target; it finds both bugs planted for it, and found none in the code in
+160 runs. Next:
+settlement with the bank, where the third planted bug (two locks taken in
+the opposite order) goes; then payment and order, as runs of their own
+with their own soak targets. The shared parts (workers, monitor, stretched
+writes, seeds) are in `tests/concurrent/run.py`.
 
 Before the next concurrent run: **replayable fuzzing**
 (`plan-replay.md`): soak failures replay in the repo and carry their
