@@ -173,13 +173,15 @@ async def read_view(conn: Connection, note: str | None) -> View:
     async with conn.cursor(row_factory=class_row(PspRow)) as cur:
         await cur.execute(
             "SELECT id, name, settlement_mode"
-            " FROM psp_account WHERE kind = 'fake' ORDER BY name"
+            " FROM psp_account WHERE kind = 'fake'"
+            ' ORDER BY name COLLATE "und-x-icu"'
         )
         psp_accounts = await cur.fetchall()
     async with conn.cursor(row_factory=class_row(BankRow)) as cur:
         await cur.execute(
             "SELECT id, name, currency"
-            " FROM bank_account WHERE kind = 'fake' ORDER BY name"
+            " FROM bank_account WHERE kind = 'fake'"
+            ' ORDER BY name COLLATE "und-x-icu"'
         )
         bank_accounts = await cur.fetchall()
     return View(

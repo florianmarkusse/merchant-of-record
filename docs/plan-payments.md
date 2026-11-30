@@ -233,8 +233,8 @@ Xendit's card session work alike. Stripe's CSP needs `js.stripe.com` in
   The frame's form posts to the PSP's top-level page, which ends at
   `return_url`.
 - Browser journeys run in a Playwright smoke suite (`tests_browser/`, not
-  in `uv run pytest`): its own database `mor_smoke`, server and worker on
-  port 8742, every journey under the app's CSP and failing on any
+  in `uv run pytest`): its own database `mor_smoke` on the checkout's test
+  cluster, server and worker on port 8742, every journey under the app's CSP and failing on any
   "Refused to" console message or page error: card fields approved, a
   declined card then paying again, 3-D Secure, the hosted page without
   JavaScript, QR. It runs nightly beside the soak.

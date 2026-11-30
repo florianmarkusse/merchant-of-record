@@ -130,6 +130,17 @@ def test_failing_file_keeps_earlier_ones_and_applies_nothing_of_itself(
     )
 
 
+def test_database_sorting_by_the_os_locale_is_refused_and_nothing_runs(
+    libc_database_url: str, tmp_path: Path
+) -> None:
+    _write(tmp_path, "0001_a.sql", "CREATE TABLE a (x int);")
+
+    result = asyncio.run(_run(libc_database_url, tmp_path))
+
+    assert result == MigrationRefused("wrong_locale", "c C.UTF-8")
+    assert asyncio.run(_tables(libc_database_url)) == []
+
+
 def test_two_runners_at_once_apply_each_file_once(
     scratch_database_url: str, tmp_path: Path
 ) -> None:

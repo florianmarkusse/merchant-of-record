@@ -6,14 +6,18 @@ here is made up."""
 import asyncio
 import uuid
 
+from mor.bank.accounts import create_bank_account
+from mor.bank.port import BankProvider
 from mor.db.connect import connect
 from mor.db.fetch import one_value
 from mor.ledger.account import BankSuspense, PayoutInTransit
 from mor.messaging.guard import DuplicateGuard
+from mor.money.currency import Currency
+from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from tests.bank.support import amount_in, book_at_bank, cut, look_again, open_bank, paid
-from tests.helpers import count_rows
-from tests.payments.support import Setup, Wiring, with_setup, words
+from tests.helpers import VENDOR_TIMEOUT, count_rows
+from tests.payments.support import NOW, Setup, Wiring, with_setup, words
 
 
 WIRING = Wiring(
@@ -153,6 +157,31 @@ def test_a_payout_whose_credit_arrived_short_is_flagged_and_takes_a_note(
         assert sent.status_code == 303
         text = words((await setup.wired.control.get(page_url)).text)
         assert "correspondent bank charge" in text and "flagged:" not in text
+
+    asyncio.run(with_setup(database_url, WIRING, body))
+
+
+def test_bank_accounts_are_listed_by_name_whatever_the_case(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        async with await connect(setup.url) as conn:
+            for name in ("Beta", "alpha", "Älfa"):
+                await create_bank_account(
+                    conn,
+                    name,
+                    BankProvider.FAKE,
+                    ProviderAccountKind.FAKE,
+                    f"http://mor/_fake/bank/{name}",
+                    f"FAKE-{name}",
+                    Currency.SGD,
+                    NOW,
+                    VENDOR_TIMEOUT,
+                )
+            await conn.commit()
+        for url in ("http://mor/staff/bank", "http://mor/_fake/"):
+            text = words((await setup.wired.control.get(url)).text)
+            assert text.index("Älfa") < text.index("alpha") < text.index("Beta"), url
 
     asyncio.run(with_setup(database_url, WIRING, body))
 

@@ -7,16 +7,16 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 
 ## Where this stands
 
-Step 1 is built. **Next: step 2.**
+Steps 1 and 2 are built. **Next: step 3.**
 
-- Waits on the user: before step 2 stops the server on 8741 and converts
-  `mor_dev` and `mor_sandbox` (asked then).
+- Waits on the user: the rule on paused backends and deadlocks (Rules to
+  review), before step 5; dropping `mor_dev_libc` and `mor_sandbox_libc`.
 - Before starting: the last soak
-  (`~/.local/state/mor-soak/logs`). The first one over the concurrent runs
-  (`shipment-runs`) and the 45 minute guard of `properties` starts
-  01-Dec-2026 01:00 UTC. A finding in it comes first. `shipment-flow`
-  reaches "matched by both sides" in 0.45% of runs at worst, under its
-  floor of 0.5% (28-Nov-2026), so it can fail by chance.
+  (`~/.local/state/mor-soak/logs`). The first one on the test cluster, over
+  the concurrent runs (`shipment-runs`) and with the 45 minute guard of
+  `properties`, starts 01-Dec-2026 01:00 UTC. A finding in it comes first.
+  `shipment-flow` reaches "matched by both sides" in 0.45% of runs at worst,
+  under its floor of 0.5% (28-Nov-2026), so it can fail by chance.
 
 Why now, before 6b step 3: 6b still adds six steps of tables, messages and
 fuzzing, and each would be written under the old rules. Waiting for 6c
@@ -29,8 +29,7 @@ gains little: the echo flow is 2,600 lines of source, but 6 of the 37
   (4a to 4d). It is one commit or a few, self-reviewed, pushed.
 - The full checks run before each commit of code
   (`claude_hook.py checks`, about 5 minutes here); the Stop hook runs only
-  the static ones. Nothing else runs pytest in this checkout meanwhile,
-  until step 2's lock.
+  the static ones.
 - Tracked files change through Edit or Write. The mechanical conversions
   (ids, placeholders) may be a codemod over many files.
 - A check goes on in the step that converts what it covers, never ahead
@@ -51,6 +50,17 @@ holds as written until decided.
   default spends a draw on every value, and an action makes many ids. To
   propose only if step 4's measurement shows a cost: `use_true_random=True`
   is one drawn seed, and replays. Waits on it: 4c's choice.
+- **Resuming paused backends before anything else** (`postgresql.md`, Test
+  Cluster). A second run in the checkout would resume the backends a live
+  scheduler has paused, before it waits for the run lock. Proposed: "once it
+  holds the run lock, it resumes …", and before stopping a cluster of an
+  older major version. Nothing pauses a backend before step 5; as written
+  until then.
+- **`deadlock_timeout` far beyond any run** (`postgresql.md`, Test Cluster)
+  assumes the scheduler. Until step 5 no one reports a deadlock: in a
+  concurrent run the workers hang until "never went quiet" (60 s), and a
+  driver hangs until the soak's guard. Proposed: "far beyond any run, once
+  the project's scheduler reports deadlocks". As written until decided.
 - **The worked example** (`postgresql.md`) is this project's
   `plan-architecture.md` §1 and §4, which follow the rules on locks but
   not yet those on order (step 4).
@@ -65,29 +75,28 @@ only (`pyproject.toml`); sequences restarted by `empty_tables`
 `no-select-star`, copied into `ast-grep/`. Each was tried by planting what
 it must catch.
 
-## 2. The test cluster
+## 2. The test cluster (built)
 
-As `postgresql.md`, Test Cluster and Locale. Every database here is libc
-`en_US.UTF-8` on the system cluster.
+As `postgresql.md`, Test Cluster and Locale: `tests/cluster.py`. The soak's
+checkout has its own, and `mor_test` is the one name; the browser suite's
+`mor_smoke` is on it too. Each was tried by planting what it must catch.
 
-- `.pgtest/` per checkout, set up by `tests/conftest.py`. The soak's
-  checkout gets its own, so `MOR_TEST_DATABASE` and `mor_soak` go, and
-  `mor_test` is the one name. The browser suite's `mor_smoke` moves onto
-  it too.
-- **One run at a time.** A cluster per checkout does not stop two runs in
-  one checkout, which empty each other's tables. On 30-Nov-2026 one run
-  had 52 failures and 20 errors of that shape, with code that passed
-  before and after; the other run was not caught. So a run takes a session
-  advisory lock on the cluster's `postgres` database before it recreates
-  `mor_test`, and a second one waits, saying so. A run that dies frees it.
-- The migration runner refuses a database that is not `builtin`
-  `C.UTF-8` (`MigrationRefused`). There is no prod database to wait for.
-- `mor_dev` and `mor_sandbox` are dumped, created anew and restored.
-  Rehearsed for `mor_sandbox` into a temporary database (30-Nov-2026): all
-  114 tables restored with the same row counts, in seconds. This
-  stops the server on 8741, and **is asked first**. Without it the next
-  `mor.db.migrate` on them refuses.
-- Text order: staff lists sorted by a name get `COLLATE "und-x-icu"`.
+- **One run at a time.** Two runs in one checkout would empty each other's
+  tables, so a run holds a session advisory lock on the cluster's
+  `postgres` database, and a second one waits, saying so. The browser suite
+  has a lock of its own, for `mor_smoke`.
+- With `autovacuum=off` each emptying leaves dead rows in `pg_class` (114 MB
+  after 2,400, each emptying 55 ms at first and 77 ms then), so
+  `empty_tables` vacuums it, which keeps it at 55 ms (30-Nov-2026). The
+  order fuzzer takes the same steps on either cluster, 600 examples in
+  159 s (164 s on the system one).
+- The migration runner refuses a database that is not `builtin` `C.UTF-8`
+  (`wrong_locale`). `mor_dev` and `mor_sandbox` are converted;
+  `mor_dev_libc` and `mor_sandbox_libc` are the old ones, dropped by the
+  user once satisfied.
+- Text order: the lists of PSP and bank accounts (staff pages, sandbox)
+  order by name `COLLATE "und-x-icu"`.
+- Until step 5 a deadlock in a concurrent run waits (Rules to review).
 
 ## 3. The transaction helper
 

@@ -7,7 +7,8 @@ import psycopg
 
 from mor.db.connect import connect
 from mor.db.fetch import one_value
-from tests.helpers import ADMIN_URL, advisory_locks_held, empty_tables
+from tests.cluster import ADMIN_URL
+from tests.helpers import advisory_locks_held, empty_tables
 
 
 async def _sequences_used(database_url: str) -> int:
@@ -43,8 +44,7 @@ def test_emptying_the_database_restarts_every_sequence(database_url: str) -> Non
 
 
 def test_a_lock_held_in_another_database_is_not_counted(database_url: str) -> None:
-    """Once counted the whole cluster: a lock the sandbox's worker held in
-    its own database failed the soak's probe fuzzer."""
+    """Such as the run's own (`tests.cluster.only_run`)."""
 
     async def body() -> None:
         async with await psycopg.AsyncConnection.connect(

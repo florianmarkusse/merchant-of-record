@@ -1,5 +1,6 @@
 import asyncio
 import os
+from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import psycopg
@@ -15,13 +16,8 @@ from mor.db.migrate import (
     read_migrations,
 )
 from mor.fakes.migrate import migrate_fakes
-from tests.helpers import (
-    ADMIN_URL,
-    SCRATCH_URL,
-    TEST_DATABASE,
-    TEST_URL,
-    empty_tables,
-)
+from tests.cluster import ADMIN_URL, SUITE_LOCK, ensure_cluster, only_run
+from tests.helpers import SCRATCH_URL, TEST_URL, empty_tables
 
 
 # Hypothesis profiles (plan-architecture.md §10). "dev" is the small budget
@@ -56,30 +52,27 @@ async def _recreate_test_database() -> None:
     async with await psycopg.AsyncConnection.connect(
         ADMIN_URL, autocommit=True
     ) as admin:
-        match TEST_DATABASE:
-            case "mor_test":
-                await admin.execute("DROP DATABASE IF EXISTS mor_test WITH (FORCE)")
-                await admin.execute("CREATE DATABASE mor_test")
-            case "mor_soak":
-                await admin.execute("DROP DATABASE IF EXISTS mor_soak WITH (FORCE)")
-                await admin.execute("CREATE DATABASE mor_soak")
+        await admin.execute("DROP DATABASE IF EXISTS mor_test WITH (FORCE)")
+        await admin.execute("CREATE DATABASE mor_test")
 
 
 async def _recreate_scratch_database() -> None:
     async with await psycopg.AsyncConnection.connect(
         ADMIN_URL, autocommit=True
     ) as admin:
-        match TEST_DATABASE:
-            case "mor_test":
-                await admin.execute(
-                    "DROP DATABASE IF EXISTS mor_test_migrations WITH (FORCE)"
-                )
-                await admin.execute("CREATE DATABASE mor_test_migrations")
-            case "mor_soak":
-                await admin.execute(
-                    "DROP DATABASE IF EXISTS mor_soak_migrations WITH (FORCE)"
-                )
-                await admin.execute("CREATE DATABASE mor_soak_migrations")
+        await admin.execute("DROP DATABASE IF EXISTS mor_test_migrations WITH (FORCE)")
+        await admin.execute("CREATE DATABASE mor_test_migrations")
+
+
+async def _recreate_scratch_database_sorting_by_libc() -> None:
+    async with await psycopg.AsyncConnection.connect(
+        ADMIN_URL, autocommit=True
+    ) as admin:
+        await admin.execute("DROP DATABASE IF EXISTS mor_test_migrations WITH (FORCE)")
+        await admin.execute(
+            "CREATE DATABASE mor_test_migrations"
+            " LOCALE_PROVIDER libc LOCALE 'C.UTF-8' TEMPLATE template0"
+        )
 
 
 async def _migrate_test_database() -> None:
@@ -93,7 +86,16 @@ async def _migrate_test_database() -> None:
 
 
 @pytest.fixture(scope="session")
-def migrated_test_database() -> str:
+def test_cluster(request: pytest.FixtureRequest) -> Iterator[None]:
+    """The checkout's cluster, started, and held by this run until it ends:
+    two runs at once would empty each other's tables."""
+    ensure_cluster()
+    with only_run(SUITE_LOCK, request.config):
+        yield
+
+
+@pytest.fixture(scope="session")
+def migrated_test_database(test_cluster: None) -> str:
     """mor_test, created empty once per session and migrated with the real
     migrations/ and migrations_fake/ files: this is also the test that they
     apply cleanly."""
@@ -111,7 +113,15 @@ def database_url(migrated_test_database: str) -> str:
 
 
 @pytest.fixture
-def scratch_database_url() -> str:
+def scratch_database_url(test_cluster: None) -> str:
     """An empty database with no migrations, for the runner's own tests."""
     asyncio.run(_recreate_scratch_database())
+    return SCRATCH_URL
+
+
+@pytest.fixture
+def libc_database_url(test_cluster: None) -> str:
+    """An empty database that sorts text by the OS's locale, which the
+    runner refuses."""
+    asyncio.run(_recreate_scratch_database_sorting_by_libc())
     return SCRATCH_URL

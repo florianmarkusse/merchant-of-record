@@ -9,12 +9,21 @@ import uuid
 from mor.db.connect import connect
 from mor.db.fetch import one_value
 from mor.messaging.guard import DuplicateGuard
-from mor.psp.port import CaptureMode, SettlementMode, StatusMode
+from mor.provider_accounts import ProviderAccountKind
+from mor.psp.accounts import create_psp_account
+from mor.psp.port import (
+    CaptureMode,
+    PaymentMethod,
+    PspProvider,
+    SettlementMode,
+    StatusMode,
+)
 from mor.settlement.fetch import start_settlement_reading
-from tests.helpers import count_rows
+from tests.helpers import VENDOR_TIMEOUT, count_rows
 from tests.payments.support import (
     ACTOR,
     NOW,
+    SECRET,
     Setup,
     Wiring,
     approve_at_the_psp,
@@ -49,6 +58,35 @@ async def _settled_with(setup: Setup, fault: str) -> None:
     assert "answered 200" in cut.headers["location"].replace("+", " ")
     setup.clock[0] += setup.shop.account.settlement_interval
     await drain(setup)
+
+
+def test_psp_accounts_are_listed_by_name_whatever_the_case(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        async with await connect(setup.url) as conn:
+            for name in ("Beta", "alpha", "Älfa"):
+                await create_psp_account(
+                    conn,
+                    name,
+                    PspProvider.FAKE,
+                    ProviderAccountKind.FAKE,
+                    f"http://mor/_fake/psp/{name}",
+                    VENDOR_TIMEOUT,
+                    WIRING.status_mode,
+                    WIRING.capture_mode,
+                    WIRING.guard,
+                    (PaymentMethod.CARD,),
+                    SECRET,
+                    WIRING.settlement_mode,
+                    NOW,
+                )
+            await conn.commit()
+        for url in ("http://mor/staff/settlement", "http://mor/_fake/"):
+            text = words((await setup.wired.control.get(url)).text)
+            assert text.index("Älfa") < text.index("alpha") < text.index("Beta"), url
+
+    asyncio.run(with_setup(database_url, WIRING, body))
 
 
 def test_the_staff_page_shows_an_exception_and_resolving_records_one_note(

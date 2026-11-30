@@ -47,9 +47,10 @@ is done.
     (§6).
   - We pay every carrier bill; a person attributes each difference to us
     or to the merchant by cause (§9).
-- Local databases `mor_dev` and `mor_test` on the PostgreSQL 18 cluster,
-  reached over peer auth as the developer's own role
-  (`postgresql:///mor_dev`), no dedicated role locally. Ids are uuid7, made in code (`uuid.uuid7()`), so they
+- Local databases `mor_dev` and `mor_sandbox` on the system's PostgreSQL 18
+  cluster, reached over peer auth as the developer's own role
+  (`postgresql:///mor_dev`), no dedicated role locally. Tests never touch
+  that cluster: each checkout has its own (`tests/cluster.py`). Ids are uuid7, made in code (`uuid.uuid7()`), so they
   sort by time and code knows an id before inserting.
 
 ### Chosen Stack
@@ -124,7 +125,8 @@ uv run python -m mor.markets.load        # show what docs/markets/ would change;
 uv run python -m mor.merchants           # create/list merchants; `key mer_…` prints a new API key once; `revoke <key id>`; `kyb mer_… approved` (or pending, suspended); `ship-from mer_… …` sets where its parcels leave from
 deploy/soak.sh                           # the nightly soak, now; `install` sets up its timer, `test-alert` checks Telegram; SOAK_SEED=<seed> SOAK_REF=<commit> reruns one
 npx tsc                                  # compile ts/ into static/js/ (after `npm install` once)
-uv run pytest                            # drops and recreates mor_test, then runs the suite
+uv run pytest                            # starts the checkout's cluster, recreates mor_test on it, runs the suite; waits while another run in this checkout has it
+uv run python -m tests.cluster           # start that cluster and print its version; `"$(pg_config --bindir)"/pg_ctl stop -D .pgtest` stops it
 HYPOTHESIS_PROFILE=soak uv run pytest    # the long property and fuzz run
 CONCURRENT_SEED=<seed> uv run pytest tests/concurrent  # replay a concurrent flow run's seed (printed, and on a failure)
 uv run pytest tests_browser              # the browser smoke suite: its own mor_smoke, server and worker on 8742
@@ -133,13 +135,15 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 
 - The test setup (`docs/plan-test-setup.md`) runs on this laptop for now:
   `ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox` for the server,
-  worker, seed and probe, on `127.0.0.1:8741`. Never point it at `mor_test`,
-  which every pytest run drops.
-- Tests: `tests/conftest.py` recreates `mor_test` once per session with
-  the real migrations, and empties every table before each test that asks
-  for `database_url`. Tests commit for real, so commit-time triggers (the
-  ledger balance check) run as in prod. The runner's own tests use a
-  throwaway `mor_test_migrations`.
+  worker, seed and probe, on `127.0.0.1:8741`.
+- Tests: `tests/conftest.py` takes the run lock and recreates `mor_test` on
+  the checkout's cluster once per session with the real migrations, and
+  empties every table before each test that asks for `database_url`. Tests
+  commit for real, so commit-time triggers (the ledger balance check) run as
+  in prod. The runner's own tests use a throwaway `mor_test_migrations`.
+- Databases are `builtin` `C.UTF-8`, and the migration runner refuses any
+  other. A list a person reads sorted by a name orders by it `COLLATE
+  "und-x-icu"`.
 - A new property test or fuzzer joins a target in `deploy/soak.sh` in the
   same change, with a budget from a timed run; `tests/test_soak_targets.py`
   fails until it does.

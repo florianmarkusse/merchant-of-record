@@ -12,7 +12,8 @@ runs happen (`plan-architecture.md` §6).
   yet). Web on `127.0.0.1:8741`, bound to loopback only, so
   nothing is reachable from outside and the page needs no login yet.
 - Database `mor_sandbox`, never `mor_dev` (local development) or
-  `mor_test` (dropped by every pytest run). The soak uses `mor_soak`.
+  a test database: both suites and the soak run on a cluster of their
+  checkout's own (`tests/cluster.py`), not on the system one.
 - **Deferred until a VPS exists:** `deploy/deploy.sh` (bootstrap, deploy,
   env, status), nginx with TLS on a subdomain, a login for the page
   (nginx basic auth; merchants will need one), the Healthchecks.io
@@ -73,10 +74,10 @@ may be while it is in use):
 - It tests the last commit on `main`, in a git worktree of its own under
   `~/.local/state/mor-soak/`, never the working tree, so a half-edited
   file is never what runs at night.
-- Its own databases, `mor_soak` and `mor_soak_migrations`
-  (`MOR_TEST_DATABASE=mor_soak`, a closed choice in `tests/helpers.py`),
-  and its own `.hypothesis/`, so a pytest run by hand never drops a
-  database under it.
+- Its checkout has its own test cluster and `.hypothesis/`, so a pytest run
+  by hand never drops a database under it. Two runs in one checkout take
+  turns on the cluster's run lock (`tests/cluster.py`). When the unit ends,
+  systemd stops the cluster with it, and the next run starts it.
 - Targets, as plain data in the script: one per flow fuzzer, and one for
   the pure properties. Each gets an example budget (`SOAK_EXAMPLES`,
   read by the soak profile) sized from a measured run (the script's
@@ -90,8 +91,8 @@ may be while it is in use):
 - Every test file that uses Hypothesis is in a target, checked by
   `tests/test_soak_targets.py`.
 - A fuzzer's "no advisory lock left held" check counts only the test's
-  own database (`tests/test_helpers.py` pins it): other databases on the
-  cluster (the sandbox's worker) hold locks of their own.
+  own database (`tests/test_helpers.py` pins it): the run holds its lock in
+  another.
 - A target is judged by its log: a `FAILED` line is a failure, else exit 0
   is a pass, else the run broke. A failed or broken target sends a
   Telegram message to `TELEGRAM_CHAT_ID_ALERTS` as soon as it ends (token

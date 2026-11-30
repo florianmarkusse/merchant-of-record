@@ -28,6 +28,11 @@ logs/
 .ruff_cache/
 .hypothesis/
 
+# The checkout's own test cluster (tests/cluster.py)
+.pgtest/
+.pgtest.new/
+.pgtest.lock
+
 # Generated markets workbook (docs/markets/out/), upload to Drive instead
 docs/markets/out/
 __pycache__/

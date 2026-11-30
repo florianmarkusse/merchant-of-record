@@ -94,7 +94,7 @@ async def account_summaries(conn: Connection) -> list[AccountSummary]:
                       AND p.reconciliation = 'open') AS open_payouts
             FROM psp_account a
             LEFT JOIN psp_settlement_cursor c ON c.account_id = a.id
-            ORDER BY a.name
+            ORDER BY a.name COLLATE "und-x-icu"
             """
         )
         rows = await cur.fetchall()

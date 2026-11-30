@@ -58,7 +58,7 @@ async def bank_summaries(conn: Connection) -> list[BankSummary]:
                  AND NOT EXISTS (SELECT 1 FROM bank_entry_note n
                                  WHERE n.entry_id = e.id)) AS unexplained
             FROM bank_account a
-            ORDER BY a.name
+            ORDER BY a.name COLLATE "und-x-icu"
             """
         )
         return await cur.fetchall()

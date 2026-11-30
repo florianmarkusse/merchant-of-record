@@ -22,6 +22,7 @@ from psycopg.rows import class_row
 
 from mor.config import load_settings
 from mor.db.connect import Connection, connect
+from mor.db.fetch import one_value
 
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "migrations"
@@ -61,6 +62,7 @@ class MigrationRefused:
         "duplicate_version",
         "checksum_changed",
         "applied_file_missing",
+        "wrong_locale",
     ]
     detail: str
 
@@ -123,7 +125,21 @@ async def migrate(
     file raises (a broken migration is a bug); only its own transaction is
     rolled back.
     Unlike persistence functions, this commits: it is a runner, not a step
-    inside someone else's transaction."""
+    inside someone else's transaction.
+
+    Only a database that sorts text by code point (`builtin`, `C.UTF-8`) is
+    migrated, so dev, the tests and prod sort alike and no OS upgrade can
+    reorder an index."""
+    locale = await one_value(
+        conn,
+        "SELECT datlocprovider::text || ' ' || coalesce(datlocale, datcollate)"
+        " FROM pg_database WHERE datname = current_database()",
+        None,
+        str,
+    )
+    await conn.rollback()
+    if locale != "b C.UTF-8":
+        return MigrationRefused("wrong_locale", locale)
     await conn.execute("SELECT pg_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
     await conn.commit()
     try:

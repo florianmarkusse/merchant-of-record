@@ -2,8 +2,8 @@
 #
 # The nightly soak (docs/plan-test-setup.md §5): the property tests and
 # fuzzers on a large budget, against the last commit on `main`, in a
-# worktree of its own with its own databases (mor_soak, mor_soak_migrations)
-# and its own .hypothesis/. A failure sends a Telegram message.
+# worktree of its own with its own test cluster (tests/cluster.py) and its
+# own .hypothesis/. A failure sends a Telegram message.
 #
 #   deploy/soak.sh               run it now (what the timer runs)
 #   deploy/soak.sh install       install and start the systemd user timer
@@ -213,7 +213,8 @@ run_soak() {
   # A replay on other versions that takes other steps is rerun on these.
   CURRENT="reading the Python and PostgreSQL versions"
   versions="$(cd "$CHECKOUT" && uv run python -V)"
-  versions="${versions}, PostgreSQL $(psql -d postgres -Atc 'SHOW server_version')"
+  # Started here, so the version is the running server's.
+  versions="${versions}, PostgreSQL $(cd "$CHECKOUT" && uv run python -m tests.cluster)"
   echo "seed ${seed} on ${commit}, ${versions}"
   for target in "${TARGETS[@]}"; do
     IFS='|' read -r name examples guard paths <<<"$target"
@@ -229,7 +230,7 @@ run_soak() {
     rm -rf "${CHECKOUT}/.hypothesis/reach"
     # The seed after pyproject's fixed one (addopts), so it wins.
     # shellcheck disable=SC2086  # paths is a list of words on purpose
-    (cd "$CHECKOUT" && MOR_TEST_DATABASE=mor_soak HYPOTHESIS_PROFILE=soak \
+    (cd "$CHECKOUT" && HYPOTHESIS_PROFILE=soak \
       SOAK_EXAMPLES="$examples" timeout "$guard" \
       uv run pytest -x -q -rf -p no:cacheprovider --hypothesis-seed="$seed" \
       $paths) >>"$log" 2>&1 || code=$?

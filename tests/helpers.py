@@ -1,5 +1,4 @@
 import asyncio
-import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -12,6 +11,7 @@ from starlette.types import Receive, Scope, Send
 
 import mor.fakes.app
 import mor.web.main
+import tests.cluster
 from mor.config import Environment, Settings
 from mor.db.connect import connect
 from mor.db.fetch import one_value
@@ -30,25 +30,10 @@ from mor.messaging.worker import (
 )
 
 
-# The suite's own databases on the local cluster, reached over peer auth as
-# the developer's role. Never mor_dev or mor_sandbox: these are dropped and
-# recreated. The nightly soak uses its own pair (MOR_TEST_DATABASE=mor_soak),
-# so a pytest run by hand never drops a database under it.
-type TestDatabase = Literal["mor_test", "mor_soak"]
-
-
-def _test_database(raw: str) -> TestDatabase:
-    match raw:
-        case "mor_test" | "mor_soak":
-            return raw
-        case _:
-            raise ValueError(f"MOR_TEST_DATABASE must be mor_test or mor_soak: {raw!r}")
-
-
-TEST_DATABASE = _test_database(os.environ.get("MOR_TEST_DATABASE", "mor_test"))
-ADMIN_URL = "postgresql:///postgres"
-TEST_URL = f"postgresql:///{TEST_DATABASE}"
-SCRATCH_URL = f"postgresql:///{TEST_DATABASE}_migrations"
+# The suite's own databases on the checkout's test cluster, dropped and
+# recreated by every run.
+TEST_URL = tests.cluster.url("mor_test")
+SCRATCH_URL = tests.cluster.url("mor_test_migrations")
 
 
 async def empty_tables(database_url: str) -> None:
@@ -91,13 +76,17 @@ async def empty_tables(database_url: str) -> None:
             """
         )
         await conn.commit()
+        # Every TRUNCATE rewrites the catalog's rows, which the cluster's
+        # autovacuum=off leaves: without this, 2,400 examples left 114 MB
+        # and slowed each emptying from 55 to 77 ms.
+        await conn.set_autocommit(True)
+        await conn.execute("VACUUM pg_class")
 
 
 async def advisory_locks_held(database_url: str) -> int:
     """Advisory locks held in this database by any session: a worker must
-    leave none. Only this database: other databases on the cluster (the
-    sandbox's worker, a soak run) take advisory locks of their own, and once
-    made the soak fail by chance (17-Nov-2026)."""
+    leave none. Only this database: the run itself holds one in another
+    (`tests.cluster.only_run`)."""
     async with await psycopg.AsyncConnection.connect(database_url) as conn:
         return await one_value(
             conn,

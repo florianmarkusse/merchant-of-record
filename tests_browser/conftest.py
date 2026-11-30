@@ -1,9 +1,9 @@
 """The browser smoke suite's setup (docs/plan-payments.md §4, card fields;
 docs/plan-architecture.md §10): a test setup of its own, the real server
-and worker against `mor_smoke`, on its own port, so it never touches
-`mor_sandbox` or `mor_test`. Not part of `uv run pytest` (testpaths is
-tests/); run it with `uv run pytest tests_browser`, and nightly beside the
-soak.
+and worker against `mor_smoke` on the checkout's test cluster, on its own
+port, so it never touches `mor_sandbox` or `mor_test`. Not part of `uv run
+pytest` (testpaths is tests/); run it with `uv run pytest tests_browser`,
+and nightly beside the soak.
 
     the database dropped and made, migrated, the markets loaded
     the server and the worker started; each confirmed bound in its log
@@ -21,15 +21,17 @@ from pathlib import Path
 import psycopg
 import pytest
 
+import tests.cluster
+
 
 REPO = Path(__file__).resolve().parent.parent
-DATABASE = "mor_smoke"
+DATABASE_URL = tests.cluster.url("mor_smoke")
 PORT = 8742
 SELF_URL = f"http://127.0.0.1:{PORT}"
 ENV = {
     **os.environ,
     "ENVIRONMENT": "test",
-    "DATABASE_URL": f"postgresql:///{DATABASE}",
+    "DATABASE_URL": DATABASE_URL,
     "SELF_URL": SELF_URL,
 }
 BOUND_WITHIN_SECONDS = 30
@@ -55,9 +57,9 @@ def _run(*args: str) -> str:
 
 
 def _recreate_database() -> None:
-    with psycopg.connect("postgresql:///postgres", autocommit=True) as admin:
-        admin.execute(f"DROP DATABASE IF EXISTS {DATABASE} WITH (FORCE)")
-        admin.execute(f"CREATE DATABASE {DATABASE}")
+    with psycopg.connect(tests.cluster.ADMIN_URL, autocommit=True) as admin:
+        admin.execute("DROP DATABASE IF EXISTS mor_smoke WITH (FORCE)")
+        admin.execute("CREATE DATABASE mor_smoke")
 
 
 def _wait_for(log: Path, ready: str, process: subprocess.Popen[bytes]) -> None:
@@ -72,7 +74,17 @@ def _wait_for(log: Path, ready: str, process: subprocess.Popen[bytes]) -> None:
 
 
 @pytest.fixture(scope="session")
-def smoke(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Smoke]:
+def smoke_cluster(request: pytest.FixtureRequest) -> Iterator[None]:
+    """The checkout's cluster, started, and `mor_smoke` held by this run."""
+    tests.cluster.ensure_cluster()
+    with tests.cluster.only_run(tests.cluster.SMOKE_LOCK, request.config):
+        yield
+
+
+@pytest.fixture(scope="session")
+def smoke(
+    smoke_cluster: None, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[Smoke]:
     logs = tmp_path_factory.mktemp("smoke")
     _recreate_database()
     _run("python", "-m", "mor.db.migrate")
