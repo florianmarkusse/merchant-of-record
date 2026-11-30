@@ -75,8 +75,9 @@ and deadlocks. What is particular here:
   switch does not change another task's ids. `CONCURRENT_SEED`, the run's
   `random` and the stretched writes go.
 - **The monitor** still checks in one `REPEATABLE READ` snapshot.
-- **The test cluster** (`plan-conventions.md`, step 2) has the long
-  `deadlock_timeout`, and its setup resumes what a crashed run left paused.
+- **The test cluster** gets its long `deadlock_timeout` back, and resumes
+  what a crashed run left paused only under the run lock
+  (`plan-conventions.md`, step 5).
 
 The schedulers of news-check and profile-manager give the structure
 (tasks, pick, step list). They are SQLite's, so the pause (`SIGSTOP`,

@@ -9,8 +9,8 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 
 Steps 1 and 2 are built. **Next: step 3.**
 
-- Waits on the user: the rule on paused backends and deadlocks (Rules to
-  review), before step 5; dropping `mor_dev_libc` and `mor_sandbox_libc`.
+- Waits on the user: dropping `mor_dev_libc` and `mor_sandbox_libc`; blocks
+  nothing.
 - Before starting: the last soak
   (`~/.local/state/mor-soak/logs`). The first one on the test cluster, over
   the concurrent runs (`shipment-runs`) and with the 45 minute guard of
@@ -50,17 +50,6 @@ holds as written until decided.
   default spends a draw on every value, and an action makes many ids. To
   propose only if step 4's measurement shows a cost: `use_true_random=True`
   is one drawn seed, and replays. Waits on it: 4c's choice.
-- **Resuming paused backends before anything else** (`postgresql.md`, Test
-  Cluster). A second run in the checkout would resume the backends a live
-  scheduler has paused, before it waits for the run lock. Proposed: "once it
-  holds the run lock, it resumes …", and before stopping a cluster of an
-  older major version. Nothing pauses a backend before step 5; as written
-  until then.
-- **`deadlock_timeout` far beyond any run** (`postgresql.md`, Test Cluster)
-  assumes the scheduler. Until step 5 no one reports a deadlock: in a
-  concurrent run the workers hang until "never went quiet" (60 s), and a
-  driver hangs until the soak's guard. Proposed: "far beyond any run, once
-  the project's scheduler reports deadlocks". As written until decided.
 - **The worked example** (`postgresql.md`) is this project's
   `plan-architecture.md` §1 and §4, which follow the rules on locks but
   not yet those on order (step 4).
@@ -96,7 +85,8 @@ checkout has its own, and `mor_test` is the one name; the browser suite's
   user once satisfied.
 - Text order: the lists of PSP and bank accounts (staff pages, sandbox)
   order by name `COLLATE "und-x-icu"`.
-- Until step 5 a deadlock in a concurrent run waits (Rules to review).
+- `deadlock_timeout` is PostgreSQL's default and paused backends are resumed
+  before the run lock, both until step 5.
 
 ## 3. The transaction helper
 
@@ -195,6 +185,20 @@ without one were read by hand, and none decides by order.
 what is still to convert. 15 findings in 9 files, all tests, among them
 `tests/concurrent/run.py` and the payment fuzzer's double submit. Each
 goes onto the scheduler or is pinned as a two-connection test.
+
+Two changes in `tests/cluster.py` belong to this step (`postgresql.md`, Test
+Cluster):
+
+- **Put `-c deadlock_timeout=1d` back** in `_start`, in the change that makes
+  the scheduler report deadlocks. A running cluster keeps its old options, so
+  stop it in every checkout (`pg_ctl stop -D .pgtest`). Tests that overlap
+  connections outside the scheduler then have no deadlock detector.
+- **Resume paused backends under the run lock.** `ensure_cluster` does it
+  before the lock today, which would wake a live scheduler's. It moves to the
+  holder of `SUITE_LOCK`, before `mor_test` is dropped; `ensure_cluster` keeps
+  it only before stopping an older major version. Planted: a second run, the
+  browser suite and `python -m tests.cluster`, each started while a run has a
+  backend paused, leave it paused.
 
 **Before prod, every flow that moves money or calls a vendor has its
 parallel run** (Deterministic by design): uvicorn handles requests beside

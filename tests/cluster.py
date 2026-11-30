@@ -133,8 +133,8 @@ def _start(bin_dir: Path) -> None:
         "-c listen_addresses=''"
         f" -c unix_socket_directories='{SOCKETS}'"
         " -c autovacuum=off"
-        # A deadlock is the scheduler's finding, never a timer's.
-        " -c deadlock_timeout=1d"
+        # deadlock_timeout stays PostgreSQL's default until the scheduler
+        # reports deadlocks (docs/plan-conventions.md, step 5).
         " -c lock_timeout=0"
         " -c statement_timeout=0"
     )
