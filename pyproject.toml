@@ -58,7 +58,11 @@ venv = ".venv"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Test files in different folders may share a basename (tests/x/test_store.py).
-addopts = "--import-mode=importlib"
+# The fixed seed: the same commit draws the same examples everywhere. The
+# soak passes its own after it, and the last one wins (deploy/soak.sh). A
+# forced seed also turns Hypothesis's example database off
+# (docs/plan-conventions.md, Rules to review).
+addopts = ["--import-mode=importlib", "--hypothesis-seed=0"]
 # So tests import shared helpers as `tests.helpers`.
 pythonpath = ["."]
 
@@ -72,6 +76,11 @@ dev = [
     "ruff>=0.17.5",
     "vulture>=2.16",
 ]
+
+[tool.uv]
+# Every checkout on a machine runs the same Python (the conventions'
+# new-project.md), so a replay meets the same one.
+python-preference = "only-managed"
 
 [tool.vulture]
 # src only: a name used only by tests is reported, then whitelisted with a

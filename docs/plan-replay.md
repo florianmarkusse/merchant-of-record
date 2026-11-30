@@ -6,18 +6,16 @@ from `uv run pytest` and from the nightly soak (`plan-architecture.md` §10,
 `plan-test-setup.md` §5). The rules are `~/Desktop/conventions/fuzzing.md`
 and `postgresql.md`, Parallel Runs; this is how they are met here.
 
-Status (30-Nov-2026): designed, not built. `plan-conventions.md` orders it:
-the serial part is its step 1, the scheduler its step 5, after the test
-cluster, the transaction helper and the ids it needs.
+Status (30-Nov-2026): the serial part is built, but for the saved examples;
+the scheduler is designed. `plan-conventions.md` orders it: the scheduler
+is its step 5, after the test cluster, the transaction helper and the ids
+it needs.
 
 ## Where replay falls short today
 
 Serial fuzzers:
 
-- No fixed seed, and the soak neither draws one nor logs it; `print_blob`
-  is off. A soak log shows the failing steps and nothing to rerun them.
-- A soak failure stays in the soak's checkout, so the repo's next
-  `uv run pytest` never replays it, although §10 says it does.
+- No saved example is replayed (Serial fuzzers, below).
 - `uuid.uuid7()` and `secrets` give other values on every run
   (`plan-conventions.md`, step 4).
 
@@ -30,24 +28,25 @@ Concurrent runs (`tests/concurrent/`):
 
 ## Serial fuzzers
 
-1. `addopts` gets `--hypothesis-seed=0`; both profiles `print_blob=True`,
+1. `addopts` has `--hypothesis-seed=0`; both profiles `print_blob=True`,
    `deadline=None` and `HealthCheck.too_slow` suppressed.
 2. The soak draws one seed per run, passes it after the fixed one, and
-   writes it into every log and alert (`SOAK_SEED` reruns one; after
-   fruggals `deploy/soak.sh`). Each log opens with the seed, the commit and
-   the Python and PostgreSQL server versions.
-3. The soak saves into the repo's example database: `conftest.py` takes the
-   directory from a variable that `deploy/soak.sh` sets, default the
-   checkout's own. Hypothesis keys a saved example by a digest of the test
-   function's source, so the next `uv run pytest` replays it while that
-   test is unchanged; after that the blob is the replay.
-4. The alert carries the `@reproduce_failure` line, or says there is none.
-5. §10's "derandomized budget" is corrected with it.
+   writes it into every log and alert (`SOAK_SEED` reruns one). Each log
+   opens with the seed, the commit, the budget and the Python and
+   PostgreSQL server versions.
+3. The alert carries the `@reproduce_failure` line, or says there is none
+   (or that it is too long for one message). On a state machine it goes on
+   the class.
+4. **Waits on a rule** (`plan-conventions.md`, Rules to review): the soak
+   saving its failures where the next `uv run pytest` replays them. A
+   forced seed turns Hypothesis's example database off, in both. If it is
+   to come, the soak must not share the repo's directory while it runs:
+   replaying saved examples would make a run depend on more than its seed.
 
-Check: plant a bug a fuzzer finds, run its target through `soak.sh` with
-`SOAK_QUICK=1 SOAK_DRY_ALERT=1`, see seed and blob in the alert, rerun the
-target on that seed to the same failure, and see a plain `uv run pytest`
-of that test fail on its first example.
+Checked with a bug planted in the probe flow and one in `allocate`, through
+`soak.sh` with `SOAK_QUICK=1 SOAK_DRY_ALERT=1`: seed and blob in the alert,
+the same failure and the same blob on a rerun of that seed, and the blob on
+the machine's class fails the same way in one run.
 
 ## Parallel runs
 

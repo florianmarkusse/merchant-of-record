@@ -52,14 +52,18 @@ SCRATCH_URL = f"postgresql:///{TEST_DATABASE}_migrations"
 
 
 async def empty_tables(database_url: str) -> None:
-    """Empty every table, ours and the fakes', but the migration records.
-    The server lists the tables, so a new one is emptied without being
-    named here."""
+    """Empty every table, ours and the fakes', but the migration records,
+    and restart every sequence, so ids do not depend on what ran before.
+    The server lists both, so a new one needs no name here. `RESTART
+    IDENTITY` restarts the sequences a column owns; the loop restarts the
+    others (the fakes' `fake_id`)."""
     async with await psycopg.AsyncConnection.connect(database_url) as conn:
         await conn.execute(
             """
             DO $$
-            DECLARE tables text;
+            DECLARE
+              tables text;
+              unowned regclass;
             BEGIN
               SELECT string_agg(format('%I.%I', schemaname, tablename), ', ')
                 INTO tables
@@ -67,8 +71,22 @@ async def empty_tables(database_url: str) -> None:
               WHERE schemaname IN ('public', 'fake_vendor')
                 AND tablename <> 'schema_migration';
               IF tables IS NOT NULL THEN
-                EXECUTE 'TRUNCATE ' || tables || ' CASCADE';
+                EXECUTE 'TRUNCATE ' || tables || ' RESTART IDENTITY CASCADE';
               END IF;
+              FOR unowned IN
+                SELECT c.oid FROM pg_class c
+                WHERE c.relkind = 'S'
+                  AND c.relnamespace::regnamespace::text
+                      IN ('public', 'fake_vendor')
+                  AND NOT EXISTS (
+                    SELECT 1 FROM pg_depend d
+                    WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+                      AND d.deptype IN ('a', 'i')
+                  )
+                ORDER BY c.oid
+              LOOP
+                EXECUTE 'ALTER SEQUENCE ' || unowned || ' RESTART';
+              END LOOP;
             END $$
             """
         )

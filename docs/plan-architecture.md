@@ -848,14 +848,15 @@ connections against the same rows. Two parts:
 
 **Running it.**
 
-- `uv run pytest` (the normal check): each property with a small,
-  derandomized budget, plus every saved failure from the Hypothesis
-  example database. Fast and repeatable.
+- `uv run pytest` (the normal check): each property with a small budget on
+  a fixed seed (`plan-replay.md`), so the same commit draws the same
+  examples. Fast and repeatable.
 - `HYPOTHESIS_PROFILE=soak uv run pytest`: the same tests with a large
-  random budget, nightly on the test setup (`plan-test-setup.md` §5) or on
-  the laptop on demand. Failures go into the Hypothesis example database,
-  so the next plain `pytest` replays them. A found failure is then pinned
-  as an `@example` in the test and committed.
+  budget, nightly on the test setup (`plan-test-setup.md` §5), each night
+  on a seed of its own, or on the laptop on demand
+  (`--hypothesis-seed=<seed>` for another than the fixed one). A failure
+  prints its blob, which replays it. A found failure is then pinned as an
+  `@example` in the test and committed.
 - Plain Hypothesis (MPL-2.0) is the fuzzer (HypoFuzz allows non-commercial use only, and "any use within a
   commercial organization, including internal tooling or testing" needs a
   paid licence). Hypothesis is random rather than coverage-guided, so it

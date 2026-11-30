@@ -95,9 +95,12 @@ may be while it is in use):
 - A target is judged by its log: a `FAILED` line is a failure, else exit 0
   is a pass, else the run broke. A failed or broken target sends a
   Telegram message to `TELEGRAM_CHAT_ID_ALERTS` as soon as it ends (token
-  and chat id from `.env`, never committed): the commit, the failing
-  test, its first assertion line and the log's path. Nothing is sent on a
-  pass.
+  and chat id from `.env`, never committed): the commit, the seed, the
+  failing test, its first assertion line, its `@reproduce_failure` blob
+  and the log's path. Nothing is sent on a pass.
+- Each run draws one Hypothesis seed, and every log opens with it, the
+  commit, the budget and the Python and PostgreSQL versions.
+  `SOAK_SEED=<seed> SOAK_REF=<commit> deploy/soak.sh` reruns it.
 - A run that ends any other way (stopped, killed, the script failing)
   sends one message on its way out, naming the target it was in. The
   systemd unit has no time limit of its own; the targets' guards bound

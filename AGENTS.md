@@ -122,7 +122,7 @@ uv run python -m mor.web.serve           # the web app on SELF_URL (default 127.
 uv run python -m mor.seed                # test setup: echo accounts per provider and mode, duty vendor accounts and a carrier account per routed carrier at the fake (the booking guards and tracking modes spread over them), a fake PSP account per wiring with a default route, the Sandbox Shop merchant and its key (server must run; load market data first, or it makes no duty or carrier accounts)
 uv run python -m mor.markets.load        # show what docs/markets/ would change; --write loads it as a new set
 uv run python -m mor.merchants           # create/list merchants; `key mer_…` prints a new API key once; `revoke <key id>`; `kyb mer_… approved` (or pending, suspended); `ship-from mer_… …` sets where its parcels leave from
-deploy/soak.sh                           # the nightly soak, now; `install` sets up its timer, `test-alert` checks Telegram
+deploy/soak.sh                           # the nightly soak, now; `install` sets up its timer, `test-alert` checks Telegram; SOAK_SEED=<seed> SOAK_REF=<commit> reruns one
 npx tsc                                  # compile ts/ into static/js/ (after `npm install` once)
 uv run pytest                            # drops and recreates mor_test, then runs the suite
 HYPOTHESIS_PROFILE=soak uv run pytest    # the long property and fuzz run

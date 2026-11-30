@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import psycopg
 import pytest
-from hypothesis import settings
+from hypothesis import HealthCheck, settings
 
 from mor.config import Environment
 from mor.db.migrate import (
@@ -25,17 +25,29 @@ from tests.helpers import (
 
 
 # Hypothesis profiles (plan-architecture.md §10). "dev" is the small budget
-# inside every `uv run pytest`; it first replays every failure saved in the
-# git-ignored .hypothesis/. Not derandomized: in Hypothesis that implies
-# database=None, which would skip those replays. "soak" is the long run:
-# `HYPOTHESIS_PROFILE=soak uv run pytest`. A failure it finds is pinned as an
-# @example in the test.
-settings.register_profile("dev", max_examples=200)
+# inside every `uv run pytest`, on the fixed seed of pyproject.toml. "soak"
+# is the long run: `HYPOTHESIS_PROFILE=soak uv run pytest`. A failure it finds
+# is pinned as an @example in the test. Both print a failure's
+# @reproduce_failure blob, which replays just that example on that commit,
+# whatever the seed. Nothing is timed (fuzzing.md): a busy machine is not a
+# failure, and the soak's hang guard catches a real hang.
+UNTIMED = [HealthCheck.too_slow]
+settings.register_profile(
+    "dev",
+    max_examples=200,
+    deadline=None,
+    suppress_health_check=UNTIMED,
+    print_blob=True,
+)
 # The nightly soak gives each target an example budget (SOAK_EXAMPLES), so
 # pytest ends by itself and reports; a time limit cut it off unreliably
 # (plan-test-setup §5).
 settings.register_profile(
-    "soak", max_examples=int(os.environ.get("SOAK_EXAMPLES", "100000"))
+    "soak",
+    max_examples=int(os.environ.get("SOAK_EXAMPLES", "100000")),
+    deadline=None,
+    suppress_health_check=UNTIMED,
+    print_blob=True,
 )
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "dev"))
 

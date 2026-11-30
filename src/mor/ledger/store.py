@@ -113,7 +113,9 @@ async def _compare_with_recorded(
         await cur.execute(
             """
             WITH given AS (
-              SELECT * FROM unnest(
+              SELECT g.line_no, g.account_kind, g.account_scope,
+                     g.amount_minor, g.currency
+              FROM unnest(
                 %(line_nos)s::int[], %(kinds)s::account_kind[],
                 %(scopes)s::text[], %(amounts)s::bigint[],
                 %(currencies)s::currency[]
@@ -130,8 +132,20 @@ async def _compare_with_recorded(
                    AND e.effective_at = %(effective_at)s
                    AND e.actor_kind = %(actor_kind)s::actor_kind
                    AND e.actor_id = %(actor_id)s
-                   AND NOT EXISTS (SELECT * FROM given EXCEPT SELECT * FROM stored)
-                   AND NOT EXISTS (SELECT * FROM stored EXCEPT SELECT * FROM given)
+                   AND NOT EXISTS (
+                     SELECT line_no, account_kind, account_scope,
+                            amount_minor, currency FROM given
+                     EXCEPT
+                     SELECT line_no, account_kind, account_scope,
+                            amount_minor, currency FROM stored
+                   )
+                   AND NOT EXISTS (
+                     SELECT line_no, account_kind, account_scope,
+                            amount_minor, currency FROM stored
+                     EXCEPT
+                     SELECT line_no, account_kind, account_scope,
+                            amount_minor, currency FROM given
+                   )
                      AS same
             FROM journal_entry e WHERE e.idempotency_key = %(key)s
             """,

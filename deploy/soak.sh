@@ -22,6 +22,15 @@
 #
 # Needs in the repo's .env: TELEGRAM_BOT_API_TOKEN, TELEGRAM_CHAT_ID_ALERTS.
 #
+# Each run draws one Hypothesis seed for all its targets. Every target log
+# opens with it, the commit and the Python and PostgreSQL versions, and every
+# alert names it. The same seed on the same commit and budget reruns it:
+#   SOAK_SEED=<seed> SOAK_REF=<commit> deploy/soak.sh
+# A failure's log and alert also hold its @reproduce_failure blob, which
+# replays just that example (on the test function, or on a state machine's
+# class). shipment-runs does not use Hypothesis: its log names the run's
+# CONCURRENT_SEED, and the alert says there is no blob.
+#
 # For checking the soak itself: SOAK_QUICK=1 gives every target 50
 # examples; SOAK_DRY_ALERT=1 prints the alert instead of sending it;
 # SOAK_REF=<commit> tests that commit instead of `main`.
@@ -88,7 +97,7 @@ TARGETS=(
   "shipment-flow|4000|40m|tests/flow/test_shipment_flow_fuzz.py"
   "shipment-runs|300|40m|tests/concurrent/test_shipment_runs.py"
   "browser-smoke|1|10m|tests_browser"
-  "properties|100000|45m|tests/money tests/echo/test_events.py tests/messaging/test_facts.py tests/markets/test_markets.py tests/tax/test_tax_paths.py tests/tax/test_duty_modes.py tests/quote/test_quote_properties.py tests/api/test_api_properties.py tests/checkout/test_addresses.py tests/payments/test_payment_properties.py tests/settlement/test_settlement_properties.py tests/bank/test_bank_properties.py tests/carriers/test_carrier_properties.py"
+  "properties|100000|45m|tests/money tests/echo/test_events.py tests/messaging/test_facts.py tests/markets/test_markets.py tests/tax/test_tax_paths.py tests/tax/test_duty_modes.py tests/quote/test_quote_properties.py tests/api/test_api_properties.py tests/checkout/test_addresses.py tests/payments/test_payment_properties.py tests/settlement/test_settlement_properties.py tests/bank/test_bank_properties.py tests/carriers/test_carrier_properties.py tests/test_hypothesis_profiles.py"
 )
 
 env_value() {
@@ -161,9 +170,15 @@ run_soak() {
   # files broke two targets against `main` (20-Nov-2026).
   # shellcheck source=/dev/null
   source <(sed -n '/^TARGETS=($/,/^)$/p' "${CHECKOUT}/deploy/soak.sh")
-  local commit stamp failures=()
+  local commit stamp seed versions failures=()
   commit="$(git -C "$CHECKOUT" rev-parse --short HEAD)"
   stamp="$(date -u +%Y-%m-%dT%H%M%SZ)"
+  seed="${SOAK_SEED:-$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')}"
+  # A replay on other versions that takes other steps is rerun on these.
+  CURRENT="reading the Python and PostgreSQL versions"
+  versions="$(cd "$CHECKOUT" && uv run python -V)"
+  versions="${versions}, PostgreSQL $(psql -d postgres -Atc 'SHOW server_version')"
+  echo "seed ${seed} on ${commit}, ${versions}"
   for target in "${TARGETS[@]}"; do
     IFS='|' read -r name examples guard paths <<<"$target"
     if [ "${SOAK_QUICK:-}" = "1" ]; then
@@ -171,14 +186,17 @@ run_soak() {
     fi
     local log="${LOGS}/${stamp}-${name}.log"
     local code=0
-    CURRENT="running ${name} (log ${log})"
+    CURRENT="running ${name} (log ${log}, seed ${seed})"
+    echo "soak ${name} on ${commit}, seed ${seed}, ${examples} examples, ${versions}" >"$log"
     # Each fuzzer writes how far its runs went (docs/plan-architecture.md §10);
     # the tables go at the end of the target's log.
     rm -rf "${CHECKOUT}/.hypothesis/reach"
+    # The seed after pyproject's fixed one (addopts), so it wins.
     # shellcheck disable=SC2086  # paths is a list of words on purpose
     (cd "$CHECKOUT" && MOR_TEST_DATABASE=mor_soak HYPOTHESIS_PROFILE=soak \
       SOAK_EXAMPLES="$examples" timeout "$guard" \
-      uv run pytest -x -q -rf -p no:cacheprovider $paths) >"$log" 2>&1 || code=$?
+      uv run pytest -x -q -rf -p no:cacheprovider --hypothesis-seed="$seed" \
+      $paths) >>"$log" 2>&1 || code=$?
     cat "${CHECKOUT}/.hypothesis/reach/"*.txt >>"$log" 2>/dev/null || true
     local outcome="broken"
     if grep -q '^FAILED ' "$log"; then
@@ -191,13 +209,22 @@ run_soak() {
       pass) echo "${name}: pass (exit ${code}), log ${log}" ;;
       failed)
         echo "${name}: FAILED, log ${log}"
-        found="${name} found a failure in $(grep -m1 '^FAILED ' "$log" | cut -d' ' -f2 | cut -c1-200 || true)
+        local blob
+        blob="$(grep -oE "@reproduce_failure\('[^']*', b'[^']*'\)" "$log" | head -1 || true)"
+        if [ -z "$blob" ]; then
+          blob="no @reproduce_failure line in the log"
+        elif [ "${#blob}" -gt 2500 ]; then
+          # A Telegram message holds 4096 characters, and half a blob is none.
+          blob="its @reproduce_failure line is too long to send: see the log"
+        fi
+        found="${name} (seed ${seed}) found a failure in $(grep -m1 '^FAILED ' "$log" | cut -d' ' -f2 | cut -c1-200 || true)
 $(grep -m1 '^E ' "$log" | sed 's/^E *//' | cut -c1-300 || true)
+${blob}
 log: ${log}"
         ;;
       *)
         echo "${name}: BROKEN (exit ${code}), log ${log}"
-        found="${name} did not run properly (exit ${code}): $(tail -1 "$log" | cut -c1-300 || true)
+        found="${name} (seed ${seed}) did not run properly (exit ${code}): $(tail -1 "$log" | cut -c1-300 || true)
 log: ${log}"
         ;;
     esac

@@ -1,0 +1,9 @@
+id: no-select-star
+language: python
+severity: error
+message: >-
+  Name the columns (AGENTS.md, Storage): `SELECT *` and `RETURNING *` change
+  what a query returns whenever a migration adds or reorders a column.
+rule:
+  kind: string_content
+  regex: (?i)\b(SELECT|RETURNING)\s+(DISTINCT\s+)?(\w+\.)?\*
