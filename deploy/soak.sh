@@ -8,6 +8,7 @@
 #   deploy/soak.sh               run it now (what the timer runs)
 #   deploy/soak.sh install       install and start the systemd user timer
 #   deploy/soak.sh test-alert    send one test message to the alerts chat
+#   deploy/soak.sh what-failed <log>   what an alert says went wrong in a log
 #
 # Each target gets an example budget, so pytest ends by itself and reports
 # with a clean exit code; it stops at its first failure (-x). The time
@@ -132,6 +133,41 @@ send_alert() {
   fi
 }
 
+what_failed() {
+  # Every error in a target's log and, under it, its @reproduce_failure line,
+  # in the log's order. One failure prints its error as "E   Name: text";
+  # several at once are a group, printed as "  | Name: text". A Telegram
+  # message holds 4096 characters, so lines are cut, a blob is sent whole or
+  # not at all (half a blob is none), and the rest is left to the log.
+  # iconv drops a character that a cut split in two.
+  awk '
+    function add(line) {
+      if (used + length(line) > 3000) { dropped = 1; return }
+      used += length(line) + 1
+      print line
+    }
+    match($0, /@reproduce_failure\(\047[^\047]*\047, b\047[^\047]*\047\)/) {
+      blobs++
+      add(substr($0, RSTART, RLENGTH))
+      next
+    }
+    /^(E +| *\| )[A-Za-z_][A-Za-z0-9_.]*(: .|(Error|Exception)$)/ {
+      sub(/^(E +| *\| )/, "")
+      errors++
+      add(substr($0, 1, 200))
+      next
+    }
+    /^E +[^ ]/ && first == "" {
+      first = $0
+      sub(/^E +/, "", first)
+    }
+    END {
+      if (!errors) print (first == "" ? "no error line in the log" : substr(first, 1, 200))
+      if (!blobs) print "no @reproduce_failure line in the log"
+      if (dropped) print "more than fits here: see the log"
+    }' "$1" | iconv -c -f UTF-8 -t UTF-8
+}
+
 prepare_checkout() {
   mkdir -p "$STATE" "$LOGS"
   if [ ! -d "$CHECKOUT" ]; then
@@ -209,17 +245,8 @@ run_soak() {
       pass) echo "${name}: pass (exit ${code}), log ${log}" ;;
       failed)
         echo "${name}: FAILED, log ${log}"
-        local blob
-        blob="$(grep -oE "@reproduce_failure\('[^']*', b'[^']*'\)" "$log" | head -1 || true)"
-        if [ -z "$blob" ]; then
-          blob="no @reproduce_failure line in the log"
-        elif [ "${#blob}" -gt 2500 ]; then
-          # A Telegram message holds 4096 characters, and half a blob is none.
-          blob="its @reproduce_failure line is too long to send: see the log"
-        fi
         found="${name} (seed ${seed}) found a failure in $(grep -m1 '^FAILED ' "$log" | cut -d' ' -f2 | cut -c1-200 || true)
-$(grep -m1 '^E ' "$log" | sed 's/^E *//' | cut -c1-300 || true)
-${blob}
+$(what_failed "$log" || true)
 log: ${log}"
         ;;
       *)
@@ -254,9 +281,10 @@ install_timer() {
 case "${1:-run}" in
   run) run_soak ;;
   install) install_timer ;;
+  what-failed) what_failed "${2:?usage: deploy/soak.sh what-failed <log>}" ;;
   test-alert) send_alert "MoR soak: test message from $(hostname). Alerts reach this chat." && echo "sent" ;;
   *)
-    echo "usage: deploy/soak.sh [run|install|test-alert]" >&2
+    echo "usage: deploy/soak.sh [run|install|test-alert|what-failed <log>]" >&2
     exit 2
     ;;
 esac

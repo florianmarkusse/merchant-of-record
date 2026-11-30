@@ -7,11 +7,10 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 
 ## Where this stands
 
-Step 1 is built, but for the saved examples, which wait on a rule (Rules
-to review, the fixed seed). **Next: step 2.**
+Step 1 is built. **Next: step 2.**
 
-- Waits on the user: the fixed seed's rule; and before step 2 stops the
-  server on 8741 and converts `mor_dev` and `mor_sandbox` (asked then).
+- Waits on the user: before step 2 stops the server on 8741 and converts
+  `mor_dev` and `mor_sandbox` (asked then).
 - Before starting: the last soak
   (`~/.local/state/mor-soak/logs`). The first one over the concurrent runs
   (`shipment-runs`) and the 45 minute guard of `properties` starts
@@ -52,28 +51,6 @@ holds as written until decided.
   default spends a draw on every value, and an action makes many ids. To
   propose only if step 4's measurement shows a cost: `use_true_random=True`
   is one drawn seed, and replays. Waits on it: 4c's choice.
-- **The fixed seed turns the example database off** (`fuzzing.md`, "Every
-  run is repeatable"). The rule takes `--hypothesis-seed=0` and not
-  `derandomize`, because that one "also turns off the `.hypothesis/`
-  replays". So does the seed: Hypothesis sets its database key to `None`
-  when a seed is forced (`core.py`, 6.170.17; tried 30-Nov-2026: a failing
-  machine under the option saves nothing, and a failure saved without it
-  is not replayed under it). `uv run pytest` and the soak each force one,
-  so neither saves or replays, in every project that has the option.
-  Proposed: keep the seed and drop the claim. "The fixed seed finds the
-  same failure again on the same commit; a soak's failure is replayed by
-  its blob or its seed, then pinned as an `@example`. A forced seed turns
-  the example database off, so nothing is replayed from `.hypothesis/`."
-  The other way is Hypothesis's `@seed` on every property and machine,
-  with the value from a variable: it keeps the database (tried: it saves,
-  and replays first), but needs a decorator on each test and a check that
-  none is missing. Waits on it: the soak saving into the repo's example
-  database (`plan-replay.md`, Serial fuzzers), which the proposal drops.
-- **`RESTART IDENTITY` is not every sequence** (`fuzzing.md` and
-  `postgresql.md`): it restarts only those a column owns. The fakes'
-  `fake_id` is a plain `CREATE SEQUENCE`, so `empty_tables` restarts the
-  unowned ones too. Proposed: add "and restart the sequences no column
-  owns".
 - **The worked example** (`postgresql.md`) is this project's
   `plan-architecture.md` §1 and §4, which follow the rules on locks but
   not yet those on order (step 4).

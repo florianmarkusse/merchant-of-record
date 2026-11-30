@@ -96,8 +96,8 @@ may be while it is in use):
   is a pass, else the run broke. A failed or broken target sends a
   Telegram message to `TELEGRAM_CHAT_ID_ALERTS` as soon as it ends (token
   and chat id from `.env`, never committed): the commit, the seed, the
-  failing test, its first assertion line, its `@reproduce_failure` blob
-  and the log's path. Nothing is sent on a pass.
+  failing test, every error in its log with its `@reproduce_failure` blob
+  (as far as one message holds them) and the log's path. Nothing is sent on a pass.
 - Each run draws one Hypothesis seed, and every log opens with it, the
   commit, the budget and the Python and PostgreSQL versions.
   `SOAK_SEED=<seed> SOAK_REF=<commit> deploy/soak.sh` reruns it.

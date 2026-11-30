@@ -6,16 +6,14 @@ from `uv run pytest` and from the nightly soak (`plan-architecture.md` §10,
 `plan-test-setup.md` §5). The rules are `~/Desktop/conventions/fuzzing.md`
 and `postgresql.md`, Parallel Runs; this is how they are met here.
 
-Status (30-Nov-2026): the serial part is built, but for the saved examples;
-the scheduler is designed. `plan-conventions.md` orders it: the scheduler
-is its step 5, after the test cluster, the transaction helper and the ids
-it needs.
+Status (30-Nov-2026): the serial part is built, the scheduler is designed:
+step 5 of `plan-conventions.md`, after the test cluster, the transaction
+helper and the ids it needs.
 
 ## Where replay falls short today
 
 Serial fuzzers:
 
-- No saved example is replayed (Serial fuzzers, below).
 - `uuid.uuid7()` and `secrets` give other values on every run
   (`plan-conventions.md`, step 4).
 
@@ -34,14 +32,13 @@ Concurrent runs (`tests/concurrent/`):
    writes it into every log and alert (`SOAK_SEED` reruns one). Each log
    opens with the seed, the commit, the budget and the Python and
    PostgreSQL server versions.
-3. The alert carries the `@reproduce_failure` line, or says there is none
-   (or that it is too long for one message). On a state machine it goes on
-   the class.
-4. **Waits on a rule** (`plan-conventions.md`, Rules to review): the soak
-   saving its failures where the next `uv run pytest` replays them. A
-   forced seed turns Hypothesis's example database off, in both. If it is
-   to come, the soak must not share the repo's directory while it runs:
-   replaying saved examples would make a run depend on more than its seed.
+3. The alert carries every error and its `@reproduce_failure` line, in the
+   log's order, or says there is none or that more did not fit
+   (`soak.sh what-failed`, `tests/test_soak_alert.py`). On a state machine
+   the line goes on the class.
+4. Nothing is saved to or replayed from `.hypothesis/`: a forced seed turns
+   Hypothesis's example database off. A failure comes back by its blob or
+   its seed.
 
 Checked with a bug planted in the probe flow and one in `allocate`, through
 `soak.sh` with `SOAK_QUICK=1 SOAK_DRY_ALERT=1`: seed and blob in the alert,

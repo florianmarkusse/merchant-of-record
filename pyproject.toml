@@ -60,8 +60,8 @@ testpaths = ["tests"]
 # Test files in different folders may share a basename (tests/x/test_store.py).
 # The fixed seed: the same commit draws the same examples everywhere. The
 # soak passes its own after it, and the last one wins (deploy/soak.sh). A
-# forced seed also turns Hypothesis's example database off
-# (docs/plan-conventions.md, Rules to review).
+# forced seed also turns Hypothesis's example database off: a failure comes
+# back by its seed or its @reproduce_failure blob.
 addopts = ["--import-mode=importlib", "--hypothesis-seed=0"]
 # So tests import shared helpers as `tests.helpers`.
 pythonpath = ["."]
