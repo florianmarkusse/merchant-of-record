@@ -5,7 +5,7 @@ describe the design as it is now: when something changes, the plan it
 changes is rewritten and the decisions it overturns are updated, never
 amended by a newer page. Git holds the history.
 
-Status as of 27-Nov-2026.
+Status as of 30-Nov-2026.
 
 ## Built
 
@@ -29,23 +29,22 @@ The checks that run after every change (ruff, pyright strict, vulture,
 
 Slice 5 is done, 6a is built and 6b is being built.
 
-First, before 6b step 3: **concurrent flow runs** (`plan-architecture.md`
-§10, layer 3, `tests/concurrent/`). The serial fuzzers cannot show a
-missing lock, a step reading rows it does not lock, a deadlock, or a
-webhook landing inside a worker's step. Building it now means every later
-step is checked by it from the start, and what it finds is fixed while
-the flows are small. Shipments with tracking is built, with its soak
-target; it finds both bugs planted for it, and found none in the code in
-160 runs. Next:
+First, before 6b step 3: **the shared conventions**
+(`plan-conventions.md`), steps 1 to 5: serial replay, a test cluster per
+checkout, the transaction helper, then order, clock, randomness and ids
+that replay, then the scheduler for parallel runs (`plan-replay.md`). 6b's
+remaining steps are then written under these rules. Its step 6 runs beside
+the slices.
+
+With the scheduler, the **concurrent flow runs** go on
+(`plan-architecture.md` §10, layer 3, `tests/concurrent/`). They show what
+the serial fuzzers cannot: a missing lock, a step reading rows it does not
+lock, a deadlock, a webhook landing inside a worker's step. Shipments with
+tracking is built, with its soak target; it finds both bugs planted for
+it, and found none in the code in 160 runs. Next, on the scheduler:
 settlement with the bank, where the third planted bug (two locks taken in
 the opposite order) goes; then payment and order, as runs of their own
-with their own soak targets. The shared parts (workers, monitor, stretched
-writes, seeds) are in `tests/concurrent/run.py`.
-
-Before the next concurrent run: **replayable fuzzing**
-(`plan-replay.md`): soak failures replay in the repo and carry their
-`@reproduce_failure` line, and the concurrent runs become scheduled
-Hypothesis tests, so an interleaving is replayed and shrunk.
+with their own soak targets.
 
 Then the slices of the whole flow (`plan-architecture.md` §2), each
 designed first where it adds tables or message shapes:
@@ -135,6 +134,9 @@ Slices of their own, placed when needed:
 
 - `plan-shipments.md`: slice 6, what checkout refuses, booking,
   tracking and milestones.
+- `plan-conventions.md`: what still differs from the shared conventions,
+  and the order it is changed in.
+- `plan-replay.md`: fuzzing runs that replay, serial and parallel.
 
 **Input for slices not built yet**:
 

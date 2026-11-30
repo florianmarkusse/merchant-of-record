@@ -1,0 +1,196 @@
+# Following the shared conventions
+
+What this project must still change to follow `~/Desktop/conventions/`,
+in the order it is done. Counts were taken on `0028715` with the
+conventions at `78260d0` (30-Nov-2026). When the last step is done this
+file goes; the rules that stay are in `AGENTS.md` and the conventions.
+
+**Status: designed, nothing built. Next: step 1.**
+
+Why now, before 6b step 3: 6b still adds six steps of tables, messages and
+fuzzing, and each would be written under the old rules. Waiting for 6c
+gains little: the echo flow is 2,600 lines of source, but 6 of the 37
+`uuid.uuid7()` calls.
+
+## How a step is done
+
+- Each step is one commit or a few, self-reviewed, with the whole suite
+  passing, pushed, and stops for review.
+- A check goes on in the step that converts what it covers, never ahead
+  of it. Files the step leaves failing go into that rule's `ignores` (a
+  copied candidate: `sgconfig.yml`; a shared rule:
+  `[tool.conventions.ignores]`). The list only shrinks.
+- The echo flow (`src/mor/echo/`, `src/mor/fakes/echo.py`, its tests) goes
+  into every such list and is not converted: 6c removes it, and its
+  entries with it. It has to pass the suite throughout.
+- Every check is tried by planting what it must catch.
+
+## Rules to review
+
+Found hard to follow or not to fit (conventions, Agent Workflow). Each
+holds as written until decided.
+
+- **Gate on the cursor** (`postgresql.md`, Parallel Runs). A cursor
+  subclass never sees a commit, rollback or begin (`plan-replay.md`).
+  Proposed: "The test connections get the gate through a psycopg
+  connection subclass that overrides `wait`, which every statement, begin,
+  commit and rollback goes through; allowed in tests only." Waits on it:
+  step 5.
+- **Two runs in one checkout** (`postgresql.md`, Test Cluster). It says
+  what happens when two runs start at once, not that they share one
+  database. Proposed: add "A run holds a session advisory lock on the
+  cluster while it uses the test database; a second run waits." Waits on
+  it: nothing, step 2 does it here anyway.
+- **`strategies.randoms()`** (`fuzzing.md`, One Random Source). The
+  default spends a draw on every value, and an action makes many ids. To
+  propose only if step 4's measurement shows a cost: `use_true_random=True`
+  is one drawn seed, and replays. Waits on it: step 4's choice.
+- **The worked example** (`postgresql.md`) is this project's
+  `plan-architecture.md` §1 and §4, which follow the rules on locks but
+  not yet those on order (step 4).
+
+## 1. Serial replay, and the checks that pass already
+
+Replay as `plan-replay.md`, Serial fuzzers. Besides it:
+
+- `[tool.uv] python-preference = "only-managed"`.
+- `TRUNCATE … RESTART IDENTITY CASCADE` in `empty_tables`
+  (`tests/helpers.py`).
+- A test that every Hypothesis profile has `deadline is None` and
+  `too_slow` suppressed. The state machines set `deadline` themselves
+  today; the profiles set neither.
+- The schema test, in `tests/db/`: no column default reads the clock, no
+  `timestamp without time zone`. Both hold today, and the closed sets are
+  in `tests/db/test_enums.py`.
+- Candidates copied into `sgconfig.yml`: `no-module-state` (passes) and
+  `no-select-star`, once the query in `ledger/store.py` (three `SELECT *`)
+  names its columns.
+
+## 2. The test cluster
+
+As `postgresql.md`, Test Cluster and Locale. Every database here is libc
+`en_US.UTF-8` on the system cluster.
+
+- `.pgtest/` per checkout, set up by `tests/conftest.py`. The soak's
+  checkout gets its own, so `MOR_TEST_DATABASE` and `mor_soak` go, and
+  `mor_test` is the one name. The browser suite's `mor_smoke` moves onto
+  it too.
+- **One run at a time.** A cluster per checkout does not stop two runs in
+  one checkout, which empty each other's tables. On 30-Nov-2026 one run
+  had 52 failures and 20 errors of that shape, with code that passed
+  before and after; the other run was not caught. So a run takes a session
+  advisory lock on the cluster's `postgres` database before it recreates
+  `mor_test`, and a second one waits, saying so. A run that dies frees it.
+- The migration runner refuses a database that is not `builtin`
+  `C.UTF-8` (`MigrationRefused`). There is no prod database to wait for.
+- `mor_dev` and `mor_sandbox` are dumped, created anew and restored. This
+  stops the server on 8741, and **is asked first**. Without it the next
+  `mor.db.migrate` on them refuses.
+- Text order: staff lists sorted by a name get `COLLATE "und-x-icu"`.
+
+## 3. The transaction helper
+
+`only-transaction-begins-or-commits` finds 105 places in `src` (24 in the
+whole tree are echo's) and 222 with the tests.
+
+- `mor.db.connect.connect` always opens autocommit; `transaction(conn)`
+  (an async context manager on psycopg's) is the only code that begins or
+  commits. The worker already works so.
+- A returned failure after a write rolls back with `raise
+  psycopg.Rollback()` inside the block, and the response is built after
+  it. The handlers read in the audit already roll back wherever they
+  return a failure after a write (`web/api.py`, `web/buyer.py`).
+- Reads outside a transaction see each statement's own snapshot, as under
+  `READ COMMITTED` today.
+- Our rule `commit-only-in-callers` is replaced. "Persistence functions
+  never commit" then means they never open `transaction` either; its
+  successor keeps the list of callers.
+- Before the scheduler: it is the one place that marks a step's
+  boundaries.
+
+## 4. Order, clock, randomness, ids
+
+**Numbers for "newest".** A uuid7's order is the order of each process's
+clock, and two made from one `now` sort by chance. What decides by it
+today, and what decides instead:
+
+| Where | Instead |
+|---|---|
+| newest payment attempt (`checkout/flow.py`, `session_attempts`) | `payment_attempt.number`, unique per session, assigned under the session's lock |
+| market load in force (`markets/store.py`) | `market_load.number`, unique, under the load's lock |
+| SKU code in force (`merchants/classifications.py`) | `sku_classification.number`, unique per merchant and SKU; the writer locks the merchant's row (today it locks nothing) |
+| ship-from in force (`merchants/ship_from.py`) | `merchant_ship_from.number`, unique per merchant, the same lock |
+| PSP route tie-break (`psp/accounts.py`) | `psp_route.number`, unique, under a transaction advisory lock |
+| an attempt's settlement lines (`settlement/store.py`) | `settled_at, vendor_line_id`: the vendor's own facts, the same whichever arrived first. Storing takes no lock, so a number could not be right |
+| newest finished carrier price (`carriers/prices.py`) | `number`, unique per question, assigned where the lookup is made |
+
+A migration numbers the existing rows by their id order. Lists shown to
+staff order by `created_at, id`. Where the order only says which row is
+read first (`bank/matching.py`), the step checks that nothing decides by
+it. The two sandbox queries with ties get one.
+
+**Clock.** `[tool.conventions] entry-points` lists `web/serve.py`,
+`messaging/worker.py`, `seed.py`, the migrate runners, `markets/load.py`
+and the `__main__.py` files, which switches both shared rules on. Outside
+echo the 10 reads in `src` are all in those. The three in tests and the
+`now()` in `tests/ledger/test_store.py` go; `no-clock-in-sql` is copied.
+The fuzzers' clocks start in 2043, and an invariant checks that every
+stored timestamp lies within the run.
+
+**Randomness.** The entry point makes `rng` beside `now`, per step (a
+request, a worker's turn), never one kept in a module, and passes it
+down. In prod it is `random.SystemRandom()`. The draws to convert outside
+echo: `merchants/store.py` (API keys), `orders/flow.py` (the buyer's
+token), `seed.py`. Tests pass `random.Random(<literal>)`; a machine draws
+one with `strategies.randoms()`. Its default, which the rule names, spends
+a draw on every value, and an action makes many ids; with
+`use_true_random=True` it is one drawn seed. Both are measured first: the
+default is used unless it is slower or reaches less, and then the rule is
+brought up (Rules to review).
+
+**Ids.** `new_uuid7(now, rng)` in `mor.ids`: 48 bits of milliseconds, 74
+bits of `rng`. Bearer links keep at least what `plan-quote.md` counts on.
+31 calls outside echo; `no-uuid7-from-the-wall-clock` is copied. `AGENTS.md`
+("Ids are uuid7", `typed-ids`) and the docstrings that rely on id order
+change with it. The fake PSP sorts by our reference because it was in
+creation order (`fakes/psp.py`); it gets its own `seq`.
+
+**Replay check.** As `fuzzing.md`: each flow fuzzer twice on one seed in
+two processes with different `PYTHONHASHSEED`, traces compared, as soak
+targets of their own. From news-check `tests/replay.py`; the dump digest
+is new, for PostgreSQL. PostgreSQL cannot reverse unordered rows, so a
+missing `ORDER BY` shows only by chance: the four multi-row queries
+without one were read by hand, and none decides by order.
+
+## 5. The scheduler
+
+`plan-replay.md`, Parallel runs, and the shipment run moved onto it. Then
+`one-task-at-a-time` is copied; its `ignores` are the scheduler's tests and
+what is still to convert. 15 findings in 9 files, all tests, among them
+`tests/concurrent/run.py` and the payment fuzzer's double submit. Each goes onto the scheduler or is pinned as a
+two-connection test.
+
+**Until a flow's parallel run exists, prod runs one worker** (Deterministic
+by design). Nothing is deployed; the deploy slice checks it.
+
+## 6. After that, beside the slices
+
+6b step 3 starts here. Alongside:
+
+- **Errors as values.** `UndecodableInbox` is raised in 9 places (payments
+  3, shipments 3, echo 2, bank 1) for what a vendor can cause; the worker
+  stores its `repr` and retries. It becomes a returned outcome with a
+  closed set of kinds. The raise is also what rolls back today, so each
+  place decodes before its first write. Every consumer that returns a
+  failure is read for a write before it; the handlers were, 30-Nov-2026.
+- **Named placeholders.** 337 (305 in `src`). Mechanical; files leave the
+  list as they are touched, and the rest in one go at the end.
+- **Module containers** typed `Final` with a read-only type, about 25 in
+  `src`.
+- **Dates.** Two `<time>` attributes in `buyer_html.py` use `isoformat()`
+  for `format_instant`.
+- **Accessibility and CSS.** The test for what a machine can check; 48
+  margin lines in `static/css`; the literal colours in `invoice.css`.
+- **Transitional comments** say what must be true on prod. All are
+  echo's, so this is 6c.
+- `getattr` in `markets/changes.py`: still to decide (`README.md`).
