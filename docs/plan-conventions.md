@@ -45,6 +45,11 @@ holds as written until decided.
   default spends a draw on every value, and an action makes many ids. To
   propose only if step 4's measurement shows a cost: `use_true_random=True`
   is one drawn seed, and replays. Waits on it: step 4's choice.
+- **"Until that fuzzer exists, code runs one task at a time"**
+  (`AGENTS.md`, Deterministic by design). A web server beside a worker
+  never does. Proposed: "until that fuzzer exists, code starts no tasks of
+  its own and one worker runs; requests beside it still overlap, so the
+  fuzzer comes before prod." Waits on it: nothing.
 - **The worked example** (`postgresql.md`) is this project's
   `plan-architecture.md` §1 and §4, which follow the rules on locks but
   not yet those on order (step 4).
@@ -83,7 +88,9 @@ As `postgresql.md`, Test Cluster and Locale. Every database here is libc
   `mor_test`, and a second one waits, saying so. A run that dies frees it.
 - The migration runner refuses a database that is not `builtin`
   `C.UTF-8` (`MigrationRefused`). There is no prod database to wait for.
-- `mor_dev` and `mor_sandbox` are dumped, created anew and restored. This
+- `mor_dev` and `mor_sandbox` are dumped, created anew and restored.
+  Rehearsed for `mor_sandbox` into a temporary database (30-Nov-2026): all
+  114 tables restored with the same row counts, in seconds. This
   stops the server on 8741, and **is asked first**. Without it the next
   `mor.db.migrate` on them refuses.
 - Text order: staff lists sorted by a name get `COLLATE "und-x-icu"`.
@@ -118,11 +125,27 @@ today, and what decides instead:
 |---|---|
 | newest payment attempt (`checkout/flow.py`, `session_attempts`) | `payment_attempt.number`, unique per session, assigned under the session's lock |
 | market load in force (`markets/store.py`) | `market_load.number`, unique, under the load's lock |
-| SKU code in force (`merchants/classifications.py`) | `sku_classification.number`, unique per merchant and SKU; the writer locks the merchant's row (today it locks nothing) |
+| SKU code in force (`merchants/classifications.py`) | `sku_classification.number`, unique per merchant and SKU; the writer takes the merchant's row `FOR NO KEY UPDATE` (today it locks nothing) |
 | ship-from in force (`merchants/ship_from.py`) | `merchant_ship_from.number`, unique per merchant, the same lock |
 | PSP route tie-break (`psp/accounts.py`) | `psp_route.number`, unique, under a transaction advisory lock |
 | an attempt's settlement lines (`settlement/store.py`) | `settled_at, vendor_line_id`: the vendor's own facts, the same whichever arrived first. Storing takes no lock, so a number could not be right |
 | newest finished carrier price (`carriers/prices.py`) | `number`, unique per question, assigned where the lookup is made |
+
+`FOR NO KEY UPDATE`, not `FOR UPDATE`: both make a second writer wait, but
+`FOR UPDATE` also blocks every insert that references the merchant (a
+session, an order), checked on PostgreSQL 18 (30-Nov-2026). `set_kyb_state`
+uses `FOR UPDATE` and changes with it; a pay step's `FOR SHARE` still waits
+for it.
+
+The settlement order was tried (30-Nov-2026): the settlement tests and the
+normal budget of the order and settlement fuzzers pass with it, and the
+order reversed fails
+`test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first`.
+All lines of one file share their `settled_at`, so the line id often
+decides. The fake's ids sort in the order they were made; a real vendor's
+may not, and then "first" between two lines of one moment is only the same
+line every time. `plan-payments.md` §7 ("in the order the PSP sent them")
+is reworded with it.
 
 A migration numbers the existing rows by their id order. Lists shown to
 staff order by `created_at, id`. Where the order only says which row is
@@ -170,8 +193,11 @@ what is still to convert. 15 findings in 9 files, all tests, among them
 `tests/concurrent/run.py` and the payment fuzzer's double submit. Each goes onto the scheduler or is pinned as a
 two-connection test.
 
-**Until a flow's parallel run exists, prod runs one worker** (Deterministic
-by design). Nothing is deployed; the deploy slice checks it.
+**Before prod, every flow that moves money or calls a vendor has its
+parallel run.** One worker would not be enough meanwhile: uvicorn handles
+requests beside each other and beside the worker, so a webhook, a buyer's
+post and a worker's step overlap with a single worker too. Nothing is
+deployed; the deploy slice checks it.
 
 ## 6. After that, beside the slices
 
