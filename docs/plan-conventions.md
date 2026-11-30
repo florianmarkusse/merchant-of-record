@@ -8,9 +8,9 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 ## Where this stands
 
 Steps 1 and 2 are built and pushed (`1a152a4`); nothing is deployed, there
-is no server. **Next: step 3**, which depends on neither of these:
+is no server. **Next: step 3**, after a look at the last soak.
 
-- Waits on the user: dropping `mor_dev_libc` and `mor_sandbox_libc`; and
+- Waits on the user, blocking nothing: dropping `mor_dev_libc` and `mor_sandbox_libc`; and
   whether `recruitment` gets the two test cluster rules of `postgresql.md`
   (its `tests/pg_cluster.py` has a long `deadlock_timeout` without a
   scheduler, and resumes paused backends before any lock).
@@ -47,8 +47,9 @@ gains little: the echo flow is 2,600 lines of source, but 6 of the 37
 - A change to the test setup, the cluster or a fuzzer is timed before it is
   kept, the one part alone (a loop over `empty_tables`, first hundreds
   against last): a whole fuzzer run beside other work hides the difference.
-  The reach floors fail the order fuzzer at 600 examples under the soak
-  profile, which is the small budget and not a finding.
+  The order fuzzer fails a reach floor at 600 examples under the soak
+  profile, the same on both clusters; at the nightly 6,000 it passed
+  (30-Nov-2026), so the small budget is the likely cause.
 - A change to `deploy/soak.sh` is tried on the commit, beside the real one:
   `XDG_STATE_HOME=<scratch> SOAK_QUICK=1 SOAK_DRY_ALERT=1 deploy/soak.sh`
   (6 minutes), then its worktree removed. The 02:00 timer runs the working
