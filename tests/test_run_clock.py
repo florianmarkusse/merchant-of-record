@@ -1,14 +1,29 @@
 """The check that a fuzzed run's stored times come from its own clock."""
 
 import asyncio
+import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from mor.audit import Actor, ActorKind
+from mor.carriers.port import ShipmentEventKind
 from mor.db.connect import connect, transaction
+from mor.ids import (
+    CarrierEventId,
+    CarrierInboxId,
+    PaymentAttemptId,
+    PspEventId,
+    PspInboxId,
+    PspPaymentId,
+    ShipmentId,
+)
+from mor.messaging.facts import CarrierEventReceivedV1, Fact, PspEventReceivedV1
+from mor.messaging.store import append_fact
 from mor.probe.flow import start_probe
+from mor.psp.port import PspEventKind
 from tests.run_clock import (
     AHEAD,
     GIVEN,
@@ -41,22 +56,57 @@ def test_a_time_outside_the_run_is_named(database_url: str, now: datetime) -> No
         asyncio.run(_check_after_a_probe_at(database_url, now))
 
 
-def test_a_wall_clock_time_inside_a_fact_is_named(database_url: str) -> None:
-    async def scenario() -> None:
-        async with await connect(database_url) as conn:
-            async with transaction(conn):
-                await start_probe(conn, ACTOR, RUN_START)
-            async with transaction(conn):
-                await conn.execute("ALTER TABLE outbox DISABLE TRIGGER USER")
-                await conn.execute(
-                    "UPDATE outbox SET payload = payload ||"
-                    """ '{"occurred_at": "2026-12-01T10:00:00Z"}'"""
-                )
-                await conn.execute("ALTER TABLE outbox ENABLE TRIGGER USER")
-            await check_moments(conn, RUN_START, END)
+def _psp_event(occurred_at: datetime) -> PspEventReceivedV1:
+    return PspEventReceivedV1(
+        payment_attempt_id=PaymentAttemptId(uuid.uuid7()),
+        vendor_event_id=PspEventId("evt_1"),
+        provider_payment_id=PspPaymentId("pay_1"),
+        kind=PspEventKind.CAPTURED,
+        amount_minor=100,
+        currency="SGD",
+        occurred_at=occurred_at,
+        inbox_id=PspInboxId(uuid.uuid7()),
+    )
 
-    with pytest.raises(AssertionError, match=r"public\.outbox\.payload holds"):
-        asyncio.run(scenario())
+
+def _carrier_event(occurred_at: datetime) -> CarrierEventReceivedV1:
+    return CarrierEventReceivedV1(
+        shipment_id=ShipmentId(uuid.uuid7()),
+        carrier_event_id=CarrierEventId("TE_1"),
+        kind=ShipmentEventKind.PICKED_UP,
+        carrier_code="picked_up",
+        occurred_at=occurred_at,
+        inbox_id=CarrierInboxId(uuid.uuid7()),
+    )
+
+
+async def _check_after_fact(url: str, fact: Fact) -> None:
+    async with await connect(url) as conn:
+        async with transaction(conn):
+            await append_fact(conn, fact, ACTOR, RUN_START)
+        await check_moments(conn, RUN_START, END)
+
+
+def test_times_within_the_run_pass_inside_facts_too(database_url: str) -> None:
+    asyncio.run(_check_after_fact(database_url, _psp_event(END)))
+    asyncio.run(_check_after_fact(database_url, _carrier_event(END)))
+
+
+@pytest.mark.parametrize("fact", [_psp_event, _carrier_event])
+def test_a_wall_clock_time_inside_a_fact_is_named(
+    database_url: str, fact: Callable[[datetime], Fact]
+) -> None:
+    planted = fact(WALL_CLOCK_LIKE)
+    named = rf"public\.outbox\.payload \({planted.message_type}\) holds"
+    with pytest.raises(AssertionError, match=named):
+        asyncio.run(_check_after_fact(database_url, planted))
+
+
+def test_only_a_carriers_event_may_lie_ahead_of_the_run(database_url: str) -> None:
+    ahead = END + timedelta(hours=2)
+    asyncio.run(_check_after_fact(database_url, _carrier_event(ahead)))
+    with pytest.raises(AssertionError, match=r"\(psp_event_received\) holds"):
+        asyncio.run(_check_after_fact(database_url, _psp_event(ahead)))
 
 
 def test_every_excused_column_exists(database_url: str) -> None:

@@ -186,8 +186,10 @@ as `plan-architecture.md` §10.
   do.
 - A moment after the run's clock is allowed only in the listed columns. The
   carrier fake's events are among them: it dates them two hours apart from
-  the label on, whenever a test releases them. The facts in the outbox that
-  carry them are then held to the start only, which a wall clock still fails.
+  the label on, whenever a test releases them. They and the one fact that
+  carries them are held to the start only, which a wall clock still fails,
+  until 6b step 3 (`plan-shipments.md` §7). Facts are checked per message
+  type, so every other one is held to the run's clock too.
 - The view has no `ORDER BY`: one took each check from 0.2 to 5 ms.
 - The fakes' handlers read the clock they are given more than once per
   request (`fakes/psp.py`); a run's clock stands still meanwhile.

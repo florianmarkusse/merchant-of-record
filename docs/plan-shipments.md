@@ -405,6 +405,18 @@ it under the shipment lock; slices 8 and 9 read the same value. A
 return is a shipment of its own (slice 8), followed by its own polls. Time only starts a
 poll; what the poll finds is decided under the shipment lock.
 
+Open, to settle when step 3 is designed: an event dated after now. A
+carrier sends one by mistake (a wrong time zone), and a return window
+counted from a delivery dated ahead stays open too long. Our answer is a
+product decision: refuse it, count from when it was received, or accept
+it. The fake does it all the time, since a run's clock moves only minutes
+between actions, so the fuzzers hardly meet the normal case. With step 3
+it dates an event at or before its release, still in script order (a step
+released late still arrives out of order), and "dated ahead" becomes a
+drawn fault. Then `carrier_track_event.occurred_at` and the
+`carrier_event_received` fact leave `AHEAD` and `AHEAD_FACTS`
+(`tests/run_clock.py`), except in runs that drew the fault.
+
 ## 8. Facts and consumers
 
 Facts: `shipment_created`, `shipment_label_booked`,
