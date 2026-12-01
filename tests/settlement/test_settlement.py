@@ -142,7 +142,10 @@ async def _differences(setup: Setup) -> list[Fraction]:
 
 async def _line_states(setup: Setup) -> list[str]:
     async with await connect(setup.url) as conn:
-        cur = await conn.execute("SELECT state::text FROM settlement_line ORDER BY id")
+        cur = await conn.execute(
+            "SELECT state::text FROM settlement_line"
+            " ORDER BY settled_at, vendor_line_id"
+        )
         return [row[0] for row in await cur.fetchall()]
 
 
@@ -401,12 +404,14 @@ def test_settlement_ahead_of_our_books_waits_for_the_order(database_url: str) ->
     asyncio.run(with_setup(database_url, wiring, body))
 
 
+@pytest.mark.parametrize("later_stored_first", [False, True])
 def test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first(
-    database_url: str,
+    database_url: str, later_stored_first: bool
 ) -> None:
     """Found by the order fuzzer (20-Nov-2026): both lines of a paid payment
     the PSP settled twice were stored, the later line's delivery ran first
-    and was booked, and the first line became the exception."""
+    and was booked, and the first line became the exception. Which is first
+    is the PSP's own order, whichever report was decoded first."""
 
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
@@ -415,23 +420,36 @@ def test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first(
         await _start_reading(setup)
         await _cut(setup)
         await _cut(setup, "settled_again")
-        reading = (ConsumerName.PSP_SETTLEMENT_FETCH, ConsumerName.PSP_INBOX_DECODE)
         setup.clock[0] += setup.shop.account.settlement_interval
         async with await connect(setup.url) as worker:
             for _ in range(20):
                 for candidate in await find_candidates(worker, setup.clock[0], 50):
-                    if candidate.consumer in reading:
+                    if candidate.consumer == ConsumerName.PSP_SETTLEMENT_FETCH:
                         result = await run_one(
                             worker, setup.wired.http, ENV, candidate, setup.clock[0]
                         )
                         assert not isinstance(result, Failed), result
+            decodes = [
+                candidate
+                for candidate in await find_candidates(worker, setup.clock[0], 50)
+                if candidate.consumer == ConsumerName.PSP_INBOX_DECODE
+            ]
+            assert len(decodes) == 2
+            if later_stored_first:
+                decodes.reverse()
+            for decode in decodes:
+                result = await run_one(
+                    worker, setup.wired.http, ENV, decode, setup.clock[0]
+                )
+                assert not isinstance(result, Failed), result
             assert await _line_states(setup) == ["received", "received"]
             # The later line's own delivery first.
-            later = [
+            bookings = [
                 candidate
                 for candidate in await find_candidates(worker, setup.clock[0], 50)
                 if candidate.consumer == ConsumerName.SETTLEMENT_LINE_BOOK
-            ][-1]
+            ]
+            later = bookings[0] if later_stored_first else bookings[-1]
             result = await run_one(worker, setup.wired.http, ENV, later, setup.clock[0])
             assert not isinstance(result, Failed), result
         await drain(setup)

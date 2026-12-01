@@ -177,12 +177,14 @@ record's responsibility, and as merchant of record that is our side
 (`plan-quote.md` decision 2), so we decide a code before a line is sold:
 
 ```
-sku_classification  id, merchant_id, merchant_sku, hs_code,
+sku_classification  id, merchant_id, merchant_sku, number, hs_code,
                     actor_kind, actor_id, created_at
-                    append-only; the newest per (merchant_id,
+                    append-only; the highest number per (merchant_id,
                     merchant_sku) is in force
 ```
 
+- The number is taken under the merchant's row lock (`lock_merchant`), so
+  of two codes set at once the second to commit is in force.
 - `merchant_sku` is required on every line; the merchant's `hs_code`
   stays optional and is only a hint.
 - A line whose SKU has no classification is refused with 422
@@ -201,7 +203,8 @@ sku_classification  id, merchant_id, merchant_sku, hs_code,
 
 **The merchant's ship-from address.** The label needs one (the pickup
 and the shipper field, `plan-logistics.md` §6). A `merchant_ship_from` row
-per change, append-only, the newest in force; set by
+per change, append-only, the highest number in force (taken under the
+merchant's row lock); set by
 `python -m mor.merchants ship-from mer_… …` and by the seed. The shipment
 names the row in force at its creation, so a later change never alters a
 booked waybill. Its country must be the origin of a service we offer: the

@@ -93,11 +93,11 @@ class Unchanged:
 
 
 async def latest_load(conn: Connection) -> LoadRow | None:
-    """The load in force: the newest. Ids are uuid7, so they sort by time."""
+    """The load in force: the newest."""
     async with conn.cursor(row_factory=class_row(LoadRow)) as cur:
         await cur.execute(
             "SELECT id, content_sha256, git_commit, loaded_at FROM market_load"
-            " ORDER BY id DESC LIMIT 1"
+            " ORDER BY number DESC LIMIT 1"
         )
         return await cur.fetchone()
 
@@ -129,8 +129,8 @@ async def recent_loads(conn: Connection, limit: int) -> list[LoadRow]:
     async with conn.cursor(row_factory=class_row(LoadRow)) as cur:
         await cur.execute(
             "SELECT id, content_sha256, git_commit, loaded_at FROM market_load"
-            " ORDER BY id DESC LIMIT %s",
-            (limit,),
+            " ORDER BY number DESC LIMIT %(limit)s",
+            {"limit": limit},
         )
         return await cur.fetchall()
 
@@ -149,10 +149,22 @@ async def load_market(
         return Unchanged(previous.id)
     load_id = MarketLoadId(uuid.uuid7())
     await conn.execute(
-        "INSERT INTO market_load"
-        " (id, content_sha256, git_commit, loaded_at, actor_kind, actor_id)"
-        " VALUES (%s, %s, %s, %s, %s, %s)",
-        (load_id, sha, git_commit, now, actor.kind.value, actor.id),
+        """
+        INSERT INTO market_load
+          (id, number, content_sha256, git_commit, loaded_at, actor_kind,
+           actor_id)
+        VALUES
+          (%(id)s, (SELECT coalesce(max(number), 0) + 1 FROM market_load),
+           %(sha)s, %(git_commit)s, %(now)s, %(actor_kind)s, %(actor_id)s)
+        """,
+        {
+            "id": load_id,
+            "sha": sha,
+            "git_commit": git_commit,
+            "now": now,
+            "actor_kind": actor.kind.value,
+            "actor_id": actor.id,
+        },
     )
     await _insert_rows(conn, load_id, market)
     return Loaded(load_id, previous)

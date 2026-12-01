@@ -13,6 +13,7 @@ from psycopg.rows import class_row
 from mor.audit import Actor
 from mor.db.connect import Connection
 from mor.ids import HsCode, MerchantId, MerchantSku, SkuClassificationId
+from mor.merchants.store import lock_merchant
 
 
 # At least the six digits every country shares; the database checks it too.
@@ -45,24 +46,31 @@ async def classify(
     actor: Actor,
     now: datetime,
 ) -> SkuClassificationId:
-    """The SKU's code from now; lines already sold keep theirs."""
+    """The SKU's code from now; lines already sold keep theirs. The next
+    number is taken under the merchant's lock."""
+    known = await lock_merchant(conn, merchant_id)
+    assert known, "the caller read the merchant, and one is never removed"
     classification_id = SkuClassificationId(uuid.uuid7())
     await conn.execute(
         """
         INSERT INTO sku_classification
-          (id, merchant_id, merchant_sku, hs_code, created_at, actor_kind,
-           actor_id)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+          (id, merchant_id, merchant_sku, number, hs_code, created_at,
+           actor_kind, actor_id)
+        VALUES
+          (%(id)s, %(merchant)s, %(sku)s,
+           (SELECT coalesce(max(number), 0) + 1 FROM sku_classification
+            WHERE merchant_id = %(merchant)s AND merchant_sku = %(sku)s),
+           %(hs_code)s, %(now)s, %(actor_kind)s, %(actor_id)s)
         """,
-        (
-            classification_id,
-            merchant_id,
-            merchant_sku,
-            hs_code,
-            now,
-            actor.kind.value,
-            actor.id,
-        ),
+        {
+            "id": classification_id,
+            "merchant": merchant_id,
+            "sku": merchant_sku,
+            "hs_code": hs_code,
+            "now": now,
+            "actor_kind": actor.kind.value,
+            "actor_id": actor.id,
+        },
     )
     return classification_id
 
@@ -78,7 +86,7 @@ async def classifications_in_force(
                    id, merchant_id, merchant_sku, hs_code, created_at, actor_id
             FROM sku_classification
             WHERE merchant_id = %s
-            ORDER BY merchant_sku, id DESC
+            ORDER BY merchant_sku, number DESC
             """,
             (merchant_id,),
         )
@@ -101,7 +109,7 @@ async def classifications_of(
                    id, merchant_id, merchant_sku, hs_code, created_at, actor_id
             FROM sku_classification
             WHERE merchant_id = %s AND merchant_sku = ANY(%s)
-            ORDER BY merchant_sku, id DESC
+            ORDER BY merchant_sku, number DESC
             """,
             (merchant_id, skus),
         )

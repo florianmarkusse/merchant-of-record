@@ -140,8 +140,9 @@ async def request_shipping_price(
 ) -> ShippingPriceLookupId | NoCarrierAccount:
     """The lookup that serves this question at `now`: the newest finished
     one while usable, else the open request, opened here if there is none.
-    Insert first; a conflict means another request is open, and that one is
-    the answer. Never commits."""
+    Insert first; a conflict means another request is open, or took this
+    number and was answered since our read, and that one is the answer.
+    Never commits."""
     account = await carrier_account(conn, question.carrier)
     if account is None:
         return NoCarrierAccount(question.carrier)
@@ -152,27 +153,33 @@ async def request_shipping_price(
     cur = await conn.execute(
         """
         INSERT INTO shipping_price_lookup
-          (id, carrier, service, origin, destination, weight_g, length_mm,
-           width_mm, height_mm, state, created_at, updated_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s)
-        ON CONFLICT (carrier, service, origin, destination, weight_g, length_mm,
-                     width_mm, height_mm) WHERE state = 'requested'
-        DO NOTHING
+          (id, number, carrier, service, origin, destination, weight_g,
+           length_mm, width_mm, height_mm, state, created_at, updated_at)
+        VALUES
+          (%(id)s,
+           (SELECT coalesce(max(number), 0) + 1 FROM shipping_price_lookup
+            WHERE carrier = %(carrier)s AND service = %(service)s
+              AND origin = %(origin)s AND destination = %(destination)s
+              AND weight_g = %(weight_g)s AND length_mm = %(length_mm)s
+              AND width_mm = %(width_mm)s AND height_mm = %(height_mm)s),
+           %(carrier)s, %(service)s, %(origin)s, %(destination)s, %(weight_g)s,
+           %(length_mm)s, %(width_mm)s, %(height_mm)s, 'requested', %(now)s,
+           %(now)s)
+        ON CONFLICT DO NOTHING
         RETURNING id
         """,
-        (
-            uuid.uuid7(),
-            question.carrier,
-            question.service,
-            question.origin,
-            question.destination,
-            parcel.weight_g,
-            parcel.length_mm,
-            parcel.width_mm,
-            parcel.height_mm,
-            now,
-            now,
-        ),
+        {
+            "id": uuid.uuid7(),
+            "carrier": question.carrier,
+            "service": question.service,
+            "origin": question.origin,
+            "destination": question.destination,
+            "weight_g": parcel.weight_g,
+            "length_mm": parcel.length_mm,
+            "width_mm": parcel.width_mm,
+            "height_mm": parcel.height_mm,
+            "now": now,
+        },
     )
     row = await cur.fetchone()
     if row is not None:
@@ -205,7 +212,7 @@ async def read_price(conn: Connection, question: PriceQuestion) -> PriceHeld:
             WHERE carrier = %s AND service = %s AND origin = %s
               AND destination = %s AND weight_g = %s AND length_mm = %s
               AND width_mm = %s AND height_mm = %s
-            ORDER BY finished_at DESC NULLS FIRST, id DESC
+            ORDER BY number DESC
             """,
             (
                 question.carrier,
@@ -499,9 +506,10 @@ async def live_prices(conn: Connection, limit: int) -> list[LivePriceRow]:
                    width_mm, height_mm, state, calls, detail, total_minor,
                    currency, finished_at, carrier_valid_until, own_load_id,
                    own_rate_card, own_total_minor, own_currency
-            FROM shipping_price_lookup ORDER BY id DESC LIMIT %s
+            FROM shipping_price_lookup
+            ORDER BY created_at DESC, id DESC LIMIT %(limit)s
             """,
-            (limit,),
+            {"limit": limit},
         )
         rows = await cur.fetchall()
     accounts: dict[str, CarrierAccount] = {}

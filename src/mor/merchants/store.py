@@ -109,10 +109,25 @@ async def merchants(conn: Connection) -> list[Merchant]:
             """
             SELECT id, legal_name, display_name, country, daily_vendor_asks,
                    created_at, kyb_state, support_email
-            FROM merchant ORDER BY id
+            FROM merchant ORDER BY created_at, id
             """
         )
         return await cur.fetchall()
+
+
+async def lock_merchant(conn: Connection, merchant_id: MerchantId) -> bool:
+    """The merchant's row lock, held to the end of the transaction: one
+    writer at a time of what the merchant has one of in force. False if
+    there is no such merchant.
+
+    `FOR NO KEY UPDATE`: a second writer and a pay step's `FOR SHARE` wait
+    for it, but an insert that references the merchant (a session, an
+    order) does not, as it would for `FOR UPDATE`."""
+    cur = await conn.execute(
+        "SELECT 1 FROM merchant WHERE id = %(merchant)s FOR NO KEY UPDATE",
+        {"merchant": merchant_id},
+    )
+    return await cur.fetchone() is not None
 
 
 async def set_kyb_state(
@@ -125,10 +140,7 @@ async def set_kyb_state(
     """Under the merchant's row lock, so a change and a pay step (which
     reads the state `FOR SHARE`) cannot cross. Records who changed it.
     False if there is no such merchant. Never commits."""
-    cur = await conn.execute(
-        "SELECT 1 FROM merchant WHERE id = %s FOR UPDATE", (merchant_id,)
-    )
-    if await cur.fetchone() is None:
+    if not await lock_merchant(conn, merchant_id):
         return False
     await conn.execute(
         "UPDATE merchant SET kyb_state = %s WHERE id = %s",

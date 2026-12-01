@@ -107,12 +107,12 @@ async def entries_of(
             LEFT JOIN bank_match m ON m.entry_id = e.id
             LEFT JOIN settlement_payout p ON p.id = m.payout_id
             LEFT JOIN bank_entry_note n ON n.entry_id = e.id
-            WHERE e.bank_account_id = %s
+            WHERE e.bank_account_id = %(account)s
             ORDER BY (m.entry_id IS NULL AND n.entry_id IS NULL) DESC,
-                     e.booked_on DESC, e.id DESC
-            LIMIT %s
+                     e.booked_on DESC, e.recorded_at DESC, e.id DESC
+            LIMIT %(limit)s
             """,
-            (account_id, limit),
+            {"account": account_id, "limit": limit},
         )
         return await cur.fetchall()
 

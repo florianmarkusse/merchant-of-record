@@ -383,9 +383,9 @@ async def recent_sessions(conn: Connection, limit: int) -> list[SessionSummary]:
             FROM checkout_session s
             JOIN merchant m ON m.id = s.merchant_id
             LEFT JOIN checkout_address a ON a.id = s.address_id
-            ORDER BY s.id DESC LIMIT %s
+            ORDER BY s.created_at DESC, s.id DESC LIMIT %(limit)s
             """,
-            (limit,),
+            {"limit": limit},
         )
         return await cur.fetchall()
 

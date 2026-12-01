@@ -520,8 +520,9 @@ async def end_payment(
     # change while it is held.
     newest = await one_value(
         conn,
-        "SELECT id FROM payment_attempt WHERE session_id = %s ORDER BY id DESC LIMIT 1",
-        (session.id,),
+        "SELECT id FROM payment_attempt WHERE session_id = %(session)s"
+        " ORDER BY number DESC LIMIT 1",
+        {"session": session.id},
         uuid.UUID,
     )
     if newest != ended:

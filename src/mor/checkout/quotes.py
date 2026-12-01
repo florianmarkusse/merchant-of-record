@@ -495,7 +495,9 @@ async def session_quotes(
 ) -> list[StoredQuote]:
     """Every quote of a session, newest first: for the staff page."""
     cur = await conn.execute(
-        "SELECT id FROM quote WHERE session_id = %s ORDER BY id DESC", (session_id,)
+        "SELECT id FROM quote WHERE session_id = %(session)s"
+        " ORDER BY made_at DESC, id DESC",
+        {"session": session_id},
     )
     found: list[StoredQuote] = []
     for (quote_id,) in await cur.fetchall():

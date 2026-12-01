@@ -136,33 +136,38 @@ async def insert_attempt(
 ) -> PaymentAttemptId:
     """A new attempt, `requested`, with the fact that starts the call. The
     one-open index refuses a second one for the session; the caller holds
-    the session's lock and has checked."""
+    the session's lock, under which the next number is taken, and has
+    checked."""
     attempt_id = PaymentAttemptId(uuid.uuid7())
     await conn.execute(
         """
         INSERT INTO payment_attempt
-          (id, session_id, quote_id, option_no, psp_account_id, route_id,
+          (id, session_id, number, quote_id, option_no, psp_account_id, route_id,
            method, amount_minor, currency, return_url, state, created_at,
            updated_at, actor_kind, actor_id)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s,
-                %s)
+        VALUES
+          (%(id)s, %(session)s,
+           (SELECT coalesce(max(number), 0) + 1 FROM payment_attempt
+            WHERE session_id = %(session)s),
+           %(quote)s, %(option_no)s, %(account)s, %(route)s, %(method)s,
+           %(amount_minor)s, %(currency)s, %(return_url)s, 'requested', %(now)s,
+           %(now)s, %(actor_kind)s, %(actor_id)s)
         """,
-        (
-            attempt_id,
-            session.id,
-            quote_id,
-            option_no,
-            account.id,
-            route_id,
-            method.value,
-            amount.amount_minor,
-            amount.currency.value,
-            return_url,
-            now,
-            now,
-            actor.kind.value,
-            actor.id,
-        ),
+        {
+            "id": attempt_id,
+            "session": session.id,
+            "quote": quote_id,
+            "option_no": option_no,
+            "account": account.id,
+            "route": route_id,
+            "method": method.value,
+            "amount_minor": amount.amount_minor,
+            "currency": amount.currency.value,
+            "return_url": return_url,
+            "now": now,
+            "actor_kind": actor.kind.value,
+            "actor_id": actor.id,
+        },
     )
     await append_fact(
         conn,
@@ -228,9 +233,9 @@ async def session_attempts(
                    provider_payment_id, action_kind, action_url,
                    action_expires_at, action_fields_secret, ended_reason,
                    created_at
-            FROM payment_attempt WHERE session_id = %s ORDER BY id
+            FROM payment_attempt WHERE session_id = %(session)s ORDER BY number
             """,
-            (session_id,),
+            {"session": session_id},
         )
         rows = await cur.fetchall()
     found: list[Attempt] = []

@@ -238,14 +238,16 @@ async def lock_line(conn: Connection, line_id: SettlementLineId) -> LockedLine:
 async def _lock_pending_lines(
     conn: Connection, attempt_id: PaymentAttemptId
 ) -> list[LockedLine]:
-    """An attempt's lines not settled yet, in the order they were stored,
-    which is the order the PSP published them."""
+    """An attempt's lines not settled yet, by the PSP's own facts (when it
+    settled them, then its line ids): the same order whichever was stored
+    first. Lines of one report share their moment, so there the id
+    decides, and a PSP's ids need not sort by when they were made."""
     async with conn.cursor(row_factory=class_row(LockedLine)) as cur:
         await cur.execute(
-            _LINE_SELECT + " WHERE l.attempt_id = %s"
+            _LINE_SELECT + " WHERE l.attempt_id = %(attempt)s"
             " AND l.state IN ('received', 'waiting')"
-            " ORDER BY l.id FOR UPDATE OF l",
-            (attempt_id,),
+            " ORDER BY l.settled_at, l.vendor_line_id FOR UPDATE OF l",
+            {"attempt": attempt_id},
         )
         return await cur.fetchall()
 

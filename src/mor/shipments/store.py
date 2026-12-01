@@ -498,10 +498,11 @@ async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary
             JOIN order_ o ON o.id = s.order_id
             JOIN merchant m ON m.id = o.merchant_id
             WHERE s.booking_state IN ('label_failed', 'needs_person')
-               OR s.id IN (SELECT id FROM shipment ORDER BY id DESC LIMIT %s)
+               OR s.id IN (SELECT id FROM shipment
+                           ORDER BY created_at DESC, id DESC LIMIT %(limit)s)
             ORDER BY (s.booking_state IN ('label_failed', 'needs_person')) DESC,
-                     s.id DESC
+                     s.created_at DESC, s.id DESC
             """,
-            (limit,),
+            {"limit": limit},
         )
         return await cur.fetchall()

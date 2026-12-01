@@ -116,9 +116,10 @@ verify_webhook, decode_events, decode_thin_webhook   (pure)
   settlement_mode, settlement_interval_s)`: capability values are enum
   columns, never a branch on the provider in feature code. `kind` is
   `fake`, `sandbox` or `live` (`plan-architecture.md` §6).
-- `psp_route (id, merchant_id?, buyer_country?, currency?, psp_account_id,
-  effective_from)`: append-only; the most specific row in force wins, as
-  fee rules do. Its id is stored on the attempt. Another wiring on the
+- `psp_route (id, number, merchant_id?, buyer_country?, currency?,
+  psp_account_id, effective_from)`: append-only; the most specific row in
+  force wins, as fee rules do, then the latest `effective_from`, then the
+  highest `number` (unique, taken under an advisory lock). Its id is stored on the attempt. Another wiring on the
   sandbox needs a route row written by hand until staff sign-in brings a
   form.
 
@@ -144,8 +145,8 @@ method). The handler locks the session and checks, under the lock:
 - the merchant's KYB state is `approved` (§6);
 - the option and method exist, and routing gives an account for them.
 
-Then it inserts the attempt (`requested`, the quote, option, amount and
-currency, account, route, return URL: the worker makes the PSP call and
+Then it inserts the attempt (`requested`, its `number` in the session, the
+quote, option, amount and currency, account, route, return URL: the worker makes the PSP call and
 has no web settings), sets the session `paying`, appends
 `payment_attempt_created`, commits and answers 303 to `/c/{session}`. A
 double submit finds the session already `paying` and changes nothing.
@@ -189,8 +190,8 @@ and QR methods cannot hold at all.
 - A session in `paying` does not expire: `checkout_session_expire` leaves
   it alone, and `session_payment_ended` expires it if its time passed.
   A captured payment is always honoured (`plan-architecture.md` §4).
-- `session_payment_ended` acts only on the newest attempt: an earlier
-  attempt's end, met again, must not set a session back to `quoted`
+- `session_payment_ended` acts only on the newest attempt (the highest
+  `number`, taken under the session's lock): an earlier attempt's end, met again, must not set a session back to `quoted`
   under its open second attempt.
 - The buyer's return from the hosted page proves nothing: the page shows
   "waiting" until the webhook or poll has decided.
@@ -304,8 +305,8 @@ slice):
 - The gate applies in every environment, so the code that guards prod is
   the code under test. The pay step reads
   `kyb_state` with `FOR SHARE` under the session lock and refuses a new
-  attempt unless `approved`; the CLI's change takes the row `FOR UPDATE`,
-  so a suspension and a pay cannot cross. The buyer sees "This shop
+  attempt unless `approved`; the CLI's change takes the row `FOR NO KEY
+  UPDATE` (`lock_merchant`), so a suspension and a pay cannot cross. The buyer sees "This shop
   can't take payments right now", and no PSP call is made. An attempt
   already open runs to its end.
 
@@ -527,8 +528,11 @@ still `in_progress` is looked at again after the account's interval.
   the PSP's payment id must agree with one attempt of this account) and
   never changes, so the table can read it to choose which row to lock.
   Every booking step locks the attempt and settles all its pending lines
-  in the order the PSP sent them: a payment settled twice keeps its first
-  line, whichever delivery runs first.
+  by `settled_at`, then the PSP's line id: a payment settled twice keeps
+  the same line, its first by that order, whichever was stored or
+  delivered first. Lines of one report share their `settled_at`, so there
+  the id decides, and a real PSP's ids need not sort by when they were
+  made. Storing takes no lock, so a number of ours could not be right.
 - The attempt must be `captured`, the line's gross and currency equal to
   what was captured, and no other line booked for it (a partial unique
   index on `settlement_line (attempt_id) WHERE type = 'capture' AND

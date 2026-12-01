@@ -41,7 +41,8 @@ quote it can pay (the pay step is `plan-payments.md` §4).
   stays prose for people.
 - **Versioned loads**. A `load` that finds any
   difference writes a complete new set of rows, tagged with the load's id,
-  the git commit and who loaded it; loading identical files writes nothing
+  its `number` (the highest is in force; taken under the load's lock), the
+  git commit and who loaded it; loading identical files writes nothing
   (a hash of the normalised content decides). Inside a set each row keeps
   its own `effective_from`, so a future-dated change takes effect by
   itself. A quote stores the load id it used; once a newer load exists,
@@ -410,7 +411,7 @@ Customs counts their sum as the freight.
 - `carrier_account` (id, carrier unique, provider: `carrier_provider`
   enum, `fake` for now; base_url, timeout_ms, price_valid_for_s,
   price_expiry). Slice 6 adds credentials and the billing currency.
-- `shipping_price_lookup` (id, carrier, service, origin, destination,
+- `shipping_price_lookup` (id, number, carrier, service, origin, destination,
   weight_g, length_mm, width_mm, height_mm, state `requested | answered |
   not_served | needs_person`, calls, detail, finished_at,
   carrier_valid_until, timestamps).
@@ -428,9 +429,11 @@ outstanding request per combination. `request_shipping_price` returns the
 newest answered lookup still valid at `now`, or else inserts a
 `requested` row with `ON CONFLICT DO NOTHING`. It appends
 `shipping_price_needed` only when it inserted, and otherwise returns the
-open lookup. Two buyers after an expiry therefore cause one call. A race
-in which a request inserts just after another was answered costs one
-extra read, and nothing else.
+open lookup. Two buyers after an expiry therefore cause one call. Which
+finished lookup is the newest is its `number`, unique per combination and
+taken by the insert. A request whose number another took and was answered
+under meanwhile finds that answer instead; one that inserts after the
+other was answered costs one extra read, and nothing else.
 
 **How long a price is used is a setting per account, not stored on the
 answer** (reusing a price the carrier calls expired

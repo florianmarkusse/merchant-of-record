@@ -154,20 +154,21 @@ async def read_view(conn: Connection, note: str | None) -> View:
     async with conn.cursor(row_factory=class_row(AccountRow)) as cur:
         await cur.execute(
             "SELECT id, provider, event_mode, base_url FROM echo_account"
-            " ORDER BY provider, event_mode"
+            " ORDER BY provider, event_mode, id"
         )
         accounts = await cur.fetchall()
     async with conn.cursor(row_factory=class_row(JobRow)) as cur:
         await cur.execute(
             "SELECT id, account_id, state, vendor_status,"
             " vendor_echo_id, created_at FROM echo_job"
-            " ORDER BY created_at DESC LIMIT %s",
-            (JOBS_SHOWN,),
+            " ORDER BY created_at DESC, id DESC LIMIT %(limit)s",
+            {"limit": JOBS_SHOWN},
         )
         jobs = await cur.fetchall()
     async with conn.cursor(row_factory=class_row(EventRow)) as cur:
         await cur.execute(
-            "SELECT echo_job_id, kind, source FROM echo_job_event ORDER BY recorded_at"
+            "SELECT echo_job_id, kind, source FROM echo_job_event"
+            " ORDER BY recorded_at, echo_job_id, vendor_event_id"
         )
         events = await cur.fetchall()
     async with conn.cursor(row_factory=class_row(PspRow)) as cur:

@@ -23,6 +23,10 @@ from mor.psp.port import (
 )
 
 
+# One new route at a time: a second waits, then takes the next number.
+ROUTE_LOCK = "psp:routes"
+
+
 @dataclass(frozen=True, kw_only=True)
 class _AccountRow:
     id: PspAccountId
@@ -177,25 +181,33 @@ async def add_route(
     actor: Actor,
     now: datetime,
 ) -> PspRouteId:
-    """A new routing row; rows are never changed. Never commits."""
+    """A new routing row; rows are never changed. The next number is taken
+    under a transaction-level lock. Never commits."""
+    await conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%(lock)s, 0))",
+        {"lock": ROUTE_LOCK},
+    )
     route_id = PspRouteId(uuid.uuid7())
     await conn.execute(
         """
         INSERT INTO psp_route
-          (id, merchant_id, buyer_country, psp_account_id, effective_from,
-           created_at, actor_kind, actor_id)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+          (id, number, merchant_id, buyer_country, psp_account_id,
+           effective_from, created_at, actor_kind, actor_id)
+        VALUES
+          (%(id)s, (SELECT coalesce(max(number), 0) + 1 FROM psp_route),
+           %(merchant)s, %(country)s, %(account)s, %(effective_from)s, %(now)s,
+           %(actor_kind)s, %(actor_id)s)
         """,
-        (
-            route_id,
-            merchant_id,
-            buyer_country,
-            account_id,
-            effective_from,
-            now,
-            actor.kind.value,
-            actor.id,
-        ),
+        {
+            "id": route_id,
+            "merchant": merchant_id,
+            "country": buyer_country,
+            "account": account_id,
+            "effective_from": effective_from,
+            "now": now,
+            "actor_kind": actor.kind.value,
+            "actor_id": actor.id,
+        },
     )
     return route_id
 
@@ -220,7 +232,7 @@ async def route_for(
           AND (merchant_id IS NULL OR merchant_id = %(merchant)s)
           AND (buyer_country IS NULL OR buyer_country = %(country)s)
         ORDER BY (merchant_id IS NOT NULL) DESC, (buyer_country IS NOT NULL) DESC,
-                 effective_from DESC, id DESC
+                 effective_from DESC, number DESC
         LIMIT 1
         """,
             {"now": now, "merchant": merchant_id, "country": buyer_country},

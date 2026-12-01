@@ -13,6 +13,7 @@ from mor.checkout.addresses import Address
 from mor.db.connect import Connection
 from mor.ids import CountryCode, MerchantId, MerchantShipFromId
 from mor.markets.records import MarketSet
+from mor.merchants.store import lock_merchant
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -48,33 +49,42 @@ async def set_ship_from(
     actor: Actor,
     now: datetime,
 ) -> MerchantShipFromId:
-    """A new address in force from now; earlier ones stay as they were."""
+    """A new address in force from now; earlier ones stay as they were. The
+    next number is taken under the merchant's lock."""
+    known = await lock_merchant(conn, merchant_id)
+    assert known, "the caller read the merchant, and one is never removed"
     ship_from_id = MerchantShipFromId(uuid.uuid7())
     await conn.execute(
         """
         INSERT INTO merchant_ship_from
-          (id, merchant_id, name, email, phone_dial_code, phone_number,
+          (id, merchant_id, number, name, email, phone_dial_code, phone_number,
            line1, line2, city, region, postcode, country, created_at,
            actor_kind, actor_id)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES
+          (%(id)s, %(merchant)s,
+           (SELECT coalesce(max(number), 0) + 1 FROM merchant_ship_from
+            WHERE merchant_id = %(merchant)s),
+           %(name)s, %(email)s, %(phone_dial_code)s, %(phone_number)s,
+           %(line1)s, %(line2)s, %(city)s, %(region)s, %(postcode)s,
+           %(country)s, %(now)s, %(actor_kind)s, %(actor_id)s)
         """,
-        (
-            ship_from_id,
-            merchant_id,
-            address.name,
-            address.email,
-            address.phone_dial_code,
-            address.phone_number,
-            address.line1,
-            address.line2,
-            address.city,
-            address.region,
-            address.postcode,
-            address.country,
-            now,
-            actor.kind.value,
-            actor.id,
-        ),
+        {
+            "id": ship_from_id,
+            "merchant": merchant_id,
+            "name": address.name,
+            "email": address.email,
+            "phone_dial_code": address.phone_dial_code,
+            "phone_number": address.phone_number,
+            "line1": address.line1,
+            "line2": address.line2,
+            "city": address.city,
+            "region": address.region,
+            "postcode": address.postcode,
+            "country": address.country,
+            "now": now,
+            "actor_kind": actor.kind.value,
+            "actor_id": actor.id,
+        },
     )
     return ship_from_id
 
@@ -88,11 +98,11 @@ async def ship_from_in_force(
             SELECT id, merchant_id, name, email, phone_dial_code, phone_number,
                    line1, line2, city, region, postcode, country, created_at
             FROM merchant_ship_from
-            WHERE merchant_id = %s
-            ORDER BY id DESC
+            WHERE merchant_id = %(merchant)s
+            ORDER BY number DESC
             LIMIT 1
             """,
-            (merchant_id,),
+            {"merchant": merchant_id},
         )
         return await cur.fetchone()
 
