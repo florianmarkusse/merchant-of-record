@@ -382,7 +382,8 @@ async def _fetchable(state: _Shipments) -> list[tuple[_Tracked, _Account]]:
         async with conn.cursor(row_factory=class_row(_Tracked)) as cur:
             await cur.execute(
                 "SELECT tracking_number, carrier_account_id FROM shipment"
-                " WHERE tracking_number IS NOT NULL ORDER BY tracking_number"
+                " WHERE tracking_number IS NOT NULL"
+                " ORDER BY tracking_number, carrier_account_id"
             )
             tracked = await cur.fetchall()
     found: list[tuple[_Tracked, _Account]] = []
@@ -454,7 +455,7 @@ async def _stuck() -> list[ShipmentId]:
             "SELECT id FROM shipment"
             " WHERE booking_state IN ('label_failed', 'needs_person')"
             " ORDER BY (SELECT min(o.seq) FROM outbox o"
-            "           WHERE o.aggregate_id = shipment.id)"
+            "           WHERE o.aggregate_id = shipment.id), id"
         )
         rows = await cur.fetchall()
     found: list[ShipmentId] = []
@@ -591,7 +592,7 @@ async def _check_drained(state: _Shipments) -> None:
                         raise AssertionError(
                             f"left {shipment.booking_state}: {shipment}"
                         )
-        cur = await conn.execute("SELECT session_id FROM order_")
+        cur = await conn.execute("SELECT session_id FROM order_ ORDER BY session_id")
         ordered: set[CheckoutSessionId] = set()
         for row in await cur.fetchall():
             ordered.add(CheckoutSessionId(row[0]))
@@ -615,7 +616,9 @@ async def _check_drained(state: _Shipments) -> None:
 
 async def _reached(state: _Shipments) -> set[str]:
     async with await connect(TEST_URL) as conn:
-        cur = await conn.execute("SELECT DISTINCT message_type::text FROM outbox")
+        cur = await conn.execute(
+            "SELECT DISTINCT message_type::text FROM outbox ORDER BY message_type"
+        )
         reached = {row[0] for row in await cur.fetchall()} & set(MILESTONES)
         reached |= await tracking_reached(conn, state.accounts[0].mode)
     if state.run.crashes:

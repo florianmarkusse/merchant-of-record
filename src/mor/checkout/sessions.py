@@ -404,7 +404,8 @@ async def address_countries(
     """Each of the session's addresses (id in hex) to its country only."""
     async with conn.cursor(row_factory=class_row(_AddressCountryRow)) as cur:
         await cur.execute(
-            "SELECT id, country FROM checkout_address WHERE session_id = %s",
+            "SELECT id, country FROM checkout_address WHERE session_id = %s"
+            " ORDER BY id",
             (session_id,),
         )
         found = await cur.fetchall()

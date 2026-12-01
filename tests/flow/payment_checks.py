@@ -60,6 +60,7 @@ async def check_sessions_match_their_attempts(conn: Connection) -> None:
                   AND d.consumer IN ('session_payment_ended', 'order_create'))
                 AS ending
             FROM checkout_session s
+            ORDER BY s.id
             """
         )
         sessions = await cur.fetchall()
@@ -127,6 +128,7 @@ async def check_the_psp_charged_nothing_twice_or_unseen(conn: Connection) -> Non
                    a.amount_minor AS amount
             FROM fake_vendor.psp_fake_charge c
             LEFT JOIN payment_attempt a ON a.id::text = c.reference
+            ORDER BY c.seq, a.id
             """
         )
         charges = await cur.fetchall()
@@ -157,7 +159,7 @@ async def check_one_psp_payment_per_attempt(conn: Connection) -> None:
     shown, or pay, a second one."""
     cur = await conn.execute(
         "SELECT reference FROM fake_vendor.psp_fake_payment"
-        " GROUP BY reference HAVING count(*) > 1"
+        " GROUP BY reference HAVING count(*) > 1 ORDER BY reference"
     )
     assert await cur.fetchall() == []
 
@@ -179,6 +181,7 @@ async def check_invoice_numbers(conn: Connection) -> None:
               coalesce((SELECT array_agg(i.number ORDER BY i.number)
                         FROM invoice i WHERE i.series = s.code), '{}') AS numbers
             FROM invoice_series s
+            ORDER BY s.code
             """
         )
         all_series = await series_cur.fetchall()
@@ -195,6 +198,7 @@ async def check_invoice_numbers(conn: Connection) -> None:
            OR i.currency <> a.currency
            OR i.total_minor <> (SELECT sum(l.amount_minor)
                                 FROM invoice_line l WHERE l.invoice_id = i.id)
+        ORDER BY i.number_text
         """
     )
     assert await cur.fetchall() == []
@@ -228,6 +232,7 @@ async def check_settlement_is_booked_once(conn: Connection) -> None:
           OR NOT EXISTS (
             SELECT 1 FROM journal_entry e WHERE e.idempotency_key =
               'settlement:' || l.account_id::text || ':' || l.vendor_line_id))
+        ORDER BY l.vendor_line_id
         """
     )
     assert await cur.fetchall() == []
@@ -331,6 +336,7 @@ async def check_bank_drained(conn: Connection) -> None:
         FROM fake_vendor.bank_fake_transaction t
         WHERE t.state = 'booked' AND NOT EXISTS (
           SELECT 1 FROM bank_entry e WHERE e.vendor_entry_id = t.transaction_id)
+        ORDER BY t.seq
         """
     )
     unread = await cur.fetchall()
@@ -342,6 +348,7 @@ async def check_bank_drained(conn: Connection) -> None:
         WHERE f.balance_minor <> (
           SELECT coalesce(sum(l.amount_minor), 0) FROM journal_line l
           WHERE l.account_kind = 'bank' AND l.account_scope = a.id::text)
+        ORDER BY f.name
         """
     )
     assert await cur.fetchall() == []
@@ -406,7 +413,7 @@ async def check_drained(conn: Connection) -> None:
     person; every order has its invoice."""
     cur = await conn.execute(
         "SELECT id, state::text FROM payment_attempt"
-        " WHERE state IN ('requested', 'authorised', 'cancelling')"
+        " WHERE state IN ('requested', 'authorised', 'cancelling') ORDER BY id"
     )
     stuck = await cur.fetchall()
     assert stuck == [], f"attempts stuck after the drain: {stuck}"
@@ -415,6 +422,7 @@ async def check_drained(conn: Connection) -> None:
         SELECT c.reference FROM fake_vendor.psp_fake_charge c
         JOIN payment_attempt a ON a.id::text = c.reference
         WHERE a.state NOT IN ('captured', 'needs_person')
+        ORDER BY c.reference
         """
     )
     unbooked = await cur.fetchall()
@@ -422,6 +430,7 @@ async def check_drained(conn: Connection) -> None:
     cur = await conn.execute(
         "SELECT o.id FROM order_ o"
         " WHERE NOT EXISTS (SELECT 1 FROM invoice i WHERE i.order_id = o.id)"
+        " ORDER BY o.id"
     )
     uninvoiced = await cur.fetchall()
     assert uninvoiced == [], f"orders without an invoice after the drain: {uninvoiced}"
@@ -481,6 +490,7 @@ async def check_settlement_drained(conn: Connection) -> None:
             LEFT JOIN settlement_line l ON l.vendor_line_id = f.id
             LEFT JOIN settlement_exception x ON x.line_id = l.id
             LEFT JOIN payment_attempt a ON a.id::text = f.reference
+            ORDER BY f.seq, l.id, a.id
             """
         )
         settled_lines = await lines_cur.fetchall()
@@ -514,6 +524,7 @@ async def check_settlement_drained(conn: Connection) -> None:
                    p.difference_denominator AS denominator
             FROM fake_vendor.psp_fake_settlement_batch f
             LEFT JOIN settlement_payout p ON p.vendor_payout_id = f.id
+            ORDER BY f.seq, p.id
             """
         )
         batches = await batches_cur.fetchall()

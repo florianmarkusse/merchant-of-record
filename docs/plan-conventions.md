@@ -7,9 +7,9 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 
 ## Where this stands
 
-Steps 1 to 3 and 4a to 4d are built and pushed; nothing is deployed, there is
-no server. **Next: 4e**, the row-order check, after a look at the last soak;
-then 4f, then step 5, the scheduler.
+Steps 1 to 3 and 4a to 4e are built and pushed; nothing is deployed, there is
+no server. **Next: 4f**, write order, after a look at the last soak; then
+step 5, the scheduler.
 
 - Not done from here: `recruitment` gets the two test cluster rules of
   `postgresql.md` when that project is next updated (its
@@ -238,15 +238,14 @@ copied.
 flow is left out: its `uuid7()` ids differ by design.
 
 - `find_candidates` breaks the tie of one fact's consumers by the consumer,
-  in the enum's order. The fuzzers' own `ORDER BY seq` over deliveries (duty,
-  shipping price) need none: each reads one consumer's, so `seq` is unique.
+  in the enum's order.
 - The payment fuzzer's double submit overlaps two connections that share one
   `rng`, so it may differ by timing until step 5. It has not: 164 of them,
   three seeds, every core loaded, replayed (01-Dec-2026).
 - All eight fuzzers replay, 50 examples each on seed 0, and the tie-break and
   each kind of leak was tried by planting it.
 
-**4e. The row-order check.** Row order is proven, not tested: a run shows
+**4e. The row-order check (built, `tests/row_order/`).** Row order is proven, not tested: a run shows
 only the queries it executes, in the orders it tries. A test on the migrated
 schema reads every SQL statement and refuses one it cannot prove (`fuzzing.md`,
 Checks). A query passes as one of two:
@@ -259,46 +258,48 @@ Checks). A query passes as one of two:
 
 How:
 
-- **Parser:** `pglast`, PostgreSQL's own (a dev dependency; 8.9 runs on
-  Python 3.14). Unique keys come from `pg_index`. A NULL in a key column
-  ties, so a nullable key counts only where it is `NULLS NOT DISTINCT` or
-  the `WHERE` fixes the column by equality; a partial one only where the
-  query's own conditions include its predicate. A nondeterministic
-  collation does not count.
-- **What it reads:** the SQL as executed. Literals joined by `+`
-  (`_SELECT + " WHERE …"`, about 5 places) are checked joined; an `execute`
-  whose SQL it cannot read fails.
-- **Scope:** `src/mor`, the fakes, and the SQL of the tests a fuzzer runs (the
-  rules' own draws; `ORDER BY seq` over one consumer's deliveries has no
-  key behind it). Also the migrated functions, triggers and views (11
-  PL/pgSQL functions). Neither the tests nor the functions are measured yet.
+- **Parser:** `pglast`, PostgreSQL's own (a dev dependency, GPL-3, never
+  shipped). Unique keys come from `pg_index`. A NULL in a key column ties, so
+  a nullable key counts only where it is `NULLS NOT DISTINCT` or the query's
+  conditions leave no NULL in the column (an equality, `IS NOT NULL`); a
+  partial one only where those conditions include its predicate. A
+  nondeterministic collation does not count. `proof.py` works on functional
+  dependencies; what it does not know gives none, so it is refused.
+- **What it reads:** the SQL as executed. Literals joined by `+` are checked
+  joined, and a `LiteralString` parameter where the function is called; an
+  `execute` whose SQL it cannot read fails.
+- **Scope:** `src/mor`, the fakes, and the SQL of the tests a fuzzer runs
+  (what imports Hypothesis, the concurrent runs, and every test module these
+  import), 354 and 141 statements (01-Dec-2026). Also the 11 migrated
+  functions, all PL/pgSQL; there is no view, and a test says so.
 - **Inside a query** the same holds for an aggregate whose result depends on
-  order (`array_agg`, `string_agg`), a subquery's `LIMIT`, `DISTINCT ON` and
-  a window function. `… RETURNING` of several rows has no order of its own:
-  it is read through a CTE that sorts, or sorted in Python.
-- **An existence check** (`SELECT 1`, read as found or not) passes where only
-  that is read, or is written `SELECT EXISTS (…)`, which is one row.
-- **Ignores:** the files left failing, as for every check (How a step is
-  done); the echo flow is the one that stays.
+  order (`array_agg`, `string_agg`), `ARRAY(…)`, a subquery's `LIMIT` and
+  `DISTINCT ON`. A window function is refused, there being none. `…
+  RETURNING` of several rows has no order of its own: it is read through a
+  CTE that sorts. An `UPDATE … FROM` whose row may join several is refused.
+- **Rows that tie and return the same** need no order, which lets an
+  existence check (`SELECT 1`) pass, unless a lock takes some of them.
+- **Ignores:** `IGNORED` in `test_row_order.py`, the echo flow only. Four test
+  helpers and the migration runner run SQL built at runtime; `UNREADABLE`
+  lists them, and exempts only that SQL.
 
-A scratch prototype parsed all 367 literals in `src/mor` but `src/mor/echo`
-and proved 333 (01-Dec-2026, pieces of joined SQL counted apart). Of the 34
-left, those read are:
+Judged on:
 
-- safe, the prover too simple: `settlement/store.py` (the line that settled
-  an attempt earlier, held by a partial unique index),
-  `shipments/inbound.py` (a nullable unique key), existence checks,
-  `DISTINCT ON`;
-- an `ORDER BY` to add, the order unused today: `settlement/store.py` (a
-  payout's lines, summed), `checkout/sessions.py` (address countries);
-- a key the schema does not state: `find_candidates` sorts by `seq,
-  consumer`, and nothing says a message has one `seq` in `outbox_delivery`.
-  `message_id` is added to the sort.
+- the labelled queries of `test_proof.py`, proven and refused;
+- the 148 sorted `SELECT`s of the code: each is refused without its
+  `ORDER BY`, and without its last column;
+- 24,000 random queries (joins of every kind, nested queries, nullable and
+  partial keys, `DISTINCT ON`, `LIMIT`), each run on the same rows stored in
+  other orders, under other plans (01-Dec-2026, a scratch script). The
+  11,670 proven gave one result each; of those refused 4,756 gave several.
+  It found a prover that ignores key conditions (23 in 1,600) and, barely,
+  one that keeps a left join's facts for its NULL rows (1 in 1,600).
 
-A changed sort is timed where the table grows (`find_candidates` first).
-Planted, each refused: no `ORDER BY`, one that ties, a join that leaves a
-table's key open, a nullable and a partial key taken as whole, an `execute`
-of SQL it cannot read.
+Of what it refused, two could show: the ledger check named any of several
+unbalanced currencies (migration 0039), and staff's vendor answers tied at
+their `LIMIT`. The rest was order unused, or a key the schema does not state
+(`find_candidates`, whose added `message_id` costs nothing measurable at
+30,000 due rows: 12 to 13 ms either way).
 
 **4f. Write order, and the replay check without other plans.** A proof of
 results leaves the order in which one statement touches several rows, which

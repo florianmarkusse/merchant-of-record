@@ -125,6 +125,7 @@ DECLARE target record;
 BEGIN
   FOR target IN SELECT tablename FROM pg_tables
                 WHERE schemaname = 'public' AND tablename <> 'schema_migration'
+                ORDER BY tablename
   LOOP
     EXECUTE format(
       'CREATE TRIGGER stretch_for_concurrent_run BEFORE INSERT OR UPDATE'

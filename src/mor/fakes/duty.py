@@ -107,7 +107,7 @@ async def _formulas(
         """
         SELECT duty_formula, tax_formula FROM duty_rate
         WHERE destination = %s AND starts_with(%s, hs_prefix)
-        ORDER BY length(hs_prefix) DESC LIMIT 1
+        ORDER BY length(hs_prefix) DESC, hs_prefix LIMIT 1
         """,
         (destination, hs_code),
     )

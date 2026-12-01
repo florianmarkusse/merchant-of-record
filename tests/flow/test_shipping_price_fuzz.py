@@ -278,6 +278,8 @@ class ShippingPriceFlow(RuleBasedStateMachine):
                 " WHERE state = 'requested'"
                 " GROUP BY carrier, service, origin, destination, weight_g,"
                 " length_mm, width_mm, height_mm HAVING count(*) > 1"
+                " ORDER BY carrier, service, origin, destination, weight_g,"
+                " length_mm, width_mm, height_mm"
             )
         )
         assert self.run(cur.fetchall()) == []
@@ -288,7 +290,8 @@ class ShippingPriceFlow(RuleBasedStateMachine):
             self.worker.execute(
                 "SELECT l.id, count(o.id) FROM shipping_price_lookup l"
                 " LEFT JOIN outbox o ON o.aggregate_id = l.id"
-                " AND o.message_type = 'shipping_price_needed' GROUP BY l.id"
+                " AND o.message_type = 'shipping_price_needed'"
+                " GROUP BY l.id ORDER BY l.id"
             )
         )
         for lookup_id, needed in self.run(cur.fetchall()):
@@ -302,6 +305,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
                 " coalesce(sum(p.amount_minor), 0)"
                 " FROM shipping_price_lookup l"
                 " LEFT JOIN shipping_price_part p ON p.lookup_id = l.id GROUP BY l.id"
+                " ORDER BY l.id"
             )
         )
         for state, total, parts, summed in self.run(cur.fetchall()):
@@ -321,6 +325,8 @@ class ShippingPriceFlow(RuleBasedStateMachine):
                 " count(*)"
                 " FROM fake_vendor.carrier_call c"
                 " GROUP BY c.service, c.destination, c.weight_g, c.length_mm,"
+                " c.width_mm, c.height_mm"
+                " ORDER BY c.service, c.destination, c.weight_g, c.length_mm,"
                 " c.width_mm, c.height_mm"
             )
         )
@@ -398,7 +404,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
         still waiting."""
         cur = await self.worker.cursor(row_factory=class_row(_FaultCount)).execute(
             "SELECT fault::text AS fault, count(*) AS count"
-            " FROM fake_vendor.carrier_fault GROUP BY fault"
+            " FROM fake_vendor.carrier_fault f GROUP BY f.fault ORDER BY f.fault"
         )
         waiting: dict[str, int] = {}
         for fault_count in await cur.fetchall():
@@ -430,7 +436,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
         cur = await self.worker.cursor(row_factory=class_row(_HandledRow)).execute(
             "SELECT message_id, aggregate_id FROM outbox_delivery"
             " WHERE handled_at IS NOT NULL AND consumer = 'shipping_price_ask'"
-            " ORDER BY seq"
+            " ORDER BY seq, message_id"
         )
         handled: list[Candidate] = []
         for handled_row in await cur.fetchall():

@@ -989,7 +989,8 @@ async def handle_release(
                     SELECT s.reference, s.state::text AS state,
                            s.script::text AS script, s.created_at,
                            array(SELECT step FROM carrier_track_event e
-                                 WHERE e.tracking_number = s.tracking_number)
+                                 WHERE e.tracking_number = s.tracking_number
+                                 ORDER BY e.seq)
                              AS released
                     FROM carrier_shipment s
                     WHERE s.flavour = %s AND s.account = %s

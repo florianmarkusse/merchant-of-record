@@ -161,6 +161,12 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 - A state machine runs through `replay.run_machine`, calls
   `replay.trace_state` after each step and after its drain, and is in a
   replay target of `deploy/soak.sh` (`docs/plan-replay.md`).
+- Every query of `src/mor`, of the tests a fuzzer runs and of the
+  migrations' functions is proven to give its rows in one order, or
+  refused (`tests/row_order/`, what counts as proof in `proof.py`). A
+  refused query gets an `ORDER BY` that ends in a unique key; SQL the
+  check cannot read (built at runtime, an f-string) is refused too. A
+  change to the prover adds its case to `test_proof.py`.
 - A flow with a layer 2 machine that moves money or calls a vendor also
   gets a concurrent run in `tests/concurrent/` and its soak target
   (`docs/plan-architecture.md` §10, layer 3).

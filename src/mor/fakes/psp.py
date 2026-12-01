@@ -1287,7 +1287,8 @@ async def handle_cut_settlement(
                 )
         async with conn.cursor(row_factory=class_row(_CarryRow)) as rows:
             await rows.execute(
-                "SELECT currency, amount_minor FROM psp_fake_carry WHERE account = %s",
+                "SELECT currency, amount_minor FROM psp_fake_carry"
+                " WHERE account = %s ORDER BY currency",
                 (account,),
             )
             carries = await rows.fetchall()

@@ -316,7 +316,8 @@ class SettlementFlow(RuleBasedStateMachine):
                 waiting_id = await one_value(
                     self.worker,
                     "SELECT id FROM fake_vendor.psp_fake_payment"
-                    " WHERE reference = %s AND status = 'requires_action'",
+                    " WHERE reference = %s AND status = 'requires_action'"
+                    " ORDER BY id",
                     (str(paid.attempt_id),),
                     str,
                 )
@@ -736,7 +737,7 @@ class SettlementFlow(RuleBasedStateMachine):
         if found.credit_unmatched:
             reached.add("a credit left for a person")
         cur = await self.worker.execute(
-            "SELECT DISTINCT kind::text FROM settlement_exception"
+            "SELECT DISTINCT kind::text FROM settlement_exception ORDER BY kind"
         )
         for (kind,) in await cur.fetchall():
             reached.add(f"exception: {kind}")
@@ -765,7 +766,8 @@ class SettlementFlow(RuleBasedStateMachine):
         await check_settlement_drained(self.worker)
         await check_bank_drained(self.worker)
         cur = await self.worker.execute(
-            "SELECT state::text, count(*) FROM checkout_session GROUP BY state"
+            "SELECT s.state::text, count(*) FROM checkout_session s"
+            " GROUP BY s.state ORDER BY s.state"
         )
         states = dict(await cur.fetchall())
         assert sum(states.values()) == len(self.sessions)

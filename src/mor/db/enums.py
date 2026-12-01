@@ -201,6 +201,7 @@ async def register_enums(conn: psycopg.AsyncConnection[TupleRow]) -> None:
         JOIN pg_enum e ON e.enumtypid = t.oid
         WHERE n.nspname = 'public' AND t.typname = ANY(%s)
         GROUP BY t.typname, t.oid, t.typarray
+        ORDER BY t.typname
         """,
         (list(by_name),),
     )

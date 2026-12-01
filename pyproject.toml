@@ -70,6 +70,7 @@ pythonpath = ["."]
 dev = [
     "ast-grep-cli>=0.51.3",
     "hypothesis>=6.170.15",
+    "pglast>=8.9",
     "playwright>=1.65.2",
     "pyright>=1.1.414",
     "pytest>=9.2.0",

@@ -238,7 +238,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
             self.worker.execute(
                 "SELECT l.id, count(o.id) FROM duty_lookup l"
                 " LEFT JOIN outbox o ON o.aggregate_id = l.id"
-                " AND o.message_type = 'duty_rate_needed' GROUP BY l.id"
+                " AND o.message_type = 'duty_rate_needed' GROUP BY l.id ORDER BY l.id"
             )
         )
         rows = self.run(cur.fetchall())
@@ -252,6 +252,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
             self.worker.execute(
                 "SELECT l.state::text, count(a.charge) FROM duty_lookup l"
                 " LEFT JOIN duty_answer a ON a.lookup_id = l.id GROUP BY l.id"
+                " ORDER BY l.id"
             )
         )
         for state, answers in self.run(cur.fetchall()):
@@ -264,7 +265,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
                 "SELECT l.calls, (SELECT count(*) FROM fake_vendor.duty_call c"
                 "   WHERE c.destination = l.destination AND c.origin = l.origin"
                 "   AND c.hs_code = l.hs_code)"
-                " FROM duty_lookup l"
+                " FROM duty_lookup l ORDER BY l.id"
             )
         )
         extra = 0
@@ -327,7 +328,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
         still waiting."""
         cur = await self.worker.cursor(row_factory=class_row(_FaultCount)).execute(
             "SELECT fault::text AS fault, count(*) AS count"
-            " FROM fake_vendor.duty_fault GROUP BY fault"
+            " FROM fake_vendor.duty_fault f GROUP BY f.fault ORDER BY f.fault"
         )
         waiting: dict[str, int] = {}
         for fault_count in await cur.fetchall():
@@ -359,7 +360,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
         cur = await self.worker.cursor(row_factory=class_row(_HandledRow)).execute(
             "SELECT message_id, aggregate_id FROM outbox_delivery"
             " WHERE handled_at IS NOT NULL AND consumer = 'duty_rate_ask'"
-            " ORDER BY seq"
+            " ORDER BY seq, message_id"
         )
         handled: list[Candidate] = []
         for handled_row in await cur.fetchall():

@@ -124,7 +124,7 @@ async def use_other_plans(database_url: str) -> None:
 async def table_digests(conn: Connection) -> list[TableDigest]:
     cur = await conn.cursor(row_factory=class_row(TableDigest)).execute(
         "SELECT table_name, row_count, digest FROM test_support.table_digest"
-        " ORDER BY table_name",
+        " ORDER BY table_name, row_count, digest",
         prepare=True,
     )
     return await cur.fetchall()

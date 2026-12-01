@@ -255,7 +255,8 @@ class PaymentFlow(RuleBasedStateMachine):
                 return
             cur = await self.worker.execute(
                 "SELECT id FROM fake_vendor.psp_fake_payment"
-                " WHERE reference = %s AND status = 'requires_action'",
+                " WHERE reference = %s AND status = 'requires_action'"
+                " ORDER BY id",
                 (str(paid.attempt_id),),
             )
             row = await cur.fetchone()
@@ -443,7 +444,7 @@ class PaymentFlow(RuleBasedStateMachine):
 
     async def _reached(self) -> set[str]:
         cur = await self.worker.execute(
-            "SELECT DISTINCT message_type::text FROM outbox"
+            "SELECT DISTINCT message_type::text FROM outbox ORDER BY message_type"
         )
         return {row[0] for row in await cur.fetchall()} & set(MILESTONES)
 

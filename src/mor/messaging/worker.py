@@ -71,7 +71,7 @@ async def find_candidates(
             SELECT message_id, consumer, aggregate_type, aggregate_id
             FROM outbox_delivery
             WHERE handled_at IS NULL AND not_before <= %(now)s
-            ORDER BY seq, consumer
+            ORDER BY seq, consumer, message_id
             LIMIT %(limit)s
             """,
             {"now": now, "limit": limit},

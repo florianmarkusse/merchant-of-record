@@ -336,7 +336,8 @@ class ShipmentFlow(RuleBasedStateMachine):
                 waiting_id = await one_value(
                     self.worker,
                     "SELECT id FROM fake_vendor.psp_fake_payment"
-                    " WHERE reference = %s AND status = 'requires_action'",
+                    " WHERE reference = %s AND status = 'requires_action'"
+                    " ORDER BY id",
                     (str(paid.attempt_id),),
                     str,
                 )
@@ -601,7 +602,7 @@ class ShipmentFlow(RuleBasedStateMachine):
             "SELECT id FROM shipment"
             " WHERE booking_state IN ('label_failed', 'needs_person')"
             " ORDER BY (SELECT min(o.seq) FROM outbox o"
-            "           WHERE o.aggregate_id = shipment.id)"
+            "           WHERE o.aggregate_id = shipment.id), id"
         )
         return [ShipmentId(row[0]) for row in await cur.fetchall()]
 
@@ -732,7 +733,7 @@ class ShipmentFlow(RuleBasedStateMachine):
 
     async def _reached(self) -> set[str]:
         cur = await self.worker.execute(
-            "SELECT DISTINCT message_type::text FROM outbox"
+            "SELECT DISTINCT message_type::text FROM outbox ORDER BY message_type"
         )
         reached = {row[0] for row in await cur.fetchall()} & set(MILESTONES)
         labelled = await one_value(

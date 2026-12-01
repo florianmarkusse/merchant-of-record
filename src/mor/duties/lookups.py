@@ -557,7 +557,8 @@ async def vendor_answers(conn: Connection, limit: int) -> list[AnswerRow]:
                   = a.own_rate_numerator * a.rate_denominator THEN 3
                 ELSE 0
               END,
-              a.answered_at DESC, l.destination, a.charge
+              a.answered_at DESC, l.destination, l.origin, l.hs_code,
+              l.vendor_name, a.charge
             LIMIT %s
             """,
             (limit,),

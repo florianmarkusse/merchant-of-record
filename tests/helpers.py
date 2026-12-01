@@ -53,7 +53,8 @@ async def empty_tables(database_url: str) -> None:
               tables text;
               unowned regclass;
             BEGIN
-              SELECT string_agg(format('%I.%I', schemaname, tablename), ', ')
+              SELECT string_agg(format('%I.%I', schemaname, tablename), ', '
+                                ORDER BY schemaname, tablename)
                 INTO tables
               FROM pg_tables
               WHERE schemaname IN ('public', 'fake_vendor')

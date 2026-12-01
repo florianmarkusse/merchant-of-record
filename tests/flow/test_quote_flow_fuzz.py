@@ -293,6 +293,7 @@ class QuoteFlow(RuleBasedStateMachine):
                 "SELECT s.state::text, s.address_id, s.quote_id, q.state::text,"
                 " q.address_id"
                 " FROM checkout_session s LEFT JOIN quote q ON q.id = s.quote_id"
+                " ORDER BY s.id"
             )
         )
         for state, address_id, quote_id, quote_state, quote_address in self.run(
@@ -322,7 +323,8 @@ class QuoteFlow(RuleBasedStateMachine):
                 " WHERE s.address_id IS DISTINCT FROM"
                 " (SELECT a.id FROM checkout_address a"
                 "  WHERE a.session_id = s.id"
-                "  ORDER BY substring(a.name FROM '[0-9]+')::int DESC LIMIT 1)"
+                "  ORDER BY substring(a.name FROM '[0-9]+')::int DESC, a.id LIMIT 1)"
+                " ORDER BY s.id"
             )
         )
         assert self.run(cur.fetchall()) == []
@@ -352,6 +354,7 @@ class QuoteFlow(RuleBasedStateMachine):
                                               w.shipping_price_lookup_id)
                               FROM quote_wait w
                               WHERE w.address_id = s.address_id))))
+                ORDER BY s.id
                 """,
                 (self.now,),
             )
@@ -368,6 +371,7 @@ class QuoteFlow(RuleBasedStateMachine):
                     WHERE p.quote_id = o.quote_id
                       AND (p.option_no IS NULL OR p.option_no = o.option_no))
                 FROM quote_option o
+                ORDER BY o.quote_id, o.option_no
                 """
             )
         )
@@ -379,7 +383,7 @@ class QuoteFlow(RuleBasedStateMachine):
         cur = self.run(
             self.worker.execute(
                 "SELECT count(*) FROM checkout_address GROUP BY session_id"
-                " HAVING count(*) > %s",
+                " HAVING count(*) > %s ORDER BY session_id",
                 (MAX_ADDRESSES,),
             )
         )

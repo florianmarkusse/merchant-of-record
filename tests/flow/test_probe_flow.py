@@ -241,7 +241,7 @@ class ProbeFlow(RuleBasedStateMachine):
 
     async def _states(self) -> dict[ProbeId, ProbeState]:
         cur = await self.worker.cursor(row_factory=class_row(_ProbeRow)).execute(
-            "SELECT id, state::text AS state FROM probe"
+            "SELECT id, state::text AS state FROM probe ORDER BY id"
         )
         states: dict[ProbeId, ProbeState] = {}
         for probe in await cur.fetchall():
@@ -251,7 +251,8 @@ class ProbeFlow(RuleBasedStateMachine):
     async def _echo_counts(self) -> dict[ProbeId, int]:
         cur = await self.worker.cursor(row_factory=class_row(_EchoCount)).execute(
             "SELECT aggregate_id, count(*) AS count FROM outbox"
-            " WHERE message_type = 'probe_echoed' GROUP BY aggregate_id"
+            " WHERE message_type = 'probe_echoed'"
+            " GROUP BY aggregate_id ORDER BY aggregate_id"
         )
         counts: dict[ProbeId, int] = {}
         for echoed in await cur.fetchall():
@@ -270,9 +271,10 @@ class ProbeFlow(RuleBasedStateMachine):
 
     async def _deliveries(self, handled: bool) -> list[Candidate]:
         cur = await self.worker.cursor(row_factory=class_row(_DeliveryRow)).execute(
-            "SELECT message_id, consumer::text AS consumer, aggregate_id"
-            " FROM outbox_delivery"
-            " WHERE (handled_at IS NOT NULL) = %s ORDER BY seq, consumer",
+            "SELECT d.message_id, d.consumer::text AS consumer, d.aggregate_id"
+            " FROM outbox_delivery d"
+            " WHERE (d.handled_at IS NOT NULL) = %s"
+            " ORDER BY d.seq, d.consumer, d.message_id",
             (handled,),
         )
         deliveries: list[Candidate] = []

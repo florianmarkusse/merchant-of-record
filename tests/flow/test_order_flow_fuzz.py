@@ -174,7 +174,8 @@ class OrderFlow(RuleBasedStateMachine):
                 waiting_id = await one_value(
                     self.worker,
                     "SELECT id FROM fake_vendor.psp_fake_payment"
-                    " WHERE reference = %s AND status = 'requires_action'",
+                    " WHERE reference = %s AND status = 'requires_action'"
+                    " ORDER BY id",
                     (str(paid.attempt_id),),
                     str,
                 )
@@ -310,7 +311,7 @@ class OrderFlow(RuleBasedStateMachine):
 
     async def _reached(self) -> set[str]:
         cur = await self.worker.execute(
-            "SELECT DISTINCT message_type::text FROM outbox"
+            "SELECT DISTINCT message_type::text FROM outbox ORDER BY message_type"
         )
         reached = {row[0] for row in await cur.fetchall()} & set(MILESTONES)
         if await self._orders() >= 2:
@@ -332,9 +333,10 @@ class OrderFlow(RuleBasedStateMachine):
               (SELECT count(*) FROM order_ o WHERE o.session_id = s.id),
               (SELECT count(*) FROM order_ o JOIN invoice i ON i.order_id = o.id
                 WHERE o.session_id = s.id),
-              (SELECT string_agg(a.state::text, ',') FROM payment_attempt a
-                WHERE a.session_id = s.id)
+              (SELECT string_agg(a.state::text, ',' ORDER BY a.number)
+                FROM payment_attempt a WHERE a.session_id = s.id)
             FROM checkout_session s
+            ORDER BY s.id
             """
         )
         rows = await cur.fetchall()

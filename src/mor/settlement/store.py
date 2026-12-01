@@ -251,7 +251,7 @@ async def _lock_pending_lines(
         await cur.execute(
             _LINE_SELECT + " WHERE l.attempt_id = %(attempt)s"
             " AND l.state IN ('received', 'waiting')"
-            " ORDER BY l.settled_at, l.vendor_line_id FOR UPDATE OF l",
+            " ORDER BY l.settled_at, l.vendor_line_id, l.account_id FOR UPDATE OF l",
             {"attempt": attempt_id},
         )
         return await cur.fetchall()
@@ -630,6 +630,7 @@ async def reconcile_payout(
                    fee_denominator
             FROM settlement_line
             WHERE account_id = %s AND vendor_payout_id = %s AND currency = %s
+            ORDER BY vendor_line_id
             """,
             (payout.account_id, payout.vendor_payout_id, payout.currency),
         )

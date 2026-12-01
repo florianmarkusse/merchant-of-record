@@ -71,8 +71,8 @@ but echo's runs twice on the soak's seed, and the two traces must be equal.
   set iterated unsorted.
 - Not caught: a row order that other plans leave as it was, module state, and
   what both runs share (tool versions). The row-order check
-  (`plan-conventions.md`, 4e) is to prove every order instead, and other
-  plans then go (4f).
+  (`tests/row_order/`) proves what every query returns; other plans stay
+  until the order of writes is held too (`plan-conventions.md`, 4f).
 
 ## Parallel runs
 

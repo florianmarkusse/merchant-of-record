@@ -923,7 +923,8 @@ async def _read_card_rates(
             "SELECT rate_card, zone, weight_numerator, weight_denominator,"
             " amount_minor, amount_max_minor FROM rate_card_rate"
             " WHERE load_id = %s ORDER BY rate_card, zone,"
-            " weight_numerator::numeric / weight_denominator",
+            " weight_numerator::numeric / weight_denominator,"
+            " weight_numerator, weight_denominator",
             (load_id,),
         )
         rows = await cur.fetchall()

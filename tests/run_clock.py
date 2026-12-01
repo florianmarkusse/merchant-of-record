@@ -102,14 +102,16 @@ async def make_moments_view(database_url: str) -> None:
                     table_schema || '.' || table_name || '.' || column_name,
                     column_name, table_schema, table_name
                   ),
-                  ' UNION ALL ' ORDER BY table_schema, table_name, column_name
+                  ' UNION ALL '
+                  ORDER BY table_schema, table_name, column_name, data_type
                 )
                 INTO branches
               FROM information_schema.columns
-              JOIN information_schema.tables
-                USING (table_schema, table_name)
               WHERE table_schema IN ('public', 'fake_vendor')
-                AND table_type = 'BASE TABLE'
+                AND EXISTS (
+                  SELECT 1 FROM pg_tables t
+                  WHERE t.schemaname = table_schema AND t.tablename = table_name
+                )
                 AND table_name <> 'schema_migration'
                 AND data_type IN ('timestamp with time zone', 'date', 'jsonb');
               EXECUTE 'CREATE VIEW test_support.moment AS ' || branches;
@@ -119,12 +121,16 @@ async def make_moments_view(database_url: str) -> None:
 
 
 async def stored_moments(conn: Connection) -> list[Moments]:
-    """Prepared, and not sorted by the server: a fuzzer asks after every
-    action, and that takes 0.2 ms so, against 1.5 ms planned each time and
-    5 ms with an `ORDER BY` (measured 01-Dec-2026)."""
+    """Prepared, and the sort kept out of the view's plan by `MATERIALIZED`: a
+    fuzzer asks after every action, and that takes 0.2 ms so, against 1.5 ms
+    planned each time and 6 ms sorting the view itself (measured
+    01-Dec-2026)."""
     cur = await conn.cursor(row_factory=class_row(Moments)).execute(
-        "SELECT source, fact, is_day, earliest, latest FROM test_support.moment"
-        " WHERE earliest IS NOT NULL",
+        "WITH found AS MATERIALIZED ("
+        "  SELECT source, fact, is_day, earliest, latest"
+        "  FROM test_support.moment WHERE earliest IS NOT NULL)"
+        " SELECT source, fact, is_day, earliest, latest FROM found"
+        " ORDER BY source, fact, is_day, earliest, latest",
         prepare=True,
     )
     return await cur.fetchall()

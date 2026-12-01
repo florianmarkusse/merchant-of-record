@@ -167,7 +167,8 @@ async def _seed_account(
     rng: random.Random,
 ) -> SeededEchoAccount:
     cur = await conn.execute(
-        "SELECT id, webhook_secret FROM echo_account WHERE base_url = %s", (url,)
+        "SELECT id, webhook_secret FROM echo_account WHERE base_url = %s ORDER BY id",
+        (url,),
     )
     row = await cur.fetchone()
     if row is not None:
