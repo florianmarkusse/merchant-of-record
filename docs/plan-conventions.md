@@ -7,25 +7,29 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 
 ## Where this stands
 
-Steps 1 to 3, 4a and 4b are built and pushed; nothing is deployed, there is
-no server. **Next: step 4c**, after a look at the last soak.
+Steps 1 to 3 and 4a to 4c are built and pushed; nothing is deployed, there
+is no server. **Next: step 4d**, after a look at the last soak.
 
 - Not done from here: `recruitment` gets the two test cluster rules of
   `postgresql.md` when that project is next updated (its
   `tests/pg_cluster.py` has a long `deadlock_timeout` without a scheduler,
   and resumes paused backends before any lock).
 - Before starting: the last soak (`~/.local/state/mor-soak/logs`). The one
-  of 02-Dec-2026 01:00 UTC is the first over 4a and 4b; a finding in it
+  of 02-Dec-2026 01:00 UTC is the first over 4a, 4b and 4c; a finding in it
   comes first. 4b adds about 25 ms an example, so `order-flow` and
-  `shipping-price-flow` may take 36 of their 45 minutes. The one of 01-Dec-2026, on `aefcec9` (step 3, the test cluster,
-  the concurrent runs), passed all 12 targets, none over 75% of its guard
-  (`order-flow` 33 of 45 minutes, `settlement-flow` 42 of 60, `properties`
-  31 of 45, `shipment-runs` 20 of 40).
+  `shipping-price-flow` may take 36 of their 45 minutes. A quick one
+  (`SOAK_QUICK=1`, 50 examples a target) on `7a23d9b` passed all 12 targets.
+  The one of 01-Dec-2026, on `aefcec9` (before 4a), passed all 12, none over
+  75% of its guard (`order-flow` 33 of 45 minutes, `settlement-flow` 42 of
+  60, `properties` 31 of 45, `shipment-runs` 20 of 40).
 - The server on 8741 runs on `mor_sandbox`, its log in
   `~/.local/state/mor-server/serve.log`; no worker runs.
 - `shipment-flow` reaches "matched by both sides" in 0.45% of runs at worst,
   under its floor of 0.5% (28-Nov-2026), so it can fail by chance (0.8% on
-  01-Dec-2026).
+  01-Dec-2026). At 700 examples it misses that floor, and "an event before
+  its label was ours, matched", before 4c and after (0.3% and 0.8% of three
+  seeds' runs before, 0.1% and 0.4% after): too few runs to tell apart, so
+  the nightly 4,000 decides.
 
 Why now, before 6b step 3: 6b still adds six steps of tables, messages and
 fuzzing, and each would be written under the old rules. Waiting for 6c
@@ -40,11 +44,20 @@ gains little: the echo flow is 2,600 lines of source, but 6 of the 37
   (`claude_hook.py checks`, about 2.5 minutes here); the Stop hook runs only
   the static ones.
 - Tracked files change through Edit or Write. The mechanical conversions
-  (ids, placeholders) may be a codemod over many files. An Edit that adds an
+  (ids, placeholders) may be a codemod over many files, the same change in
+  each; a change to one file is an Edit, also when a script is at hand (the
+  hook misses a path built inside the script). An Edit that adds an
   import comes after the Edit that uses it: the hook's ruff fix removes an
   import nothing uses yet.
 - A bug is planted in a copy of the tree outside the repo, with Edit; the
-  copy makes a test cluster of its own, to stop afterwards.
+  copy makes a test cluster of its own, to stop afterwards. A long run's
+  copy goes on disk (`~/.cache`), not in `/tmp`, where one ran out of space.
+- Reach is compared over three seeds or more (`--hypothesis-seed`), old tree
+  beside new: one more draw shifts a seed's whole stream, so one seed at 200
+  examples moved "payment captured" from 4.9% to 0.8%, and three at 700 gave
+  5.4% and 7.3%.
+- A run that logs nothing compares equal: a replay comparison first checks
+  that there was something to compare.
 - A change to the test setup, the cluster or a fuzzer is timed before it is
   kept, the one part alone (a loop over `empty_tables`, first hundreds
   against last): a whole fuzzer run beside other work hides the difference.
@@ -225,7 +238,14 @@ is new, for PostgreSQL. PostgreSQL cannot reverse unordered rows, so a
 missing `ORDER BY` shows only by chance: the four multi-row queries
 without one were read by hand, and none decides by order. `find_candidates`
 orders by `seq` alone, where two consumers of one fact tie: it gets the
-consumer as tie-break here.
+consumer as tie-break here, and so do the fuzzers' own `ORDER BY seq` over
+deliveries (duty, shipping price). The ids alone already replay: each fuzzer
+but echo made the same ones, in the same order, in two processes with other
+hash seeds (200 examples, 01-Dec-2026; logged by wrapping
+`mor.ids.new_uuid7` in a pytest plugin). The echo flow is left out: its
+`uuid7()` ids differ by design. The payment fuzzer's double submit overlaps
+two connections that share one `rng`, so it may differ by timing until
+step 5.
 
 ## 5. The scheduler
 
