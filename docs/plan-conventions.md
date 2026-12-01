@@ -10,10 +10,10 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 Steps 1 to 3 are built and pushed; nothing is deployed, there is no
 server. **Next: step 4a**, after a look at the last soak.
 
-- Waits on the user, blocking nothing: dropping `mor_dev_libc` and `mor_sandbox_libc`; and
-  whether `recruitment` gets the two test cluster rules of `postgresql.md`
-  (its `tests/pg_cluster.py` has a long `deadlock_timeout` without a
-  scheduler, and resumes paused backends before any lock).
+- Not done from here: `recruitment` gets the two test cluster rules of
+  `postgresql.md` when that project is next updated (its
+  `tests/pg_cluster.py` has a long `deadlock_timeout` without a scheduler,
+  and resumes paused backends before any lock).
 - Before starting: the last soak
   (`~/.local/state/mor-soak/logs`). The first full one on the test cluster,
   over the concurrent runs (`shipment-runs`), with the 45 minute guard of
@@ -77,14 +77,6 @@ holds as written until decided.
 - **The worked example** (`postgresql.md`) is this project's
   `plan-architecture.md` §1 and §4, which follow the rules on locks but
   not yet those on order (step 4).
-- **How the helper begins** (the candidate's message says `postgresql.md`
-  gives it, which it does not). To propose there: step 3's autocommit
-  connections, read-only outside `transaction`, and `tx.force_rollback`
-  for a refusal after a write. Nothing waits on it.
-- **The candidate `only-transaction-begins-or-commits`** matches any string
-  starting with "Commit", such as a table heading; ours became "Git
-  commit". To propose: match only strings that are the whole statement.
-  Nothing waits on it.
 
 ## 1. Serial replay, and the checks that pass already (built)
 
@@ -112,9 +104,7 @@ checkout has its own, and `mor_test` is the one name; the browser suite's
   order fuzzer takes the same steps on either cluster, 600 examples in
   159 s (164 s on the system one).
 - The migration runner refuses a database that is not `builtin` `C.UTF-8`
-  (`wrong_locale`). `mor_dev` and `mor_sandbox` are converted;
-  `mor_dev_libc` and `mor_sandbox_libc` are the old ones, dropped by the
-  user once satisfied.
+  (`wrong_locale`). `mor_dev` and `mor_sandbox` are converted.
 - Text order: the lists of PSP and bank accounts (staff pages, sandbox)
   order by name `COLLATE "und-x-icu"`.
 - `deadlock_timeout` is PostgreSQL's default and paused backends are resumed

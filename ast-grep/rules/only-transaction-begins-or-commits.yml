@@ -17,8 +17,22 @@ rule:
     - any:
         - pattern: $DB.commit()
         - pattern: $DB.rollback()
-        - kind: string_content
-          regex: ^\s*(?i:BEGIN|COMMIT|ROLLBACK|END TRANSACTION)\b
+        # A whole statement, in one case: not prose that starts with one of
+        # these words, nor a heading ("Commit").
+        - all:
+            - kind: string_content
+            - regex: ^\s*(?:[A-Z]{2}|[a-z]{2})
+            - regex: >-
+                (?xi)^\s*(?:
+                  BEGIN(?:\s+(?:IMMEDIATE|DEFERRED|EXCLUSIVE|CONCURRENT|WORK
+                    |TRANSACTION|ISOLATION|READ|NOT\s+DEFERRABLE|DEFERRABLE)\b.*)?
+                  |START\s+TRANSACTION\b.*
+                  |(?:COMMIT|ROLLBACK)(?:\s+(?:WORK|TRANSACTION))?
+                    (?:\s+AND\s+(?:NO\s+)?CHAIN)?
+                  |(?:COMMIT|ROLLBACK)\s+PREPARED\b.*
+                  |ROLLBACK(?:\s+(?:WORK|TRANSACTION))?\s+TO\b.*
+                  |END\s+(?:WORK|TRANSACTION)\b.*
+                )\s*(?:;|$)
     - not:
         inside:
           stopBy: end
