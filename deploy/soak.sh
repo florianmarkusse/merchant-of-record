@@ -9,6 +9,7 @@
 #   deploy/soak.sh install       install and start the systemd user timer
 #   deploy/soak.sh test-alert    send one test message to the alerts chat
 #   deploy/soak.sh what-failed <log>   what an alert says went wrong in a log
+#   deploy/soak.sh first-difference <trace> <trace>   where two traces part
 #
 # Each target gets an example budget, so pytest ends by itself and reports
 # with a clean exit code; it stops at its first failure (-x). The time
@@ -32,8 +33,15 @@
 # class). shipment-runs does not use Hypothesis: its log names the run's
 # CONCURRENT_SEED, and the alert says there is no blob.
 #
+# Then the replay check (the conventions' fuzzing.md; tests/replay.py): each
+# replay target runs its fuzzer twice on the seed, with a small budget, in two
+# processes with different PYTHONHASHSEED, the second with PostgreSQL planning
+# its queries without indexes and hashes. Each run writes a trace of its steps
+# and of every table after each. Traces that differ fail the target, and are
+# kept beside its log.
+#
 # For checking the soak itself: SOAK_QUICK=1 gives every target 50
-# examples; SOAK_DRY_ALERT=1 prints the alert instead of sending it;
+# examples (a replay target 20 a run); SOAK_DRY_ALERT=1 prints the alert instead of sending it;
 # SOAK_REF=<commit> tests that commit instead of `main`.
 set -euo pipefail
 
@@ -100,6 +108,20 @@ TARGETS=(
   "shipment-runs|300|40m|tests/concurrent/test_shipment_runs.py"
   "browser-smoke|1|10m|tests_browser"
   "properties|100000|45m|tests/money tests/echo/test_events.py tests/messaging/test_facts.py tests/markets/test_markets.py tests/tax/test_tax_paths.py tests/tax/test_duty_modes.py tests/quote/test_quote_properties.py tests/api/test_api_properties.py tests/checkout/test_addresses.py tests/payments/test_payment_properties.py tests/settlement/test_settlement_properties.py tests/bank/test_bank_properties.py tests/carriers/test_carrier_properties.py tests/test_ids.py tests/test_hypothesis_profiles.py"
+)
+
+# Replay targets, in the same shape: every state machine is in one but echo's
+# (tests/test_soak_targets.py). The budget is per run: 50 examples took 26 to
+# 54 s (01-Dec-2026), so 100 twice about 3 minutes a target and 22 in all.
+REPLAY_TARGETS=(
+  "probe-replay|100|20m|tests/flow/test_probe_flow.py"
+  "duty-replay|100|20m|tests/flow/test_duty_lookup_fuzz.py"
+  "shipping-price-replay|100|20m|tests/flow/test_shipping_price_fuzz.py"
+  "quote-replay|100|20m|tests/flow/test_quote_flow_fuzz.py"
+  "payment-replay|100|20m|tests/flow/test_payment_flow_fuzz.py"
+  "order-replay|100|20m|tests/flow/test_order_flow_fuzz.py"
+  "settlement-replay|100|20m|tests/flow/test_settlement_flow_fuzz.py"
+  "shipment-replay|100|20m|tests/flow/test_shipment_flow_fuzz.py"
 )
 
 env_value() {
@@ -169,6 +191,28 @@ what_failed() {
     }' "$1" | iconv -c -f UTF-8 -t UTF-8
 }
 
+first_difference() {
+  # Empty when the two traces match; else the first line that differs in each
+  # (a missing trace counts as empty) and the steps before it. Hypothesis
+  # prints a step's invariants after it, so the last few lines hold the step.
+  local first="$1" second="$2"
+  touch "$first" "$second"
+  if cmp -s "$first" "$second"; then
+    return 0
+  fi
+  local line
+  line="$(awk -v first="$first" '
+    FILENAME == first { lines[FNR] = $0; count = FNR; next }
+    FNR > count || lines[FNR] != $0 { print FNR; found = 1; exit }
+    { shared = FNR }
+    END { if (!found) print shared + 1 }' "$first" "$second")"
+  echo "line ${line}
+first:  $(sed -n "${line}p" "$first" | cut -c1-300)
+second: $(sed -n "${line}p" "$second" | cut -c1-300)
+after:"
+  head -n "$((line - 1))" "$first" | grep -E '^(state[ .]|Draw )' | tail -10 | cut -c1-200 || true
+}
+
 prepare_checkout() {
   mkdir -p "$STATE" "$LOGS"
   if [ ! -d "$CHECKOUT" ]; then
@@ -207,6 +251,10 @@ run_soak() {
   # files broke two targets against `main` (20-Nov-2026).
   # shellcheck source=/dev/null
   source <(sed -n '/^TARGETS=($/,/^)$/p' "${CHECKOUT}/deploy/soak.sh")
+  # None in a commit from before the replay check.
+  REPLAY_TARGETS=()
+  # shellcheck source=/dev/null
+  source <(sed -n '/^REPLAY_TARGETS=($/,/^)$/p' "${CHECKOUT}/deploy/soak.sh")
   local commit stamp seed versions failures=()
   commit="$(git -C "$CHECKOUT" rev-parse --short HEAD)"
   stamp="$(date -u +%Y-%m-%dT%H%M%SZ)"
@@ -264,6 +312,56 @@ log: ${log}"
       send_alert "MoR soak on ${commit}: ${found}" || true
     fi
   done
+  for target in "${REPLAY_TARGETS[@]}"; do
+    IFS='|' read -r name examples guard paths <<<"$target"
+    if [ "${SOAK_QUICK:-}" = "1" ]; then
+      examples=20
+    fi
+    local log="${LOGS}/${stamp}-${name}.log"
+    local traces=("${LOGS}/${stamp}-${name}-1.trace" "${LOGS}/${stamp}-${name}-2.trace")
+    local codes=(0 0)
+    CURRENT="running ${name} (log ${log}, seed ${seed})"
+    echo "replay ${name} on ${commit}, seed ${seed}, ${examples} examples, ${versions}" >"$log"
+    for run in 0 1; do
+      local differs=("PYTHONHASHSEED=$((run + 1))")
+      if [ "$run" = 1 ]; then
+        differs+=("REPLAY_OTHER_PLANS=1")
+      fi
+      echo "--- ${differs[*]}" >>"$log"
+      # shellcheck disable=SC2086
+      (cd "$CHECKOUT" && env "${differs[@]}" HYPOTHESIS_PROFILE=replay \
+        SOAK_EXAMPLES="$examples" REPLAY_TRACE="${traces[$run]}" timeout "$guard" \
+        uv run pytest -x -q -rf -p no:cacheprovider --hypothesis-seed="$seed" \
+        $paths) >>"$log" 2>&1 || codes[run]=$?
+    done
+    local difference found=""
+    difference="$(first_difference "${traces[@]}")"
+    if [ -n "$difference" ]; then
+      echo "--- the traces differ: ${difference}" >>"$log"
+      echo "${name}: DID NOT REPLAY, log ${log}"
+      found="${name} (seed ${seed}) did not replay: ${difference}
+log: ${log}"
+    elif grep -q '^FAILED ' "$log"; then
+      # The same failure in both runs: the target's own soak finds it too.
+      echo "${name}: FAILED, log ${log}"
+      found="${name} (seed ${seed}) found a failure in $(grep -m1 '^FAILED ' "$log" | cut -d' ' -f2 | cut -c1-200 || true)
+$(what_failed "$log" || true)
+log: ${log}"
+    elif [ "${codes[*]}" != "0 0" ] || ! grep -q '^table ' "${traces[0]}"; then
+      # Two runs that wrote nothing compare equal.
+      echo "${name}: BROKEN (exits ${codes[*]}), log ${log}"
+      found="${name} (seed ${seed}) did not run properly (exits ${codes[*]}): $(tail -1 "$log" | cut -c1-300 || true)
+log: ${log}"
+    else
+      echo "${name}: replays ($(wc -l <"${traces[0]}") lines match), log ${log}"
+      rm -f "${traces[@]}"
+    fi
+    DONE+=("${name}")
+    if [ -n "$found" ]; then
+      failures+=("${name}")
+      send_alert "MoR soak on ${commit}: ${found}" || true
+    fi
+  done
   FINISHED=1
   if [ "${#failures[@]}" -gt 0 ]; then
     echo "failed: ${failures[*]}"
@@ -284,9 +382,13 @@ case "${1:-run}" in
   run) run_soak ;;
   install) install_timer ;;
   what-failed) what_failed "${2:?usage: deploy/soak.sh what-failed <log>}" ;;
+  first-difference)
+    first_difference "${2:?usage: deploy/soak.sh first-difference <trace> <trace>}" \
+      "${3:?usage: deploy/soak.sh first-difference <trace> <trace>}"
+    ;;
   test-alert) send_alert "MoR soak: test message from $(hostname). Alerts reach this chat." && echo "sent" ;;
   *)
-    echo "usage: deploy/soak.sh [run|install|test-alert|what-failed <log>]" >&2
+    echo "usage: deploy/soak.sh [run|install|test-alert|what-failed <log>|first-difference <trace> <trace>]" >&2
     exit 2
     ;;
 esac

@@ -1,5 +1,6 @@
-"""What the nightly soak's alert says went wrong (`deploy/soak.sh what-failed`),
-read from a target's log."""
+"""What the nightly soak's alert says went wrong, read from a target's log
+(`deploy/soak.sh what-failed`) or from a replay target's two traces
+(`first-difference`)."""
 
 import subprocess
 from pathlib import Path
@@ -18,6 +19,50 @@ def _what_failed(tmp_path: Path, log: str) -> list[str]:
         check=True,
     )
     return done.stdout.splitlines()
+
+
+def _first_difference(tmp_path: Path, first: str, second: str) -> list[str]:
+    paths = [tmp_path / "1.trace", tmp_path / "2.trace"]
+    paths[0].write_text(first)
+    paths[1].write_text(second)
+    done = subprocess.run(
+        [REPO / "deploy" / "soak.sh", "first-difference", *paths],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.splitlines()
+
+
+TRACE = "state = Flow()\nstate.pay(twice=True)\ntable public.order: 1 rows, aa\n"
+
+
+def test_two_equal_traces_have_no_difference(tmp_path: Path) -> None:
+    assert _first_difference(tmp_path, TRACE, TRACE) == []
+
+
+def test_traces_that_differ_name_the_line_and_the_steps_before_it(
+    tmp_path: Path,
+) -> None:
+    other = TRACE.replace("aa", "bb") + "state.wait()\n"
+    assert _first_difference(tmp_path, TRACE, other) == [
+        "line 3",
+        "first:  table public.order: 1 rows, aa",
+        "second: table public.order: 1 rows, bb",
+        "after:",
+        "state = Flow()",
+        "state.pay(twice=True)",
+    ]
+
+
+def test_a_trace_that_ends_early_or_is_empty_differs(tmp_path: Path) -> None:
+    longer = TRACE + "state.wait()\n"
+    for first, second in ((TRACE, longer), (longer, TRACE)):
+        found = _first_difference(tmp_path, first, second)
+        assert found[0] == "line 4"
+        assert "state.pay(twice=True)" in found
+    for first, second in (("", TRACE), (TRACE, "")):
+        assert _first_difference(tmp_path, first, second)[0] == "line 1"
 
 
 def test_every_failure_of_a_machine_is_named_with_its_blob(tmp_path: Path) -> None:

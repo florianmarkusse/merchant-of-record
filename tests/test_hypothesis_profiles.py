@@ -5,7 +5,7 @@ machine whatever the code does."""
 from hypothesis import HealthCheck, settings
 
 
-PROFILES = ("dev", "soak")
+PROFILES = ("dev", "soak", "replay")
 
 
 def test_no_profile_times_a_test() -> None:

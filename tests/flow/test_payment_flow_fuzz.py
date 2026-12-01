@@ -40,7 +40,6 @@ from hypothesis.stateful import (
     invariant,
     precondition,
     rule,
-    run_state_machine_as_test,
 )
 
 from mor.checkout.flow import QUOTE_VALID_FOR, refresh_quote
@@ -61,6 +60,7 @@ from mor.messaging.worker import (
 )
 from mor.payments.flow import Paying, pay, pay_another_way
 from mor.psp.port import CaptureMode, StatusMode
+from tests import replay
 from tests.flow import reach
 from tests.flow.payment_checks import (
     catch_up,
@@ -411,6 +411,10 @@ class PaymentFlow(RuleBasedStateMachine):
         self.run(check_moments(self.worker, T0, self.now))
 
     @invariant()
+    def the_trace_holds_the_state(self) -> None:
+        self.run(replay.trace_state(self.worker))
+
+    @invariant()
     def the_payment_rules_hold(self) -> None:
         self.run(check_every_action(self.worker))
 
@@ -456,6 +460,7 @@ class PaymentFlow(RuleBasedStateMachine):
             await catch_up(self.worker, self.http, self.now, self.rng)
         await check_drained(self.worker)
         await check_moments(self.worker, T0, self.now)
+        await replay.trace_state(self.worker)
 
 
 def _examples() -> int:
@@ -468,7 +473,5 @@ def test_payments_survive_faults_crashes_double_submits_and_deadlines(
     migrated_test_database: str,
 ) -> None:
     TALLY.clear()
-    run_state_machine_as_test(
-        PaymentFlow, settings=settings(max_examples=_examples(), deadline=None)
-    )
+    replay.run_machine(PaymentFlow, settings(max_examples=_examples(), deadline=None))
     reach.finish("payment-flow", MILESTONES, TALLY)

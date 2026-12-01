@@ -85,6 +85,12 @@ holds as written until decided.
 - **The worked example** (`postgresql.md`) is this project's
   `plan-architecture.md` §1 and §4, which follow the rules on locks but
   not yet those on order (step 4).
+- **Row order under PostgreSQL** (`fuzzing.md`, Replay Check: "PostgreSQL has
+  no such switch"). Other plans in the second run do much of it
+  (`plan-replay.md`, The replay check). Proposed: "PostgreSQL has no such
+  switch; there the second run turns off index and hash plans
+  (merchant-of-record `tests/replay.py`), which changes most unordered
+  results, not all." And the checks' table names the tool for it.
 
 ## 1. Serial replay, and the checks that pass already (built)
 
@@ -231,21 +237,17 @@ copied.
 - Each was tried by planting: a wall-clock id, an id that loses bits or
   its moment, the old order in the fake, a late rebuild in the quote flow.
 
-**4d. Replay check.** As `fuzzing.md`: each flow fuzzer twice on one seed in
-two processes with different `PYTHONHASHSEED`, traces compared, as soak
-targets of their own. From news-check `tests/replay.py`; the dump digest
-is new, for PostgreSQL. PostgreSQL cannot reverse unordered rows, so a
-missing `ORDER BY` shows only by chance: the four multi-row queries
-without one were read by hand, and none decides by order. `find_candidates`
-orders by `seq` alone, where two consumers of one fact tie: it gets the
-consumer as tie-break here, and so do the fuzzers' own `ORDER BY seq` over
-deliveries (duty, shipping price). The ids alone already replay: each fuzzer
-but echo made the same ones, in the same order, in two processes with other
-hash seeds (200 examples, 01-Dec-2026; logged by wrapping
-`mor.ids.new_uuid7` in a pytest plugin). The echo flow is left out: its
-`uuid7()` ids differ by design. The payment fuzzer's double submit overlaps
-two connections that share one `rng`, so it may differ by timing until
-step 5.
+**4d. Replay check (built).** As `plan-replay.md`, The replay check. The echo
+flow is left out: its `uuid7()` ids differ by design.
+
+- `find_candidates` breaks the tie of one fact's consumers by the consumer,
+  in the enum's order. The fuzzers' own `ORDER BY seq` over deliveries (duty,
+  shipping price) need none: each reads one consumer's, so `seq` is unique.
+- The payment fuzzer's double submit overlaps two connections that share one
+  `rng`, so it may differ by timing until step 5. It has not: 164 of them,
+  three seeds, every core loaded, replayed (01-Dec-2026).
+- All eight fuzzers replay, 50 examples each on seed 0, and the tie-break and
+  each kind of leak was tried by planting it.
 
 ## 5. The scheduler
 

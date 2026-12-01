@@ -90,6 +90,9 @@ may be while it is in use):
   cannot break a run against `main`.
 - Every test file that uses Hypothesis is in a target, checked by
   `tests/test_soak_targets.py`.
+- After the targets comes the replay check, about 22 minutes: each flow
+  fuzzer twice on the seed, the traces compared (`plan-replay.md`). Traces
+  that differ are kept beside the log, and the alert says where they part.
 - A fuzzer's "no advisory lock left held" check counts only the test's
   own database (`tests/test_helpers.py` pins it): the run holds its lock in
   another.

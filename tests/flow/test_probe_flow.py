@@ -27,7 +27,6 @@ from hypothesis.stateful import (
     invariant,
     precondition,
     rule,
-    run_state_machine_as_test,
 )
 from psycopg.rows import class_row
 
@@ -50,6 +49,7 @@ from mor.messaging.worker import (
 )
 from mor.probe.flow import start_probe
 from mor.probe.records import ProbeState
+from tests import replay
 from tests.flow.run_rng import run_rngs
 from tests.helpers import ENV, NO_HTTP, TEST_URL, crash, empty_tables, local_consumer
 from tests.run_clock import RUN_START, check_moments
@@ -217,6 +217,10 @@ class ProbeFlow(RuleBasedStateMachine):
         self.run(check_moments(self.worker, T0, self.now))
 
     @invariant()
+    def the_trace_holds_the_state(self) -> None:
+        self.run(replay.trace_state(self.worker))
+
+    @invariant()
     def states_only_move_forward(self) -> None:
         states = self.run(self._states())
         assert set(states) == set(self.seen)
@@ -311,6 +315,7 @@ class ProbeFlow(RuleBasedStateMachine):
         assert unfinished == 0
         assert await self._advisory_locks() == 0
         await check_moments(self.worker, T0, self.now)
+        await replay.trace_state(self.worker)
 
 
 def _examples() -> int:
@@ -324,7 +329,4 @@ def _examples() -> int:
 def test_probe_flow_survives_any_order_of_steps_crashes_and_repeats(
     migrated_test_database: str,
 ) -> None:
-    run_state_machine_as_test(
-        ProbeFlow,
-        settings=settings(max_examples=_examples(), deadline=None),
-    )
+    replay.run_machine(ProbeFlow, settings(max_examples=_examples(), deadline=None))

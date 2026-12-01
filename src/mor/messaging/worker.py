@@ -62,15 +62,16 @@ type RunResult = Ran | Skipped | Deferred | Failed
 async def find_candidates(
     conn: Connection, now: datetime, limit: int
 ) -> list[Candidate]:
-    """Unhandled deliveries that are due, oldest first. Reading only: the
-    delivery's row lock decides who runs it."""
+    """Unhandled deliveries that are due, oldest first; one fact's in the
+    order its consumers stand in their enum. Reading only: the delivery's row
+    lock decides who runs it."""
     async with conn.cursor(row_factory=class_row(Candidate)) as cur:
         await cur.execute(
             """
             SELECT message_id, consumer, aggregate_type, aggregate_id
             FROM outbox_delivery
             WHERE handled_at IS NULL AND not_before <= %(now)s
-            ORDER BY seq
+            ORDER BY seq, consumer
             LIMIT %(limit)s
             """,
             {"now": now, "limit": limit},

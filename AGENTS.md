@@ -158,6 +158,9 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 - A new property test or fuzzer joins a target in `deploy/soak.sh` in the
   same change, with a budget from a timed run; `tests/test_soak_targets.py`
   fails until it does.
+- A state machine runs through `replay.run_machine`, calls
+  `replay.trace_state` after each step and after its drain, and is in a
+  replay target of `deploy/soak.sh` (`docs/plan-replay.md`).
 - A flow with a layer 2 machine that moves money or calls a vendor also
   gets a concurrent run in `tests/concurrent/` and its soak target
   (`docs/plan-architecture.md` §10, layer 3).

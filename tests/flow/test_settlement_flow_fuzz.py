@@ -50,7 +50,6 @@ from hypothesis.stateful import (
     invariant,
     precondition,
     rule,
-    run_state_machine_as_test,
 )
 from psycopg.rows import class_row
 
@@ -77,6 +76,7 @@ from mor.payments.flow import Paying, pay
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from mor.settlement.fetch import start_settlement_reading
+from tests import replay
 from tests.flow import reach
 from tests.flow.payment_checks import (
     Handled,
@@ -481,6 +481,10 @@ class SettlementFlow(RuleBasedStateMachine):
         self.run(check_moments(self.worker, T0, self.now))
 
     @invariant()
+    def the_trace_holds_the_state(self) -> None:
+        self.run(replay.trace_state(self.worker))
+
+    @invariant()
     def the_payment_rules_hold(self) -> None:
         self.run(check_every_action(self.worker))
 
@@ -768,6 +772,7 @@ class SettlementFlow(RuleBasedStateMachine):
         if self.guard == DuplicateGuard.VENDOR_CONSTRAINT:
             assert states == {"completed": len(self.sessions)}, states
         await check_moments(self.worker, T0, self.now)
+        await replay.trace_state(self.worker)
 
 
 def _examples() -> int:
@@ -780,7 +785,7 @@ def test_settlement_books_each_line_once_through_crashes_and_faults(
     migrated_test_database: str,
 ) -> None:
     TALLY.clear()
-    run_state_machine_as_test(
-        SettlementFlow, settings=settings(max_examples=_examples(), deadline=None)
+    replay.run_machine(
+        SettlementFlow, settings(max_examples=_examples(), deadline=None)
     )
     reach.finish("settlement-flow", MILESTONES, TALLY)

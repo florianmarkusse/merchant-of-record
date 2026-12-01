@@ -7,15 +7,15 @@ from `uv run pytest` and from the nightly soak (`plan-architecture.md` §10,
 and `postgresql.md`, Parallel Runs; this is how they are met here.
 
 Status (01-Dec-2026): the serial part is built, its ids and tokens drawn
-too (the echo flow's are not); its check is step 4d of
-`plan-conventions.md`. The scheduler is designed: step 5.
+too (the echo flow's are not), and so is its check. The scheduler is
+designed: step 5 of `plan-conventions.md`.
 
 ## Where replay falls short today
 
 Serial fuzzers:
 
-- `find_candidates` orders by `seq` alone, so two consumers of one fact tie
-  (`plan-conventions.md`, step 4d).
+- The payment fuzzer's double submit overlaps two connections, whose order
+  is the timing's (`plan-conventions.md`, step 5).
 
 Concurrent runs (`tests/concurrent/`):
 
@@ -26,7 +26,7 @@ Concurrent runs (`tests/concurrent/`):
 
 ## Serial fuzzers
 
-1. `addopts` has `--hypothesis-seed=0`; both profiles `print_blob=True`,
+1. `addopts` has `--hypothesis-seed=0`; every profile `print_blob=True`,
    `deadline=None` and `HealthCheck.too_slow` suppressed.
 2. The soak draws one seed per run, passes it after the fixed one, and
    writes it into every log and alert (`SOAK_SEED` reruns one). Each log
@@ -44,6 +44,33 @@ Checked with a bug planted in the probe flow and one in `allocate`, through
 `soak.sh` with `SOAK_QUICK=1 SOAK_DRY_ALERT=1`: seed and blob in the alert,
 the same failure and the same blob on a rerun of that seed, and the blob on
 the machine's class fails the same way in one run.
+
+### The replay check
+
+`tests/replay.py`, and `REPLAY_TARGETS` in `deploy/soak.sh`: each flow fuzzer
+but echo's runs twice on the soak's seed, and the two traces must be equal.
+
+- **The trace** holds what Hypothesis prints at its debug verbosity (the
+  draws, each step with its arguments, the invariants' names), so no rule
+  writes a line of its own; its engine's summary of each example is left out,
+  since that prints hashes and addresses. After each step and after the drain
+  comes a line per table with rows: its count and a digest of its rows,
+  sorted as text. A difference names the table, and the alert the last steps.
+- **What differs between the runs**: `PYTHONHASHSEED`, and in the second
+  PostgreSQL plans without indexes and hashes (`use_other_plans`). PostgreSQL
+  cannot reverse unordered rows as SQLite can; other plans return them in
+  another order often enough. With `find_candidates` planted without its
+  `ORDER BY`, or with the old one that tied, two runs with the same plans
+  matched (20 examples of the order fuzzer). With other plans both plants were
+  found by the settlement fuzzer in 20 examples, the missing `ORDER BY` by the
+  order fuzzer too.
+- **Two runs that wrote nothing compare equal**, so a target without a table
+  line in its trace is broken. `tests/test_soak_targets.py` fails for a
+  machine that is in no replay target or does not trace its state.
+- Also planted and found: a random id, a wall-clock value in a text column, a
+  set iterated unsorted.
+- Not caught: a row order that other plans leave as it was, module state, and
+  what both runs share (tool versions).
 
 ## Parallel runs
 

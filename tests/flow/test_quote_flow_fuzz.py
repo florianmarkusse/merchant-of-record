@@ -31,7 +31,6 @@ from hypothesis.stateful import (
     invariant,
     precondition,
     rule,
-    run_state_machine_as_test,
 )
 
 from mor.audit import Actor, ActorKind
@@ -73,6 +72,7 @@ from mor.messaging.worker import (
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
+from tests import replay
 from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
@@ -281,6 +281,10 @@ class QuoteFlow(RuleBasedStateMachine):
     @invariant()
     def every_stored_moment_lies_within_the_run(self) -> None:
         self.run(check_moments(self.worker, T0, self.now))
+
+    @invariant()
+    def the_trace_holds_the_state(self) -> None:
+        self.run(replay.trace_state(self.worker))
 
     @invariant()
     def each_state_matches_its_address_and_quote(self) -> None:
@@ -513,6 +517,7 @@ class QuoteFlow(RuleBasedStateMachine):
         row = await cur.fetchone()
         assert row == (0,), "a session outlived its life"
         await check_moments(self.worker, T0, self.now)
+        await replay.trace_state(self.worker)
 
 
 def _examples() -> int:
@@ -524,6 +529,4 @@ def _examples() -> int:
 def test_quotes_survive_faults_crashes_double_submits_and_deadlines(
     migrated_test_database: str,
 ) -> None:
-    run_state_machine_as_test(
-        QuoteFlow, settings=settings(max_examples=_examples(), deadline=None)
-    )
+    replay.run_machine(QuoteFlow, settings(max_examples=_examples(), deadline=None))

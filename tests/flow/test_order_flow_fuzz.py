@@ -32,7 +32,6 @@ from hypothesis.stateful import (
     invariant,
     precondition,
     rule,
-    run_state_machine_as_test,
 )
 
 from mor.checkout.records import SESSION_LIFETIME
@@ -51,6 +50,7 @@ from mor.messaging.worker import (
 )
 from mor.payments.flow import Paying, pay
 from mor.psp.port import CaptureMode, StatusMode
+from tests import replay
 from tests.flow import reach
 from tests.flow.payment_checks import (
     catch_up,
@@ -279,6 +279,10 @@ class OrderFlow(RuleBasedStateMachine):
         self.run(check_moments(self.worker, T0, self.now))
 
     @invariant()
+    def the_trace_holds_the_state(self) -> None:
+        self.run(replay.trace_state(self.worker))
+
+    @invariant()
     def the_payment_rules_hold(self) -> None:
         self.run(check_every_action(self.worker))
 
@@ -350,6 +354,7 @@ class OrderFlow(RuleBasedStateMachine):
         numbers = [row[0] for row in await cur.fetchall()]
         assert numbers == list(range(1, invoiced + 1)), numbers
         await check_moments(self.worker, T0, self.now)
+        await replay.trace_state(self.worker)
 
 
 def _examples() -> int:
@@ -362,7 +367,5 @@ def test_what_follows_an_approval_survives_crashes_and_redeliveries(
     migrated_test_database: str,
 ) -> None:
     TALLY.clear()
-    run_state_machine_as_test(
-        OrderFlow, settings=settings(max_examples=_examples(), deadline=None)
-    )
+    replay.run_machine(OrderFlow, settings(max_examples=_examples(), deadline=None))
     reach.finish("order-flow", MILESTONES, TALLY)

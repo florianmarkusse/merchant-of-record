@@ -47,7 +47,6 @@ from hypothesis.stateful import (
     invariant,
     precondition,
     rule,
-    run_state_machine_as_test,
 )
 from psycopg.rows import class_row
 
@@ -68,6 +67,7 @@ from mor.psp.port import CaptureMode, StatusMode
 from mor.seed import carrier_flavour
 from mor.shipments.flow import book_again
 from mor.shipments.inbound import store_inbox
+from tests import replay
 from tests.flow import reach
 from tests.flow.label_checks import check_labels, label_counts
 from tests.flow.payment_checks import (
@@ -539,6 +539,10 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.run(check_moments(self.worker, T0, self.now))
 
     @invariant()
+    def the_trace_holds_the_state(self) -> None:
+        self.run(replay.trace_state(self.worker))
+
+    @invariant()
     def the_payment_and_label_rules_hold(self) -> None:
         self.run(check_every_action(self.worker))
         self.run(check_labels(self.worker, self._account(), self.guard))
@@ -798,6 +802,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         await check_events_routed(self.worker)
         await check_tracking_drained(self.worker, self._account(), self.mode)
         await check_moments(self.worker, T0, self.now)
+        await replay.trace_state(self.worker)
 
 
 def _examples() -> int:
@@ -810,7 +815,5 @@ def test_every_paid_order_gets_one_label_and_its_events_through_faults_and_crash
     migrated_test_database: str,
 ) -> None:
     TALLY.clear()
-    run_state_machine_as_test(
-        ShipmentFlow, settings=settings(max_examples=_examples(), deadline=None)
-    )
+    replay.run_machine(ShipmentFlow, settings(max_examples=_examples(), deadline=None))
     reach.finish("shipment-flow", MILESTONES, TALLY)

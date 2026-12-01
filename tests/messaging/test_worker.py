@@ -8,13 +8,13 @@ import pytest
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection, connect, transaction
-from mor.ids import ProbeId
+from mor.ids import CheckoutSessionId, MerchantId, OrderId, ProbeId
 from mor.messaging.delivery import (
     Candidate,
     Ran,
     Skipped,
 )
-from mor.messaging.facts import AggregateType, ProbeStartedV1
+from mor.messaging.facts import AggregateType, OrderPaidV1, ProbeStartedV1
 from mor.messaging.outcome import Applied, Stale
 from mor.messaging.routing import ConsumerName
 from mor.messaging.store import append_fact
@@ -84,6 +84,35 @@ def test_worker_takes_a_probe_through_both_steps(
         assert await count_rows(database_url, "SELECT count(*) FROM outbox") == 2
         assert await count_rows(database_url, "SELECT count(*) FROM inbox") == 2
         assert await advisory_locks_held(database_url) == 0
+
+    asyncio.run(scenario())
+
+
+def test_one_facts_deliveries_are_found_in_their_consumers_order(
+    database_url: str, rng: random.Random
+) -> None:
+    async def scenario() -> None:
+        fact = OrderPaidV1(
+            order_id=OrderId(uuid.UUID(int=1)),
+            checkout_session_id=CheckoutSessionId(uuid.UUID(int=2)),
+            merchant_id=MerchantId(uuid.UUID(int=3)),
+        )
+        async with await connect(database_url) as conn:
+            async with transaction(conn):
+                await append_fact(conn, fact, CLI, NOW, rng)
+            async with transaction(conn):
+                # Behind the others in the table and in the index on this column.
+                await conn.execute(
+                    "UPDATE outbox_delivery SET not_before = %(later)s"
+                    " WHERE consumer = 'invoice_issue'",
+                    {"later": NOW + timedelta(seconds=1)},
+                )
+            found = await find_candidates(conn, NOW + timedelta(seconds=1), 10)
+        assert [candidate.consumer for candidate in found] == [
+            ConsumerName.INVOICE_ISSUE,
+            ConsumerName.SETTLEMENT_LINE_BOOK,
+            ConsumerName.SHIPMENT_CREATE,
+        ]
 
     asyncio.run(scenario())
 

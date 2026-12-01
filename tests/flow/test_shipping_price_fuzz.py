@@ -32,7 +32,6 @@ from hypothesis.stateful import (
     invariant,
     precondition,
     rule,
-    run_state_machine_as_test,
 )
 from psycopg.rows import class_row
 
@@ -66,6 +65,7 @@ from mor.messaging.worker import (
     run_one,
 )
 from mor.provider_accounts import ProviderAccountKind
+from tests import replay
 from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
@@ -267,6 +267,10 @@ class ShippingPriceFlow(RuleBasedStateMachine):
         self.run(check_moments(self.worker, T0, self.now))
 
     @invariant()
+    def the_trace_holds_the_state(self) -> None:
+        self.run(replay.trace_state(self.worker))
+
+    @invariant()
     def at_most_one_request_is_open_per_combination(self) -> None:
         cur = self.run(
             self.worker.execute(
@@ -459,6 +463,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
         row = await cur.fetchone()
         assert row == (0,), "a delivery is still open after the drain"
         await check_moments(self.worker, T0, self.now)
+        await replay.trace_state(self.worker)
 
 
 def _examples() -> int:
@@ -470,6 +475,6 @@ def _examples() -> int:
 def test_shipping_prices_survive_faults_crashes_expiry_and_lost_answers(
     migrated_test_database: str,
 ) -> None:
-    run_state_machine_as_test(
-        ShippingPriceFlow, settings=settings(max_examples=_examples(), deadline=None)
+    replay.run_machine(
+        ShippingPriceFlow, settings(max_examples=_examples(), deadline=None)
     )

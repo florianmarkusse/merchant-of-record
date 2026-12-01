@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import psycopg
 import pytest
-from hypothesis import HealthCheck, settings
+from hypothesis import HealthCheck, Phase, Verbosity, settings
 
 from mor.config import Environment
 from mor.db.connect import connect
@@ -20,13 +20,14 @@ from mor.db.migrate import (
 from mor.fakes.migrate import migrate_fakes
 from tests.cluster import ADMIN_URL, SUITE_LOCK, ensure_cluster, only_run
 from tests.helpers import SCRATCH_URL, TEST_URL, empty_tables
+from tests.replay import make_digest_view, use_other_plans
 from tests.run_clock import make_moments_view
 
 
 # Hypothesis profiles (plan-architecture.md §10). "dev" is the small budget
 # inside every `uv run pytest`, on the fixed seed of pyproject.toml. "soak"
 # is the long run: `HYPOTHESIS_PROFILE=soak uv run pytest`. A failure it finds
-# is pinned as an @example in the test. Both print a failure's
+# is pinned as an @example in the test. All print a failure's
 # @reproduce_failure blob, which replays just that example on that commit,
 # whatever the seed. Nothing is timed (fuzzing.md): a busy machine is not a
 # failure, and the soak's hang guard catches a real hang.
@@ -44,6 +45,17 @@ settings.register_profile(
 settings.register_profile(
     "soak",
     max_examples=int(os.environ.get("SOAK_EXAMPLES", "100000")),
+    deadline=None,
+    suppress_health_check=UNTIMED,
+    print_blob=True,
+)
+# The replay check's two runs (tests/replay.py) must draw the same examples, so
+# it never shrinks; at this verbosity Hypothesis prints every step.
+settings.register_profile(
+    "replay",
+    max_examples=int(os.environ.get("SOAK_EXAMPLES", "50")),
+    phases=[Phase.explicit, Phase.generate],
+    verbosity=Verbosity.debug,
     deadline=None,
     suppress_health_check=UNTIMED,
     print_blob=True,
@@ -97,6 +109,8 @@ async def _migrate_test_database() -> None:
     fakes = await migrate_fakes(TEST_URL, Environment.TEST, MIGRATED_AT)
     assert isinstance(fakes, Migrated), fakes
     await make_moments_view(TEST_URL)
+    await make_digest_view(TEST_URL)
+    await use_other_plans(TEST_URL)
 
 
 @pytest.fixture(scope="session")
