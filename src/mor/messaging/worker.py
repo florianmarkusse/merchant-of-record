@@ -11,6 +11,7 @@ to try again (`not_before`)."""
 
 import asyncio
 import os
+import random
 import signal
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -110,13 +111,14 @@ async def handle_delivery(
     consumer: LocalConsumer,
     environment: Environment,
     now: datetime,
+    rng: random.Random,
 ) -> Ran | Skipped:
     """A local consumer's delivery, in the caller's transaction, under the
     delivery's row lock. Never commits."""
     fact = await open_delivery(conn, candidate, now)
     if isinstance(fact, Skipped):
         return fact
-    outcome = await consumers.run_local(conn, consumer, fact, environment, now)
+    outcome = await consumers.run_local(conn, consumer, fact, environment, now, rng)
     await finish_delivery(conn, candidate, now)
     return Ran(outcome)
 
@@ -127,6 +129,7 @@ async def run_one(
     environment: Environment,
     candidate: Candidate,
     now: datetime,
+    rng: random.Random,
 ) -> RunResult:
     """Run one delivery. A local consumer runs in one transaction under the
     delivery's row lock and locks the rows it changes. An effect consumer
@@ -138,7 +141,7 @@ async def run_one(
             try:
                 async with transaction(conn):
                     return await handle_delivery(
-                        conn, candidate, local, environment, now
+                        conn, candidate, local, environment, now, rng
                     )
             except Exception as error:
                 return await _record_failure(conn, candidate, repr(error), now)
@@ -153,7 +156,7 @@ async def run_one(
                 if isinstance(fact, Skipped):
                     return fact
                 return await consumers.run_effect(
-                    conn, http, environment, candidate, effect, fact, now
+                    conn, http, environment, candidate, effect, fact, now, rng
                 )
             except Exception as error:
                 return await _record_failure(conn, candidate, repr(error), now)
@@ -174,12 +177,13 @@ async def drain_once(
     http: httpx2.AsyncClient,
     environment: Environment,
     now: datetime,
+    rng: random.Random,
     limit: int = 100,
 ) -> list[RunResult]:
     """Try each due candidate once. Returns what happened to each."""
     results: list[RunResult] = []
     for candidate in await find_candidates(conn, now, limit):
-        results.append(await run_one(conn, http, environment, candidate, now))
+        results.append(await run_one(conn, http, environment, candidate, now, rng))
     return results
 
 
@@ -239,7 +243,8 @@ async def run_worker(settings: Settings) -> None:
         await listen(conn)
         while True:
             now = datetime.now(UTC)
-            results = await drain_once(conn, http, settings.environment, now)
+            rng = random.SystemRandom()
+            results = await drain_once(conn, http, settings.environment, now, rng)
             ran = False
             for result in results:
                 if isinstance(result, Failed):

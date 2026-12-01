@@ -69,10 +69,6 @@ gains little: the echo flow is 2,600 lines of source, but 6 of the 37
 Found hard to follow or not to fit (conventions, Agent Workflow). Each
 holds as written until decided.
 
-- **`strategies.randoms()`** (`fuzzing.md`, One Random Source). The
-  default spends a draw on every value, and an action makes many ids. To
-  propose only if step 4's measurement shows a cost: `use_true_random=True`
-  is one drawn seed, and replays. Waits on it: 4c's choice.
 - **The worked example** (`postgresql.md`) is this project's
   `plan-architecture.md` §1 and §4, which follow the rules on locks but
   not yet those on order (step 4).
@@ -196,33 +192,40 @@ as `plan-architecture.md` §10.
 - Each was tried by planting: a wall clock read in Python and in SQL in four
   fuzzers' flows and the concurrent runs.
 
-**4c. Randomness and ids.** The entry point makes `rng` beside `now`, per
-step (a request, a worker's turn), never one kept in a module, and passes
-it down. In prod it is `random.SystemRandom()`. The draws to convert outside
-echo: `merchants/store.py` (API keys), `orders/flow.py` (the buyer's
-token), `seed.py`. Tests pass `random.Random(<literal>)`; a machine draws
-one with `strategies.randoms()`. Its default, which the rule names, spends
-a draw on every value, and an action makes many ids; with
-`use_true_random=True` it is one drawn seed. Both are measured first: the
-default is used unless it is slower or reaches less, and then the rule is
-brought up (Rules to review).
+**4c. Randomness and ids (built).** The entry point makes `rng` beside `now`, per step (a request, a
+worker's turn), and passes it down: `random.SystemRandom()` in prod. Ids
+are `new_uuid7(now, rng)` (`mor.ids`), API keys, the buyer's token and the
+seed's secrets come from `rng` too. `no-uuid7-from-the-wall-clock` is
+copied.
 
-Ids: `new_uuid7(now, rng)` in `mor.ids`, 48 bits of milliseconds, 74
-bits of `rng`. Bearer links keep at least what `plan-quote.md` counts on.
-31 calls outside echo; `no-uuid7-from-the-wall-clock` is copied. `AGENTS.md`
-("Ids are uuid7", `typed-ids`) and the docstrings that rely on id order
-change with it. The fake PSP sorts by our reference because it was in
-creation order (`fakes/psp.py`); it gets its own `seq`. Tests that take id
-order for creation order change too (`rg 'ORDER BY [a-z.]*id\b' tests`):
-the newest address in the quote fuzzer, the KYB changes in
-`test_orders_and_invoices.py`, and the shipment fuzzers' draws.
+- `append_fact` makes the message's id, so nearly every function with a
+  `now` that writes has an `rng` after it. `run_steps` hands it to every
+  `prepare` and `complete`, also the ones that make no id, so they have one
+  shape.
+- `make_app` takes `make_rng` beside `clock`; `wire` passes both on.
+- A test has one source (the `rng` fixture, or its setup's): two sources
+  with one seed and one moment make the same id.
+- A machine draws its source in its `initialize` rule
+  (`tests/flow/run_rng.py`), so what it sets up from ids moved there from
+  `__init__`, and a run that ended before it drains nothing.
+- The concurrent runs' ids have a source apart from the driver's: how many
+  are made depends on the timing, and the driver's actions do not.
+- The fake PSP's payments sort by their own id, which the fakes' sequence
+  numbers. The shipment fuzzers draw in the outbox's order.
+- Still in `one-random-source`'s ignores: echo's fake, and the concurrent
+  runs' seed until step 5. The echo flow keeps `uuid7()`; its facts' ids
+  are drawn.
+- Each was tried by planting: a wall-clock id, an id that loses bits or
+  its moment, the old order in the fake, a late rebuild in the quote flow.
 
 **4d. Replay check.** As `fuzzing.md`: each flow fuzzer twice on one seed in
 two processes with different `PYTHONHASHSEED`, traces compared, as soak
 targets of their own. From news-check `tests/replay.py`; the dump digest
 is new, for PostgreSQL. PostgreSQL cannot reverse unordered rows, so a
 missing `ORDER BY` shows only by chance: the four multi-row queries
-without one were read by hand, and none decides by order.
+without one were read by hand, and none decides by order. `find_candidates`
+orders by `seq` alone, where two consumers of one fact tie: it gets the
+consumer as tie-break here.
 
 ## 5. The scheduler
 

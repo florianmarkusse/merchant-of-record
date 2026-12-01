@@ -5,6 +5,7 @@ Webhooks carry no cookies, so the cross-site rule for POSTs is met by the
 signature: a forged request has no valid one.
 """
 
+import random
 import uuid
 from datetime import datetime
 
@@ -27,7 +28,9 @@ from mor.psp.accounts import read_psp_account
 from mor.psp.port import InboundMode, StatusMode
 
 
-async def echo_webhook(request: Request, database_url: str, now: datetime) -> Response:
+async def echo_webhook(
+    request: Request, database_url: str, now: datetime, rng: random.Random
+) -> Response:
     try:
         account_id = uuid.UUID(request.path_params["account_id"])
     except ValueError:
@@ -45,12 +48,14 @@ async def echo_webhook(request: Request, database_url: str, now: datetime) -> Re
             inbound.account, inbound.webhook_secret, body, signature
         ):
             return Response(status_code=401)
-        await store_inbox(conn, account_id, inbound.event_mode, body, now)
+        await store_inbox(conn, account_id, inbound.event_mode, body, now, rng)
     # Stored now or before: either way the vendor may stop sending it.
     return Response(status_code=200)
 
 
-async def psp_webhook(request: Request, database_url: str, now: datetime) -> Response:
+async def psp_webhook(
+    request: Request, database_url: str, now: datetime, rng: random.Random
+) -> Response:
     """A PSP's webhook (docs/plan-payments.md §4): verify, store raw, 200."""
     try:
         account_id = PspAccountId(uuid.UUID(request.path_params["account_id"]))
@@ -65,14 +70,20 @@ async def psp_webhook(request: Request, database_url: str, now: datetime) -> Res
         if not mor.psp.registry.verify_webhook(account, body, signature):
             return Response(status_code=401)
         await mor.payments.inbound.store_inbox(
-            conn, account_id, InboundMode(account.status_mode.value), body, None, now
+            conn,
+            account_id,
+            InboundMode(account.status_mode.value),
+            body,
+            None,
+            now,
+            rng,
         )
     # Stored now or before: either way the PSP may stop sending it.
     return Response(status_code=200)
 
 
 async def carrier_webhook(
-    request: Request, database_url: str, now: datetime
+    request: Request, database_url: str, now: datetime, rng: random.Random
 ) -> Response:
     """A carrier's tracking webhook (docs/plan-shipments.md §7): verify,
     store raw, 200. An account that polls takes no webhooks."""
@@ -89,7 +100,7 @@ async def carrier_webhook(
         if not mor.carriers.registry.verify_webhook(account, body, signature):
             return Response(status_code=401)
         await mor.shipments.inbound.store_inbox(
-            conn, account_id, account.tracking_mode, body, now
+            conn, account_id, account.tracking_mode, body, now, rng
         )
     # Stored now or before: either way the carrier may stop sending it.
     return Response(status_code=200)

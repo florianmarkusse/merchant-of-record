@@ -60,6 +60,8 @@ async def _carrier_account(setup: Setup, guard: DuplicateGuard) -> None:
             VENDOR_TIMEOUT,
             timedelta(hours=24),
             PriceExpiry.CARRIER_FIRST,
+            NOW,
+            setup.rng,
             book_guard=guard,
         )
 
@@ -232,7 +234,9 @@ def test_a_ship_from_moved_after_the_quote_fails_without_asking_the_carrier(
         # from TH, where no service of ours leaves from.
         async with await connect(setup.url) as conn, transaction(conn):
             moved = replace(WAREHOUSE, country=CountryCode("TH"))
-            await set_ship_from(conn, setup.shop.merchant_id, moved, ACTOR, NOW)
+            await set_ship_from(
+                conn, setup.shop.merchant_id, moved, ACTOR, NOW, setup.rng
+            )
         await _paid(setup)
         shipment = await shipment_of_session(setup)
         assert shipment.booking_state == BookingState.LABEL_FAILED
@@ -290,11 +294,20 @@ def test_the_merchant_gets_its_label_and_no_other_merchant_does(
         shipment = await shipment_of_session(setup)
         public = order_public_id(shipment.order_id)
         async with await connect(setup.url) as conn, transaction(conn):
-            ours = await create_api_key(conn, setup.shop.merchant_id, KeyEnv.TEST, NOW)
-            other = await create_merchant(
-                conn, "Other Shop Co.", "Other Shop", CountryCode("TH"), 100, ACTOR, NOW
+            ours = await create_api_key(
+                conn, setup.shop.merchant_id, KeyEnv.TEST, NOW, setup.rng
             )
-            theirs = await create_api_key(conn, other.id, KeyEnv.TEST, NOW)
+            other = await create_merchant(
+                conn,
+                "Other Shop Co.",
+                "Other Shop",
+                CountryCode("TH"),
+                100,
+                ACTOR,
+                NOW,
+                setup.rng,
+            )
+            theirs = await create_api_key(conn, other.id, KeyEnv.TEST, NOW, setup.rng)
         auth = {"authorization": f"Bearer {ours.text}"}
 
         order = await setup.wired.control.get(
@@ -332,7 +345,9 @@ def test_a_shipment_with_no_account_and_a_moved_ship_from_waits_for_the_account(
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn, transaction(conn):
             moved = replace(WAREHOUSE, country=CountryCode("TH"))
-            await set_ship_from(conn, setup.shop.merchant_id, moved, ACTOR, NOW)
+            await set_ship_from(
+                conn, setup.shop.merchant_id, moved, ACTOR, NOW, setup.rng
+            )
         await _paid(setup)
         shipment = await shipment_of_session(setup)
         assert shipment.booking_state == BookingState.LABEL_FAILED

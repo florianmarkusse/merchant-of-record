@@ -10,6 +10,7 @@ Mounted outside prod only until staff sign-in exists, as the other staff
 pages; until then the actor is this page, not a person.
 """
 
+import random
 from datetime import datetime
 from urllib.parse import urlencode
 
@@ -60,7 +61,9 @@ def _back(note: str) -> Response:
     return RedirectResponse(f"{PAGE}?{urlencode({'note': note})}", status_code=303)
 
 
-async def set_code(request: Request, database_url: str, now: datetime) -> Response:
+async def set_code(
+    request: Request, database_url: str, now: datetime, rng: random.Random
+) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
     form = await read_form(request, ClassifyForm)
@@ -78,7 +81,7 @@ async def set_code(request: Request, database_url: str, now: datetime) -> Respon
     async with await connect(database_url) as conn, transaction(conn):
         if await read_merchant(conn, merchant_id) is None:
             return Response("no such merchant", status_code=404)
-        await classify(conn, merchant_id, MerchantSku(sku), hs_code, PERSON, now)
+        await classify(conn, merchant_id, MerchantSku(sku), hs_code, PERSON, now, rng)
     return _back(f"{sku} is now {hs_code}")
 
 

@@ -26,6 +26,7 @@ number, not by our reference: an extra label a `compensable` resend made
 carries our reference too, and its events are not the shipment's.
 """
 
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -45,6 +46,7 @@ from mor.ids import (
     CarrierInboxId,
     ShipmentId,
     TrackingNumber,
+    new_uuid7,
 )
 from mor.messaging.facts import (
     CarrierEventReceivedV1,
@@ -69,11 +71,12 @@ async def store_inbox(
     mode: CarrierTrackingMode,
     body: bytes,
     now: datetime,
+    rng: random.Random,
 ) -> Stored[CarrierInboxId] | AlreadyStored:
     """Keep the raw bytes, nothing decoded, with the fact that starts the
     decoding. Insert, and a conflict means stored already. Never
     commits."""
-    inbox_id = CarrierInboxId(uuid.uuid7())
+    inbox_id = CarrierInboxId(new_uuid7(now, rng))
     cur = await conn.execute(
         """
         INSERT INTO carrier_inbox
@@ -91,6 +94,7 @@ async def store_inbox(
         CarrierInboxStoredV1(carrier_account_id=account_id, inbox_id=inbox_id),
         RECEIVER,
         now,
+        rng,
     )
     return Stored(inbox_id)
 
@@ -156,6 +160,7 @@ async def _unmatched(
     tracking_number: TrackingNumber,
     inbox_id: CarrierInboxId,
     now: datetime,
+    rng: random.Random,
 ) -> None:
     """Keep an event no shipment has yet, once by its id, with the fact
     that matches it: the same event in a later page adds nothing."""
@@ -178,11 +183,15 @@ async def _unmatched(
         ),
         DECODER,
         now,
+        rng,
     )
 
 
 async def decode_inbox(
-    conn: Connection, stored_fact: CarrierInboxStoredV1, now: datetime
+    conn: Connection,
+    stored_fact: CarrierInboxStoredV1,
+    now: datetime,
+    rng: random.Random,
 ) -> ConsumerOutcome:
     """Consumer `carrier_inbox_decode`, per account: the stored bytes into
     one fact per event, each for its own shipment (one step locks one
@@ -209,10 +218,11 @@ async def decode_inbox(
                     notice.tracking_number,
                     inbox_id,
                     now,
+                    rng,
                 )
                 return Applied()
             await append_fact(
-                conn, ShipmentEventsWantedV1(shipment_id=shipment_id), DECODER, now
+                conn, ShipmentEventsWantedV1(shipment_id=shipment_id), DECODER, now, rng
             )
             return Applied()
         case CarrierTrackingMode.PUSH_FAT | CarrierTrackingMode.POLL:
@@ -231,9 +241,12 @@ async def decode_inbox(
                 event.tracking_number,
                 inbox_id,
                 now,
+                rng,
             )
             continue
-        await append_fact(conn, _received(shipment_id, event, inbox_id), DECODER, now)
+        await append_fact(
+            conn, _received(shipment_id, event, inbox_id), DECODER, now, rng
+        )
     return Applied()
 
 
@@ -248,6 +261,7 @@ async def match_unmatched(
     account_id: CarrierAccountId,
     tracking_number: TrackingNumber,
     now: datetime,
+    rng: random.Random,
 ) -> ConsumerOutcome:
     """Consumer `carrier_event_match`: the unmatched events of a tracking
     number, once a shipment's label has it, sent on as the decoder would
@@ -294,11 +308,11 @@ async def match_unmatched(
             if event.tracking_number != tracking_number:
                 continue
             await append_fact(
-                conn, _received(shipment_id, event, inbox_id), MATCHER, now
+                conn, _received(shipment_id, event, inbox_id), MATCHER, now, rng
             )
     if fetch_wanted:
         await append_fact(
-            conn, ShipmentEventsWantedV1(shipment_id=shipment_id), MATCHER, now
+            conn, ShipmentEventsWantedV1(shipment_id=shipment_id), MATCHER, now, rng
         )
     return Applied()
 

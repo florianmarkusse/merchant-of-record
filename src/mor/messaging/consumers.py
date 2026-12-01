@@ -7,6 +7,7 @@ Each case narrows the fact to what the consumer needs (`expect`, or a
 ids and typed facts, never `Fact`. An effect consumer is three steps run
 by `run_steps` (plan-messaging.md §6)."""
 
+import random
 from datetime import datetime
 
 import httpx2
@@ -118,11 +119,17 @@ async def run_effect(
     consumer: EffectConsumer,
     fact: Fact,
     now: datetime,
+    rng: random.Random,
 ) -> Ran | Skipped | Deferred:
     """An effect consumer's whole run, its delivery opened and its
     aggregate's advisory lock held by the worker."""
     run = EffectRun(
-        conn=conn, http=http, environment=environment, candidate=candidate, now=now
+        conn=conn,
+        http=http,
+        environment=environment,
+        candidate=candidate,
+        now=now,
+        rng=rng,
     )
     match consumer:
         case ConsumerName.DUTY_RATE_ASK:
@@ -261,6 +268,7 @@ async def run_local(
     fact: Fact,
     environment: Environment,
     now: datetime,
+    rng: random.Random,
 ) -> ConsumerOutcome:
     """A local consumer, in the worker's transaction, under the delivery's
     row lock. Each case locks the row the consumer changes before any of
@@ -270,7 +278,7 @@ async def run_local(
         case ConsumerName.PROBE_ECHO:
             probe_id = expect(fact, ProbeStartedV1).probe_id
             probe = await mor.probe.flow.lock_probe(conn, probe_id)
-            return await mor.probe.flow.echo(conn, probe, now)
+            return await mor.probe.flow.echo(conn, probe, now, rng)
         case ConsumerName.PROBE_FINISH:
             probe_id = expect(fact, ProbeEchoedV1).probe_id
             probe = await mor.probe.flow.lock_probe(conn, probe_id)
@@ -279,17 +287,19 @@ async def run_local(
             # Locks nothing: reads its inbox row, which never changes; each
             # event's fact goes to a consumer that locks its job.
             stored_echo = expect(fact, EchoInboxStoredV1)
-            return await mor.echo.inbound.decode_inbox(conn, stored_echo, now)
+            return await mor.echo.inbound.decode_inbox(conn, stored_echo, now, rng)
         case ConsumerName.ECHO_EVENT_APPLY:
             echo_event = expect(fact, EchoVendorEventReceivedV1)
             status = await mor.echo.inbound.lock_job_status(
                 conn, echo_event.echo_job_id
             )
-            return await mor.echo.inbound.apply_event(conn, status, echo_event, now)
+            return await mor.echo.inbound.apply_event(
+                conn, status, echo_event, now, rng
+            )
         case ConsumerName.ECHO_TRACKING_START:
             job_id = expect(fact, EchoJobEchoedV1).echo_job_id
             job = await mor.echo.tracking.lock_tracked_job(conn, job_id)
-            return await mor.echo.tracking.start_tracking(conn, job, now)
+            return await mor.echo.tracking.start_tracking(conn, job, now, rng)
         case ConsumerName.QUOTE_WAIT_NOTIFY:
             # Locks nothing: it only appends a fact per waiting session,
             # which that session's own consumer decides under its lock.
@@ -302,44 +312,46 @@ async def run_local(
                     | ShippingPriceNotServedV1()
                     | ShippingPriceNeedsPersonV1()
                 ):
-                    return await mor.checkout.flow.notify_waiting(conn, fact, now)
+                    return await mor.checkout.flow.notify_waiting(conn, fact, now, rng)
                 case _:
                     raise WrongFact(f"quote_wait_notify got {fact!r}")
         case ConsumerName.QUOTE_BUILD:
             arrived = expect(fact, QuoteInputsArrivedV1)
             session = await lock_session(conn, arrived.checkout_session_id)
             return await mor.checkout.flow.build_waiting(
-                conn, session, arrived, environment, now
+                conn, session, arrived, environment, now, rng
             )
         case ConsumerName.CHECKOUT_SESSION_EXPIRE:
             due = expect(fact, CheckoutSessionExpiryDueV1)
             session = await lock_session(conn, due.checkout_session_id)
-            return await mor.checkout.flow.expire_session(conn, session, due, now)
+            return await mor.checkout.flow.expire_session(conn, session, due, now, rng)
         case ConsumerName.PSP_INBOX_DECODE:
             # Locks nothing: reads its inbox row, which never changes; each
             # event's fact goes to a consumer that locks its attempt.
             stored_psp = expect(fact, PspInboxStoredV1)
-            return await mor.payments.inbound.decode_inbox(conn, stored_psp, now)
+            return await mor.payments.inbound.decode_inbox(conn, stored_psp, now, rng)
         case ConsumerName.PAYMENT_EVENT_APPLY:
             psp_event = expect(fact, PspEventReceivedV1)
             attempt = await lock_attempt(conn, psp_event.payment_attempt_id)
-            return await mor.payments.inbound.apply_event(conn, attempt, psp_event, now)
+            return await mor.payments.inbound.apply_event(
+                conn, attempt, psp_event, now, rng
+            )
         case ConsumerName.ORDER_CREATE:
             captured = expect(fact, PaymentCapturedV1)
             session = await lock_session(conn, captured.checkout_session_id)
             assert session is not None, f"no session for {captured!r}"
-            return await mor.orders.flow.create_order(conn, session, captured, now)
+            return await mor.orders.flow.create_order(conn, session, captured, now, rng)
         case ConsumerName.INVOICE_ISSUE:
             order_id = expect(fact, OrderPaidV1).order_id
             paid_order = await lock_order(conn, order_id)
             assert paid_order is not None, f"no order {order_id}"
-            return await mor.invoices.store.issue_invoice(conn, paid_order, now)
+            return await mor.invoices.store.issue_invoice(conn, paid_order, now, rng)
         case ConsumerName.SESSION_PAYMENT_ENDED:
             match fact:
                 case PaymentDeclinedV1() | PaymentExpiredV1() | PaymentCancelledV1():
                     session = await lock_session(conn, fact.checkout_session_id)
                     return await mor.checkout.flow.end_payment(
-                        conn, session, fact.payment_attempt_id, now
+                        conn, session, fact.payment_attempt_id, now, rng
                     )
                 case _:
                     raise WrongFact(f"session_payment_ended got {fact!r}")
@@ -356,7 +368,7 @@ async def run_local(
                         case Unmatched():
                             line = await mor.settlement.store.lock_line(conn, line_id)
                             return await mor.settlement.store.book_unmatched_line(
-                                conn, line, now
+                                conn, line, now, rng
                             )
                         case PendingFor(attempt_id=attempt_id):
                             pass
@@ -374,11 +386,11 @@ async def run_local(
                 case _:
                     raise WrongFact(f"settlement_line_book got {fact!r}")
             attempt = await lock_attempt(conn, attempt_id)
-            return await mor.settlement.store.settle_pending(conn, attempt, now)
+            return await mor.settlement.store.settle_pending(conn, attempt, now, rng)
         case ConsumerName.SETTLEMENT_PAYOUT_BOOK:
             payout_id = expect(fact, SettlementPayoutReportedV1).settlement_payout_id
             payout = await mor.settlement.store.lock_payout(conn, payout_id)
-            return await mor.settlement.store.book_payout(conn, payout, now)
+            return await mor.settlement.store.book_payout(conn, payout, now, rng)
         case ConsumerName.SETTLEMENT_PAYOUT_RECONCILE:
             # A line names its payout by the PSP's id, which never changes;
             # the payout may not be stored yet.
@@ -388,12 +400,12 @@ async def run_local(
                 case _:
                     raise WrongFact(f"settlement_payout_reconcile got {fact!r}")
             payout = await mor.settlement.store.lock_payout_by_key(conn, key)
-            return await mor.settlement.store.reconcile_payout(conn, payout, now)
+            return await mor.settlement.store.reconcile_payout(conn, payout, now, rng)
         case ConsumerName.BANK_INBOX_DECODE:
             # Locks nothing: reads its inbox row, which never changes; each
             # entry's insert is its own guard.
             stored_bank = expect(fact, BankInboxStoredV1)
-            return await mor.bank.inbound.decode_inbox(conn, stored_bank, now)
+            return await mor.bank.inbound.decode_inbox(conn, stored_bank, now, rng)
         case ConsumerName.BANK_ENTRY_MATCH:
             # Under the bank account's lock, which an entry names and a
             # payout reaches through its destination (none: it stays in
@@ -406,24 +418,28 @@ async def run_local(
                         conn, payout_id
                     )
                     if destination is None:
-                        return await mor.bank.matching.match_account(conn, None, now)
+                        return await mor.bank.matching.match_account(
+                            conn, None, now, rng
+                        )
                     bank_account_id = destination
                 case _:
                     raise WrongFact(f"bank_entry_match got {fact!r}")
             bank_account = await mor.bank.matching.lock_bank_account(
                 conn, bank_account_id
             )
-            return await mor.bank.matching.match_account(conn, bank_account, now)
+            return await mor.bank.matching.match_account(conn, bank_account, now, rng)
         case ConsumerName.SHIPMENT_CREATE:
             order_id = expect(fact, OrderPaidV1).order_id
             paid_order = await lock_order(conn, order_id)
             assert paid_order is not None, f"no order {order_id}"
-            return await mor.shipments.flow.create_shipment(conn, paid_order, now)
+            return await mor.shipments.flow.create_shipment(conn, paid_order, now, rng)
         case ConsumerName.CARRIER_INBOX_DECODE:
             # Locks nothing: reads its inbox row, which never changes; each
             # event's fact goes to a consumer that locks its shipment.
             stored_carrier = expect(fact, CarrierInboxStoredV1)
-            return await mor.shipments.inbound.decode_inbox(conn, stored_carrier, now)
+            return await mor.shipments.inbound.decode_inbox(
+                conn, stored_carrier, now, rng
+            )
         case ConsumerName.CARRIER_EVENT_MATCH:
             # Locks nothing: each side runs it after its own commit, and the
             # carrier's event id records an event sent twice once.
@@ -442,5 +458,5 @@ async def run_local(
                 case _:
                     raise WrongFact(f"carrier_event_match got {fact!r}")
             return await mor.shipments.inbound.match_unmatched(
-                conn, carrier_account_id, tracking_number, now
+                conn, carrier_account_id, tracking_number, now, rng
             )

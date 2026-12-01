@@ -11,7 +11,7 @@ The guard against an entry booked twice is the bank's transaction id, never
 the body hash, which only means "these bytes are stored already".
 """
 
-import uuid
+import random
 from datetime import datetime
 
 from mor.audit import Actor, ActorKind
@@ -20,7 +20,7 @@ from mor.bank.accounts import read_bank_account
 from mor.bank.entries import bank_entry
 from mor.db.connect import Connection
 from mor.db.fetch import one_value
-from mor.ids import BankAccountId, BankEntryId, BankInboxId
+from mor.ids import BankAccountId, BankEntryId, BankInboxId, new_uuid7
 from mor.ledger.store import record_entry
 from mor.messaging.facts import BankEntryReceivedV1, BankInboxStoredV1
 from mor.messaging.outcome import Applied, ConsumerOutcome
@@ -34,11 +34,15 @@ DECODER = Actor(ActorKind.SYSTEM, "bank_inbox_decode")
 
 
 async def store_inbox(
-    conn: Connection, account_id: BankAccountId, body: bytes, now: datetime
+    conn: Connection,
+    account_id: BankAccountId,
+    body: bytes,
+    now: datetime,
+    rng: random.Random,
 ) -> Stored[BankInboxId] | AlreadyStored:
     """Keep the raw bytes, nothing decoded, with the fact that starts the
     decoding. Insert, and a conflict means stored already. Never commits."""
-    inbox_id = BankInboxId(uuid.uuid7())
+    inbox_id = BankInboxId(new_uuid7(now, rng))
     cur = await conn.execute(
         """
         INSERT INTO bank_inbox (id, bank_account_id, body_sha256, body, received_at)
@@ -55,12 +59,13 @@ async def store_inbox(
         BankInboxStoredV1(bank_account_id=account_id, inbox_id=inbox_id),
         RECEIVER,
         now,
+        rng,
     )
     return Stored(inbox_id)
 
 
 async def decode_inbox(
-    conn: Connection, stored_fact: BankInboxStoredV1, now: datetime
+    conn: Connection, stored_fact: BankInboxStoredV1, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Consumer `bank_inbox_decode`, per account: each entry on the page
     once, booked as it is stored. Locks nothing: an inbox row never changes,
@@ -90,7 +95,7 @@ async def decode_inbox(
             (account_id, inbox_id, transactions[-1].balance_after.amount_minor),
         )
     for transaction in transactions:
-        entry_id = BankEntryId(uuid.uuid7())
+        entry_id = BankEntryId(new_uuid7(now, rng))
         cur = await conn.execute(
             """
             INSERT INTO bank_entry
@@ -126,6 +131,7 @@ async def decode_inbox(
                 transaction.booked_on,
                 DECODER,
                 now,
+                rng,
             ),
         )
         await append_fact(
@@ -133,5 +139,6 @@ async def decode_inbox(
             BankEntryReceivedV1(bank_account_id=account_id, bank_entry_id=entry_id),
             DECODER,
             now,
+            rng,
         )
     return Applied()

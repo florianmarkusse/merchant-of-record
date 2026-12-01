@@ -25,6 +25,7 @@ shipment's row lock (they never commit), and the call between them with
 no transaction open.
 """
 
+import random
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -210,7 +211,7 @@ async def _service(
 
 
 async def create_shipment(
-    conn: Connection, paid_order: LockedOrder, now: datetime
+    conn: Connection, paid_order: LockedOrder, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Consumer `shipment_create`, the order locked: one outbound shipment
     per order (its unique key)."""
@@ -247,6 +248,7 @@ async def create_shipment(
             detail=None if blocked is None else blocked.detail,
         ),
         now,
+        rng,
     )
     if shipment_id is None:
         return Stale()  # made already
@@ -261,14 +263,16 @@ async def create_shipment(
             ),
             CREATE_ACTOR,
             now,
+            rng,
         )
         return Applied()
-    await new_request(conn, shipment_id, CarrierOperation.BOOK, 1, None, now)
+    await new_request(conn, shipment_id, CarrierOperation.BOOK, 1, None, now, rng)
     await append_fact(
         conn,
         ShipmentCreatedV1(shipment_id=shipment_id, order_id=paid_order.id),
         CREATE_ACTOR,
         now,
+        rng,
     )
     return Applied()
 
@@ -292,7 +296,11 @@ class NotRetryable:
 
 
 async def book_again(
-    conn: Connection, shipment_id: ShipmentId, actor: Actor, now: datetime
+    conn: Connection,
+    shipment_id: ShipmentId,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
 ) -> BookingRetried | NotRetryable:
     """A person books a failed or stuck shipment again: the next book
     request, and `booking`. On a `none` guard after a lost answer the
@@ -320,7 +328,7 @@ async def book_again(
     assert account is not None  # `cannot_book` said so
     last = await latest_request(conn, shipment.id, CarrierOperation.BOOK)
     number = 1 if last is None else last.number + 1
-    await new_request(conn, shipment.id, CarrierOperation.BOOK, number, None, now)
+    await new_request(conn, shipment.id, CarrierOperation.BOOK, number, None, now, rng)
     await set_booking(
         conn, shipment, BookingState.BOOKING, now, carrier_account_id=account.id
     )
@@ -329,6 +337,7 @@ async def book_again(
         ShipmentBookingRetriedV1(shipment_id=shipment.id, order_id=shipment.order_id),
         actor,
         now,
+        rng,
     )
     return BookingRetried()
 
@@ -447,7 +456,7 @@ async def _book_request(
 
 
 async def prepare_book(
-    conn: Connection, shipment_id: ShipmentId, now: datetime
+    conn: Connection, shipment_id: ShipmentId, now: datetime, rng: random.Random
 ) -> NoCall | CarrierCall:
     shipment = await lock_shipment(conn, shipment_id)
     match shipment.booking_state:
@@ -528,6 +537,7 @@ async def complete_book(
     carrier_call: CarrierCall,
     answer: CarrierAnswer,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater | Again:
     """`carrier_call` is the call as one union; each answer holds it typed.
     The worker holds the shipment's advisory lock from prepare to here, and
@@ -538,14 +548,18 @@ async def complete_book(
     match answer:
         case BookAnswer():
             assert state == BookingState.BOOKING, state
-            return await _complete_send(conn, shipment, answer.call, answer.result, now)
+            return await _complete_send(
+                conn, shipment, answer.call, answer.result, now, rng
+            )
         case FindAnswer():
             match state:
                 case BookingState.BOOKING:
-                    return await _complete_lookup(conn, shipment, answer.result, now)
+                    return await _complete_lookup(
+                        conn, shipment, answer.result, now, rng
+                    )
                 case BookingState.DEDUPLICATING:
                     return await _complete_dedupe_find(
-                        conn, shipment, answer.result, now
+                        conn, shipment, answer.result, now, rng
                     )
                 case (
                     BookingState.LABELLED
@@ -556,12 +570,16 @@ async def complete_book(
         case CancelAnswer():
             assert state == BookingState.DEDUPLICATING, state
             return await _complete_cancel(
-                conn, shipment, answer.call, answer.result, now
+                conn, shipment, answer.call, answer.result, now, rng
             )
 
 
 async def _labelled(
-    conn: Connection, shipment: LockedShipment, label: Label, now: datetime
+    conn: Connection,
+    shipment: LockedShipment,
+    label: Label,
+    now: datetime,
+    rng: random.Random,
 ) -> Done:
     await set_booking(
         conn,
@@ -581,6 +599,7 @@ async def _labelled(
         ),
         BOOK_ACTOR,
         now,
+        rng,
     )
     return Done(Applied())
 
@@ -591,6 +610,7 @@ async def _label_failed(
     failure: ShipmentFailure,
     detail: str | None,
     now: datetime,
+    rng: random.Random,
 ) -> Done:
     await set_booking(
         conn, shipment, BookingState.LABEL_FAILED, now, failure=failure, detail=detail
@@ -602,12 +622,17 @@ async def _label_failed(
         ),
         BOOK_ACTOR,
         now,
+        rng,
     )
     return Done(Applied())
 
 
 async def _needs_person(
-    conn: Connection, shipment: LockedShipment, detail: str, now: datetime
+    conn: Connection,
+    shipment: LockedShipment,
+    detail: str,
+    now: datetime,
+    rng: random.Random,
 ) -> Done:
     """The request stays as it is: a person decides, and may book again."""
     await set_booking(conn, shipment, BookingState.NEEDS_PERSON, now, detail=detail)
@@ -616,6 +641,7 @@ async def _needs_person(
         ShipmentNeedsPersonV1(shipment_id=shipment.id, order_id=shipment.order_id),
         BOOK_ACTOR,
         now,
+        rng,
     )
     return Done(Applied())
 
@@ -636,6 +662,7 @@ async def _complete_send(
     book: BookCall,
     result: BookResult,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater | Again:
     request = await latest_request(conn, shipment.id, CarrierOperation.BOOK)
     assert request is not None and request.id == book.request_id
@@ -662,7 +689,7 @@ async def _complete_send(
                     tracking_number=label.tracking_number,
                 )
                 return Again()
-            return await _labelled(conn, shipment, label, now)
+            return await _labelled(conn, shipment, label, now, rng)
         case BookRefused(refusal=refusal, detail=detail):
             await finish_request(
                 conn, request.id, VendorRequestState.REFUSED, now, detail
@@ -678,14 +705,18 @@ async def _complete_send(
                     detail=detail,
                 )
                 return Again()
-            return await _label_failed(conn, shipment, _failure(refusal), detail, now)
+            return await _label_failed(
+                conn, shipment, _failure(refusal), detail, now, rng
+            )
         case Unavailable(detail=detail):
             await unsend_request(conn, request.id)
             return RetryLater(f"book unavailable: {detail}")
         case OutcomeUnknown(detail=detail):
             return RetryLater(f"book outcome unknown: {detail}")
         case UndecodableBody(detail=detail):
-            return await _needs_person(conn, shipment, f"book answer: {detail}", now)
+            return await _needs_person(
+                conn, shipment, f"book answer: {detail}", now, rng
+            )
 
 
 def _live(found: Found) -> list[Label]:
@@ -700,7 +731,11 @@ def _live(found: Found) -> list[Label]:
 
 
 async def _complete_lookup(
-    conn: Connection, shipment: LockedShipment, result: FindResult, now: datetime
+    conn: Connection,
+    shipment: LockedShipment,
+    result: FindResult,
+    now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater:
     """Guard `none`: never resent, so the carrier holds at most the label
     of each request a person allowed."""
@@ -715,10 +750,11 @@ async def _complete_lookup(
                     shipment,
                     "booking answer lost; the carrier shows no label",
                     now,
+                    rng,
                 )
             if len(live) > 1:
                 return await _needs_person(
-                    conn, shipment, f"{len(live)} labels at the carrier", now
+                    conn, shipment, f"{len(live)} labels at the carrier", now, rng
                 )
             request = await latest_request(conn, shipment.id, CarrierOperation.BOOK)
             assert request is not None
@@ -729,15 +765,21 @@ async def _complete_lookup(
                 now,
                 live[0].tracking_number,
             )
-            return await _labelled(conn, shipment, live[0], now)
+            return await _labelled(conn, shipment, live[0], now, rng)
         case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):
             return RetryLater(f"book lookup: {detail}")
         case UndecodableBody(detail=detail):
-            return await _needs_person(conn, shipment, f"lookup answer: {detail}", now)
+            return await _needs_person(
+                conn, shipment, f"lookup answer: {detail}", now, rng
+            )
 
 
 async def _complete_dedupe_find(
-    conn: Connection, shipment: LockedShipment, result: FindResult, now: datetime
+    conn: Connection,
+    shipment: LockedShipment,
+    result: FindResult,
+    now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater | Again:
     """Keep the label the carrier answered with, or else the oldest live
     one; cancel each other, one request at a time."""
@@ -758,24 +800,32 @@ async def _complete_dedupe_find(
                 last = await latest_request(conn, shipment.id, CarrierOperation.CANCEL)
                 number = 1 if last is None else last.number + 1
                 await new_request(
-                    conn, shipment.id, CarrierOperation.CANCEL, number, extras[0], now
+                    conn,
+                    shipment.id,
+                    CarrierOperation.CANCEL,
+                    number,
+                    extras[0],
+                    now,
+                    rng,
                 )
                 return Again()
             if kept is not None:
-                return await _labelled(conn, shipment, kept, now)
+                return await _labelled(conn, shipment, kept, now, rng)
             if keep is not None:
                 return await _needs_person(
-                    conn, shipment, f"the carrier no longer shows {keep} live", now
+                    conn, shipment, f"the carrier no longer shows {keep} live", now, rng
                 )
             # Every send was refused and no label exists: the refusal stands.
             assert shipment.failure is not None  # kept while deduplicating
             return await _label_failed(
-                conn, shipment, shipment.failure, shipment.detail, now
+                conn, shipment, shipment.failure, shipment.detail, now, rng
             )
         case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):
             return RetryLater(f"dedupe lookup: {detail}")
         case UndecodableBody(detail=detail):
-            return await _needs_person(conn, shipment, f"lookup answer: {detail}", now)
+            return await _needs_person(
+                conn, shipment, f"lookup answer: {detail}", now, rng
+            )
 
 
 async def _complete_cancel(
@@ -784,6 +834,7 @@ async def _complete_cancel(
     cancel: CancelCall,
     result: CancelResult,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater | Again:
     match result:
         case Cancelled():
@@ -802,4 +853,5 @@ async def _complete_cancel(
                 shipment,
                 f"cancel of {cancel.tracking_number} answered: {detail}",
                 now,
+                rng,
             )

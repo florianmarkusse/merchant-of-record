@@ -104,8 +104,7 @@ one-clock-in-python = [
 ]
 one-random-source = [
     "src/mor/fakes/echo.py", # goes with the echo flow (6c)
-    "src/mor/merchants/store.py",
-    "src/mor/orders/flow.py",
+    # The driver's seed, until the scheduler draws it (step 5).
     "tests/concurrent/run.py",
     "tests/concurrent/test_shipment_runs.py",
 ]

@@ -176,6 +176,7 @@ def test_bank_accounts_are_listed_by_name_whatever_the_case(
                     f"FAKE-{name}",
                     Currency.SGD,
                     NOW,
+                    setup.rng,
                     VENDOR_TIMEOUT,
                 )
         for url in ("http://mor/staff/bank", "http://mor/_fake/"):

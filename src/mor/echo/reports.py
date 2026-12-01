@@ -17,6 +17,7 @@ A list or a fetch only reads, so one repeated after a crash needs no guard:
 the inbox key absorbs a report stored twice.
 """
 
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -90,11 +91,15 @@ class _Cursor:
 
 
 async def start_report_schedule(
-    conn: Connection, account_id: uuid.UUID, actor: Actor, now: datetime
+    conn: Connection,
+    account_id: uuid.UUID,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
 ) -> None:
     """For a `file` account: its first look for reports, now. Each look
     schedules the next. Never commits."""
-    await append_fact(conn, EchoReportDueV1(account_id=account_id), actor, now)
+    await append_fact(conn, EchoReportDueV1(account_id=account_id), actor, now, rng)
 
 
 async def _lock_cursor(conn: Connection, account_id: uuid.UUID) -> _Cursor:
@@ -113,7 +118,7 @@ async def _lock_cursor(conn: Connection, account_id: uuid.UUID) -> _Cursor:
 
 
 async def prepare_reports(
-    conn: Connection, account_id: uuid.UUID, now: datetime
+    conn: Connection, account_id: uuid.UUID, now: datetime, rng: random.Random
 ) -> NoCall | ReportCall:
     inbound = await inbound_account(conn, account_id)
     assert inbound is not None, f"no echo account {account_id}"
@@ -143,18 +148,25 @@ async def complete_reports(
     report_call: ReportCall,
     answer: ReportAnswer,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater | Again:
     """`report_call` is the call as one union; each answer holds it typed."""
     await _lock_cursor(conn, account_id)
     match answer:
         case ListReportsAnswer():
-            return await _listed(conn, account_id, answer.result, now)
+            return await _listed(conn, account_id, answer.result, now, rng)
         case FetchReportAnswer():
-            return await _fetched(conn, account_id, answer.call, answer.result, now)
+            return await _fetched(
+                conn, account_id, answer.call, answer.result, now, rng
+            )
 
 
 async def _listed(
-    conn: Connection, account_id: uuid.UUID, result: ListResult, now: datetime
+    conn: Connection,
+    account_id: uuid.UUID,
+    result: ListResult,
+    now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater | Again:
     match result:
         case ReportList(names=names):
@@ -172,6 +184,7 @@ async def _listed(
                 EchoReportDueV1(account_id=account_id),
                 SCHEDULER,
                 now,
+                rng,
                 deliver_at=now + inbound.poll_interval,
             )
             return Done(Applied())
@@ -186,10 +199,11 @@ async def _fetched(
     fetch: FetchReportCall,
     result: FetchResult,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater:
     match result:
         case Page(body=body):
-            await store_inbox(conn, account_id, EventMode.FILE, body, now)
+            await store_inbox(conn, account_id, EventMode.FILE, body, now, rng)
             await conn.execute(
                 "UPDATE echo_report_cursor"
                 " SET last_report = %s, pending_report = NULL WHERE account_id = %s",
@@ -197,7 +211,7 @@ async def _fetched(
             )
             # More may wait: look again at once, in a delivery of its own.
             await append_fact(
-                conn, EchoReportDueV1(account_id=account_id), SCHEDULER, now
+                conn, EchoReportDueV1(account_id=account_id), SCHEDULER, now, rng
             )
             return Done(Applied())
         case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):

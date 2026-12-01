@@ -6,8 +6,9 @@ message: >-
   the wall clock changes a replay of the same draws, and Hypothesis reports
   FlakyStrategyDefinition instead of the finding (fuzzing conventions).
   Take time from the clock passed in, a fake's ids from its sequence
-  (`_new_id`), and randomness from a draw
-  (`strategies.randoms(use_true_random=False)`).
+  (`_new_id`), and randomness from a draw: `tests.flow.run_rng.run_rngs()`
+  for ids and tokens, `strategies.randoms(use_true_random=False)` for a pick
+  or an order.
 files:
   - src/mor/fakes/**/*.py
   - tests/flow/**/*.py

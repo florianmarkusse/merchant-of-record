@@ -4,6 +4,7 @@ webhook racing a capture). Not shrunk; it checks that the locks do what the
 serial fuzzer assumes."""
 
 import asyncio
+import random
 from datetime import UTC, datetime, timedelta
 
 import httpx2
@@ -59,11 +60,11 @@ PROBES = 200
 WORKERS = 6
 
 
-async def _worker(url: str, results: list[RunResult]) -> None:
+async def _worker(url: str, results: list[RunResult], rng: random.Random) -> None:
     async with await connect(url) as conn:
         idle_rounds = 0
         while idle_rounds < 3:
-            round_results = await drain_once(conn, NO_HTTP, ENV, NOW, limit=20)
+            round_results = await drain_once(conn, NO_HTTP, ENV, NOW, rng, limit=20)
             results.extend(round_results)
             ran = False
             for result in round_results:
@@ -73,13 +74,17 @@ async def _worker(url: str, results: list[RunResult]) -> None:
             await asyncio.sleep(0)
 
 
-def test_many_workers_finish_every_probe_once(database_url: str) -> None:
+def test_many_workers_finish_every_probe_once(
+    database_url: str, rng: random.Random
+) -> None:
     async def scenario() -> list[RunResult]:
         async with await connect(database_url) as conn, transaction(conn):
             for _ in range(PROBES):
-                await start_probe(conn, Actor(ActorKind.SYSTEM, "test"), NOW)
+                await start_probe(conn, Actor(ActorKind.SYSTEM, "test"), NOW, rng)
         results: list[RunResult] = []
-        await asyncio.gather(*[_worker(database_url, results) for _ in range(WORKERS)])
+        await asyncio.gather(
+            *[_worker(database_url, results, rng) for _ in range(WORKERS)]
+        )
         return results
 
     results = asyncio.run(scenario())
@@ -114,12 +119,12 @@ ECHO_JOBS_PER_PROVIDER = 30
 
 
 async def _echo_worker(
-    url: str, http: httpx2.AsyncClient, results: list[RunResult]
+    url: str, http: httpx2.AsyncClient, results: list[RunResult], rng: random.Random
 ) -> None:
     async with await connect(url) as conn:
         idle_rounds = 0
         while idle_rounds < 3:
-            round_results = await drain_once(conn, http, ENV, NOW, limit=20)
+            round_results = await drain_once(conn, http, ENV, NOW, rng, limit=20)
             results.extend(round_results)
             ran = False
             for result in round_results:
@@ -129,7 +134,9 @@ async def _echo_worker(
             await asyncio.sleep(0)
 
 
-def test_many_workers_send_every_echo_once_across_the_call(database_url: str) -> None:
+def test_many_workers_send_every_echo_once_across_the_call(
+    database_url: str, rng: random.Random
+) -> None:
     # The advisory lock is held across the vendor call, between two commits.
     # Without it a second worker sees a `sent` request with no answer and,
     # on `plain`, hands a job that is being sent to a person.
@@ -145,7 +152,12 @@ def test_many_workers_send_every_echo_once_across_the_call(database_url: str) ->
                 )
                 for _ in range(ECHO_JOBS_PER_PROVIDER):
                     await create_echo_job(
-                        conn, account_id, "hello", Actor(ActorKind.SYSTEM, "test"), NOW
+                        conn,
+                        account_id,
+                        "hello",
+                        Actor(ActorKind.SYSTEM, "test"),
+                        NOW,
+                        rng,
                     )
         results: list[RunResult] = []
         transport = httpx2.ASGITransport(
@@ -153,7 +165,10 @@ def test_many_workers_send_every_echo_once_across_the_call(database_url: str) ->
         )
         async with httpx2.AsyncClient(transport=transport) as http:
             await asyncio.gather(
-                *[_echo_worker(database_url, http, results) for _ in range(WORKERS)]
+                *[
+                    _echo_worker(database_url, http, results, rng)
+                    for _ in range(WORKERS)
+                ]
             )
         return results
 
@@ -176,11 +191,13 @@ def test_many_workers_send_every_echo_once_across_the_call(database_url: str) ->
 INVOICED_ORDERS = 24
 
 
-async def _invoice_worker(url: str, now: datetime, results: list[RunResult]) -> None:
+async def _invoice_worker(
+    url: str, now: datetime, rng: random.Random, results: list[RunResult]
+) -> None:
     async with await connect(url) as conn:
         idle_rounds = 0
         while idle_rounds < 3:
-            round_results = await drain_once(conn, NO_HTTP, ENV, now, limit=5)
+            round_results = await drain_once(conn, NO_HTTP, ENV, now, rng, limit=5)
             results.extend(round_results)
             ran = False
             for result in round_results:
@@ -199,12 +216,13 @@ def test_many_workers_number_invoices_without_a_gap(database_url: str) -> None:
         await drain_all_but_invoices(setup)
         for _ in range(INVOICED_ORDERS - 1):
             session_id, option = await quoted_session(
-                setup.url, setup.shop.merchant_id, SGD_PRICE, setup.clock[0]
+                setup.url, setup.shop.merchant_id, SGD_PRICE, setup.rng, setup.clock[0]
             )
             paid = Setup(
                 url=setup.url,
                 wired=setup.wired,
                 clock=setup.clock,
+                rng=setup.rng,
                 shop=setup.shop,
                 session_id=session_id,
                 option=option,
@@ -215,7 +233,7 @@ def test_many_workers_number_invoices_without_a_gap(database_url: str) -> None:
         results: list[RunResult] = []
         await asyncio.gather(
             *[
-                _invoice_worker(setup.url, setup.clock[0], results)
+                _invoice_worker(setup.url, setup.clock[0], setup.rng, results)
                 for _ in range(WORKERS)
             ]
         )
@@ -260,7 +278,9 @@ def test_a_webhook_is_applied_while_the_capture_call_is_out(
                 if found.consumer == ConsumerName.PSP_PAYMENT_CAPTURE:
                     capture = found
                 else:
-                    result = await run_one(other, setup.wired.http, ENV, found, now)
+                    result = await run_one(
+                        other, setup.wired.http, ENV, found, now, setup.rng
+                    )
                     assert not isinstance(result, Failed), result
             if capture is not None:
                 break
@@ -274,7 +294,7 @@ def test_a_webhook_is_applied_while_the_capture_call_is_out(
                 attempt_id = PaymentAttemptId(capture.aggregate_id)
                 async with transaction(capturing):
                     prepared = await mor.payments.flow.prepare_capture(
-                        capturing, attempt_id, now
+                        capturing, attempt_id, now, setup.rng
                     )
                 assert isinstance(prepared, CaptureCall)
                 answer = await mor.payments.flow.send_capture(
@@ -288,7 +308,9 @@ def test_a_webhook_is_applied_while_the_capture_call_is_out(
                     for found in await find_candidates(other, now, 50):
                         if found == capture:
                             continue
-                        result = await run_one(other, setup.wired.http, ENV, found, now)
+                        result = await run_one(
+                            other, setup.wired.http, ENV, found, now, setup.rng
+                        )
                         assert not isinstance(result, Failed), result
                         if found.consumer == ConsumerName.PAYMENT_EVENT_APPLY:
                             assert isinstance(result, Ran), result
@@ -299,7 +321,7 @@ def test_a_webhook_is_applied_while_the_capture_call_is_out(
 
             async with transaction(capturing):
                 completed = await mor.payments.flow.complete_capture(
-                    capturing, attempt_id, prepared, answer, now
+                    capturing, attempt_id, prepared, answer, now, setup.rng
                 )
                 assert isinstance(completed, Done), completed
                 await finish_delivery(capturing, capture, now)

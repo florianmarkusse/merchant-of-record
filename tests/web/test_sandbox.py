@@ -3,6 +3,7 @@ the fake in-process: the page shows the seeded accounts, each button does
 its work and comes back to the page, and a cross-site POST is refused."""
 
 import asyncio
+import random
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -24,7 +25,8 @@ SAME_ORIGIN = {"Origin": SELF_URL}
 
 
 async def _with_seed(url: str, body: Callable[[Wired], Awaitable[None]]) -> None:
-    wired = wire(url, lambda: NOW)
+    rng = random.Random(1)
+    wired = wire(url, lambda: NOW, lambda: rng)
     async with wired.http, wired.control:
         settings = Settings(
             environment=ENV,
@@ -33,7 +35,7 @@ async def _with_seed(url: str, body: Callable[[Wired], Awaitable[None]]) -> None
             fake_psp_origin="http://psp.mor",
         )
         async with await connect(url) as conn, transaction(conn):
-            seeded = await seed_accounts(conn, settings, NOW)
+            seeded = await seed_accounts(conn, settings, NOW, rng)
             assert not isinstance(seeded, SeedInProd)
         assert await subscribe_webhooks(wired.control, settings, seeded) is None
         await body(wired)
@@ -53,10 +55,10 @@ async def _post(wired: Wired, path: str, form: dict[str, str]) -> httpx2.Respons
     return await wired.control.post(f"{SELF_URL}{path}", data=form, headers=SAME_ORIGIN)
 
 
-async def _drain(url: str, wired: Wired) -> None:
+async def _drain(url: str, wired: Wired, rng: random.Random) -> None:
     async with await connect(url) as worker:
         for _ in range(10):
-            for result in await drain_once(worker, wired.http, ENV, NOW):
+            for result in await drain_once(worker, wired.http, ENV, NOW, rng):
                 assert not isinstance(result, Failed), result
 
 
@@ -81,6 +83,7 @@ def test_the_page_lists_every_seeded_account(database_url: str) -> None:
 
 def test_a_job_created_and_released_on_the_page_reaches_its_status(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(wired: Wired) -> None:
         account_id = await _account_id(
@@ -90,14 +93,14 @@ def test_a_job_created_and_released_on_the_page_reaches_its_status(
             wired, "/_fake/sandbox/jobs", {"account_id": str(account_id)}
         )
         assert created.status_code == 303
-        await _drain(database_url, wired)
+        await _drain(database_url, wired, rng)
         job_id, _ = await _job(database_url)
 
         released = await _post(
             wired, "/_fake/sandbox/release", {"job_id": str(job_id), "push": "once"}
         )
         assert released.status_code == 303
-        await _drain(database_url, wired)
+        await _drain(database_url, wired, rng)
         assert await _job(database_url) == (job_id, "confirmed")
 
         page = await wired.control.get(f"{SELF_URL}{released.headers['location']}")
@@ -109,6 +112,7 @@ def test_a_job_created_and_released_on_the_page_reaches_its_status(
 
 def test_an_event_recorded_by_hand_on_the_page_moves_the_status(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body(wired: Wired) -> None:
         account_id = await _account_id(
@@ -120,7 +124,7 @@ def test_an_event_recorded_by_hand_on_the_page_moves_the_status(
             wired, "/_fake/sandbox/manual", {"job_id": str(job_id), "kind": "archived"}
         )
         assert recorded.status_code == 303
-        await _drain(database_url, wired)
+        await _drain(database_url, wired, rng)
         assert await _job(database_url) == (job_id, "archived")
 
     asyncio.run(_with_seed(database_url, body))

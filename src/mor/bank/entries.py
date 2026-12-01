@@ -12,6 +12,7 @@ What arrived is matched whatever the payout said: a shortfall or an excess
 stays in `payout_in_transit`, shown on the payout, never written off here.
 """
 
+import random
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -64,6 +65,7 @@ def bank_entry(
     booked_on: date,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> JournalEntry:
     """What the bank shows, in `bank`, and unexplained until matched.
     `amount` is signed and never zero."""
@@ -81,6 +83,7 @@ def bank_entry(
         actor,
         lines,
         now,
+        rng,
     )
 
 
@@ -93,6 +96,7 @@ def match_entry(
     booked_on: date,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> JournalEntry:
     """A credit explained as a PSP's payout: what arrived leaves suspense
     and clears what the payout put in transit."""
@@ -110,6 +114,7 @@ def match_entry(
         actor,
         lines,
         now,
+        rng,
     )
 
 

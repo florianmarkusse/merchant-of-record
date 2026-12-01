@@ -19,6 +19,7 @@ does not fit kept for a person.
 Persistence functions take the connection first and never commit.
 """
 
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -40,6 +41,7 @@ from mor.ids import (
     PspPayoutId,
     SettlementLineId,
     SettlementPayoutId,
+    new_uuid7,
 )
 from mor.ledger.account import AccountKind
 from mor.ledger.store import record_entry
@@ -97,6 +99,7 @@ async def record_document(
     body: bytes,
     request_ref: str | None,
     now: datetime,
+    rng: random.Random,
 ) -> UndecodableBody | None:
     """The payout and the lines a document holds, each inserted once by the
     PSP's own id, with a fact for each one new here. Nothing waits for
@@ -119,7 +122,7 @@ async def record_document(
             RETURNING id
             """,
             (
-                uuid.uuid7(),
+                new_uuid7(now, rng),
                 account.id,
                 payout.vendor_payout_id,
                 payout.currency.value,
@@ -143,6 +146,7 @@ async def record_document(
                 ),
                 DECODER,
                 now,
+                rng,
             )
     for line in document.lines:
         # The attempt a reference names never changes: kept from the start,
@@ -164,7 +168,7 @@ async def record_document(
             RETURNING id
             """,
             (
-                uuid.uuid7(),
+                new_uuid7(now, rng),
                 line.vendor_payout_id,
                 account.id,
                 line.vendor_line_id,
@@ -196,6 +200,7 @@ async def record_document(
                 ),
                 DECODER,
                 now,
+                rng,
             )
     return None
 
@@ -258,6 +263,7 @@ async def _exception(
     kind: ExceptionKind,
     detail: str,
     now: datetime,
+    rng: random.Random,
 ) -> None:
     await conn.execute(
         """
@@ -266,7 +272,7 @@ async def _exception(
         VALUES (%s, %s, %s, %s, %s, %s)
         ON CONFLICT (line_id) DO NOTHING
         """,
-        (uuid.uuid7(), line.account_id, line.id, kind, detail, now),
+        (new_uuid7(now, rng), line.account_id, line.id, kind, detail, now),
     )
     await conn.execute(
         "UPDATE settlement_line SET state = %s, updated_at = %s WHERE id = %s",
@@ -293,7 +299,11 @@ async def _estimate(
 
 
 async def _settle(
-    conn: Connection, line: LockedLine, attempt: Attempt, now: datetime
+    conn: Connection,
+    line: LockedLine,
+    attempt: Attempt,
+    now: datetime,
+    rng: random.Random,
 ) -> None:
     """One capture line against its attempt, both locked: book it, wait for
     the order, or record why not."""
@@ -305,6 +315,7 @@ async def _settle(
             f"payment {line.provider_payment_id!r} is not the PSP's id for"
             f" attempt {attempt.id} ({attempt.provider_payment_id!r})",
             now,
+            rng,
         )
         return
     currency = attempt.amount.currency
@@ -315,6 +326,7 @@ async def _settle(
             ExceptionKind.CURRENCY_DIFFERS,
             f"line in {line.currency}, payment in {currency.value}",
             now,
+            rng,
         )
         return
     if attempt.state in ENDED_OTHERWISE:
@@ -324,6 +336,7 @@ async def _settle(
             ExceptionKind.NOT_CAPTURED,
             f"attempt {attempt.id} is {attempt.state.value}",
             now,
+            rng,
         )
         return
     gross = Fraction(line.gross_numerator, line.gross_denominator)
@@ -335,6 +348,7 @@ async def _settle(
             f"gross {gross} {currency.value} minor, captured"
             f" {attempt.amount.amount_minor}",
             now,
+            rng,
         )
         return
     cur = await conn.execute(
@@ -352,6 +366,7 @@ async def _settle(
             ExceptionKind.SETTLED_TWICE,
             f"attempt {attempt.id} was settled by line {earlier[0]}",
             now,
+            rng,
         )
         return
     cur = await conn.execute(
@@ -371,6 +386,7 @@ async def _settle(
                     PaymentEventsWantedV1(payment_attempt_id=attempt.id),
                     LINE_BOOKER,
                     now,
+                    rng,
                 )
         return
     estimate = await _estimate(conn, attempt.id, currency)
@@ -382,6 +398,7 @@ async def _settle(
         line.settled_at,
         LINE_BOOKER,
         now,
+        rng,
     )
     if entry is not None:
         await record_entry(conn, entry)
@@ -445,7 +462,7 @@ async def order_attempt(conn: Connection, order_id: OrderId) -> PaymentAttemptId
 
 
 async def book_unmatched_line(
-    conn: Connection, line: LockedLine, now: datetime
+    conn: Connection, line: LockedLine, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Consumer `settlement_line_book`, for a line that names no attempt,
     the line locked."""
@@ -466,6 +483,7 @@ async def book_unmatched_line(
                 ExceptionKind.UNKNOWN_TYPE,
                 f"a {line.vendor_type!r} line is not booked",
                 now,
+                rng,
             )
         case LineType.CAPTURE:
             # Its attempt was looked up when it was stored, and none had
@@ -476,12 +494,13 @@ async def book_unmatched_line(
                 ExceptionKind.UNKNOWN_REFERENCE,
                 f"no payment of this account has reference {line.our_reference!r}",
                 now,
+                rng,
             )
     return Applied()
 
 
 async def settle_pending(
-    conn: Connection, attempt: Attempt, now: datetime
+    conn: Connection, attempt: Attempt, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Every line of the attempt not settled yet, the earliest first, under
     the attempt's lock: whichever delivery comes first, a payment the PSP
@@ -493,7 +512,7 @@ async def settle_pending(
     if not lines:
         return Stale()
     for line in lines:
-        await _settle(conn, line, attempt, now)
+        await _settle(conn, line, attempt, now, rng)
     return Applied()
 
 
@@ -529,7 +548,7 @@ async def lock_payout(conn: Connection, payout_id: SettlementPayoutId) -> Locked
 
 
 async def book_payout(
-    conn: Connection, payout: LockedPayout, now: datetime
+    conn: Connection, payout: LockedPayout, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Consumer `settlement_payout_book`: the net the PSP says it paid, on
     its way to our bank, as reported and once, under the payout's lock.
@@ -544,6 +563,7 @@ async def book_payout(
         payout.paid_out_at,
         PAYOUT_BOOKER,
         now,
+        rng,
     )
     if entry is not None:
         await record_entry(conn, entry)
@@ -593,7 +613,7 @@ async def lock_payout_by_key(conn: Connection, key: PayoutKey) -> LockedPayout |
 
 
 async def reconcile_payout(
-    conn: Connection, payout: LockedPayout | None, now: datetime
+    conn: Connection, payout: LockedPayout | None, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Consumer `settlement_payout_reconcile`, on a payout and on each of its
     lines: under the payout's lock, does its net add up to the lines arrived
@@ -642,6 +662,7 @@ async def reconcile_payout(
             payout.paid_out_at,
             RECONCILER,
             now,
+            rng,
         )
         assert entry is not None  # a change is never zero here
         await record_entry(conn, entry)

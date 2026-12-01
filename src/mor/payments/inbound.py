@@ -18,7 +18,7 @@ attempt exists before the PSP hears of it, so an event naming none is a
 PSP mistake that never matches later: recorded, never raised.
 """
 
-import uuid
+import random
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -27,7 +27,7 @@ from psycopg.rows import class_row
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection
 from mor.db.fetch import one_row
-from mor.ids import PspAccountId, PspEventId, PspInboxId
+from mor.ids import PspAccountId, PspEventId, PspInboxId, new_uuid7
 from mor.messaging.facts import (
     PaymentEventsWantedV1,
     PspEventReceivedV1,
@@ -61,13 +61,14 @@ async def store_inbox(
     body: bytes,
     request_ref: str | None,
     now: datetime,
+    rng: random.Random,
 ) -> Stored[PspInboxId] | AlreadyStored:
     """Keep the raw bytes, nothing decoded, with the fact that starts the
     decoding. `request_ref` is what we asked for, when the bytes do not say
     (the payout a page of lines belongs to); None for what the PSP sends
     on its own. Insert, and a conflict means stored already. Never
     commits."""
-    inbox_id = PspInboxId(uuid.uuid7())
+    inbox_id = PspInboxId(new_uuid7(now, rng))
     cur = await conn.execute(
         """
         INSERT INTO psp_inbox
@@ -93,6 +94,7 @@ async def store_inbox(
         PspInboxStoredV1(psp_account_id=account_id, inbox_id=inbox_id),
         RECEIVER,
         now,
+        rng,
     )
     return Stored(inbox_id)
 
@@ -105,7 +107,7 @@ class _InboxRow:
 
 
 async def decode_inbox(
-    conn: Connection, stored_fact: PspInboxStoredV1, now: datetime
+    conn: Connection, stored_fact: PspInboxStoredV1, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Consumer `psp_inbox_decode`, per account: the stored bytes into one
     fact per event, each for its own attempt (one step locks one
@@ -131,7 +133,7 @@ async def decode_inbox(
             # A report, a payout or a page of its lines
             # (docs/plan-payments.md §7).
             failed = await record_document(
-                conn, account, inbox_id, mode, body, stored.request_ref, now
+                conn, account, inbox_id, mode, body, stored.request_ref, now, rng
             )
             if failed is not None:
                 raise UndecodableInbox(f"inbox {inbox_id}: {failed.detail}")
@@ -155,7 +157,11 @@ async def decode_inbox(
             )
             return Applied()
         await append_fact(
-            conn, PaymentEventsWantedV1(payment_attempt_id=attempt_id), DECODER, now
+            conn,
+            PaymentEventsWantedV1(payment_attempt_id=attempt_id),
+            DECODER,
+            now,
+            rng,
         )
         return Applied()
 
@@ -183,6 +189,7 @@ async def decode_inbox(
             ),
             DECODER,
             now,
+            rng,
         )
     return Applied()
 
@@ -209,7 +216,11 @@ async def _unmatched(
 
 
 async def apply_event(
-    conn: Connection, attempt: LockedAttempt, event: PspEventReceivedV1, now: datetime
+    conn: Connection,
+    attempt: LockedAttempt,
+    event: PspEventReceivedV1,
+    now: datetime,
+    rng: random.Random,
 ) -> ConsumerOutcome:
     """Consumer `payment_event_apply`, per attempt, the attempt locked:
     record the event once, and move the attempt as the transition table
@@ -253,6 +264,7 @@ async def apply_event(
         target,
         account,
         now,
+        rng,
         None,
         Money(event.amount_minor, Currency(event.currency)),
         APPLIER,

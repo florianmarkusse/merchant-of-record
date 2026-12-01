@@ -7,6 +7,7 @@ with its errors.
 The address is personal data: it is never logged.
 """
 
+import random
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -235,7 +236,9 @@ async def _landing(
             return f"/o/{order.buyer_token}"
 
 
-async def post_address(request: Request, settings: Settings, now: datetime) -> Response:
+async def post_address(
+    request: Request, settings: Settings, now: datetime, rng: random.Random
+) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
     session_id = _session_id(request)
@@ -262,7 +265,7 @@ async def post_address(request: Request, settings: Settings, now: datetime) -> R
         async with transaction(conn):
             # A refusal comes before its first write.
             result = await submit_address(
-                conn, session_id, parsed, settings.environment, now
+                conn, session_id, parsed, settings.environment, now, rng
             )
         match result:
             case NoSession():
@@ -279,14 +282,16 @@ async def post_address(request: Request, settings: Settings, now: datetime) -> R
     return RedirectResponse(f"/c/{session_public_id(session_id)}", status_code=303)
 
 
-async def post_refresh(request: Request, settings: Settings, now: datetime) -> Response:
+async def post_refresh(
+    request: Request, settings: Settings, now: datetime, rng: random.Random
+) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
     session_id = _session_id(request)
     if session_id is None:
         return NOT_FOUND
     async with await connect(settings.database_url) as conn, transaction(conn):
-        result = await refresh_quote(conn, session_id, settings.environment, now)
+        result = await refresh_quote(conn, session_id, settings.environment, now, rng)
         if isinstance(result, NoSession):
             return NOT_FOUND
     return RedirectResponse(f"/c/{session_public_id(session_id)}", status_code=303)
@@ -301,7 +306,9 @@ def _page_url(session_id: CheckoutSessionId) -> str:
     return f"/c/{session_public_id(session_id)}"
 
 
-async def post_pay(request: Request, settings: Settings, now: datetime) -> Response:
+async def post_pay(
+    request: Request, settings: Settings, now: datetime, rng: random.Random
+) -> Response:
     """Pay the shown option: an attempt is made and the page waits for the
     PSP. Every check is taken again under the session's lock."""
     if not same_origin(request):
@@ -316,7 +323,7 @@ async def post_pay(request: Request, settings: Settings, now: datetime) -> Respo
     return_url = str(request.base_url).rstrip("/") + page
     async with await connect(settings.database_url) as conn, transaction(conn):
         result = await pay(
-            conn, session_id, form.option, form.method, return_url, BUYER, now
+            conn, session_id, form.option, form.method, return_url, BUYER, now, rng
         )
     match result:
         case Paying():
@@ -341,7 +348,7 @@ async def post_pay(request: Request, settings: Settings, now: datetime) -> Respo
 
 
 async def post_another_way(
-    request: Request, settings: Settings, now: datetime
+    request: Request, settings: Settings, now: datetime, rng: random.Random
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
@@ -350,7 +357,7 @@ async def post_another_way(
         return NOT_FOUND
     async with await connect(settings.database_url) as conn, transaction(conn):
         # Cancel asked, or nothing to cancel: the page shows it as it is.
-        await pay_another_way(conn, session_id, BUYER, now)
+        await pay_another_way(conn, session_id, BUYER, now, rng)
     return RedirectResponse(_page_url(session_id), status_code=303)
 
 

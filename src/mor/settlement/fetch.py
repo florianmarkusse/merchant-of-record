@@ -21,6 +21,7 @@ once by the PSP's own id. Decoding is the inbox's, in any order: nothing
 here waits for a page to be decoded.
 """
 
+import random
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -126,7 +127,11 @@ class _Cursor:
 
 
 async def start_settlement_reading(
-    conn: Connection, account_id: PspAccountId, actor: Actor, now: datetime
+    conn: Connection,
+    account_id: PspAccountId,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
 ) -> bool:
     """An account's first look, now; each look schedules the next. The
     cursor's insert is the guard: an account already reading is left as
@@ -140,7 +145,9 @@ async def start_settlement_reading(
     )
     if await cur.fetchone() is None:
         return False
-    await append_fact(conn, PspSettlementDueV1(psp_account_id=account_id), actor, now)
+    await append_fact(
+        conn, PspSettlementDueV1(psp_account_id=account_id), actor, now, rng
+    )
     return True
 
 
@@ -161,7 +168,7 @@ async def _lock_cursor(conn: Connection, account_id: PspAccountId) -> _Cursor:
 
 
 async def prepare_fetch(
-    conn: Connection, account_id: PspAccountId, now: datetime
+    conn: Connection, account_id: PspAccountId, now: datetime, rng: random.Random
 ) -> NoCall | SettlementCall:
     account = await read_psp_account(conn, account_id)
     assert account is not None, f"no psp account {account_id}"
@@ -211,18 +218,19 @@ async def complete_fetch(
     call: SettlementCall,
     answer: SettlementAnswer,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater | Again:
     """`call` is the read as one union; each answer holds it typed."""
     await _lock_cursor(conn, account_id)
     match answer:
         case ListAnswer(call=call, result=result):
-            return await _listed(conn, account_id, call, result, now)
+            return await _listed(conn, account_id, call, result, now, rng)
         case FileAnswer(call=call, result=result):
-            return await _file_fetched(conn, account_id, call, result, now)
+            return await _file_fetched(conn, account_id, call, result, now, rng)
         case PayoutAnswer(call=call, result=result):
-            return await _payout_fetched(conn, account_id, call, result, now)
+            return await _payout_fetched(conn, account_id, call, result, now, rng)
         case LinesAnswer(call=call, result=result):
-            return await _lines_fetched(conn, account_id, call, result, now)
+            return await _lines_fetched(conn, account_id, call, result, now, rng)
 
 
 def _retry(failure: Unavailable | OutcomeUnknown | UndecodableBody) -> RetryLater:
@@ -236,14 +244,18 @@ def _retry(failure: Unavailable | OutcomeUnknown | UndecodableBody) -> RetryLate
             return RetryLater(f"settlement answer: {detail}")
 
 
-async def _look_now(conn: Connection, account_id: PspAccountId, now: datetime) -> None:
+async def _look_now(
+    conn: Connection, account_id: PspAccountId, now: datetime, rng: random.Random
+) -> None:
     """There is more to read: the next look now, in a delivery of its own."""
     await append_fact(
-        conn, PspSettlementDueV1(psp_account_id=account_id), SCHEDULER, now
+        conn, PspSettlementDueV1(psp_account_id=account_id), SCHEDULER, now, rng
     )
 
 
-async def _look_later(conn: Connection, account: PspAccount, now: datetime) -> None:
+async def _look_later(
+    conn: Connection, account: PspAccount, now: datetime, rng: random.Random
+) -> None:
     """Nothing more to read now: the next look after the account's
     interval."""
     await append_fact(
@@ -251,6 +263,7 @@ async def _look_later(conn: Connection, account: PspAccount, now: datetime) -> N
         PspSettlementDueV1(psp_account_id=account.id),
         SCHEDULER,
         now,
+        rng,
         deliver_at=now + account.settlement_interval,
     )
 
@@ -261,11 +274,12 @@ async def _listed(
     list_call: ListCall,
     result: SettlementListResult | UndecodableBody,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater | Again:
     match result:
         case SettlementList(names=names):
             if not names:
-                await _look_later(conn, list_call.account, now)
+                await _look_later(conn, list_call.account, now, rng)
                 return Done(Applied())
             phase: ReadPhase | None = None
             match list_call.account.settlement_mode:
@@ -305,14 +319,15 @@ async def _file_fetched(
     file_call: FileCall,
     result: SettlementFileResult | UndecodableBody,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater:
     match result:
         case SettlementFile(body=body):
             await store_inbox(
-                conn, account_id, InboundMode.SETTLEMENT_FILE, body, None, now
+                conn, account_id, InboundMode.SETTLEMENT_FILE, body, None, now, rng
             )
             await _read_whole(conn, account_id, file_call.name)
-            await _look_now(conn, account_id, now)
+            await _look_now(conn, account_id, now, rng)
             return Done(Applied())
         case Unavailable() | OutcomeUnknown() | UndecodableBody():
             return _retry(result)
@@ -324,6 +339,7 @@ async def _payout_fetched(
     payout_call: PayoutCall,
     result: PayoutResult | UndecodableBody,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater:
     match result:
         case PayoutObject(body=body, lines_ready=lines_ready):
@@ -334,10 +350,11 @@ async def _payout_fetched(
                 body,
                 payout_call.payout_id,
                 now,
+                rng,
             )
             if not lines_ready:
                 # Its lines are not all listed yet: look again later.
-                await _look_later(conn, payout_call.account, now)
+                await _look_later(conn, payout_call.account, now, rng)
                 return Done(Applied())
             await conn.execute(
                 """
@@ -347,7 +364,7 @@ async def _payout_fetched(
                 """,
                 (ReadPhase.LINES, account_id),
             )
-            await _look_now(conn, account_id, now)
+            await _look_now(conn, account_id, now, rng)
             return Done(Applied())
         case Unavailable() | OutcomeUnknown() | UndecodableBody():
             return _retry(result)
@@ -359,6 +376,7 @@ async def _lines_fetched(
     lines_call: LinesCall,
     result: LinesResult | UndecodableBody,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater:
     match result:
         case LinesPage(body=body, last_line_id=last_line_id, has_more=has_more):
@@ -371,6 +389,7 @@ async def _lines_fetched(
                 body,
                 lines_call.payout_id,
                 now,
+                rng,
             )
             if has_more:
                 await conn.execute(
@@ -380,7 +399,7 @@ async def _lines_fetched(
                 )
             else:
                 await _read_whole(conn, account_id, lines_call.payout_id)
-            await _look_now(conn, account_id, now)
+            await _look_now(conn, account_id, now, rng)
             return Done(Applied())
         case Unavailable() | OutcomeUnknown() | UndecodableBody():
             return _retry(result)

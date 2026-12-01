@@ -3,6 +3,7 @@ duty vendor in-process (docs/plan-quote.md §3, 4b-2): asked once per
 combination, every call counted, each answer stored beside our own row."""
 
 import asyncio
+import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -50,9 +51,11 @@ class Setup:
     http: httpx2.AsyncClient
     network: RefusingTransport
     worker: Connection
+    rng: random.Random
 
 
 async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> None:
+    rng = random.Random(1)
     network = RefusingTransport(
         httpx2.ASGITransport(app=make_app(url, lambda: NOW, hang_a_minute))
     )
@@ -68,13 +71,15 @@ async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> Non
                 ProviderAccountKind.FAKE,
                 "http://fake/_fake/duty/acct",
                 timedelta(milliseconds=200),
+                NOW,
+                rng,
             )
-        await body(Setup(url=url, http=http, network=network, worker=worker))
+        await body(Setup(url=url, http=http, network=network, worker=worker, rng=rng))
 
 
 async def _ask(setup: Setup, question: RateQuestion = T_SHIRT) -> DutyLookupId:
     async with await connect(setup.url) as conn, transaction(conn):
-        asked = await request_duty_rate(conn, "acme", question, ACTOR, NOW)
+        asked = await request_duty_rate(conn, "acme", question, ACTOR, NOW, setup.rng)
     assert not isinstance(asked, NoVendorAccount)
     return asked
 
@@ -126,11 +131,11 @@ async def _vendor_rate(setup: Setup, hs_prefix: HsCode, duty: str, tax: str) -> 
     assert response.status_code == 204
 
 
-async def _load_market(url: str) -> None:
+async def _load_market(url: str, rng: random.Random) -> None:
     market = parse(market_texts(SG_GST + TH_BORDER, hs_rows=TH_HS))
     assert not isinstance(market, list)
     async with await connect(url) as conn, transaction(conn):
-        await load_market(conn, market, "test", ACTOR, NOW)
+        await load_market(conn, market, "test", ACTOR, NOW, rng)
 
 
 def test_a_combination_is_asked_once_and_its_rates_stored(database_url: str) -> None:
@@ -138,9 +143,9 @@ def test_a_combination_is_asked_once_and_its_rates_stored(database_url: str) -> 
         first = await _ask(setup)
         again = await _ask(setup)
         assert again == first
-        await drain_once(setup.worker, setup.http, ENV, NOW)
+        await drain_once(setup.worker, setup.http, ENV, NOW, setup.rng)
         await _ask(setup)
-        await drain_once(setup.worker, setup.http, ENV, NOW)
+        await drain_once(setup.worker, setup.http, ENV, NOW, setup.rng)
 
         lookup = await _lookup(setup)
         assert lookup.state == LookupState.ANSWERED and lookup.calls == 1
@@ -159,10 +164,10 @@ def test_a_combination_is_asked_once_and_its_rates_stored(database_url: str) -> 
 
 def test_an_answer_that_differs_from_our_row_is_recorded(database_url: str) -> None:
     async def body(setup: Setup) -> None:
-        await _load_market(setup.url)
+        await _load_market(setup.url, setup.rng)
         await _vendor_rate(setup, HsCode("6109"), "25%", "7%")
         lookup_id = await _ask(setup)
-        await drain_once(setup.worker, setup.http, ENV, NOW)
+        await drain_once(setup.worker, setup.http, ENV, NOW, setup.rng)
 
         lookup = await _lookup(setup)
         duty = _answer(lookup, Charge.DUTY)
@@ -190,14 +195,16 @@ def test_a_lost_answer_is_asked_again_and_every_call_counted(
     async def body(setup: Setup) -> None:
         await _ask(setup)
         await _fault(setup, "timeout_after_work")
-        await drain_once(setup.worker, setup.http, ENV, NOW)
+        await drain_once(setup.worker, setup.http, ENV, NOW, setup.rng)
         assert (await _lookup(setup)).state == LookupState.REQUESTED
 
         setup.network.refuse_next = 1
-        await drain_once(setup.worker, setup.http, ENV, LATER)
+        await drain_once(setup.worker, setup.http, ENV, LATER, setup.rng)
         assert (await _lookup(setup)).state == LookupState.REQUESTED
 
-        await drain_once(setup.worker, setup.http, ENV, LATER + timedelta(hours=1))
+        await drain_once(
+            setup.worker, setup.http, ENV, LATER + timedelta(hours=1), setup.rng
+        )
         lookup = await _lookup(setup)
         assert lookup.state == LookupState.ANSWERED
         # Three calls counted; the refused one never reached the vendor.
@@ -220,7 +227,7 @@ def test_an_unknown_code_or_an_unreadable_answer_ends_the_lookup(
     async def body(setup: Setup) -> None:
         lookup_id = await _ask(setup)
         await _fault(setup, fault)
-        await drain_once(setup.worker, setup.http, ENV, NOW)
+        await drain_once(setup.worker, setup.http, ENV, NOW, setup.rng)
         lookup = await _lookup(setup)
         assert lookup.state == state and lookup.answers == ()
         facts = await _facts(setup, lookup_id)
@@ -233,7 +240,7 @@ def test_a_rate_by_weight_is_stored_as_the_vendor_wrote_it(database_url: str) ->
     async def body(setup: Setup) -> None:
         await _ask(setup)
         await _fault(setup, "specific_duty")
-        await drain_once(setup.worker, setup.http, ENV, NOW)
+        await drain_once(setup.worker, setup.http, ENV, NOW, setup.rng)
         lookup = await _lookup(setup)
         duty = _answer(lookup, Charge.DUTY)
         assert duty.formula == "2.00 USD/kg" and duty.rate is None
@@ -244,7 +251,9 @@ def test_a_rate_by_weight_is_stored_as_the_vendor_wrote_it(database_url: str) ->
 def test_a_vendor_without_an_account_here_cannot_be_asked(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn:
-            asked = await request_duty_rate(conn, "other", T_SHIRT, ACTOR, NOW)
+            asked = await request_duty_rate(
+                conn, "other", T_SHIRT, ACTOR, NOW, setup.rng
+            )
         assert asked == NoVendorAccount("other")
 
     asyncio.run(_with_setup(database_url, body))

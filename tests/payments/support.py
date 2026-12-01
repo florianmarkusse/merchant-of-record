@@ -5,6 +5,7 @@ would on its dashboard; and the steps the page tests take. Every person
 and address here is made up."""
 
 import html
+import random
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -112,6 +113,7 @@ async def make_shop(
     url: str,
     control: httpx2.AsyncClient,
     wiring: Wiring,
+    rng: random.Random,
     name: str = "acct",
     market: MarketSet | None = None,
 ) -> Shop:
@@ -119,13 +121,13 @@ async def make_shop(
     PSP account routed by default."""
     async with await connect(url) as conn, transaction(conn):
         await load_market(
-            conn, quote_market() if market is None else market, "test", ACTOR, NOW
+            conn, quote_market() if market is None else market, "test", ACTOR, NOW, rng
         )
         seller = await create_merchant(
-            conn, "Test Shop Co.", "Test Shop", CountryCode("VN"), 100, ACTOR, NOW
+            conn, "Test Shop Co.", "Test Shop", CountryCode("VN"), 100, ACTOR, NOW, rng
         )
-        await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW)
-        await set_kyb_state(conn, seller.id, KybState.APPROVED, ACTOR, NOW)
+        await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW, rng)
+        await set_kyb_state(conn, seller.id, KybState.APPROVED, ACTOR, NOW, rng)
         account = await create_psp_account(
             conn,
             name,
@@ -140,8 +142,9 @@ async def make_shop(
             SECRET,
             wiring.settlement_mode,
             NOW,
+            rng,
         )
-        await add_route(conn, account.id, None, None, NOW, ACTOR, NOW)
+        await add_route(conn, account.id, None, None, NOW, ACTOR, NOW, rng)
     pushes = wiring.status_mode != StatusMode.POLL
     response = await control.post(
         f"http://mor/_fake/psp/{name}/setup",
@@ -165,6 +168,7 @@ async def quoted_session(
     url: str,
     merchant_id: MerchantId,
     price: Money,
+    rng: random.Random,
     now: datetime = NOW,
     after_payment: AfterPayment = AfterPayment.OUR_PAGE,
     buyer: dict[str, str] = SG_ADDRESS,
@@ -175,7 +179,7 @@ async def quoted_session(
     async with await connect(url) as conn:
         async with transaction(conn):
             classification_id = await classify(
-                conn, merchant_id, SKU, HS_CODE, ACTOR, now
+                conn, merchant_id, SKU, HS_CODE, ACTOR, now, rng
             )
             session = await create_session(
                 conn,
@@ -190,10 +194,11 @@ async def quoted_session(
                 ),
                 ACTOR,
                 now,
+                rng,
             )
             address = parse_address(buyer, frozenset({CountryCode("SG")}))
             assert not isinstance(address, dict), address
-            await submit_address(conn, session.id, address, ENV, now)
+            await submit_address(conn, session.id, address, ENV, now, rng)
         quoted = await session_by_id(conn, session.id)
         assert quoted is not None and quoted.quote_id is not None
         quote = await read_quote(conn, quoted.quote_id)
@@ -224,6 +229,7 @@ class Setup:
     shop: Shop
     session_id: CheckoutSessionId
     option: str
+    rng: random.Random
 
     @property
     def page(self) -> str:
@@ -238,18 +244,20 @@ async def with_setup(
     after_payment: AfterPayment = AfterPayment.OUR_PAGE,
     buyer: dict[str, str] = SG_ADDRESS,
 ) -> None:
+    rng = random.Random(1)
     clock = [NOW]
-    wired = wire(url, lambda: clock[0])
+    wired = wire(url, lambda: clock[0], lambda: rng)
     try:
-        shop = await make_shop(url, wired.control, wiring)
+        shop = await make_shop(url, wired.control, wiring, rng)
         session_id, option = await quoted_session(
-            url, shop.merchant_id, price, NOW, after_payment, buyer
+            url, shop.merchant_id, price, rng, NOW, after_payment, buyer
         )
         await body(
             Setup(
                 url=url,
                 wired=wired,
                 clock=clock,
+                rng=rng,
                 shop=shop,
                 session_id=session_id,
                 option=option,
@@ -272,9 +280,13 @@ async def drain(setup: Setup, rounds: int = 20) -> None:
     """Run the worker until idle, moving the clock past any retry's wait."""
     async with await connect(setup.url) as worker:
         for _ in range(rounds):
-            if not await drain_once(worker, setup.wired.http, ENV, setup.clock[0]):
+            if not await drain_once(
+                worker, setup.wired.http, ENV, setup.clock[0], setup.rng
+            ):
                 setup.clock[0] += timedelta(minutes=2)
-                if not await drain_once(worker, setup.wired.http, ENV, setup.clock[0]):
+                if not await drain_once(
+                    worker, setup.wired.http, ENV, setup.clock[0], setup.rng
+                ):
                     return
 
 
@@ -326,7 +338,7 @@ async def drain_all_but_invoices(setup: Setup) -> None:
                 if candidate.consumer == ConsumerName.INVOICE_ISSUE:
                     continue
                 result = await run_one(
-                    worker, setup.wired.http, ENV, candidate, setup.clock[0]
+                    worker, setup.wired.http, ENV, candidate, setup.clock[0], setup.rng
                 )
                 assert not isinstance(result, Failed), result
                 ran = True

@@ -14,6 +14,7 @@ its transactions under the lookup's row lock (they never commit), `ask`
 with no transaction open and no connection.
 """
 
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -37,7 +38,14 @@ from mor.duties.port import (
     VendorRates,
 )
 from mor.duties.records import LookupState, StoredAnswer, VendorLookup
-from mor.ids import CountryCode, DutyLookupId, DutyVendorAccountId, HsCode, MarketLoadId
+from mor.ids import (
+    CountryCode,
+    DutyLookupId,
+    DutyVendorAccountId,
+    HsCode,
+    MarketLoadId,
+    new_uuid7,
+)
 from mor.markets.records import Charge, MarketSet
 from mor.markets.store import latest_load, read_market
 from mor.messaging.facts import (
@@ -118,8 +126,10 @@ async def create_vendor_account(
     kind: ProviderAccountKind,
     base_url: str,
     timeout: timedelta,
+    now: datetime,
+    rng: random.Random,
 ) -> DutyVendorAccountId:
-    account_id = DutyVendorAccountId(uuid.uuid7())
+    account_id = DutyVendorAccountId(new_uuid7(now, rng))
     await conn.execute(
         """
         INSERT INTO duty_vendor_account
@@ -166,6 +176,7 @@ async def request_duty_rate(
     question: RateQuestion,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> DutyLookupId | NoVendorAccount:
     """The lookup for this combination, asked for the first time if new.
     Insert first; a conflict means it was asked before, and that lookup is
@@ -182,7 +193,7 @@ async def request_duty_rate(
         RETURNING id
         """,
         (
-            uuid.uuid7(),
+            new_uuid7(now, rng),
             vendor_name,
             question.destination,
             question.origin,
@@ -194,7 +205,9 @@ async def request_duty_rate(
     row = await cur.fetchone()
     if row is not None:
         lookup_id: DutyLookupId = row[0]
-        await append_fact(conn, DutyRateNeededV1(duty_lookup_id=lookup_id), actor, now)
+        await append_fact(
+            conn, DutyRateNeededV1(duty_lookup_id=lookup_id), actor, now, rng
+        )
         return lookup_id
     # The insert conflicted, so the lookup exists.
     found = await one_value(
@@ -292,7 +305,7 @@ async def _lock_lookup(conn: Connection, lookup_id: DutyLookupId) -> _LookupRow:
 
 
 async def prepare_ask(
-    conn: Connection, lookup_id: DutyLookupId, now: datetime
+    conn: Connection, lookup_id: DutyLookupId, now: datetime, rng: random.Random
 ) -> NoCall | AskCall:
     lookup = await _lock_lookup(conn, lookup_id)
     if lookup.state != LookupState.REQUESTED:
@@ -321,18 +334,19 @@ async def complete_ask(
     call: AskCall,
     result: AskResult,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater:
     lookup = await _lock_lookup(conn, lookup_id)
     if lookup.state != LookupState.REQUESTED:
         return Done(Stale())
     match result:
         case VendorRates():
-            await _store_answers(conn, lookup, result, now)
+            await _store_answers(conn, lookup, result, now, rng)
             return Done(Applied())
         case UnknownCode():
             await _set_state(conn, lookup.id, LookupState.UNKNOWN_CODE, None, now)
             await append_fact(
-                conn, DutyRateUnknownCodeV1(duty_lookup_id=lookup.id), ACTOR, now
+                conn, DutyRateUnknownCodeV1(duty_lookup_id=lookup.id), ACTOR, now, rng
             )
             return Done(Applied())
         case UndecodableBody(detail=detail):
@@ -342,6 +356,7 @@ async def complete_ask(
                 DutyRateNeedsPersonV1(duty_lookup_id=lookup.id, detail=detail),
                 ACTOR,
                 now,
+                rng,
             )
             return Done(Applied())
         case Unavailable(detail=detail):
@@ -373,7 +388,11 @@ async def _market_in_force(
 
 
 async def _store_answers(
-    conn: Connection, lookup: _LookupRow, rates: VendorRates, now: datetime
+    conn: Connection,
+    lookup: _LookupRow,
+    rates: VendorRates,
+    now: datetime,
+    rng: random.Random,
 ) -> None:
     """Each charge's answer next to our own standard row in the load in
     force, and a `duty_rate_disagreed` where both are rates and differ."""
@@ -431,9 +450,10 @@ async def _store_answers(
                 ),
                 ACTOR,
                 now,
+                rng,
             )
     await _set_state(conn, lookup.id, LookupState.ANSWERED, None, now)
-    await append_fact(conn, DutyRateFoundV1(duty_lookup_id=lookup.id), ACTOR, now)
+    await append_fact(conn, DutyRateFoundV1(duty_lookup_id=lookup.id), ACTOR, now, rng)
 
 
 # --- agreement --------------------------------------------------------------

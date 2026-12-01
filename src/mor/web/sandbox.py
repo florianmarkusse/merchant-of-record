@@ -20,6 +20,7 @@ fake's tables. The echo part is transitional with the echo flow; the PSP
 settlement part stays.
 """
 
+import random
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -407,7 +408,10 @@ async def show(request: Request, database_url: str) -> Response:
 
 
 async def create_job(
-    request: Request, database_url: str, clock: Callable[[], datetime]
+    request: Request,
+    database_url: str,
+    clock: Callable[[], datetime],
+    make_rng: Callable[[], random.Random],
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
@@ -416,13 +420,16 @@ async def create_job(
         return Response("bad form", status_code=400)
     async with await connect(database_url) as conn, transaction(conn):
         job_id = await create_echo_job(
-            conn, form.account_id, form.message, PERSON, clock()
+            conn, form.account_id, form.message, PERSON, clock(), make_rng()
         )
     return _back(f"created job {job_id}")
 
 
 async def record_by_hand(
-    request: Request, database_url: str, clock: Callable[[], datetime]
+    request: Request,
+    database_url: str,
+    clock: Callable[[], datetime],
+    make_rng: Callable[[], random.Random],
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
@@ -432,7 +439,7 @@ async def record_by_hand(
     now = clock()
     async with await connect(database_url) as conn, transaction(conn):
         recorded = await record_manual_event(
-            conn, form.job_id, EventKind(form.kind), now, PERSON, now
+            conn, form.job_id, EventKind(form.kind), now, PERSON, now, make_rng()
         )
     if isinstance(recorded, JobNotFound):
         return _back(f"no job {form.job_id}")

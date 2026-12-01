@@ -599,9 +599,9 @@ merchant ourselves until the dashboard exists.
   the second (`2026-11-18T09:30:00Z`), through `mor.dates.format_instant`.
 
 **Ids in the API.** The prefix plus the uuid7 in hex: `cs_…` for sessions
-and `mer_…` for merchants. The database keeps the uuid. The ids sort by
-time and are unguessable enough for a bearer link (uuid7 has 74 random
-bits).
+and `mer_…` for merchants. The database keeps the uuid. The ids are
+unguessable enough for a bearer link (`new_uuid7` has 74 random bits, from
+the operating system in prod).
 
 **`POST /v1/checkout_sessions`.**
 - Body: `lines`, `parcel`, `merchant_reference?`, `return_url`,

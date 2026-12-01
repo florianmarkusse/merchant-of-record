@@ -23,13 +23,12 @@ def _client(database_url: str) -> httpx2.AsyncClient:
     )
 
 
-def test_a_cut_lists_payments_made_at_one_moment_in_reference_order(
+def test_a_cut_lists_payments_made_at_one_moment_in_the_order_they_were_made(
     database_url: str,
 ) -> None:
     # A fuzzer replays the same draws and must meet the same lines in the
-    # same order; the fake's own payment ids are random, so they cannot
-    # break a tie between payments made at one moment of the test clock.
-    references = [f"attempt-{number}" for number in range(8)]
+    # same order; a reference is the caller's id, which has no order.
+    references = [f"attempt-{number}" for number in (3, 7, 0, 5, 1, 6, 2, 4)]
 
     async def scenario() -> list[str]:
         async with _client(database_url) as http:

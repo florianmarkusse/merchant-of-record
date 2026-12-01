@@ -4,6 +4,7 @@ matching rule pairs only by a whole reference with one candidate on each
 side, and the decoder turns any bytes into transactions or a typed error,
 reading the bank's decimals exactly."""
 
+import random
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
@@ -76,7 +77,13 @@ def test_an_entry_puts_what_the_bank_shows_in_bank_against_suspense(
     amount: int,
 ) -> None:
     entry = bank_entry(
-        BANK, BankTransactionId("txn-1"), Money(amount, Currency.SGD), DAY, ACTOR, NOW
+        BANK,
+        BankTransactionId("txn-1"),
+        Money(amount, Currency.SGD),
+        DAY,
+        ACTOR,
+        NOW,
+        random.Random(0),
     )
     assert _moved(entry, Bank(BANK)) == amount
     assert _moved(entry, BankSuspense(BANK)) == -amount
@@ -95,6 +102,7 @@ def test_a_match_moves_what_arrived_from_suspense_to_clear_the_transit(
         DAY,
         ACTOR,
         NOW,
+        random.Random(0),
     )
     assert _moved(entry, BankSuspense(BANK)) == arrived
     assert _moved(entry, PayoutInTransit(PSP)) == -arrived

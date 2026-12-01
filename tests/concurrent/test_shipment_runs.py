@@ -193,7 +193,7 @@ class _Shipments:
 
 
 async def _make_accounts(
-    rng: random.Random, control: httpx2.AsyncClient
+    rng: random.Random, control: httpx2.AsyncClient, ids: random.Random
 ) -> list[_Account]:
     """One account per carrier, two guards and two tracking modes apart."""
     guards = rng.sample(GUARDS, 2)
@@ -211,6 +211,8 @@ async def _make_accounts(
                 VENDOR_TIMEOUT,
                 timedelta(hours=24),
                 PriceExpiry.CARRIER_FIRST,
+                RUN_START,
+                ids,
                 book_guard=guard,
                 tracking_mode=mode,
                 webhook_secret=WEBHOOK_SECRET,
@@ -250,6 +252,7 @@ async def _pay(state: _Shipments, session: _Session) -> None:
             "http://mor/c/back",
             ACTOR,
             state.run.clock[0],
+            state.run.rng,
         )
 
 
@@ -402,7 +405,12 @@ async def _fetch_page(state: _Shipments, label: _Tracked, account: _Account) -> 
     assert page.status_code == 200, page.text
     async with await connect(TEST_URL) as conn, transaction(conn):
         await store_inbox(
-            conn, account.id, CarrierTrackingMode.POLL, page.content, state.run.clock[0]
+            conn,
+            account.id,
+            CarrierTrackingMode.POLL,
+            page.content,
+            state.run.clock[0],
+            state.run.rng,
         )
 
 
@@ -428,21 +436,25 @@ async def _a_local_step_crashes(state: _Shipments) -> None:
         if isinstance(consumer_kind(candidate.consumer), Local):
             local.append(candidate)
     if local:
-        await crash_in_a_local_step(state.rng.choice(local), state.run.clock[0])
+        await crash_in_a_local_step(
+            state.rng.choice(local), state.run.clock[0], state.run.rng
+        )
 
 
 async def _a_fact_is_met_again(state: _Shipments) -> None:
     async with await connect(TEST_URL) as conn:
         handled = await handled_locally(conn)
     if handled:
-        await meet_again(state.rng.choice(handled), state.run.clock[0])
+        await meet_again(state.rng.choice(handled), state.run.clock[0], state.run.rng)
 
 
 async def _stuck() -> list[ShipmentId]:
     async with await connect(TEST_URL) as conn:
         cur = await conn.execute(
             "SELECT id FROM shipment"
-            " WHERE booking_state IN ('label_failed', 'needs_person') ORDER BY id"
+            " WHERE booking_state IN ('label_failed', 'needs_person')"
+            " ORDER BY (SELECT min(o.seq) FROM outbox o"
+            "           WHERE o.aggregate_id = shipment.id)"
         )
         rows = await cur.fetchall()
     found: list[ShipmentId] = []
@@ -453,7 +465,7 @@ async def _stuck() -> list[ShipmentId]:
 
 async def _book_again(state: _Shipments, shipment_id: ShipmentId) -> None:
     async with await connect(TEST_URL) as conn, transaction(conn):
-        await book_again(conn, shipment_id, ACTOR, state.run.clock[0])
+        await book_again(conn, shipment_id, ACTOR, state.run.clock[0], state.run.rng)
 
 
 async def _act(state: _Shipments, action: str) -> None:
@@ -613,9 +625,12 @@ async def _reached(state: _Shipments) -> set[str]:
 
 async def _one_run(seed: int) -> None:
     rng = random.Random(seed)
+    # The ids come from a source of their own: how many are made depends on
+    # the timing, and the driver's actions must not.
+    ids = random.Random(rng.getrandbits(64))
     await empty_tables(TEST_URL)
     clock = [RUN_START]
-    wired = wire(TEST_URL, lambda: clock[0])
+    wired = wire(TEST_URL, lambda: clock[0], lambda: ids)
     try:
         shop = await make_shop(
             TEST_URL,
@@ -625,9 +640,10 @@ async def _one_run(seed: int) -> None:
                 capture_mode=CaptureMode.SALE,
                 guard=DuplicateGuard.VENDOR_CONSTRAINT,
             ),
+            ids,
             market=quote_market({"services": SERVICES}),
         )
-        accounts = await _make_accounts(rng, wired.control)
+        accounts = await _make_accounts(rng, wired.control, ids)
         sessions: list[_Session] = []
         for _ in range(SESSIONS):
             refuse = rng.random() < 0.25
@@ -636,13 +652,14 @@ async def _one_run(seed: int) -> None:
                 TEST_URL,
                 shop.merchant_id,
                 SGD_PRICE,
+                ids,
                 clock[0],
                 buyer=REFUSED_ADDRESS if refuse else SG_ADDRESS,
                 service=service,
             )
             sessions.append(_Session(id=session_id, option=option, refused=refuse))
         state = _Shipments(
-            run=Run(url=TEST_URL, http=wired.http, clock=clock),
+            run=Run(url=TEST_URL, http=wired.http, clock=clock, rng=ids),
             network=wired.network,
             control=wired.control,
             rng=rng,

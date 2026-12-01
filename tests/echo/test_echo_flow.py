@@ -3,6 +3,7 @@ each result kind, and each duplicate guard after a lost answer or a crash
 between commits (docs/plan-messaging.md §9)."""
 
 import asyncio
+import random
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -56,9 +57,11 @@ class Setup:
     http: httpx2.AsyncClient
     network: RefusingTransport
     worker: Connection
+    rng: random.Random
 
 
 async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> None:
+    rng = random.Random(1)
     network = RefusingTransport(
         httpx2.ASGITransport(app=make_app(url, NO_HTTP, hang_a_minute))
     )
@@ -66,7 +69,7 @@ async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> Non
         httpx2.AsyncClient(transport=network) as http,
         await connect(url) as worker,
     ):
-        await body(Setup(url=url, http=http, network=network, worker=worker))
+        await body(Setup(url=url, http=http, network=network, worker=worker, rng=rng))
 
 
 async def _job(setup: Setup, provider: EchoProvider) -> uuid.UUID:
@@ -77,7 +80,7 @@ async def _job(setup: Setup, provider: EchoProvider) -> uuid.UUID:
             f"http://fake/_fake/echo/{FLAVOUR[provider]}/acct",
             timedelta(milliseconds=200),
         )
-        job_id = await create_echo_job(conn, account_id, "hello", ACTOR, NOW)
+        job_id = await create_echo_job(conn, account_id, "hello", ACTOR, NOW, setup.rng)
     return job_id
 
 
@@ -124,7 +127,7 @@ async def _facts(setup: Setup, job_id: uuid.UUID) -> list[str]:
 
 
 async def _drain(setup: Setup, now: datetime) -> list[object]:
-    return list(await drain_once(setup.worker, setup.http, ENV, now))
+    return list(await drain_once(setup.worker, setup.http, ENV, now, setup.rng))
 
 
 async def _crash_after_prepare(setup: Setup) -> None:
@@ -132,7 +135,7 @@ async def _crash_after_prepare(setup: Setup) -> None:
     candidates = await find_candidates(setup.worker, NOW, 10)
     assert len(candidates) == 1
     assert await crash_around_a_call(
-        candidates[0], False, setup.http, setup.network, NOW
+        candidates[0], False, setup.http, setup.network, NOW, setup.rng
     )
 
 
@@ -266,7 +269,9 @@ def test_keyed_crash_after_prepare_sends_once(database_url: str) -> None:
 def test_a_fake_provider_is_refused_in_prod(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         job_id = await _job(setup, EchoProvider.FAKE_KEYED)
-        results = await drain_once(setup.worker, setup.http, Environment.PROD, NOW)
+        results = await drain_once(
+            setup.worker, setup.http, Environment.PROD, NOW, setup.rng
+        )
         assert len(results) == 1 and isinstance(results[0], Failed)
         assert "AccountNotAllowed" in results[0].error
         assert await _vendor_echoes(setup, job_id) == []

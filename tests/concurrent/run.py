@@ -42,6 +42,7 @@ class Run:
     url: str
     http: httpx2.AsyncClient
     clock: list[datetime]
+    rng: random.Random  # what the run's ids and tokens come from
     stop: asyncio.Event = field(default_factory=asyncio.Event)
     failed: list[Failed] = field(default_factory=list[Failed])
     crashes: int = 0
@@ -76,7 +77,7 @@ async def _worker(run: Run) -> None:
             while not run.stop.is_set():
                 ran = False
                 for result in await drain_once(
-                    conn, run.http, ENV, run.clock[0], limit=10
+                    conn, run.http, ENV, run.clock[0], run.rng, limit=10
                 ):
                     if isinstance(result, Failed):
                         run.failed.append(result)

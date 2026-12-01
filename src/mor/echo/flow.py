@@ -15,6 +15,7 @@ exercises the same machinery (slice 5), unless it serves something else.
 job's row lock and never commit; `call` runs with no transaction open.
 """
 
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -174,7 +175,12 @@ async def create_echo_account(
 
 
 async def create_echo_job(
-    conn: Connection, account_id: uuid.UUID, message: str, actor: Actor, now: datetime
+    conn: Connection,
+    account_id: uuid.UUID,
+    message: str,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
 ) -> uuid.UUID:
     job_id = uuid.uuid7()
     await conn.execute(
@@ -184,7 +190,7 @@ async def create_echo_job(
         """,
         (job_id, account_id, message, now, now),
     )
-    await append_fact(conn, EchoJobRequestedV1(echo_job_id=job_id), actor, now)
+    await append_fact(conn, EchoJobRequestedV1(echo_job_id=job_id), actor, now, rng)
     return job_id
 
 
@@ -344,7 +350,7 @@ async def _set_job(
 
 
 async def prepare(
-    conn: Connection, job_id: uuid.UUID, now: datetime
+    conn: Connection, job_id: uuid.UUID, now: datetime, rng: random.Random
 ) -> NoCall | EchoCall:
     job = await _lock_job(conn, job_id)
     account = await _account(conn, job.account_id)
@@ -423,6 +429,7 @@ async def complete(
     echo_call: EchoCall,
     answer: EchoAnswer,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater | Again:
     """`echo_call` is the call as one union; each answer holds it typed."""
     job = await _lock_job(conn, job_id)
@@ -430,13 +437,15 @@ async def complete(
     match answer:
         case SendAnswer():
             assert state == EchoJobState.REQUESTED, state
-            return await _complete_send(conn, job, answer.call, answer.result, now)
+            return await _complete_send(conn, job, answer.call, answer.result, now, rng)
         case FindAnswer():
             match state:
                 case EchoJobState.REQUESTED:
-                    return await _complete_lookup(conn, job, answer.result, now)
+                    return await _complete_lookup(conn, job, answer.result, now, rng)
                 case EchoJobState.DEDUPLICATING:
-                    return await _complete_dedupe_find(conn, job, answer.result, now)
+                    return await _complete_dedupe_find(
+                        conn, job, answer.result, now, rng
+                    )
                 case _:
                     raise AssertionError(f"find completed for a job {state}")
         case CancelAnswer():
@@ -445,27 +454,36 @@ async def complete(
 
 
 async def _echoed(
-    conn: Connection, job_id: uuid.UUID, echo_id: str, now: datetime
+    conn: Connection, job_id: uuid.UUID, echo_id: str, now: datetime, rng: random.Random
 ) -> Done:
     await _set_job(conn, job_id, EchoJobState.ECHOED, now, vendor_echo_id=echo_id)
     await append_fact(
-        conn, EchoJobEchoedV1(echo_job_id=job_id, vendor_echo_id=echo_id), ACTOR, now
+        conn,
+        EchoJobEchoedV1(echo_job_id=job_id, vendor_echo_id=echo_id),
+        ACTOR,
+        now,
+        rng,
     )
     return Done(Applied())
 
 
 async def _refused(
-    conn: Connection, job_id: uuid.UUID, reason: str, now: datetime
+    conn: Connection, job_id: uuid.UUID, reason: str, now: datetime, rng: random.Random
 ) -> Done:
     await _set_job(conn, job_id, EchoJobState.REFUSED, now, refusal=reason)
     await append_fact(
-        conn, EchoJobRefusedV1(echo_job_id=job_id, reason=reason), ACTOR, now
+        conn, EchoJobRefusedV1(echo_job_id=job_id, reason=reason), ACTOR, now, rng
     )
     return Done(Applied())
 
 
 async def _complete_send(
-    conn: Connection, job: _JobRow, send: SendCall, result: SendResult, now: datetime
+    conn: Connection,
+    job: _JobRow,
+    send: SendCall,
+    result: SendResult,
+    now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater | Again:
     request = await _latest_request(conn, job.id, EchoOperation.SEND)
     assert request is not None and request.id == send.request_id
@@ -493,7 +511,7 @@ async def _complete_send(
                     vendor_echo_id=echo_id,
                 )
                 return Again()
-            return await _echoed(conn, job.id, echo_id, now)
+            return await _echoed(conn, job.id, echo_id, now, rng)
         case Refused(reason=reason):
             await _finish_request(
                 conn, request.id, VendorRequestState.REFUSED, now, refusal=reason
@@ -504,7 +522,7 @@ async def _complete_send(
                     conn, job.id, EchoJobState.DEDUPLICATING, now, refusal=reason
                 )
                 return Again()
-            return await _refused(conn, job.id, reason, now)
+            return await _refused(conn, job.id, reason, now, rng)
         case Unavailable(detail=detail):
             await _unsend_request(conn, request.id)
             return RetryLater(f"unavailable: {detail}")
@@ -513,7 +531,11 @@ async def _complete_send(
 
 
 async def _complete_lookup(
-    conn: Connection, job: _JobRow, result: FindResult, now: datetime
+    conn: Connection,
+    job: _JobRow,
+    result: FindResult,
+    now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater:
     """Guard `none`: never resent, so the vendor holds at most one echo."""
     match result:
@@ -526,7 +548,7 @@ async def _complete_lookup(
                 # person decides; the request stays `sent`.
                 await _set_job(conn, job.id, EchoJobState.NEEDS_PERSON, now)
                 await append_fact(
-                    conn, EchoJobNeedsPersonV1(echo_job_id=job.id), ACTOR, now
+                    conn, EchoJobNeedsPersonV1(echo_job_id=job.id), ACTOR, now, rng
                 )
                 return Done(Applied())
             echo_id = echoes[0].echo_id
@@ -537,13 +559,17 @@ async def _complete_lookup(
                 now,
                 result_echo_id=echo_id,
             )
-            return await _echoed(conn, job.id, echo_id, now)
+            return await _echoed(conn, job.id, echo_id, now, rng)
         case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):
             return RetryLater(f"lookup: {detail}")
 
 
 async def _complete_dedupe_find(
-    conn: Connection, job: _JobRow, result: FindResult, now: datetime
+    conn: Connection,
+    job: _JobRow,
+    result: FindResult,
+    now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater | Again:
     match result:
         case Found(echoes=echoes):
@@ -566,9 +592,9 @@ async def _complete_dedupe_find(
                 )
                 return Again()
             if keep is not None:
-                return await _echoed(conn, job.id, keep, now)
+                return await _echoed(conn, job.id, keep, now, rng)
             assert job.refusal is not None
-            return await _refused(conn, job.id, job.refusal, now)
+            return await _refused(conn, job.id, job.refusal, now, rng)
         case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):
             return RetryLater(f"dedupe lookup: {detail}")
 

@@ -8,7 +8,7 @@ It proves the worker runs and reaches the database (`python -m mor.probe`
 after a deploy), and it is the flow the messaging fuzzer drives.
 """
 
-import uuid
+import random
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -17,7 +17,7 @@ from psycopg.rows import class_row
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection
 from mor.db.fetch import one_row
-from mor.ids import ProbeId
+from mor.ids import ProbeId, new_uuid7
 from mor.messaging.facts import ProbeEchoedV1, ProbeStartedV1
 from mor.messaging.outcome import Applied, ConsumerOutcome, Stale
 from mor.messaging.store import append_fact
@@ -43,13 +43,15 @@ def after_finish(state: ProbeState) -> ProbeState | Stale:
             return Stale()
 
 
-async def start_probe(conn: Connection, actor: Actor, now: datetime) -> ProbeId:
-    probe_id = ProbeId(uuid.uuid7())
+async def start_probe(
+    conn: Connection, actor: Actor, now: datetime, rng: random.Random
+) -> ProbeId:
+    probe_id = ProbeId(new_uuid7(now, rng))
     await conn.execute(
         "INSERT INTO probe (id, state, created_at) VALUES (%s, 'started', %s)",
         (probe_id, now),
     )
-    await append_fact(conn, ProbeStartedV1(probe_id=probe_id), actor, now)
+    await append_fact(conn, ProbeStartedV1(probe_id=probe_id), actor, now, rng)
     return probe_id
 
 
@@ -77,7 +79,9 @@ async def lock_probe(conn: Connection, probe_id: ProbeId) -> LockedProbe:
         return await one_row(cur, f"probe {probe_id}")
 
 
-async def echo(conn: Connection, probe: LockedProbe, now: datetime) -> ConsumerOutcome:
+async def echo(
+    conn: Connection, probe: LockedProbe, now: datetime, rng: random.Random
+) -> ConsumerOutcome:
     """Consumer `probe_echo`, on probe_started, the probe locked."""
     probe_id = probe.id
     match after_echo(probe.state):
@@ -93,6 +97,7 @@ async def echo(conn: Connection, probe: LockedProbe, now: datetime) -> ConsumerO
                 ProbeEchoedV1(probe_id=probe_id),
                 Actor(ActorKind.SYSTEM, "probe_echo"),
                 now,
+                rng,
             )
             return Applied()
 

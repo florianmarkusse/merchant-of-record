@@ -136,7 +136,9 @@ def test_a_credit_without_its_reference_stays_in_suspense_for_a_person(
             payout_id = SettlementPayoutId((await cur.fetchall())[0][0])
             account = await lock_bank_account(conn, bank.id)
             assert (
-                await link(conn, account, entry_id, payout_id, ACTOR, setup.clock[0])
+                await link(
+                    conn, account, entry_id, payout_id, ACTOR, setup.clock[0], setup.rng
+                )
                 == Linked()
             )
         assert await amount_in(setup, BankSuspense(bank.id)) == 0
@@ -146,7 +148,7 @@ def test_a_credit_without_its_reference_stays_in_suspense_for_a_person(
         async with await connect(setup.url) as conn, transaction(conn):
             account = await lock_bank_account(conn, bank.id)
             again = await link(
-                conn, account, entry_id, payout_id, ACTOR, setup.clock[0]
+                conn, account, entry_id, payout_id, ACTOR, setup.clock[0], setup.rng
             )
         assert isinstance(again, NotLinkable)
         assert await _matches(setup) == 1

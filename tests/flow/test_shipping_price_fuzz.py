@@ -19,6 +19,7 @@ After draining with faults off: no request is still open.
 
 import asyncio
 import os
+import random
 import uuid
 from collections.abc import Coroutine
 from dataclasses import dataclass
@@ -65,6 +66,7 @@ from mor.messaging.worker import (
     run_one,
 )
 from mor.provider_accounts import ProviderAccountKind
+from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
     TEST_URL,
@@ -126,12 +128,12 @@ class ShippingPriceFlow(RuleBasedStateMachine):
         self.loop = asyncio.new_event_loop()
         self.run(empty_tables(TEST_URL))
         self.now = T0
-        wired = wire(TEST_URL, lambda: self.now)
+        self.rng: random.Random  # drawn by the run's first action
+        wired = wire(TEST_URL, lambda: self.now, lambda: self.rng)
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
         self.worker: Connection = self.run(connect(TEST_URL))
-        self.run(self._set_up())
         # The model: the request each question has open, as an ask saw it.
         self.open: dict[PriceQuestion, ShippingPriceLookupId] = {}
         self.scripted: dict[str, int] = {}
@@ -143,7 +145,8 @@ class ShippingPriceFlow(RuleBasedStateMachine):
 
     def teardown(self) -> None:
         try:
-            self.run(self._drain_and_check())
+            if self.open:
+                self.run(self._drain_and_check())
         finally:
             self.run(self.http.aclose())
             self.run(self.control.aclose())
@@ -152,9 +155,13 @@ class ShippingPriceFlow(RuleBasedStateMachine):
 
     # --- actions ---------------------------------------------------------
 
-    @initialize(question=strategies.sampled_from(QUESTIONS))
-    def a_first_price_is_asked(self, question: PriceQuestion) -> None:
+    @initialize(rng=run_rngs(), question=strategies.sampled_from(QUESTIONS))
+    def a_first_price_is_asked(
+        self, rng: random.Random, question: PriceQuestion
+    ) -> None:
         """So a delivery is there to crash or fault from the first step."""
+        self.rng = rng
+        self.run(self._set_up())
         self.ask_for_a_price(question)
 
     @rule(question=strategies.sampled_from(QUESTIONS))
@@ -163,7 +170,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
             async with await connect(TEST_URL) as conn:
                 async with transaction(conn):
                     asked = await request_shipping_price(
-                        conn, question, ACTOR, self.now
+                        conn, question, ACTOR, self.now, self.rng
                     )
                 assert not isinstance(asked, NoCarrierAccount)
                 held = await read_price(conn, question)
@@ -184,7 +191,9 @@ class ShippingPriceFlow(RuleBasedStateMachine):
         candidate = self._draw_candidate(data)
         if candidate is None:
             return
-        result = self.run(run_one(self.worker, self.http, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+        )
         assert not isinstance(result, Failed), result
 
     @rule()
@@ -204,7 +213,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
             return  # a local step has no call to crash around
 
         crashed = crash_around_a_call(
-            candidate, with_call, self.http, self.network, self.now
+            candidate, with_call, self.http, self.network, self.now, self.rng
         )
         if self.run(crashed):
             self.counted_crashes += 1
@@ -230,7 +239,9 @@ class ShippingPriceFlow(RuleBasedStateMachine):
         if not handled:
             return
         candidate = data.draw(strategies.sampled_from(handled))
-        result = self.run(run_one(self.worker, self.http, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+        )
         assert result == Skipped("already_handled"), result
 
     @rule(seconds=strategies.integers(min_value=0, max_value=600))
@@ -360,6 +371,8 @@ class ShippingPriceFlow(RuleBasedStateMachine):
                 VENDOR_TIMEOUT,
                 VALID_FOR,
                 PriceExpiry.CARRIER_FIRST,
+                self.now,
+                self.rng,
             )
 
     async def _is_open(self, lookup_id: ShippingPriceLookupId) -> bool:
@@ -397,7 +410,9 @@ class ShippingPriceFlow(RuleBasedStateMachine):
             if not candidates:
                 return
             for candidate in candidates:
-                result = await run_one(self.worker, self.http, ENV, candidate, self.now)
+                result = await run_one(
+                    self.worker, self.http, ENV, candidate, self.now, self.rng
+                )
                 assert not isinstance(result, Failed), result
         raise AssertionError("the worker never caught up")
 

@@ -4,6 +4,7 @@ rows cannot be changed in place, and a country's rules follow its market
 status, the research status of its rates and their start dates."""
 
 import asyncio
+import random
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from fractions import Fraction
@@ -86,6 +87,7 @@ def test_any_landed_rates_text_gives_a_set_or_errors(text: str) -> None:
 
 def test_the_research_files_load_once_and_read_back_as_loaded(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     texts = read_texts(MARKETS_DIR)
     assert not isinstance(texts, list)
@@ -94,9 +96,9 @@ def test_the_research_files_load_once_and_read_back_as_loaded(
     async def body() -> None:
         async with await connect(database_url) as conn:
             async with transaction(conn):
-                first = await load_market(conn, market, "abc123", LOADER, NOW)
+                first = await load_market(conn, market, "abc123", LOADER, NOW, rng)
             async with transaction(conn):
-                again = await load_market(conn, market, "abc123", LOADER, NOW)
+                again = await load_market(conn, market, "abc123", LOADER, NOW, rng)
             assert isinstance(first, Loaded)
             assert again == Unchanged(first.load_id)
             stored = await read_market(conn, first.load_id)
@@ -120,14 +122,15 @@ def test_the_research_files_load_once_and_read_back_as_loaded(
 
 def test_an_edited_rate_is_a_new_load_showing_only_that_change(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     before = _market(market_texts(SG_GST))
     after = _market(market_texts(SG_GST.replace("percent,9,", "percent,10,", 1)))
 
     async def body() -> None:
         async with await connect(database_url) as conn, transaction(conn):
-            first = await load_market(conn, before, "one", LOADER, NOW)
-            second = await load_market(conn, after, "two", LOADER, NOW)
+            first = await load_market(conn, before, "one", LOADER, NOW, rng)
+            second = await load_market(conn, after, "two", LOADER, NOW, rng)
         assert isinstance(first, Loaded) and isinstance(second, Loaded)
         assert second.previous is not None
         assert second.previous.id == first.load_id
@@ -139,12 +142,14 @@ def test_an_edited_rate_is_a_new_load_showing_only_that_change(
     ]
 
 
-def test_loaded_rows_cannot_be_changed_in_place(database_url: str) -> None:
+def test_loaded_rows_cannot_be_changed_in_place(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn:
             async with transaction(conn):
                 await load_market(
-                    conn, _market(market_texts(SG_GST)), "one", LOADER, NOW
+                    conn, _market(market_texts(SG_GST)), "one", LOADER, NOW, rng
                 )
             with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
                 async with transaction(conn):

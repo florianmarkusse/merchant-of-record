@@ -1,5 +1,6 @@
 import asyncio
 import os
+import random
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
@@ -48,6 +49,13 @@ settings.register_profile(
     print_blob=True,
 )
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "dev"))
+
+
+@pytest.fixture
+def rng() -> random.Random:
+    """The test's one random source: ids made from two sources with one seed
+    and one moment would be the same id."""
+    return random.Random(0)
 
 
 MIGRATED_AT = datetime(2026, 1, 1, tzinfo=UTC)

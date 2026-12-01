@@ -3,6 +3,7 @@ carrier prices we hold for its questions, and asking for what is missing
 (docs/plan-quote.md §4 and §5). Asking only writes rows and facts; the
 worker makes the calls, so no handler calls a vendor."""
 
+import random
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -87,19 +88,23 @@ class Asked:
 
 
 async def ask_missing(
-    conn: Connection, missing: InputsMissing, actor: Actor, now: datetime
+    conn: Connection,
+    missing: InputsMissing,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
 ) -> Asked | NoAccount:
     """Ask for every missing input: lookup rows and their facts, in the
     caller's transaction. Never commits."""
     duty_lookups = list(missing.waiting)
     price_lookups = list(missing.price_waiting)
     for ask in missing.asks:
-        asked = await request_duty_rate(conn, ask.vendor, ask.question, actor, now)
+        asked = await request_duty_rate(conn, ask.vendor, ask.question, actor, now, rng)
         if isinstance(asked, NoVendorAccount):
             return NoAccount(asked.vendor)
         duty_lookups.append(asked)
     for question in missing.price_asks:
-        priced = await request_shipping_price(conn, question, actor, now)
+        priced = await request_shipping_price(conn, question, actor, now, rng)
         if isinstance(priced, NoCarrierAccount):
             return NoAccount(priced.carrier)
         price_lookups.append(priced)

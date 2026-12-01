@@ -11,6 +11,7 @@ the price finish and builds again with it (the foreign key from its wait
 row alone would lock the lookup only after the state was read)."""
 
 import asyncio
+import random
 from datetime import UTC, datetime, timedelta
 
 import mor.carriers.prices
@@ -72,16 +73,24 @@ SETTLE_S = 0.3
 
 def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
-        wired = wire(database_url, lambda: NOW)
+        wired = wire(database_url, lambda: NOW, lambda: rng)
         sessions: list[CheckoutSessionId] = []
         async with await connect(database_url) as conn, transaction(conn):
-            await load_market(conn, live_market(), "test", ACTOR, NOW)
+            await load_market(conn, live_market(), "test", ACTOR, NOW, rng)
             seller = await create_merchant(
-                conn, "Test Shop Co.", "Test Shop", CountryCode("VN"), 100, ACTOR, NOW
+                conn,
+                "Test Shop Co.",
+                "Test Shop",
+                CountryCode("VN"),
+                100,
+                ACTOR,
+                NOW,
+                rng,
             )
-            await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW)
+            await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW, rng)
             await create_carrier_account(
                 conn,
                 CarrierCode("carrier"),
@@ -91,6 +100,8 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                 timedelta(seconds=2),
                 timedelta(hours=24),
                 PriceExpiry.CARRIER_FIRST,
+                NOW,
+                rng,
             )
             sku = MerchantSku("LIN-01")
             hs_code = HsCode("610910")
@@ -108,7 +119,7 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                     merchant_hs_code=None,
                 ),
                 classification_id=await classify(
-                    conn, seller.id, sku, hs_code, ACTOR, NOW
+                    conn, seller.id, sku, hs_code, ACTOR, NOW, rng
                 ),
             )
             for _ in range(2):
@@ -125,11 +136,12 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                     ),
                     ACTOR,
                     NOW,
+                    rng,
                 )
                 sessions.append(session.id)
             # The first buyer's address opens the carrier's price.
             assert isinstance(
-                await submit_address(conn, sessions[0], SG, ENV, NOW), Waiting
+                await submit_address(conn, sessions[0], SG, ENV, NOW, rng), Waiting
             )
 
         worker = await connect(database_url)
@@ -147,14 +159,14 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
             lookup_id = ShippingPriceLookupId(candidate.aggregate_id)
             async with transaction(worker):
                 prepared = await mor.carriers.prices.prepare_rate(
-                    worker, lookup_id, NOW
+                    worker, lookup_id, NOW, rng
                 )
             assert isinstance(prepared, PriceCall)
             result = await mor.carriers.prices.ask_rate(wired.http, ENV, prepared)
             async with transaction(buyer):
                 async with transaction(completer):
                     await mor.carriers.prices.complete_rate(
-                        completer, lookup_id, prepared, result, NOW
+                        completer, lookup_id, prepared, result, NOW, rng
                     )
                     await finish_delivery(completer, candidate, NOW)
 
@@ -162,15 +174,15 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                     # reads as open, then commits only after the price's
                     # completion has been announced: the worst order for it.
                     stepping = asyncio.create_task(
-                        submit_address(buyer, sessions[1], SG, ENV, NOW)
+                        submit_address(buyer, sessions[1], SG, ENV, NOW, rng)
                     )
                     await asyncio.sleep(SETTLE_S)
                 await unlock_aggregate(worker, candidate)
                 await stepping
                 for _ in range(5):
-                    await drain_once(worker, wired.http, ENV, NOW)
+                    await drain_once(worker, wired.http, ENV, NOW, rng)
             for _ in range(5):
-                await drain_once(worker, wired.http, ENV, NOW)
+                await drain_once(worker, wired.http, ENV, NOW, rng)
 
             async with await connect(database_url) as conn:
                 for session_id in sessions:

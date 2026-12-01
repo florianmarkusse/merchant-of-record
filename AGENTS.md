@@ -50,8 +50,14 @@ is done.
 - Local databases `mor_dev` and `mor_sandbox` on the system's PostgreSQL 18
   cluster, reached over peer auth as the developer's own role
   (`postgresql:///mor_dev`), no dedicated role locally. Tests never touch
-  that cluster: each checkout has its own (`tests/cluster.py`). Ids are uuid7, made in code (`uuid.uuid7()`), so they
-  sort by time and code knows an id before inserting.
+  that cluster: each checkout has its own (`tests/cluster.py`).
+- Ids are uuid7, made in code by `mor.ids.new_uuid7(now, rng)`, so code
+  knows an id before inserting. No decision reads an order from one.
+  `rng` is passed down beside `now`; an entry point makes it per step (a
+  request, a worker's turn) as `random.SystemRandom()`, so what must be
+  unguessable (a token, an API key) comes from it too. A test takes the
+  `rng` fixture or its setup's, one per test; a fuzzer draws
+  `tests.flow.run_rng.run_rngs()`.
 
 ### Chosen Stack
 
@@ -190,7 +196,7 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   `PspAccountId`, `CountryCode`, `CarrierCode`, `JournalKey`), so pyright
   refuses one where another belongs. A uuid id is
   named after its table. A value gets its type where it is made
-  (`OrderId(uuid.uuid7())`), read (the record's field) or parsed (a path
+  (`OrderId(new_uuid7(now, rng))`), read (the record's field) or parsed (a path
   parameter, `mor.public_ids`, a market data file, a form once
   normalized), and passes through unchanged elsewhere. A bare `uuid.UUID`
   is only for generic messaging code (a message, an aggregate of any

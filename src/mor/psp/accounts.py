@@ -2,7 +2,7 @@
 (docs/plan-payments.md §3). Feature code never names a provider: which
 account takes a payment is data."""
 
-import uuid
+import random
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -10,7 +10,7 @@ from psycopg.rows import class_row
 
 from mor.audit import Actor
 from mor.db.connect import Connection
-from mor.ids import CountryCode, MerchantId, PspAccountId, PspRouteId
+from mor.ids import CountryCode, MerchantId, PspAccountId, PspRouteId, new_uuid7
 from mor.messaging.guard import DuplicateGuard
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import (
@@ -80,6 +80,7 @@ async def create_psp_account(
     webhook_secret: str,
     settlement_mode: SettlementMode,
     now: datetime,
+    rng: random.Random,
     poll_interval: timedelta = timedelta(seconds=30),
     settlement_interval: timedelta = timedelta(hours=1),
 ) -> PspAccount:
@@ -87,7 +88,7 @@ async def create_psp_account(
     for neither. A real PSP's row can set them apart. Its settlement is read
     once `mor.settlement.fetch.start_settlement_reading` starts it, as the
     seed does. Never commits."""
-    account_id = PspAccountId(uuid.uuid7())
+    account_id = PspAccountId(new_uuid7(now, rng))
     method_values: list[str] = []
     for method in methods:
         method_values.append(method.value)
@@ -180,6 +181,7 @@ async def add_route(
     effective_from: datetime,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> PspRouteId:
     """A new routing row; rows are never changed. The next number is taken
     under a transaction-level lock. Never commits."""
@@ -187,7 +189,7 @@ async def add_route(
         "SELECT pg_advisory_xact_lock(hashtextextended(%(lock)s, 0))",
         {"lock": ROUTE_LOCK},
     )
-    route_id = PspRouteId(uuid.uuid7())
+    route_id = PspRouteId(new_uuid7(now, rng))
     await conn.execute(
         """
         INSERT INTO psp_route

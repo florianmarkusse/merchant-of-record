@@ -46,12 +46,15 @@ async def open_bank(setup: Setup, read_settlement: bool = True) -> BankAccount:
             "FAKE-SGD-0001",
             Currency.SGD,
             NOW,
+            setup.rng,
             VENDOR_TIMEOUT,
         )
         await set_payout_destination(conn, setup.shop.account.id, bank, NOW)
-        await start_reading(conn, bank.id, ACTOR, NOW)
+        await start_reading(conn, bank.id, ACTOR, NOW, setup.rng)
         if read_settlement:
-            await start_settlement_reading(conn, setup.shop.account.id, ACTOR, NOW)
+            await start_settlement_reading(
+                conn, setup.shop.account.id, ACTOR, NOW, setup.rng
+            )
     control = setup.wired.control
     opened = await control.post(f"{bank.base_url}/setup", json={"currency": "SGD"})
     assert opened.status_code == 204, opened.text
@@ -66,14 +69,14 @@ async def open_bank(setup: Setup, read_settlement: bool = True) -> BankAccount:
 async def start_settlement(setup: Setup) -> None:
     async with await connect(setup.url) as conn, transaction(conn):
         assert await start_settlement_reading(
-            conn, setup.shop.account.id, ACTOR, setup.clock[0]
+            conn, setup.shop.account.id, ACTOR, setup.clock[0], setup.rng
         )
 
 
 async def pay_again(setup: Setup) -> Setup:
     """Another session of the same shop, paid by card and drained."""
     session_id, option = await quoted_session(
-        setup.url, setup.shop.merchant_id, SGD_PRICE, setup.clock[0]
+        setup.url, setup.shop.merchant_id, SGD_PRICE, setup.rng, setup.clock[0]
     )
     other = dataclasses.replace(setup, session_id=session_id, option=option)
     await approve_at_the_psp(other)

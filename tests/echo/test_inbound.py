@@ -3,6 +3,7 @@ in-process: push webhooks, the `none` mode, and events recorded by hand
 (docs/plan-messaging.md §7)."""
 
 import asyncio
+import random
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -44,13 +45,15 @@ class Setup:
     wired: Wired
     worker: Connection
     now: datetime  # the one clock of app and worker; tests move it
+    rng: random.Random
 
 
 async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> None:
+    rng = random.Random(1)
     setup_box: list[Setup] = []
-    wired = wire(url, lambda: setup_box[0].now)
+    wired = wire(url, lambda: setup_box[0].now, lambda: rng)
     async with wired.http, wired.control, await connect(url) as worker:
-        setup_box.append(Setup(url=url, wired=wired, worker=worker, now=NOW))
+        setup_box.append(Setup(url=url, wired=wired, worker=worker, now=NOW, rng=rng))
         await body(setup_box[0])
 
 
@@ -87,7 +90,9 @@ async def _account(
 async def _drain(setup: Setup) -> list[RunResult]:
     every: list[RunResult] = []
     for _ in range(20):
-        results = await drain_once(setup.worker, setup.wired.http, ENV, setup.now)
+        results = await drain_once(
+            setup.worker, setup.wired.http, ENV, setup.now, setup.rng
+        )
         if not results:
             break
         every.extend(results)
@@ -96,7 +101,7 @@ async def _drain(setup: Setup) -> list[RunResult]:
 
 async def _echoed_job(setup: Setup, account_id: uuid.UUID) -> tuple[uuid.UUID, str]:
     async with await connect(setup.url) as conn, transaction(conn):
-        job_id = await create_echo_job(conn, account_id, "hello", ACTOR, NOW)
+        job_id = await create_echo_job(conn, account_id, "hello", ACTOR, NOW, setup.rng)
     for result in await _drain(setup):
         assert not isinstance(result, Failed), result
     async with await connect(setup.url) as conn:
@@ -236,7 +241,7 @@ def test_a_none_account_moves_only_by_hand(database_url: str) -> None:
 
         async with await connect(setup.url) as conn, transaction(conn):
             recorded = await record_manual_event(
-                conn, job_id, EventKind.CONFIRMED, NOW, PERSON, NOW
+                conn, job_id, EventKind.CONFIRMED, NOW, PERSON, NOW, setup.rng
             )
         assert isinstance(recorded, uuid.UUID)
         await _drain(setup)
@@ -258,10 +263,10 @@ def test_a_manual_event_beside_a_vendor_one_changes_nothing_twice(
         await _drain(setup)
         async with await connect(setup.url) as conn, transaction(conn):
             await record_manual_event(
-                conn, job_id, EventKind.CONFIRMED, NOW, PERSON, NOW
+                conn, job_id, EventKind.CONFIRMED, NOW, PERSON, NOW, setup.rng
             )
             missing = await record_manual_event(
-                conn, uuid.uuid7(), EventKind.CONFIRMED, NOW, PERSON, NOW
+                conn, uuid.uuid7(), EventKind.CONFIRMED, NOW, PERSON, NOW, setup.rng
             )
         assert isinstance(missing, JobNotFound)
         await _drain(setup)
@@ -277,8 +282,10 @@ def test_an_undecodable_body_stays_and_its_delivery_fails_visibly(
     async def body(setup: Setup) -> None:
         account_id, _ = await _account(setup, EventMode.PUSH, "push-6")
         async with await connect(setup.url) as conn, transaction(conn):
-            await store_inbox(conn, account_id, EventMode.PUSH, b"not json", NOW)
-        results = await drain_once(setup.worker, setup.wired.http, ENV, NOW)
+            await store_inbox(
+                conn, account_id, EventMode.PUSH, b"not json", NOW, setup.rng
+            )
+        results = await drain_once(setup.worker, setup.wired.http, ENV, NOW, setup.rng)
         assert len(results) == 1 and isinstance(results[0], Failed)
         assert "UndecodableInbox" in results[0].error
         assert await _inbox_count(setup) == 1
@@ -306,7 +313,7 @@ def test_webhooks_for_unknown_or_non_push_accounts_are_refused(
     asyncio.run(_with_setup(database_url, body))
 
 
-def test_the_fakes_are_never_mounted_in_prod() -> None:
+def test_the_fakes_are_never_mounted_in_prod(rng: random.Random) -> None:
     fakes = mor.fakes.echo.make_app("postgresql:///unused", NO_HTTP, hang_a_minute)
     with pytest.raises(FakesInProd):
         make_app(
@@ -318,6 +325,7 @@ def test_the_fakes_are_never_mounted_in_prod() -> None:
             ),
             Fakes(fakes, NO_HTTP),
             lambda: NOW,
+            lambda: rng,
         )
 
 
@@ -393,7 +401,9 @@ def test_a_failed_poll_is_tried_again_later(database_url: str) -> None:
         )
         assert response.status_code == 204
         setup.now += interval
-        results = await drain_once(setup.worker, setup.wired.http, ENV, setup.now)
+        results = await drain_once(
+            setup.worker, setup.wired.http, ENV, setup.now, setup.rng
+        )
         assert len(results) == 1 and isinstance(results[0], Deferred)
         setup.now += timedelta(seconds=3)
         await _drain(setup)
@@ -455,7 +465,9 @@ def test_a_backlog_of_reports_is_read_in_short_looks(database_url: str) -> None:
 
         setup.now += timedelta(minutes=5)
         for _ in range(40):
-            results = await drain_once(setup.worker, setup.wired.http, ENV, setup.now)
+            results = await drain_once(
+                setup.worker, setup.wired.http, ENV, setup.now, setup.rng
+            )
             for result in results:
                 assert not isinstance(result, Failed), result
         async with await connect(setup.url) as conn:
@@ -472,7 +484,7 @@ def test_a_backlog_of_reports_is_read_in_short_looks(database_url: str) -> None:
 async def _file_account(setup: Setup, name: str) -> tuple[uuid.UUID, str]:
     account_id, base_url = await _account(setup, EventMode.FILE, name)
     async with await connect(setup.url) as conn, transaction(conn):
-        await start_report_schedule(conn, account_id, ACTOR, setup.now)
+        await start_report_schedule(conn, account_id, ACTOR, setup.now, setup.rng)
     return account_id, base_url
 
 

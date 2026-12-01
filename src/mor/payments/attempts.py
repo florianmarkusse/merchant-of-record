@@ -3,6 +3,7 @@ changes state, writing the fact that says so (docs/plan-payments.md §4).
 Every function runs under the caller's transaction and never commits;
 `move` expects the attempt's row lock to be held."""
 
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -20,6 +21,7 @@ from mor.ids import (
     PspPaymentId,
     PspRouteId,
     QuoteId,
+    new_uuid7,
 )
 from mor.messaging.facts import (
     Fact,
@@ -133,12 +135,13 @@ async def insert_attempt(
     return_url: str,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> PaymentAttemptId:
     """A new attempt, `requested`, with the fact that starts the call. The
     one-open index refuses a second one for the session; the caller holds
     the session's lock, under which the next number is taken, and has
     checked."""
-    attempt_id = PaymentAttemptId(uuid.uuid7())
+    attempt_id = PaymentAttemptId(new_uuid7(now, rng))
     await conn.execute(
         """
         INSERT INTO payment_attempt
@@ -176,6 +179,7 @@ async def insert_attempt(
         ),
         actor,
         now,
+        rng,
     )
     return attempt_id
 
@@ -328,6 +332,7 @@ async def move(
     state: AttemptState,
     account: PspAccount,
     now: datetime,
+    rng: random.Random,
     reason: str | None = None,
     captured: Money | None = None,
     actor: Actor = FLOW,
@@ -355,7 +360,7 @@ async def move(
     match state:
         case AttemptState.ACTION_REQUIRED:
             fact = PaymentActionRequiredV1(payment_attempt_id=attempt_id)
-            await _schedule_polls(conn, attempt, account, now)
+            await _schedule_polls(conn, attempt, account, now, rng)
         case AttemptState.AUTHORISED:
             fact = PaymentAuthorisedV1(payment_attempt_id=attempt_id)
         case AttemptState.CAPTURED:
@@ -386,12 +391,16 @@ async def move(
             fact = PaymentCancelWantedV1(payment_attempt_id=attempt_id)
         case AttemptState.REQUESTED:
             raise AssertionError("an attempt never returns to requested")
-    await append_fact(conn, fact, actor, now)
+    await append_fact(conn, fact, actor, now, rng)
     return state
 
 
 async def _schedule_polls(
-    conn: Connection, attempt: Attempt, account: PspAccount, now: datetime
+    conn: Connection,
+    attempt: Attempt,
+    account: PspAccount,
+    now: datetime,
+    rng: random.Random,
 ) -> None:
     """Time only triggers: a poll account asks on its interval (one chain:
     each poll schedules the next), and a pushing account asks once when a
@@ -403,6 +412,7 @@ async def _schedule_polls(
             PaymentPollDueV1(payment_attempt_id=attempt.id),
             FLOW,
             now,
+            rng,
             deliver_at=now + account.poll_interval,
         )
     elif attempt.action is not None and attempt.action.expires_at is not None:
@@ -411,5 +421,6 @@ async def _schedule_polls(
             PaymentPollDueV1(payment_attempt_id=attempt.id),
             FLOW,
             now,
+            rng,
             deliver_at=attempt.action.expires_at,
         )

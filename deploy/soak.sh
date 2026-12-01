@@ -83,7 +83,8 @@ UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 # Hypothesis: the budget is its number of seeds) about 4.2 s a run, so
 # about 21 minutes (27-Nov-2026). Properties took 29 minutes in the nightly
 # run of 27-Nov-2026, before the carrier properties, beside other projects'
-# soaks, so its guard is 45m. Every
+# soaks, so its guard is 45m; the id properties take about 1 minute more
+# (01-Dec-2026). Every
 # test file using Hypothesis must be in a target: tests/test_soak_targets.py
 # fails otherwise.
 TARGETS=(
@@ -98,7 +99,7 @@ TARGETS=(
   "shipment-flow|4000|40m|tests/flow/test_shipment_flow_fuzz.py"
   "shipment-runs|300|40m|tests/concurrent/test_shipment_runs.py"
   "browser-smoke|1|10m|tests_browser"
-  "properties|100000|45m|tests/money tests/echo/test_events.py tests/messaging/test_facts.py tests/markets/test_markets.py tests/tax/test_tax_paths.py tests/tax/test_duty_modes.py tests/quote/test_quote_properties.py tests/api/test_api_properties.py tests/checkout/test_addresses.py tests/payments/test_payment_properties.py tests/settlement/test_settlement_properties.py tests/bank/test_bank_properties.py tests/carriers/test_carrier_properties.py tests/test_hypothesis_profiles.py"
+  "properties|100000|45m|tests/money tests/echo/test_events.py tests/messaging/test_facts.py tests/markets/test_markets.py tests/tax/test_tax_paths.py tests/tax/test_duty_modes.py tests/quote/test_quote_properties.py tests/api/test_api_properties.py tests/checkout/test_addresses.py tests/payments/test_payment_properties.py tests/settlement/test_settlement_properties.py tests/bank/test_bank_properties.py tests/carriers/test_carrier_properties.py tests/test_ids.py tests/test_hypothesis_profiles.py"
 )
 
 env_value() {

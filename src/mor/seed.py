@@ -42,7 +42,7 @@ combination as the real ports arrive (plan-architecture.md §6).
 
 import asyncio
 import os
-import secrets
+import random
 import sys
 import uuid
 from dataclasses import dataclass
@@ -159,7 +159,12 @@ def base_url(self_url: str, provider: EchoProvider, mode: EventMode) -> str:
 
 
 async def _seed_account(
-    conn: Connection, url: str, provider: EchoProvider, mode: EventMode, now: datetime
+    conn: Connection,
+    url: str,
+    provider: EchoProvider,
+    mode: EventMode,
+    now: datetime,
+    rng: random.Random,
 ) -> SeededEchoAccount:
     cur = await conn.execute(
         "SELECT id, webhook_secret FROM echo_account WHERE base_url = %s", (url,)
@@ -173,7 +178,7 @@ async def _seed_account(
             webhook_secret=row[1],
             created=False,
         )
-    secret = secrets.token_hex(16)
+    secret = rng.randbytes(16).hex()
     account_id = await create_echo_account(
         conn,
         provider,
@@ -184,7 +189,7 @@ async def _seed_account(
         poll_interval=POLL_INTERVAL,
     )
     if mode == EventMode.FILE:
-        await start_report_schedule(conn, account_id, SEEDER, now)
+        await start_report_schedule(conn, account_id, SEEDER, now, rng)
     return SeededEchoAccount(
         account_id=account_id,
         base_url=url,
@@ -195,7 +200,7 @@ async def _seed_account(
 
 
 async def seed_accounts(
-    conn: Connection, settings: Settings, now: datetime
+    conn: Connection, settings: Settings, now: datetime, rng: random.Random
 ) -> list[SeededEchoAccount] | SeedInProd:
     """Our side of the seed, in the caller's transaction. Never commits."""
     if settings.environment == Environment.PROD:
@@ -207,12 +212,12 @@ async def seed_accounts(
     for provider in EchoProvider:
         for mode in EventMode:
             url = base_url(settings.self_url, provider, mode)
-            seeded.append(await _seed_account(conn, url, provider, mode, now))
+            seeded.append(await _seed_account(conn, url, provider, mode, now, rng))
     return seeded
 
 
 async def seed_duty_vendors(
-    conn: Connection, settings: Settings
+    conn: Connection, settings: Settings, now: datetime, rng: random.Random
 ) -> list[str] | SeedInProd:
     """An account at the fake for every vendor the market data in force
     names and this database lacks; the names created. Never commits."""
@@ -231,7 +236,14 @@ async def seed_duty_vendors(
             continue
         url = f"{settings.self_url}/_fake/duty/sandbox-{name}"
         await create_vendor_account(
-            conn, name, DutyProvider.FAKE, ProviderAccountKind.FAKE, url, TIMEOUT
+            conn,
+            name,
+            DutyProvider.FAKE,
+            ProviderAccountKind.FAKE,
+            url,
+            TIMEOUT,
+            now,
+            rng,
         )
         created.append(name)
     return created
@@ -273,7 +285,7 @@ class SeededCarrier:
 
 
 async def seed_carriers(
-    conn: Connection, settings: Settings
+    conn: Connection, settings: Settings, now: datetime, rng: random.Random
 ) -> list[SeededCarrier] | SeedInProd:
     """An account at the fake carrier for every carrier a route in the
     market data in force names, made if missing; the wirings go round
@@ -306,6 +318,8 @@ async def seed_carriers(
             TIMEOUT,
             PRICE_VALID_FOR,
             PriceExpiry.CARRIER_FIRST,
+            now,
+            rng,
             book_guard=guard,
             tracking_mode=mode,
             poll_interval=POLL_INTERVAL,
@@ -371,7 +385,7 @@ def psp_name(mode: StatusMode, capture: CaptureMode, guard: DuplicateGuard) -> s
 
 
 async def seed_psp_accounts(
-    conn: Connection, settings: Settings, now: datetime
+    conn: Connection, settings: Settings, now: datetime, rng: random.Random
 ) -> list[PspAccount] | SeedInProd:
     """Every wiring's account, made if missing, and the default route if
     there is none. Never commits."""
@@ -395,21 +409,22 @@ async def seed_psp_accounts(
                         capture,
                         guard,
                         (PaymentMethod.CARD, PaymentMethod.QR),
-                        secrets.token_hex(16),
+                        rng.randbytes(16).hex(),
                         settlement_mode_for(guard),
                         now,
+                        rng,
                         POLL_INTERVAL,
                         SETTLEMENT_INTERVAL,
                     )
                 # Every account reads its settlement; the cursor's insert
                 # keeps a second seed run from starting a second reader.
-                await start_settlement_reading(conn, account.id, SEEDER, now)
+                await start_settlement_reading(conn, account.id, SEEDER, now, rng)
                 seeded.append(account)
     cur = await conn.execute("SELECT 1 FROM psp_route LIMIT 1")
     if await cur.fetchone() is None:
         default = await psp_account_by_name(conn, DEFAULT_PSP)
         assert default is not None
-        await add_route(conn, default.id, None, None, now, SEEDER, now)
+        await add_route(conn, default.id, None, None, now, SEEDER, now, rng)
     return seeded
 
 
@@ -418,7 +433,11 @@ def bank_name(currency: Currency) -> str:
 
 
 async def seed_bank_accounts(
-    conn: Connection, settings: Settings, psps: list[PspAccount], now: datetime
+    conn: Connection,
+    settings: Settings,
+    psps: list[PspAccount],
+    now: datetime,
+    rng: random.Random,
 ) -> list[BankAccount] | SeedInProd:
     """A bank account per currency, made if missing, read from now on, with
     every PSP account paying out that currency into it. Never commits."""
@@ -438,10 +457,11 @@ async def seed_bank_accounts(
                 f"FAKE-{currency.value}-0001",
                 currency,
                 now,
+                rng,
                 TIMEOUT,
                 SETTLEMENT_INTERVAL,
             )
-        await start_reading(conn, account.id, SEEDER, now)
+        await start_reading(conn, account.id, SEEDER, now, rng)
         for psp in psps:
             await set_payout_destination(conn, psp.id, account, now)
         seeded.append(account)
@@ -558,20 +578,21 @@ async def subscribe_webhooks(
 async def _main() -> int:
     settings = load_settings(os.environ)
     now = datetime.now(UTC)
+    rng = random.SystemRandom()
     async with await connect(settings.database_url) as conn, transaction(conn):
-        seeded = await seed_accounts(conn, settings, now)
+        seeded = await seed_accounts(conn, settings, now, rng)
         if isinstance(seeded, SeedInProd):
             print("refused: the seed never runs in prod")
             return 1
-        vendors = await seed_duty_vendors(conn, settings)
+        vendors = await seed_duty_vendors(conn, settings, now, rng)
         assert not isinstance(vendors, SeedInProd)
-        carriers = await seed_carriers(conn, settings)
+        carriers = await seed_carriers(conn, settings, now, rng)
         assert not isinstance(carriers, SeedInProd)
-        key = await seed_merchant(conn, settings, now)
+        key = await seed_merchant(conn, settings, now, rng)
         assert not isinstance(key, SeedInProd)
-        psps = await seed_psp_accounts(conn, settings, now)
+        psps = await seed_psp_accounts(conn, settings, now, rng)
         assert not isinstance(psps, SeedInProd)
-        banks = await seed_bank_accounts(conn, settings, psps, now)
+        banks = await seed_bank_accounts(conn, settings, psps, now, rng)
         assert not isinstance(banks, SeedInProd)
     async with httpx2.AsyncClient() as http:
         unreachable = await subscribe_webhooks(http, settings, seeded)
@@ -629,7 +650,7 @@ SANDBOX_SKUS = (
 
 
 async def seed_merchant(
-    conn: Connection, settings: Settings, now: datetime
+    conn: Connection, settings: Settings, now: datetime, rng: random.Random
 ) -> NewKey | None | SeedInProd:
     """The sandbox merchant if missing, and a key for it if it has none:
     the new key, to be shown once. Never commits."""
@@ -651,20 +672,23 @@ async def seed_merchant(
             DEFAULT_DAILY_VENDOR_ASKS,
             SEEDER,
             now,
+            rng,
         )
         merchant_id = created.id
     if not approved:
         # The sandbox's KYB is at once (docs/plan-payments.md §6).
-        await set_kyb_state(conn, merchant_id, KybState.APPROVED, SEEDER, now)
+        await set_kyb_state(conn, merchant_id, KybState.APPROVED, SEEDER, now, rng)
     if await ship_from_in_force(conn, merchant_id) is None:
-        await set_ship_from(conn, merchant_id, SANDBOX_SHIP_FROM, SEEDER, now)
+        await set_ship_from(conn, merchant_id, SANDBOX_SHIP_FROM, SEEDER, now, rng)
     classified = await classifications_in_force(conn, merchant_id)
     for sku, hs_code in SANDBOX_SKUS:
         if sku not in classified:
-            await classify(conn, merchant_id, sku, hs_code, SEEDER, now)
+            await classify(conn, merchant_id, sku, hs_code, SEEDER, now, rng)
     if await merchant_has_key(conn, merchant_id):
         return None
-    return await create_api_key(conn, merchant_id, key_env(settings.environment), now)
+    return await create_api_key(
+        conn, merchant_id, key_env(settings.environment), now, rng
+    )
 
 
 if __name__ == "__main__":

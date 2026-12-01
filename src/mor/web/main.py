@@ -5,6 +5,7 @@ are part of the same app (plan-architecture.md §6, plan-test-setup.md §4),
 so local development is one web server.
 """
 
+import random
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -53,29 +54,31 @@ def make_app(
     settings: Settings,
     fakes: Fakes | None,
     clock: Callable[[], datetime],
+    make_rng: Callable[[], random.Random],
     lifespan: Lifespan[Starlette] | None = None,
 ) -> Starlette:
     """`clock` gives the current time, aware UTC: `datetime.now(UTC)` when
-    serving, a controlled one in tests, so time is an argument here too."""
+    serving, a controlled one in tests, so time is an argument here too;
+    `make_rng` gives a request its random source the same way."""
     url = settings.database_url
 
     async def echo_webhook(request: Request) -> Response:
-        return await webhooks.echo_webhook(request, url, clock())
+        return await webhooks.echo_webhook(request, url, clock(), make_rng())
 
     async def psp_webhook(request: Request) -> Response:
-        return await webhooks.psp_webhook(request, url, clock())
+        return await webhooks.psp_webhook(request, url, clock(), make_rng())
 
     async def carrier_webhook(request: Request) -> Response:
-        return await webhooks.carrier_webhook(request, url, clock())
+        return await webhooks.carrier_webhook(request, url, clock(), make_rng())
 
     async def api_create_checkout_session(request: Request) -> Response:
-        return await api.create_checkout_session(request, settings, clock())
+        return await api.create_checkout_session(request, settings, clock(), make_rng())
 
     async def api_get_checkout_session(request: Request) -> Response:
         return await api.get_checkout_session(request, settings)
 
     async def api_create_estimate(request: Request) -> Response:
-        return await api.create_estimate(request, settings, clock())
+        return await api.create_estimate(request, settings, clock(), make_rng())
 
     async def api_get_order(request: Request) -> Response:
         return await api.get_order(request, settings)
@@ -93,16 +96,16 @@ def make_app(
         return await buyer.buyer_page(request, settings, clock())
 
     async def buyer_address(request: Request) -> Response:
-        return await buyer.post_address(request, settings, clock())
+        return await buyer.post_address(request, settings, clock(), make_rng())
 
     async def buyer_refresh(request: Request) -> Response:
-        return await buyer.post_refresh(request, settings, clock())
+        return await buyer.post_refresh(request, settings, clock(), make_rng())
 
     async def buyer_pay(request: Request) -> Response:
-        return await buyer.post_pay(request, settings, clock())
+        return await buyer.post_pay(request, settings, clock(), make_rng())
 
     async def buyer_another_way(request: Request) -> Response:
-        return await buyer.post_another_way(request, settings, clock())
+        return await buyer.post_another_way(request, settings, clock(), make_rng())
 
     async def buyer_status(request: Request) -> Response:
         return await buyer.get_status(request, settings)
@@ -135,10 +138,10 @@ def make_app(
         return await staff_markets.session_page(request, url)
 
     async def staff_ask_vendor(request: Request) -> Response:
-        return await staff_markets.ask_vendor(request, url, clock())
+        return await staff_markets.ask_vendor(request, url, clock(), make_rng())
 
     async def staff_ask_carrier(request: Request) -> Response:
-        return await staff_markets.ask_carrier(request, url, clock())
+        return await staff_markets.ask_carrier(request, url, clock(), make_rng())
 
     async def staff_settlement_accounts(request: Request) -> Response:
         return await staff_settlement.accounts_page(url)
@@ -159,7 +162,7 @@ def make_app(
         return await staff_bank.account_page(request, url)
 
     async def staff_bank_link(request: Request) -> Response:
-        return await staff_bank.link_entry(request, url, clock())
+        return await staff_bank.link_entry(request, url, clock(), make_rng())
 
     async def staff_bank_note(request: Request) -> Response:
         return await staff_bank.note_on_entry(request, url, clock())
@@ -168,13 +171,13 @@ def make_app(
         return await staff_classifications.page(request, url)
 
     async def staff_classify(request: Request) -> Response:
-        return await staff_classifications.set_code(request, url, clock())
+        return await staff_classifications.set_code(request, url, clock(), make_rng())
 
     async def staff_shipments_page(request: Request) -> Response:
         return await staff_shipments.page(request, url)
 
     async def staff_book_again(request: Request) -> Response:
-        return await staff_shipments.book(request, url, clock())
+        return await staff_shipments.book(request, url, clock(), make_rng())
 
     routes: list[BaseRoute] = [
         Route("/webhooks/echo/{account_id}", echo_webhook, methods=["POST"]),
@@ -284,10 +287,10 @@ def make_app(
             return await sandbox.show(request, url)
 
         async def sandbox_job(request: Request) -> Response:
-            return await sandbox.create_job(request, url, clock)
+            return await sandbox.create_job(request, url, clock, make_rng)
 
         async def sandbox_manual(request: Request) -> Response:
-            return await sandbox.record_by_hand(request, url, clock)
+            return await sandbox.record_by_hand(request, url, clock, make_rng)
 
         async def sandbox_release(request: Request) -> Response:
             return await sandbox.release(request, url, http)

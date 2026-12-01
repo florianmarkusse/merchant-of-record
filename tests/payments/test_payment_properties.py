@@ -4,6 +4,7 @@ entry balances per currency and pays the merchant exactly its prices; the
 fake PSP's amounts round-trip, or are refused when not whole in ours; an
 invoice's lines sum to what was paid, as the buyer saw it."""
 
+import random
 import uuid
 from datetime import UTC, datetime
 from fractions import Fraction
@@ -139,7 +140,7 @@ def _paid_quotes(draw: strategies.DrawFn) -> tuple[MadeQuote, tuple[SoldLine, ..
                     merchant_hs_code=None,
                 ),
                 # Pure: no row stands behind it.
-                classification_id=SkuClassificationId(uuid.uuid7()),
+                classification_id=SkuClassificationId(uuid.UUID(int=1)),
             )
         )
         goods.append(
@@ -177,10 +178,10 @@ def _paid_quotes(draw: strategies.DrawFn) -> tuple[MadeQuote, tuple[SoldLine, ..
         parts=tuple(option_parts),
     )
     quote = MadeQuote(
-        id=QuoteId(uuid.uuid7()),
-        session_id=CheckoutSessionId(uuid.uuid7()),
-        address_id=CheckoutAddressId(uuid.uuid7()),
-        load_id=MarketLoadId(uuid.uuid7()),
+        id=QuoteId(uuid.UUID(int=2)),
+        session_id=CheckoutSessionId(uuid.UUID(int=3)),
+        address_id=CheckoutAddressId(uuid.UUID(int=4)),
+        load_id=MarketLoadId(uuid.UUID(int=5)),
         made_at=NOW,
         valid_until=NOW,
         currency=Currency.SGD,
@@ -198,19 +199,20 @@ def test_the_capture_entry_balances_and_pays_the_merchant_exactly(
     paid: tuple[MadeQuote, tuple[SoldLine, ...]],
 ) -> None:
     quote, lines = paid
-    merchant_id = MerchantId(uuid.uuid7())
+    merchant_id = MerchantId(uuid.UUID(int=6))
     entry = capture_entry(
-        PaymentAttemptId(uuid.uuid7()),
+        PaymentAttemptId(uuid.UUID(int=7)),
         quote,
         0,
         lines,
         merchant_id,
-        PspAccountId(uuid.uuid7()),
+        PspAccountId(uuid.UUID(int=8)),
         CountryCode("SG"),
         CarrierCode("carrier"),
         NOW,
         Actor(ActorKind.SYSTEM, "test"),
         NOW,
+        random.Random(0),
     )
     # build_entry refuses an unbalanced entry; check per currency anyway.
     totals: dict[Currency, int] = {}

@@ -2,7 +2,7 @@
 row per change, append-only, the newest in force. A merchant without one
 cannot open a checkout session. Never commits."""
 
-import uuid
+import random
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -11,7 +11,7 @@ from psycopg.rows import class_row
 from mor.audit import Actor
 from mor.checkout.addresses import Address
 from mor.db.connect import Connection
-from mor.ids import CountryCode, MerchantId, MerchantShipFromId
+from mor.ids import CountryCode, MerchantId, MerchantShipFromId, new_uuid7
 from mor.markets.records import MarketSet
 from mor.merchants.store import lock_merchant
 
@@ -48,12 +48,13 @@ async def set_ship_from(
     address: Address,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> MerchantShipFromId:
     """A new address in force from now; earlier ones stay as they were. The
     next number is taken under the merchant's lock."""
     known = await lock_merchant(conn, merchant_id)
     assert known, "the caller read the merchant, and one is never removed"
-    ship_from_id = MerchantShipFromId(uuid.uuid7())
+    ship_from_id = MerchantShipFromId(new_uuid7(now, rng))
     await conn.execute(
         """
         INSERT INTO merchant_ship_from

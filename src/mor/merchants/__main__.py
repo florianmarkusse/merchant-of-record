@@ -17,6 +17,7 @@ work only there.
 import argparse
 import asyncio
 import os
+import random
 import sys
 from datetime import UTC, datetime
 
@@ -77,6 +78,7 @@ async def _main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     settings = load_settings(os.environ)
     now = datetime.now(UTC)
+    rng = random.SystemRandom()
     async with await connect(settings.database_url) as conn:
         match args.command:
             case "create":
@@ -89,6 +91,7 @@ async def _main(argv: list[str]) -> int:
                         args.daily_vendor_asks,
                         OPERATOR,
                         now,
+                        rng,
                     )
                 print(merchant_public_id(seller.id))
             case "list":
@@ -109,7 +112,7 @@ async def _main(argv: list[str]) -> int:
                     return 1
                 async with transaction(conn):
                     new = await create_api_key(
-                        conn, merchant_id, key_env(settings.environment), now
+                        conn, merchant_id, key_env(settings.environment), now, rng
                     )
                 print(new.text)
                 print(f"key id {new.id}: shown once, store it now", file=sys.stderr)
@@ -127,7 +130,7 @@ async def _main(argv: list[str]) -> int:
                 if merchant_id is not None:
                     async with transaction(conn):
                         known = await set_kyb_state(
-                            conn, merchant_id, state, OPERATOR, now
+                            conn, merchant_id, state, OPERATOR, now, rng
                         )
                 if not known:
                     print(f"no merchant {args.merchant}", file=sys.stderr)
@@ -164,7 +167,7 @@ async def _main(argv: list[str]) -> int:
                         print(f"{field}: {problem}", file=sys.stderr)
                     return 1
                 async with transaction(conn):
-                    await set_ship_from(conn, merchant_id, parsed, OPERATOR, now)
+                    await set_ship_from(conn, merchant_id, parsed, OPERATOR, now, rng)
                 print(f"{args.merchant} ships from {parsed.city}, {parsed.country}")
             case _:
                 raise AssertionError(args.command)

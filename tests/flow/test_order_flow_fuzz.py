@@ -20,6 +20,7 @@ attempt waiting on a person.
 
 import asyncio
 import os
+import random
 from collections import Counter
 from collections.abc import Coroutine
 from datetime import timedelta
@@ -59,6 +60,7 @@ from tests.flow.payment_checks import (
     handled_locally,
     meet_again,
 )
+from tests.flow.run_rng import run_rngs
 from tests.helpers import ENV, TEST_URL, crash_around_a_call, empty_tables, wire
 from tests.payments.support import (
     ACTOR,
@@ -96,7 +98,8 @@ class OrderFlow(RuleBasedStateMachine):
         self.loop = asyncio.new_event_loop()
         self.run(empty_tables(TEST_URL))
         self.now = T0
-        wired = wire(TEST_URL, lambda: self.now)
+        self.rng: random.Random  # drawn by the run's first action
+        wired = wire(TEST_URL, lambda: self.now, lambda: self.rng)
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
@@ -122,6 +125,7 @@ class OrderFlow(RuleBasedStateMachine):
     # --- the deep start --------------------------------------------------
 
     @initialize(
+        rng=run_rngs(),
         status_mode=strategies.sampled_from(list(StatusMode)),
         capture_mode=strategies.sampled_from(list(CaptureMode)),
         guard=strategies.sampled_from(
@@ -131,6 +135,7 @@ class OrderFlow(RuleBasedStateMachine):
     )
     def approved_payments(
         self,
+        rng: random.Random,
         status_mode: StatusMode,
         capture_mode: CaptureMode,
         guard: DuplicateGuard,
@@ -138,6 +143,7 @@ class OrderFlow(RuleBasedStateMachine):
     ) -> None:
         """`count` sessions, each paid by card and approved at the PSP. The
         worker has made each payment; nothing after the approval has run."""
+        self.rng = rng
         self.guard = guard
 
         async def step() -> None:
@@ -145,10 +151,11 @@ class OrderFlow(RuleBasedStateMachine):
                 TEST_URL,
                 self.control,
                 Wiring(status_mode=status_mode, capture_mode=capture_mode, guard=guard),
+                self.rng,
             )
             for _ in range(count):
                 session_id, option = await quoted_session(
-                    TEST_URL, shop.merchant_id, SGD_PRICE, self.now
+                    TEST_URL, shop.merchant_id, SGD_PRICE, self.rng, self.now
                 )
                 async with await connect(TEST_URL) as conn, transaction(conn):
                     paid = await pay(
@@ -159,9 +166,10 @@ class OrderFlow(RuleBasedStateMachine):
                         "http://mor/c/back",
                         ACTOR,
                         self.now,
+                        self.rng,
                     )
                 assert isinstance(paid, Paying), paid
-                await catch_up(self.worker, self.http, self.now)
+                await catch_up(self.worker, self.http, self.now, self.rng)
                 # The payment waits on the buyer.
                 waiting_id = await one_value(
                     self.worker,
@@ -186,12 +194,14 @@ class OrderFlow(RuleBasedStateMachine):
         candidate = self._draw(data, None)
         if candidate is None:
             return
-        result = self.run(run_one(self.worker, self.http, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+        )
         assert not isinstance(result, Failed), result
 
     @rule()
     def the_worker_catches_up(self) -> None:
-        self.run(catch_up(self.worker, self.http, self.now))
+        self.run(catch_up(self.worker, self.http, self.now, self.rng))
 
     @rule(data=strategies.data())
     def crash_inside_a_local_step(self, data: strategies.DataObject) -> None:
@@ -199,7 +209,7 @@ class OrderFlow(RuleBasedStateMachine):
         if candidate is None:
             return
         self.met.add(f"crash in {candidate.consumer.value}")
-        self.run(crash_in_a_local_step(candidate, self.now))
+        self.run(crash_in_a_local_step(candidate, self.now, self.rng))
 
     @rule(data=strategies.data(), with_call=strategies.booleans())
     def crash_around_an_effects_call(
@@ -211,7 +221,9 @@ class OrderFlow(RuleBasedStateMachine):
         if candidate.consumer == ConsumerName.PSP_PAYMENT_CAPTURE:
             self.met.add("crash around a capture")
         self.run(
-            crash_around_a_call(candidate, with_call, self.http, self.network, self.now)
+            crash_around_a_call(
+                candidate, with_call, self.http, self.network, self.now, self.rng
+            )
         )
 
     @precondition(lambda self: self.run(self._captures_due()) != [])
@@ -224,7 +236,9 @@ class OrderFlow(RuleBasedStateMachine):
         candidate = data.draw(strategies.sampled_from(self.run(self._captures_due())))
         self.met.add("crash around a capture")
         self.run(
-            crash_around_a_call(candidate, with_call, self.http, self.network, self.now)
+            crash_around_a_call(
+                candidate, with_call, self.http, self.network, self.now, self.rng
+            )
         )
 
     @rule(data=strategies.data())
@@ -235,7 +249,7 @@ class OrderFlow(RuleBasedStateMachine):
             return
         chosen = data.draw(strategies.sampled_from(handled))
         self.met.add(f"met again: {chosen.consumer}")
-        self.run(meet_again(chosen, self.now))
+        self.run(meet_again(chosen, self.now, self.rng))
 
     @rule()
     def the_psp_sends_everything_again(self) -> None:
@@ -305,7 +319,7 @@ class OrderFlow(RuleBasedStateMachine):
         )
         for _ in range(20):
             self.now += timedelta(minutes=5)
-            await catch_up(self.worker, self.http, self.now)
+            await catch_up(self.worker, self.http, self.now, self.rng)
         await check_every_action(self.worker)
         await check_drained(self.worker)
         cur = await self.worker.execute(

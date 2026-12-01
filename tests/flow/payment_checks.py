@@ -4,6 +4,7 @@ the worker steps both machines take (catch up, crash inside a local step,
 crash around an effect's call). Each is a plain function on the test
 database's worker connection."""
 
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -551,13 +552,15 @@ async def check_settlement_drained(conn: Connection) -> None:
 # --- worker steps -----------------------------------------------------------------
 
 
-async def catch_up(worker: Connection, http: httpx2.AsyncClient, now: datetime) -> None:
+async def catch_up(
+    worker: Connection, http: httpx2.AsyncClient, now: datetime, rng: random.Random
+) -> None:
     for _ in range(100):
         candidates = await find_candidates(worker, now, 50)
         if not candidates:
             return
         for candidate in candidates:
-            result = await run_one(worker, http, ENV, candidate, now)
+            result = await run_one(worker, http, ENV, candidate, now, rng)
             assert not isinstance(result, Failed), result
     raise AssertionError("the worker never caught up")
 
@@ -566,7 +569,9 @@ class _CrashBeforeCommit(Exception):
     """Ends a local step's transaction the way a crash would: unfinished."""
 
 
-async def crash_in_a_local_step(candidate: Candidate, now: datetime) -> None:
+async def crash_in_a_local_step(
+    candidate: Candidate, now: datetime, rng: random.Random
+) -> None:
     """A local consumer's work done, and the worker gone before its one
     commit: nothing of it may stay (an invoice number taken, say)."""
     crashing = await connect(TEST_URL)
@@ -574,7 +579,7 @@ async def crash_in_a_local_step(candidate: Candidate, now: datetime) -> None:
         try:
             async with transaction(crashing):
                 await handle_delivery(
-                    crashing, candidate, local_consumer(candidate), ENV, now
+                    crashing, candidate, local_consumer(candidate), ENV, now, rng
                 )
                 raise _CrashBeforeCommit
         except _CrashBeforeCommit:
@@ -617,7 +622,7 @@ async def handled_locally(worker: Connection) -> list[Handled]:
     return found
 
 
-async def meet_again(chosen: Handled, now: datetime) -> None:
+async def meet_again(chosen: Handled, now: datetime, rng: random.Random) -> None:
     """A handled fact handed to its local consumer once more, past the
     inbox, and committed, as a broker's redelivery could. A consumer may
     emit its facts again (decoding a stored webhook does, by design); the
@@ -637,6 +642,8 @@ async def meet_again(chosen: Handled, now: datetime) -> None:
     conn = await connect(TEST_URL)
     try:
         async with transaction(conn):
-            await consumers.run_local(conn, local_consumer(candidate), fact, ENV, now)
+            await consumers.run_local(
+                conn, local_consumer(candidate), fact, ENV, now, rng
+            )
     finally:
         await crash(conn)

@@ -4,6 +4,7 @@ with the PSP's origin only where its fake may be used, and never on the
 fakes, which stand for vendors' own pages."""
 
 import asyncio
+import random
 from datetime import UTC, datetime
 
 import httpx2
@@ -26,9 +27,10 @@ def _directives(header: str) -> dict[str, str]:
 
 def test_our_pages_carry_the_policy_with_the_fake_psps_origin(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
-        wired = wire(database_url, lambda: NOW)
+        wired = wire(database_url, lambda: NOW, lambda: rng)
         try:
             staff = await wired.control.get("http://mor/staff/settlement")
             fake = await wired.control.get("http://mor/_fake/psp/js/fields.js")
@@ -46,7 +48,7 @@ def test_our_pages_carry_the_policy_with_the_fake_psps_origin(
     asyncio.run(body())
 
 
-def test_prod_allows_no_fake_psp(database_url: str) -> None:
+def test_prod_allows_no_fake_psp(database_url: str, rng: random.Random) -> None:
     async def body() -> None:
         app = make_app(
             Settings(
@@ -57,6 +59,7 @@ def test_prod_allows_no_fake_psp(database_url: str) -> None:
             ),
             None,
             lambda: NOW,
+            lambda: rng,
         )
         async with httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=app), base_url="http://mor"

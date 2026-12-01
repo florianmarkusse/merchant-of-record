@@ -72,7 +72,7 @@ def _wiring(mode: SettlementMode, status: StatusMode = StatusMode.PUSH_FAT) -> W
 async def _pay(setup: Setup) -> Setup:
     """Another session of the same shop, paid by card and drained."""
     session_id, option = await quoted_session(
-        setup.url, setup.shop.merchant_id, SGD_PRICE, setup.clock[0]
+        setup.url, setup.shop.merchant_id, SGD_PRICE, setup.rng, setup.clock[0]
     )
     other = dataclasses.replace(setup, session_id=session_id, option=option)
     await approve_at_the_psp(other)
@@ -83,7 +83,9 @@ async def _pay(setup: Setup) -> Setup:
 
 async def _start_reading(setup: Setup) -> None:
     async with await connect(setup.url) as conn, transaction(conn):
-        assert await start_settlement_reading(conn, setup.shop.account.id, ACTOR, NOW)
+        assert await start_settlement_reading(
+            conn, setup.shop.account.id, ACTOR, NOW, setup.rng
+        )
 
 
 async def _cut(setup: Setup, *faults: str) -> list[str]:
@@ -327,7 +329,12 @@ def test_a_payout_whose_lines_are_not_listed_yet_waits_open(
             for _ in range(10):
                 for candidate in await find_candidates(worker, setup.clock[0], 50):
                     result = await run_one(
-                        worker, setup.wired.http, ENV, candidate, setup.clock[0]
+                        worker,
+                        setup.wired.http,
+                        ENV,
+                        candidate,
+                        setup.clock[0],
+                        setup.rng,
                     )
                     assert not isinstance(result, Failed), result
         assert await _line_states(setup) == []
@@ -387,7 +394,12 @@ def test_settlement_ahead_of_our_books_waits_for_the_order(database_url: str) ->
                         ConsumerName.SETTLEMENT_LINE_BOOK,
                     ):
                         result = await run_one(
-                            worker, setup.wired.http, ENV, candidate, setup.clock[0]
+                            worker,
+                            setup.wired.http,
+                            ENV,
+                            candidate,
+                            setup.clock[0],
+                            setup.rng,
                         )
                         assert not isinstance(result, Failed), result
         assert await _line_states(setup) == ["waiting"]
@@ -426,7 +438,12 @@ def test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first(
                 for candidate in await find_candidates(worker, setup.clock[0], 50):
                     if candidate.consumer == ConsumerName.PSP_SETTLEMENT_FETCH:
                         result = await run_one(
-                            worker, setup.wired.http, ENV, candidate, setup.clock[0]
+                            worker,
+                            setup.wired.http,
+                            ENV,
+                            candidate,
+                            setup.clock[0],
+                            setup.rng,
                         )
                         assert not isinstance(result, Failed), result
             decodes = [
@@ -439,7 +456,7 @@ def test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first(
                 decodes.reverse()
             for decode in decodes:
                 result = await run_one(
-                    worker, setup.wired.http, ENV, decode, setup.clock[0]
+                    worker, setup.wired.http, ENV, decode, setup.clock[0], setup.rng
                 )
                 assert not isinstance(result, Failed), result
             assert await _line_states(setup) == ["received", "received"]
@@ -450,7 +467,9 @@ def test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first(
                 if candidate.consumer == ConsumerName.SETTLEMENT_LINE_BOOK
             ]
             later = bookings[0] if later_stored_first else bookings[-1]
-            result = await run_one(worker, setup.wired.http, ENV, later, setup.clock[0])
+            result = await run_one(
+                worker, setup.wired.http, ENV, later, setup.clock[0], setup.rng
+            )
             assert not isinstance(result, Failed), result
         await drain(setup)
 
@@ -485,7 +504,7 @@ def test_a_payout_and_its_pages_add_up_in_whatever_order_they_are_decoded(
                 for candidate in await find_candidates(worker, now, 50):
                     if candidate.consumer == ConsumerName.PSP_SETTLEMENT_FETCH:
                         result = await run_one(
-                            worker, setup.wired.http, ENV, candidate, now
+                            worker, setup.wired.http, ENV, candidate, now, setup.rng
                         )
                         assert not isinstance(result, Failed), result
             decodes = [
@@ -499,13 +518,15 @@ def test_a_payout_and_its_pages_add_up_in_whatever_order_they_are_decoded(
             # Each decoded alone, and everything it leads to run before the
             # next: the payout booked and reconciled with what is there.
             for decode in decodes:
-                result = await run_one(worker, setup.wired.http, ENV, decode, now)
+                result = await run_one(
+                    worker, setup.wired.http, ENV, decode, now, setup.rng
+                )
                 assert not isinstance(result, Failed), result
                 for _ in range(5):
                     for candidate in await find_candidates(worker, now, 50):
                         if candidate.consumer != decoding:
                             result = await run_one(
-                                worker, setup.wired.http, ENV, candidate, now
+                                worker, setup.wired.http, ENV, candidate, now, setup.rng
                             )
                             assert not isinstance(result, Failed), result
         await drain(setup)
@@ -569,6 +590,7 @@ def test_a_line_for_a_payment_we_did_not_capture_books_nothing(
                 ),
                 None,
                 setup.clock[0],
+                setup.rng,
             )
         await drain(setup)
 
@@ -614,12 +636,17 @@ def test_a_line_and_a_payout_met_again_book_nothing_more(database_url: str) -> N
             now = setup.clock[0]
             book_line = ConsumerName.SETTLEMENT_LINE_BOOK
             book = ConsumerName.SETTLEMENT_PAYOUT_BOOK
-            assert await run_local(conn, book_line, line_fact, ENV, now) == Stale()
-            assert await run_local(conn, book, payout_fact, ENV, now) == Stale()
+            assert (
+                await run_local(conn, book_line, line_fact, ENV, now, setup.rng)
+                == Stale()
+            )
+            assert (
+                await run_local(conn, book, payout_fact, ENV, now, setup.rng) == Stale()
+            )
             # Reconciled again from the same lines: the same answer, no entry.
             reconcile = ConsumerName.SETTLEMENT_PAYOUT_RECONCILE
             for fact in (line_fact, payout_fact):
-                await run_local(conn, reconcile, fact, ENV, now)
+                await run_local(conn, reconcile, fact, ENV, now, setup.rng)
         assert await _reconciliations(setup) == ["balanced"]
         assert await count_rows(setup.url, "SELECT count(*) FROM journal_entry") == (
             entries
@@ -658,8 +685,12 @@ def test_reading_starts_once_per_account(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn, transaction(conn):
             account_id = setup.shop.account.id
-            assert await start_settlement_reading(conn, account_id, ACTOR, NOW)
-            assert not await start_settlement_reading(conn, account_id, ACTOR, NOW)
+            assert await start_settlement_reading(
+                conn, account_id, ACTOR, NOW, setup.rng
+            )
+            assert not await start_settlement_reading(
+                conn, account_id, ACTOR, NOW, setup.rng
+            )
         assert (
             await count_rows(
                 setup.url,

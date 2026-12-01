@@ -2,7 +2,7 @@
 connection first and never commit: a session and its
 `checkout_session_created` commit together."""
 
-import uuid
+import random
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -32,6 +32,7 @@ from mor.ids import (
     MerchantSku,
     QuoteId,
     SkuClassificationId,
+    new_uuid7,
 )
 from mor.messaging.facts import CheckoutSessionCreatedV1, CheckoutSessionExpiryDueV1
 from mor.messaging.store import append_fact
@@ -45,8 +46,9 @@ async def create_session(
     draft: SessionDraft,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> CheckoutSession:
-    session_id = CheckoutSessionId(uuid.uuid7())
+    session_id = CheckoutSessionId(new_uuid7(now, rng))
     expires_at = now + SESSION_LIFETIME
     parcel = draft.parcel
     await conn.execute(
@@ -107,6 +109,7 @@ async def create_session(
         ),
         actor,
         now,
+        rng,
     )
     # Time only starts the step; it expires the session under its lock.
     await append_fact(
@@ -114,6 +117,7 @@ async def create_session(
         CheckoutSessionExpiryDueV1(checkout_session_id=session_id),
         actor,
         now,
+        rng,
         deliver_at=expires_at,
     )
     return CheckoutSession(
@@ -299,11 +303,15 @@ async def set_session_state(
 
 
 async def add_address(
-    conn: Connection, session: LockedSession, address: Address, now: datetime
+    conn: Connection,
+    session: LockedSession,
+    address: Address,
+    now: datetime,
+    rng: random.Random,
 ) -> CheckoutAddressId:
     """A new address for the session; addresses are never changed. The
     caller has counted them under the session's lock. Never commits."""
-    address_id = CheckoutAddressId(uuid.uuid7())
+    address_id = CheckoutAddressId(new_uuid7(now, rng))
     await conn.execute(
         """
         INSERT INTO checkout_address

@@ -5,6 +5,7 @@ the fake's payout rounding stays within half a unit, and the decoders turn
 any bytes into a document or a typed error."""
 
 import math
+import random
 import uuid
 from datetime import UTC, datetime
 from fractions import Fraction
@@ -80,6 +81,7 @@ def test_a_line_clears_its_estimate_and_books_the_gap_as_ours(
         WHEN,
         ACTOR,
         WHEN,
+        random.Random(0),
     )
     if estimate == 0 and fee == 0:
         assert entry is None
@@ -114,7 +116,13 @@ def test_a_net_rounded_either_way_adds_up_and_clears_what_its_lines_left(
         left += to_minor(line.gross) - to_minor(line.fee)
     assert check.rounding == reported - left
     payout = payout_entry(
-        ACCOUNT, PspPayoutId("po-1"), Money(reported, Currency.IDR), WHEN, ACTOR, WHEN
+        ACCOUNT,
+        PspPayoutId("po-1"),
+        Money(reported, Currency.IDR),
+        WHEN,
+        ACTOR,
+        WHEN,
+        random.Random(0),
     )
     rounding = rounding_entry(
         ACCOUNT,
@@ -124,6 +132,7 @@ def test_a_net_rounded_either_way_adds_up_and_clears_what_its_lines_left(
         WHEN,
         ACTOR,
         WHEN,
+        random.Random(0),
     )
     clearing = 0
     in_transit = 0
@@ -142,10 +151,24 @@ def test_a_net_rounded_either_way_adds_up_and_clears_what_its_lines_left(
 @given(change=strategies.integers(-(10**6), 10**6))
 def test_a_rounding_change_and_its_reversal_leave_nothing(change: int) -> None:
     there = rounding_entry(
-        ACCOUNT, PspPayoutId("po-1"), 1, Money(change, Currency.SGD), WHEN, ACTOR, WHEN
+        ACCOUNT,
+        PspPayoutId("po-1"),
+        1,
+        Money(change, Currency.SGD),
+        WHEN,
+        ACTOR,
+        WHEN,
+        random.Random(0),
     )
     back = rounding_entry(
-        ACCOUNT, PspPayoutId("po-1"), 2, Money(-change, Currency.SGD), WHEN, ACTOR, WHEN
+        ACCOUNT,
+        PspPayoutId("po-1"),
+        2,
+        Money(-change, Currency.SGD),
+        WHEN,
+        ACTOR,
+        WHEN,
+        random.Random(0),
     )
     if change == 0:
         assert there is None and back is None
@@ -168,7 +191,13 @@ def test_a_net_further_off_than_rounding_does_not_add_up(
 @given(net=strategies.integers(-(10**9), 10**9))
 def test_a_payout_is_booked_as_reported(net: int) -> None:
     entry = payout_entry(
-        ACCOUNT, PspPayoutId("po-1"), Money(net, Currency.SGD), WHEN, ACTOR, WHEN
+        ACCOUNT,
+        PspPayoutId("po-1"),
+        Money(net, Currency.SGD),
+        WHEN,
+        ACTOR,
+        WHEN,
+        random.Random(0),
     )
     if net == 0:
         assert entry is None

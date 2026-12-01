@@ -2,9 +2,9 @@
 (docs/plan-shipments.md §2). Feature code reads the account's values,
 never its provider. Never commits."""
 
-import uuid
+import random
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from psycopg.rows import class_row
 
@@ -15,7 +15,7 @@ from mor.carriers.records import (
     PriceExpiry,
 )
 from mor.db.connect import Connection
-from mor.ids import CarrierAccountId, CarrierCode
+from mor.ids import CarrierAccountId, CarrierCode, new_uuid7
 from mor.messaging.guard import DuplicateGuard
 from mor.provider_accounts import ProviderAccountKind
 
@@ -60,6 +60,8 @@ async def create_carrier_account(
     timeout: timedelta,
     price_valid_for: timedelta,
     price_expiry: PriceExpiry,
+    now: datetime,
+    rng: random.Random,
     book_guard: DuplicateGuard = DuplicateGuard.VENDOR_CONSTRAINT,
     tracking_mode: CarrierTrackingMode = CarrierTrackingMode.POLL,
     poll_interval: timedelta = timedelta(minutes=5),
@@ -67,7 +69,7 @@ async def create_carrier_account(
 ) -> CarrierAccountId:
     """A fake account's `base_url` names the fake's flavour, which must
     match `book_guard` (`mor.fakes.carrier`)."""
-    account_id = CarrierAccountId(uuid.uuid7())
+    account_id = CarrierAccountId(new_uuid7(now, rng))
     await conn.execute(
         """
         INSERT INTO carrier_account

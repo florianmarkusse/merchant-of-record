@@ -11,6 +11,7 @@ a reload does not migrate, load markets or seed.
 """
 
 import os
+import random
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -37,6 +38,10 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _rng() -> random.Random:
+    return random.SystemRandom()
+
+
 def create_app() -> Starlette:
     """uvicorn's app factory: settings from the environment, and the
     outgoing client closed when the app shuts down."""
@@ -56,7 +61,7 @@ def create_app() -> Starlette:
         yield
         await outgoing.aclose()
 
-    return make_app(settings, fakes, _now, lifespan)
+    return make_app(settings, fakes, _now, _rng, lifespan)
 
 
 if __name__ == "__main__":

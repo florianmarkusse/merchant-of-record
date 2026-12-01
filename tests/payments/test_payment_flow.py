@@ -261,6 +261,7 @@ def test_an_earlier_attempts_end_met_again_leaves_the_open_one_paying(
                 ),
                 ACTOR,
                 setup.clock[0],
+                setup.rng,
             )
         await drain(setup)
 
@@ -621,7 +622,7 @@ def test_webhooks_twice_late_or_badly_signed_change_nothing_more(
 def test_a_webhook_for_an_unknown_account_is_refused(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         response = await setup.wired.control.post(
-            f"http://mor/webhooks/psp/{uuid.uuid7()}", content=b"{}"
+            f"http://mor/webhooks/psp/{uuid.UUID(int=1)}", content=b"{}"
         )
         assert response.status_code == 404
 
@@ -662,7 +663,7 @@ def test_a_psp_event_naming_no_payment_is_kept_once_for_a_person(
             return response.status_code
 
         # Not a payment of ours, then the same event naming another.
-        assert await post(str(uuid.uuid7())) == 200
+        assert await post(str(uuid.UUID(int=2))) == 200
         assert await post("garbage") == 200
         await drain(setup)
         assert (

@@ -6,6 +6,7 @@ up."""
 
 import asyncio
 import uuid
+from datetime import timedelta
 
 from mor.audit import ActorKind
 from mor.checkout.records import SESSION_LIFETIME, AfterPayment
@@ -50,7 +51,9 @@ async def _order_page_url(setup: Setup) -> str:
 
 async def _key(setup: Setup) -> dict[str, str]:
     async with await connect(setup.url) as conn, transaction(conn):
-        key = await create_api_key(conn, setup.shop.merchant_id, KeyEnv.TEST, NOW)
+        key = await create_api_key(
+            conn, setup.shop.merchant_id, KeyEnv.TEST, NOW, setup.rng
+        )
     return {"authorization": f"Bearer {key.text}"}
 
 
@@ -120,12 +123,13 @@ def test_invoice_numbers_run_on_across_orders_and_a_redelivery_takes_none(
         await approve_at_the_psp(setup)
         await drain(setup)
         second_id, option = await quoted_session(
-            setup.url, setup.shop.merchant_id, SGD_PRICE, setup.clock[0]
+            setup.url, setup.shop.merchant_id, SGD_PRICE, setup.rng, setup.clock[0]
         )
         second = Setup(
             url=setup.url,
             wired=setup.wired,
             clock=setup.clock,
+            rng=setup.rng,
             shop=setup.shop,
             session_id=second_id,
             option=option,
@@ -148,6 +152,7 @@ def test_invoice_numbers_run_on_across_orders_and_a_redelivery_takes_none(
                     ),
                     ENV,
                     setup.clock[0],
+                    setup.rng,
                 )
             assert isinstance(again, Stale)
             cur = await conn.execute("SELECT number_text FROM invoice ORDER BY number")
@@ -215,7 +220,15 @@ def test_a_merchant_without_approved_kyb_takes_no_payment(database_url: str) -> 
     async def body(setup: Setup) -> None:
         for state in (KybState.PENDING, KybState.SUSPENDED):
             async with await connect(setup.url) as conn, transaction(conn):
-                await set_kyb_state(conn, setup.shop.merchant_id, state, ACTOR, NOW)
+                setup.clock[0] += timedelta(seconds=1)
+                await set_kyb_state(
+                    conn,
+                    setup.shop.merchant_id,
+                    state,
+                    ACTOR,
+                    setup.clock[0],
+                    setup.rng,
+                )
             page = words((await setup.wired.control.get(setup.page)).text)
             assert "This shop can't take payments right now" in page
             assert "Pay with" not in page
@@ -232,7 +245,7 @@ def test_a_merchant_without_approved_kyb_takes_no_payment(database_url: str) -> 
             )
         async with await connect(setup.url) as conn:
             cur = await conn.execute(
-                "SELECT state::text FROM merchant_kyb_change ORDER BY id"
+                "SELECT state::text FROM merchant_kyb_change ORDER BY changed_at"
             )
             changes = [row[0] for row in await cur.fetchall()]
         # The shop's approval, then the two changes here, each recorded.
@@ -282,7 +295,7 @@ def test_the_orders_api_shows_the_merchant_its_own_order_with_the_invoice(
         hidden = await api.get(f"http://mor/v1/orders/{order_id}", headers=other)
         assert hidden.status_code == 404
         unknown = await api.get(
-            f"http://mor/v1/orders/ord_{uuid.uuid7().hex}", headers=auth
+            f"http://mor/v1/orders/ord_{uuid.UUID(int=1).hex}", headers=auth
         )
         assert unknown.status_code == 404
         assert (await api.get(f"http://mor/v1/orders/{order_id}")).status_code == 401
@@ -293,9 +306,16 @@ def test_the_orders_api_shows_the_merchant_its_own_order_with_the_invoice(
 async def _other_merchant_key(setup: Setup) -> dict[str, str]:
     async with await connect(setup.url) as conn, transaction(conn):
         other = await create_merchant(
-            conn, "Other Shop Co.", "Other Shop", CountryCode("TH"), 100, ACTOR, NOW
+            conn,
+            "Other Shop Co.",
+            "Other Shop",
+            CountryCode("TH"),
+            100,
+            ACTOR,
+            NOW,
+            setup.rng,
         )
-        key = await create_api_key(conn, other.id, KeyEnv.TEST, NOW)
+        key = await create_api_key(conn, other.id, KeyEnv.TEST, NOW, setup.rng)
     return {"authorization": f"Bearer {key.text}"}
 
 
@@ -379,6 +399,7 @@ def test_a_crash_while_issuing_gives_the_invoice_number_back(
                         local_consumer(candidate),
                         ENV,
                         setup.clock[0],
+                        setup.rng,
                     )
                     raise _CrashBeforeCommit
             except _CrashBeforeCommit:

@@ -14,6 +14,7 @@ request row and no guard: it stores the same bytes, which the inbox key
 absorbs.
 """
 
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -93,7 +94,7 @@ async def lock_tracked_job(conn: Connection, job_id: uuid.UUID) -> TrackedJob:
 
 
 async def start_tracking(
-    conn: Connection, job: TrackedJob, now: datetime
+    conn: Connection, job: TrackedJob, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Consumer `echo_tracking_start`, on echo_job_echoed, the job locked: a
     `poll` account gets its first poll now; other modes wait for the
@@ -103,7 +104,7 @@ async def start_tracking(
     assert inbound is not None
     if inbound.event_mode != EventMode.POLL:
         return Stale()
-    await append_fact(conn, EchoPollDueV1(echo_job_id=job_id), SCHEDULER, now)
+    await append_fact(conn, EchoPollDueV1(echo_job_id=job_id), SCHEDULER, now, rng)
     return Applied()
 
 
@@ -112,7 +113,7 @@ type PollWanted = EchoPollDueV1 | EchoEventsWantedV1
 
 
 async def prepare_poll(
-    conn: Connection, wanted: PollWanted, now: datetime
+    conn: Connection, wanted: PollWanted, now: datetime, rng: random.Random
 ) -> NoCall | FetchEventsCall:
     """Under the job's lock: is a fetch still wanted? Not once the status is
     final, whatever started it."""
@@ -140,12 +141,15 @@ async def complete_poll(
     fetch: FetchEventsCall,
     answer: FetchEventsAnswer,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater:
     job_id = wanted.echo_job_id
     job = await lock_tracked_job(conn, job_id)
     match answer.result:
         case Page(body=body):
-            await store_inbox(conn, answer.call.account_id, EventMode.POLL, body, now)
+            await store_inbox(
+                conn, answer.call.account_id, EventMode.POLL, body, now, rng
+            )
         case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):
             # A read: trying again later is always safe.
             return RetryLater(f"poll: {detail}")
@@ -161,6 +165,7 @@ async def complete_poll(
                     EchoPollDueV1(echo_job_id=job_id),
                     SCHEDULER,
                     now,
+                    rng,
                     deliver_at=now + inbound.poll_interval,
                 )
         case EchoEventsWantedV1():

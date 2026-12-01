@@ -4,6 +4,7 @@ combination, a price held while usable by the account's rule, every call
 counted, our own card's price stored beside the carrier's."""
 
 import asyncio
+import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -58,15 +59,17 @@ TO_SG = PriceQuestion(
 )
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Setup:
     url: str
     wired: Wired
     worker: Connection
+    rng: random.Random
 
 
 async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> None:
-    wired = wire(url, lambda: NOW)
+    rng = random.Random(1)
+    wired = wire(url, lambda: NOW, lambda: rng)
     async with await connect(url) as worker:
         async with await connect(url) as conn, transaction(conn):
             await create_carrier_account(
@@ -78,9 +81,11 @@ async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> Non
                 VENDOR_TIMEOUT,
                 VALID_FOR,
                 PriceExpiry.CARRIER_FIRST,
+                NOW,
+                rng,
             )
         try:
-            await body(Setup(url, wired, worker))
+            await body(Setup(url=url, wired=wired, worker=worker, rng=rng))
         finally:
             await wired.http.aclose()
             await wired.control.aclose()
@@ -88,13 +93,13 @@ async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> Non
 
 async def _ask(setup: Setup, now: datetime = NOW) -> ShippingPriceLookupId:
     async with await connect(setup.url) as conn, transaction(conn):
-        asked = await request_shipping_price(conn, TO_SG, ACTOR, now)
+        asked = await request_shipping_price(conn, TO_SG, ACTOR, now, setup.rng)
     assert not isinstance(asked, NoCarrierAccount)
     return asked
 
 
 async def _drain(setup: Setup, now: datetime = NOW) -> None:
-    await drain_once(setup.worker, setup.wired.http, ENV, now)
+    await drain_once(setup.worker, setup.wired.http, ENV, now, setup.rng)
 
 
 async def _held(setup: Setup) -> PriceHeld:
@@ -187,7 +192,9 @@ def test_our_cards_price_for_the_same_lane_is_stored_beside_it(
 ) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn, transaction(conn):
-            loaded = await load_market(conn, quote_market(), "test", ACTOR, NOW)
+            loaded = await load_market(
+                conn, quote_market(), "test", ACTOR, NOW, setup.rng
+            )
         assert isinstance(loaded, Loaded)
         await _carrier_rate(setup, None)
         await _ask(setup)
@@ -310,7 +317,7 @@ def test_a_carrier_without_an_account_here_cannot_be_asked(database_url: str) ->
             parcel=BOX,
         )
         async with await connect(setup.url) as conn:
-            asked = await request_shipping_price(conn, other, ACTOR, NOW)
+            asked = await request_shipping_price(conn, other, ACTOR, NOW, setup.rng)
         assert asked == NoCarrierAccount(CarrierCode("other"))
 
     asyncio.run(_with_setup(database_url, body))

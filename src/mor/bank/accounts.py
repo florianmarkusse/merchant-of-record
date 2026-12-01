@@ -2,7 +2,7 @@
 (docs/plan-payments.md §7, the bank statement). Feature code never names a
 bank: which account a payout lands in is data."""
 
-import uuid
+import random
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -10,7 +10,7 @@ from psycopg.rows import class_row
 
 from mor.bank.port import BankAccount, BankProvider
 from mor.db.connect import Connection
-from mor.ids import BankAccountId, PspAccountId
+from mor.ids import BankAccountId, PspAccountId, new_uuid7
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
 
@@ -51,12 +51,13 @@ async def create_bank_account(
     external_ref: str,
     currency: Currency,
     now: datetime,
+    rng: random.Random,
     timeout: timedelta = timedelta(seconds=10),
     statement_interval: timedelta = timedelta(hours=1),
 ) -> BankAccount:
     """Its statement is read once `mor.bank.fetch.start_reading` starts it,
     as the seed does. Never commits."""
-    account_id = BankAccountId(uuid.uuid7())
+    account_id = BankAccountId(new_uuid7(now, rng))
     await conn.execute(
         """
         INSERT INTO bank_account

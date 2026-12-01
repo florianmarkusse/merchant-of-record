@@ -17,6 +17,7 @@ waiting.
 
 import asyncio
 import os
+import random
 import uuid
 from collections.abc import Coroutine
 from dataclasses import dataclass
@@ -57,6 +58,7 @@ from mor.messaging.worker import (
     run_one,
 )
 from mor.provider_accounts import ProviderAccountKind
+from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
     TEST_URL,
@@ -101,12 +103,12 @@ class DutyLookupFlow(RuleBasedStateMachine):
         self.loop = asyncio.new_event_loop()
         self.run(empty_tables(TEST_URL))
         self.now = T0
-        wired = wire(TEST_URL, lambda: self.now)
+        self.rng: random.Random  # drawn by the run's first action
+        wired = wire(TEST_URL, lambda: self.now, lambda: self.rng)
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
         self.worker: Connection = self.run(connect(TEST_URL))
-        self.run(self._set_up())
         self.lookups: dict[RateQuestion, DutyLookupId] = {}
         # What was scripted; what was used is that minus what still waits
         # (fault_kinds_waiting, network.refuse_next), so the bounds below
@@ -121,7 +123,8 @@ class DutyLookupFlow(RuleBasedStateMachine):
 
     def teardown(self) -> None:
         try:
-            self.run(self._drain_and_check())
+            if self.lookups:
+                self.run(self._drain_and_check())
         finally:
             self.run(self.http.aclose())
             self.run(self.control.aclose())
@@ -130,18 +133,24 @@ class DutyLookupFlow(RuleBasedStateMachine):
 
     # --- actions ---------------------------------------------------------
 
-    @initialize(question=strategies.sampled_from(QUESTIONS))
-    def a_first_combination_is_asked(self, question: RateQuestion) -> None:
+    @initialize(rng=run_rngs(), question=strategies.sampled_from(QUESTIONS))
+    def a_first_combination_is_asked(
+        self, rng: random.Random, question: RateQuestion
+    ) -> None:
         """So a delivery is there to crash or fault from the first step: a
         crash right after the first ask was missed at the dev budget
         without it (18-Nov-2026)."""
+        self.rng = rng
+        self.run(self._set_up())
         self.ask_about_a_combination(question)
 
     @rule(question=strategies.sampled_from(QUESTIONS))
     def ask_about_a_combination(self, question: RateQuestion) -> None:
         async def step() -> DutyLookupId:
             async with await connect(TEST_URL) as conn, transaction(conn):
-                asked = await request_duty_rate(conn, "acme", question, ACTOR, self.now)
+                asked = await request_duty_rate(
+                    conn, "acme", question, ACTOR, self.now, self.rng
+                )
             assert not isinstance(asked, NoVendorAccount)
             return asked
 
@@ -155,7 +164,9 @@ class DutyLookupFlow(RuleBasedStateMachine):
         candidate = self._draw_candidate(data)
         if candidate is None:
             return
-        result = self.run(run_one(self.worker, self.http, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+        )
         assert not isinstance(result, Failed), result
 
     @rule()
@@ -175,7 +186,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
             return  # a local step has no call to crash around
 
         crashed = crash_around_a_call(
-            candidate, with_call, self.http, self.network, self.now
+            candidate, with_call, self.http, self.network, self.now, self.rng
         )
         if self.run(crashed):
             self.counted_crashes += 1
@@ -202,7 +213,9 @@ class DutyLookupFlow(RuleBasedStateMachine):
         if not handled:
             return
         candidate = data.draw(strategies.sampled_from(handled))
-        result = self.run(run_one(self.worker, self.http, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+        )
         assert result == Skipped("already_handled"), result
 
     @rule(seconds=strategies.integers(min_value=0, max_value=600))
@@ -288,7 +301,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
         market = parse(market_texts(SG_GST + TH_BORDER, hs_rows=TH_HS))
         assert not isinstance(market, list)
         async with await connect(TEST_URL) as conn, transaction(conn):
-            await load_market(conn, market, "fuzz", ACTOR, self.now)
+            await load_market(conn, market, "fuzz", ACTOR, self.now, self.rng)
             await create_vendor_account(
                 conn,
                 "acme",
@@ -296,6 +309,8 @@ class DutyLookupFlow(RuleBasedStateMachine):
                 ProviderAccountKind.FAKE,
                 "http://mor/_fake/duty/acct",
                 VENDOR_TIMEOUT,
+                self.now,
+                self.rng,
             )
 
     async def _faults_waiting(self) -> int:
@@ -324,7 +339,9 @@ class DutyLookupFlow(RuleBasedStateMachine):
             if not candidates:
                 return
             for candidate in candidates:
-                result = await run_one(self.worker, self.http, ENV, candidate, self.now)
+                result = await run_one(
+                    self.worker, self.http, ENV, candidate, self.now, self.rng
+                )
                 assert not isinstance(result, Failed), result
         raise AssertionError("the worker never caught up")
 

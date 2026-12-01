@@ -8,6 +8,7 @@ The wait only gives up waiting; it decides nothing.
 
 import asyncio
 import os
+import random
 import sys
 from datetime import UTC, datetime
 
@@ -27,7 +28,10 @@ async def _main() -> int:
     async with await connect(settings.database_url) as conn:
         async with transaction(conn):
             probe_id = await start_probe(
-                conn, Actor(ActorKind.SYSTEM, "probe_cli"), datetime.now(UTC)
+                conn,
+                Actor(ActorKind.SYSTEM, "probe_cli"),
+                datetime.now(UTC),
+                random.SystemRandom(),
             )
         print(f"started probe {probe_id}")
         state: ProbeState | None = None

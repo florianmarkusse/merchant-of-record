@@ -6,16 +6,16 @@ from `uv run pytest` and from the nightly soak (`plan-architecture.md` §10,
 `plan-test-setup.md` §5). The rules are `~/Desktop/conventions/fuzzing.md`
 and `postgresql.md`, Parallel Runs; this is how they are met here.
 
-Status (30-Nov-2026): the serial part is built, the scheduler is designed:
-step 5 of `plan-conventions.md`, after the test cluster, the transaction
-helper and the ids it needs.
+Status (01-Dec-2026): the serial part is built, its ids and tokens drawn
+too (the echo flow's are not); its check is step 4d of
+`plan-conventions.md`. The scheduler is designed: step 5.
 
 ## Where replay falls short today
 
 Serial fuzzers:
 
-- `uuid.uuid7()` and `secrets` give other values on every run
-  (`plan-conventions.md`, step 4).
+- `find_candidates` orders by `seq` alone, so two consumers of one fact tie
+  (`plan-conventions.md`, step 4d).
 
 Concurrent runs (`tests/concurrent/`):
 

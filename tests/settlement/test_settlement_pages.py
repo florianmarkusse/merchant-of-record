@@ -47,7 +47,9 @@ async def _settled_with(setup: Setup, fault: str) -> None:
     await approve_at_the_psp(setup)
     await drain(setup)
     async with await connect(setup.url) as conn, transaction(conn):
-        await start_settlement_reading(conn, setup.shop.account.id, ACTOR, NOW)
+        await start_settlement_reading(
+            conn, setup.shop.account.id, ACTOR, NOW, setup.rng
+        )
     cut = await setup.wired.control.post(
         "http://mor/_fake/sandbox/settlement",
         data={"account_id": str(setup.shop.account.id), "fault": fault},
@@ -79,6 +81,7 @@ def test_psp_accounts_are_listed_by_name_whatever_the_case(
                     SECRET,
                     WIRING.settlement_mode,
                     NOW,
+                    setup.rng,
                 )
         for url in ("http://mor/staff/settlement", "http://mor/_fake/"):
             text = words((await setup.wired.control.get(url)).text)

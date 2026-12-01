@@ -1,7 +1,7 @@
 """Market loads in PostgreSQL (docs/plan-quote.md §2). Functions take the
 connection first and never commit."""
 
-import uuid
+import random
 from dataclasses import dataclass
 from datetime import date, datetime
 from fractions import Fraction
@@ -17,6 +17,7 @@ from mor.ids import (
     HsCode,
     MarketLoadId,
     ServiceCode,
+    new_uuid7,
 )
 from mor.markets.records import (
     Amount,
@@ -136,7 +137,12 @@ async def recent_loads(conn: Connection, limit: int) -> list[LoadRow]:
 
 
 async def load_market(
-    conn: Connection, market: MarketSet, git_commit: str, actor: Actor, now: datetime
+    conn: Connection,
+    market: MarketSet,
+    git_commit: str,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
 ) -> Loaded | Unchanged:
     """Write `market` as a new load, unless it equals the latest one. Under
     a transaction-level lock, so two loads never interleave. Never commits."""
@@ -147,7 +153,7 @@ async def load_market(
     sha = content_sha256(market)
     if previous is not None and previous.content_sha256 == sha:
         return Unchanged(previous.id)
-    load_id = MarketLoadId(uuid.uuid7())
+    load_id = MarketLoadId(new_uuid7(now, rng))
     await conn.execute(
         """
         INSERT INTO market_load

@@ -1,10 +1,10 @@
-import uuid
+import random
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from mor.audit import Actor
-from mor.ids import JournalEntryId, JournalKey
+from mor.ids import JournalEntryId, JournalKey, new_uuid7
 from mor.ledger.account import Account
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -59,6 +59,7 @@ def build_entry(
     actor: Actor,
     lines: Sequence[Line],
     now: datetime,
+    rng: random.Random,
 ) -> JournalEntry:
     """A balanced entry: at least two lines, summing to zero per currency.
     `effective_at` is when the money moved (a capture's time); `now` is when
@@ -77,7 +78,7 @@ def build_entry(
         if total != 0:
             raise UnbalancedEntry(f"{idempotency_key}: {currency} is off by {total}")
     return JournalEntry(
-        id=JournalEntryId(uuid.uuid7()),
+        id=JournalEntryId(new_uuid7(now, rng)),
         idempotency_key=idempotency_key,
         description=description,
         effective_at=effective_at,

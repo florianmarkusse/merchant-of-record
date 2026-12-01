@@ -1236,14 +1236,14 @@ async def handle_cut_settlement(
                 WHERE p.account = %s AND p.status = 'captured'
                   AND NOT EXISTS (SELECT 1 FROM psp_fake_settled s
                                   WHERE s.payment_id = p.id)
-                ORDER BY p.created_at, p.reference, p.id
+                ORDER BY p.created_at, p.id
                 """,
                 (account,),
             )
             unsettled = await rows.fetchall()
-        # Ties on the test clock are broken by our reference (an attempt's
-        # uuid7, in creation order), never by our random ids: a fuzzer's
-        # replay must meet the same lines in the same order.
+        # Ties on the test clock are broken by our own id, which numbers the
+        # payments as they are made, never by the caller's reference: a
+        # fuzzer's replay must meet the same lines in the same order.
         groups: dict[str, list[_CutLine]] = {}
         for settleable in unsettled:
             groups.setdefault(settleable.currency, []).append(
@@ -1268,7 +1268,7 @@ async def handle_cut_settlement(
                     JOIN psp_fake_settlement_line l
                       ON l.payment_id = p.id AND l.fault IS NULL
                     WHERE p.account = %s
-                    ORDER BY p.created_at, p.reference, p.id LIMIT 1
+                    ORDER BY p.created_at, p.id LIMIT 1
                     """,
                     (account,),
                 )

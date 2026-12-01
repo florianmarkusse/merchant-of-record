@@ -89,6 +89,7 @@ from tests.flow.payment_checks import (
     handled_locally,
     meet_again,
 )
+from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
     TEST_URL,
@@ -182,7 +183,8 @@ class SettlementFlow(RuleBasedStateMachine):
         self.loop = asyncio.new_event_loop()
         self.run(empty_tables(TEST_URL))
         self.now = T0
-        wired = wire(TEST_URL, lambda: self.now)
+        self.rng: random.Random  # drawn by the run's first action
+        wired = wire(TEST_URL, lambda: self.now, lambda: self.rng)
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
@@ -209,6 +211,7 @@ class SettlementFlow(RuleBasedStateMachine):
     # --- the deep start --------------------------------------------------
 
     @initialize(
+        rng=run_rngs(),
         status_mode=strategies.sampled_from(list(StatusMode)),
         capture_mode=strategies.sampled_from(list(CaptureMode)),
         guard=strategies.sampled_from(
@@ -228,6 +231,7 @@ class SettlementFlow(RuleBasedStateMachine):
     )
     def approved_payments(
         self,
+        rng: random.Random,
         status_mode: StatusMode,
         capture_mode: CaptureMode,
         guard: DuplicateGuard,
@@ -247,6 +251,7 @@ class SettlementFlow(RuleBasedStateMachine):
         (plan-payments.md §7). The bank books its day and is read (its
         pages stored, not decoded) before the PSP's report is fetched or
         after, as drawn: a credit can come before its payout."""
+        self.rng = rng
         self.guard = guard
 
         async def step() -> None:
@@ -259,10 +264,13 @@ class SettlementFlow(RuleBasedStateMachine):
                     guard=guard,
                     settlement_mode=settlement_mode,
                 ),
+                self.rng,
             )
             self.settlement_interval = shop.account.settlement_interval
             async with await connect(TEST_URL) as conn, transaction(conn):
-                await start_settlement_reading(conn, shop.account.id, ACTOR, self.now)
+                await start_settlement_reading(
+                    conn, shop.account.id, ACTOR, self.now, self.rng
+                )
                 bank = await create_bank_account(
                     conn,
                     BANK,
@@ -272,11 +280,12 @@ class SettlementFlow(RuleBasedStateMachine):
                     "FAKE-SGD-0001",
                     Currency.SGD,
                     self.now,
+                    self.rng,
                     VENDOR_TIMEOUT,
                     self.settlement_interval,
                 )
                 await set_payout_destination(conn, shop.account.id, bank, self.now)
-                await start_reading(conn, bank.id, ACTOR, self.now)
+                await start_reading(conn, bank.id, ACTOR, self.now, self.rng)
             opened = await self.control.post(
                 f"http://mor/_fake/bank/{BANK}/setup", json={"currency": "SGD"}
             )
@@ -288,7 +297,7 @@ class SettlementFlow(RuleBasedStateMachine):
             assert pointed.status_code == 204, pointed.text
             for caught_up in booked:
                 session_id, option = await quoted_session(
-                    TEST_URL, shop.merchant_id, SGD_PRICE, self.now
+                    TEST_URL, shop.merchant_id, SGD_PRICE, self.rng, self.now
                 )
                 async with await connect(TEST_URL) as conn, transaction(conn):
                     paid = await pay(
@@ -299,9 +308,10 @@ class SettlementFlow(RuleBasedStateMachine):
                         "http://mor/c/back",
                         ACTOR,
                         self.now,
+                        self.rng,
                     )
                 assert isinstance(paid, Paying), paid
-                await catch_up(self.worker, self.http, self.now)
+                await catch_up(self.worker, self.http, self.now, self.rng)
                 # The payment waits on the buyer.
                 waiting_id = await one_value(
                     self.worker,
@@ -343,12 +353,14 @@ class SettlementFlow(RuleBasedStateMachine):
         candidate = self._draw(data, None)
         if candidate is None:
             return
-        result = self.run(run_one(self.worker, self.http, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+        )
         assert not isinstance(result, Failed), result
 
     @rule()
     def the_worker_catches_up(self) -> None:
-        self.run(catch_up(self.worker, self.http, self.now))
+        self.run(catch_up(self.worker, self.http, self.now, self.rng))
 
     @rule(data=strategies.data())
     def crash_inside_a_local_step(self, data: strategies.DataObject) -> None:
@@ -356,7 +368,7 @@ class SettlementFlow(RuleBasedStateMachine):
         if candidate is None:
             return
         self.met.add(f"crash in {candidate.consumer.value}")
-        self.run(crash_in_a_local_step(candidate, self.now))
+        self.run(crash_in_a_local_step(candidate, self.now, self.rng))
 
     @rule(data=strategies.data(), with_call=strategies.booleans())
     def crash_around_an_effects_call(
@@ -370,7 +382,9 @@ class SettlementFlow(RuleBasedStateMachine):
         if candidate.consumer == ConsumerName.BANK_STATEMENT_FETCH:
             self.met.add("crash around a bank read")
         self.run(
-            crash_around_a_call(candidate, with_call, self.http, self.network, self.now)
+            crash_around_a_call(
+                candidate, with_call, self.http, self.network, self.now, self.rng
+            )
         )
 
     @precondition(lambda self: self.run(self._settlement_steps_due()) != [])
@@ -382,7 +396,7 @@ class SettlementFlow(RuleBasedStateMachine):
             strategies.sampled_from(self.run(self._settlement_steps_due()))
         )
         self.met.add(f"crash in {candidate.consumer.value}")
-        self.run(crash_in_a_local_step(candidate, self.now))
+        self.run(crash_in_a_local_step(candidate, self.now, self.rng))
 
     @precondition(lambda self: self.run(self._settlement_steps_handled()) != [])
     @rule(data=strategies.data())
@@ -392,7 +406,7 @@ class SettlementFlow(RuleBasedStateMachine):
         handled = self.run(self._settlement_steps_handled())
         chosen = data.draw(strategies.sampled_from(handled))
         self.met.add(f"met again: {chosen.consumer}")
-        self.run(meet_again(chosen, self.now))
+        self.run(meet_again(chosen, self.now, self.rng))
 
     @rule(data=strategies.data())
     def a_consumer_meets_its_fact_again(self, data: strategies.DataObject) -> None:
@@ -402,7 +416,7 @@ class SettlementFlow(RuleBasedStateMachine):
             return
         chosen = data.draw(strategies.sampled_from(handled))
         self.met.add(f"met again: {chosen.consumer}")
-        self.run(meet_again(chosen, self.now))
+        self.run(meet_again(chosen, self.now, self.rng))
 
     @rule()
     def the_psp_sends_everything_again(self) -> None:
@@ -505,7 +519,7 @@ class SettlementFlow(RuleBasedStateMachine):
         is due now. A polled account's look is due later, so the clock
         passes its interval first."""
         self.now += timedelta(minutes=1)
-        await catch_up(self.worker, self.http, self.now)
+        await catch_up(self.worker, self.http, self.now, self.rng)
 
     async def _fetch_only(self, reader: ConsumerName) -> None:
         """Only that reader's looks, until none is due: every document
@@ -515,7 +529,7 @@ class SettlementFlow(RuleBasedStateMachine):
             for candidate in await find_candidates(self.worker, self.now, 50):
                 if candidate.consumer == reader:
                     result = await run_one(
-                        self.worker, self.http, ENV, candidate, self.now
+                        self.worker, self.http, ENV, candidate, self.now, self.rng
                     )
                     assert not isinstance(result, Failed), result
                     ran = True
@@ -527,7 +541,9 @@ class SettlementFlow(RuleBasedStateMachine):
         """That consumer's deliveries due now, once each."""
         for candidate in await find_candidates(self.worker, self.now, 50):
             if candidate.consumer == consumer:
-                result = await run_one(self.worker, self.http, ENV, candidate, self.now)
+                result = await run_one(
+                    self.worker, self.http, ENV, candidate, self.now, self.rng
+                )
                 assert not isinstance(result, Failed), result
 
     async def _decode_in_order(self, order: random.Random, book: bool) -> None:
@@ -542,7 +558,9 @@ class SettlementFlow(RuleBasedStateMachine):
             if not decodes:
                 return
             chosen = order.choice(decodes)
-            result = await run_one(self.worker, self.http, ENV, chosen, self.now)
+            result = await run_one(
+                self.worker, self.http, ENV, chosen, self.now, self.rng
+            )
             assert not isinstance(result, Failed), result
             if book:
                 await self._book_settlement()
@@ -553,7 +571,9 @@ class SettlementFlow(RuleBasedStateMachine):
         """The settlement steps due now, once each: nothing else runs, so a
         line whose payment is not in our books yet waits."""
         for candidate in await self._settlement_steps_due():
-            result = await run_one(self.worker, self.http, ENV, candidate, self.now)
+            result = await run_one(
+                self.worker, self.http, ENV, candidate, self.now, self.rng
+            )
             assert not isinstance(result, Failed), result
         if await self._lines_waiting():
             self.met.add("a line waited for its order")
@@ -728,14 +748,14 @@ class SettlementFlow(RuleBasedStateMachine):
         )
         for _ in range(20):
             self.now += timedelta(minutes=5)
-            await catch_up(self.worker, self.http, self.now)
+            await catch_up(self.worker, self.http, self.now, self.rng)
         # One last cut with no faults, so every run settles what it took,
         # and the bank's last day, so every credit is read.
         await self._cut([], [])
         await self._book_at_bank()
         for _ in range(3):
             self.now += self.settlement_interval
-            await catch_up(self.worker, self.http, self.now)
+            await catch_up(self.worker, self.http, self.now, self.rng)
         await check_every_action(self.worker)
         await check_drained(self.worker)
         await check_settlement_drained(self.worker)

@@ -3,6 +3,7 @@ here a later row is given an id that sorts first. And of two writers at
 once the second waits for the first to commit."""
 
 import asyncio
+import random
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -67,13 +68,13 @@ QUESTION = PriceQuestion(
 )
 
 
-async def _merchant(conn: Connection) -> Merchant:
+async def _merchant(conn: Connection, rng: random.Random) -> Merchant:
     return await create_merchant(
-        conn, "Test Shop Co.", "Test Shop", CountryCode("VN"), 100, ACTOR, NOW
+        conn, "Test Shop Co.", "Test Shop", CountryCode("VN"), 100, ACTOR, NOW, rng
     )
 
 
-async def _carrier(conn: Connection) -> None:
+async def _carrier(conn: Connection, rng: random.Random) -> None:
     await create_carrier_account(
         conn,
         CarrierCode("carrier"),
@@ -83,10 +84,12 @@ async def _carrier(conn: Connection) -> None:
         timedelta(seconds=2),
         timedelta(hours=24),
         PriceExpiry.CARRIER_FIRST,
+        NOW,
+        rng,
     )
 
 
-async def _psp(conn: Connection, name: str) -> PspAccount:
+async def _psp(conn: Connection, name: str, rng: random.Random) -> PspAccount:
     return await create_psp_account(
         conn,
         name,
@@ -101,17 +104,19 @@ async def _psp(conn: Connection, name: str) -> PspAccount:
         "whsec-test",
         SettlementMode.FILE,
         NOW,
+        rng,
     )
 
 
 def test_the_code_in_force_is_the_last_one_set_whatever_its_id(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn:
             async with transaction(conn):
-                seller = await _merchant(conn)
-                await classify(conn, seller.id, SKU, OLD_CODE, ACTOR, NOW)
+                seller = await _merchant(conn, rng)
+                await classify(conn, seller.id, SKU, OLD_CODE, ACTOR, NOW, rng)
                 await conn.execute(
                     """
                     INSERT INTO sku_classification
@@ -133,12 +138,13 @@ def test_the_code_in_force_is_the_last_one_set_whatever_its_id(
 
 def test_the_ship_from_in_force_is_the_last_one_set_whatever_its_id(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn:
             async with transaction(conn):
-                seller = await _merchant(conn)
-                await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW)
+                seller = await _merchant(conn, rng)
+                await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW, rng)
                 await conn.execute(
                     """
                     INSERT INTO merchant_ship_from
@@ -159,11 +165,13 @@ def test_the_ship_from_in_force_is_the_last_one_set_whatever_its_id(
     asyncio.run(body())
 
 
-def test_the_load_in_force_is_the_last_one_whatever_its_id(database_url: str) -> None:
+def test_the_load_in_force_is_the_last_one_whatever_its_id(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn:
             async with transaction(conn):
-                first = await load_market(conn, quote_market(), "one", ACTOR, NOW)
+                first = await load_market(conn, quote_market(), "one", ACTOR, NOW, rng)
                 assert isinstance(first, Loaded)
                 await conn.execute(
                     """
@@ -185,14 +193,15 @@ def test_the_load_in_force_is_the_last_one_whatever_its_id(database_url: str) ->
 
 def test_of_two_routes_from_one_moment_the_last_one_added_takes_the_payment(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn:
             async with transaction(conn):
-                seller = await _merchant(conn)
-                old = await _psp(conn, "old")
-                new = await _psp(conn, "new")
-                await add_route(conn, old.id, None, None, NOW, ACTOR, NOW)
+                seller = await _merchant(conn, rng)
+                old = await _psp(conn, "old", rng)
+                new = await _psp(conn, "new", rng)
+                await add_route(conn, old.id, None, None, NOW, ACTOR, NOW, rng)
                 await conn.execute(
                     """
                     INSERT INTO psp_route
@@ -213,12 +222,13 @@ def test_of_two_routes_from_one_moment_the_last_one_added_takes_the_payment(
 
 def test_the_price_held_is_the_last_one_asked_whatever_its_id(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn:
             async with transaction(conn):
-                await _carrier(conn)
-                await request_shipping_price(conn, QUESTION, ACTOR, NOW)
+                await _carrier(conn, rng)
+                await request_shipping_price(conn, QUESTION, ACTOR, NOW, rng)
                 await conn.execute(
                     "UPDATE shipping_price_lookup"
                     " SET state = 'not_served', finished_at = %(now)s",
@@ -281,6 +291,7 @@ def test_a_session_ends_its_payment_by_the_last_attempt_whatever_its_id(
                 ),
                 ACTOR,
                 setup.clock[0],
+                setup.rng,
             )
         await drain(setup)
         assert await session_state(setup) == "paying"
@@ -331,15 +342,17 @@ async def _second_waits(
         await waiting
 
 
-def test_of_two_codes_set_at_once_the_second_is_in_force(database_url: str) -> None:
+def test_of_two_codes_set_at_once_the_second_is_in_force(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn:
             async with transaction(conn):
-                seller = await _merchant(conn)
+                seller = await _merchant(conn, rng)
             await _second_waits(
                 database_url,
-                lambda one: classify(one, seller.id, SKU, OLD_CODE, ACTOR, NOW),
-                lambda two: classify(two, seller.id, SKU, NEW_CODE, ACTOR, NOW),
+                lambda one: classify(one, seller.id, SKU, OLD_CODE, ACTOR, NOW, rng),
+                lambda two: classify(two, seller.id, SKU, NEW_CODE, ACTOR, NOW, rng),
             )
             in_force = await classifications_in_force(conn, seller.id)
         assert in_force[SKU].hs_code == NEW_CODE
@@ -349,17 +362,18 @@ def test_of_two_codes_set_at_once_the_second_is_in_force(database_url: str) -> N
 
 def test_of_two_ship_froms_set_at_once_the_second_is_in_force(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     moved = replace(WAREHOUSE, city="Moved")
 
     async def body() -> None:
         async with await connect(database_url) as conn:
             async with transaction(conn):
-                seller = await _merchant(conn)
+                seller = await _merchant(conn, rng)
             await _second_waits(
                 database_url,
-                lambda one: set_ship_from(one, seller.id, WAREHOUSE, ACTOR, NOW),
-                lambda two: set_ship_from(two, seller.id, moved, ACTOR, NOW),
+                lambda one: set_ship_from(one, seller.id, WAREHOUSE, ACTOR, NOW, rng),
+                lambda two: set_ship_from(two, seller.id, moved, ACTOR, NOW, rng),
             )
             in_force = await ship_from_in_force(conn, seller.id)
         assert in_force is not None
@@ -370,17 +384,18 @@ def test_of_two_ship_froms_set_at_once_the_second_is_in_force(
 
 def test_of_two_routes_added_at_once_the_second_takes_the_payment(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn:
             async with transaction(conn):
-                seller = await _merchant(conn)
-                old = await _psp(conn, "old")
-                new = await _psp(conn, "new")
+                seller = await _merchant(conn, rng)
+                old = await _psp(conn, "old", rng)
+                new = await _psp(conn, "new", rng)
             await _second_waits(
                 database_url,
-                lambda one: add_route(one, old.id, None, None, NOW, ACTOR, NOW),
-                lambda two: add_route(two, new.id, None, None, NOW, ACTOR, NOW),
+                lambda one: add_route(one, old.id, None, None, NOW, ACTOR, NOW, rng),
+                lambda two: add_route(two, new.id, None, None, NOW, ACTOR, NOW, rng),
             )
             routed = await route_for(conn, seller.id, SG, NOW)
         assert routed is not None
@@ -391,15 +406,18 @@ def test_of_two_routes_added_at_once_the_second_takes_the_payment(
 
 def test_a_price_asked_and_finished_meanwhile_is_the_second_askers_answer(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn:
             async with transaction(conn):
-                await _carrier(conn)
+                await _carrier(conn, rng)
             answers: list[object] = []
 
             async def ask_and_finish(one: Connection) -> None:
-                answers.append(await request_shipping_price(one, QUESTION, ACTOR, NOW))
+                answers.append(
+                    await request_shipping_price(one, QUESTION, ACTOR, NOW, rng)
+                )
                 await one.execute(
                     "UPDATE shipping_price_lookup"
                     " SET state = 'not_served', finished_at = %(now)s",
@@ -407,7 +425,9 @@ def test_a_price_asked_and_finished_meanwhile_is_the_second_askers_answer(
                 )
 
             async def ask(two: Connection) -> None:
-                answers.append(await request_shipping_price(two, QUESTION, ACTOR, NOW))
+                answers.append(
+                    await request_shipping_price(two, QUESTION, ACTOR, NOW, rng)
+                )
 
             await _second_waits(database_url, ask_and_finish, ask)
             held = await read_price(conn, QUESTION)
@@ -420,6 +440,7 @@ def test_a_price_asked_and_finished_meanwhile_is_the_second_askers_answer(
 
 def test_a_code_being_set_does_not_hold_up_what_references_the_merchant(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
         async with (
@@ -427,11 +448,11 @@ def test_a_code_being_set_does_not_hold_up_what_references_the_merchant(
             await connect(database_url) as two,
         ):
             async with transaction(one):
-                seller = await _merchant(one)
+                seller = await _merchant(one, rng)
             async with transaction(one):
-                await classify(one, seller.id, SKU, OLD_CODE, ACTOR, NOW)
+                await classify(one, seller.id, SKU, OLD_CODE, ACTOR, NOW, rng)
                 async with transaction(two):
                     await two.execute("SET LOCAL lock_timeout = '5s'")
-                    await create_api_key(two, seller.id, KeyEnv.TEST, NOW)
+                    await create_api_key(two, seller.id, KeyEnv.TEST, NOW, rng)
 
     asyncio.run(body())

@@ -11,6 +11,7 @@ after the claim rolls back, so the key stays free for the corrected
 request.
 """
 
+import random
 from datetime import UTC, datetime, time, timedelta
 
 from starlette.requests import Request
@@ -114,7 +115,7 @@ async def _authenticated(
 
 
 async def create_checkout_session(
-    request: Request, settings: Settings, now: datetime
+    request: Request, settings: Settings, now: datetime, rng: random.Random
 ) -> Response:
     async with await connect(settings.database_url) as conn:
         auth = await _authenticated(conn, request, settings)
@@ -165,7 +166,7 @@ async def create_checkout_session(
                 tx.force_rollback = True
                 return error_response(draft)
             actor = Actor(ActorKind.MERCHANT_API_KEY, auth.key_id)
-            session = await create_session(conn, merchant_id, draft, actor, now)
+            session = await create_session(conn, merchant_id, draft, actor, now, rng)
             body = session_out(session, settings.self_url, None, None, None)
             await store_response(conn, merchant_id, key, 201, body)
     return json_response(201, body)
@@ -300,7 +301,7 @@ def _next_utc_midnight_s(now: datetime) -> int:
 
 
 async def create_estimate(
-    request: Request, settings: Settings, now: datetime
+    request: Request, settings: Settings, now: datetime, rng: random.Random
 ) -> Response:
     """No Idempotency-Key: an estimate stores nothing but asks, and asks are
     deduplicated by their own guards (answer 3 of 19-Nov-2026)."""
@@ -358,7 +359,7 @@ async def create_estimate(
                     return error_response(refusal_error(offered))
                 return json_response(200, estimate_out(offered))
             case InputsMissing():
-                return error_response(await _ask(conn, auth, result, now))
+                return error_response(await _ask(conn, auth, result, now, rng))
             case _:
                 return error_response(
                     refusal_error(refusal_of(result, decoded.country))
@@ -366,7 +367,11 @@ async def create_estimate(
 
 
 async def _ask(
-    conn: Connection, auth: Authenticated, missing: InputsMissing, now: datetime
+    conn: Connection,
+    auth: Authenticated,
+    missing: InputsMissing,
+    now: datetime,
+    rng: random.Random,
 ) -> ApiError:
     """Ask for what is missing, within the merchant's daily cap on new
     lookups, and answer `estimate_pending`; or `rate_limited` with nothing
@@ -395,7 +400,7 @@ async def _ask(
                 message="today's limit of new duty and carrier lookups is reached",
                 retry_after_s=_next_utc_midnight_s(now),
             )
-        asked = await ask_missing(conn, missing, actor, now)
+        asked = await ask_missing(conn, missing, actor, now, rng)
         if isinstance(asked, NoAccount):
             tx.force_rollback = True
             return ApiError(

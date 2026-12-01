@@ -16,6 +16,7 @@ entry and on the payout, so nothing is matched twice.
 Persistence functions take the connection first and never commit.
 """
 
+import random
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -140,6 +141,7 @@ async def _book_match(
     payout_id: SettlementPayoutId,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> None:
     """Record the pair and move what arrived out of suspense. Both sides
     were read unmatched under the account's lock."""
@@ -176,12 +178,16 @@ async def _book_match(
             found_credit.booked_on,
             actor,
             now,
+            rng,
         ),
     )
 
 
 async def match_account(
-    conn: Connection, account: LockedBankAccount | None, now: datetime
+    conn: Connection,
+    account: LockedBankAccount | None,
+    now: datetime,
+    rng: random.Random,
 ) -> ConsumerOutcome:
     """Consumer `bank_entry_match`, under the bank account's lock: every
     pair the rule finds among what is unmatched. None: a payout whose PSP
@@ -195,7 +201,9 @@ async def match_account(
     if not found:
         return Stale()
     for pair in found:
-        await _book_match(conn, account, pair.entry_id, pair.payout_id, MATCHER, now)
+        await _book_match(
+            conn, account, pair.entry_id, pair.payout_id, MATCHER, now, rng
+        )
     return Applied()
 
 
@@ -222,6 +230,7 @@ async def link(
     payout_id: SettlementPayoutId,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> Linked | NotLinkable:
     """A person says this credit is that payout: booked as a rule's match
     would be, with the person as actor."""
@@ -239,7 +248,7 @@ async def link(
             payout_found = True
     if not payout_found:
         return NotLinkable("not an unmatched payout paid out to this account")
-    await _book_match(conn, account, entry_id, payout_id, actor, now)
+    await _book_match(conn, account, entry_id, payout_id, actor, now, rng)
     return Linked()
 
 

@@ -21,6 +21,7 @@ otherwise the gap stays in `psp_clearing` and the payout stays open.
 """
 
 import math
+import random
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -79,6 +80,7 @@ def line_entry(
     effective_at: datetime,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> JournalEntry | None:
     """The real fee clears the estimate. None when both are zero: nothing
     moved."""
@@ -105,6 +107,7 @@ def line_entry(
         actor,
         lines,
         now,
+        rng,
     )
 
 
@@ -152,6 +155,7 @@ def payout_entry(
     effective_at: datetime,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> JournalEntry | None:
     """The net leaves `psp_clearing` for the way to our bank, as reported.
     None for a payout of nothing."""
@@ -171,6 +175,7 @@ def payout_entry(
         actor,
         lines,
         now,
+        rng,
     )
 
 
@@ -182,6 +187,7 @@ def rounding_entry(
     effective_at: datetime,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> JournalEntry | None:
     """Move a payout's booked rounding by `change` (reported net less what
     its lines left in `psp_clearing`): a positive one is paid out beyond
@@ -203,4 +209,5 @@ def rounding_entry(
         actor,
         lines,
         now,
+        rng,
     )

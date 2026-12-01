@@ -2,7 +2,7 @@
 its customs lines, its requests to the carrier and its documents.
 Persistence functions take the connection first and never commit."""
 
-import uuid
+import random
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -29,6 +29,7 @@ from mor.ids import (
     ServiceCode,
     ShipmentId,
     TrackingNumber,
+    new_uuid7,
 )
 from mor.messaging.guard import VendorRequestState
 from mor.money.amount import Money
@@ -131,11 +132,11 @@ class CustomsLine:
 
 
 async def insert_shipment(
-    conn: Connection, new: NewShipment, now: datetime
+    conn: Connection, new: NewShipment, now: datetime, rng: random.Random
 ) -> ShipmentId | None:
     """The shipment, unless the order step has one: none then (its unique
     key decides, never a read first)."""
-    shipment_id = ShipmentId(uuid.uuid7())
+    shipment_id = ShipmentId(new_uuid7(now, rng))
     parcel = new.parcel
     cur = await conn.execute(
         """
@@ -395,8 +396,9 @@ async def new_request(
     number: int,
     target: TrackingNumber | None,
     now: datetime,
+    rng: random.Random,
 ) -> CarrierRequest:
-    request_id = CarrierRequestId(uuid.uuid7())
+    request_id = CarrierRequestId(new_uuid7(now, rng))
     key = CarrierIdempotencyKey(f"ship:{shipment_id}:{operation}:{number}")
     await conn.execute(
         """

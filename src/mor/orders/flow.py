@@ -8,8 +8,8 @@
 redelivered fact finds the order made and changes nothing.
 """
 
-import secrets
-import uuid
+import base64
+import random
 from datetime import datetime
 
 from mor.audit import Actor, ActorKind
@@ -18,7 +18,7 @@ from mor.checkout.records import LockedSession, SessionState
 from mor.checkout.sessions import read_address, set_session_state
 from mor.db.connect import Connection
 from mor.db.fetch import one_value
-from mor.ids import CarrierCode, MarketLoadId, OrderId, ServiceCode
+from mor.ids import CarrierCode, MarketLoadId, OrderId, ServiceCode, new_uuid7
 from mor.ledger.store import record_entry
 from mor.messaging.facts import (
     CheckoutSessionCompletedV1,
@@ -48,11 +48,17 @@ async def _carrier(
     return CarrierCode(carrier)
 
 
+def _buyer_token(rng: random.Random) -> str:
+    """The order page's bearer secret: 32 random bytes."""
+    return base64.urlsafe_b64encode(rng.randbytes(32)).decode().rstrip("=")
+
+
 async def create_order(
     conn: Connection,
     session: LockedSession,
     captured: PaymentCapturedV1,
     now: datetime,
+    rng: random.Random,
 ) -> ConsumerOutcome:
     """Consumer `order_create`, the session locked: one order per session
     (its unique key), for the captured attempt."""
@@ -60,7 +66,7 @@ async def create_order(
     attempt = await read_attempt(conn, attempt_id)
     assert attempt is not None and attempt.state == AttemptState.CAPTURED
     quote = await read_made_quote(conn, attempt.quote_id)
-    order_id = OrderId(uuid.uuid7())
+    order_id = OrderId(new_uuid7(now, rng))
     cur = await conn.execute(
         """
         INSERT INTO order_
@@ -80,7 +86,7 @@ async def create_order(
             quote.address_id,
             OrderState.PAID,
             now,
-            secrets.token_urlsafe(32),
+            _buyer_token(rng),
             now,
         ),
     )
@@ -101,6 +107,7 @@ async def create_order(
         now,
         ACTOR,
         now,
+        rng,
     )
     await record_entry(conn, entry)
     await set_session_state(
@@ -111,6 +118,7 @@ async def create_order(
         CheckoutSessionCompletedV1(checkout_session_id=session.id, order_id=order_id),
         ACTOR,
         now,
+        rng,
     )
     await append_fact(
         conn,
@@ -121,5 +129,6 @@ async def create_order(
         ),
         ACTOR,
         now,
+        rng,
     )
     return Applied()

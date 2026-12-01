@@ -17,6 +17,7 @@ A finished lookup is announced to the sessions waiting on it by
 in `build_waiting`, under its own lock (one step locks one aggregate).
 """
 
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -58,6 +59,7 @@ from mor.ids import (
     PaymentAttemptId,
     QuoteId,
     ShippingPriceLookupId,
+    new_uuid7,
 )
 from mor.markets.store import load_in_force
 from mor.merchants.ship_from import ship_from_in_force
@@ -182,8 +184,9 @@ async def _refuse(
     refusal: Refusal,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> Refused:
-    quote_id = QuoteId(uuid.uuid7())
+    quote_id = QuoteId(new_uuid7(now, rng))
     await store_refused(
         conn,
         RefusedQuote(
@@ -204,6 +207,7 @@ async def _refuse(
         ),
         actor,
         now,
+        rng,
     )
     return Refused(quote_id, refusal.code)
 
@@ -252,6 +256,7 @@ async def _attempt(
     environment: Environment,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> Attempt:
     """Build the quote for the session's address and decide: store it,
     store the refusal, or ask and wait. Under the session's lock."""
@@ -274,13 +279,20 @@ async def _attempt(
                 offered = offered_in(result, environment)
                 if isinstance(offered, Refusal):
                     return await _refuse(
-                        conn, session, address_id, loaded.load_id, offered, actor, now
+                        conn,
+                        session,
+                        address_id,
+                        loaded.load_id,
+                        offered,
+                        actor,
+                        now,
+                        rng,
                     )
                 answered: list[DutyLookupId] = []
                 for lookup in lookups.values():
                     if lookup.state == LookupState.ANSWERED:
                         answered.append(lookup.id)
-                quote_id = QuoteId(uuid.uuid7())
+                quote_id = QuoteId(new_uuid7(now, rng))
                 made = stored_from(
                     offered,
                     quote_id,
@@ -300,10 +312,11 @@ async def _attempt(
                     QuoteMadeV1(checkout_session_id=session.id, quote_id=quote_id),
                     actor,
                     now,
+                    rng,
                 )
                 return Quoted(quote_id)
             case InputsMissing():
-                asked = await ask_missing(conn, result, actor, now)
+                asked = await ask_missing(conn, result, actor, now, rng)
                 if isinstance(asked, NoAccount):
                     refusal = Refusal(
                         code="pricing_unavailable",
@@ -312,7 +325,14 @@ async def _attempt(
                         ours=True,
                     )
                     return await _refuse(
-                        conn, session, address_id, loaded.load_id, refusal, actor, now
+                        conn,
+                        session,
+                        address_id,
+                        loaded.load_id,
+                        refusal,
+                        actor,
+                        now,
+                        rng,
                     )
                 if await still_open(conn, asked):
                     return await _wait(conn, session, address_id, asked)
@@ -326,6 +346,7 @@ async def _attempt(
                     refusal_of(result, country),
                     actor,
                     now,
+                    rng,
                 )
     # Lookups kept finishing under this step: let the worker build again.
     await set_session_state(conn, session, SessionState.QUOTING, address_id, None)
@@ -334,6 +355,7 @@ async def _attempt(
         QuoteInputsArrivedV1(checkout_session_id=session.id, address_id=address_id),
         actor,
         now,
+        rng,
     )
     return Waiting()
 
@@ -348,6 +370,7 @@ async def submit_address(
     address: Address,
     environment: Environment,
     now: datetime,
+    rng: random.Random,
 ) -> SubmitResult:
     """A buyer's address for the session, and its quote decided. Never
     commits."""
@@ -358,9 +381,9 @@ async def submit_address(
         return SessionOver()
     if await address_count(conn, session_id) >= MAX_ADDRESSES:
         return TooManyAddresses()
-    address_id = await add_address(conn, session, address, now)
+    address_id = await add_address(conn, session, address, now, rng)
     attempt = await _attempt(
-        conn, session, address_id, address.country, environment, FLOW, now
+        conn, session, address_id, address.country, environment, FLOW, now, rng
     )
     if isinstance(attempt, Waiting):
         await append_fact(
@@ -368,6 +391,7 @@ async def submit_address(
             QuoteRequestedV1(checkout_session_id=session_id, address_id=address_id),
             FLOW,
             now,
+            rng,
         )
     return attempt
 
@@ -377,6 +401,7 @@ async def refresh_quote(
     session_id: CheckoutSessionId,
     environment: Environment,
     now: datetime,
+    rng: random.Random,
 ) -> RefreshResult:
     """Quote the same address again once its quote no longer holds. Never
     commits."""
@@ -394,7 +419,7 @@ async def refresh_quote(
     address = await read_address(conn, session.address_id)
     assert address is not None
     return await _attempt(
-        conn, session, session.address_id, address.country, environment, FLOW, now
+        conn, session, session.address_id, address.country, environment, FLOW, now, rng
     )
 
 
@@ -410,7 +435,7 @@ type LookupFinished = (
 
 
 async def notify_waiting(
-    conn: Connection, finished: LookupFinished, now: datetime
+    conn: Connection, finished: LookupFinished, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Consumer `quote_wait_notify`, on a lookup's outcome: tell each
     session waiting on it. Locks nothing: it only appends facts, and a
@@ -447,6 +472,7 @@ async def notify_waiting(
             QuoteInputsArrivedV1(checkout_session_id=session_id, address_id=address_id),
             FLOW,
             now,
+            rng,
         )
     if not waiting:
         return Stale()
@@ -459,6 +485,7 @@ async def build_waiting(
     arrived: QuoteInputsArrivedV1,
     environment: Environment,
     now: datetime,
+    rng: random.Random,
 ) -> ConsumerOutcome:
     """Consumer `quote_build`, the session locked: build again for a
     session still quoting the address the fact names. Anything else (a new
@@ -474,7 +501,9 @@ async def build_waiting(
         return Stale()
     address = await read_address(conn, address_id)
     assert address is not None
-    await _attempt(conn, session, address_id, address.country, environment, FLOW, now)
+    await _attempt(
+        conn, session, address_id, address.country, environment, FLOW, now, rng
+    )
     return Applied()
 
 
@@ -483,6 +512,7 @@ async def expire_session(
     session: LockedSession | None,
     due: CheckoutSessionExpiryDueV1,
     now: datetime,
+    rng: random.Random,
 ) -> ConsumerOutcome:
     """Consumer `checkout_session_expire`, delivered at `expires_at`: expire
     the session if it is still live and its time has come, decided under
@@ -491,13 +521,13 @@ async def expire_session(
         return Stale()
     if now < session.expires_at:
         # Delivered early (a clock behind): try again at the time.
-        await append_fact(conn, due, FLOW, now, deliver_at=session.expires_at)
+        await append_fact(conn, due, FLOW, now, rng, deliver_at=session.expires_at)
         return Stale()
     await set_session_state(
         conn, session, SessionState.EXPIRED, session.address_id, session.quote_id
     )
     await append_fact(
-        conn, CheckoutSessionExpiredV1(checkout_session_id=session.id), FLOW, now
+        conn, CheckoutSessionExpiredV1(checkout_session_id=session.id), FLOW, now, rng
     )
     return Applied()
 
@@ -507,6 +537,7 @@ async def end_payment(
     session: LockedSession | None,
     ended: PaymentAttemptId,
     now: datetime,
+    rng: random.Random,
 ) -> ConsumerOutcome:
     """Consumer `session_payment_ended`: an attempt ended without money
     taken, so the buyer may pay another way, or the session expires now if
@@ -532,7 +563,11 @@ async def end_payment(
             conn, session, SessionState.EXPIRED, session.address_id, session.quote_id
         )
         await append_fact(
-            conn, CheckoutSessionExpiredV1(checkout_session_id=session.id), FLOW, now
+            conn,
+            CheckoutSessionExpiredV1(checkout_session_id=session.id),
+            FLOW,
+            now,
+            rng,
         )
         return Applied()
     await set_session_state(

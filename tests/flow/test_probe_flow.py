@@ -14,6 +14,7 @@ machine owns one event loop and runs our async steps on it.
 
 import asyncio
 import os
+import random
 import uuid
 from collections.abc import Coroutine
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ from datetime import timedelta
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
+    initialize,
     invariant,
     precondition,
     rule,
@@ -48,6 +50,7 @@ from mor.messaging.worker import (
 )
 from mor.probe.flow import start_probe
 from mor.probe.records import ProbeState
+from tests.flow.run_rng import run_rngs
 from tests.helpers import ENV, NO_HTTP, TEST_URL, crash, empty_tables, local_consumer
 from tests.run_clock import RUN_START, check_moments
 
@@ -83,6 +86,7 @@ class ProbeFlow(RuleBasedStateMachine):
         self.run(empty_tables(TEST_URL))
         self.worker: Connection = self.run(connect(TEST_URL))
         self.now = T0
+        self.rng: random.Random  # drawn by the run's first action
         # The model: the furthest state each probe was seen in. States
         # only move forward.
         self.seen: dict[ProbeId, ProbeState] = {}
@@ -92,18 +96,23 @@ class ProbeFlow(RuleBasedStateMachine):
 
     def teardown(self) -> None:
         try:
-            self.run(self._drain_and_check())
+            if self.seen:
+                self.run(self._drain_and_check())
         finally:
             self.run(self.worker.close())
             self.loop.close()
 
     # --- actions ---------------------------------------------------------
 
+    @initialize(rng=run_rngs())
+    def the_run_draws_its_random_source(self, rng: random.Random) -> None:
+        self.rng = rng
+
     @rule()
     def start(self) -> None:
         async def step() -> ProbeId:
             async with await connect(TEST_URL) as conn, transaction(conn):
-                probe_id = await start_probe(conn, ACTOR, self.now)
+                probe_id = await start_probe(conn, ACTOR, self.now, self.rng)
             return probe_id
 
         self.seen[self.run(step())] = ProbeState.STARTED
@@ -114,7 +123,9 @@ class ProbeFlow(RuleBasedStateMachine):
         if not candidates:
             return
         candidate = data.draw(strategies.sampled_from(candidates))
-        result = self.run(run_one(self.worker, NO_HTTP, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, NO_HTTP, ENV, candidate, self.now, self.rng)
+        )
         assert not isinstance(result, Failed), result
 
     @rule(data=strategies.data())
@@ -125,7 +136,9 @@ class ProbeFlow(RuleBasedStateMachine):
         if not open_deliveries:
             return
         candidate = data.draw(strategies.sampled_from(open_deliveries))
-        result = self.run(run_one(self.worker, NO_HTTP, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, NO_HTTP, ENV, candidate, self.now, self.rng)
+        )
         assert not isinstance(result, Failed), result
 
     @rule(data=strategies.data())
@@ -139,7 +152,12 @@ class ProbeFlow(RuleBasedStateMachine):
             crashing = await connect(TEST_URL)
             async with transaction(crashing):
                 await handle_delivery(
-                    crashing, candidate, local_consumer(candidate), ENV, self.now
+                    crashing,
+                    candidate,
+                    local_consumer(candidate),
+                    ENV,
+                    self.now,
+                    self.rng,
                 )
                 await crash(crashing)  # dies before COMMIT
 
@@ -170,18 +188,20 @@ class ProbeFlow(RuleBasedStateMachine):
         if not handled:
             return
         candidate = data.draw(strategies.sampled_from(handled))
-        result = self.run(run_one(self.worker, NO_HTTP, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, NO_HTTP, ENV, candidate, self.now, self.rng)
+        )
         assert result == Skipped("already_handled"), result
 
     @precondition(lambda self: len(self.seen) > 0)
     @rule(data=strategies.data())
     def producer_repeats_a_fact(self, data: strategies.DataObject) -> None:
-        probe_id = data.draw(strategies.sampled_from(sorted(self.seen)))
+        probe_id = data.draw(strategies.sampled_from(list(self.seen)))
 
         async def step() -> None:
             async with await connect(TEST_URL) as conn, transaction(conn):
                 await append_fact(
-                    conn, ProbeStartedV1(probe_id=probe_id), ACTOR, self.now
+                    conn, ProbeStartedV1(probe_id=probe_id), ACTOR, self.now, self.rng
                 )
 
         self.run(step())
@@ -271,7 +291,9 @@ class ProbeFlow(RuleBasedStateMachine):
             if not candidates:
                 break
             for candidate in candidates:
-                result = await run_one(self.worker, NO_HTTP, ENV, candidate, self.now)
+                result = await run_one(
+                    self.worker, NO_HTTP, ENV, candidate, self.now, self.rng
+                )
                 assert not isinstance(result, Failed), result
         states = await self._states()
         for state in states.values():

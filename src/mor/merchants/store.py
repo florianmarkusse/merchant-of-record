@@ -4,8 +4,7 @@ connection first and never commit."""
 import base64
 import hashlib
 import hmac
-import secrets
-import uuid
+import random
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -15,7 +14,7 @@ from mor.audit import Actor
 from mor.config import Environment
 from mor.db.connect import Connection
 from mor.db.fetch import one_value
-from mor.ids import CountryCode, MerchantId
+from mor.ids import CountryCode, MerchantId, new_uuid7
 from mor.merchants.records import (
     Authenticated,
     KeyEnv,
@@ -58,8 +57,9 @@ async def create_merchant(
     daily_vendor_asks: int,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> Merchant:
-    merchant_id = MerchantId(uuid.uuid7())
+    merchant_id = MerchantId(new_uuid7(now, rng))
     await conn.execute(
         """
         INSERT INTO merchant
@@ -136,6 +136,7 @@ async def set_kyb_state(
     state: KybState,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> bool:
     """Under the merchant's row lock, so a change and a pay step (which
     reads the state `FOR SHARE`) cannot cross. Records who changed it.
@@ -152,7 +153,14 @@ async def set_kyb_state(
           (id, merchant_id, state, changed_at, actor_kind, actor_id)
         VALUES (%s, %s, %s, %s, %s, %s)
         """,
-        (uuid.uuid7(), merchant_id, state.value, now, actor.kind.value, actor.id),
+        (
+            new_uuid7(now, rng),
+            merchant_id,
+            state.value,
+            now,
+            actor.kind.value,
+            actor.id,
+        ),
     )
     return True
 
@@ -188,12 +196,16 @@ async def set_support_email(
 
 
 async def create_api_key(
-    conn: Connection, merchant_id: MerchantId, env: KeyEnv, now: datetime
+    conn: Connection,
+    merchant_id: MerchantId,
+    env: KeyEnv,
+    now: datetime,
+    rng: random.Random,
 ) -> NewKey:
     """A new key for the merchant. Its text is returned once; only the
     SHA-256 of its secret is stored."""
-    key_id = _base32(secrets.token_bytes(KEY_ID_BYTES))
-    secret = _base32(secrets.token_bytes(KEY_SECRET_BYTES))
+    key_id = _base32(rng.randbytes(KEY_ID_BYTES))
+    secret = _base32(rng.randbytes(KEY_SECRET_BYTES))
     await conn.execute(
         """
         INSERT INTO api_key (id, merchant_id, env, secret_sha256, state, created_at)

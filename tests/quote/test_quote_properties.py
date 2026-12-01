@@ -75,7 +75,7 @@ def _lookups(destinations: tuple[CountryCode, ...]) -> dict[RateQuestion, Vendor
                 continue
             question = RateQuestion(destination, CountryCode("VN"), hs_code)
             lookups[question] = VendorLookup(
-                id=DutyLookupId(uuid.uuid7()),
+                id=DutyLookupId(uuid.UUID(int=1)),
                 vendor="zonos",
                 state=LookupState.ANSWERED,
                 calls=1,
@@ -259,7 +259,7 @@ def test_any_carrier_price_quotes_consistently_with_each_part_charged(
     )
     held = PriceHeld(
         FinishedLookup(
-            id=ShippingPriceLookupId(uuid.uuid7()),
+            id=ShippingPriceLookupId(uuid.UUID(int=2)),
             state=PriceState.ANSWERED,
             calls=1,
             detail=None,

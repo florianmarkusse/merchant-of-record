@@ -21,6 +21,7 @@ credited its price exactly, so the merchant is never short; the
 conversion's rounding sits in `fx_position`.
 """
 
+import random
 from datetime import datetime
 
 from mor.audit import Actor
@@ -107,6 +108,7 @@ def capture_entry(
     captured_at: datetime,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> JournalEntry:
     """Debit positive, credit negative, summed per account and currency;
     zero sums are left out (the ledger refuses a zero line)."""
@@ -149,4 +151,5 @@ def capture_entry(
         actor,
         entry_lines,
         now,
+        rng,
     )

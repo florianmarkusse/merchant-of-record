@@ -6,6 +6,7 @@ here is made up."""
 
 import asyncio
 import html
+import random
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -105,6 +106,7 @@ class Setup:
     clock: list[datetime]
     session_id: CheckoutSessionId
     key: str
+    rng: random.Random
 
     @property
     def page(self) -> str:
@@ -118,16 +120,19 @@ async def _with_setup(
     hs_code: HsCode = KNITTED_SHIRT,
 ) -> None:
     clock = [NOW]
-    wired = wire(url, lambda: clock[0])
+    rng = random.Random(1)
+    wired = wire(url, lambda: clock[0], lambda: rng)
     async with await connect(url) as conn, transaction(conn):
-        await load_market(conn, market or quote_market(), "test", ACTOR, NOW)
+        await load_market(conn, market or quote_market(), "test", ACTOR, NOW, rng)
         seller = await create_merchant(
-            conn, "Test Shop Co.", "Test Shop", CountryCode("VN"), 100, ACTOR, NOW
+            conn, "Test Shop Co.", "Test Shop", CountryCode("VN"), 100, ACTOR, NOW, rng
         )
-        await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW)
-        await set_kyb_state(conn, seller.id, KybState.APPROVED, ACTOR, NOW)
-        key = await create_api_key(conn, seller.id, KeyEnv.TEST, NOW)
-        classification_id = await classify(conn, seller.id, SKU, hs_code, ACTOR, NOW)
+        await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW, rng)
+        await set_kyb_state(conn, seller.id, KybState.APPROVED, ACTOR, NOW, rng)
+        key = await create_api_key(conn, seller.id, KeyEnv.TEST, NOW, rng)
+        classification_id = await classify(
+            conn, seller.id, SKU, hs_code, ACTOR, NOW, rng
+        )
         session = await create_session(
             conn,
             seller.id,
@@ -141,6 +146,7 @@ async def _with_setup(
             ),
             ACTOR,
             NOW,
+            rng,
         )
         await create_carrier_account(
             conn,
@@ -151,11 +157,18 @@ async def _with_setup(
             VENDOR_TIMEOUT,
             timedelta(hours=24),
             PriceExpiry.CARRIER_FIRST,
+            NOW,
+            rng,
         )
     try:
         await body(
             Setup(
-                url=url, wired=wired, clock=clock, session_id=session.id, key=key.text
+                url=url,
+                wired=wired,
+                clock=clock,
+                session_id=session.id,
+                key=key.text,
+                rng=rng,
             )
         )
     finally:
@@ -172,7 +185,9 @@ async def _post(setup: Setup, path: str, data: dict[str, str]) -> httpx2.Respons
 async def _drain(setup: Setup) -> None:
     async with await connect(setup.url) as worker:
         for _ in range(10):
-            if not await drain_once(worker, setup.wired.http, ENV, setup.clock[0]):
+            if not await drain_once(
+                worker, setup.wired.http, ENV, setup.clock[0], setup.rng
+            ):
                 return
 
 

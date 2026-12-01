@@ -76,6 +76,8 @@ async def _carrier(
             VENDOR_TIMEOUT,
             timedelta(hours=24),
             PriceExpiry.CARRIER_FIRST,
+            setup.clock[0],
+            setup.rng,
             book_guard=guard,
             tracking_mode=mode,
             webhook_secret=CARRIER_SECRET,
@@ -340,7 +342,7 @@ async def _run_only(setup: Setup, consumer: ConsumerName) -> None:
                 return
             for candidate in due:
                 result = await run_one(
-                    worker, setup.wired.http, ENV, candidate, setup.clock[0]
+                    worker, setup.wired.http, ENV, candidate, setup.clock[0], setup.rng
                 )
                 assert not isinstance(result, Failed), result
     raise AssertionError(f"{consumer} never caught up")
@@ -387,7 +389,12 @@ def test_an_event_decoded_while_its_label_commits_is_matched_by_its_own_fact(
         assert page.status_code == 200
         async with await connect(setup.url) as conn, transaction(conn):
             stored = await store_inbox(
-                conn, carrier.id, CarrierTrackingMode.POLL, page.content, setup.clock[0]
+                conn,
+                carrier.id,
+                CarrierTrackingMode.POLL,
+                page.content,
+                setup.clock[0],
+                setup.rng,
             )
         assert isinstance(stored, Stored)
 
@@ -400,6 +407,7 @@ def test_an_event_decoded_while_its_label_commits_is_matched_by_its_own_fact(
                     carrier_account_id=carrier.id, inbox_id=stored.inbox_id
                 ),
                 setup.clock[0],
+                setup.rng,
             )
 
             # Meanwhile the booking is sent again and the label is ours; its
@@ -462,7 +470,7 @@ def test_webhooks_for_no_pushing_account_or_badly_signed_are_refused(
 ) -> None:
     async def body(setup: Setup) -> None:
         unknown = await setup.wired.control.post(
-            f"http://mor/webhooks/carrier/{uuid.uuid7()}", content=b"{}"
+            f"http://mor/webhooks/carrier/{uuid.UUID(int=1)}", content=b"{}"
         )
         assert unknown.status_code == 404
         polling = await _carrier(setup, CarrierTrackingMode.POLL)

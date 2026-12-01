@@ -13,6 +13,7 @@ A read needs no guard: the inbox absorbs bytes stored twice, and every
 entry is stored once by the bank's own id. Decoding is the inbox's.
 """
 
+import random
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -49,7 +50,11 @@ class _Cursor:
 
 
 async def start_reading(
-    conn: Connection, account_id: BankAccountId, actor: Actor, now: datetime
+    conn: Connection,
+    account_id: BankAccountId,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
 ) -> bool:
     """An account's first look, now; each look schedules the next. The
     cursor's insert is the guard: an account already reading is left as it
@@ -63,7 +68,9 @@ async def start_reading(
     )
     if await cur.fetchone() is None:
         return False
-    await append_fact(conn, BankStatementDueV1(bank_account_id=account_id), actor, now)
+    await append_fact(
+        conn, BankStatementDueV1(bank_account_id=account_id), actor, now, rng
+    )
     return True
 
 
@@ -81,7 +88,7 @@ async def _lock_cursor(conn: Connection, account_id: BankAccountId) -> _Cursor:
 
 
 async def prepare_fetch(
-    conn: Connection, account_id: BankAccountId, now: datetime
+    conn: Connection, account_id: BankAccountId, now: datetime, rng: random.Random
 ) -> PageCall:
     account = await read_bank_account(conn, account_id)
     assert account is not None, f"no bank account {account_id}"
@@ -103,6 +110,7 @@ async def complete_fetch(
     page_call: PageCall,
     result: PageResult,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater:
     await _lock_cursor(conn, account_id)
     match result:
@@ -112,19 +120,23 @@ async def complete_fetch(
             if next_page_key is None:
                 if has_more:
                     return RetryLater("bank: more promised after an empty page")
-                await _look_later(conn, page_call.account, now)
+                await _look_later(conn, page_call.account, now, rng)
                 return Done(Applied())
-            await store_inbox(conn, account_id, body, now)
+            await store_inbox(conn, account_id, body, now, rng)
             await conn.execute(
                 "UPDATE bank_cursor SET page_key = %s WHERE bank_account_id = %s",
                 (next_page_key, account_id),
             )
             if has_more:
                 await append_fact(
-                    conn, BankStatementDueV1(bank_account_id=account_id), SCHEDULER, now
+                    conn,
+                    BankStatementDueV1(bank_account_id=account_id),
+                    SCHEDULER,
+                    now,
+                    rng,
                 )
             else:
-                await _look_later(conn, page_call.account, now)
+                await _look_later(conn, page_call.account, now, rng)
             return Done(Applied())
         case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):
             # A read: trying again later is always safe.
@@ -135,11 +147,14 @@ async def complete_fetch(
             return RetryLater(f"bank answer: {detail}")
 
 
-async def _look_later(conn: Connection, account: BankAccount, now: datetime) -> None:
+async def _look_later(
+    conn: Connection, account: BankAccount, now: datetime, rng: random.Random
+) -> None:
     await append_fact(
         conn,
         BankStatementDueV1(bank_account_id=account.id),
         SCHEDULER,
         now,
+        rng,
         deliver_at=now + account.statement_interval,
     )

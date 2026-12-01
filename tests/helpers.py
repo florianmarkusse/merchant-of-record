@@ -1,4 +1,5 @@
 import asyncio
+import random
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -180,7 +181,11 @@ class Wired:
     control: httpx2.AsyncClient  # test control: bypasses the refusing network
 
 
-def wire(database_url: str, clock: Callable[[], datetime]) -> Wired:
+def wire(
+    database_url: str,
+    clock: Callable[[], datetime],
+    make_rng: Callable[[], random.Random],
+) -> Wired:
     # Our app mounts the fakes and the fakes post webhooks to our app: the
     # fakes' client forwards to an app that exists only a line later.
     built: list[Starlette] = []
@@ -199,6 +204,7 @@ def wire(database_url: str, clock: Callable[[], datetime]) -> Wired:
         ),
         mor.web.main.Fakes(fakes, outgoing),
         clock,
+        make_rng,
     )
     built.append(app)
     network = RefusingTransport(httpx2.ASGITransport(app=app))
@@ -237,6 +243,7 @@ async def crash_around_a_call(
     http: httpx2.AsyncClient,
     network: RefusingTransport,
     now: datetime,
+    rng: random.Random,
 ) -> bool:
     """A worker runs the delivery and dies at its first vendor call: before
     the request is sent, or (`with_call`) after the vendor answered. Its
@@ -247,7 +254,7 @@ async def crash_around_a_call(
     crashing = await connect(TEST_URL)
     try:
         try:
-            await run_one(crashing, http, ENV, candidate, now)
+            await run_one(crashing, http, ENV, candidate, now, rng)
         except WorkerCrash:
             return True
         return False

@@ -12,6 +12,7 @@ Mounted outside prod only until staff sign-in exists, as the other staff
 pages; until then the actor is this page, not a person.
 """
 
+import random
 from datetime import datetime
 from urllib.parse import urlencode
 
@@ -51,14 +52,16 @@ def _back(note: str) -> Response:
     return RedirectResponse(f"{PAGE}?{urlencode({'note': note})}", status_code=303)
 
 
-async def book(request: Request, database_url: str, now: datetime) -> Response:
+async def book(
+    request: Request, database_url: str, now: datetime, rng: random.Random
+) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
     shipment_id = parse_shipment_id(request.path_params["shipment_id"])
     if shipment_id is None:
         return Response("no such shipment", status_code=404)
     async with await connect(database_url) as conn, transaction(conn):
-        retried = await book_again(conn, shipment_id, PERSON, now)
+        retried = await book_again(conn, shipment_id, PERSON, now, rng)
         match retried:
             case BookingRetried():
                 return _back(f"{shipment_public_id(shipment_id)} is booked again")

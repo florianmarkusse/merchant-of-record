@@ -20,6 +20,7 @@ session is still quoting, and no delivery is open.
 
 import asyncio
 import os
+import random
 from collections.abc import Coroutine
 from datetime import timedelta
 
@@ -72,6 +73,7 @@ from mor.messaging.worker import (
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
+from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
     TEST_URL,
@@ -136,12 +138,13 @@ class QuoteFlow(RuleBasedStateMachine):
         self.loop = asyncio.new_event_loop()
         self.run(empty_tables(TEST_URL))
         self.now = T0
-        wired = wire(TEST_URL, lambda: self.now)
+        self.rng: random.Random  # drawn by the run's first action
+        wired = wire(TEST_URL, lambda: self.now, lambda: self.rng)
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
         self.worker: Connection = self.run(connect(TEST_URL))
-        self.sessions: list[CheckoutSessionId] = self.run(self._set_up())
+        self.sessions: list[CheckoutSessionId] = []
         self.given = 0
 
     def run[T](self, step: Coroutine[object, object, T]) -> T:
@@ -149,7 +152,8 @@ class QuoteFlow(RuleBasedStateMachine):
 
     def teardown(self) -> None:
         try:
-            self.run(self._drain_and_check())
+            if self.sessions:
+                self.run(self._drain_and_check())
         finally:
             self.run(self.http.aclose())
             self.run(self.control.aclose())
@@ -158,8 +162,12 @@ class QuoteFlow(RuleBasedStateMachine):
 
     # --- actions ---------------------------------------------------------
 
-    @initialize(country=strategies.sampled_from(("SG", "TH")))
-    def a_first_address_is_given(self, country: CountryCode) -> None:
+    @initialize(rng=run_rngs(), country=strategies.sampled_from(("SG", "TH")))
+    def a_first_address_is_given(
+        self, rng: random.Random, country: CountryCode
+    ) -> None:
+        self.rng = rng
+        self.sessions = self.run(self._set_up())
         self.give_an_address(0, country)
 
     @rule(
@@ -176,6 +184,7 @@ class QuoteFlow(RuleBasedStateMachine):
                     _address(country, self.given),
                     ENV,
                     self.now,
+                    self.rng,
                 )
 
         self.run(step())
@@ -195,6 +204,7 @@ class QuoteFlow(RuleBasedStateMachine):
                     _address(country, 0),
                     ENV,
                     self.now,
+                    self.rng,
                 )
                 await crash(crashing)  # dies before COMMIT
 
@@ -204,7 +214,9 @@ class QuoteFlow(RuleBasedStateMachine):
     def the_buyer_asks_for_the_current_price(self, session: int) -> None:
         async def step() -> None:
             async with await connect(TEST_URL) as conn, transaction(conn):
-                await refresh_quote(conn, self.sessions[session], ENV, self.now)
+                await refresh_quote(
+                    conn, self.sessions[session], ENV, self.now, self.rng
+                )
 
         self.run(step())
 
@@ -213,7 +225,9 @@ class QuoteFlow(RuleBasedStateMachine):
         candidate = self._draw_candidate(data)
         if candidate is None:
             return
-        result = self.run(run_one(self.worker, self.http, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+        )
         assert not isinstance(result, Failed), result
 
     @rule()
@@ -231,7 +245,9 @@ class QuoteFlow(RuleBasedStateMachine):
             return
 
         self.run(
-            crash_around_a_call(candidate, with_call, self.http, self.network, self.now)
+            crash_around_a_call(
+                candidate, with_call, self.http, self.network, self.now, self.rng
+            )
         )
 
     @precondition(lambda self: self.run(self._faults_waiting()) < 2)
@@ -294,13 +310,15 @@ class QuoteFlow(RuleBasedStateMachine):
     @invariant()
     def a_session_points_at_its_newest_address(self) -> None:
         """A late rebuild for an address the buyer has since replaced must
-        not bring the old one back."""
+        not bring the old one back. `_address` numbers the buyers' names in
+        the order the addresses were given."""
         cur = self.run(
             self.worker.execute(
                 "SELECT s.id FROM checkout_session s"
                 " WHERE s.address_id IS DISTINCT FROM"
                 " (SELECT a.id FROM checkout_address a"
-                "  WHERE a.session_id = s.id ORDER BY a.id DESC LIMIT 1)"
+                "  WHERE a.session_id = s.id"
+                "  ORDER BY substring(a.name FROM '[0-9]+')::int DESC LIMIT 1)"
             )
         )
         assert self.run(cur.fetchall()) == []
@@ -379,11 +397,18 @@ class QuoteFlow(RuleBasedStateMachine):
 
     async def _set_up(self) -> list[CheckoutSessionId]:
         async with await connect(TEST_URL) as conn, transaction(conn):
-            await load_market(conn, live_market(), "fuzz", ACTOR, T0)
+            await load_market(conn, live_market(), "fuzz", ACTOR, T0, self.rng)
             seller = await create_merchant(
-                conn, "Fuzz Shop Co.", "Fuzz Shop", CountryCode("VN"), 100, ACTOR, T0
+                conn,
+                "Fuzz Shop Co.",
+                "Fuzz Shop",
+                CountryCode("VN"),
+                100,
+                ACTOR,
+                T0,
+                self.rng,
             )
-            await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, T0)
+            await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, T0, self.rng)
             await create_carrier_account(
                 conn,
                 CarrierCode("carrier"),
@@ -393,10 +418,14 @@ class QuoteFlow(RuleBasedStateMachine):
                 VENDOR_TIMEOUT,
                 timedelta(hours=6),
                 PriceExpiry.CARRIER_FIRST,
+                T0,
+                self.rng,
             )
             sku = MerchantSku("LIN-01")
             hs_code = HsCode("610910")
-            classification_id = await classify(conn, seller.id, sku, hs_code, ACTOR, T0)
+            classification_id = await classify(
+                conn, seller.id, sku, hs_code, ACTOR, T0, self.rng
+            )
             sessions: list[CheckoutSessionId] = []
             for parcel in PARCELS:
                 line = SoldLine(
@@ -427,6 +456,7 @@ class QuoteFlow(RuleBasedStateMachine):
                     ),
                     ACTOR,
                     T0,
+                    self.rng,
                 )
                 sessions.append(session.id)
         return sessions
@@ -442,7 +472,9 @@ class QuoteFlow(RuleBasedStateMachine):
             if not candidates:
                 return
             for candidate in candidates:
-                result = await run_one(self.worker, self.http, ENV, candidate, self.now)
+                result = await run_one(
+                    self.worker, self.http, ENV, candidate, self.now, self.rng
+                )
                 assert not isinstance(result, Failed), result
         raise AssertionError("the worker never caught up")
 

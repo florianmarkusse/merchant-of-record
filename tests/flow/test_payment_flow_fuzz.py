@@ -28,6 +28,7 @@ Each run's reach is recorded (reach.py).
 
 import asyncio
 import os
+import random
 from collections import Counter
 from collections.abc import Coroutine
 from datetime import timedelta
@@ -67,6 +68,7 @@ from tests.flow.payment_checks import (
     check_every_action,
     crash_in_a_local_step,
 )
+from tests.flow.run_rng import run_rngs
 from tests.helpers import ENV, TEST_URL, crash_around_a_call, empty_tables, wire
 from tests.payments.support import (
     ACTOR,
@@ -105,7 +107,8 @@ class PaymentFlow(RuleBasedStateMachine):
         self.loop = asyncio.new_event_loop()
         self.run(empty_tables(TEST_URL))
         self.now = T0
-        wired = wire(TEST_URL, lambda: self.now)
+        self.rng: random.Random  # drawn by the run's first action
+        wired = wire(TEST_URL, lambda: self.now, lambda: self.rng)
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
@@ -134,6 +137,7 @@ class PaymentFlow(RuleBasedStateMachine):
     # --- actions ---------------------------------------------------------
 
     @initialize(
+        rng=run_rngs(),
         status_mode=strategies.sampled_from(list(StatusMode)),
         capture_mode=strategies.sampled_from(list(CaptureMode)),
         guard=strategies.sampled_from(
@@ -148,6 +152,7 @@ class PaymentFlow(RuleBasedStateMachine):
     )
     def a_shop_with_two_quoted_sessions(
         self,
+        rng: random.Random,
         status_mode: StatusMode,
         capture_mode: CaptureMode,
         guard: DuplicateGuard,
@@ -158,16 +163,18 @@ class PaymentFlow(RuleBasedStateMachine):
         are on or off per run, docs/plan-architecture.md §10). A fault on the
         one call that matters (a capture on an unkeyed account) is then
         common, where scripting it by a later action is rare."""
+        self.rng = rng
 
         async def step() -> None:
             shop = await make_shop(
                 TEST_URL,
                 self.control,
                 Wiring(status_mode=status_mode, capture_mode=capture_mode, guard=guard),
+                self.rng,
             )
             for _ in range(2):
                 session_id, option = await quoted_session(
-                    TEST_URL, shop.merchant_id, SGD_PRICE, self.now
+                    TEST_URL, shop.merchant_id, SGD_PRICE, self.rng, self.now
                 )
                 self.sessions.append(session_id)
                 self.options[session_id] = option
@@ -194,6 +201,7 @@ class PaymentFlow(RuleBasedStateMachine):
                     "http://mor/c/back",
                     ACTOR,
                     self.now,
+                    self.rng,
                 )
             if isinstance(paid, Paying):
                 self.attempted = True
@@ -233,16 +241,17 @@ class PaymentFlow(RuleBasedStateMachine):
                     "http://mor/c/back",
                     ACTOR,
                     self.now,
+                    self.rng,
                 )
             if not isinstance(paid, Paying):
                 return
             self.attempted = True
             if answer == "leave":
                 return
-            await catch_up(self.worker, self.http, self.now)
+            await catch_up(self.worker, self.http, self.now, self.rng)
             if answer == "another_way":
                 async with await connect(TEST_URL) as conn, transaction(conn):
-                    await pay_another_way(conn, session_id, ACTOR, self.now)
+                    await pay_another_way(conn, session_id, ACTOR, self.now, self.rng)
                 return
             cur = await self.worker.execute(
                 "SELECT id FROM fake_vendor.psp_fake_payment"
@@ -264,7 +273,9 @@ class PaymentFlow(RuleBasedStateMachine):
     def the_buyer_pays_another_way(self, session: int) -> None:
         async def step() -> None:
             async with await connect(TEST_URL) as conn, transaction(conn):
-                await pay_another_way(conn, self.sessions[session], ACTOR, self.now)
+                await pay_another_way(
+                    conn, self.sessions[session], ACTOR, self.now, self.rng
+                )
 
         self.run(step())
 
@@ -272,7 +283,9 @@ class PaymentFlow(RuleBasedStateMachine):
     def the_buyer_asks_for_the_current_price(self, session: int) -> None:
         async def step() -> None:
             async with await connect(TEST_URL) as conn, transaction(conn):
-                await refresh_quote(conn, self.sessions[session], ENV, self.now)
+                await refresh_quote(
+                    conn, self.sessions[session], ENV, self.now, self.rng
+                )
 
         self.run(step())
 
@@ -284,13 +297,13 @@ class PaymentFlow(RuleBasedStateMachine):
     def the_buyer_answers_at_the_psp(
         self, data: strategies.DataObject, outcome: str, push: str
     ) -> None:
-        # Ordered by our attempt id (uuid7, in creation order), not the
-        # fake's random `pay_…` id: a replay of the same example must draw
-        # the same payment, or Hypothesis reports FlakyStrategyDefinition.
+        # By the fake's id, which numbers its payments as they are made: a
+        # replay of the same example must draw the same payment, or
+        # Hypothesis reports FlakyStrategyDefinition.
         cur = self.run(
             self.worker.execute(
                 "SELECT id FROM fake_vendor.psp_fake_payment"
-                " WHERE status = 'requires_action' ORDER BY reference"
+                " WHERE status = 'requires_action' ORDER BY id"
             )
         )
         waiting = [row[0] for row in self.run(cur.fetchall())]
@@ -319,12 +332,14 @@ class PaymentFlow(RuleBasedStateMachine):
         candidate = self._draw_candidate(data)
         if candidate is None:
             return
-        result = self.run(run_one(self.worker, self.http, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+        )
         assert not isinstance(result, Failed), result
 
     @rule()
     def the_worker_catches_up(self) -> None:
-        self.run(catch_up(self.worker, self.http, self.now))
+        self.run(catch_up(self.worker, self.http, self.now, self.rng))
 
     @rule(data=strategies.data(), with_call=strategies.booleans())
     def crash_between_commits(
@@ -336,7 +351,9 @@ class PaymentFlow(RuleBasedStateMachine):
         ):
             return
         self.run(
-            crash_around_a_call(candidate, with_call, self.http, self.network, self.now)
+            crash_around_a_call(
+                candidate, with_call, self.http, self.network, self.now, self.rng
+            )
         )
 
     @rule(data=strategies.data())
@@ -351,7 +368,9 @@ class PaymentFlow(RuleBasedStateMachine):
         if not local:
             return
         self.run(
-            crash_in_a_local_step(data.draw(strategies.sampled_from(local)), self.now)
+            crash_in_a_local_step(
+                data.draw(strategies.sampled_from(local)), self.now, self.rng
+            )
         )
 
     @precondition(lambda self: self.run(self._faults_waiting()) < 2)
@@ -434,7 +453,7 @@ class PaymentFlow(RuleBasedStateMachine):
         )
         for _ in range(20):
             self.now += timedelta(minutes=5)
-            await catch_up(self.worker, self.http, self.now)
+            await catch_up(self.worker, self.http, self.now, self.rng)
         await check_drained(self.worker)
         await check_moments(self.worker, T0, self.now)
 

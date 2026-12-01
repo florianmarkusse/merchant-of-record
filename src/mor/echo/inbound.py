@@ -11,6 +11,7 @@ for every mode:
 Transitional with the echo flow; it rehearses shipment tracking.
 """
 
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -116,6 +117,7 @@ async def store_inbox(
     mode: EventMode,
     body: bytes,
     now: datetime,
+    rng: random.Random,
 ) -> Stored[uuid.UUID] | AlreadyStored:
     """Keep the raw bytes, nothing decoded, with the fact that starts the
     decoding, in the caller's transaction. The unique key decides
@@ -140,7 +142,11 @@ async def store_inbox(
     if await cur.fetchone() is None:
         return AlreadyStored()
     await append_fact(
-        conn, EchoInboxStoredV1(account_id=account_id, inbox_id=inbox_id), RECEIVER, now
+        conn,
+        EchoInboxStoredV1(account_id=account_id, inbox_id=inbox_id),
+        RECEIVER,
+        now,
+        rng,
     )
     return Stored(inbox_id)
 
@@ -152,7 +158,7 @@ class _InboxRow:
 
 
 async def decode_inbox(
-    conn: Connection, stored_fact: EchoInboxStoredV1, now: datetime
+    conn: Connection, stored_fact: EchoInboxStoredV1, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Consumer `echo_inbox_decode`, per account: the stored bytes into one
     fact per event, each for its own job (one step locks one aggregate).
@@ -177,7 +183,9 @@ async def decode_inbox(
         job_id = await _job_of_account(conn, account_id, reference)
         if job_id is None:
             raise UnknownReference(f"inbox {inbox_id}: no job {reference!r}")
-        await append_fact(conn, EchoEventsWantedV1(echo_job_id=job_id), DECODER, now)
+        await append_fact(
+            conn, EchoEventsWantedV1(echo_job_id=job_id), DECODER, now, rng
+        )
         return Applied()
 
     events = registry.decode_events(inbound.account, mode, body)
@@ -199,6 +207,7 @@ async def decode_inbox(
             ),
             DECODER,
             now,
+            rng,
         )
     return Applied()
 
@@ -225,6 +234,7 @@ async def record_manual_event(
     occurred_at: datetime,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> uuid.UUID | JobNotFound:
     """A person records what they saw (on the vendor's website, say). It
     enters where a decoded vendor event does, with the person as actor.
@@ -244,6 +254,7 @@ async def record_manual_event(
         ),
         actor,
         now,
+        rng,
     )
 
 
@@ -262,6 +273,7 @@ async def apply_event(
     current: VendorStatus,
     event: EchoVendorEventReceivedV1,
     now: datetime,
+    rng: random.Random,
 ) -> ConsumerOutcome:
     """Consumer `echo_event_apply`, per job, the job locked (`current` is
     its status then): record the event once, derive the status from every
@@ -323,5 +335,5 @@ async def apply_event(
                 milestone = EchoJobArchivedV1(echo_job_id=event.echo_job_id)
             case VendorStatus.NONE:
                 raise AssertionError("no milestone for `none`")
-        await append_fact(conn, milestone, APPLIER, now)
+        await append_fact(conn, milestone, APPLIER, now, rng)
     return Applied()

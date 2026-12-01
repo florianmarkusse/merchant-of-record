@@ -2,7 +2,8 @@
 keeps every fake out of prod."""
 
 import asyncio
-from datetime import timedelta
+import random
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
@@ -16,7 +17,12 @@ from mor.ids import CarrierCode
 from mor.provider_accounts import ProviderAccountKind
 
 
-def test_a_fake_carrier_cannot_be_a_live_account(database_url: str) -> None:
+NOW = datetime(2026, 11, 20, 9, 30, tzinfo=UTC)
+
+
+def test_a_fake_carrier_cannot_be_a_live_account(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn, transaction(conn):
             await create_carrier_account(
@@ -28,13 +34,17 @@ def test_a_fake_carrier_cannot_be_a_live_account(database_url: str) -> None:
                 timedelta(seconds=5),
                 timedelta(hours=24),
                 PriceExpiry.CARRIER_FIRST,
+                NOW,
+                rng,
             )
 
     with pytest.raises(psycopg.errors.CheckViolation):
         asyncio.run(body())
 
 
-def test_a_fake_duty_vendor_cannot_be_a_sandbox_account(database_url: str) -> None:
+def test_a_fake_duty_vendor_cannot_be_a_sandbox_account(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn, transaction(conn):
             await create_vendor_account(
@@ -44,6 +54,8 @@ def test_a_fake_duty_vendor_cannot_be_a_sandbox_account(database_url: str) -> No
                 ProviderAccountKind.SANDBOX,
                 "http://mor/_fake/duty/acct",
                 timedelta(seconds=5),
+                NOW,
+                rng,
             )
 
     with pytest.raises(psycopg.errors.CheckViolation):

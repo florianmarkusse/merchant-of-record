@@ -25,6 +25,7 @@ recorded by hand), with one milestone for it.
 
 import asyncio
 import os
+import random
 import uuid
 from collections.abc import Coroutine
 from datetime import UTC, datetime, timedelta
@@ -33,6 +34,7 @@ from typing import LiteralString
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
+    initialize,
     invariant,
     precondition,
     rule,
@@ -60,6 +62,7 @@ from mor.messaging.worker import (
     handle_delivery,
     run_one,
 )
+from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
     TEST_URL,
@@ -99,7 +102,8 @@ class EchoFlow(RuleBasedStateMachine):
         self.loop = asyncio.new_event_loop()
         self.run(empty_tables(TEST_URL))
         self.now = T0
-        wired = wire(TEST_URL, lambda: self.now)
+        self.rng: random.Random  # drawn by the run's first action
+        wired = wire(TEST_URL, lambda: self.now, lambda: self.rng)
         self.network = wired.network
         self.http = wired.http
         # Test control (faults, releases) bypasses the refusing network.
@@ -107,10 +111,6 @@ class EchoFlow(RuleBasedStateMachine):
         self.worker: Connection = self.run(connect(TEST_URL))
         self.accounts: dict[tuple[EchoProvider, EventMode], uuid.UUID] = {}
         self.base_urls: dict[uuid.UUID, str] = {}
-        for provider in EchoProvider:
-            for mode in MODES:
-                account_id = self.run(self._account(provider, mode))
-                self.accounts[(provider, mode)] = account_id
         self.jobs: dict[uuid.UUID, EchoProvider] = {}
         self.job_mode: dict[uuid.UUID, EventMode] = {}
         self.job_account: dict[uuid.UUID, uuid.UUID] = {}
@@ -126,7 +126,8 @@ class EchoFlow(RuleBasedStateMachine):
 
     def teardown(self) -> None:
         try:
-            self.run(self._drain_and_check())
+            if self.accounts:
+                self.run(self._drain_and_check())
         finally:
             self.run(self.http.aclose())
             self.run(self.control.aclose())
@@ -134,6 +135,14 @@ class EchoFlow(RuleBasedStateMachine):
             self.loop.close()
 
     # --- actions ---------------------------------------------------------
+
+    @initialize(rng=run_rngs())
+    def every_account_is_made(self, rng: random.Random) -> None:
+        self.rng = rng
+        for provider in EchoProvider:
+            for mode in MODES:
+                account_id = self.run(self._account(provider, mode))
+                self.accounts[(provider, mode)] = account_id
 
     @rule(
         provider=strategies.sampled_from(EchoProvider),
@@ -145,7 +154,7 @@ class EchoFlow(RuleBasedStateMachine):
         async def step() -> uuid.UUID:
             async with await connect(TEST_URL) as conn, transaction(conn):
                 job_id = await create_echo_job(
-                    conn, account_id, "hello", ACTOR, self.now
+                    conn, account_id, "hello", ACTOR, self.now, self.rng
                 )
             return job_id
 
@@ -200,7 +209,7 @@ class EchoFlow(RuleBasedStateMachine):
         async def step() -> None:
             async with await connect(TEST_URL) as conn, transaction(conn):
                 recorded = await record_manual_event(
-                    conn, job_id, kind, self.now, PERSON, self.now
+                    conn, job_id, kind, self.now, PERSON, self.now, self.rng
                 )
             assert isinstance(recorded, uuid.UUID)
 
@@ -212,7 +221,9 @@ class EchoFlow(RuleBasedStateMachine):
         candidate = self._draw_candidate(data)
         if candidate is None:
             return
-        result = self.run(run_one(self.worker, self.http, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+        )
         assert not isinstance(result, Failed), result
 
     @rule()
@@ -242,11 +253,18 @@ class EchoFlow(RuleBasedStateMachine):
                     # One transaction: run it, die before COMMIT.
                     crashing = await connect(TEST_URL)
                     async with transaction(crashing):
-                        await handle_delivery(crashing, candidate, local, ENV, self.now)
+                        await handle_delivery(
+                            crashing, candidate, local, ENV, self.now, self.rng
+                        )
                         await crash(crashing)
                 case Effect():
                     await crash_around_a_call(
-                        candidate, with_call, self.http, self.network, self.now
+                        candidate,
+                        with_call,
+                        self.http,
+                        self.network,
+                        self.now,
+                        self.rng,
                     )
 
         self.run(step())
@@ -287,7 +305,9 @@ class EchoFlow(RuleBasedStateMachine):
         if not handled:
             return
         candidate = data.draw(strategies.sampled_from(handled))
-        result = self.run(run_one(self.worker, self.http, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+        )
         assert result == Skipped("already_handled"), result
 
     @rule(seconds=strategies.integers(min_value=0, max_value=600))
@@ -361,7 +381,7 @@ class EchoFlow(RuleBasedStateMachine):
         self.base_urls[account_id] = base_url
         if mode == EventMode.FILE:
             async with await connect(TEST_URL) as conn, transaction(conn):
-                await start_report_schedule(conn, account_id, ACTOR, self.now)
+                await start_report_schedule(conn, account_id, ACTOR, self.now, self.rng)
         if mode in PUSHED:
             response = await self.control.post(
                 f"{base_url}/webhooks",
@@ -435,7 +455,9 @@ class EchoFlow(RuleBasedStateMachine):
             if not candidates:
                 return
             for candidate in candidates:
-                result = await run_one(self.worker, self.http, ENV, candidate, self.now)
+                result = await run_one(
+                    self.worker, self.http, ENV, candidate, self.now, self.rng
+                )
                 assert not isinstance(result, Failed), result
         raise AssertionError("the worker never caught up")
 

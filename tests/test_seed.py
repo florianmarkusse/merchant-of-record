@@ -3,6 +3,7 @@ the fake in-process: what it writes, that a second run changes nothing,
 and that a seeded push account really receives the vendor's events."""
 
 import asyncio
+import random
 from datetime import UTC, datetime
 
 from mor.audit import Actor, ActorKind
@@ -42,7 +43,7 @@ NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
 SELF_URL = "http://mor"
 
 
-async def _seed(url: str, wired: Wired) -> list[SeededEchoAccount]:
+async def _seed(url: str, wired: Wired, rng: random.Random) -> list[SeededEchoAccount]:
     settings = Settings(
         environment=ENV,
         database_url=url,
@@ -50,7 +51,7 @@ async def _seed(url: str, wired: Wired) -> list[SeededEchoAccount]:
         fake_psp_origin="http://psp.mor",
     )
     async with await connect(url) as conn, transaction(conn):
-        seeded = await seed_accounts(conn, settings, NOW)
+        seeded = await seed_accounts(conn, settings, NOW, rng)
         assert not isinstance(seeded, SeedInProd)
     assert await subscribe_webhooks(wired.control, settings, seeded) is None
     return seeded
@@ -58,12 +59,13 @@ async def _seed(url: str, wired: Wired) -> list[SeededEchoAccount]:
 
 def test_the_seed_makes_one_account_per_provider_and_mode_once(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
-        wired = wire(database_url, lambda: NOW)
+        wired = wire(database_url, lambda: NOW, lambda: rng)
         async with wired.http, wired.control:
-            first = await _seed(database_url, wired)
-            again = await _seed(database_url, wired)
+            first = await _seed(database_url, wired, rng)
+            again = await _seed(database_url, wired, rng)
         modes = len(EventMode)
         assert len(first) == len(EchoProvider) * modes
         assert all(account.created for account in first)
@@ -78,7 +80,7 @@ def test_the_seed_makes_one_account_per_provider_and_mode_once(
     asyncio.run(body())
 
 
-def test_the_seed_is_refused_in_prod(database_url: str) -> None:
+def test_the_seed_is_refused_in_prod(database_url: str, rng: random.Random) -> None:
     async def body() -> None:
         settings = Settings(
             environment=Environment.PROD,
@@ -87,7 +89,7 @@ def test_the_seed_is_refused_in_prod(database_url: str) -> None:
             fake_psp_origin="http://psp.mor",
         )
         async with await connect(database_url) as conn:
-            assert await seed_accounts(conn, settings, NOW) == SeedInProd()
+            assert await seed_accounts(conn, settings, NOW, rng) == SeedInProd()
 
     asyncio.run(body())
     assert (
@@ -95,23 +97,30 @@ def test_the_seed_is_refused_in_prod(database_url: str) -> None:
     )
 
 
-def test_a_seeded_push_account_receives_the_vendors_events(database_url: str) -> None:
+def test_a_seeded_push_account_receives_the_vendors_events(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
-        wired = wire(database_url, lambda: NOW)
+        wired = wire(database_url, lambda: NOW, lambda: rng)
         async with (
             wired.http,
             wired.control,
             await connect(database_url) as worker,
         ):
-            seeded = await _seed(database_url, wired)
+            seeded = await _seed(database_url, wired, rng)
             url = base_url(SELF_URL, EchoProvider.FAKE_KEYED, EventMode.PUSH)
             account = [a for a in seeded if a.base_url == url][0]
             async with await connect(database_url) as conn, transaction(conn):
                 job_id = await create_echo_job(
-                    conn, account.account_id, "hi", Actor(ActorKind.SYSTEM, "t"), NOW
+                    conn,
+                    account.account_id,
+                    "hi",
+                    Actor(ActorKind.SYSTEM, "t"),
+                    NOW,
+                    rng,
                 )
             for _ in range(5):
-                for result in await drain_once(worker, wired.http, ENV, NOW):
+                for result in await drain_once(worker, wired.http, ENV, NOW, rng):
                     assert not isinstance(result, Failed), result
             async with await connect(database_url) as conn:
                 vendor_echo_id = await one_value(
@@ -125,7 +134,7 @@ def test_a_seeded_push_account_receives_the_vendors_events(database_url: str) ->
             )
             assert response.json()["push"] == "delivered"
             for _ in range(5):
-                await drain_once(worker, wired.http, ENV, NOW)
+                await drain_once(worker, wired.http, ENV, NOW, rng)
             async with await connect(database_url) as conn:
                 cur = await conn.execute(
                     "SELECT vendor_status::text FROM echo_job WHERE id = %s",
@@ -138,6 +147,7 @@ def test_a_seeded_push_account_receives_the_vendors_events(database_url: str) ->
 
 def test_each_routed_carrier_gets_one_account_at_the_fake(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
         settings = Settings(
@@ -148,10 +158,10 @@ def test_each_routed_carrier_gets_one_account_at_the_fake(
         )
         async with await connect(database_url) as conn, transaction(conn):
             await load_market(
-                conn, live_market(), "live", Actor(ActorKind.SYSTEM, "t"), NOW
+                conn, live_market(), "live", Actor(ActorKind.SYSTEM, "t"), NOW, rng
             )
-            first = await seed_carriers(conn, settings)
-            again = await seed_carriers(conn, settings)
+            first = await seed_carriers(conn, settings, NOW, rng)
+            again = await seed_carriers(conn, settings, NOW, rng)
             account = await carrier_account(conn, CarrierCode("carrier"))
         assert not isinstance(first, SeedInProd)
         assert not isinstance(again, SeedInProd)
@@ -164,7 +174,9 @@ def test_each_routed_carrier_gets_one_account_at_the_fake(
     asyncio.run(body())
 
 
-def test_the_sandbox_merchant_gets_one_key_shown_once(database_url: str) -> None:
+def test_the_sandbox_merchant_gets_one_key_shown_once(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
         settings = Settings(
             environment=ENV,
@@ -173,8 +185,8 @@ def test_the_sandbox_merchant_gets_one_key_shown_once(database_url: str) -> None
             fake_psp_origin="http://psp.mor",
         )
         async with await connect(database_url) as conn, transaction(conn):
-            first = await seed_merchant(conn, settings, NOW)
-            again = await seed_merchant(conn, settings, NOW)
+            first = await seed_merchant(conn, settings, NOW, rng)
+            again = await seed_merchant(conn, settings, NOW, rng)
             assert isinstance(first, NewKey) and again is None
             found = await authenticate(conn, f"Bearer {first.text}", KeyEnv.TEST)
             refused = await seed_merchant(
@@ -186,6 +198,7 @@ def test_the_sandbox_merchant_gets_one_key_shown_once(database_url: str) -> None
                     fake_psp_origin="http://psp.mor",
                 ),
                 NOW,
+                rng,
             )
         assert found is not None and found.merchant.display_name == "Sandbox Shop"
         assert isinstance(refused, SeedInProd)
@@ -196,9 +209,10 @@ def test_the_sandbox_merchant_gets_one_key_shown_once(database_url: str) -> None
 
 def test_psp_accounts_are_seeded_once_per_wiring_with_one_default_route(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
-        wired = wire(database_url, lambda: NOW)
+        wired = wire(database_url, lambda: NOW, lambda: rng)
         settings = Settings(
             environment=ENV,
             database_url=database_url,
@@ -209,7 +223,7 @@ def test_psp_accounts_are_seeded_once_per_wiring_with_one_default_route(
             names: set[str] = set()
             for _ in range(2):
                 async with await connect(database_url) as conn, transaction(conn):
-                    accounts = await seed_psp_accounts(conn, settings, NOW)
+                    accounts = await seed_psp_accounts(conn, settings, NOW, rng)
                     assert not isinstance(accounts, SeedInProd)
                 assert await set_up_fake_psp(wired.control, settings, accounts) is None
                 names = {account.name for account in accounts}
@@ -233,9 +247,10 @@ def test_psp_accounts_are_seeded_once_per_wiring_with_one_default_route(
 
 def test_a_bank_account_per_currency_is_seeded_once_with_every_psp_paying_in(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
-        wired = wire(database_url, lambda: NOW)
+        wired = wire(database_url, lambda: NOW, lambda: rng)
         settings = Settings(
             environment=ENV,
             database_url=database_url,
@@ -247,9 +262,9 @@ def test_a_bank_account_per_currency_is_seeded_once_with_every_psp_paying_in(
             bank_count = 0
             for _ in range(2):
                 async with await connect(database_url) as conn, transaction(conn):
-                    psps = await seed_psp_accounts(conn, settings, NOW)
+                    psps = await seed_psp_accounts(conn, settings, NOW, rng)
                     assert not isinstance(psps, SeedInProd)
-                    banks = await seed_bank_accounts(conn, settings, psps, NOW)
+                    banks = await seed_bank_accounts(conn, settings, psps, NOW, rng)
                     assert not isinstance(banks, SeedInProd)
                 assert await set_up_fake_psp(wired.control, settings, psps) is None
                 assert await set_up_fake_bank(wired.control, banks, psps) is None
@@ -282,7 +297,7 @@ def test_a_bank_account_per_currency_is_seeded_once_with_every_psp_paying_in(
     asyncio.run(body())
 
 
-def test_the_psp_seed_is_refused_in_prod(database_url: str) -> None:
+def test_the_psp_seed_is_refused_in_prod(database_url: str, rng: random.Random) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn:
             result = await seed_psp_accounts(
@@ -294,6 +309,7 @@ def test_the_psp_seed_is_refused_in_prod(database_url: str) -> None:
                     fake_psp_origin="http://psp.mor",
                 ),
                 NOW,
+                rng,
             )
         assert isinstance(result, SeedInProd)
 

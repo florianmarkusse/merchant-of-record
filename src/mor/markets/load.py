@@ -12,6 +12,7 @@ latest load writes nothing. The git commit is stored with the load, with
 import argparse
 import asyncio
 import os
+import random
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -75,7 +76,9 @@ async def _main(directory: Path, write: bool) -> int:
             return 0
         version = git_version(directory)
         async with transaction(conn):
-            result = await load_market(conn, market, version, LOADER, datetime.now(UTC))
+            result = await load_market(
+                conn, market, version, LOADER, datetime.now(UTC), random.SystemRandom()
+            )
     match result:
         case Unchanged(load_id=load_id):
             print(f"unchanged: load {load_id} already holds these files")

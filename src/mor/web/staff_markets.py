@@ -23,6 +23,7 @@ Mounted only outside prod until staff sign-in exists. The POSTs ask a
 vendor or a carrier (through the outbox, never from the handler).
 """
 
+import random
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from fractions import Fraction
@@ -400,7 +401,9 @@ class AskForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=T
     back: str
 
 
-async def ask_vendor(request: Request, database_url: str, now: datetime) -> Response:
+async def ask_vendor(
+    request: Request, database_url: str, now: datetime, rng: random.Random
+) -> Response:
     """Ask the country's vendor about one combination, once: the lookup and
     its `duty_rate_needed` commit together, and the worker asks."""
     if not same_origin(request):
@@ -426,6 +429,7 @@ async def ask_vendor(request: Request, database_url: str, now: datetime) -> Resp
             RateQuestion(country, origin, hs_code),
             PERSON,
             now,
+            rng,
         )
         if isinstance(asked, NoVendorAccount):
             return Response(f"no account for {asked.vendor}", status_code=409)
@@ -444,7 +448,9 @@ class PriceForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only
     back: str
 
 
-async def ask_carrier(request: Request, database_url: str, now: datetime) -> Response:
+async def ask_carrier(
+    request: Request, database_url: str, now: datetime, rng: random.Random
+) -> Response:
     """Ask a carrier for a live price for one service, lane and parcel,
     unless a usable one is held or a request is open: the lookup and its
     `shipping_price_needed` commit together, and the worker asks."""
@@ -477,7 +483,7 @@ async def ask_carrier(request: Request, database_url: str, now: datetime) -> Res
             return Response(
                 f"{form.service} is not priced live into {country}", status_code=409
             )
-        asked = await request_shipping_price(conn, question, PERSON, now)
+        asked = await request_shipping_price(conn, question, PERSON, now, rng)
         if isinstance(asked, NoCarrierAccount):
             return Response(f"no account for {asked.carrier}", status_code=409)
     separator = "&" if "?" in form.back else "?"

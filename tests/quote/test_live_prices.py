@@ -82,7 +82,7 @@ def _held(
     usable_until: datetime = NOW + timedelta(hours=1),
 ) -> PriceHeld:
     finished = FinishedLookup(
-        id=ShippingPriceLookupId(uuid.uuid7()),
+        id=ShippingPriceLookupId(uuid.UUID(int=1)),
         state=state,
         calls=1,
         detail=None,
@@ -107,7 +107,7 @@ def test_a_live_route_waits_for_the_carrier_then_quotes_with_its_parts() -> None
     assert build_quote(market, request, {}, {}) == InputsMissing(
         asks=(), waiting=(), price_asks=(TO_SG,), price_waiting=()
     )
-    open_id = ShippingPriceLookupId(uuid.uuid7())
+    open_id = ShippingPriceLookupId(uuid.UUID(int=2))
     waiting = {TO_SG: PriceHeld(None, open_id)}
     assert build_quote(market, request, {}, waiting) == InputsMissing(
         asks=(), waiting=(), price_asks=(), price_waiting=(open_id,)

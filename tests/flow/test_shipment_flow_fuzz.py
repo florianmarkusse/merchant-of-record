@@ -34,6 +34,7 @@ shipment, and under pushes every other label's event is kept unmatched.
 
 import asyncio
 import os
+import random
 from collections import Counter
 from collections.abc import Coroutine
 from dataclasses import dataclass
@@ -76,6 +77,7 @@ from tests.flow.payment_checks import (
     handled_locally,
     meet_again,
 )
+from tests.flow.run_rng import run_rngs
 from tests.flow.tracking_checks import (
     check_events_routed,
     check_tracking_drained,
@@ -196,7 +198,8 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.loop = asyncio.new_event_loop()
         self.run(empty_tables(TEST_URL))
         self.now = T0
-        wired = wire(TEST_URL, lambda: self.now)
+        self.rng: random.Random  # drawn by the run's first action
+        wired = wire(TEST_URL, lambda: self.now, lambda: self.rng)
         self.network = wired.network
         self.http = wired.http
         self.control = wired.control
@@ -226,6 +229,7 @@ class ShipmentFlow(RuleBasedStateMachine):
     # --- the deep start --------------------------------------------------
 
     @initialize(
+        rng=run_rngs(),
         # `compensable` twice: it has the most machinery (deduplicating).
         guard=strategies.sampled_from(
             (
@@ -245,6 +249,7 @@ class ShipmentFlow(RuleBasedStateMachine):
     )
     def paid_orders(
         self,
+        rng: random.Random,
         guard: DuplicateGuard,
         refused: list[bool],
         planned: list[tuple[str, str]],
@@ -256,6 +261,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         for their operation's first call, decided for the whole run
         (docs/plan-architecture.md §10). `mode`: how the carrier tells us
         what happens to a label, its webhook subscribed if it pushes."""
+        self.rng = rng
         self.guard = guard
         self.mode = mode
         self.base = f"http://mor/_fake/carrier/{carrier_flavour(guard)}/acct"
@@ -269,6 +275,7 @@ class ShipmentFlow(RuleBasedStateMachine):
                     capture_mode=CaptureMode.SALE,
                     guard=DuplicateGuard.VENDOR_CONSTRAINT,
                 ),
+                self.rng,
             )
             async with await connect(TEST_URL) as conn, transaction(conn):
                 self.account_id = await create_carrier_account(
@@ -280,6 +287,8 @@ class ShipmentFlow(RuleBasedStateMachine):
                     VENDOR_TIMEOUT,
                     timedelta(hours=24),
                     PriceExpiry.CARRIER_FIRST,
+                    self.now,
+                    self.rng,
                     book_guard=guard,
                     tracking_mode=mode,
                     webhook_secret=WEBHOOK_SECRET,
@@ -304,7 +313,12 @@ class ShipmentFlow(RuleBasedStateMachine):
             for refuse in refused:
                 buyer = REFUSED_ADDRESS if refuse else SG_ADDRESS
                 session_id, option = await quoted_session(
-                    TEST_URL, shop.merchant_id, SGD_PRICE, self.now, buyer=buyer
+                    TEST_URL,
+                    shop.merchant_id,
+                    SGD_PRICE,
+                    self.rng,
+                    self.now,
+                    buyer=buyer,
                 )
                 async with await connect(TEST_URL) as conn, transaction(conn):
                     paid = await pay(
@@ -315,6 +329,7 @@ class ShipmentFlow(RuleBasedStateMachine):
                         "http://mor/c/back",
                         ACTOR,
                         self.now,
+                        self.rng,
                     )
                 assert isinstance(paid, Paying), paid
                 await self._catch_up_but_shipping()
@@ -345,7 +360,9 @@ class ShipmentFlow(RuleBasedStateMachine):
         candidate = self._draw(data, None)
         if candidate is None:
             return
-        result = self.run(run_one(self.worker, self.http, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+        )
         assert not isinstance(result, Failed), result
 
     @rule()
@@ -358,7 +375,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         if candidate is None:
             return
         self.met.add(f"crash in {candidate.consumer.value}")
-        self.run(crash_in_a_local_step(candidate, self.now))
+        self.run(crash_in_a_local_step(candidate, self.now, self.rng))
 
     @rule(data=strategies.data(), with_call=strategies.booleans())
     def crash_around_an_effects_call(
@@ -368,7 +385,9 @@ class ShipmentFlow(RuleBasedStateMachine):
         if candidate is None:
             return
         self.run(
-            crash_around_a_call(candidate, with_call, self.http, self.network, self.now)
+            crash_around_a_call(
+                candidate, with_call, self.http, self.network, self.now, self.rng
+            )
         )
 
     @precondition(lambda self: self.run(self._bookings_due()) != [])
@@ -381,7 +400,9 @@ class ShipmentFlow(RuleBasedStateMachine):
         candidate = data.draw(strategies.sampled_from(self.run(self._bookings_due())))
         self.met.add("crash around a booking")
         self.run(
-            crash_around_a_call(candidate, with_call, self.http, self.network, self.now)
+            crash_around_a_call(
+                candidate, with_call, self.http, self.network, self.now, self.rng
+            )
         )
 
     @precondition(lambda self: self.run(self._bookings_due()) != [])
@@ -412,7 +433,9 @@ class ShipmentFlow(RuleBasedStateMachine):
         candidate = data.draw(strategies.sampled_from(self.run(self._bookings_due())))
         self.met.add("a booking answer lost")
         self.run(self._script_fault("book", "timeout_after_work"))
-        result = self.run(run_one(self.worker, self.http, ENV, candidate, self.now))
+        result = self.run(
+            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+        )
         assert not isinstance(result, Failed), result
         for tracking_number in self.run(self._labels_not_ours(candidate)):
             if self.mode != CarrierTrackingMode.POLL:
@@ -485,7 +508,7 @@ class ShipmentFlow(RuleBasedStateMachine):
             return
         chosen = data.draw(strategies.sampled_from(handled))
         self.met.add(f"met again: {chosen.consumer}")
-        self.run(meet_again(chosen, self.now))
+        self.run(meet_again(chosen, self.now, self.rng))
 
     @precondition(lambda self: self.run(self._faults_waiting()) < 2)
     @rule(planned=strategies.sampled_from(FAULTS))
@@ -536,7 +559,9 @@ class ShipmentFlow(RuleBasedStateMachine):
             if not due:
                 return
             for candidate in due:
-                result = await run_one(self.worker, self.http, ENV, candidate, self.now)
+                result = await run_one(
+                    self.worker, self.http, ENV, candidate, self.now, self.rng
+                )
                 assert not isinstance(result, Failed), result
         raise AssertionError("the worker never caught up")
 
@@ -546,7 +571,9 @@ class ShipmentFlow(RuleBasedStateMachine):
             if not candidates:
                 return
             for candidate in candidates:
-                result = await run_one(self.worker, self.http, ENV, candidate, self.now)
+                result = await run_one(
+                    self.worker, self.http, ENV, candidate, self.now, self.rng
+                )
                 assert not isinstance(result, Failed), result
         raise AssertionError("the worker never caught up")
 
@@ -568,13 +595,15 @@ class ShipmentFlow(RuleBasedStateMachine):
     async def _stuck(self) -> list[ShipmentId]:
         cur = await self.worker.execute(
             "SELECT id FROM shipment"
-            " WHERE booking_state IN ('label_failed', 'needs_person') ORDER BY id"
+            " WHERE booking_state IN ('label_failed', 'needs_person')"
+            " ORDER BY (SELECT min(o.seq) FROM outbox o"
+            "           WHERE o.aggregate_id = shipment.id)"
         )
         return [ShipmentId(row[0]) for row in await cur.fetchall()]
 
     async def _book_again(self, shipment_id: ShipmentId) -> None:
         async with await connect(TEST_URL) as conn, transaction(conn):
-            await book_again(conn, shipment_id, ACTOR, self.now)
+            await book_again(conn, shipment_id, ACTOR, self.now, self.rng)
 
     def _draw(
         self, data: strategies.DataObject, kind: type[Local] | type[Effect] | None
@@ -598,7 +627,9 @@ class ShipmentFlow(RuleBasedStateMachine):
         for candidate in await find_candidates(self.worker, self.now, 50):
             if candidate.consumer != consumer:
                 continue
-            result = await run_one(self.worker, self.http, ENV, candidate, self.now)
+            result = await run_one(
+                self.worker, self.http, ENV, candidate, self.now, self.rng
+            )
             assert not isinstance(result, Failed), result
 
     async def _book_when_due(self) -> None:
@@ -630,7 +661,12 @@ class ShipmentFlow(RuleBasedStateMachine):
         assert self.account_id is not None
         async with await connect(TEST_URL) as conn, transaction(conn):
             await store_inbox(
-                conn, self.account_id, CarrierTrackingMode.POLL, page.content, self.now
+                conn,
+                self.account_id,
+                CarrierTrackingMode.POLL,
+                page.content,
+                self.now,
+                self.rng,
             )
 
     async def _labels_with_news(self) -> list[_FakeLabel]:

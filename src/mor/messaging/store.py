@@ -1,3 +1,4 @@
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -5,6 +6,7 @@ from datetime import datetime
 from mor.audit import Actor
 from mor.db.connect import Connection
 from mor.db.fetch import one_value
+from mor.ids import new_uuid7
 from mor.messaging.facts import Fact, aggregate_of, encode
 from mor.messaging.routing import ConsumerName, consumers_for
 
@@ -24,13 +26,14 @@ async def append_fact(
     fact: Fact,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
     deliver_at: datetime | None = None,
 ) -> uuid.UUID:
     """Write a fact and a delivery for each of its consumers, in the caller's
     transaction next to the state change it records. Never commits.
     `deliver_at` schedules the deliveries for later (a poll's next turn):
     time only starts the consumer, which decides under its locks."""
-    message_id = uuid.uuid7()
+    message_id = new_uuid7(now, rng)
     aggregate = aggregate_of(fact)
     seq = await one_value(
         conn,

@@ -5,6 +5,7 @@ staff sign-in exists."""
 
 import asyncio
 import html
+import random
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -37,15 +38,22 @@ AHEAD = (
 
 
 async def _load(
-    url: str, rows: str, commit: str, hs_rows: str = "", duty_sources: str = ""
+    url: str,
+    rows: str,
+    commit: str,
+    rng: random.Random,
+    hs_rows: str = "",
+    duty_sources: str = "",
 ) -> None:
     market = parse(market_texts(rows, hs_rows=hs_rows, duty_sources=duty_sources))
     assert not isinstance(market, list)
     async with await connect(url) as conn, transaction(conn):
-        await load_market(conn, market, commit, LOADER, NOW)
+        await load_market(conn, market, commit, LOADER, NOW, rng)
 
 
-async def _get(url: str, environment: Environment, path: str) -> httpx2.Response:
+async def _get(
+    url: str, environment: Environment, path: str, rng: random.Random
+) -> httpx2.Response:
     app = make_app(
         Settings(
             environment=environment,
@@ -55,6 +63,7 @@ async def _get(url: str, environment: Environment, path: str) -> httpx2.Response
         ),
         None,
         lambda: NOW,
+        lambda: rng,
     )
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport) as client:
@@ -63,13 +72,14 @@ async def _get(url: str, environment: Environment, path: str) -> httpx2.Response
 
 def test_the_page_shows_the_loads_what_changed_and_each_answer(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
-        await _load(database_url, SG_GST, "first")
+        await _load(database_url, SG_GST, "first", rng)
         await _load(
-            database_url, SG_GST.replace("percent,9,", "percent,10,", 1), "second"
+            database_url, SG_GST.replace("percent,9,", "percent,10,", 1), "second", rng
         )
-        page = await _get(database_url, Environment.TEST, "/staff/markets/data")
+        page = await _get(database_url, Environment.TEST, "/staff/markets/data", rng)
         assert page.status_code == 200
         text = page.text
         assert "second" in text and "first" in text
@@ -81,14 +91,16 @@ def test_the_page_shows_the_loads_what_changed_and_each_answer(
     asyncio.run(body())
 
 
-def test_the_day_asked_for_picks_the_rule_in_force(database_url: str) -> None:
+def test_the_day_asked_for_picks_the_rule_in_force(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
-        await _load(database_url, SG_GST + AHEAD, "ahead")
+        await _load(database_url, SG_GST + AHEAD, "ahead", rng)
         before = await _get(
-            database_url, Environment.TEST, "/staff/markets/data?on=2026-12-31"
+            database_url, Environment.TEST, "/staff/markets/data?on=2026-12-31", rng
         )
         after = await _get(
-            database_url, Environment.TEST, "/staff/markets/data?on=2027-01-01"
+            database_url, Environment.TEST, "/staff/markets/data?on=2027-01-01", rng
         )
         assert "import_tax: 9% of goods_freight_duty, seller" in before.text
         assert "import_tax: 10% of goods_freight_duty, seller" in after.text
@@ -99,10 +111,10 @@ def test_the_day_asked_for_picks_the_rule_in_force(database_url: str) -> None:
     asyncio.run(body())
 
 
-def test_the_page_does_not_exist_in_prod(database_url: str) -> None:
+def test_the_page_does_not_exist_in_prod(database_url: str, rng: random.Random) -> None:
     async def body() -> None:
         for path in ("/staff/markets", "/staff/markets/answers", "/staff/markets/data"):
-            page = await _get(database_url, Environment.PROD, path)
+            page = await _get(database_url, Environment.PROD, path, rng)
             assert page.status_code == 404, path
 
     asyncio.run(body())
@@ -115,13 +127,15 @@ TH_HS = (
 )
 
 
-def test_an_order_check_explains_both_paths_and_the_rates(database_url: str) -> None:
+def test_an_order_check_explains_both_paths_and_the_rates(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
-        await _load(database_url, SG_GST + TH_BORDER, "one", TH_HS)
+        await _load(database_url, SG_GST + TH_BORDER, "one", rng, TH_HS)
         query = (
             "/staff/markets?country=TH&goods=50.00&currency=USD&hs=6109.10&origin=VN"
         )
-        text = (await _get(database_url, Environment.TEST, query)).text
+        text = (await _get(database_url, Environment.TEST, query, rng)).text
         said = _words(text)
         assert "charges VAT/GST and duty at the border on this order" in said
         assert "only duty-paid services can carry the order" in said
@@ -136,11 +150,13 @@ def test_an_order_check_explains_both_paths_and_the_rates(database_url: str) -> 
     asyncio.run(body())
 
 
-def test_an_order_check_with_a_bad_amount_says_so(database_url: str) -> None:
+def test_an_order_check_with_a_bad_amount_says_so(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
-        await _load(database_url, SG_GST, "one")
+        await _load(database_url, SG_GST, "one", rng)
         query = "/staff/markets?country=SG&goods=lots&currency=SGD"
-        text = (await _get(database_url, Environment.TEST, query)).text
+        text = (await _get(database_url, Environment.TEST, query, rng)).text
         # Said beside the field it is about.
         assert (
             '<span id="error-goods" class="error" data-live="">'
@@ -155,10 +171,13 @@ CHECK = "/staff/markets?country=TH&goods=50.00&currency=USD&hs=6109.10&origin=VN
 
 def test_a_vendor_country_is_asked_from_the_page_and_its_answer_shown(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
-        await _load(database_url, SG_GST + TH_BORDER, "one", TH_HS, "TH,vendor,acme,\n")
-        wired = wire(database_url, lambda: NOW)
+        await _load(
+            database_url, SG_GST + TH_BORDER, "one", rng, TH_HS, "TH,vendor,acme,\n"
+        )
+        wired = wire(database_url, lambda: NOW, lambda: rng)
         async with await connect(database_url) as conn, transaction(conn):
             await create_vendor_account(
                 conn,
@@ -167,6 +186,8 @@ def test_a_vendor_country_is_asked_from_the_page_and_its_answer_shown(
                 ProviderAccountKind.FAKE,
                 "http://mor/_fake/duty/acct",
                 timedelta(seconds=5),
+                NOW,
+                rng,
             )
         rate = await wired.control.post(
             "http://mor/_fake/duty/rates",
@@ -190,7 +211,7 @@ def test_a_vendor_country_is_asked_from_the_page_and_its_answer_shown(
         assert "waiting for the answer" in waiting and "Ask acme" not in waiting
 
         async with await connect(database_url) as worker:
-            await drain_once(worker, wired.http, ENV, NOW)
+            await drain_once(worker, wired.http, ENV, NOW, rng)
         after = (await wired.control.get(f"http://mor{CHECK}")).text
         said = _words(after)
         assert (
@@ -208,10 +229,14 @@ def test_a_vendor_country_is_asked_from_the_page_and_its_answer_shown(
     asyncio.run(body())
 
 
-def test_asking_a_vendor_from_another_site_is_refused(database_url: str) -> None:
+def test_asking_a_vendor_from_another_site_is_refused(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
-        await _load(database_url, SG_GST + TH_BORDER, "one", TH_HS, "TH,vendor,acme,\n")
-        wired = wire(database_url, lambda: NOW)
+        await _load(
+            database_url, SG_GST + TH_BORDER, "one", rng, TH_HS, "TH,vendor,acme,\n"
+        )
+        wired = wire(database_url, lambda: NOW, lambda: rng)
         refused = await wired.control.post(
             "http://mor/staff/markets/duty_lookups",
             data={"country": "TH", "origin": "VN", "hs": "610910", "back": CHECK},
@@ -228,15 +253,17 @@ def test_asking_a_vendor_from_another_site_is_refused(database_url: str) -> None
 
 def test_with_a_parcel_the_check_shows_each_option_and_its_parts(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn, transaction(conn):
-            await load_market(conn, quote_market(), "quote", LOADER, NOW)
+            await load_market(conn, quote_market(), "quote", LOADER, NOW, rng)
         page = await _get(
             database_url,
             Environment.TEST,
             "/staff/markets?country=SG&goods=500.00&currency=SGD&hs=610910"
             "&origin=VN&weight=1000&length=200&width=150&height=100",
+            rng,
         )
         text = page.text
         # The worked example of tests/quote/test_build_quote.py.
@@ -275,11 +302,14 @@ def _error(text: str, name: str) -> str:
 
 def test_pressing_quote_marks_each_field_a_quote_still_needs(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn, transaction(conn):
-            await load_market(conn, quote_market(), "quote", LOADER, NOW)
-        empty = (await _get(database_url, Environment.TEST, "/staff/markets?go=1")).text
+            await load_market(conn, quote_market(), "quote", LOADER, NOW, rng)
+        empty = (
+            await _get(database_url, Environment.TEST, "/staff/markets?go=1", rng)
+        ).text
         assert _error(empty, "country") == "Choose where it ships to."
         assert _error(empty, "goods") == "Enter the merchant's price."
         assert _error(empty, "weight") == "Enter the parcel's weight to see shipping."
@@ -287,18 +317,20 @@ def test_pressing_quote_marks_each_field_a_quote_still_needs(
         assert marked in html.unescape(empty)
         # The HS code once the country's rates turn out to need it.
         no_hs = "/staff/markets?country=TH&goods=50.00&currency=USD&weight=1000&go=1"
-        text = (await _get(database_url, Environment.TEST, no_hs)).text
+        text = (await _get(database_url, Environment.TEST, no_hs, rng)).text
         assert _error(text, "hs") == "This country's rates need the HS code."
         assert _error(text, "weight") == ""
 
     asyncio.run(body())
 
 
-def test_while_typing_an_empty_field_is_not_marked(database_url: str) -> None:
+def test_while_typing_an_empty_field_is_not_marked(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
-        await _load(database_url, SG_GST, "one")
+        await _load(database_url, SG_GST, "one", rng)
         query = "/staff/markets?country=SG&currency=SGD"
-        text = (await _get(database_url, Environment.TEST, query)).text
+        text = (await _get(database_url, Environment.TEST, query, rng)).text
         assert _error(text, "goods") == ""
         assert _error(text, "weight") == ""
 
@@ -307,21 +339,22 @@ def test_while_typing_an_empty_field_is_not_marked(database_url: str) -> None:
 
 def test_an_option_named_in_the_address_is_the_one_explained(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn, transaction(conn):
-            await load_market(conn, quote_market(), "quote", LOADER, NOW)
+            await load_market(conn, quote_market(), "quote", LOADER, NOW, rng)
         # Under the GST band, nothing is due at the border: both cards carry.
         order = (
             "/staff/markets?country=SG&goods=50.00&currency=SGD&hs=610910"
             "&origin=VN&weight=1000"
         )
-        cheapest = (await _get(database_url, Environment.TEST, order)).text
+        cheapest = (await _get(database_url, Environment.TEST, order, rng)).text
         chosen = (
-            await _get(database_url, Environment.TEST, order + "&option=exp_card")
+            await _get(database_url, Environment.TEST, order + "&option=exp_card", rng)
         ).text
         unknown = (
-            await _get(database_url, Environment.TEST, order + "&option=gone")
+            await _get(database_url, Environment.TEST, order + "&option=gone", rng)
         ).text
         assert 'data-option="eco_card" aria-current="true"' in cheapest
         assert "<h2>How Economy comes to" in cheapest
@@ -342,10 +375,11 @@ LIVE_QUOTE = (
 
 def test_a_live_route_is_priced_by_asking_the_carrier_from_the_page(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn, transaction(conn):
-            await load_market(conn, live_market(), "live", LOADER, NOW)
+            await load_market(conn, live_market(), "live", LOADER, NOW, rng)
             await create_carrier_account(
                 conn,
                 CarrierCode("carrier"),
@@ -355,8 +389,10 @@ def test_a_live_route_is_priced_by_asking_the_carrier_from_the_page(
                 timedelta(seconds=5),
                 timedelta(hours=24),
                 PriceExpiry.CARRIER_FIRST,
+                NOW,
+                rng,
             )
-        wired = wire(database_url, lambda: NOW)
+        wired = wire(database_url, lambda: NOW, lambda: rng)
 
         before = (await wired.control.get(f"http://mor{LIVE_QUOTE}")).text
         assert "No usable carrier price for this parcel." in before
@@ -380,7 +416,7 @@ def test_a_live_route_is_priced_by_asking_the_carrier_from_the_page(
         assert "Waiting for the carrier." in waiting
 
         async with await connect(database_url) as worker:
-            await drain_once(worker, wired.http, ENV, NOW)
+            await drain_once(worker, wired.http, ENV, NOW, rng)
         after = (await wired.control.get(f"http://mor{LIVE_QUOTE}")).text
         assert 'data-option="live:exp"' in after
         assert "carrier&#39;s price, used until 18-Nov-2026 09:30 UTC" in after
@@ -393,11 +429,13 @@ def test_a_live_route_is_priced_by_asking_the_carrier_from_the_page(
     asyncio.run(body())
 
 
-def test_asking_a_carrier_from_another_site_is_refused(database_url: str) -> None:
+def test_asking_a_carrier_from_another_site_is_refused(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn, transaction(conn):
-            await load_market(conn, live_market(), "live", LOADER, NOW)
-        wired = wire(database_url, lambda: NOW)
+            await load_market(conn, live_market(), "live", LOADER, NOW, rng)
+        wired = wire(database_url, lambda: NOW, lambda: rng)
         refused = await wired.control.post(
             "http://mor/staff/markets/shipping_prices",
             data={
@@ -422,11 +460,12 @@ def test_asking_a_carrier_from_another_site_is_refused(database_url: str) -> Non
 
 def test_a_carrier_without_an_account_here_is_not_offered_to_ask(
     database_url: str,
+    rng: random.Random,
 ) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn, transaction(conn):
-            await load_market(conn, live_market(), "live", LOADER, NOW)
-        page = (await _get(database_url, Environment.TEST, LIVE_QUOTE)).text
+            await load_market(conn, live_market(), "live", LOADER, NOW, rng)
+        page = (await _get(database_url, Environment.TEST, LIVE_QUOTE, rng)).text
         assert "There is no carrier account in this environment" in page
         assert "Ask carrier for exp" not in page
 

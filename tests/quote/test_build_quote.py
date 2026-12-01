@@ -202,7 +202,7 @@ def test_a_card_offered_in_vendor_mode_waits_for_the_vendors_rate() -> None:
         asks=(VendorAsk("acme", T_SHIRT),), waiting=()
     )
     asked = VendorLookup(
-        id=DutyLookupId(uuid.uuid7()),
+        id=DutyLookupId(uuid.UUID(int=1)),
         vendor="acme",
         state=LookupState.REQUESTED,
         calls=1,

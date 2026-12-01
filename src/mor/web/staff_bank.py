@@ -13,6 +13,7 @@ Mounted outside prod only until staff sign-in exists, as the other staff
 pages; until then the actor is this page, not a person.
 """
 
+import random
 import uuid
 from datetime import datetime
 from urllib.parse import urlencode
@@ -262,7 +263,9 @@ def _back(account_id: BankAccountId, note: str) -> Response:
     )
 
 
-async def link_entry(request: Request, database_url: str, now: datetime) -> Response:
+async def link_entry(
+    request: Request, database_url: str, now: datetime, rng: random.Random
+) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
     account_id = _account_id(request)
@@ -280,7 +283,7 @@ async def link_entry(request: Request, database_url: str, now: datetime) -> Resp
         if await bank_summary(conn, account_id) is None:
             return Response("no such account", status_code=404)
         account = await lock_bank_account(conn, account_id)
-        result = await link(conn, account, entry_id, payout_id, PERSON, now)
+        result = await link(conn, account, entry_id, payout_id, PERSON, now, rng)
     match result:
         case Linked():
             return _back(account_id, "linked")

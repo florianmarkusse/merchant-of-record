@@ -10,6 +10,7 @@ connection, its `call` gets the client. So no row lock can be held across
 a vendor call (plan-messaging.md §6).
 """
 
+import random
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -189,23 +190,26 @@ def backoff(attempts: int) -> timedelta:
 @dataclass(frozen=True, kw_only=True)
 class EffectRun:
     """What every effect consumer's run shares: the worker's connection
-    and HTTP client, the environment, the delivery and the moment. Built
-    once by the table, handed to `run_steps`."""
+    and HTTP client, the environment, the delivery, the moment and the
+    random source. Built once by the table, handed to `run_steps`."""
 
     conn: Connection
     http: httpx2.AsyncClient
     environment: Environment
     candidate: Candidate
     now: datetime
+    rng: random.Random
 
 
 async def run_steps[S, C, R](
     run: EffectRun,
     subject: S,
     *,
-    prepare: Callable[[Connection, S, datetime], Awaitable[NoCall | C]],
+    prepare: Callable[[Connection, S, datetime, random.Random], Awaitable[NoCall | C]],
     call: Callable[[httpx2.AsyncClient, Environment, C], Awaitable[R]],
-    complete: Callable[[Connection, S, C, R, datetime], Awaitable[StepResult]],
+    complete: Callable[
+        [Connection, S, C, R, datetime, random.Random], Awaitable[StepResult]
+    ],
 ) -> Ran | Deferred:
     """An effect consumer's run: `prepare` (commit), `call` with no
     transaction open, `complete` (commit), and `prepare` again while
@@ -219,15 +223,16 @@ async def run_steps[S, C, R](
     conn = run.conn
     candidate = run.candidate
     now = run.now
+    rng = run.rng
     for _ in range(MAX_EFFECT_STEPS):
         async with transaction(conn):
-            prepared = await prepare(conn, subject, now)
+            prepared = await prepare(conn, subject, now, rng)
             if isinstance(prepared, NoCall):
                 await finish_delivery(conn, candidate, now)
                 return Ran(prepared.outcome)
         result = await call(run.http, run.environment, prepared)
         async with transaction(conn):
-            step = await complete(conn, subject, prepared, result, now)
+            step = await complete(conn, subject, prepared, result, now, rng)
             match step:
                 case Done(outcome=outcome):
                     await finish_delivery(conn, candidate, now)

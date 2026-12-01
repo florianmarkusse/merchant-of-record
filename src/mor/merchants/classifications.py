@@ -3,8 +3,8 @@ classification is the importer of record's responsibility, ours as
 merchant of record, so a line is sold only under a code we set. One row
 per change, append-only, the newest per SKU in force. Never commits."""
 
+import random
 import re
-import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -12,7 +12,7 @@ from psycopg.rows import class_row
 
 from mor.audit import Actor
 from mor.db.connect import Connection
-from mor.ids import HsCode, MerchantId, MerchantSku, SkuClassificationId
+from mor.ids import HsCode, MerchantId, MerchantSku, SkuClassificationId, new_uuid7
 from mor.merchants.store import lock_merchant
 
 
@@ -45,12 +45,13 @@ async def classify(
     hs_code: HsCode,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> SkuClassificationId:
     """The SKU's code from now; lines already sold keep theirs. The next
     number is taken under the merchant's lock."""
     known = await lock_merchant(conn, merchant_id)
     assert known, "the caller read the merchant, and one is never removed"
-    classification_id = SkuClassificationId(uuid.uuid7())
+    classification_id = SkuClassificationId(new_uuid7(now, rng))
     await conn.execute(
         """
         INSERT INTO sku_classification

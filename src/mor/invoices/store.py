@@ -11,7 +11,7 @@ order and the capture's ledger entry. No ledger entry: the capture booked
 the tax as owed already.
 """
 
-import uuid
+import random
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -23,7 +23,7 @@ from mor.checkout.sessions import read_address, session_by_id
 from mor.db.connect import Connection
 from mor.db.fetch import one_value
 from mor.entity import ENTITY, registration_for
-from mor.ids import CountryCode, InvoiceId, OrderId
+from mor.ids import CountryCode, InvoiceId, OrderId, new_uuid7
 from mor.invoices.lines import invoice_lines
 from mor.invoices.numbering import SERIES, number_text, series_for
 from mor.invoices.records import (
@@ -69,7 +69,7 @@ async def _take_number(conn: Connection, code: str) -> tuple[Series, int]:
 
 
 async def issue_invoice(
-    conn: Connection, order: LockedOrder, now: datetime
+    conn: Connection, order: LockedOrder, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Consumer `invoice_issue`, on order_paid, the order locked."""
     cur = await conn.execute("SELECT 1 FROM invoice WHERE order_id = %s", (order.id,))
@@ -90,7 +90,7 @@ async def issue_invoice(
     assert total == option.total_minor, (total, option.total_minor)
     series, number = await _take_number(conn, series_for(ENTITY, address.country))
     registration = registration_for(ENTITY, address.country)
-    invoice_id = InvoiceId(uuid.uuid7())
+    invoice_id = InvoiceId(new_uuid7(now, rng))
     await conn.execute(
         """
         INSERT INTO invoice
@@ -151,6 +151,7 @@ async def issue_invoice(
         ),
         ACTOR,
         now,
+        rng,
     )
     return Applied()
 

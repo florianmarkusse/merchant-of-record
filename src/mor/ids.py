@@ -3,7 +3,7 @@ belongs: a `PspAccountId` passed as a `MerchantId`, a carrier's code where
 a country's goes, a ledger key sent to the PSP.
 
 A `NewType` is its base type at runtime and costs nothing. A value gets its
-type where it comes into being: `MerchantId(uuid.uuid7())` where it is
+type where it comes into being: `MerchantId(new_uuid7(now, rng))` where it is
 made, the record's field annotation where `class_row` or msgspec reads it,
 the parse at an edge (a path parameter, `mor.public_ids`, a market data
 file). Anywhere else it only passes through.
@@ -14,11 +14,32 @@ refuses it elsewhere. A string id or code has no such check, since nothing
 marks a `str` as one: name it here and annotate it. The fakes stay untyped,
 as the vendors they stand for speak plain strings.
 
-Each uuid id is named after its table, whatever a local calls it.
+Each uuid id is named after its table, whatever a local calls it. Which of
+two came first is never read from an id: two made from one `now` sort by
+chance, and "newest" is a number given under a lock.
 """
 
+import random
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import NewType
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+RANDOM_BITS = 74
+
+
+def new_uuid7(now: datetime, rng: random.Random) -> uuid.UUID:
+    """A uuid7 (RFC 9562): 48 bits of milliseconds from `now`, then 74 bits
+    of `rng`, around the version and the variant. From an entry point's
+    `random.SystemRandom()` those 74 are unguessable, which a link that is its
+    own bearer token counts on (`mor.public_ids`); from a test's source the
+    id replays."""
+    milliseconds = (now - _EPOCH) // timedelta(milliseconds=1)
+    drawn = rng.getrandbits(RANDOM_BITS)
+    high = drawn >> 62
+    low = drawn & ((1 << 62) - 1)
+    return uuid.UUID(int=milliseconds << 80 | 7 << 76 | high << 64 | 0b10 << 62 | low)
 
 
 # Merchants

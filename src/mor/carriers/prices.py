@@ -16,7 +16,7 @@ its transactions under the lookup's row lock (they never commit),
 `ask_rate` with no transaction open and no connection.
 """
 
-import uuid
+import random
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -52,6 +52,7 @@ from mor.ids import (
     MarketLoadId,
     ServiceCode,
     ShippingPriceLookupId,
+    new_uuid7,
 )
 from mor.markets.store import latest_load, read_market
 from mor.messaging.facts import (
@@ -136,7 +137,11 @@ async def set_price_rule(
 
 
 async def request_shipping_price(
-    conn: Connection, question: PriceQuestion, actor: Actor, now: datetime
+    conn: Connection,
+    question: PriceQuestion,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
 ) -> ShippingPriceLookupId | NoCarrierAccount:
     """The lookup that serves this question at `now`: the newest finished
     one while usable, else the open request, opened here if there is none.
@@ -169,7 +174,7 @@ async def request_shipping_price(
         RETURNING id
         """,
         {
-            "id": uuid.uuid7(),
+            "id": new_uuid7(now, rng),
             "carrier": question.carrier,
             "service": question.service,
             "origin": question.origin,
@@ -185,7 +190,11 @@ async def request_shipping_price(
     if row is not None:
         lookup_id: ShippingPriceLookupId = row[0]
         await append_fact(
-            conn, ShippingPriceNeededV1(shipping_price_lookup_id=lookup_id), actor, now
+            conn,
+            ShippingPriceNeededV1(shipping_price_lookup_id=lookup_id),
+            actor,
+            now,
+            rng,
         )
         return lookup_id
     # Another request is open, or was answered since our read: either is
@@ -328,7 +337,10 @@ def _question(row: _LookupRow) -> PriceQuestion:
 
 
 async def prepare_rate(
-    conn: Connection, lookup_id: ShippingPriceLookupId, now: datetime
+    conn: Connection,
+    lookup_id: ShippingPriceLookupId,
+    now: datetime,
+    rng: random.Random,
 ) -> NoCall | PriceCall:
     lookup = await _lock_lookup(conn, lookup_id)
     if lookup.state != PriceState.REQUESTED:
@@ -359,6 +371,7 @@ async def complete_rate(
     call: PriceCall,
     result: QuoteRateResult,
     now: datetime,
+    rng: random.Random,
 ) -> Done | RetryLater:
     lookup = await _lock_lookup(conn, lookup_id)
     if lookup.state != PriceState.REQUESTED:
@@ -371,6 +384,7 @@ async def complete_rate(
                 ShippingPriceFoundV1(shipping_price_lookup_id=lookup.id),
                 ACTOR,
                 now,
+                rng,
             )
             return Done(Applied())
         case NotServed(detail=detail):
@@ -382,6 +396,7 @@ async def complete_rate(
                 ),
                 ACTOR,
                 now,
+                rng,
             )
             return Done(Applied())
         case UndecodableBody(detail=detail):
@@ -393,6 +408,7 @@ async def complete_rate(
                 ),
                 ACTOR,
                 now,
+                rng,
             )
             return Done(Applied())
         case Unavailable(detail=detail):
