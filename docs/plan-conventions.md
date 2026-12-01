@@ -7,18 +7,19 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 
 ## Where this stands
 
-Steps 1 to 3 and 4a to 4c are built and pushed; nothing is deployed, there
-is no server. **Next: step 4d**, after a look at the last soak.
+Steps 1 to 4 are built and pushed; nothing is deployed, there is no server.
+**Next: step 5**, the scheduler, after a look at the last soak.
 
 - Not done from here: `recruitment` gets the two test cluster rules of
   `postgresql.md` when that project is next updated (its
   `tests/pg_cluster.py` has a long `deadlock_timeout` without a scheduler,
   and resumes paused backends before any lock).
 - Before starting: the last soak (`~/.local/state/mor-soak/logs`). The one
-  of 02-Dec-2026 01:00 UTC is the first over 4a, 4b and 4c; a finding in it
-  comes first. 4b adds about 25 ms an example, so `order-flow` and
+  of 02-Dec-2026 01:00 UTC is the first over step 4; a finding in it comes
+  first. 4b adds about 25 ms an example, so `order-flow` and
   `shipping-price-flow` may take 36 of their 45 minutes. A quick one
-  (`SOAK_QUICK=1`, 50 examples a target) on `7a23d9b` passed all 12 targets.
+  (`SOAK_QUICK=1`, 50 examples a target, 20 a replay run) on `c9573bf` passed
+  all 12 targets and the 8 replay targets.
   The one of 01-Dec-2026, on `aefcec9` (before 4a), passed all 12, none over
   75% of its guard (`order-flow` 33 of 45 minutes, `settlement-flow` 42 of
   60, `properties` 31 of 45, `shipment-runs` 20 of 40).
@@ -66,7 +67,8 @@ gains little: the echo flow is 2,600 lines of source, but 6 of the 37
   (30-Nov-2026), so the small budget is the likely cause.
 - A change to `deploy/soak.sh` is tried on the commit, beside the real one:
   `XDG_STATE_HOME=<scratch> SOAK_QUICK=1 SOAK_DRY_ALERT=1 deploy/soak.sh`
-  (6 minutes), then its worktree removed. The 02:00 timer runs the working
+  (15 minutes), then its worktree removed. One with a planted bug runs in a
+  clone, on the commit `git stash create` makes there. The 02:00 timer runs the working
   tree's script on `main`, so the script is not left ahead of `main`.
 - A check goes on in the step that converts what it covers, never ahead
   of it. Files the step leaves failing go into that rule's `ignores` (a
