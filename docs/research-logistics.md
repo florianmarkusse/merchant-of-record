@@ -391,7 +391,7 @@ goods actually made in VN, so it is decided per merchant and per SKU.
 | CA | Medium | Duty and tax from CAD 20; 17–18% apparel duty; CPTPP hard to claim (yarn-forward rule); bilingual labels | No |
 | UAE, SA | Medium | 5% duty; courier DDP works; VAT registration for a non-resident unclear | No |
 | CO | Medium | Courier regime, changes often | No |
-| US | Hard | **No de minimis** (indefinite since 24-Jun-2026). MFN 16–32% **plus 12.5% Section 301** on VN goods since 24-Jul-2026, about 30–45% in total. Another Section 301 determination due **29-Nov-2026**. From 20-Jan-2027 VN goods by post need formal entry, so express only | No |
+| US | Hard | **No de minimis** (indefinite since 24-Jun-2026). MFN 16–32% **plus 12.5% Section 301** on VN goods since 24-Jul-2026, about 30–45% in total. **Proposed 25-Nov-2026: up to 35%, net of existing Section 301 duties**, apparel not exempt (hearing 25-Jan-2027); a Section 301 IP determination is due 28-Feb-2027. From 20-Jan-2027 VN goods by post need formal entry (or the Entry Type 13 test, eligibility not checked), so express only | No |
 | BR | Medium-hard | 0% federal tax up to US$50 (law since 10-Sep-2026) but 17–20% state tax; needs Remessa Conforme certification through a partner | No |
 | MX | Hard | 33.5% flat rate on courier imports; NOM labelling needs a Mexican importer tax ID | No |
 | ZA | Hard | About 40–45% duty on clothing | No |
@@ -407,7 +407,8 @@ Combining logistics cost, rules and our registrations:
 2. **Next:** TH (high duty but clear), TW, KR (PCCC field), JP (watch the
    exclusions; register before 2028-04), CL, CA.
 3. **With the entity decision:** EU (NL BV strongly preferred).
-4. **Express only, priced carefully:** US (re-price after 29-Nov-2026).
+4. **Express only, priced carefully:** US (re-price when the proposed
+   Section 301 duty is decided, after 25-Jan-2027).
 5. **After advice or through a partner:** ID, BR, IN, CN, MX, ZA. Not NG.
 
 So a merchant can sell to "all customers": the integrator covers every
@@ -504,8 +505,9 @@ Send in the same week so the rates can be compared:
    from several merchants; status of the e-commerce customs decree.
 7. **EU:** the choice of entity (NL BV favoured); refund of the €3 and €2 on
    returns; EPR registrations.
-8. **US:** importer of record under carrier DDP; the Section 301 result due
-   29-Nov-2026; state sales tax nexus as a remote seller.
+8. **US:** importer of record under carrier DDP; the Section 301 results
+   (proposed duty of up to 35%, hearing 25-Jan-2027; IP determination due
+   28-Feb-2027); state sales tax nexus as a remote seller.
 9. **JP:** registration and tax agent for 01-Apr-2028.
 10. **All:** consumer-law return rights per country when we are the seller;
     data-protection rules for buyer IDs (KR, CN, IN, ID).

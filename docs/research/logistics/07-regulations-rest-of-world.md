@@ -61,9 +61,18 @@ to us as MoR.
   Status: **in force, high confidence, primary text UNVERIFIED by us.**
 - Pending risk:
   - Section 301 IP investigation against Vietnam (opened 29-May-2026/06-03,
-    **final determination due 29-Nov-2026**);
-  - excess-capacity investigation (opened 11-Mar-2026).
-  - Either could add more duty. The US–Vietnam deal announced 26-Oct-2025
+    **determination due 28-Feb-2027**, no tariff proposed as of 10-Nov-2026
+    [S: EY, read 01-Dec-2026]);
+  - excess-capacity investigation (opened 11-Mar-2026): on 25-Nov-2026 USTR
+    **proposed up to 35% on all goods of Vietnam, "net of existing Section
+    301 tariffs"**, or 20% with a responsive Agreement on Reciprocal Trade.
+    Comments due 05-Jan-2027, hearing 25-Jan-2027, no effective date. The
+    annex of exempt goods lists no HTS 61 or 62 code, so apparel is covered
+    [P: USTR notice, dockets USTR-2026-0740 and 0741, read 01-Dec-2026].
+    The notice does not say how "net of" is calculated. Global Trade Alert
+    reads it as 35% replacing the 12.5%, with MFN on top: 51.5% on a 16.5%
+    cotton T-shirt, 67% on a 32% synthetic [S].
+  - The IP case could add more duty. The US–Vietnam deal announced 26-Oct-2025
     has no signed text with a rate [S: STR, AirLift].
 - MFN apparel rates (HTSUS column 1) are high and vary by fibre:
   - cotton knits often 16–20%;
@@ -100,10 +109,12 @@ to us as MoR.
   - an Entry Type 13 electronic mail test started 22-Sep-2026.
   - Goods subject to **Chapter 99 duties (this includes VN Section 301)** or
     to an FTA claim must use **formal entry**. The compliance date was
-    22-Oct-2026 and was **postponed to 20-Jan-2027** [S: Thomson Reuters,
+    22-Oct-2026 and was **postponed to 20-Jan-2027** [P: 91 FR 66638,
     22-Oct-2026 final rule]. So from 20-Jan-2027, VN-origin goods sent by post
     need a formal entry each, which makes **postal impractical for VN
-    goods**. Use express.
+    goods**. Use express. The rule's footnote 3 lets filers use the Entry
+    Type 13 test instead "for eligible shipments"; who is eligible
+    (91 FR 38007) is UNVERIFIED.
 - Foreign seller as IOR: a **non-resident corporation may be importer of
   record** (19 CFR 141.18) [recalled, standard CBP practice]. It needs:
   - CBP Form 5106 for an importer number;
@@ -142,7 +153,8 @@ to us as MoR.
   account. The carrier adds brokerage and disbursement fees (often $10–20+
   per entry, UNVERIFIED current).
 - The landed-cost quote must include MFN + 12.5% Section 301 + MPF + carrier
-  fees, and must be re-checked after 29-Nov-2026.
+  fees, and must be re-checked when the proposed Section 301 duty is decided
+  (after 25-Jan-2027) and after the IP determination (28-Feb-2027).
 
 ### 1.6 Returns
 - Unused-merchandise / rejected-merchandise drawback (19 USC 1313(c)):
@@ -155,8 +167,9 @@ to us as MoR.
   do not re-export.
 
 **Rating: HARD.** About 30–45% duty on synthetic apparel, policy
-volatility (a third tariff regime in 2026, another Section 301 determination
-on 29-Nov-2026), and the postal channel closing to VN goods from 2027-01.
+volatility (a third tariff regime in 2026, up to 35% proposed on
+25-Nov-2026, a Section 301 IP determination due 28-Feb-2027), and the postal
+channel closing to VN goods from 2027-01 (unless Entry Type 13 applies).
 It is still workable via express DDP. SG vs NL: **no difference.**
 
 ---
@@ -706,7 +719,7 @@ SG vs NL: **no difference.**
 
 | Market | Duty de minimis (VN origin) | Consumer tax at checkout? | Registration for us | Apparel duty (VN) | FTA usable for B2C parcels? | Key 2025–26 change | Ease | SG vs NL |
 |---|---|---|---|---|---|---|---|---|
-| US | None (Section 321 suspended 29-Aug-2025, indefinite since 24-Jun-2026) | No federal VAT. State sales tax nexus separate | None for customs via carrier DDP. Own IOR needs Form 5106 + agent + bond | MFN 16–32% + **12.5% Section 301** (from 24-Jul-2026) | No FTA | IEEPA struck 20-Feb-2026; Section 122 Feb–Jul; Section 301 Jul; postal formal entry for Ch. 99 goods from 20-Jan-2027; VN IP 301 due 29-Nov-2026 | **Hard** | Same |
+| US | None (Section 321 suspended 29-Aug-2025, indefinite since 24-Jun-2026) | No federal VAT. State sales tax nexus separate | None for customs via carrier DDP. Own IOR needs Form 5106 + agent + bond | MFN 16–32% + **12.5% Section 301** (from 24-Jul-2026) | No FTA | IEEPA struck 20-Feb-2026; Section 122 Feb–Jul; Section 301 Jul; postal formal entry for Ch. 99 goods from 20-Jan-2027; up to 35% proposed 25-Nov-2026, hearing 25-Jan-2027; VN IP 301 due 28-Feb-2027 | **Hard** | Same |
 | Canada | CAD 20 | No (GST at border) | Optional NRI + CARM bond | 17–18% MFN; CPTPP 0% (yarn-forward) | Rarely (yarn-forward, courier support) | None material | **Medium** | Same |
 | EU | None from 01-Jul-2026: €3/item (tariff line) to 01-Jul-2028, then full duty | Yes, IOSS ≤ €150 | IOSS (SG: **intermediary required**; NL: direct) + GPSR resp. person + textile EPR (FR, NL, all MS by 2028-04) | 12% MFN; EVFTA → ~0% | Not for IOSS parcels until 2028 (flat €3); yes above €150 / after 2028 with VN/EU fabric | €3 duty 01-Jul-2026; €2 handling fee 01-Nov-2026; customs reform in force 21-Sep-2026 | **Medium** | **NL clearly better** |
 | UK | £135 duty relief (ends ≤ Oct 2028) | Yes, seller charges VAT ≤ £135 | UK VAT from first sale; fiscal rep likely after 2028 | 12% MFN; UKVFTA/CPTPP → 0% | Only above £135 today | LVI reform response 13-Jul-2026, deadline Oct 2028 | **Easy → Medium** | Same |
@@ -742,7 +755,8 @@ SG vs NL: **no difference.**
 2. EU via an NL BV (or SG + intermediary), budgeting €3 + €2 per item until
    2028.
 3. Canada: medium.
-4. US: hard but large. Express DDP only, re-quote after 29-Nov-2026.
+4. US: hard but large. Express DDP only, re-quote when the
+   proposed Section 301 duty is decided (after 25-Jan-2027).
 5. Brazil via an RC partner.
 6. Mexico and South Africa only with a local partner. Skip Nigeria.
 
@@ -755,6 +769,10 @@ SG vs NL: **no difference.**
 - AirLift, Vietnam tariff tracker (Section 301 12.5%, 9903.05.84, 91 FR 47318): https://airliftusa.com/tariff-updates/vietnam
 - STR, Section 301 Vietnam investigations: https://www.strtrade.com/trade-news-resources/tariff-actions-resources/301-investigation-vietnam
 - FR, Vietnam IP 301 initiation: https://www.federalregister.gov/documents/2026/06/03/2026-11043/initiation-of-section-301-investigation-and-request-for-public-comments-vietnams-acts-policies-and
+- EY, Vietnam IP 301 extended to 28-Feb-2027 (10-Nov-2026): https://taxnews.ey.com/news/2026-2406-ustr-extends-section-301-investigation-into-vietnams-intellectual-property-practices-determinations-now-due-by-28-february-2027
+- USTR, Vietnam excess-capacity notice (25-Nov-2026): https://ustr.gov/sites/default/files/files/Press/Releases/2026/Vietnam%20FRN%20Final%20Signed.pdf
+- Global Trade Alert, excess-capacity rates and netting: https://globaltradealert.org/blog/section-301-excess-capacity-proposals-overview
+- FR, mail formal entry postponed to 20-Jan-2027 (91 FR 66638): https://www.govinfo.gov/content/pkg/FR-2026-10-22/html/2026-21600.htm
 - Thomson Reuters, CBP mail rule and compliance postponement: https://www.thomsonreuters.com/en-us/help/onesource-global-trade/regulatory-insights/2026/july-1st/cbp-suspends-de-minimis-mail-postal-entry.html
 - CBSA CN 20-18 (CUSMA thresholds, CAD 20 for others): https://cbsa-asfc.gc.ca/publications/cn-ad/cn20-18-eng.html
 - TAXUD, €3 flat duty guidance (08-Jun-2026): https://taxation-customs.ec.europa.eu/news/guidance-and-legal-text-temporary-flat-fee-low-value-imports-which-will-apply-until-1-july-2028-2026-06-08_en

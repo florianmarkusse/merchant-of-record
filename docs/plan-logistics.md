@@ -106,7 +106,7 @@ registration):
 | UK | UK VAT registration before launch | orders up to £135 must have VAT charged by the seller |
 | EU | an EU product-safety representative (a service, vendor-quoted €150–500 a year) and packaging registrations (DE before the first parcel; textile EPR in FR, NL) | The tax side works without IOSS: DHL pays import VAT at the border. The €3-per-item duty applies up to €150 |
 | AE | UAE VAT registration (no threshold for non-residents selling to consumers, per advisers; FTA guide not read) | 5% duty and 5% VAT; whoever customs lists as importer owes the import VAT (FTA e-commerce guide) |
-| US | adviser on importer of record under DHL duty-paid and on CPSC eFiling data; re-price after the Section 301 decision on 29-Nov-2026 | duty of about 30–45% on VN apparel; cotton needs origin proof (UFLPA) |
+| US | adviser on importer of record under DHL duty-paid and on CPSC eFiling data; re-price when the proposed Section 301 duty of up to 35% on VN goods is decided (hearing 25-Jan-2027) and after the IP decision due 28-Feb-2027 | duty of about 30–45% on VN apparel; cotton needs origin proof (UFLPA) |
 
 **Closed, with the reason shown at checkout:** ID (minimum price and
 representative rules: adviser), CN, IN, BR, MX, ZA (local importer or

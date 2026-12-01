@@ -2,7 +2,8 @@
 
 Provider id `shipx`. 28 No. 6 Street, Bay Hien Ward, Ho Chi Minh City;
 hotline 1900 633 027. The terms also say SG LINK or SGLINK. Questions q36
-(answered by these files), q47 (meeting of 02-Dec-2026).
+(answered by these files), q47 (meeting of 02-Dec-2026; its questions with
+reasons and evidence are in `meeting-2026-12-02.md`).
 
 | File | What | Status |
 |---|---|---|
