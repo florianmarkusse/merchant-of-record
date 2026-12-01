@@ -308,3 +308,459 @@ yunexpress_vn_clothing,CA,5,12,secondary,VIO ePacket routes_canada.html,sources/
 vnpost_ems,DE,3,4,verified,"EMS calculator, ems.com.vn, Hanoi/HCMC to the capital",research/logistics/02-global-carriers.md §2b,2026-11-07,calculator estimate for 1 kg goods
 jt_intl,SG,3,4,verified,"J&T Express Vietnam quote (reply to q06), sources/jt_intl/2026-11-14_quote_shipping_rate.xlsx",sources/jt_intl/README.md,2026-11-14,days as quoted
 jt_intl_sg_fast,SG,2,3,verified,"J&T Express Vietnam quote (reply to q06), sources/jt_intl/2026-11-14_quote_shipping_rate.xlsx",sources/jt_intl/README.md,2026-11-14,days as quoted
+shipx_qsm,AF,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,AL,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,DZ,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,AD,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,AO,18,26,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,AI,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,AQ,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,AG,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,AR,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,AM,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,AW,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,AU,8,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,AT,9,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,AZ,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BS,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BH,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BD,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BB,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BY,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,BE,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BZ,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BJ,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BM,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BT,11,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BO,18,26,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BQ,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BA,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BW,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BV,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BR,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,IO,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BN,7,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BG,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BF,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,BI,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,KH,9,16,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CM,18,26,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CA,8,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CV,12,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,KY,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CF,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TD,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CL,18,26,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CN,8,14,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CX,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CC,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CO,18,26,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,KM,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CG,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CK,18,26,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CR,10,17,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,HR,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CU,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CW,18,26,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,CY,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CZ,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TL,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CD,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,DK,8,14,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,DJ,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,DO,12,20,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,EC,12,20,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,EG,14,24,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SV,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GQ,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,ER,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,EE,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SZ,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,ET,12,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,FK,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,FO,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,FJ,7,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,FI,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,FR,8,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GF,12,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,PF,18,26,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TF,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GA,12,20,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GM,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,PS,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GE,14,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,DE,9,17,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GH,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GI,12,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GR,11,20,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GL,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GD,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GP,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GU,9,16,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GT,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GG,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GN,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GW,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GY,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,HT,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,HN,12,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,HK,7,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,HU,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,IS,11,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,IN,8,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,ID,11,20,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,IR,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,IQ,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,IE,8,16,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,IM,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,IL,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,IT,8,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CI,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,JM,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,JP,8,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,JE,12,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,JO,12,20,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,KZ,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,KE,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,KI,15,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,KW,18,24,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,KG,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,LA,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,LV,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,LB,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,LS,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,LR,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,LY,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,LI,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,LT,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,LU,10,16,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MO,10,16,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MK,9,16,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MG,12,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MW,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MY,7,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MV,12,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,ML,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,MT,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MP,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MH,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MQ,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MR,12,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MU,12,20,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,YT,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MX,9,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,FM,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MD,10,16,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MC,10,16,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MN,12,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,ME,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MS,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MA,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MZ,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,MM,9,16,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,NA,12,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,NR,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,NP,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,NL,8,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,NC,12,20,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,NZ,8,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,NI,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,NE,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,NG,12,20,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,NU,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,NF,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,KP,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,NO,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,OM,9,16,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,PK,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,PW,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,PA,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,PG,9,17,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,PY,12,20,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,PE,12,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,PH,8,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,PN,12,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,PL,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,PT,9,16,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,PR,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,QA,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,RS,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,RE,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,RO,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,RU,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,RW,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,AS,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SM,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,ST,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SA,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SN,9,16,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SC,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SL,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SX,18,26,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,SK,12,20,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SI,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SB,15,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SO,12,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,ZA,12,20,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GS,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,KR,7,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SS,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,ES,8,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,LK,18,26,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,LC,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,VC,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SH,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,KN,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,PM,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SD,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SR,18,26,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SJ,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_eu_ddp,SE,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,CH,8,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,SY,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TW,7,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TJ,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TZ,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TH,7,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TG,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TK,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TO,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,VG,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TT,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TN,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TR,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TM,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TC,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,TV,15,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,UG,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,UA,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,AE,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,GB,8,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm_us_ddp,US,7,15,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,UY,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,UZ,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,VU,14,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,VA,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,VE,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,VI,12,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,WF,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,EH,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,WS,10,25,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,YE,10,18,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,ZM,12,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_qsm,ZW,16,22,secondary,"ShipX rate card, sources/shipx/Rate Card-Economy Epacket-QSM-01.11.2026.xlsx",sources/shipx/README.md,2026-12-01,
+shipx_sgl,US,8,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Direct US-SGL-06.11.2026.xlsx",sources/shipx/README.md,2026-12-01,"working days per the rate card, days per the proposal"
+shipx_fsg,AF,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,AL,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,DZ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,AS,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,AD,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,AO,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,AI,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,AG,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,AR,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,AM,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,AW,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,AU,5,8,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,AT,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,AZ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BS,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BH,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BD,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BB,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BY,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BE,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BZ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BJ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BM,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BT,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BO,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BQ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BA,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BW,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BR,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,VG,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BN,5,7,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BG,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BF,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,BI,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,KH,5,7,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CM,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CA,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CV,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,KY,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,TD,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CL,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CN,5,8,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CO,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CG,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CK,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CR,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,HR,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CW,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CY,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CZ,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CI,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CD,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,DK,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,DJ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,DM,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,DO,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,TL,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,EC,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,EG,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,SV,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,ER,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,EE,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,ET,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,FO,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,FJ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,FI,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,FR,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GF,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,PF,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GA,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GM,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GE,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,DE,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GH,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GI,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GR,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GL,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GD,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GP,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GU,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GT,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GN,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GY,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,HT,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,HN,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,HK,5,8,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,HU,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,IS,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,IN,5,8,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,ID,5,8,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,IQ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,IE,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,IL,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,IT,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,JM,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,JP,5,8,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,JO,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,KZ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,KE,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,KW,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,KG,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,LA,5,7,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,LV,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,LB,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,LS,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,LR,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,LY,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,LI,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,LT,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,LU,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MO,5,8,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MK,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MG,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MW,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MY,5,8,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MV,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,ML,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MT,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MH,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MQ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MR,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MU,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MX,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,FM,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MC,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MN,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MS,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,ME,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MA,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MZ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,NA,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,NP,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,NL,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,NC,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,NZ,5,8,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,NI,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,NE,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,NG,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MP,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,NO,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,OM,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,PK,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,PW,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,PS,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,PA,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,PG,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,PY,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,PE,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,PH,5,8,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,PL,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,PT,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,PR,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,QA,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MD,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,RO,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,RU,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,RW,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,RE,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,LC,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,WS,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,SA,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,SN,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,RS,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,SC,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,SK,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,SI,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,ZA,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,KR,5,8,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,ES,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,LK,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,KN,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,SX,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,MF,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,VC,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,SR,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,SZ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,SE,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,CH,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,SY,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,TW,5,8,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,TH,5,8,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,TG,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,TO,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,TT,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,TN,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,TR,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,TC,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,VI,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,US,5,7,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,UG,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,UA,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,AE,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,GB,6,10,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,TZ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,UY,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,UZ,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,VU,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,VE,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,WF,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,YE,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,ZM,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_fsg,ZW,7,12,secondary,"ShipX rate card, sources/shipx/Rate Card-Regular Express-FSG-19.11.2026.xlsx",sources/shipx/README.md,2026-12-01,working days
+shipx_ups_saver,EU,5,10,secondary,"ShipX proposal, sources/shipx/BorderTabby_Proposal_ShipX-27.11.2026.pdf",sources/shipx/README.md,2026-12-01,"the proposal gives 5-10 days for the UPS Export line, not per destination"
+shipx_ups_saver,US,5,10,secondary,"ShipX proposal, sources/shipx/BorderTabby_Proposal_ShipX-27.11.2026.pdf",sources/shipx/README.md,2026-12-01,as above
+shipx_ups_saver,SEA,5,10,secondary,"ShipX proposal, sources/shipx/BorderTabby_Proposal_ShipX-27.11.2026.pdf",sources/shipx/README.md,2026-12-01,as above
+shipx_ups_saver,EAST_ASIA,5,10,secondary,"ShipX proposal, sources/shipx/BorderTabby_Proposal_ShipX-27.11.2026.pdf",sources/shipx/README.md,2026-12-01,as above
+shipx_ups_saver,GB,5,10,secondary,"ShipX proposal, sources/shipx/BorderTabby_Proposal_ShipX-27.11.2026.pdf",sources/shipx/README.md,2026-12-01,as above
+shipx_ups_saver,AU,5,10,secondary,"ShipX proposal, sources/shipx/BorderTabby_Proposal_ShipX-27.11.2026.pdf",sources/shipx/README.md,2026-12-01,as above
+shipx_ups_expedited,EU,5,10,secondary,"ShipX proposal, sources/shipx/BorderTabby_Proposal_ShipX-27.11.2026.pdf",sources/shipx/README.md,2026-12-01,"the proposal gives 5-10 days for the UPS Export line, not per destination"
+shipx_ups_expedited,US,5,10,secondary,"ShipX proposal, sources/shipx/BorderTabby_Proposal_ShipX-27.11.2026.pdf",sources/shipx/README.md,2026-12-01,as above
+shipx_ups_expedited,SEA,5,10,secondary,"ShipX proposal, sources/shipx/BorderTabby_Proposal_ShipX-27.11.2026.pdf",sources/shipx/README.md,2026-12-01,as above
+shipx_ups_expedited,EAST_ASIA,5,10,secondary,"ShipX proposal, sources/shipx/BorderTabby_Proposal_ShipX-27.11.2026.pdf",sources/shipx/README.md,2026-12-01,as above
+shipx_ups_expedited,GB,5,10,secondary,"ShipX proposal, sources/shipx/BorderTabby_Proposal_ShipX-27.11.2026.pdf",sources/shipx/README.md,2026-12-01,as above
+shipx_ups_expedited,AU,5,10,secondary,"ShipX proposal, sources/shipx/BorderTabby_Proposal_ShipX-27.11.2026.pdf",sources/shipx/README.md,2026-12-01,as above

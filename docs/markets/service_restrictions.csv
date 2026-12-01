@@ -46,3 +46,10 @@ jt_intl_sg_fast,ceramics,allowed,secondary,https://jtexpress.vn/vi/chinh-sach; h
 jt_intl_sg_fast,keycaps,allowed,verified,https://jtexpress.vn/vi/tracking?type=prohibited-goods,2026-11-10,"wired boards and keycaps not named; batteries ('pin', 'bình ắc qui') are on the refused list under flammable and explosive goods (item 2), with no exception for batteries in equipment: boards with lithium batteries cannot go by J&T (ask only whether a Section II exception exists, q35)"
 jt_intl_sg_fast,wood,unknown,awaiting_answer,https://jtexpress.vn/vi/tracking?type=prohibited-goods,2026-11-10,"not on the refused list (only endangered plants, item 10); fumigation, ISPM-15 and phytosanitary papers not mentioned (q35)"
 jt_intl_sg_fast,lacquerware,unknown,awaiting_answer,https://jtexpress.vn/vi/tracking?type=prohibited-goods,2026-11-10,not named; wood core as for wood (q35)
+shipx_qsm,apparel,allowed,verified,sources/shipx/README.md,2026-12-01,"general cargo, no apparel limit stated; poly mailers not mentioned"
+shipx_qsm_eu_ddp,apparel,allowed,verified,sources/shipx/README.md,2026-12-01,"general cargo, no apparel limit stated; poly mailers not mentioned"
+shipx_qsm_us_ddp,apparel,allowed,verified,sources/shipx/README.md,2026-12-01,"general cargo, no apparel limit stated; poly mailers not mentioned"
+shipx_sgl,apparel,allowed,verified,sources/shipx/README.md,2026-12-01,"general commodities; the exclusions (battery, magnet, cosmetics, food) do not touch apparel"
+shipx_fsg,apparel,restricted,verified,sources/shipx/README.md,2026-12-01,"cartons only in practice: not packed in a carton means VND 1,050,000 and at least 18 kg billed; whether a poly mailer counts is asked in q47"
+shipx_ups_saver,apparel,restricted,verified,sources/shipx/README.md,2026-12-01,"cartons: not packed in a carton pays VND 250,000 a package; whether a poly mailer counts is asked in q47"
+shipx_ups_expedited,apparel,restricted,verified,sources/shipx/README.md,2026-12-01,"cartons: not packed in a carton pays VND 250,000 a package; whether a poly mailer counts is asked in q47"

@@ -17,6 +17,24 @@ Findings so far, all on list prices (no account discount yet):
   at 0.5 kg US$10 to SG, 17-25 to KR, AU, TH and MY/PH/ID, 27-36 to GB,
   JP and US, and 42-54 to the EU: cheap to SG, dear to the EU
   (`sources/jt_intl/README.md`; follow-up q45).
+- ShipX's cards (01-Dec-2026, `sources/shipx/README.md`; meeting q47):
+  - QSM, its SingPost line, is the cheapest loaded economy price to MY,
+    TH, PH and ID (US$7-10 at 0.5 kg, about 20-25% below VIO Extra), but
+    duties unpaid, so TH and ID are not sellable on it yet.
+  - To GB, AU, JP and DE VIO's main routes stay about 30-50% cheaper; no
+    QSM to SG.
+  - SGL to the US is US$10 at 0.25 kg and US$18 at 0.5 kg, duties said to
+    be included: the only duty-paid economy line to the US. The price is
+    hardly possible with the 29% duty on apparel paid on the true value, so
+    importer of record and valuation come first (q47).
+  - In a poly mailer (XS mailer, 0.25 kg) VIO Clothing bills actual
+    weight and ShipX volumetric: GB US$7 against QSM 20, DE 9 against 24,
+    AU 9 against 18. To the US Clothing is US$11 plus about 7 duty at the
+    door against SGL's 19, so SGL's price lead holds for small boxes only;
+    its edge there is being duty-paid. QSM still wins to MY, TH, PH and ID.
+  - Resold UPS and FedEx cost 40-75% less than the direct list prices,
+    but their DDP fees (UPS VND 1,000,000, FedEx US$25 minimum) are above
+    UPS's own VND 600,425, and DDP express stays at US$53-92 at 0.5 kg.
 - FedEx (q02) and UPS (q03) wait until we have business accounts.
 
 ## Next steps

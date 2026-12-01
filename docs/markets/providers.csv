@@ -9,7 +9,7 @@ boxme,Boxme,sea_line,https://boxme.asia,rfq_sent,VN-HQ; DDP 'upon agreement'
 jt_intl,J&T Express VN International,sea_line,https://www.jtexpress.vn,quoted,VN entity Thuan Phong; international express to ~225 destinations incl. ID (2024 card); duties unpaid; contact@jet-logistics.com
 vnpost,Vietnam Post (EMS),postal,,not_pursued,duties unpaid; no international API
 aramex,Aramex (VN agent),integrator,,none,"later, GCC last mile"
-shipx,ShipX (shipx.asia),aggregator,https://shipx.asia,rfq_sent,"VN aggregator; own VN→US linehaul (Type 11 entry, USPS last mile), resold UPS/FedEx from VN, postal via YUN and Belgium Post; published ""from"" prices (research-logistics.md §3.2)"
+shipx,ShipX (shipx.asia),aggregator,https://shipx.asia,quoted,"VN aggregator (documents also say SG LINK); own VN→US linehaul (SGL, USPS last mile), SingPost postal (QSM), resold FedEx (FSG) and UPS; proposal of 27-Nov-2026 and four rate cards loaded (sources/shipx/README.md); public ""from"" prices in research-logistics.md §3.2"
 efex,EFEX / iChiba Ship4P,aggregator,https://efex.vn,rfq_planned,"VN cross-border seller platform; claims DDP for qualifying exports, no published prices; email to admin@efex.asia not delivered (RFQ of 10-Nov-2026 bounced, another channel needed) and the sales form does not submit; company EFEX Asia Logistics Service JSC, footer address Garland TX US, VN office Hanoi (research-logistics.md §3.2)"
 mts,MTS Logistics (Viettel Post partnership),aggregator,,none,reported VN→US small-parcel line with Viettel Post; duty-paid terms unknown; no contact yet (research-logistics.md §3.2)
 benchmark,Benchmark (our estimates),estimate,,n/a,not a provider: holds estimated price ranges
