@@ -43,7 +43,7 @@ gains little: the echo flow is 2,600 lines of source, but 6 of the 37
 - A step is a session of its own, ending with `/handoff`; step 4 is six
   (4a to 4f). It is one commit or a few, self-reviewed, pushed.
 - The full checks run before each commit of code
-  (`claude_hook.py checks`, about 2.5 minutes here); the Stop hook runs only
+  (`agent_hook.py checks`, about 2.5 minutes here); the Stop hook runs only
   the static ones.
 - Tracked files change through Edit or Write. The mechanical conversions
   (ids, placeholders) may be a codemod over many files, the same change in
