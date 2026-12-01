@@ -79,7 +79,7 @@ def test_a_paid_order_gets_one_numbered_invoice_as_a_page_and_a_pdf(
         assert page.headers["cache-control"] == "no-store"
         shown = words(page.text)
         assert "Thank you, your order is paid" in shown
-        assert "View invoice INV-2026-000001" in shown
+        assert "View invoice INV-2043-000001" in shown
         assert "2 × Linen shirt" in shown
         assert "Tan Mei Ling" in shown and "1 Example Road" in shown
         assert "nothing more is due on delivery" in shown
@@ -90,7 +90,7 @@ def test_a_paid_order_gets_one_numbered_invoice_as_a_page_and_a_pdf(
         invoice_page = await setup.wired.control.get(f"{order_url}/invoice")
         assert invoice_page.status_code == 200
         text = words(invoice_page.text)
-        assert "Invoice INV-2026-000001" in text
+        assert "Invoice INV-2043-000001" in text
         assert "Sold on behalf of Test Shop Co." in text
         assert "Linen shirt" in text and "Shipping:" in text
         (attempt,) = await attempts_of(setup)
@@ -100,7 +100,7 @@ def test_a_paid_order_gets_one_numbered_invoice_as_a_page_and_a_pdf(
         assert pdf.status_code == 200
         assert pdf.headers["content-type"] == "application/pdf"
         assert pdf.content.startswith(b"%PDF-")
-        assert 'filename="INV-2026-000001.pdf"' in pdf.headers["content-disposition"]
+        assert 'filename="INV-2043-000001.pdf"' in pdf.headers["content-disposition"]
 
         async with await connect(setup.url) as conn:
             cur = await conn.execute(
@@ -156,7 +156,7 @@ def test_invoice_numbers_run_on_across_orders_and_a_redelivery_takes_none(
                 "SELECT next_number FROM invoice_series WHERE code = 'INV'"
             )
             next_number = await cur.fetchone()
-        assert numbers == ["INV-2026-000001", "INV-2026-000002"]
+        assert numbers == ["INV-2043-000001", "INV-2043-000002"]
         assert next_number == (3,)
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
@@ -265,7 +265,7 @@ def test_the_orders_api_shows_the_merchant_its_own_order_with_the_invoice(
         order = answer.json()
         (attempt,) = await attempts_of(setup)
         assert order["state"] == "paid"
-        assert order["invoice_number"] == "INV-2026-000001"
+        assert order["invoice_number"] == "INV-2043-000001"
         assert order["total"] == {
             "amount_minor": attempt.amount.amount_minor,
             "currency": "SGD",
@@ -388,6 +388,6 @@ def test_a_crash_while_issuing_gives_the_invoice_number_back(
         await drain(setup)
         async with await connect(setup.url) as conn:
             cur = await conn.execute("SELECT number_text FROM invoice")
-            assert await cur.fetchall() == [("INV-2026-000001",)]
+            assert await cur.fetchall() == [("INV-2043-000001",)]
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))

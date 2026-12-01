@@ -894,6 +894,12 @@ Notes on the rules:
   in-process wiring (`tests/helpers.py` `wire`), a transport timeout at
   once. Vendor accounts there get a 30 s timeout no answer comes near, so
   a stalled event loop cannot turn a slow answer into a timeout.
+- Every time a run stores comes from its own clock, which starts in 2043
+  (`tests/run_clock.py`): after every action (the concurrent runs: at the
+  end) every stored moment, a fact's included, lies between the run's start
+  and its clock. The columns are read from the database's catalog; one whose
+  moment rightly lies outside (a deadline, a date a market file names) is
+  listed there. About 25 ms an example (01-Dec-2026).
 
 ## 11. Compliance touchpoints (named, not answered)
 

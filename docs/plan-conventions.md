@@ -7,16 +7,17 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 
 ## Where this stands
 
-Steps 1 to 3 and 4a are built and pushed; nothing is deployed, there is
-no server. **Next: step 4b**, after a look at the last soak.
+Steps 1 to 3, 4a and 4b are built and pushed; nothing is deployed, there is
+no server. **Next: step 4c**, after a look at the last soak.
 
 - Not done from here: `recruitment` gets the two test cluster rules of
   `postgresql.md` when that project is next updated (its
   `tests/pg_cluster.py` has a long `deadlock_timeout` without a scheduler,
   and resumes paused backends before any lock).
 - Before starting: the last soak (`~/.local/state/mor-soak/logs`). The one
-  of 02-Dec-2026 01:00 UTC is the first over 4a; a finding in it comes
-  first. The one of 01-Dec-2026, on `aefcec9` (step 3, the test cluster,
+  of 02-Dec-2026 01:00 UTC is the first over 4a and 4b; a finding in it
+  comes first. 4b adds about 25 ms an example, so `order-flow` and
+  `shipping-price-flow` may take 36 of their 45 minutes. The one of 01-Dec-2026, on `aefcec9` (step 3, the test cluster,
   the concurrent runs), passed all 12 targets, none over 75% of its guard
   (`order-flow` 33 of 45 minutes, `settlement-flow` 42 of 60, `properties`
   31 of 45, `shipment-runs` 20 of 40).
@@ -169,13 +170,29 @@ decides by it. What decides (migration `0038`):
   runs two writers at once; each was tried by planting the old order, no
   lock, `FOR UPDATE` or the old conflict target.
 
-**4b. Clock.** `[tool.conventions] entry-points` lists `web/serve.py`,
-`messaging/worker.py`, `seed.py`, the migrate runners, `markets/load.py`
-and the `__main__.py` files, which switches both shared rules on (what
-4c converts waits in `one-random-source`'s ignores). Outside echo the 10
-reads in `src` are all in those. The three in tests and the `now()` in `tests/ledger/test_store.py` go; `no-clock-in-sql` is copied.
-The fuzzers' clocks start in 2043, and an invariant checks that every
-stored timestamp lies within the run.
+**4b. Clock (built).** `[tool.conventions] entry-points` in
+`pyproject.toml` lists the server, the worker, the seed, the migrate runners
+and the command lines, which switches both shared rules on; what 4c converts
+waits in `one-random-source`'s ignores. `no-clock-in-sql` is copied.
+
+The fuzzers' clocks start in 2043, and `check_moments`
+(`tests/run_clock.py`) checks that every stored moment lies within the run,
+as `plan-architecture.md` §10.
+
+- 18-Nov-2043 is a Wednesday, as 18-Nov-2026 is. 200 soak examples of the
+  payment, order, settlement and shipment fuzzers reach exactly the same
+  milestones on either clock (01-Dec-2026).
+- `tests/payments/support.py` starts there too, so the tests it sets up for
+  do.
+- A moment after the run's clock is allowed only in the listed columns. The
+  carrier fake's events are among them: it dates them two hours apart from
+  the label on, whenever a test releases them. The facts in the outbox that
+  carry them are then held to the start only, which a wall clock still fails.
+- The view has no `ORDER BY`: one took each check from 0.2 to 5 ms.
+- The fakes' handlers read the clock they are given more than once per
+  request (`fakes/psp.py`); a run's clock stands still meanwhile.
+- Each was tried by planting: a wall clock read in Python and in SQL in four
+  fuzzers' flows and the concurrent runs.
 
 **4c. Randomness and ids.** The entry point makes `rng` beside `now`, per
 step (a request, a worker's turn), never one kept in a module, and passes

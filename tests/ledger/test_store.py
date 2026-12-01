@@ -158,7 +158,7 @@ def _raw_entry_sql(entry_id: JournalEntryId) -> bytes:
     return (
         "INSERT INTO journal_entry (id, idempotency_key, description,"
         " effective_at, recorded_at, actor_kind, actor_id)"
-        f" VALUES ('{entry_id}', 'raw-{entry_id}', 'raw', now(), now(),"
+        f" VALUES ('{entry_id}', 'raw-{entry_id}', 'raw', '{NOW}', '{NOW}',"
         " 'system', 'test')"
     ).encode()
 

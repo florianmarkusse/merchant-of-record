@@ -62,15 +62,15 @@ from tests.flow.payment_checks import (
 from tests.helpers import ENV, TEST_URL, crash_around_a_call, empty_tables, wire
 from tests.payments.support import (
     ACTOR,
-    NOW,
     SGD_PRICE,
     Wiring,
     make_shop,
     quoted_session,
 )
+from tests.run_clock import RUN_START, check_moments
 
 
-T0 = NOW
+T0 = RUN_START
 
 # What a run should reach before its final drain: the facts in its outbox,
 # and what its actions met on the way.
@@ -261,6 +261,10 @@ class OrderFlow(RuleBasedStateMachine):
     # --- checks ----------------------------------------------------------
 
     @invariant()
+    def every_stored_moment_lies_within_the_run(self) -> None:
+        self.run(check_moments(self.worker, T0, self.now))
+
+    @invariant()
     def the_payment_rules_hold(self) -> None:
         self.run(check_every_action(self.worker))
 
@@ -331,6 +335,7 @@ class OrderFlow(RuleBasedStateMachine):
         cur = await self.worker.execute("SELECT number FROM invoice ORDER BY number")
         numbers = [row[0] for row in await cur.fetchall()]
         assert numbers == list(range(1, invoiced + 1)), numbers
+        await check_moments(self.worker, T0, self.now)
 
 
 def _examples() -> int:

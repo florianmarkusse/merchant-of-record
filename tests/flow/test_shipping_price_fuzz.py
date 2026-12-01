@@ -22,7 +22,7 @@ import os
 import uuid
 from collections.abc import Coroutine
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
@@ -73,6 +73,7 @@ from tests.helpers import (
     empty_tables,
     wire,
 )
+from tests.run_clock import RUN_START, check_moments
 
 
 @dataclass(frozen=True)
@@ -87,7 +88,7 @@ class _HandledRow:
     aggregate_id: uuid.UUID
 
 
-T0 = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
+T0 = RUN_START
 ACTOR = Actor(ActorKind.SYSTEM, "fuzz")
 VALID_FOR = timedelta(hours=6)
 QUESTIONS = (
@@ -249,6 +250,10 @@ class ShippingPriceFlow(RuleBasedStateMachine):
         self.run(step())
 
     # --- checks after every action ---------------------------------------
+
+    @invariant()
+    def every_stored_moment_lies_within_the_run(self) -> None:
+        self.run(check_moments(self.worker, T0, self.now))
 
     @invariant()
     def at_most_one_request_is_open_per_combination(self) -> None:
@@ -438,6 +443,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
         )
         row = await cur.fetchone()
         assert row == (0,), "a delivery is still open after the drain"
+        await check_moments(self.worker, T0, self.now)
 
 
 def _examples() -> int:

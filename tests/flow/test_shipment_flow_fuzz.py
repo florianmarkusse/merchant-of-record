@@ -91,16 +91,16 @@ from tests.helpers import (
 )
 from tests.payments.support import (
     ACTOR,
-    NOW,
     SG_ADDRESS,
     SGD_PRICE,
     Wiring,
     make_shop,
     quoted_session,
 )
+from tests.run_clock import RUN_START, check_moments
 
 
-T0 = NOW
+T0 = RUN_START
 # What each carrier operation can be scripted to do (mor.fakes.carrier).
 FAULTS = (
     ("book", "fail_500"),
@@ -512,6 +512,10 @@ class ShipmentFlow(RuleBasedStateMachine):
     # --- checks ----------------------------------------------------------
 
     @invariant()
+    def every_stored_moment_lies_within_the_run(self) -> None:
+        self.run(check_moments(self.worker, T0, self.now))
+
+    @invariant()
     def the_payment_and_label_rules_hold(self) -> None:
         self.run(check_every_action(self.worker))
         self.run(check_labels(self.worker, self._account(), self.guard))
@@ -757,6 +761,7 @@ class ShipmentFlow(RuleBasedStateMachine):
             await self._catch_up()
         await check_events_routed(self.worker)
         await check_tracking_drained(self.worker, self._account(), self.mode)
+        await check_moments(self.worker, T0, self.now)
 
 
 def _examples() -> int:

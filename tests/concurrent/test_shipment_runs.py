@@ -90,7 +90,6 @@ from tests.helpers import (
 )
 from tests.payments.support import (
     ACTOR,
-    NOW,
     SG_ADDRESS,
     SGD_PRICE,
     Wiring,
@@ -98,6 +97,7 @@ from tests.payments.support import (
     quoted_session,
 )
 from tests.quote.fixtures import quote_market
+from tests.run_clock import RUN_START, check_moments
 
 
 SESSIONS = 16
@@ -598,6 +598,7 @@ async def _check_drained(state: _Shipments) -> None:
             int,
         )
         assert due == 0, f"{due} deliveries left due"
+        await check_moments(conn, RUN_START, state.run.clock[0])
 
 
 async def _reached(state: _Shipments) -> set[str]:
@@ -613,7 +614,7 @@ async def _reached(state: _Shipments) -> set[str]:
 async def _one_run(seed: int) -> None:
     rng = random.Random(seed)
     await empty_tables(TEST_URL)
-    clock = [NOW]
+    clock = [RUN_START]
     wired = wire(TEST_URL, lambda: clock[0])
     try:
         shop = await make_shop(

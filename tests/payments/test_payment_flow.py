@@ -197,7 +197,7 @@ def test_qr_payment_on_thin_webhooks_shows_the_code_and_completes(
         page = (await setup.wired.control.get(setup.page)).text
         assert '<svg xmlns="http://www.w3.org/2000/svg"' in page
         assert "Scan this code" in words(page)
-        assert "This code works until 18-Nov-2026" in words(page)
+        assert "This code works until 18-Nov-2043" in words(page)
         (attempt,) = await attempts_of(setup)
         await release(setup, attempt, "paid")
         await drain(setup)
@@ -645,7 +645,7 @@ def test_a_psp_event_naming_no_payment_is_kept_once_for_a_person(
                             "kind": "captured",
                             "amount_minor": 5000,
                             "currency": "SGD",
-                            "occurred_at": "2026-11-18T12:00:00Z",
+                            "occurred_at": "2043-11-18T12:00:00Z",
                         }
                     ]
                 }

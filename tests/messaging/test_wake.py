@@ -25,6 +25,7 @@ from tests.helpers import ENV, NO_HTTP
 
 
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
+LONG_AGO = datetime(2020, 1, 1, tzinfo=UTC)
 ACTOR = Actor(ActorKind.SYSTEM, "test")
 FALLBACK = timedelta(seconds=5)
 
@@ -101,7 +102,8 @@ def test_running_worker_finishes_a_new_probe_well_before_its_fallback_poll(
         await asyncio.sleep(0.3)  # let it drain nothing and start waiting
         async with await connect(database_url) as conn:
             async with transaction(conn):
-                probe_id = await start_probe(conn, ACTOR, datetime.now(UTC))
+                # Long past on the worker's own clock, so due at once.
+                probe_id = await start_probe(conn, ACTOR, LONG_AGO)
             state: ProbeState | None = None
             for _ in range(40):  # 2 s, under the 5 s fallback
                 state = await probe_state(conn, probe_id)

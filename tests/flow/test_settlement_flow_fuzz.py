@@ -99,12 +99,12 @@ from tests.helpers import (
 )
 from tests.payments.support import (
     ACTOR,
-    NOW,
     SGD_PRICE,
     Wiring,
     make_shop,
     quoted_session,
 )
+from tests.run_clock import RUN_START, check_moments
 
 
 @dataclass(frozen=True)
@@ -125,7 +125,7 @@ class _Reached:
     credit_unmatched: bool
 
 
-T0 = NOW
+T0 = RUN_START
 READ_FAULTS = ("fail_500", "fail_500_after_work", "timeout_after_work")
 BANK_READ_FAULTS: tuple[ListFault, ...] = ("fail_500", "timeout")
 BANK = "bank-sgd"
@@ -463,6 +463,10 @@ class SettlementFlow(RuleBasedStateMachine):
     # --- checks ----------------------------------------------------------
 
     @invariant()
+    def every_stored_moment_lies_within_the_run(self) -> None:
+        self.run(check_moments(self.worker, T0, self.now))
+
+    @invariant()
     def the_payment_rules_hold(self) -> None:
         self.run(check_every_action(self.worker))
 
@@ -743,6 +747,7 @@ class SettlementFlow(RuleBasedStateMachine):
         assert sum(states.values()) == len(self.sessions)
         if self.guard == DuplicateGuard.VENDOR_CONSTRAINT:
             assert states == {"completed": len(self.sessions)}, states
+        await check_moments(self.worker, T0, self.now)
 
 
 def _examples() -> int:

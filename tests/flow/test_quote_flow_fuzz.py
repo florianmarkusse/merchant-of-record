@@ -21,7 +21,7 @@ session is still quoting, and no delivery is open.
 import asyncio
 import os
 from collections.abc import Coroutine
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
@@ -82,9 +82,10 @@ from tests.helpers import (
     wire,
 )
 from tests.quote.fixtures import WAREHOUSE, live_market
+from tests.run_clock import RUN_START, check_moments
 
 
-T0 = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
+T0 = RUN_START
 ACTOR = Actor(ActorKind.SYSTEM, "fuzz")
 PARCELS = (
     Parcel(weight_g=1000, length_mm=200, width_mm=150, height_mm=100),
@@ -260,6 +261,10 @@ class QuoteFlow(RuleBasedStateMachine):
         self.now = T0 + SESSION_LIFETIME
 
     # --- checks after every action ---------------------------------------
+
+    @invariant()
+    def every_stored_moment_lies_within_the_run(self) -> None:
+        self.run(check_moments(self.worker, T0, self.now))
 
     @invariant()
     def each_state_matches_its_address_and_quote(self) -> None:
@@ -475,6 +480,7 @@ class QuoteFlow(RuleBasedStateMachine):
         )
         row = await cur.fetchone()
         assert row == (0,), "a session outlived its life"
+        await check_moments(self.worker, T0, self.now)
 
 
 def _examples() -> int:

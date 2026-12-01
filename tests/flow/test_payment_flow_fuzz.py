@@ -70,15 +70,15 @@ from tests.flow.payment_checks import (
 from tests.helpers import ENV, TEST_URL, crash_around_a_call, empty_tables, wire
 from tests.payments.support import (
     ACTOR,
-    NOW,
     SGD_PRICE,
     Wiring,
     make_shop,
     quoted_session,
 )
+from tests.run_clock import RUN_START, check_moments
 
 
-T0 = NOW
+T0 = RUN_START
 FAULTS = ("fail_500", "fail_500_after_work", "timeout_after_work", "decline")
 OPERATIONS = ("create", "capture", "cancel", "get")
 
@@ -388,6 +388,10 @@ class PaymentFlow(RuleBasedStateMachine):
     # --- checks after every action ---------------------------------------
 
     @invariant()
+    def every_stored_moment_lies_within_the_run(self) -> None:
+        self.run(check_moments(self.worker, T0, self.now))
+
+    @invariant()
     def the_payment_rules_hold(self) -> None:
         self.run(check_every_action(self.worker))
 
@@ -432,6 +436,7 @@ class PaymentFlow(RuleBasedStateMachine):
             self.now += timedelta(minutes=5)
             await catch_up(self.worker, self.http, self.now)
         await check_drained(self.worker)
+        await check_moments(self.worker, T0, self.now)
 
 
 def _examples() -> int:

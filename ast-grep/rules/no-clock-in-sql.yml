@@ -1,0 +1,21 @@
+id: no-clock-in-sql
+language: python
+severity: error
+message: >-
+  SQL never reads the clock (fuzzing.md, One Clock): pass the time as a
+  parameter (`:now`) and a cutoff computed from it. The database's clock is
+  the wall clock, which no fuzzer moves, and a leak there replays
+  differently on every run.
+ignores:
+  # The market data tool has no SQL: its prose quotes the priority 'Now'.
+  - scripts/markets.py
+rule:
+  kind: string_content
+  # SQLite's CURRENT_* and 'now'; PostgreSQL's now() and its kin.
+  regex: (?i)\bCURRENT_(TIMESTAMP|DATE|TIME)\b|'now'|\bunixepoch\(\s*\)|\bnow\(\s*\)|\b(clock|statement|transaction)_timestamp\(|\blocaltimestamp\b
+  # A docstring may name them.
+  not:
+    inside:
+      kind: string
+      inside:
+        kind: expression_statement

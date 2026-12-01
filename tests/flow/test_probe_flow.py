@@ -17,7 +17,7 @@ import os
 import uuid
 from collections.abc import Coroutine
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
@@ -49,6 +49,7 @@ from mor.messaging.worker import (
 from mor.probe.flow import start_probe
 from mor.probe.records import ProbeState
 from tests.helpers import ENV, NO_HTTP, TEST_URL, crash, empty_tables, local_consumer
+from tests.run_clock import RUN_START, check_moments
 
 
 @dataclass(frozen=True)
@@ -70,7 +71,7 @@ class _DeliveryRow:
     aggregate_id: uuid.UUID
 
 
-T0 = datetime(2026, 11, 16, 9, 30, tzinfo=UTC)
+T0 = RUN_START
 ACTOR = Actor(ActorKind.SYSTEM, "fuzz")
 ORDER = [ProbeState.STARTED, ProbeState.ECHOED, ProbeState.FINISHED]
 
@@ -192,6 +193,10 @@ class ProbeFlow(RuleBasedStateMachine):
     # --- checks after every action ---------------------------------------
 
     @invariant()
+    def every_stored_moment_lies_within_the_run(self) -> None:
+        self.run(check_moments(self.worker, T0, self.now))
+
+    @invariant()
     def states_only_move_forward(self) -> None:
         states = self.run(self._states())
         assert set(states) == set(self.seen)
@@ -260,13 +265,13 @@ class ProbeFlow(RuleBasedStateMachine):
 
     async def _drain_and_check(self) -> None:
         # Faults off, clock far ahead: everything due must now complete.
-        later = self.now + timedelta(days=1)
+        self.now += timedelta(days=1)
         for _ in range(1000):
-            candidates = await find_candidates(self.worker, later, 50)
+            candidates = await find_candidates(self.worker, self.now, 50)
             if not candidates:
                 break
             for candidate in candidates:
-                result = await run_one(self.worker, NO_HTTP, ENV, candidate, later)
+                result = await run_one(self.worker, NO_HTTP, ENV, candidate, self.now)
                 assert not isinstance(result, Failed), result
         states = await self._states()
         for state in states.values():
@@ -283,6 +288,7 @@ class ProbeFlow(RuleBasedStateMachine):
         )
         assert unfinished == 0
         assert await self._advisory_locks() == 0
+        await check_moments(self.worker, T0, self.now)
 
 
 def _examples() -> int:

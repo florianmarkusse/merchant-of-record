@@ -184,7 +184,7 @@ def _fat(event_id: str, tracking_number: str, code: str = "picked_up") -> bytes:
                     "tracking_number": tracking_number,
                     "reference": "not-ours",
                     "code": code,
-                    "occurred_at": "2026-11-18T12:00:00Z",
+                    "occurred_at": "2043-11-18T12:00:00Z",
                 }
             ]
         }

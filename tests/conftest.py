@@ -19,6 +19,7 @@ from mor.db.migrate import (
 from mor.fakes.migrate import migrate_fakes
 from tests.cluster import ADMIN_URL, SUITE_LOCK, ensure_cluster, only_run
 from tests.helpers import SCRATCH_URL, TEST_URL, empty_tables
+from tests.run_clock import make_moments_view
 
 
 # Hypothesis profiles (plan-architecture.md §10). "dev" is the small budget
@@ -47,6 +48,9 @@ settings.register_profile(
     print_blob=True,
 )
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "dev"))
+
+
+MIGRATED_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 async def _recreate_test_database() -> None:
@@ -80,10 +84,11 @@ async def _migrate_test_database() -> None:
     files = await read_migrations(MIGRATIONS_DIR)
     assert not isinstance(files, MigrationRefused), files
     async with await connect(TEST_URL) as conn:
-        result = await migrate(conn, files, datetime.now(UTC))
+        result = await migrate(conn, files, MIGRATED_AT)
     assert not isinstance(result, MigrationRefused), result
-    fakes = await migrate_fakes(TEST_URL, Environment.TEST, datetime.now(UTC))
+    fakes = await migrate_fakes(TEST_URL, Environment.TEST, MIGRATED_AT)
     assert isinstance(fakes, Migrated), fakes
+    await make_moments_view(TEST_URL)
 
 
 @pytest.fixture(scope="session")

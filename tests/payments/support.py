@@ -8,7 +8,7 @@ import html
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 import httpx2
 
@@ -54,9 +54,10 @@ from mor.psp.port import (
 )
 from tests.helpers import ENV, VENDOR_TIMEOUT, Wired, wire
 from tests.quote.fixtures import WAREHOUSE, quote_market
+from tests.run_clock import RUN_START
 
 
-NOW = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
+NOW = RUN_START  # these helpers set up the fuzzers' runs too
 ACTOR = Actor(ActorKind.SYSTEM, "test")
 PARCEL = Parcel(weight_g=1000, length_mm=200, width_mm=150, height_mm=100)
 SECRET = "whsec-test"

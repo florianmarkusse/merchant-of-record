@@ -82,6 +82,34 @@ dev = [
 # new-project.md), so a replay meets the same one.
 python-preference = "only-managed"
 
+[tool.conventions]
+# Where a process step reads the clock and makes its random source, once,
+# and passes them down (the conventions' fuzzing.md, One Clock).
+entry-points = [
+    "scripts/markets.py",
+    "src/mor/db/migrate.py",
+    "src/mor/fakes/migrate.py",
+    "src/mor/markets/load.py",
+    "src/mor/merchants/__main__.py",
+    "src/mor/messaging/worker.py",
+    "src/mor/probe/__main__.py",
+    "src/mor/seed.py",
+    "src/mor/web/serve.py",
+]
+
+# What docs/plan-conventions.md still converts; the lists only shrink.
+[tool.conventions.ignores]
+one-clock-in-python = [
+    "src/mor/fakes/echo.py", # goes with the echo flow (6c)
+]
+one-random-source = [
+    "src/mor/fakes/echo.py", # goes with the echo flow (6c)
+    "src/mor/merchants/store.py",
+    "src/mor/orders/flow.py",
+    "tests/concurrent/run.py",
+    "tests/concurrent/test_shipment_runs.py",
+]
+
 [tool.vulture]
 # src only: a name used only by tests is reported, then whitelisted with a
 # reason if it is meant to stay.
