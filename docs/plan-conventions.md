@@ -7,26 +7,24 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 
 ## Where this stands
 
-Steps 1 to 3 are built and pushed; nothing is deployed, there is no
-server. **Next: step 4a**, after a look at the last soak.
+Steps 1 to 3 and 4a are built and pushed; nothing is deployed, there is
+no server. **Next: step 4b**, after a look at the last soak.
 
 - Not done from here: `recruitment` gets the two test cluster rules of
   `postgresql.md` when that project is next updated (its
   `tests/pg_cluster.py` has a long `deadlock_timeout` without a scheduler,
   and resumes paused backends before any lock).
-- Before starting: the last soak
-  (`~/.local/state/mor-soak/logs`). The first full one on the test cluster,
-  over the concurrent runs (`shipment-runs`), with the 45 minute guard of
-  `properties` and over step 3, starts 01-Dec-2026 01:00 UTC. The one
-  before it (30-Nov-2026) found nothing, but its `properties` was cut off
-  by the 30 minute guard. A finding in it comes first,
-  and a target near its guard means the cluster is slower on a full budget
-  than measured (step 2). A quick one, 50 examples a target, passed on
-  `cf37cda`.
+- Before starting: the last soak (`~/.local/state/mor-soak/logs`). The one
+  of 02-Dec-2026 01:00 UTC is the first over 4a; a finding in it comes
+  first. The one of 01-Dec-2026, on `aefcec9` (step 3, the test cluster,
+  the concurrent runs), passed all 12 targets, none over 75% of its guard
+  (`order-flow` 33 of 45 minutes, `settlement-flow` 42 of 60, `properties`
+  31 of 45, `shipment-runs` 20 of 40).
 - The server on 8741 runs on `mor_sandbox`, its log in
   `~/.local/state/mor-server/serve.log`; no worker runs.
 - `shipment-flow` reaches "matched by both sides" in 0.45% of runs at worst,
-  under its floor of 0.5% (28-Nov-2026), so it can fail by chance.
+  under its floor of 0.5% (28-Nov-2026), so it can fail by chance (0.8% on
+  01-Dec-2026).
 
 Why now, before 6b step 3: 6b still adds six steps of tables, messages and
 fuzzing, and each would be written under the old rules. Waiting for 6c
@@ -141,40 +139,35 @@ so it is the one place that marks a step's boundaries for the scheduler.
 
 ## 4. Order, clock, randomness, ids
 
-**4a. Numbers for "newest".** A uuid7's order is the order of each process's
-clock, and two made from one `now` sort by chance. What decides by it
-today, and what decides instead:
+**4a. Numbers for "newest" (built).** A uuid7's order is the order of each
+process's clock, and two made from one `now` sort by chance, so nothing
+decides by it. What decides (migration `0038`):
 
-| Where | Instead |
+| Where | By |
 |---|---|
-| newest payment attempt (`checkout/flow.py`, `session_attempts`) | `payment_attempt.number`, unique per session, assigned under the session's lock |
-| market load in force (`markets/store.py`) | `market_load.number`, unique, under the load's lock |
-| SKU code in force (`merchants/classifications.py`) | `sku_classification.number`, unique per merchant and SKU; the writer takes the merchant's row `FOR NO KEY UPDATE` (today it locks nothing) |
+| newest payment attempt (`checkout/flow.py`, `session_attempts`) | `payment_attempt.number`, unique per session, under the session's lock |
+| market load in force (`markets/store.py`) | `market_load.number`, unique, under the load's advisory lock |
+| SKU code in force (`merchants/classifications.py`) | `sku_classification.number`, unique per merchant and SKU, under `lock_merchant` |
 | ship-from in force (`merchants/ship_from.py`) | `merchant_ship_from.number`, unique per merchant, the same lock |
 | PSP route tie-break (`psp/accounts.py`) | `psp_route.number`, unique, under a transaction advisory lock |
-| an attempt's settlement lines (`settlement/store.py`) | `settled_at, vendor_line_id`: the vendor's own facts, the same whichever arrived first. Storing takes no lock, so a number could not be right |
-| newest finished carrier price (`carriers/prices.py`) | `number`, unique per question, assigned where the lookup is made |
+| an attempt's settlement lines (`settlement/store.py`) | `settled_at, vendor_line_id`, the vendor's own facts (`plan-payments.md` §7) |
+| newest finished carrier price (`carriers/prices.py`) | `shipping_price_lookup.number`, unique per question |
 
-`FOR NO KEY UPDATE`, not `FOR UPDATE`: both make a second writer wait, but
-`FOR UPDATE` also blocks every insert that references the merchant (a
-session, an order), checked on PostgreSQL 18 (30-Nov-2026). `set_kyb_state`
-uses `FOR UPDATE` and changes with it; a pay step's `FOR SHARE` still waits
-for it.
-
-The settlement order was tried (30-Nov-2026): the settlement tests and the
-normal budget of the order and settlement fuzzers pass with it, and the
-order reversed fails
-`test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first`.
-All lines of one file share their `settled_at`, so the line id often
-decides. The fake's ids sort in the order they were made; a real vendor's
-may not, and then "first" between two lines of one moment is only the same
-line every time. `plan-payments.md` §7 ("in the order the PSP sent them")
-is reworded with it.
-
-A migration numbers the existing rows by their id order. Lists shown to
-staff order by `created_at, id`. Where the order only says which row is
-read first (`bank/matching.py`), the step checks that nothing decides by
-it. The two sandbox queries with ties get one.
+- `lock_merchant` is `FOR NO KEY UPDATE`, not `FOR UPDATE`: both make a
+  second writer and a pay step's `FOR SHARE` wait, but `FOR UPDATE` also
+  blocks every insert that references the merchant (a session, an order).
+- A carrier price takes its number without a lock, in the insert: at most
+  one lookup per question is open, and `ON CONFLICT DO NOTHING` names no
+  index, so a number another asker took meanwhile refuses the insert and
+  that asker's lookup is the answer.
+- Lists shown to staff order by `created_at` (or the row's own moment),
+  then `id`. The sandbox queries have no ties left.
+- `bank/matching.py` reads its rows by id, which only says which is read
+  first: `pairs` pairs a credit and a payout only when each is the other's
+  one candidate, in any order.
+- `tests/db/test_newest.py` gives the later row an id that sorts first, and
+  runs two writers at once; each was tried by planting the old order, no
+  lock, `FOR UPDATE` or the old conflict target.
 
 **4b. Clock.** `[tool.conventions] entry-points` lists `web/serve.py`,
 `messaging/worker.py`, `seed.py`, the migrate runners, `markets/load.py`
@@ -200,7 +193,10 @@ bits of `rng`. Bearer links keep at least what `plan-quote.md` counts on.
 31 calls outside echo; `no-uuid7-from-the-wall-clock` is copied. `AGENTS.md`
 ("Ids are uuid7", `typed-ids`) and the docstrings that rely on id order
 change with it. The fake PSP sorts by our reference because it was in
-creation order (`fakes/psp.py`); it gets its own `seq`.
+creation order (`fakes/psp.py`); it gets its own `seq`. Tests that take id
+order for creation order change too (`rg 'ORDER BY [a-z.]*id\b' tests`):
+the newest address in the quote fuzzer, the KYB changes in
+`test_orders_and_invoices.py`, and the shipment fuzzers' draws.
 
 **4d. Replay check.** As `fuzzing.md`: each flow fuzzer twice on one seed in
 two processes with different `PYTHONHASHSEED`, traces compared, as soak
