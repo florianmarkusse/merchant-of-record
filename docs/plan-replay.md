@@ -70,7 +70,9 @@ but echo's runs twice on the soak's seed, and the two traces must be equal.
 - Also planted and found: a random id, a wall-clock value in a text column, a
   set iterated unsorted.
 - Not caught: a row order that other plans leave as it was, module state, and
-  what both runs share (tool versions).
+  what both runs share (tool versions). The row-order check
+  (`plan-conventions.md`, 4e) is to prove every order instead, and other
+  plans then go (4f).
 
 ## Parallel runs
 
