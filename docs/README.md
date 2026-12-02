@@ -138,6 +138,9 @@ Slices of their own, placed when needed:
   tracking and milestones.
 - `plan-conventions.md`: what still differs from the shared conventions,
   and the order it is changed in.
+- `plan-row-order-complete.md`: eliminating all `UNREADABLE` SQL exemptions
+  by extending `row_order` (PostgreSQL migrations, safe `EXECUTE` DDL, and
+  view verification).
 - `plan-replay.md`: fuzzing runs that replay, serial and parallel.
 
 **Input for slices not built yet**:
