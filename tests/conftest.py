@@ -20,7 +20,7 @@ from mor.db.migrate import (
 from mor.fakes.migrate import migrate_fakes
 from tests.cluster import ADMIN_URL, SUITE_LOCK, ensure_cluster, only_run
 from tests.helpers import SCRATCH_URL, TEST_URL, empty_tables
-from tests.replay import make_digest_view, use_other_plans
+from tests.replay import make_digest_view
 from tests.run_clock import make_moments_view
 
 
@@ -110,7 +110,6 @@ async def _migrate_test_database() -> None:
     assert isinstance(fakes, Migrated), fakes
     await make_moments_view(TEST_URL)
     await make_digest_view(TEST_URL)
-    await use_other_plans(TEST_URL)
 
 
 @pytest.fixture(scope="session")

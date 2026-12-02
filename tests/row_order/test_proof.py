@@ -5,6 +5,7 @@ import pytest
 from tests.row_order.functions import (
     BUILT_AT_RUNTIME,
     function_refusals,
+    row_trigger_refusals,
     script_refusals,
 )
 from tests.row_order.proof import refusals
@@ -17,16 +18,18 @@ def _key(*columns: str) -> Key:
 
 SCHEMA = Schema(
     tables={
-        # seq is unique in the code, not in the schema.
+        # seq is unique in the code, not in the schema; a sequence fills it.
         "public.delivery": Table(
-            frozenset({"message_id", "consumer", "seq", "state", "done_at"}),
-            frozenset({"message_id", "consumer", "seq", "state"}),
-            (_key("message_id", "consumer"),),
+            columns=frozenset({"message_id", "consumer", "seq", "state", "done_at"}),
+            required=frozenset({"message_id", "consumer", "seq", "state"}),
+            keys=(_key("message_id", "consumer"),),
+            drawn=frozenset({"seq"}),
         ),
         "public.message": Table(
-            frozenset({"id", "topic", "ref", "slot", "state", "handled"}),
-            frozenset({"id", "topic", "state", "handled"}),
-            (
+            columns=frozenset({"id", "topic", "ref", "slot", "state", "handled"}),
+            required=frozenset({"id", "topic", "state", "handled"}),
+            drawn=frozenset(),
+            keys=(
                 _key("id"),
                 # NULLs in ref tie.
                 Key(
@@ -45,9 +48,10 @@ SCHEMA = Schema(
             ),
         ),
         "public.settled": Table(
-            frozenset({"id", "attempt", "state", "gone_at"}),
-            frozenset({"id", "state"}),
-            (
+            columns=frozenset({"id", "attempt", "state", "gone_at"}),
+            required=frozenset({"id", "state"}),
+            drawn=frozenset(),
+            keys=(
                 _key("id"),
                 Key(
                     columns=frozenset({"attempt"}),
@@ -133,8 +137,11 @@ PROVEN = [
     "SELECT a FROM (SELECT seq AS a FROM delivery UNION SELECT seq FROM delivery) t"
     " ORDER BY a",
     "WITH n AS (SELECT count(*) AS n FROM delivery) SELECT n.n FROM n",
-    "WITH gone AS (DELETE FROM delivery WHERE seq < $1"
-    " RETURNING message_id, consumer AS who, seq)"
+    "WITH locked AS (SELECT message_id, consumer FROM delivery WHERE seq < $1"
+    " ORDER BY message_id, consumer FOR UPDATE),"
+    " gone AS (DELETE FROM delivery d USING locked l"
+    " WHERE d.message_id = l.message_id AND d.consumer = l.consumer"
+    " RETURNING d.message_id, d.consumer AS who, d.seq)"
     " SELECT gone.seq FROM gone ORDER BY gone.message_id, gone.who",
     "SELECT state FROM message UNION SELECT state FROM delivery ORDER BY state",
     "SELECT s FROM unnest($1::text[]) AS t (s) ORDER BY s",
@@ -142,10 +149,23 @@ PROVEN = [
     "INSERT INTO message (id) VALUES ($1) RETURNING id",
     "INSERT INTO message (id) SELECT id FROM settled WHERE id = $1 RETURNING id",
     "UPDATE message SET state = $1 WHERE id = $2 RETURNING topic",
-    "UPDATE message SET state = $1 WHERE topic = $2",
-    "UPDATE message m SET state = s.state FROM settled s WHERE s.id = m.ref",
     "DELETE FROM delivery WHERE message_id = $1 AND consumer = $2 RETURNING seq",
     "TRUNCATE message",
+    # Locks, and writes of several rows: locked first, sorted, and nothing
+    # drawn from a sequence.
+    "SELECT topic FROM message WHERE id = $1 FOR UPDATE",
+    "SELECT 1 FROM message WHERE topic = $1 ORDER BY id FOR UPDATE",
+    "WITH locked AS (SELECT id FROM message WHERE topic = $2 ORDER BY id FOR UPDATE)"
+    " UPDATE message m SET state = $1 FROM locked WHERE m.id = locked.id",
+    "WITH l AS (SELECT id AS i FROM message ORDER BY id FOR UPDATE)"
+    " DELETE FROM message m USING l WHERE l.i = m.id AND m.state = $1",
+    "WITH l (i) AS (SELECT id FROM message ORDER BY id FOR UPDATE)"
+    " DELETE FROM message m USING l WHERE m.id = l.i",
+    "INSERT INTO message (id) SELECT message_id FROM delivery",
+    "INSERT INTO delivery (message_id, consumer, seq, state)"
+    " SELECT id, 'c', 1, state FROM message",
+    "INSERT INTO delivery (message_id, consumer, state)"
+    " VALUES ($1, 'a', 'x'), ($2, 'b', 'x')",
 ]
 
 REFUSED = [
@@ -259,6 +279,45 @@ REFUSED = [
     "INSERT INTO message (id) SELECT id FROM settled ORDER BY state LIMIT 1",
     "MERGE INTO message m USING settled s ON s.id = m.id"
     " WHEN MATCHED THEN UPDATE SET state = s.state",
+    # Locks of several rows in no one order.
+    "SELECT 1 FROM message WHERE topic = $1 FOR UPDATE",
+    "SELECT id FROM message WHERE topic = $1 ORDER BY state FOR UPDATE",
+    "WITH l AS (SELECT id FROM message FOR UPDATE)"
+    " DELETE FROM message m USING l WHERE m.id = l.id",
+    # Writes of several rows not locked first, in one order, by a key.
+    "UPDATE message SET state = $1 WHERE topic = $2",
+    "UPDATE message m SET state = s.state FROM settled s WHERE s.id = m.ref",
+    "WITH gone AS (DELETE FROM delivery WHERE seq < $1"
+    " RETURNING message_id, consumer AS who, seq)"
+    " SELECT gone.seq FROM gone ORDER BY gone.message_id, gone.who",
+    "WITH l AS (SELECT id FROM message ORDER BY id FOR SHARE)"
+    " DELETE FROM message m USING l WHERE m.id = l.id",
+    "WITH l AS (SELECT id FROM message ORDER BY id FOR UPDATE SKIP LOCKED)"
+    " DELETE FROM message m USING l WHERE m.id = l.id",
+    "WITH l AS (SELECT ref FROM message ORDER BY id FOR UPDATE)"
+    " DELETE FROM message m USING l WHERE m.ref = l.ref",
+    "WITH l AS (SELECT topic FROM message WHERE state = 'open' AND NOT handled"
+    " ORDER BY id FOR UPDATE) DELETE FROM message m USING l WHERE m.topic = l.topic",
+    "WITH l AS (SELECT id FROM settled ORDER BY id FOR UPDATE)"
+    " DELETE FROM message m USING l WHERE m.id = l.id",
+    "WITH l AS (SELECT id FROM message ORDER BY id FOR UPDATE)"
+    " DELETE FROM message m USING l WHERE m.id = l.id OR m.ref = $1",
+    "WITH l AS (SELECT id FROM message ORDER BY id FOR UPDATE)"
+    " UPDATE delivery d SET state = 'x' FROM l WHERE d.message_id = l.id",
+    "WITH l AS (SELECT id FROM message ORDER BY id FOR UPDATE)"
+    " DELETE FROM message USING l WHERE id = l.id",
+    # Writes of several rows that draw from a sequence.
+    "WITH l AS (SELECT message_id, consumer FROM delivery"
+    " ORDER BY message_id, consumer FOR UPDATE)"
+    " UPDATE delivery d SET seq = nextval('s') FROM l"
+    " WHERE d.message_id = l.message_id AND d.consumer = l.consumer",
+    "WITH l AS (SELECT message_id, consumer FROM delivery"
+    " ORDER BY message_id, consumer FOR UPDATE)"
+    " UPDATE delivery d SET seq = DEFAULT FROM l"
+    " WHERE d.message_id = l.message_id AND d.consumer = l.consumer",
+    "INSERT INTO delivery (message_id, consumer, state)"
+    " SELECT id, 'c', state FROM message",
+    "INSERT INTO message (id, topic) SELECT id, nextval('t')::text FROM settled",
     # What the check does not know.
     "SELECT name FROM some_view ORDER BY id",
     "EXPLAIN SELECT seq FROM delivery",
@@ -337,3 +396,34 @@ def test_a_function_in_another_language_is_refused() -> None:
         "CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT seq FROM delivery'"
     )
     assert function_refusals(create, SCHEMA) != []
+
+
+def test_a_trigger_for_each_row_may_check_and_raise() -> None:
+    routines = {
+        "check_entry": _function("PERFORM count(*) FROM delivery; RAISE 'no';"),
+        "itself": _function("PERFORM itself();"),
+    }
+    for body in (
+        "RAISE EXCEPTION '% is append-only', TG_TABLE_NAME;",
+        "IF NEW.state <> OLD.state THEN RAISE EXCEPTION 'fixed'; END IF;",
+        "NEW.state := lower(NEW.state);",
+        "IF EXISTS (SELECT 1 FROM delivery WHERE seq = NEW.seq) THEN RAISE 'x';"
+        " END IF;",
+        "PERFORM check_entry();",
+        "PERFORM itself();",
+    ):
+        assert row_trigger_refusals(_function(body), routines, SCHEMA) == [], body
+
+
+def test_a_trigger_for_each_row_with_an_effect_is_refused() -> None:
+    routines = {"write": _function("DELETE FROM message WHERE id = NEW.id;")}
+    for body in (
+        "INSERT INTO message (id) VALUES (NEW.id);",
+        "UPDATE message SET state = 'x' WHERE id = NEW.id;",
+        "DELETE FROM message WHERE id = NEW.id;",
+        "NEW.seq := nextval('s');",
+        "PERFORM 1 FROM message WHERE id = NEW.id FOR UPDATE;",
+        "PERFORM write();",
+        "EXECUTE 'SELECT 1';",
+    ):
+        assert row_trigger_refusals(_function(body), routines, SCHEMA) != [], body

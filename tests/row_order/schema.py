@@ -1,6 +1,6 @@
 """What the migrated schema says that a proof of row order needs: each
-table's columns and unique keys, and which functions aggregate, vary or return
-several rows."""
+table's columns, unique keys and columns a sequence fills, and which functions
+aggregate, vary or return several rows."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -22,11 +22,14 @@ class Key:
     predicate: str | None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Table:
     columns: frozenset[str]
     required: frozenset[str]  # NOT NULL
     keys: tuple[Key, ...]
+    # Filled from a sequence where an insert leaves them out: an identity, or
+    # a default that calls nextval.
+    drawn: frozenset[str]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -44,6 +47,7 @@ class _Column:
     column_name: str
     required: bool
     ties: bool
+    drawn: bool
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -70,11 +74,15 @@ async def load_schema(conn: Connection) -> Schema:
         """
         SELECT n.nspname || '.' || c.relname AS table_name,
                a.attname::text AS column_name, a.attnotnull AS required,
-               coalesce(NOT l.collisdeterministic, false) AS ties
+               coalesce(NOT l.collisdeterministic, false) AS ties,
+               a.attidentity <> ''
+                 OR coalesce(pg_get_expr(d.adbin, d.adrelid) LIKE '%nextval(%', false)
+                 AS drawn
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         JOIN pg_attribute a ON a.attrelid = c.oid
         LEFT JOIN pg_collation l ON l.oid = a.attcollation
+        LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
         WHERE c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped
         ORDER BY n.nspname, c.relname, a.attnum
         """
@@ -136,16 +144,20 @@ def _schema(
 ) -> Schema:
     names: dict[str, set[str]] = {}
     required: dict[str, set[str]] = {}
+    drawn: dict[str, set[str]] = {}
     unique: dict[str, list[Key]] = {}
     for column in columns:
         names.setdefault(column.table_name, set())
         required.setdefault(column.table_name, set())
+        drawn.setdefault(column.table_name, set())
         unique.setdefault(column.table_name, [])
         # None exists, and a proof would have to keep it out of keys and sorts.
         assert not column.ties, f"{column.table_name}.{column.column_name}"
         names[column.table_name].add(column.column_name)
         if column.required:
             required[column.table_name].add(column.column_name)
+        if column.drawn:
+            drawn[column.table_name].add(column.column_name)
     for key in keys:
         key_columns = frozenset(key.columns)
         nullable: frozenset[str] = frozenset()
@@ -157,7 +169,10 @@ def _schema(
     tables: dict[str, Table] = {}
     for name in names:
         tables[name] = Table(
-            frozenset(names[name]), frozenset(required[name]), tuple(unique[name])
+            columns=frozenset(names[name]),
+            required=frozenset(required[name]),
+            keys=tuple(unique[name]),
+            drawn=frozenset(drawn[name]),
         )
     by_trait: dict[str, set[str]] = {
         "aggregate": set(),

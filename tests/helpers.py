@@ -14,7 +14,7 @@ import mor.fakes.app
 import mor.web.main
 import tests.cluster
 from mor.config import Environment, Settings
-from mor.db.connect import connect
+from mor.db.connect import Connection, connect
 from mor.db.fetch import one_value
 from mor.messaging.delivery import (
     Candidate,
@@ -104,6 +104,19 @@ async def count_rows(url: str, sql: LiteralString) -> int:
     """The single count a `SELECT count(*) …` gives."""
     async with await connect(url) as conn:
         return await one_value(conn, sql, None, int)
+
+
+async def carrier_faults_off(conn: Connection) -> None:
+    """Every fault scripted at the fake carrier and not yet met goes, locked
+    first in their order (`tests/row_order/proof.py`)."""
+    await conn.execute(
+        """
+        WITH faults AS (
+          SELECT seq FROM fake_vendor.carrier_fault ORDER BY seq FOR UPDATE
+        )
+        DELETE FROM fake_vendor.carrier_fault f USING faults WHERE f.seq = faults.seq
+        """
+    )
 
 
 ENV = Environment.TEST

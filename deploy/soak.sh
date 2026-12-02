@@ -35,10 +35,9 @@
 #
 # Then the replay check (the conventions' fuzzing.md; tests/replay.py): each
 # replay target runs its fuzzer twice on the seed, with a small budget, in two
-# processes with different PYTHONHASHSEED, the second with PostgreSQL planning
-# its queries without indexes and hashes. Each run writes a trace of its steps
+# processes with different PYTHONHASHSEED. Each run writes a trace of its steps
 # and of every table after each. Traces that differ fail the target, and are
-# kept beside its log.
+# kept beside its log. Row order is not its job: tests/row_order/ proves it.
 #
 # For checking the soak itself: SOAK_QUICK=1 gives every target 50
 # examples (a replay target 20 a run); SOAK_DRY_ALERT=1 prints the alert instead of sending it;
@@ -324,9 +323,6 @@ log: ${log}"
     echo "replay ${name} on ${commit}, seed ${seed}, ${examples} examples, ${versions}" >"$log"
     for run in 0 1; do
       local differs=("PYTHONHASHSEED=$((run + 1))")
-      if [ "$run" = 1 ]; then
-        differs+=("REPLAY_OTHER_PLANS=1")
-      fi
       echo "--- ${differs[*]}" >>"$log"
       # shellcheck disable=SC2086
       (cd "$CHECKOUT" && env "${differs[@]}" HYPOTHESIS_PROFILE=replay \

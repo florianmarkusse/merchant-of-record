@@ -153,7 +153,13 @@ def test_loaded_rows_cannot_be_changed_in_place(
                 )
             with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
                 async with transaction(conn):
-                    await conn.execute("UPDATE landed_rate SET source = 'edited'")
+                    await conn.execute(
+                        "UPDATE landed_rate SET source = 'edited'"
+                        " WHERE load_id = (SELECT load_id FROM landed_rate"
+                        " ORDER BY load_id, line_no LIMIT 1)"
+                        " AND line_no = (SELECT line_no FROM landed_rate"
+                        " ORDER BY load_id, line_no LIMIT 1)"
+                    )
 
     asyncio.run(body())
 

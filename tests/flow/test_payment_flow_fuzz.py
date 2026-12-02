@@ -450,7 +450,16 @@ class PaymentFlow(RuleBasedStateMachine):
 
     async def _drain_and_check(self) -> None:
         async with transaction(self.worker):
-            await self.worker.execute("DELETE FROM fake_vendor.psp_fake_fault_next")
+            await self.worker.execute(
+                """
+                WITH faults AS (
+                  SELECT seq FROM fake_vendor.psp_fake_fault_next
+                  ORDER BY seq FOR UPDATE
+                )
+                DELETE FROM fake_vendor.psp_fake_fault_next f
+                USING faults WHERE f.seq = faults.seq
+                """
+            )
         self.network.refuse_next = 0
         # Webhooks the PSP could not deliver are sent again, as it would.
         await self.control.post(

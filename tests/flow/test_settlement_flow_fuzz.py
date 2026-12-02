@@ -746,8 +746,26 @@ class SettlementFlow(RuleBasedStateMachine):
     async def _drain_and_check(self) -> None:
         # Faults off: a read scripted to fail and not yet tried goes.
         async with transaction(self.worker):
-            await self.worker.execute("DELETE FROM fake_vendor.psp_fake_fault_next")
-            await self.worker.execute("DELETE FROM fake_vendor.bank_fake_scripted")
+            await self.worker.execute(
+                """
+                WITH faults AS (
+                  SELECT seq FROM fake_vendor.psp_fake_fault_next
+                  ORDER BY seq FOR UPDATE
+                )
+                DELETE FROM fake_vendor.psp_fake_fault_next f
+                USING faults WHERE f.seq = faults.seq
+                """
+            )
+            await self.worker.execute(
+                """
+                WITH scripted AS (
+                  SELECT account FROM fake_vendor.bank_fake_scripted
+                  ORDER BY account FOR UPDATE
+                )
+                DELETE FROM fake_vendor.bank_fake_scripted s
+                USING scripted WHERE s.account = scripted.account
+                """
+            )
         await self.control.post(
             "http://mor/_fake/psp/acct/events/redeliver", json={"all": False}
         )

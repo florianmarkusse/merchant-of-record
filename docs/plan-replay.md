@@ -56,23 +56,18 @@ but echo's runs twice on the soak's seed, and the two traces must be equal.
   since that prints hashes and addresses. After each step and after the drain
   comes a line per table with rows: its count and a digest of its rows,
   sorted as text. A difference names the table, and the alert the last steps.
-- **What differs between the runs**: `PYTHONHASHSEED`, and in the second
-  PostgreSQL plans without indexes and hashes (`use_other_plans`). PostgreSQL
-  cannot reverse unordered rows as SQLite can; other plans return them in
-  another order often enough. With `find_candidates` planted without its
-  `ORDER BY`, or with the old one that tied, two runs with the same plans
-  matched (20 examples of the order fuzzer). With other plans both plants were
-  found by the settlement fuzzer in 20 examples, the missing `ORDER BY` by the
-  order fuzzer too.
+- **What differs between the runs**: `PYTHONHASHSEED`. Row order is not the
+  check's job: the row-order check (`tests/row_order/`) proves the order of
+  every query's rows and of every write's, so the runs plan their queries
+  alike. Two runs with the same plans do not find a missing `ORDER BY` (with
+  `find_candidates` planted without its own, 20 examples of the order fuzzer
+  matched); that check refuses it.
 - **Two runs that wrote nothing compare equal**, so a target without a table
   line in its trace is broken. `tests/test_soak_targets.py` fails for a
   machine that is in no replay target or does not trace its state.
 - Also planted and found: a random id, a wall-clock value in a text column, a
   set iterated unsorted.
-- Not caught: a row order that other plans leave as it was, module state, and
-  what both runs share (tool versions). The row-order check
-  (`tests/row_order/`) proves what every query returns; other plans stay
-  until the order of writes is held too (`plan-conventions.md`, 4f).
+- Not caught: module state, and what both runs share (tool versions).
 
 ## Parallel runs
 

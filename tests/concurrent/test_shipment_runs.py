@@ -85,6 +85,7 @@ from tests.helpers import (
     TEST_URL,
     VENDOR_TIMEOUT,
     RefusingTransport,
+    carrier_faults_off,
     empty_tables,
     wire,
 )
@@ -553,7 +554,7 @@ async def _drive(state: _Shipments) -> None:
         await pause(state.rng)
     # Faults off; a crash scripted and never met is dropped too.
     async with await connect(TEST_URL) as conn, transaction(conn):
-        await conn.execute("DELETE FROM fake_vendor.carrier_fault")
+        await carrier_faults_off(conn)
     state.network.refuse_next = 0
     state.network.crash_next = None
     await _all_paid(state)

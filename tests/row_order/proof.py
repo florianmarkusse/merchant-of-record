@@ -14,7 +14,15 @@ query is proven when the sorted columns determine the identities of all its
 relations, or everything it returns.
 
 What the prover does not know (a window function, a full join, a function in
-`FROM`) gives no dependencies, so it is refused, never assumed."""
+`FROM`) gives no dependencies, so it is refused, never assumed.
+
+A statement that touches several rows does so in the order it reads them, which
+decides lock order and what a sequence gives each. So a lock that may take
+several rows sorts them without ties, wherever it is; an `UPDATE`, `DELETE` or
+`INSERT … SELECT` of several draws nothing from a sequence; and an `UPDATE` or
+`DELETE` of several locks them first, in the same statement (`_locked_first`).
+A lock taken by an earlier statement of the transaction is not seen: the check
+reads one statement at a time. (Triggers: `functions.py`.)"""
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
@@ -46,6 +54,8 @@ ORDER_FREE_AGGREGATES = frozenset(
         "bit_or",
     }
 )
+# They take a value from a sequence.
+SEQUENCE_FUNCTIONS = frozenset({"nextval", "setval"})
 # True only where both operands are set.
 COMPARISONS = frozenset({"=", "<>", "<", ">", "<=", ">="})
 # They return no rows and read none.
@@ -765,6 +775,8 @@ def _unproven_sort(run: Run, query: Query) -> str | None:
         return None
     known, texts = _sorted_by(run, query, _sort_expressions(query))
     what = "sorts with ties" if select.sortClause else "has no ORDER BY"
+    if select.lockingClause:
+        what = f"a lock of several rows {what}"
     if query.grouped is not None:
         for item in query.grouped:
             if not _determined(run, query.scope, item, known, texts):
@@ -772,9 +784,9 @@ def _unproven_sort(run: Run, query: Query) -> str | None:
         return None
     if query.facts.identities <= known:
         return None
-    # Rows that tie and return the same need no order, unless a lock takes
-    # some of them.
-    if not (select.lockingClause and select.limitCount):
+    # Rows that tie and return the same need no order, unless they are
+    # locked: the order decides which a LIMIT takes, and which lock waits.
+    if not select.lockingClause:
         open_outputs: list[str] = []
         for output in query.outputs:
             if not _determined(run, query.scope, output.expression, known, texts):
@@ -824,12 +836,19 @@ def _opaque(run: Run, scope: Scope, alias: str | None) -> Facts:
 
 
 def _table(run: Run, name: ast.RangeVar) -> Table | None:
+    qualified = _table_name(run, name)
+    return None if qualified is None else run.schema.tables[qualified]
+
+
+def _table_name(run: Run, name: ast.RangeVar) -> str | None:
+    """ "schema.table", where the search path finds it."""
     if name.schemaname is not None:
-        return run.schema.tables.get(f"{name.schemaname}.{name.relname}")
+        qualified = f"{name.schemaname}.{name.relname}"
+        return qualified if qualified in run.schema.tables else None
     for place in (*run.search_path, "pg_catalog"):
-        table = run.schema.tables.get(f"{place}.{name.relname}")
-        if table is not None:
-            return table
+        qualified = f"{place}.{name.relname}"
+        if qualified in run.schema.tables:
+            return qualified
     return None
 
 
@@ -1249,7 +1268,8 @@ def _check_select(
             run.refusals.append("VALUES of several rows has no order")
         return None
     query = _read_select(run, select, outer)
-    if ordered or _distinct_on(select):
+    # Rows are locked in the order they are read, whoever reads them.
+    if ordered or _distinct_on(select) or select.lockingClause:
         why = _unproven_sort(run, query)
         if why is not None:
             run.refusals.append(why)
@@ -1428,7 +1448,155 @@ def _check_write(
                 run.refusals.append(
                     f"a row may join several, and {_text(value)} is from any of them"
                 )
-    return target <= _closure(facts, frozenset())
+    single = target <= _closure(facts, frozenset())
+    if not single:
+        verb = "an UPDATE" if isinstance(statement, ast.UpdateStmt) else "a DELETE"
+        if _draws(run, statement):
+            run.refusals.append(f"{verb} of several rows draws from a sequence")
+        if not _locked_first(run, statement, scope):
+            run.refusals.append(
+                f"{verb} of several rows does not lock them first: join them by a"
+                " unique key to a WITH query that locks them FOR UPDATE, sorted"
+            )
+    return single
+
+
+def _draws(
+    run: Run, statement: ast.InsertStmt | ast.UpdateStmt | ast.DeleteStmt
+) -> bool:
+    """Whether it takes a value from a sequence for each row it writes, in
+    their order: by nextval, by an UPDATE's SET … = DEFAULT, or by an INSERT
+    leaving a column out. Its WITH queries are checked by themselves."""
+    for slot in statement:
+        if slot == "withClause":
+            continue
+        for node in _walk(getattr(statement, slot)):
+            if (
+                isinstance(node, ast.FuncCall)
+                and _function_name(node) in SEQUENCE_FUNCTIONS
+            ):
+                return True
+    assert statement.relation is not None
+    table = _table(run, statement.relation)
+    if table is None:
+        return False
+    match statement:
+        case ast.InsertStmt():
+            given = set(_target_names(statement.cols))
+            return bool(table.drawn - given)
+        case ast.UpdateStmt():
+            for target in _nodes(statement.targetList):
+                if (
+                    isinstance(target, ast.ResTarget)
+                    and isinstance(target.val, ast.SetToDefault)
+                    and target.name in table.drawn
+                ):
+                    return True
+            return False
+        case ast.DeleteStmt():
+            return False
+
+
+def _target_names(targets: object) -> list[str]:
+    names: list[str] = []
+    for target in _nodes(targets):
+        if isinstance(target, ast.ResTarget) and target.name is not None:
+            names.append(target.name)
+    return names
+
+
+def _locked_first(
+    run: Run, statement: ast.UpdateStmt | ast.DeleteStmt, scope: Scope
+) -> bool:
+    """Whether every row it touches was locked before, in a fixed order: it
+    joins the rows of a WITH query by a unique key of its table, all of whose
+    columns are set, and that query locks them FOR UPDATE, reading the table
+    alone; the lock's own check holds it to an order without ties.
+    PostgreSQL does not fold a WITH query that locks into the statement, so it
+    locks them in its order before the write reaches each."""
+    assert statement.relation is not None
+    target = _table_name(run, statement.relation)
+    table = _table(run, statement.relation)
+    if target is None or table is None:
+        return False
+    alias = _target_alias(statement.relation)
+    others = (
+        statement.fromClause
+        if isinstance(statement, ast.UpdateStmt)
+        else statement.usingClause
+    )
+    for item in _nodes(others):
+        if not isinstance(item, ast.RangeVar) or item.schemaname is not None:
+            continue
+        common = scope.tables.get(str(item.relname))
+        if common is None or not _locks_for_update(run, common, target):
+            continue
+        assert isinstance(common.query, ast.SelectStmt)
+        joined = _joined_columns(statement.whereClause, alias, _target_alias(item))
+        columns = _column_names(common)
+        for key in table.keys:
+            if key.predicate is not None or key.nullable:
+                continue
+            if all(
+                columns.get(joined.get(column, "")) == column for column in key.columns
+            ):
+                return True
+    return False
+
+
+def _locks_for_update(run: Run, common: CommonTable, target: str) -> bool:
+    """A WITH query that reads only `target` and locks its rows FOR UPDATE."""
+    query = common.query
+    if not isinstance(query, ast.SelectStmt) or not query.lockingClause:
+        return False
+    for clause in _nodes(query.lockingClause):
+        assert isinstance(clause, ast.LockingClause)
+        if clause.strength != enums.LockClauseStrength.LCS_FORUPDATE:
+            return False
+        if clause.waitPolicy == enums.LockWaitPolicy.LockWaitSkip:
+            return False
+    sources = _node_list(query.fromClause)
+    return (
+        len(sources) == 1
+        and isinstance(sources[0], ast.RangeVar)
+        and _table_name(run, sources[0]) == target
+    )
+
+
+def _column_names(common: CommonTable) -> dict[str, str]:
+    """Of a WITH query: each output that is a column of its table, by name."""
+    assert isinstance(common.query, ast.SelectStmt)
+    found: dict[str, str] = {}
+    for place, output in enumerate(_outputs(common.query)):
+        expression = output.expression
+        if not isinstance(expression, ast.ColumnRef):
+            continue
+        name = common.names[place] if place < len(common.names) else output.name
+        if name is not None:
+            found[name] = _strings(expression.fields)[-1]
+    return found
+
+
+def _joined_columns(
+    condition: ast.Node | None, target: str, other: str
+) -> dict[str, str]:
+    """The columns of `target` that its WHERE sets equal to one of `other`,
+    each named with its alias: column, then the other's output."""
+    found: dict[str, str] = {}
+    for conjunct in _conjuncts(condition):
+        if not (
+            isinstance(conjunct, ast.A_Expr)
+            and conjunct.kind == enums.A_Expr_Kind.AEXPR_OP
+            and _strings(conjunct.name) == ["="]
+            and isinstance(conjunct.lexpr, ast.ColumnRef)
+            and isinstance(conjunct.rexpr, ast.ColumnRef)
+        ):
+            continue
+        sides = (_strings(conjunct.lexpr.fields), _strings(conjunct.rexpr.fields))
+        for one, two in (sides, sides[::-1]):
+            if len(one) == 2 and len(two) == 2 and one[0] == target and two[0] == other:
+                found[one[1]] = two[1]
+    return found
 
 
 def _check_insert(run: Run, statement: ast.InsertStmt, outer: Scope) -> bool:
@@ -1447,6 +1615,10 @@ def _check_insert(run: Run, statement: ast.InsertStmt, outer: Scope) -> bool:
         run.refusals.append(f"cannot read a {type(source).__name__}")
         return False
     query = _check_select(run, source, outer, ordered=False)
-    if query is not None:
-        return _at_most_one(run, query)
-    return source.valuesLists is not None and len(source.valuesLists) == 1
+    if source.valuesLists:
+        # Inserted in the order it lists them.
+        return len(source.valuesLists) == 1
+    single = query is not None and _at_most_one(run, query)
+    if not single and _draws(run, statement):
+        run.refusals.append("an INSERT … SELECT of several rows draws from a sequence")
+    return single

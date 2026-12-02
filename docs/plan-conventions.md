@@ -7,23 +7,21 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 
 ## Where this stands
 
-Steps 1 to 3 and 4a to 4e are built and pushed; nothing is deployed, there is
-no server. **Next: 4f**, write order, after a look at the last soak; then
-step 5, the scheduler.
+Steps 1 to 3 and 4a to 4e are built and pushed, and 4f but for the prover's
+move to the conventions; nothing is deployed, there is no server. **Next:
+that move** (4f, its design to be agreed first); then step 5, the scheduler.
 
 - Not done from here: `recruitment` gets the two test cluster rules of
   `postgresql.md` when that project is next updated (its
   `tests/pg_cluster.py` has a long `deadlock_timeout` without a scheduler,
   and resumes paused backends before any lock).
-- Before starting: the last soak (`~/.local/state/mor-soak/logs`). The one
-  of 02-Dec-2026 01:00 UTC is the first over step 4; a finding in it comes
-  first. 4b adds about 25 ms an example, so `order-flow` and
-  `shipping-price-flow` may take 36 of their 45 minutes. A quick one
-  (`SOAK_QUICK=1`, 50 examples a target, 20 a replay run) on `c9573bf` passed
-  all 12 targets and the 8 replay targets.
-  The one of 01-Dec-2026, on `aefcec9` (before 4a), passed all 12, none over
-  75% of its guard (`order-flow` 33 of 45 minutes, `settlement-flow` 42 of
-  60, `properties` 31 of 45, `shipment-runs` 20 of 40).
+- Before starting: the last soak (`~/.local/state/mor-soak/logs`); a
+  finding in it comes first. The one of 02-Dec-2026, on `7a543da` (after
+  4e), passed all 12 targets and all 8 replay targets, in 5 hours 57
+  minutes. Closest to their guards: `settlement-flow` 46 of 60 minutes
+  (42 the night before), `shipping-price-flow` 34 of 45, `order-flow` 33
+  of 45, `duty-flow` 33 of 45, `properties` 32 of 45. It is the last soak
+  with other plans in its replay runs.
 - The server on 8741 runs on `mor_sandbox`, its log in
   `~/.local/state/mor-server/serve.log`; no worker runs.
 - `shipment-flow` reaches "matched by both sides" in 0.45% of runs at worst,
@@ -31,7 +29,7 @@ step 5, the scheduler.
   01-Dec-2026). At 700 examples it misses that floor, and "an event before
   its label was ours, matched", before 4c and after (0.3% and 0.8% of three
   seeds' runs before, 0.1% and 0.4% after): too few runs to tell apart, so
-  the nightly 4,000 decides.
+  the nightly 4,000 decides. On 02-Dec-2026: 0.6% and 1.3% of 4,673 runs.
 
 Why now, before 6b step 3: 6b still adds six steps of tables, messages and
 fuzzing, and each would be written under the old rules. Waiting for 6c
@@ -301,25 +299,45 @@ their `LIMIT`. The rest was order unused, or a key the schema does not state
 (`find_candidates`, whose added `message_id` costs nothing measurable at
 30,000 due rows: 12 to 13 ms either way).
 
-**4f. Write order, and the replay check without other plans.** A proof of
-results leaves the order in which one statement touches several rows, which
-decides lock order, trigger order and sequence numbers:
+**4f. Write order (built, `tests/row_order/`), and the replay check without
+other plans.** A proof of results leaves the order in which one statement
+touches several rows, which decides lock order, trigger order and sequence
+numbers. The same check holds it, on the same statements:
 
-- A `FOR UPDATE` (any row lock) that may lock several rows sorts without
-  ties.
-- An `UPDATE` or `DELETE` that may touch several rows, and an `INSERT …
-  SELECT` of several, draws nothing from a sequence, and an `UPDATE` or
-  `DELETE` follows a sorted lock of the same rows in its transaction. How
-  far the check can prove the last is settled in this step; what it
-  cannot is listed, with a reason, where the check lives.
-- A trigger that writes fires per statement, or its effect does not depend
-  on the row order.
+- **A row lock that may take several rows** sorts them without ties, also
+  inside a `WITH` query or a subquery, and also where the rows that tie
+  return the same: the order decides which lock waits.
+- **An `UPDATE` or `DELETE` of several rows** locks them first, in the same
+  statement: it joins them by a unique key of its table (not partial, no
+  column NULL) to a `WITH` query that reads that table alone and locks it
+  `FOR UPDATE` (no `SKIP LOCKED`), whose own check sorts it.
+  PostgreSQL does not fold a `WITH` query that locks into the statement:
+  under a hash join and a nested loop alike it locked in its own order
+  before the write reached each row (PostgreSQL 18.7, 02-Dec-2026). A lock
+  taken by an earlier statement of the transaction is not seen, since the
+  check reads one statement at a time: such a write is refused, and
+  rewritten in that form. The proof's docstring says so.
+- **An `UPDATE`, `DELETE` or `INSERT … SELECT` of several rows** draws
+  nothing from a sequence: no `nextval` or `setval`, no `SET … = DEFAULT` of
+  a column a sequence fills, and no such column left out of an insert.
+  `VALUES` of several rows inserts them in its own order.
+- **A trigger for each row** (`functions.py`) only checks and raises: it
+  writes nothing, locks nothing and calls nothing volatile (`nextval`,
+  `pg_notify`), itself or through a function of ours. One per statement sees
+  every row at once.
 
-Once only echo's files are ignored, `use_other_plans` (`tests/replay.py`) and
-its `REPLAY_OTHER_PLANS` in `deploy/soak.sh` go, and `plan-replay.md`, The
-replay check, says so. Until then they are the net under unconverted code.
+What it refused: the nine `DELETE`s and the one `UPDATE` of several rows,
+all in tests (the fuzzers turning their fakes' faults off, and one test of an
+append-only trigger), none in `src`. All 27 locks and all 60 triggers for each
+row passed (they raise, or check the ledger); the one that notifies fires per
+statement. Judged on the labelled
+cases of `test_proof.py`, each refused case printed with its reason.
 
-Then the prover moves to the conventions with a reader for SQLite's schema
+With only echo's files ignored, `use_other_plans` and `REPLAY_OTHER_PLANS`
+are gone; the replay runs differ by `PYTHONHASHSEED` only (`plan-replay.md`,
+The replay check).
+
+Still to do in 4f: the prover moves to the conventions with a reader for SQLite's schema
 (`PRAGMA table_info`, `index_list`, `index_xinfo`): `pglast` parses all 130 SQL
 literals of news-check and all 79 of profile-manager (01-Dec-2026; the proof
 itself is not tried there). SQLite allows NULL in some primary keys and its

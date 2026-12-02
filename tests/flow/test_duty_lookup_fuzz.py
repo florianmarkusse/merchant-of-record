@@ -377,7 +377,15 @@ class DutyLookupFlow(RuleBasedStateMachine):
     async def _drain_and_check(self) -> None:
         # Faults off, clock far ahead: every lookup must finish.
         async with transaction(self.worker):
-            await self.worker.execute("DELETE FROM fake_vendor.duty_fault")
+            await self.worker.execute(
+                """
+                WITH faults AS (
+                  SELECT seq FROM fake_vendor.duty_fault ORDER BY seq FOR UPDATE
+                )
+                DELETE FROM fake_vendor.duty_fault f
+                USING faults WHERE f.seq = faults.seq
+                """
+            )
         self.network.refuse_next = 0
         for _ in range(20):
             self.now += timedelta(hours=2)

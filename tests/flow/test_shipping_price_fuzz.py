@@ -71,6 +71,7 @@ from tests.helpers import (
     ENV,
     TEST_URL,
     VENDOR_TIMEOUT,
+    carrier_faults_off,
     crash_around_a_call,
     empty_tables,
     wire,
@@ -453,7 +454,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
     async def _drain_and_check(self) -> None:
         # Faults off, clock ahead: every request must finish.
         async with transaction(self.worker):
-            await self.worker.execute("DELETE FROM fake_vendor.carrier_fault")
+            await carrier_faults_off(self.worker)
         self.network.refuse_next = 0
         for _ in range(20):
             self.now += timedelta(hours=2)

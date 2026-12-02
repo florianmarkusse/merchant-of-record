@@ -78,6 +78,7 @@ from tests.helpers import (
     ENV,
     TEST_URL,
     VENDOR_TIMEOUT,
+    carrier_faults_off,
     crash,
     crash_around_a_call,
     empty_tables,
@@ -496,7 +497,7 @@ class QuoteFlow(RuleBasedStateMachine):
         # Faults off; the clock moves only by retry backoffs, so a session
         # still alive must finish quoting before its life ends.
         async with transaction(self.worker):
-            await self.worker.execute("DELETE FROM fake_vendor.carrier_fault")
+            await carrier_faults_off(self.worker)
         self.network.refuse_next = 0
         for _ in range(30):
             self.now += timedelta(minutes=5)

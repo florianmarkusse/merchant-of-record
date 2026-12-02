@@ -2,12 +2,12 @@
 `deploy/soak.sh`, REPLAY_TARGETS).
 
 The soak runs each flow fuzzer twice on one seed, in two processes that hash
-strings differently, the second with other query plans. Each run writes a
-trace: what Hypothesis drew and each step's name and arguments, as it prints
-them itself at its debug verbosity, and after every step a digest of every
-table. Different traces mean that something other than the draws decided a
-step or a stored value: the wall clock, a random value, a set's order or a row
-order nobody fixed.
+strings differently. Each run writes a trace: what Hypothesis drew and each
+step's name and arguments, as it prints them itself at its debug verbosity,
+and after every step a digest of every table. Different traces mean that
+something other than the draws decided a step or a stored value: the wall
+clock, a random value or a set's order. Row order is the row-order check's
+(`tests/row_order/`), which proves it.
 
 Off unless `REPLAY_TRACE` names the file to append to."""
 
@@ -25,8 +25,6 @@ from mor.db.connect import Connection, connect, transaction
 
 
 TRACE_ENV = "REPLAY_TRACE"
-# Set on the second run.
-OTHER_PLANS_ENV = "REPLAY_OTHER_PLANS"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -88,34 +86,6 @@ async def make_digest_view(database_url: str) -> None:
               WHERE schemaname IN ('public', 'fake_vendor')
                 AND tablename <> 'schema_migration';
               EXECUTE 'CREATE VIEW test_support.table_digest AS ' || branches;
-            END $$
-            """
-        )
-
-
-async def use_other_plans(database_url: str) -> None:
-    """In the check's second run, for every connection opened after this: no
-    index and no hash, so a query without `ORDER BY`, or one with ties left,
-    returns its rows in another order. PostgreSQL cannot reverse them, as
-    SQLite can. The settings go with the database, recreated by every run."""
-    if OTHER_PLANS_ENV not in os.environ:
-        return
-    async with await connect(database_url) as conn, transaction(conn):
-        await conn.execute(
-            """
-            DO $$
-            DECLARE
-              setting text;
-            BEGIN
-              FOREACH setting IN ARRAY ARRAY[
-                'enable_indexscan', 'enable_indexonlyscan', 'enable_bitmapscan',
-                'enable_hashjoin', 'enable_hashagg'
-              ]
-              LOOP
-                EXECUTE format(
-                  'ALTER DATABASE %I SET %I = off', current_database(), setting
-                );
-              END LOOP;
             END $$
             """
         )

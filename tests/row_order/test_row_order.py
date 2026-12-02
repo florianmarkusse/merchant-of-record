@@ -14,6 +14,7 @@ from mor.db.connect import connect
 from tests.row_order.functions import (
     BUILT_AT_RUNTIME,
     function_refusals,
+    row_trigger_refusals,
     script_refusals,
 )
 from tests.row_order.schema import Schema, load_schema
@@ -44,7 +45,7 @@ UNREADABLE = {
     "src/mor/db/migrate.py": "runs the migration files",
     "tests/concurrent/run.py": "makes a trigger on every table",
     "tests/helpers.py": "empties every table, in one statement",
-    "tests/replay.py": "makes a view of every table; sets the plans",
+    "tests/replay.py": "makes a view of every table",
     "tests/run_clock.py": "makes a view of every table",
 }
 
@@ -200,6 +201,49 @@ def test_every_function_reads_its_rows_in_one_order(
             routine.definition, schema, search_path=(routine.schema_name,)
         ):
             found.append(f"{routine.name}: {refusal}")
+    assert found == []
+
+
+@dataclass(frozen=True)
+class _RowTrigger:
+    table_name: str
+    name: str
+    function_name: str
+
+
+async def _row_triggers(database_url: str) -> list[_RowTrigger]:
+    """Triggers that fire for each row; one per statement sees every row at
+    once."""
+    async with await connect(database_url) as conn:
+        cur = await conn.cursor(row_factory=class_row(_RowTrigger)).execute(
+            """
+            SELECT n.nspname || '.' || c.relname AS table_name,
+                   t.tgname::text AS name, p.proname::text AS function_name
+            FROM pg_trigger t
+            JOIN pg_class c ON c.oid = t.tgrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_proc p ON p.oid = t.tgfoid
+            WHERE NOT t.tgisinternal AND t.tgtype & 1 = 1
+            ORDER BY t.oid
+            """
+        )
+        return await cur.fetchall()
+
+
+def test_no_trigger_for_each_row_has_an_effect_that_follows_the_row_order(
+    migrated_test_database: str, schema: Schema
+) -> None:
+    routines: dict[str, str] = {}
+    for routine in asyncio.run(_routines(migrated_test_database)):
+        assert routine.name not in routines, f"two functions are {routine.name}"
+        routines[routine.name] = routine.definition
+    triggers = asyncio.run(_row_triggers(migrated_test_database))
+    assert triggers
+    found: list[str] = []
+    for trigger in triggers:
+        create = routines[trigger.function_name]
+        for refusal in row_trigger_refusals(create, routines, schema):
+            found.append(f"{trigger.table_name} {trigger.name}: {refusal}")
     assert found == []
 
 
