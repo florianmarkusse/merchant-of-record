@@ -7,10 +7,8 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 
 ## Where this stands
 
-Steps 1 to 3 and 4a to 4e are built and pushed, and 4f but for the prover's
-move to the conventions; nothing is deployed, there is no server. **Next:
-that move** (4f, designed: a shared package that also reads SQLite); then
-step 5, the scheduler.
+Steps 1 to 4 are built and pushed; nothing is deployed, there is no server.
+**Next: step 5, the scheduler.**
 
 - Not done from here: `recruitment` gets the two test cluster rules of
   `postgresql.md` when that project is next updated (its
@@ -244,7 +242,7 @@ flow is left out: its `uuid7()` ids differ by design.
 - All eight fuzzers replay, 50 examples each on seed 0, and the tie-break and
   each kind of leak was tried by planting it.
 
-**4e. The row-order check (built, `tests/row_order/`).** Row order is proven, not tested: a run shows
+**4e. The row-order check (built, now the conventions' `row_order`).** Row order is proven, not tested: a run shows
 only the queries it executes, in the orders it tries. A test on the migrated
 schema reads every SQL statement and refuses one it cannot prove (`fuzzing.md`,
 Checks). A query passes as one of two:
@@ -300,8 +298,8 @@ their `LIMIT`. The rest was order unused, or a key the schema does not state
 (`find_candidates`, whose added `message_id` costs nothing measurable at
 30,000 due rows: 12 to 13 ms either way).
 
-**4f. Write order (built, `tests/row_order/`), and the replay check without
-other plans.** A proof of results leaves the order in which one statement
+**4f. Write order, the replay check without other plans, and the prover in
+the conventions (built).** A proof of results leaves the order in which one statement
 touches several rows, which decides lock order, trigger order and sequence
 numbers. The same check holds it, on the same statements:
 
@@ -338,43 +336,38 @@ With only echo's files ignored, `use_other_plans` and `REPLAY_OTHER_PLANS`
 are gone; the replay runs differ by `PYTHONHASHSEED` only (`plan-replay.md`,
 The replay check).
 
-**Still to do in 4f: the prover moves to the conventions** (design agreed
-02-Dec-2026), so every project, on PostgreSQL or SQLite, proves the same
-rules with the same code:
+**The prover lives in the conventions** (`row_order/`, a package of its
+own, the first Python code a project imports from them), so every project,
+on PostgreSQL or SQLite, proves the same rules with the same code. The
+conventions' `fuzzing.md`, The Row-Order Check, says how a project wires it
+in; here:
 
-- **A package of its own.** `tests/row_order/` becomes `row_order/` in
-  `~/Desktop/conventions`, importing nothing of `mor`. A project takes it
-  as a dev dependency by uv path, beside `pglast` (GPL-3, a dev dependency
-  only, never shipped). It is the first Python code a project imports from
-  the conventions.
-- **What stays in a project:** one thin test that hands the package a
-  connection to the migrated test database, the files to read, and its
-  `IGNORED` and `UNREADABLE` lists as plain data. Here that is
-  `tests/row_order/test_row_order.py`, slimmed; the labelled cases of
-  `test_proof.py` move with the package and run in its own tests.
-- **Reading the SQL** (`source.py`) becomes shared: it takes the project's
-  placeholder style (`%s`, `%(name)s` for psycopg; `?`, `:name` for SQLite)
-  and turns each into `$n` before `pglast` parses it. The schema reader
-  takes a plain connection, not `mor.db.connect.Connection`.
-- **SQLite's schema** comes from `PRAGMA table_info`, `index_list` and
-  `index_xinfo`. A key counts only with no column that may be NULL
-  (SQLite allows NULL in some primary keys) and one collation in sort and
-  index (`NOCASE` ties).
-- **Write order on SQLite:** it locks the whole database, so the lock
-  rules have nothing to hold there. Every insert into a rowid table takes
-  the next rowid, so an `INSERT … SELECT` of several rows into one sorts
-  its rows without ties, where PostgreSQL's rule is that it draws nothing
-  from a sequence. Its triggers are all for each row, so each one's SQL
-  only checks and raises.
-- **Scope:** this project switches to the package in the same change and
-  passes every check as before. news-check and profile-manager convert in
-  sessions of their own, which is when their `reverse_unordered_selects`
-  goes; `pglast` parses all 130 SQL literals of news-check and all 79 of
-  profile-manager (01-Dec-2026; the proof itself is not tried there).
-  profile-manager's `campaign_members_same_account` (migration 003) is
-  the first SQLite trigger it reads.
-- The conventions' `fuzzing.md`, Checks, then names the package and how
-  a project wires it in.
+- **The dependency:** `row-order[postgresql]` in the dev group, by absolute
+  uv path, editable (`pyproject.toml`, `[tool.uv.sources]`): uv expands no
+  `~`, and the soak's worktree lies outside `~/Desktop`. It brings `pglast`.
+- **What stays here:** `tests/row_order/test_row_order.py`, which hands the
+  package the files (`src`, and the tests a fuzzer runs), `IGNORED`,
+  `UNREADABLE`, the fakes' search path and the migrated test database, all
+  as data. The labelled cases (`test_proof.py`, `test_source.py`) run in the
+  conventions' own tests.
+- **Measured on the move** (02-Dec-2026): the same 212 files and 487
+  statements proven, 11 functions and 60 triggers for each row read, none
+  refused; planted, an unsorted `SELECT`, an `UPDATE` of several rows not
+  locked first, an f-string and a trigger that inserts were each refused.
+
+What the package adds for SQLite, held by its own tests on a real database:
+its schema from the pragmas (a rowid table's `INTEGER PRIMARY KEY` names the
+rowid; another primary key of one may hold NULLs; a key under a collation
+other than `BINARY`, or on an expression, does not count, and a `COLLATE`
+in a table is refused); write order (no lock rules, an `INSERT … SELECT` of
+several rows into a rowid table sorted without ties); triggers, each
+statement a `SELECT`; `?`, `:name` placeholders, and `PRAGMA` and
+transaction statements passed unread. news-check and profile-manager
+convert in sessions of their own, which is when their
+`reverse_unordered_selects` goes. Of their `src` (02-Dec-2026), pglast
+parses news-check's 44 statements (17 more are built at runtime) and 78 of
+profile-manager's 79 (not a `CREATE TABLE … STRICT`); the proof itself is
+not tried there.
 
 ## 5. The scheduler
 

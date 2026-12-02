@@ -108,7 +108,7 @@ async def count_rows(url: str, sql: LiteralString) -> int:
 
 async def carrier_faults_off(conn: Connection) -> None:
     """Every fault scripted at the fake carrier and not yet met goes, locked
-    first in their order (`tests/row_order/proof.py`)."""
+    first in their order (the row-order check, `tests/row_order/`)."""
     await conn.execute(
         """
         WITH faults AS (

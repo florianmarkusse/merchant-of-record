@@ -163,7 +163,9 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   replay target of `deploy/soak.sh` (`docs/plan-replay.md`).
 - Every query of `src/mor`, of the tests a fuzzer runs and of the
   migrations' functions is proven to give its rows in one order, or
-  refused (`tests/row_order/`, what counts as proof in `proof.py`). A
+  refused: the conventions' `row_order` package, wired in by
+  `tests/row_order/test_row_order.py` (what counts as proof in the
+  package's `proof.py`). A
   refused query gets an `ORDER BY` that ends in a unique key; SQL the
   check cannot read (built at runtime, an f-string) is refused too. So
   is the order of writes: a lock that may take several rows sorts them
@@ -171,7 +173,8 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   unique key to a `WITH` query that locks them `FOR UPDATE`, sorted
   (`tests.helpers.carrier_faults_off`); a write of several draws nothing
   from a sequence; and a trigger for each row only checks and raises. A
-  change to the prover adds its case to `test_proof.py`.
+  change to the prover is made in the conventions, with its case in their
+  `tests/test_proof.py`.
 - A flow with a layer 2 machine that moves money or calls a vendor also
   gets a concurrent run in `tests/concurrent/` and its soak target
   (`docs/plan-architecture.md` §10, layer 3).

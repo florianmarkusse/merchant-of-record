@@ -70,10 +70,10 @@ pythonpath = ["."]
 dev = [
     "ast-grep-cli>=0.51.3",
     "hypothesis>=6.170.15",
-    "pglast>=8.9",
     "playwright>=1.65.2",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
+    "row-order[postgresql]",
     "ruff>=0.17.5",
     "vulture>=2.16",
 ]
@@ -82,6 +82,11 @@ dev = [
 # Every checkout on a machine runs the same Python (the conventions'
 # new-project.md), so a replay meets the same one.
 python-preference = "only-managed"
+
+[tool.uv.sources]
+# The row-order check (the conventions' fuzzing.md, Checks). An absolute path:
+# uv expands no `~`, and the soak's worktree lies elsewhere.
+row-order = { path = "/home/florian/Desktop/conventions", editable = true }
 
 [tool.conventions]
 # Where a process step reads the clock and makes its random source, once,

@@ -33,7 +33,7 @@ First, before 6b step 3: **the shared conventions**
 (`plan-conventions.md`), steps 1 to 5: serial replay, a test cluster
 per checkout, the transaction helper, and clock, randomness and ids that
 replay, and a proof of the order of every query's rows and of every write's
-(all built; the prover's move to the conventions is still to do), then the
+(all built; the prover is the conventions' `row_order` package), then the
 scheduler for parallel runs (`plan-replay.md`). 6b's
 remaining steps are then written under these rules. Its step 6 runs beside
 the slices.
