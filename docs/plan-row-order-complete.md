@@ -10,10 +10,12 @@ rules that stay live in `~/Desktop/conventions/fuzzing.md` and `AGENTS.md`.
 
 ## Where this stands
 
-The plan is written; no implementation step has started yet. Nothing is
+Step 1 is done: `Code.runs_migrations` supports psycopg's `execute` and
+multiple folders per runner file, and `row_order.postgresql.migration_refusals`
+is implemented and tested in `~/Desktop/conventions/row_order/`. Nothing is
 deployed (there is no server).
 
-**Next: step 1, PostgreSQL migrations in `~/Desktop/conventions/row_order/`.**
+**Next: step 2, squash migrations and remove `src/mor/db/migrate.py` from `UNREADABLE`.**
 
 - `tests/row_order/test_row_order.py` currently passes (`2 passed`) with 4
   echo paths in `IGNORED` and 5 files in `UNREADABLE`:
