@@ -9,7 +9,8 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 
 Steps 1 to 3 and 4a to 4e are built and pushed, and 4f but for the prover's
 move to the conventions; nothing is deployed, there is no server. **Next:
-that move** (4f, its design to be agreed first); then step 5, the scheduler.
+that move** (4f, designed: a shared package that also reads SQLite); then
+step 5, the scheduler.
 
 - Not done from here: `recruitment` gets the two test cluster rules of
   `postgresql.md` when that project is next updated (its
@@ -337,14 +338,43 @@ With only echo's files ignored, `use_other_plans` and `REPLAY_OTHER_PLANS`
 are gone; the replay runs differ by `PYTHONHASHSEED` only (`plan-replay.md`,
 The replay check).
 
-Still to do in 4f: the prover moves to the conventions with a reader for SQLite's schema
-(`PRAGMA table_info`, `index_list`, `index_xinfo`): `pglast` parses all 130 SQL
-literals of news-check and all 79 of profile-manager (01-Dec-2026; the proof
-itself is not tried there). SQLite allows NULL in some primary keys and its
-collations can tie (`NOCASE`), so a key counts only with its columns not
-NULL and one collation in sort and index. Those two projects convert in
-sessions of their own, which is when their `reverse_unordered_selects`
-goes.
+**Still to do in 4f: the prover moves to the conventions** (design agreed
+02-Dec-2026), so every project, on PostgreSQL or SQLite, proves the same
+rules with the same code:
+
+- **A package of its own.** `tests/row_order/` becomes `row_order/` in
+  `~/Desktop/conventions`, importing nothing of `mor`. A project takes it
+  as a dev dependency by uv path, beside `pglast` (GPL-3, a dev dependency
+  only, never shipped). It is the first Python code a project imports from
+  the conventions.
+- **What stays in a project:** one thin test that hands the package a
+  connection to the migrated test database, the files to read, and its
+  `IGNORED` and `UNREADABLE` lists as plain data. Here that is
+  `tests/row_order/test_row_order.py`, slimmed; the labelled cases of
+  `test_proof.py` move with the package and run in its own tests.
+- **Reading the SQL** (`source.py`) becomes shared: it takes the project's
+  placeholder style (`%s`, `%(name)s` for psycopg; `?`, `:name` for SQLite)
+  and turns each into `$n` before `pglast` parses it. The schema reader
+  takes a plain connection, not `mor.db.connect.Connection`.
+- **SQLite's schema** comes from `PRAGMA table_info`, `index_list` and
+  `index_xinfo`. A key counts only with no column that may be NULL
+  (SQLite allows NULL in some primary keys) and one collation in sort and
+  index (`NOCASE` ties).
+- **Write order on SQLite:** it locks the whole database, so the lock
+  rules have nothing to hold there. Every insert into a rowid table takes
+  the next rowid, so an `INSERT … SELECT` of several rows into one sorts
+  its rows without ties, where PostgreSQL's rule is that it draws nothing
+  from a sequence. Its triggers are all for each row, so each one's SQL
+  only checks and raises.
+- **Scope:** this project switches to the package in the same change and
+  passes every check as before. news-check and profile-manager convert in
+  sessions of their own, which is when their `reverse_unordered_selects`
+  goes; `pglast` parses all 130 SQL literals of news-check and all 79 of
+  profile-manager (01-Dec-2026; the proof itself is not tried there).
+  profile-manager's `campaign_members_same_account` (migration 003) is
+  the first SQLite trigger it reads.
+- The conventions' `fuzzing.md`, Checks, then names the package and how
+  a project wires it in.
 
 ## 5. The scheduler
 
