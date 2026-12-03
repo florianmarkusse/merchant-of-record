@@ -118,6 +118,28 @@ only-transaction-begins-or-commits = [
     # Its fake commits by hand until it goes with the echo flow (6c).
     "src/mor/fakes/echo.py",
 ]
+# Ids from `uuid.uuid7()`, until they go with the echo flow (6c).
+no-uuid7-from-the-wall-clock = [
+    "src/mor/echo/flow.py",
+    "src/mor/echo/inbound.py",
+    "src/mor/fakes/echo.py",
+    "tests/echo/test_inbound.py",
+]
+# Races run side by side, until each goes onto the scheduler or is pinned as
+# a two-connection test (step 5); `tests/concurrent/run.py` is the parallel
+# run's driver.
+one-task-at-a-time = [
+    "tests/api/test_merchant_api.py",
+    "tests/checkout/test_quote_concurrency.py",
+    "tests/concurrent/run.py",
+    "tests/db/test_migrate.py",
+    "tests/db/test_newest.py",
+    "tests/flow/test_concurrent_workers.py",
+    "tests/flow/test_payment_flow_fuzz.py",
+    "tests/ledger/test_store.py",
+    "tests/messaging/test_wake.py",
+    "tests/payments/test_payment_flow.py",
+]
 # Positional `%s` with a tuple, written before the shared rule; converted as
 # each file is touched.
 named-placeholders = [

@@ -1,8 +1,0 @@
-id: no-uuid7-from-the-wall-clock
-valid:
-  - "order_id = OrderId(new_uuid7(now, rng))"
-  - "order_id = uuid.UUID(text)"
-  - "from uuid import UUID"
-invalid:
-  - "order_id = OrderId(uuid.uuid7())"
-  - "from uuid import uuid7"

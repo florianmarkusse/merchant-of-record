@@ -92,8 +92,8 @@ Replay as `plan-replay.md`, Serial fuzzers. Besides it: managed Python
 only (`pyproject.toml`); sequences restarted by `empty_tables`
 (`tests/helpers.py`, held by `tests/test_helpers.py`); no profile timed
 (`tests/test_hypothesis_profiles.py`); the schema test
-(`tests/db/test_schema.py`); the candidate `no-module-state`, copied
-into `ast-grep/`; and the shared `no-select-star`. Each was tried by
+(`tests/db/test_schema.py`); and the shared `no-module-state` and
+`no-select-star`. Each was tried by
 planting what it must catch.
 
 ## 2. The test cluster (built)
@@ -209,8 +209,9 @@ as `plan-architecture.md` §10.
 **4c. Randomness and ids (built).** The entry point makes `rng` beside `now`, per step (a request, a
 worker's turn), and passes it down: `random.SystemRandom()` in prod. Ids
 are `new_uuid7(now, rng)` (`mor.ids`), API keys, the buyer's token and the
-seed's secrets come from `rng` too. `no-uuid7-from-the-wall-clock` is
-copied.
+seed's secrets come from `rng` too. The shared
+`no-uuid7-from-the-wall-clock` holds it; the echo files are in its
+`ignores` until 6c.
 
 - `append_fact` makes the message's id, so nearly every function with a
   `now` that writes has an `rng` after it. `run_steps` hands it to every
@@ -372,11 +373,12 @@ not tried there.
 
 ## 5. The scheduler
 
-`plan-replay.md`, Parallel runs, and the shipment run moved onto it. Then
-`one-task-at-a-time` is copied; its `ignores` are the scheduler's tests and
-what is still to convert. 15 findings in 9 files, all tests, among them
+`plan-replay.md`, Parallel runs, and the shipment run moved onto it. The
+shared `one-task-at-a-time` holds what is left: its `ignores` in
+`pyproject.toml` list 16 findings in 10 files, all tests, among them
 `tests/concurrent/run.py` and the payment fuzzer's double submit. Each
-goes onto the scheduler or is pinned as a two-connection test.
+goes onto the scheduler or is pinned as a two-connection test, and leaves
+the list; the scheduler's own tests stay on it.
 
 The fake PSP pushes its webhook inside its own transaction
 (`fakes/psp.py`, `_record_event` and `handle_redeliver`), an outside call
