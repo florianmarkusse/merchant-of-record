@@ -522,6 +522,7 @@ dev = [
     { name = "pytest" },
     { name = "row-order", extra = ["postgresql"] },
     { name = "ruff" },
+    { name = "schema-check", extra = ["postgresql"] },
     { name = "vulture" },
 ]
 
@@ -548,6 +549,7 @@ dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "row-order", extras = ["postgresql"], editable = "/home/florian/Desktop/conventions" },
     { name = "ruff", specifier = ">=0.17.5" },
+    { name = "schema-check", extras = ["postgresql"], editable = "/home/florian/Desktop/conventions/schema-check" },
     { name = "vulture", specifier = ">=2.16" },
 ]
 
@@ -878,6 +880,7 @@ dev = [
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.6" },
+    { name = "schema-check", editable = "../conventions/schema-check" },
 ]
 
 [[package]]
@@ -904,6 +907,20 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/4b/9d/18ba9730addfc7554c70d6f171fb8dc2c08e774d9fb2b98e7946ef845c59/ruff-0.17.6-py3-none-win_amd64.whl", hash = "sha256:9cd2fd9923e9806b8b6b67a3469e2258e84bd4d21e45d5a1a690afdfb9c8e57d", size = 10365847, upload-time = "2026-11-19T15:56:23.582Z" },
     { url = "https://files.pythonhosted.org/packages/70/8a/59c33e2a64a4f9672f7f842a0dc522915cfbbaffd13d37d0cec57d1c5c5d/ruff-0.17.6-py3-none-win_arm64.whl", hash = "sha256:d8b14e1473dc86ab9069cf7a2ba5041dc012f59110201844ed04cfddf07055a0", size = 9926224, upload-time = "2026-11-19T15:56:25.269Z" },
 ]
+
+[[package]]
+name = "schema-check"
+version = "0.1.0"
+source = { editable = "/home/florian/Desktop/conventions/schema-check" }
+
+[package.optional-dependencies]
+postgresql = [
+    { name = "psycopg" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "psycopg", marker = "extra == 'postgresql'", specifier = ">=3.3.9" }]
+provides-extras = ["postgresql"]
 
 [[package]]
 name = "segno"

@@ -73,6 +73,7 @@ dev = [
     "pytest>=9.2.0",
     "row-order[postgresql]",
     "ruff>=0.17.5",
+    "schema-check[postgresql]",
     "vulture>=2.16",
 ]
 
@@ -86,6 +87,7 @@ python-preference = "only-managed"
 # An absolute path: uv expands no `~`, and the soak's worktree lies elsewhere.
 row-order = { path = "/home/florian/Desktop/conventions", editable = true }
 module-state = { path = "/home/florian/Desktop/conventions/module-state", editable = true }
+schema-check = { path = "/home/florian/Desktop/conventions/schema-check", editable = true }
 
 [tool.conventions]
 # Where a process step reads the clock and makes its random source, once,

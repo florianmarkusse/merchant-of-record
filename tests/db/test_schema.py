@@ -1,73 +1,49 @@
-"""The migrated schema keeps the Storage rules of the shared conventions: no
-column default reads the clock, and every timestamp column is `timestamptz`.
-The closed sets are in `test_enums.py`. The fakes' schema is held to the same
-rules."""
+"""The migrated schema keeps the Storage rules of the shared conventions
+(postgresql.md, Schema Test). The fakes' schema is held to the same rules."""
 
 import asyncio
-import re
-from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Final
 
-from psycopg.rows import class_row
+from schema_check.postgresql import assert_postgresql_schema_async
 
 from mor.db.connect import connect
+from mor.db.enums import DATABASE_ENUMS
 
 
-# Every way a default can read the clock, as PostgreSQL prints it back.
-# `'now'::text::timestamptz` reads it on every insert; `uuidv7()` carries it.
-READS_THE_CLOCK = re.compile(
-    r"\bnow\(|\bclock_timestamp\(|\b(statement|transaction)_timestamp\("
-    r"|\btimeofday\(|\bCURRENT_(TIMESTAMP|TIME|DATE)\b"
-    r"|\bLOCAL(TIME|TIMESTAMP)\b|'(now|today|tomorrow|yesterday)'|\buuidv7\(",
-    re.IGNORECASE,
+ALLOWED_BLOBS: Final = MappingProxyType[str, str](
+    {
+        "api_idempotency.request_sha256": "SHA-256 digest of the request body",
+        "api_idempotency.response": "cached raw HTTP response bytes for replay",
+        "api_key.secret_sha256": "SHA-256 digest of the API key secret",
+        "bank_inbox.body": "raw inbound bank payload bytes",
+        "carrier_inbox.body": "raw inbound carrier webhook bytes",
+        "echo_inbox.body": "raw inbound echo webhook bytes",
+        "fake_vendor.carrier_shipment.commercial_invoice": "generated PDF bytes",
+        "fake_vendor.carrier_shipment.label": "generated shipping label PDF bytes",
+        "outbox.payload": "versioned JSON fact payload (messaging.md)",
+        "psp_inbox.body": "raw inbound PSP webhook bytes",
+        "shipment_document.body": "stored shipping label / invoice PDF bytes",
+    }
+)
+ALLOWED_FLOATS: Final = MappingProxyType[str, str](
+    {
+        "quote_part.exact_denominator": "exact rational denominator for quote parts",
+        "quote_part.exact_numerator": "exact rational numerator for quote parts",
+    }
 )
 
 
-@dataclass(frozen=True, kw_only=True)
-class _Column:
-    table_schema: str
-    table_name: str
-    column_name: str
-    data_type: str
-    column_default: str | None
-
-
-def _columns(database_url: str) -> list[_Column]:
-    async def body() -> list[_Column]:
+def test_migrated_schema_holds_storage_rules(database_url: str) -> None:
+    async def body() -> None:
         async with await connect(database_url) as conn:
-            cur = await conn.cursor(row_factory=class_row(_Column)).execute(
-                """
-                SELECT table_schema, table_name, column_name, data_type,
-                       column_default
-                FROM information_schema.columns
-                WHERE table_schema IN ('public', 'fake_vendor')
-                ORDER BY table_schema, table_name, column_name
-                """
+            await assert_postgresql_schema_async(
+                conn,
+                schemas=("public", "fake_vendor"),
+                enum_schemas=("public",),
+                expected_enums=DATABASE_ENUMS,
+                allowed_blobs=ALLOWED_BLOBS,
+                allowed_floats=ALLOWED_FLOATS,
             )
-            return await cur.fetchall()
 
-    columns = asyncio.run(body())
-    assert columns, "no columns found"
-    return columns
-
-
-def test_no_column_default_reads_the_clock(database_url: str) -> None:
-    found: list[str] = []
-    for column in _columns(database_url):
-        if column.column_default is None:
-            continue
-        if READS_THE_CLOCK.search(column.column_default):
-            found.append(
-                f"{column.table_schema}.{column.table_name}.{column.column_name}:"
-                f" {column.column_default}"
-            )
-    assert found == [], "the insert passes the time, never a default"
-
-
-def test_every_timestamp_column_has_a_time_zone(database_url: str) -> None:
-    found: list[str] = []
-    for column in _columns(database_url):
-        if column.data_type == "timestamp without time zone":
-            found.append(
-                f"{column.table_schema}.{column.table_name}.{column.column_name}"
-            )
-    assert found == [], "these must be timestamptz"
+    asyncio.run(body())
