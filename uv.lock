@@ -492,6 +492,11 @@ wheels = [
 ]
 
 [[package]]
+name = "module-state"
+version = "0.1.0"
+source = { editable = "/home/florian/Desktop/conventions/module-state" }
+
+[[package]]
 name = "mor"
 version = "0.1.0"
 source = { editable = "." }
@@ -511,6 +516,7 @@ dependencies = [
 dev = [
     { name = "ast-grep-cli" },
     { name = "hypothesis" },
+    { name = "module-state" },
     { name = "playwright" },
     { name = "pyright" },
     { name = "pytest" },
@@ -536,6 +542,7 @@ requires-dist = [
 dev = [
     { name = "ast-grep-cli", specifier = ">=0.51.3" },
     { name = "hypothesis", specifier = ">=6.170.15" },
+    { name = "module-state", editable = "/home/florian/Desktop/conventions/module-state" },
     { name = "playwright", specifier = ">=1.65.2" },
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=9.2.0" },
@@ -866,6 +873,7 @@ provides-extras = ["postgresql"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "module-state", editable = "../conventions/module-state" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=9.2.0" },

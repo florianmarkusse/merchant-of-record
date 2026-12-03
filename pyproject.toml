@@ -70,6 +70,7 @@ pythonpath = ["."]
 dev = [
     "ast-grep-cli>=0.51.3",
     "hypothesis>=6.170.15",
+    "module-state",
     "playwright>=1.65.2",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
@@ -84,9 +85,10 @@ dev = [
 python-preference = "only-managed"
 
 [tool.uv.sources]
-# The row-order check (the conventions' fuzzing.md, Checks). An absolute path:
-# uv expands no `~`, and the soak's worktree lies elsewhere.
+# The row-order and module-state checks (the conventions' fuzzing.md, Checks).
+# An absolute path: uv expands no `~`, and the soak's worktree lies elsewhere.
 row-order = { path = "/home/florian/Desktop/conventions", editable = true }
+module-state = { path = "/home/florian/Desktop/conventions/module-state", editable = true }
 
 [tool.conventions]
 # Where a process step reads the clock and makes its random source, once,
