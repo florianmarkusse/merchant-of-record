@@ -66,7 +66,7 @@ pythonpath = ["."]
 [dependency-groups]
 dev = [
     "ast-grep-cli>=0.51.3",
-    "fuzz-check",
+    "fuzz-check[postgresql]",
     "hypothesis>=6.170.17",
     "module-state",
     "playwright>=1.65.2",

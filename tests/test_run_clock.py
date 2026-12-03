@@ -8,6 +8,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from fuzz_check.run_clock import (
+    assert_excused_columns_exist,
+    assert_fuzzers_check_moments,
+)
+from fuzz_check.run_clock_postgresql import known_moment_sources_async
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.port import ShipmentEventKind
@@ -119,29 +124,26 @@ def test_only_a_carriers_event_may_lie_ahead_of_the_run(
 def test_every_excused_column_exists(database_url: str) -> None:
     async def scenario() -> set[str]:
         async with await connect(database_url) as conn:
-            cur = await conn.execute("SELECT source FROM test_support.moment")
-            return {row[0] for row in await cur.fetchall()}
+            return await known_moment_sources_async(conn)
 
-    assert (AHEAD | GIVEN | WHOLE_DAYS) - asyncio.run(scenario()) == set()
+    assert_excused_columns_exist(
+        asyncio.run(scenario()),
+        ahead=AHEAD,
+        whole_days=WHOLE_DAYS,
+        given=GIVEN,
+    )
 
 
-TESTS = Path(__file__).resolve().parent
+REPO = Path(__file__).resolve().parent.parent
 # Goes with the echo flow (docs/plan-conventions.md, 6c): its fake reads the
 # wall clock.
-NOT_CONVERTED = {"flow/test_echo_flow_fuzz.py"}
+NOT_CONVERTED = frozenset({"flow/test_echo_flow_fuzz.py"})
 
 
 def test_every_fuzzer_checks_its_stored_times() -> None:
-    fuzzers: set[str] = set()
-    checking: set[str] = set()
-    for path in sorted(TESTS.rglob("test_*.py")):
-        if path == Path(__file__).resolve():
-            continue
-        text = path.read_text()
-        name = path.relative_to(TESTS).as_posix()
-        if "(RuleBasedStateMachine)" in text or "run_concurrently(" in text:
-            fuzzers.add(name)
-        if "check_moments(" in text:
-            checking.add(name)
-    assert len(fuzzers) > 5
-    assert fuzzers - checking == NOT_CONVERTED
+    assert_fuzzers_check_moments(
+        REPO,
+        extra_fuzzer_marks=("run_concurrently",),
+        not_converted=NOT_CONVERTED,
+        min_fuzzers=6,
+    )
