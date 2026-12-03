@@ -418,8 +418,9 @@ DECIMAL = re.compile(r"^\d+(\.\d+)?$")
 class Data:
     tables: dict[str, Table]
 
-    def rows(self, name: str) -> Table:
-        return self.tables[name]
+
+def table_rows(data: Data, name: str) -> Table:
+    return data.tables[name]
 
 
 @dataclass(frozen=True)
@@ -462,7 +463,7 @@ def load() -> tuple[Data, list[str]]:
 # ---------------------------------------------------------------- checks
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Known:
     """The ids each table may refer to."""
 
@@ -482,7 +483,7 @@ def where(table: str, index: int) -> str:
 
 
 def ids(data: Data, table: str, column: str) -> frozenset[str]:
-    return frozenset(row[column] for row in data.rows(table))
+    return frozenset(row[column] for row in table_rows(data, table))
 
 
 def known_ids(data: Data) -> Known:
@@ -564,7 +565,7 @@ def check_status_row(table: str, i: int, row: Row, known: Known) -> list[str]:
 def check_countries(data: Data) -> list[str]:
     errors: list[str] = []
     seen: set[str] = set()
-    for i, row in enumerate(data.rows("countries")):
+    for i, row in enumerate(table_rows(data, "countries")):
         if not ISO2.match(row["iso2"]):
             errors.append(f"{where('countries', i)}: bad iso2 {row['iso2']!r}")
         if row["iso2"] in seen:
@@ -577,7 +578,7 @@ def check_countries(data: Data) -> list[str]:
 def check_groups(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
     seen: set[str] = set()
-    for i, row in enumerate(data.rows("groups")):
+    for i, row in enumerate(table_rows(data, "groups")):
         for member in row["members"].split():
             if member not in known.iso:
                 errors.append(f"{where('groups', i)}: unknown member {member}")
@@ -589,7 +590,7 @@ def check_groups(data: Data, known: Known) -> list[str]:
 
 def check_questions(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
-    for i, row in enumerate(data.rows("questions")):
+    for i, row in enumerate(table_rows(data, "questions")):
         here = where("questions", i)
         errors.extend(one_of("questions", i, row, "kind", QUESTION_KINDS))
         errors.extend(one_of("questions", i, row, "status", QUESTION_STATUSES))
@@ -611,7 +612,7 @@ def check_questions(data: Data, known: Known) -> list[str]:
 def check_providers(data: Data) -> list[str]:
     errors: list[str] = []
     seen: set[str] = set()
-    for i, row in enumerate(data.rows("providers")):
+    for i, row in enumerate(table_rows(data, "providers")):
         errors.extend(one_of("providers", i, row, "relationship", RELATIONSHIPS))
         if row["provider"] in seen:
             errors.append(f"{where('providers', i)}: duplicate {row['provider']}")
@@ -622,7 +623,7 @@ def check_providers(data: Data) -> list[str]:
 def check_facts(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
     seen: set[tuple[str, str, str, str]] = set()
-    for i, row in enumerate(data.rows("facts")):
+    for i, row in enumerate(table_rows(data, "facts")):
         here = where("facts", i)
         errors.extend(check_status_row("facts", i, row, known))
         errors.extend(known_ref("facts", i, row, "country", known.places))
@@ -648,7 +649,7 @@ def check_inheritance(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
     for code in sorted(known.iso):
         owners: dict[FactKey, list[str]] = {}
-        for row in data.rows("facts"):
+        for row in table_rows(data, "facts"):
             group = row["country"]
             if group in known.groups and code in known.groups[group]:
                 key = (row["topic"], row["category"], row["origin"])
@@ -666,7 +667,7 @@ def check_inheritance(data: Data, known: Known) -> list[str]:
 
 def check_services(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
-    for i, row in enumerate(data.rows("services")):
+    for i, row in enumerate(table_rows(data, "services")):
         errors.extend(check_status_row("services", i, row, known))
         errors.extend(known_ref("services", i, row, "carrier", known.providers))
         errors.extend(known_ref("services", i, row, "origin", known.iso))
@@ -678,7 +679,7 @@ def check_services(data: Data, known: Known) -> list[str]:
 
 def check_rate_cards(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
-    for i, row in enumerate(data.rows("rate_cards")):
+    for i, row in enumerate(table_rows(data, "rate_cards")):
         errors.extend(check_status_row("rate_cards", i, row, known))
         errors.extend(known_ref("rate_cards", i, row, "service", known.services))
         errors.extend(one_of("rate_cards", i, row, "kind", RATE_CARD_KINDS))
@@ -698,9 +699,9 @@ def check_rate_cards(data: Data, known: Known) -> list[str]:
 def check_supersedes(data: Data, known: Known) -> list[str]:
     """A card replaces another card of the same carrier, without cycles."""
     errors: list[str] = []
-    cards = by_key(data.rows("rate_cards"), "rate_card")
-    services = by_key(data.rows("services"), "service")
-    for i, row in enumerate(data.rows("rate_cards")):
+    cards = by_key(table_rows(data, "rate_cards"), "rate_card")
+    services = by_key(table_rows(data, "services"), "service")
+    for i, row in enumerate(table_rows(data, "rate_cards")):
         here = where("rate_cards", i)
         older = row["supersedes"]
         if not older:
@@ -730,7 +731,7 @@ def check_supersedes(data: Data, known: Known) -> list[str]:
 def check_zones_and_rates(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
     card_zones: dict[str, set[str]] = {}
-    for i, row in enumerate(data.rows("zones")):
+    for i, row in enumerate(table_rows(data, "zones")):
         errors.extend(known_ref("zones", i, row, "rate_card", known.cards))
         errors.extend(known_ref("zones", i, row, "destination", known.places))
         errors.extend(one_of("zones", i, row, "status", STATUSES))
@@ -738,7 +739,7 @@ def check_zones_and_rates(data: Data, known: Known) -> list[str]:
 
     seen: set[tuple[str, str, str]] = set()
     priced: set[tuple[str, str]] = set()
-    for i, row in enumerate(data.rows("rates")):
+    for i, row in enumerate(table_rows(data, "rates")):
         priced.add((row["rate_card"], row["zone"]))
         here = where("rates", i)
         ack = row["ack"]
@@ -772,11 +773,11 @@ def check_weight_drops(data: Data) -> list[str]:
     the row must say which question asked about it, or that it is confirmed."""
     errors: list[str] = []
     lines: dict[tuple[str, str], list[tuple[Fraction, int, int]]] = {}
-    for i, row in enumerate(data.rows("rates")):
+    for i, row in enumerate(table_rows(data, "rates")):
         key = (row["rate_card"], row["zone"])
         weight = Fraction(row["weight_kg"])
         lines.setdefault(key, []).append((weight, int(row["amount_minor"]), i))
-    rows = data.rows("rates")
+    rows = table_rows(data, "rates")
     for (card, zone), points in lines.items():
         points.sort()
         for before, after in zip(points, points[1:], strict=False):
@@ -791,8 +792,8 @@ def check_weight_drops(data: Data) -> list[str]:
 
 def check_surcharges(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
-    cards = by_key(data.rows("rate_cards"), "rate_card")
-    for i, row in enumerate(data.rows("surcharges")):
+    cards = by_key(table_rows(data, "rate_cards"), "rate_card")
+    for i, row in enumerate(table_rows(data, "surcharges")):
         here = where("surcharges", i)
         errors.extend(check_status_row("surcharges", i, row, known))
         errors.extend(known_ref("surcharges", i, row, "service", known.services))
@@ -820,7 +821,7 @@ def check_surcharges(data: Data, known: Known) -> list[str]:
 
 def check_transit(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
-    for i, row in enumerate(data.rows("transit")):
+    for i, row in enumerate(table_rows(data, "transit")):
         errors.extend(check_status_row("transit", i, row, known))
         errors.extend(known_ref("transit", i, row, "service", known.services))
         errors.extend(known_ref("transit", i, row, "destination", known.places))
@@ -837,7 +838,7 @@ def check_transit(data: Data, known: Known) -> list[str]:
 def check_restrictions(data: Data, known: Known) -> list[str]:
     table = "service_restrictions"
     errors: list[str] = []
-    for i, row in enumerate(data.rows(table)):
+    for i, row in enumerate(table_rows(data, table)):
         errors.extend(check_status_row(table, i, row, known))
         errors.extend(known_ref(table, i, row, "service", known.services))
         errors.extend(known_ref(table, i, row, "category", known.categories))
@@ -866,7 +867,7 @@ def check_dates(table: str, i: int, row: Row, columns: Iterable[str]) -> list[st
 
 def check_scenarios(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
-    for i, row in enumerate(data.rows("scenarios")):
+    for i, row in enumerate(table_rows(data, "scenarios")):
         here = where("scenarios", i)
         for column in ("weight_kg", "length_cm", "width_cm", "height_cm"):
             if not DECIMAL.match(row[column]):
@@ -884,7 +885,7 @@ def check_border_charges(data: Data, known: Known) -> list[str]:
     table = "border_charges"
     errors: list[str] = []
     seen: set[tuple[str, str]] = set()
-    for i, row in enumerate(data.rows(table)):
+    for i, row in enumerate(table_rows(data, table)):
         here = where(table, i)
         errors.extend(check_status_row(table, i, row, known))
         errors.extend(known_ref(table, i, row, "country", known.places))
@@ -914,7 +915,7 @@ def as_status(value: str) -> Status:
 
 def group_members(data: Data) -> dict[str, list[str]]:
     result: dict[str, list[str]] = {}
-    for row in data.rows("groups"):
+    for row in table_rows(data, "groups"):
         result[row["group"]] = row["members"].split()
     return result
 
@@ -931,11 +932,11 @@ def resolve_facts(data: Data, code: str) -> dict[FactKey, Resolved]:
     """Facts for one country: its own rows win over rows set on one of its groups."""
     mine = set(groups_of(data, code))
     result: dict[FactKey, Resolved] = {}
-    for row in data.rows("facts"):
+    for row in table_rows(data, "facts"):
         if row["country"] in mine:
             key = (row["topic"], row["category"], row["origin"])
             result.setdefault(key, Resolved(row, row["country"]))
-    for row in data.rows("facts"):
+    for row in table_rows(data, "facts"):
         if row["country"] == code:
             result[(row["topic"], row["category"], row["origin"])] = Resolved(row, "")
     return result
@@ -950,7 +951,7 @@ def zone_row(data: Data, card: str, code: str) -> Row | None:
     """The zones row that maps a country to a zone of a card, directly or by group."""
     mine = groups_of(data, code)
     via_group: Row | None = None
-    for row in data.rows("zones"):
+    for row in table_rows(data, "zones"):
         if row["rate_card"] != card:
             continue
         if row["destination"] == code:
@@ -974,7 +975,7 @@ def surcharges_for(data: Data, card: Row) -> list[Row]:
     """
     service = [
         row
-        for row in data.rows("surcharges")
+        for row in table_rows(data, "surcharges")
         if row["service"] == card["service"]
         and row["rate_card"] in ("", card["rate_card"])
     ]
@@ -991,7 +992,7 @@ def surcharges_for(data: Data, card: Row) -> list[Row]:
 
 def rate_for(data: Data, card: str, zone: str, weight: str) -> Row | None:
     wanted = Fraction(weight)
-    for row in data.rows("rates"):
+    for row in table_rows(data, "rates"):
         if (
             row["rate_card"] == card
             and row["zone"] == zone
@@ -1053,7 +1054,7 @@ def usd_text(row: Row, currency: str) -> str:
 
 def weights_of(data: Data, card: str) -> list[str]:
     found: list[str] = []
-    for row in data.rows("rates"):
+    for row in table_rows(data, "rates"):
         if row["rate_card"] == card and row["weight_kg"] not in found:
             found.append(row["weight_kg"])
     found.sort(key=Fraction)
@@ -1062,7 +1063,7 @@ def weights_of(data: Data, card: str) -> list[str]:
 
 def zones_of(data: Data, card: str) -> list[str]:
     found: list[str] = []
-    for row in data.rows("rates"):
+    for row in table_rows(data, "rates"):
         if row["rate_card"] == card and row["zone"] not in found:
             found.append(row["zone"])
     return found
@@ -1077,17 +1078,19 @@ def by_key(table: Table, key: str) -> dict[str, Row]:
 
 def status_counts(data: Data) -> dict[Status, int]:
     counts: dict[Status, int] = {status: 0 for status in STATUSES}
-    for row in data.rows("facts"):
+    for row in table_rows(data, "facts"):
         counts[as_status(row["status"])] += 1
     return counts
 
 
 def researched_countries(data: Data) -> list[Row]:
     """Countries with at least one fact of their own or from a legal group."""
-    legal = {row["group"] for row in data.rows("groups") if row["kind"] == "legal"}
-    own = {row["country"] for row in data.rows("facts")}
+    legal = {
+        row["group"] for row in table_rows(data, "groups") if row["kind"] == "legal"
+    }
+    own = {row["country"] for row in table_rows(data, "facts")}
     result: list[Row] = []
-    for row in data.rows("countries"):
+    for row in table_rows(data, "countries"):
         code = row["iso2"]
         if code in own:
             result.append(row)
@@ -1144,7 +1147,7 @@ STATUS_RANK: dict[Status, int] = {
 def check_landed_rates(data: Data, known: Known) -> list[str]:
     errors: list[str] = []
     bands: dict[tuple[str, str, str], list[Row]] = {}
-    for i, row in enumerate(data.rows("landed_rates")):
+    for i, row in enumerate(table_rows(data, "landed_rates")):
         here = where("landed_rates", i)
         errors.extend(check_status_row("landed_rates", i, row, known))
         errors.extend(known_ref("landed_rates", i, row, "country", known.places))
@@ -1218,7 +1221,7 @@ PAYER_SHORT: dict[Payer, str] = {
 }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Part:
     """One line of an all-in total, in exact US cents (display only)."""
 
@@ -1229,7 +1232,7 @@ class Part:
     kind: PartKind
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Landed:
     """One duty, fee or tax on a parcel, in exact US cents (display only)."""
 
@@ -1247,7 +1250,7 @@ class Border:
     note: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class AllIn:
     card: Row
     zone: str
@@ -1260,30 +1263,37 @@ class AllIn:
     duty_paid: DutyPaid
     status: Status
 
-    def total(self) -> Fraction:
-        total = Fraction(0)
-        for part in self.parts:
-            if part.cents is not None:
-                total += part.cents
-        return total
 
-    def complete(self) -> bool:
-        return all(part.cents is not None for part in self.parts)
+def all_in_total(result: AllIn) -> Fraction:
+    total = Fraction(0)
+    for part in result.parts:
+        if part.cents is not None:
+            total += part.cents
+    return total
 
-    def landed_total(self) -> Fraction:
-        """Carrier total plus every duty, fee and tax, whoever pays it."""
-        total = self.total()
-        for line in self.landed:
-            if line.cents is not None:
-                total += line.cents
-        return total
 
-    def landed_complete(self) -> bool:
-        return self.complete() and all(line.cents is not None for line in self.landed)
+def all_in_complete(result: AllIn) -> bool:
+    return all(part.cents is not None for part in result.parts)
 
-    def buyer_pays(self) -> bool:
-        """Duties would be collected from the buyer at the door."""
-        return self.border.outcome == "charged" and self.duty_paid == "no"
+
+def landed_total(result: AllIn) -> Fraction:
+    """Carrier total plus every duty, fee and tax, whoever pays it."""
+    total = all_in_total(result)
+    for line in result.landed:
+        if line.cents is not None:
+            total += line.cents
+    return total
+
+
+def landed_complete(result: AllIn) -> bool:
+    return all_in_complete(result) and all(
+        line.cents is not None for line in result.landed
+    )
+
+
+def buyer_pays(result: AllIn) -> bool:
+    """Duties would be collected from the buyer at the door."""
+    return result.border.outcome == "charged" and result.duty_paid == "no"
 
 
 def at_border(landed: Iterable[Landed]) -> Fraction | None:
@@ -1351,7 +1361,7 @@ def border_row(data: Data, code: str, category: str) -> Row | None:
     categories = [category, ""] if category else [""]
     for place in places:
         for wanted in categories:
-            for row in data.rows("border_charges"):
+            for row in table_rows(data, "border_charges"):
                 if row["country"] == place and row["category"] == wanted:
                     return row
     return None
@@ -1440,7 +1450,7 @@ def landed_rate(
     categories = [category, ""] if category else [""]
     for place in places:
         for wanted in categories:
-            for row in data.rows("landed_rates"):
+            for row in table_rows(data, "landed_rates"):
                 if (
                     row["country"] != place
                     or row["category"] != wanted
@@ -1489,11 +1499,11 @@ def landed_lines(
         if not decided:
             lines.append(
                 Landed(
-                    charge,
-                    None,
-                    worst((status, "unverified")),
-                    payer,
-                    "limit includes freight, which is not known",
+                    charge=charge,
+                    cents=None,
+                    status=worst((status, "unverified")),
+                    payer=payer,
+                    note="limit includes freight, which is not known",
                 )
             )
             duties_known = False
@@ -1521,7 +1531,13 @@ def landed_lines(
             else:
                 duties += cents
         lines.append(
-            Landed(charge, cents, status, payer, "; ".join(t for t in (how, note) if t))
+            Landed(
+                charge=charge,
+                cents=cents,
+                status=status,
+                payer=payer,
+                note="; ".join(t for t in (how, note) if t),
+            )
         )
     return lines
 
@@ -1539,11 +1555,11 @@ def agree_with_border(landed: list[Landed], border: Border) -> list[Landed]:
     for line in landed:
         result.append(
             Landed(
-                line.charge,
-                line.cents,
-                worst((line.status, "unverified")),
-                line.payer,
-                f"{line.note}; border_charges.csv says the border is {said} here",
+                charge=line.charge,
+                cents=line.cents,
+                status=worst((line.status, "unverified")),
+                payer=line.payer,
+                note=f"{line.note}; border_charges.csv says the border is {said} here",
             )
         )
     return result
@@ -1631,7 +1647,7 @@ def all_in(data: Data, card: Row, code: str, scenario: Row) -> AllIn | None:
     if mapping is None:
         return None
     zone = mapping["zone"]
-    service = by_key(data.rows("services"), "service")[card["service"]]
+    service = by_key(table_rows(data, "services"), "service")[card["service"]]
     chargeable = chargeable_kg(service, scenario)
     billed = billed_weight(data, name, chargeable)
     if billed is None:
@@ -1677,7 +1693,13 @@ def all_in(data: Data, card: Row, code: str, scenario: Row) -> AllIn | None:
     border_amount = at_border(landed)
 
     parts: list[Part] = [
-        Part("freight", freight, freight_status, freight_note, "freight")
+        Part(
+            label="freight",
+            cents=freight,
+            status=freight_status,
+            note=freight_note,
+            kind="freight",
+        )
     ]
     fuel_base = freight
     fuel_notes: list[str] = []
@@ -1704,31 +1726,45 @@ def all_in(data: Data, card: Row, code: str, scenario: Row) -> AllIn | None:
             how = f"{how}; fuel on it unknown".lstrip("; ")
         parts.append(
             Part(
-                row["surcharge"],
-                cents,
-                status,
-                "; ".join(t for t in (how, note) if t),
-                "duty_fee" if trigger == "duties_paid" else "fee",
+                label=row["surcharge"],
+                cents=cents,
+                status=status,
+                note="; ".join(t for t in (how, note) if t),
+                kind="duty_fee" if trigger == "duties_paid" else "fee",
             )
         )
     if card["fuel"] == "included":
         fuel = Part(
-            "fuel", Fraction(0), card_status, "included in the card's prices", "fuel"
+            label="fuel",
+            cents=Fraction(0),
+            status=card_status,
+            note="included in the card's prices",
+            kind="fuel",
         )
     elif fuel_row is None:
-        fuel = Part("fuel", None, "to_fetch", "no fuel row for this service", "fuel")
+        fuel = Part(
+            label="fuel",
+            cents=None,
+            status="to_fetch",
+            note="no fuel row for this service",
+            kind="fuel",
+        )
     elif fuel_rate is None:
         fuel = Part(
-            "fuel", None, as_status(fuel_row["status"]), "rate not known", "fuel"
+            label="fuel",
+            cents=None,
+            status=as_status(fuel_row["status"]),
+            note="rate not known",
+            kind="fuel",
         )
     else:
         on = "freight" + "".join(f" + {n}" for n in fuel_notes)
         fuel = Part(
-            "fuel",
-            fuel_base * fuel_rate,
-            as_status(fuel_row["status"]),
-            f"{fuel_row['rate_percent']}% of {on}",
-            "fuel",
+            label="fuel",
+            cents=fuel_base * fuel_rate,
+            status=as_status(fuel_row["status"]),
+            note=f"{fuel_row['rate_percent']}% of {on}",
+            kind="fuel",
         )
     parts.insert(1, fuel)
 
@@ -1749,11 +1785,11 @@ def all_in(data: Data, card: Row, code: str, scenario: Row) -> AllIn | None:
 
 
 def all_in_text(result: AllIn) -> str:
-    prefix = "" if result.complete() else "≥ "
-    text = f"{prefix}US${whole_dollars(result.total()):,}"
+    prefix = "" if all_in_complete(result) else "≥ "
+    text = f"{prefix}US${whole_dollars(all_in_total(result)):,}"
     if result.card["vat"] == "included":
         text = f"{text} incl. VAT"
-    if result.buyer_pays():
+    if buyer_pays(result):
         return f"{text} DAP"
     if result.border.outcome != "free" and result.duty_paid == "unknown":
         return f"{text} DDP?"
@@ -1795,14 +1831,14 @@ def all_in_title(result: AllIn) -> str:
     lines.append(f"border: {result.border.outcome}, {result.border.note}")
     lines.append(f"duty-paid by this service: {result.duty_paid}")
     lines.append(f"VAT in the card's prices: {VAT_TEXT[vat_of(result.card)]}")
-    if result.buyer_pays():
+    if buyer_pays(result):
         lines.append("DAP: the buyer would pay duties or tax at the door")
     return "\n".join(lines)
 
 
 def provider_kind(data: Data, card: Row) -> str:
-    service = by_key(data.rows("services"), "service")[card["service"]]
-    return by_key(data.rows("providers"), "provider")[service["carrier"]]["kind"]
+    service = by_key(table_rows(data, "services"), "service")[card["service"]]
+    return by_key(table_rows(data, "providers"), "provider")[service["carrier"]]["kind"]
 
 
 def usable_benchmark(data: Data, result: AllIn) -> bool:
@@ -1811,7 +1847,7 @@ def usable_benchmark(data: Data, result: AllIn) -> bool:
         return False
     if result.card["status"] not in ("verified", "secondary"):
         return False
-    if not result.complete() or result.buyer_pays():
+    if not all_in_complete(result) or buyer_pays(result):
         return False
     return not (result.border.outcome != "free" and result.duty_paid != "yes")
 
@@ -1841,10 +1877,10 @@ def break_even(express: AllIn, benchmark: AllIn) -> Discount:
     """
     fuel = express.fuel_rate if express.fuel_rate is not None else Fraction(0)
     freight_and_fuel = express.freight * (1 + fuel)
-    rest = express.total() - freight_and_fuel
-    target = benchmark.total()
-    at_least = not express.complete()
-    if express.total() <= target:
+    rest = all_in_total(express) - freight_and_fuel
+    target = all_in_total(benchmark)
+    at_least = not all_in_complete(express)
+    if all_in_total(express) <= target:
         return Discount("cheaper", Fraction(0), at_least)
     if target <= rest:
         return Discount("unreachable", Fraction(0), at_least)
@@ -1898,7 +1934,9 @@ def ended_on(card: Row, today: date) -> str | None:
 
 def current_cards(data: Data, today: date) -> list[Row]:
     """Cards not past their end of validity."""
-    return [card for card in data.rows("rate_cards") if ended_on(card, today) is None]
+    return [
+        card for card in table_rows(data, "rate_cards") if ended_on(card, today) is None
+    ]
 
 
 def superseded_by(data: Data, card: Row, code: str, today: date) -> Row | None:
@@ -1935,7 +1973,7 @@ def cheapest_benchmark(results: Iterable[AllIn | None], data: Data) -> AllIn | N
     for result in results:
         if result is None or not usable_benchmark(data, result):
             continue
-        if best is None or result.total() < best.total():
+        if best is None or all_in_total(result) < all_in_total(best):
             best = result
     return best
 
@@ -2027,7 +2065,7 @@ def section_legend(data: Data) -> htpy.Element:
 
 
 def section_overview(data: Data) -> htpy.Element:
-    topics = by_key(data.rows("topics"), "topic")
+    topics = by_key(table_rows(data, "topics"), "topic")
     head = htpy.tr[
         htpy.th["Code"],
         htpy.th["Country"],
@@ -2079,8 +2117,8 @@ def section_overview(data: Data) -> htpy.Element:
 
 
 def section_details(data: Data) -> htpy.Element:
-    topics = by_key(data.rows("topics"), "topic")
-    order = {row["topic"]: i for i, row in enumerate(data.rows("topics"))}
+    topics = by_key(table_rows(data, "topics"), "topic")
+    order = {row["topic"]: i for i, row in enumerate(table_rows(data, "topics"))}
     blocks: list[htpy.Node] = []
     for country in researched_countries(data):
         code = country["iso2"]
@@ -2153,7 +2191,7 @@ def rows_waiting(data: Data) -> dict[str, int]:
     """How many data rows point to each question."""
     waiting: dict[str, int] = {}
     for table in QUESTION_LINKED_TABLES:
-        for row in data.rows(table):
+        for row in table_rows(data, table):
             question = row.get("question", "")
             if question:
                 waiting[question] = waiting.get(question, 0) + 1
@@ -2181,7 +2219,7 @@ def urgency(question: Row) -> tuple[int, str, str]:
 def todo_items(data: Data, today: date) -> list[TodoItem]:
     waiting = rows_waiting(data)
     items: list[TodoItem] = []
-    for question in data.rows("questions"):
+    for question in table_rows(data, "questions"):
         if not is_open(question):
             continue
         due = question["due_on"]
@@ -2206,7 +2244,7 @@ def next_step(question: Row) -> str:
     return step
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Contact:
     provider: Row
     questions: list[Row]  # every question that names this provider
@@ -2217,9 +2255,9 @@ class Contact:
 
 def contacts(data: Data) -> list[Contact]:
     result: list[Contact] = []
-    for provider in data.rows("providers"):
+    for provider in table_rows(data, "providers"):
         mine: list[Row] = []
-        for question in data.rows("questions"):
+        for question in table_rows(data, "questions"):
             if provider["provider"] in question["providers"].split():
                 mine.append(question)
         last_sent = ""
@@ -2239,7 +2277,15 @@ def contacts(data: Data) -> list[Contact]:
             step = "Nothing open"
         else:
             step = "No question written"
-        result.append(Contact(provider, mine, last_sent, answered, step))
+        result.append(
+            Contact(
+                provider=provider,
+                questions=mine,
+                last_sent=last_sent,
+                answered=answered,
+                next_step=step,
+            )
+        )
     return result
 
 
@@ -2355,7 +2401,7 @@ def section_contacts(data: Data) -> htpy.Element:
 def section_questions(data: Data) -> htpy.Element:
     waiting = rows_waiting(data)
     rows: list[htpy.Node] = []
-    for row in data.rows("questions"):
+    for row in table_rows(data, "questions"):
         rows.append(
             htpy.tr[
                 htpy.td[row["question"]],
@@ -2448,7 +2494,7 @@ def section_compare(data: Data, today: date) -> htpy.Element:
 
 
 def country_label(data: Data, code: str) -> str:
-    return f"{code} {by_key(data.rows('countries'), 'iso2')[code]['name']}"
+    return f"{code} {by_key(table_rows(data, 'countries'), 'iso2')[code]['name']}"
 
 
 def all_in_grid(
@@ -2484,7 +2530,7 @@ def coverage_gaps(data: Data, cards: list[Row], today: date) -> list[tuple[Row, 
 
 def section_older(data: Data, today: date) -> htpy.Element:
     rows: list[htpy.Node] = []
-    for card in data.rows("rate_cards"):
+    for card in table_rows(data, "rate_cards"):
         ended = ended_on(card, today)
         if ended is not None:
             rows.append(
@@ -2500,7 +2546,7 @@ def section_older(data: Data, today: date) -> htpy.Element:
             places = sorted(
                 {
                     row["destination"]
-                    for row in data.rows("zones")
+                    for row in table_rows(data, "zones")
                     if row["rate_card"] == newer["rate_card"]
                 }
             )
@@ -2535,7 +2581,7 @@ def section_all_in(data: Data, today: date) -> htpy.Element:
     cards = all_in_cards(data, today)
     express = [c for c in cards if c["rate_card"] in BREAK_EVEN_CARDS]
     blocks: list[htpy.Node] = []
-    for scenario in data.rows("scenarios"):
+    for scenario in table_rows(data, "scenarios"):
         grid = all_in_grid(data, scenario, cards, today)
         head = htpy.tr[
             htpy.th["Destination"],
@@ -2673,7 +2719,7 @@ def section_all_in(data: Data, today: date) -> htpy.Element:
     ]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Item:
     """One amount in a breakdown cell, in exact US cents (display only)."""
 
@@ -2699,7 +2745,7 @@ def item_lines(items: Iterable[Item]) -> list[str]:
 
 def part_items(result: AllIn, kinds: tuple[PartKind, ...]) -> list[Item]:
     return [
-        Item(part.label, part.cents, part.status, part.note)
+        Item(label=part.label, cents=part.cents, status=part.status, note=part.note)
         for part in result.parts
         if part.kind in kinds
     ]
@@ -2708,10 +2754,10 @@ def part_items(result: AllIn, kinds: tuple[PartKind, ...]) -> list[Item]:
 def landed_items(result: AllIn, charges: tuple[Charge, ...]) -> list[Item]:
     return [
         Item(
-            f"{line.charge} ({PAYER_TEXT[line.payer]})",
-            line.cents,
-            line.status,
-            line.note,
+            label=f"{line.charge} ({PAYER_TEXT[line.payer]})",
+            cents=line.cents,
+            status=line.status,
+            note=line.note,
         )
         for line in result.landed
         if line.charge in charges
@@ -2746,8 +2792,8 @@ def sum_cell(items: list[Item], suffix: str = "") -> htpy.Element:
 
 
 def landed_total_text(result: AllIn) -> str:
-    prefix = "" if result.landed_complete() else "≥ "
-    return f"{prefix}{usd_cents_text(result.landed_total())}"
+    prefix = "" if landed_complete(result) else "≥ "
+    return f"{prefix}{usd_cents_text(landed_total(result))}"
 
 
 def landed_status(result: AllIn) -> Status:
@@ -2769,7 +2815,7 @@ LANDED_COLUMNS: tuple[str, ...] = (
 def section_landed(data: Data, today: date) -> htpy.Element:
     cards = all_in_cards(data, today)
     blocks: list[htpy.Node] = []
-    for scenario in data.rows("scenarios"):
+    for scenario in table_rows(data, "scenarios"):
         grid = all_in_grid(data, scenario, cards, today)
         rows: list[htpy.Node] = []
         for code, results in zip(ALL_IN_DESTINATIONS, grid, strict=True):
@@ -2866,7 +2912,7 @@ def section_landed(data: Data, today: date) -> htpy.Element:
 
 def section_border_rules(data: Data) -> htpy.Element:
     rows: list[htpy.Node] = []
-    for row in data.rows("border_charges"):
+    for row in table_rows(data, "border_charges"):
         limit = (
             money(int(row["above_minor"]), row["currency"])
             if row["rule"] == "above"
@@ -2908,8 +2954,8 @@ def section_border_rules(data: Data) -> htpy.Element:
 
 
 def section_carriers(data: Data) -> htpy.Element:
-    providers = data.rows("providers")
-    services = data.rows("services")
+    providers = table_rows(data, "providers")
+    services = table_rows(data, "services")
     provider_rows = [
         htpy.tr[
             htpy.td[p["provider"]],
@@ -3003,13 +3049,13 @@ def offer_text(card: Row) -> str:
 
 def section_rate_cards(data: Data) -> htpy.Element:
     blocks: list[htpy.Node] = []
-    for card in data.rows("rate_cards"):
+    for card in table_rows(data, "rate_cards"):
         name = card["rate_card"]
         currency = card["currency"]
         zones = zones_of(data, name)
         members: dict[str, list[str]] = {}
         assumed: list[Row] = []
-        for row in data.rows("zones"):
+        for row in table_rows(data, "zones"):
             if row["rate_card"] == name:
                 members.setdefault(row["zone"], []).append(row["destination"])
                 if row["status"] != "verified":
@@ -3099,7 +3145,7 @@ def section_rate_cards(data: Data) -> htpy.Element:
 
 def section_surcharges(data: Data) -> htpy.Element:
     rows: list[htpy.Node] = []
-    for s in data.rows("surcharges"):
+    for s in table_rows(data, "surcharges"):
         amount = ""
         if s["rate_percent"]:
             amount = f"{s['rate_percent']}%"
@@ -3164,7 +3210,7 @@ def section_transit(data: Data) -> htpy.Element:
     services: list[str] = []
     destinations: list[str] = []
     cell: dict[tuple[str, str], Row] = {}
-    for row in data.rows("transit"):
+    for row in table_rows(data, "transit"):
         if row["service"] not in services:
             services.append(row["service"])
         if row["destination"] not in destinations:
@@ -3197,7 +3243,7 @@ def section_transit(data: Data) -> htpy.Element:
             htpy.td[r["notes"]],
             htpy.td[r["research_ref"]],
         ]
-        for r in data.rows("service_restrictions")
+        for r in table_rows(data, "service_restrictions")
     ]
     return htpy.section[
         htpy.h2(id="transit")["Transit days"],
@@ -3246,7 +3292,7 @@ def section_all_countries(data: Data) -> htpy.Element:
             htpy.td[c["market_status"]],
             htpy.td[c["status_note"]],
         ]
-        for c in data.rows("countries")
+        for c in table_rows(data, "countries")
     ]
     return htpy.section[
         htpy.details(id="countries")[
@@ -3407,7 +3453,7 @@ OVERVIEW_FIRST_FACT_COLUMN = 5  # after code, country, market status, note
 
 
 def sheet_overview(book: Workbook, data: Data) -> None:
-    topics = by_key(data.rows("topics"), "topic")
+    topics = by_key(table_rows(data, "topics"), "topic")
     sheet = book.create_sheet("Overview")
     labels = [topics[t]["label"] for t in OVERVIEW_TOPICS]
     sheet.append(["Code", "Country", "Market status", "Status note", *labels])
@@ -3568,7 +3614,7 @@ def sheet_all_in(book: Workbook, data: Data, today: date) -> None:
             + usd_rate_note()
         ]
     )
-    for scenario in data.rows("scenarios"):
+    for scenario in table_rows(data, "scenarios"):
         grid = all_in_grid(data, scenario, cards, today)
         goods = money(int(scenario["goods_value_minor"]), scenario["currency"])
         sheet.append([])
@@ -3623,7 +3669,7 @@ def sheet_landed(book: Workbook, data: Data, today: date) -> None:
         ]
     )
     bold_row(sheet, 1)
-    for scenario in data.rows("scenarios"):
+    for scenario in table_rows(data, "scenarios"):
         grid = all_in_grid(data, scenario, cards, today)
         for code, results in zip(ALL_IN_DESTINATIONS, grid, strict=True):
             for result in results:
@@ -3678,7 +3724,7 @@ def build_xlsx(data: Data, today: date) -> Workbook:
     sheet_all_in(book, data, today)
     sheet_landed(book, data, today)
     for name, columns in SCHEMA.items():
-        write_raw(book.create_sheet(name[:31]), columns, data.rows(name))
+        write_raw(book.create_sheet(name[:31]), columns, table_rows(data, name))
     return book
 
 
@@ -3716,9 +3762,9 @@ def main(argv: Sequence[str]) -> int:
     counts = status_counts(data)
     summary = ", ".join(f"{status} {n}" for status, n in counts.items())
     print(
-        f"ok: {len(data.rows('countries'))} countries, "
-        f"{len(data.rows('facts'))} facts ({summary}), "
-        f"{len(data.rows('rates'))} rates"
+        f"ok: {len(table_rows(data, 'countries'))} countries, "
+        f"{len(table_rows(data, 'facts'))} facts ({summary}), "
+        f"{len(table_rows(data, 'rates'))} rates"
     )
     match command:
         case "check":

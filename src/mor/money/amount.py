@@ -10,9 +10,12 @@ MIN_MINOR = -(2**63)
 MAX_MINOR = 2**63 - 1
 
 
+@dataclass(eq=False)
 class CurrencyMismatch(Exception):
     """Two amounts in different currencies were combined: a bug in the
     caller, never an expected failure."""
+
+    detail: str
 
 
 @dataclass(frozen=True)

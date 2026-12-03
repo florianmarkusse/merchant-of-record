@@ -5,8 +5,11 @@ from typing import Literal
 from mor.messaging.facts import MessageType
 
 
+@dataclass(eq=False)
 class WrongFact(Exception):
     """A consumer got a fact routing never sends it: a bug in routing."""
+
+    detail: str
 
 
 class ConsumerName(StrEnum):

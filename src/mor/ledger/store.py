@@ -4,16 +4,19 @@ from psycopg.rows import class_row
 
 from mor.db.connect import Connection
 from mor.db.fetch import one_row, one_value
-from mor.ids import JournalEntryId
+from mor.ids import JournalEntryId, JournalKey
 from mor.ledger.account import Account, kind_of, scope_of
 from mor.ledger.entry import JournalEntry
 from mor.money.amount import Money
 from mor.money.currency import Currency
 
 
+@dataclass(eq=False)
 class IdempotencyKeyReused(Exception):
     """One key was used for two different entries: a bug in the caller, like
     a merchant API's 409."""
+
+    idempotency_key: JournalKey
 
 
 @dataclass(frozen=True)

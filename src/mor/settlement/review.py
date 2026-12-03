@@ -149,20 +149,20 @@ class PayoutRow:
     noted_by: str | None
     noted_at: datetime | None
 
-    @property
-    def difference(self) -> Fraction:
-        return Fraction(self.difference_numerator, self.difference_denominator)
 
-    @property
-    def flagged(self) -> bool:
-        """Its credit is in the bank, yet its lines do not add up or the
-        credit is not its net: a person looks."""
-        if self.arrived_minor is None:
-            return False
-        return (
-            self.reconciliation == Reconciliation.OPEN
-            or self.arrived_minor != self.net_minor
-        )
+def payout_difference(payout: PayoutRow) -> Fraction:
+    return Fraction(payout.difference_numerator, payout.difference_denominator)
+
+
+def payout_flagged(payout: PayoutRow) -> bool:
+    """Its credit is in the bank, yet its lines do not add up or the credit
+    is not its net: a person looks."""
+    if payout.arrived_minor is None:
+        return False
+    return (
+        payout.reconciliation == Reconciliation.OPEN
+        or payout.arrived_minor != payout.net_minor
+    )
 
 
 async def payouts_of(

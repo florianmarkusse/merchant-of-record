@@ -5,6 +5,7 @@ row is a bug, so it raises instead of returning `None`.
 A read that may find nothing (a web request's id, a lookup) keeps
 `fetchone()` and handles `None` at the call site."""
 
+from dataclasses import dataclass
 from typing import LiteralString
 
 from psycopg import AsyncCursor
@@ -13,8 +14,11 @@ from psycopg.abc import Params
 from mor.db.connect import Connection
 
 
+@dataclass(eq=False)
 class MissingRow(Exception):
     """A query that must find a row found none: a bug."""
+
+    detail: str
 
 
 async def one_row[Row](cur: AsyncCursor[Row], missing: str) -> Row:

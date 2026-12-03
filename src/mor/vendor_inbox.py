@@ -28,9 +28,12 @@ class AlreadyStored:
     """The same bytes arrived before: nothing new was written."""
 
 
+@dataclass(eq=False)
 class UndecodableInbox(Exception):
     """Stored bytes the decoder cannot read. The raw row stays; the delivery
     fails visibly and is retried, so a fixed decoder handles it later."""
+
+    detail: str
 
 
 def body_sha256(body: bytes) -> str:

@@ -408,12 +408,12 @@ class ShippingRoute:
     source: PriceSource
     standing: Standing
 
-    @property
-    def key(self) -> str:
-        """What names the option it gives: the card, or the live service."""
-        if self.rate_card is not None:
-            return self.rate_card
-        return f"live:{self.service}"
+
+def route_key(route: ShippingRoute) -> str:
+    """What names the option a route gives: the card, or the live service."""
+    if route.rate_card is not None:
+        return route.rate_card
+    return f"live:{route.service}"
 
 
 @dataclass(frozen=True, kw_only=True)

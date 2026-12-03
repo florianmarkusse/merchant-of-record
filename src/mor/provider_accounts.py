@@ -4,6 +4,7 @@ setup, live accounts in prod only. Every registry checks it before a call,
 so a wrong account row can never reach a real vendor, nor a live key run
 outside prod."""
 
+from dataclasses import dataclass
 from enum import StrEnum
 
 from mor.config import Environment
@@ -17,10 +18,13 @@ class ProviderAccountKind(StrEnum):
     LIVE = "live"
 
 
+@dataclass(eq=False)
 class AccountNotAllowed(Exception):
     """An account of a kind this environment may not use: an account row or
     routing row is wrong. Raised, because it is a bug, never a vendor's
     answer."""
+
+    detail: str
 
 
 def allowed(environment: Environment, kind: ProviderAccountKind) -> bool:

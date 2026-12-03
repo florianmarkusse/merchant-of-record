@@ -50,10 +50,13 @@ APPLIER = Actor(ActorKind.SYSTEM, "echo_event_apply")
 RECEIVER = Actor(ActorKind.SYSTEM, "echo_inbox")
 
 
+@dataclass(eq=False)
 class UnknownReference(Exception):
     """An event for a job this account never sent. Only a vendor bug can
     cause it here; a real port turns it into an exception row for a person
     (plan-architecture.md §9 does this for carrier invoice lines)."""
+
+    detail: str
 
 
 @dataclass(frozen=True, kw_only=True)

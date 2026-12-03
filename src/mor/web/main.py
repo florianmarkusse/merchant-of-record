@@ -37,8 +37,11 @@ from mor.web import (
 from mor.web.staff_layout import STATIC_DIR
 
 
+@dataclass(eq=False)
 class FakesInProd(Exception):
     """The fakes were handed to a prod app: a wiring bug."""
+
+    detail: str
 
 
 @dataclass(frozen=True)

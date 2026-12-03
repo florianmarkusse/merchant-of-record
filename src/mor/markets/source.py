@@ -104,8 +104,10 @@ class SourceError:
     line_no: int  # 1 is the header; 0 is the file as a whole
     problem: str
 
-    def __str__(self) -> str:
-        return f"{self.file}.csv line {self.line_no}: {self.problem}"
+
+def error_text(error: SourceError) -> str:
+    """The error as the loader prints it."""
+    return f"{error.file}.csv line {error.line_no}: {error.problem}"
 
 
 @dataclass(frozen=True)

@@ -54,6 +54,7 @@ from mor.markets.records import (
     PerParcel,
     ServiceTier,
     Standing,
+    route_key,
 )
 from mor.markets.rules import Closed, Open, country_rules
 from mor.money.amount import Money, format_major
@@ -395,7 +396,7 @@ def _option(
     goods_value: Money,
     merchant_exact: Fraction,
 ) -> ShippingOption | NotOffered | QuoteRefusal | InputsMissing:
-    key = offer.route.key
+    key = route_key(offer.route)
     live: FromCarrier | None = None
     match offer.priced_by:
         case FromCarrier():

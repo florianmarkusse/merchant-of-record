@@ -10,9 +10,12 @@ from mor.money.amount import Money
 from mor.money.currency import Currency
 
 
+@dataclass(eq=False)
 class UnbalancedEntry(Exception):
     """An entry that breaks double-entry rules: a bug in the code that built
     it. The database refuses it too, at commit."""
+
+    detail: str
 
 
 @dataclass(frozen=True)

@@ -23,7 +23,7 @@ from mor.config import load_settings
 from mor.db.connect import connect, transaction
 from mor.markets.changes import describe_changes
 from mor.markets.records import MarketSet
-from mor.markets.source import parse, read_texts
+from mor.markets.source import error_text, parse, read_texts
 from mor.markets.store import Loaded, Unchanged, latest_load, load_market, read_market
 
 
@@ -55,12 +55,12 @@ async def _main(directory: Path, write: bool) -> int:
     texts = read_texts(directory)
     if isinstance(texts, list):
         for error in texts:
-            print(error)
+            print(error_text(error))
         return 1
     market = parse(texts)
     if isinstance(market, list):
         for error in market:
-            print(error)
+            print(error_text(error))
         print(f"{len(market)} errors: nothing loaded")
         return 1
     settings = load_settings(os.environ)

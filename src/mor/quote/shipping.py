@@ -62,6 +62,7 @@ from mor.markets.records import (
     SurchargeBasis,
     SurchargeTrigger,
     Transit,
+    route_key,
 )
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -226,7 +227,7 @@ def routes_to(market: MarketSet, destination: CountryCode) -> list[ShippingRoute
         if route.scope.group in groups and route.service not in chosen:
             chosen[route.service] = route
     ordered = list(chosen.values())
-    ordered.sort(key=lambda route: route.key)
+    ordered.sort(key=route_key)
     return ordered
 
 
@@ -335,7 +336,7 @@ def _offer(
     currency: Currency,
     on: date,
 ) -> Offer | NotOffered:
-    code = route.key
+    code = route_key(route)
     assert route.rate_card is not None, "an own_table route names its card"
     card = _card(market, route.rate_card)
     service = _service(market, card.service)
@@ -487,7 +488,7 @@ def _live_offer(
     """A carrier route: what stays ours is checked first (the service, the
     categories it carries, its maximum weight), so a carrier is never asked
     for a parcel we would not send; then the price we hold."""
-    code = route.key
+    code = route_key(route)
     service = _service(market, route.service)
     if service.status not in USABLE_STATUSES:
         return NotOffered(
@@ -533,7 +534,7 @@ def _from_carrier(
     chargeable: Fraction,
     currency: Currency,
 ) -> Offer | NotOffered:
-    code = route.key
+    code = route_key(route)
     assert latest.price is not None, "an answered lookup has its price"
     carrier_currency = latest.price.total.currency
     asked = f"the carrier's price, asked {format_moment(latest.finished_at)}"
@@ -608,7 +609,7 @@ def duty_paid_parts(
     (`at_border_exact`, in the quote currency), with fuel where it applies.
     Called only when something is paid at the border."""
     parts: list[ShipPart] = []
-    code = offer.route.key
+    code = route_key(offer.route)
     freight = Fraction(0)
     for part in offer.parts:
         if part.kind == PartKind.FREIGHT:

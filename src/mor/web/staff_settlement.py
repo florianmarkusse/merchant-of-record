@@ -49,6 +49,8 @@ from mor.settlement.review import (
     account_summaries,
     account_summary,
     exceptions_of,
+    payout_difference,
+    payout_flagged,
     payouts_of,
     resolve_exception,
     unmatched_events_of,
@@ -132,7 +134,7 @@ def render_accounts(summaries: list[AccountSummary]) -> str:
 def _difference(payout: PayoutRow) -> str:
     """The net less its lines so far: in whole minor units when it is one,
     else exactly (a PSP that counts finer than we do)."""
-    difference = payout.difference
+    difference = payout_difference(payout)
     if difference.denominator == 1:
         return _money(difference.numerator, payout.currency)
     return f"{difference} {payout.currency} minor"
@@ -149,7 +151,7 @@ def _in_bank(account_id: PspAccountId, payout: PayoutRow) -> htpy.Node:
             f", {_money(payout.arrived_minor, payout.currency)}: off by"
             f" {_money(payout.arrived_minor - payout.net_minor, payout.currency)}"
         )
-    if not payout.flagged:
+    if not payout_flagged(payout):
         return arrived
     if payout.note is not None:
         when = "" if payout.noted_at is None else format_moment(payout.noted_at)

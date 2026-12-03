@@ -7,7 +7,7 @@ from fractions import Fraction
 
 from mor.carriers.records import Parcel
 from mor.ids import CountryCode
-from mor.markets.records import MarketSet
+from mor.markets.records import MarketSet, route_key
 from mor.money.currency import Currency
 from mor.quote.groups import PartKind
 from mor.quote.shipping import (
@@ -43,7 +43,7 @@ def _offers(
         NOW,
     ):
         assert not isinstance(offer, PriceMissing), "no live route in the set"
-        code = offer.key if isinstance(offer, NotOffered) else offer.route.key
+        code = offer.key if isinstance(offer, NotOffered) else route_key(offer.route)
         found[code] = offer
     return found
 
