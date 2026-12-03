@@ -463,8 +463,12 @@ with it.
   carrier pushes the label's first event before we know it, then either
   nothing, the event decoded (its match still due), decoded and its
   match run before the label, or decoded and the booking sent again
-  (both sides' matches due), then perhaps both matches run. After every action an event reaches a
-  shipment only if it is its kept label's (`tests/flow/tracking_checks.py`).
+  (both sides' matches due), then perhaps both matches run. That action
+  is drawn only while the booking would reach the carrier and make a
+  label, and in one run in three the deep start ends with it, the
+  shipments made first, so its orders come in many runs. After every
+  action an event reaches a shipment only if it is its kept label's
+  (`tests/flow/tracking_checks.py`).
   After draining, failed pushes redelivered and every kept label's page
   fetched: every event the fake released for a kept label reached its
   shipment, and under pushes every other label's event is kept

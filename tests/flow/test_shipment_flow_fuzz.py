@@ -7,16 +7,20 @@ The run starts deep: one to three paid orders of one shop, with their
 shipments not made yet; everything else after the payment has run. Setup
 draws the carrier account's duplicate guard and tracking mode, which
 buyers give an address the carrier refuses, and up to two carrier faults
-planned for the run. Actions: run a delivery; the worker catches up; crash
-around an effect's call, and around a booking while one is due; crash
-inside a local step before its commit; a handled fact met again by its
-consumer; script a carrier fault; a booking's answer lost while the worker
-runs on; a booking's answer lost and the carrier pushing the label's first
-event before we know it; the carrier releasing a label's next events, the
-rest, or a later step out of turn, pushed once, twice or badly signed;
-failed pushes redelivered; a tracking page fetched (thin and poll accounts,
-standing in for `carrier_poll`, step 5); refuse the next connection; a
-person books a failed or stuck shipment again; the clock moves.
+planned for the run. In one run in three the start goes on: the shipments
+are made, and a booking's answer is lost and the carrier pushes first (as
+the action below), so the orders the match must survive come in many runs,
+not only where the actions happen to line them up. Actions: run a
+delivery; the worker catches up; crash around an effect's call, and around
+a booking while one is due; crash inside a local step before its commit; a
+handled fact met again by its consumer; script a carrier fault; a
+booking's answer lost while the worker runs on; a booking's answer lost
+and the carrier pushing the label's first event before we know it; the
+carrier releasing a label's next events, the rest, or a later step out of
+turn, pushed once, twice or badly signed; failed pushes redelivered; a
+tracking page fetched (thin and poll accounts, standing in for
+`carrier_poll`, step 5); refuse the next connection; a person books a
+failed or stuck shipment again; the clock moves.
 
 After every action, the payment rules (payment_checks.py) and the label
 rules: a carrier that keeps keys, or none, never holds two labels for one
@@ -39,6 +43,7 @@ from collections import Counter
 from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Literal
 
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
@@ -122,7 +127,10 @@ TRACKING_MODES = (
     CarrierTrackingMode.POLL,
 )
 PUSHES = ("once", "twice", "bad_signature")
-THEN = (
+type Then = Literal[
+    "nothing", "decode", "decode and match", "decode and book", "decode, book and match"
+]
+THEN: tuple[Then, ...] = (
     "nothing",
     "decode",
     "decode and match",
@@ -253,6 +261,8 @@ class ShipmentFlow(RuleBasedStateMachine):
         ),
         planned=strategies.lists(strategies.sampled_from(FAULTS), max_size=2),
         mode=strategies.sampled_from(TRACKING_MODES),
+        pushes_first=strategies.sampled_from((False, False, True)),
+        then=strategies.sampled_from(THEN),
     )
     def paid_orders(
         self,
@@ -261,13 +271,18 @@ class ShipmentFlow(RuleBasedStateMachine):
         refused: list[bool],
         planned: list[tuple[str, str]],
         mode: CarrierTrackingMode,
+        pushes_first: bool,
+        then: Then,
     ) -> None:
         """One paid order per entry of `refused`, whose buyer gave an
         address the carrier refuses if true. Everything after each payment
         has run but the shipment. `planned`: faults waiting at the carrier
         for their operation's first call, decided for the whole run
         (docs/plan-architecture.md §10). `mode`: how the carrier tells us
-        what happens to a label, its webhook subscribed if it pushes."""
+        what happens to a label, its webhook subscribed if it pushes.
+        `pushes_first`: the shipments are made, and the first booking the
+        carrier labels has its answer lost and the carrier pushing first,
+        followed by `then`, before the planned faults wait."""
         self.rng = rng
         self.guard = guard
         self.mode = mode
@@ -356,6 +371,11 @@ class ShipmentFlow(RuleBasedStateMachine):
                 await self._catch_up_but_shipping()
             self.orders = len(refused)
             self.refused = sum(refused)
+            if pushes_first:
+                await self._run_only(ConsumerName.SHIPMENT_CREATE)
+                labelled = await self._bookings_the_carrier_labels()
+                if labelled:
+                    await self._answer_lost_then_pushed(labelled[0], then)
             for operation, fault in planned:
                 await self._script_fault(operation, fault)
 
@@ -423,13 +443,15 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.run(self._script_fault("book", "timeout_after_work"))
         self.run(self._catch_up())
 
-    @precondition(lambda self: self.run(self._bookings_due()) != [])
+    @precondition(lambda self: self.run(self._bookings_the_carrier_labels()) != [])
     @rule(data=strategies.data(), then=strategies.sampled_from(THEN))
     def a_booking_answer_is_lost_and_the_carrier_pushes_first(
-        self, data: strategies.DataObject, then: str
+        self, data: strategies.DataObject, then: Then
     ) -> None:
         """The carrier books and never answers; before the booking is sent
-        again, the parcel is picked up and the carrier says so. Under a
+        again, the parcel is picked up and the carrier says so. Only drawn
+        while that booking makes a label: its address is not refused and no
+        planned booking fault comes before this one. Under a
         `compensable` guard the label may never be ours: the resend's is
         kept. `then` builds the orders the match must survive
         (docs/plan-shipments.md §7): `nothing` leaves the rest to the other
@@ -437,34 +459,11 @@ class ShipmentFlow(RuleBasedStateMachine):
         `decode and match` also runs that match, which finds no shipment, so
         only the label's own match can take the event on; `decode and book`
         sends the booking again instead, so both sides' matches are due once
-        both have committed; `decode, book and match` then runs both, which
-        the other actions alone reach in too few runs."""
-        candidate = data.draw(strategies.sampled_from(self.run(self._bookings_due())))
-        self.met.add("a booking answer lost")
-        self.run(self._script_fault("book", "timeout_after_work"))
-        result = self.run(
-            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+        both have committed; `decode, book and match` then runs both."""
+        candidate = data.draw(
+            strategies.sampled_from(self.run(self._bookings_the_carrier_labels()))
         )
-        assert not isinstance(result, Failed), result
-        for tracking_number in self.run(self._labels_not_ours(candidate)):
-            if self.mode != CarrierTrackingMode.POLL:
-                self.met.add("an event pushed before its label was ours")
-            self.run(self._release({"tracking_number": tracking_number}))
-        if then == "nothing":
-            return
-        self.run(self._run_only(ConsumerName.CARRIER_INBOX_DECODE))
-        match then:
-            case "decode and match":
-                if self.mode != CarrierTrackingMode.POLL:
-                    self.met.add("an event's match before its label")
-                self.run(self._run_only(ConsumerName.CARRIER_EVENT_MATCH))
-            case "decode and book":
-                self.run(self._book_when_due())
-            case "decode, book and match":
-                self.run(self._book_when_due())
-                self.run(self._run_only(ConsumerName.CARRIER_EVENT_MATCH))
-            case _:
-                pass
+        self.run(self._answer_lost_then_pushed(candidate, then))
 
     @rule(
         data=strategies.data(),
@@ -637,6 +636,68 @@ class ShipmentFlow(RuleBasedStateMachine):
             if candidate.consumer == ConsumerName.CARRIER_BOOK:
                 found.append(candidate)
         return found
+
+    async def _bookings_the_carrier_labels(self) -> list[Candidate]:
+        """The due bookings that would reach the carrier and make a label:
+        none while a connection is to be refused or a booking or lookup
+        fault waits (the next booking meets it first), and none for a
+        shipment already labelled or failed, or a refused address."""
+        if self.network.refuse_next:
+            return []
+        faults = await one_value(
+            self.worker,
+            "SELECT count(*)::int FROM fake_vendor.carrier_fault"
+            " WHERE operation IN ('book', 'find')",
+            None,
+            int,
+        )
+        if faults:
+            return []
+        found: list[Candidate] = []
+        for candidate in await self._bookings_due():
+            labels = await one_value(
+                self.worker,
+                "SELECT count(*)::int FROM shipment s"
+                " JOIN checkout_address a ON a.id = s.receiver_address_id"
+                " WHERE s.id = %(shipment)s AND s.booking_state = 'booking'"
+                "   AND a.line1 <> %(refused)s",
+                {
+                    "shipment": candidate.aggregate_id,
+                    "refused": REFUSED_ADDRESS[addresses.LINE1],
+                },
+                int,
+            )
+            if labels:
+                found.append(candidate)
+        return found
+
+    async def _answer_lost_then_pushed(self, candidate: Candidate, then: Then) -> None:
+        """See a_booking_answer_is_lost_and_the_carrier_pushes_first."""
+        self.met.add("a booking answer lost")
+        await self._script_fault("book", "timeout_after_work")
+        result = await run_one(
+            self.worker, self.http, ENV, candidate, self.now, self.rng
+        )
+        assert not isinstance(result, Failed), result
+        for tracking_number in await self._labels_not_ours(candidate):
+            if self.mode != CarrierTrackingMode.POLL:
+                self.met.add("an event pushed before its label was ours")
+            await self._release({"tracking_number": tracking_number})
+        if then == "nothing":
+            return
+        await self._run_only(ConsumerName.CARRIER_INBOX_DECODE)
+        match then:
+            case "decode":
+                pass
+            case "decode and match":
+                if self.mode != CarrierTrackingMode.POLL:
+                    self.met.add("an event's match before its label")
+                await self._run_only(ConsumerName.CARRIER_EVENT_MATCH)
+            case "decode and book":
+                await self._book_when_due()
+            case "decode, book and match":
+                await self._book_when_due()
+                await self._run_only(ConsumerName.CARRIER_EVENT_MATCH)
 
     async def _run_only(self, consumer: ConsumerName) -> None:
         """Run the due deliveries of one consumer only, once each."""
