@@ -139,9 +139,10 @@ so it is the one place that marks a step's boundaries for the scheduler.
 - Reads outside a transaction see each statement's own snapshot, as inside
   one (`READ COMMITTED`).
 - Three rules hold it: the shared `only-transaction-begins-or-commits`;
-  `connections-are-autocommit` (psycopg's own `transaction()`, or
-  a connection left at its default); and `transaction-only-in-callers`,
-  which lists the callers. Only `src/mor/fakes/echo.py` is ignored; the
+  the shared `postgresql-connections-are-autocommit` (psycopg's own
+  `transaction()`, or a connection left at its default); and the shared
+  `transaction-only-in-callers`, whose callers `pyproject.toml` lists
+  (`transaction-callers`). Only `src/mor/fakes/echo.py` is ignored; the
   echo tests open their connections with `connect`, so they are converted.
 - Each was tried by planting what it must catch.
 

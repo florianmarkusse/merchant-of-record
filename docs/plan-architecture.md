@@ -832,9 +832,9 @@ connections against the same rows. Two parts:
   (`random.Random(seed)`, `CONCURRENT_SEED` replays one), printed and
   attached to a failure, so the actions repeat even when the timing does
   not; a failure found is then pinned as a two-connection test or a
-  layer 2 `@example` where it can be. `tests/concurrent/` is outside
-  `tests/flow/`, where the `fuzzed-code-varies-by-draws` rule refuses
-  `random`. `uv run pytest` runs one seed; the soak target runs
+  layer 2 `@example` where it can be. The shared `one-random-source` rule
+  refuses that seed, so the driver is in its `ignores` until the scheduler
+  draws it. `uv run pytest` runs one seed; the soak target runs
   `SOAK_EXAMPLES` seeds, its budget measured as for the others. Each run
   records its reach like the fuzzers (`tests/flow/reach.py`).
 

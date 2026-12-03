@@ -104,9 +104,27 @@ entry-points = [
     "src/mor/seed.py",
     "src/mor/web/serve.py",
 ]
+# Where a transaction opens around what belongs together: the handlers, the
+# fakes' handlers, the command-line mains, the worker and `run_steps`, the
+# migration runners. Persistence functions never open one (AGENTS.md,
+# Storage).
+transaction-callers = [
+    "src/mor/**/__main__.py",
+    "src/mor/db/migrate.py",
+    "src/mor/fakes/**",
+    "src/mor/markets/load.py",
+    "src/mor/messaging/delivery.py",
+    "src/mor/messaging/worker.py",
+    "src/mor/seed.py",
+    "src/mor/web/**",
+]
 
 # What docs/plan-conventions.md still converts; the lists only shrink.
 [tool.conventions.ignores]
+postgresql-connections-are-autocommit = [
+    # Its fake keeps psycopg's default until it goes with the echo flow (6c).
+    "src/mor/fakes/echo.py",
+]
 one-clock-in-python = [
     "src/mor/fakes/echo.py", # goes with the echo flow (6c)
 ]
