@@ -122,7 +122,13 @@ TRACKING_MODES = (
     CarrierTrackingMode.POLL,
 )
 PUSHES = ("once", "twice", "bad_signature")
-THEN = ("nothing", "decode", "decode and match", "decode and book")
+THEN = (
+    "nothing",
+    "decode",
+    "decode and match",
+    "decode and book",
+    "decode, book and match",
+)
 WEBHOOK_SECRET = "whsec-carrier-fuzz"
 # Not run while the deep start pays: the run starts before them.
 HELD_BACK = (ConsumerName.SHIPMENT_CREATE, ConsumerName.CARRIER_BOOK)
@@ -431,7 +437,8 @@ class ShipmentFlow(RuleBasedStateMachine):
         `decode and match` also runs that match, which finds no shipment, so
         only the label's own match can take the event on; `decode and book`
         sends the booking again instead, so both sides' matches are due once
-        both have committed."""
+        both have committed; `decode, book and match` then runs both, which
+        the other actions alone reach in too few runs."""
         candidate = data.draw(strategies.sampled_from(self.run(self._bookings_due())))
         self.met.add("a booking answer lost")
         self.run(self._script_fault("book", "timeout_after_work"))
@@ -453,6 +460,9 @@ class ShipmentFlow(RuleBasedStateMachine):
                 self.run(self._run_only(ConsumerName.CARRIER_EVENT_MATCH))
             case "decode and book":
                 self.run(self._book_when_due())
+            case "decode, book and match":
+                self.run(self._book_when_due())
+                self.run(self._run_only(ConsumerName.CARRIER_EVENT_MATCH))
             case _:
                 pass
 

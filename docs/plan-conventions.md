@@ -23,9 +23,14 @@ Steps 1 to 4 are built and pushed; nothing is deployed, there is no server.
   with other plans in its replay runs.
 - The server on 8741 runs on `mor_sandbox`, its log in
   `~/.local/state/mor-server/serve.log`; no worker runs.
-- `shipment-flow` reaches "matched by both sides" in 0.45% of runs at worst,
-  under its floor of 0.5% (28-Nov-2026), so it can fail by chance (0.8% on
-  01-Dec-2026). At 700 examples it misses that floor, and "an event before
+- `shipment-flow` reached "matched by both sides" in 0.3% to 0.9% of
+  nightly runs, under its floor of 0.5% on 28-Nov-2026 and 03-Dec-2026.
+  A lost booking answer's `decode, book and match` now runs both matches:
+  of the runs with an event pushed before its label was ours, 19 of 59
+  reach it in two samples (03-Dec-2026), against 175 of 1,005 in five
+  nightly soaks before. That event itself comes in 2% to 4% of runs, so
+  the milestone stays near 1%: if it fails again, that event is what to
+  make more frequent. At 700 examples it misses that floor, and "an event before
   its label was ours, matched", before 4c and after (0.3% and 0.8% of three
   seeds' runs before, 0.1% and 0.4% after): too few runs to tell apart, so
   the nightly 4,000 decides. On 02-Dec-2026: 0.6% and 1.3% of 4,673 runs.

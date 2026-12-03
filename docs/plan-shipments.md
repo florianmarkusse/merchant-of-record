@@ -463,7 +463,7 @@ with it.
   carrier pushes the label's first event before we know it, then either
   nothing, the event decoded (its match still due), decoded and its
   match run before the label, or decoded and the booking sent again
-  (both sides' matches due). After every action an event reaches a
+  (both sides' matches due), then perhaps both matches run. After every action an event reaches a
   shipment only if it is its kept label's (`tests/flow/tracking_checks.py`).
   After draining, failed pushes redelivered and every kept label's page
   fetched: every event the fake released for a kept label reached its
