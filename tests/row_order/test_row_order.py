@@ -14,7 +14,7 @@ from row_order.code import (
     python_files,
     with_imports,
 )
-from row_order.postgresql import database_refusals, load_schema
+from row_order.postgresql import database_refusals, load_schema, migration_refusals
 from row_order.schema import Schema
 
 
@@ -33,7 +33,6 @@ IGNORED = frozenset(
 # SQL the check cannot read, and why that is sound. Only that: the rest of the
 # file is held to it.
 UNREADABLE = {
-    "src/mor/db/migrate.py": "runs the migration files",
     "tests/concurrent/run.py": "makes a trigger on every table",
     "tests/helpers.py": "empties every table, in one statement",
     "tests/replay.py": "makes a view of every table",
@@ -72,6 +71,8 @@ def test_every_statement_gives_and_touches_its_rows_in_one_order(
         unreadable=UNREADABLE,
         search_path=("public",),
         search_paths=SEARCH_PATHS,
+        module_roots=("src", "."),
+        runs_migrations={"src/mor/db/migrate.py": ("migrations", "migrations_fake")},
     )
     outcome = code_refusals(code, schema)
     assert outcome.refusals == [], "\n".join(outcome.refusals)
@@ -85,3 +86,20 @@ def test_the_schema_holds_no_sql_with_another_order(
         outcome = database_refusals(conn, schema, SCHEMAS)
     assert outcome.refusals == [], "\n".join(outcome.refusals)
     assert outcome.proven > 60, "the check reads nothing"
+
+
+def test_the_migrations_hold_no_sql_with_another_order(
+    scratch_database_url: str,
+) -> None:
+    with psycopg.connect(scratch_database_url, autocommit=True) as conn:
+        outcome = migration_refusals(conn, REPO / "migrations", search_path=("public",))
+        assert outcome.refusals == [], "\n".join(outcome.refusals)
+        assert outcome.proven > 400, "the check reads nothing"
+
+        conn.execute("CREATE SCHEMA fake_vendor")
+        conn.execute("SET search_path = fake_vendor")
+        fakes = migration_refusals(
+            conn, REPO / "migrations_fake", search_path=("fake_vendor",)
+        )
+        assert fakes.refusals == [], "\n".join(fakes.refusals)
+        assert fakes.proven > 100, "the check reads nothing"
