@@ -122,6 +122,12 @@ postgresql-connections-are-autocommit = [
     # Its fake keeps psycopg's default until it goes with the echo flow (6c).
     "src/mor/fakes/echo.py",
 ]
+# scripts/ lies outside pyright's run, so its fallback is its only
+# exhaustiveness check: exempt for good.
+no-assert-never-fallback = ["scripts/markets.py"]
+# The market data's change report walks any record's fields: to compare
+# each record's fields by name.
+no-reflection = ["src/mor/markets/changes.py"]
 one-clock-in-python = [
     "src/mor/fakes/echo.py", # goes with the echo flow (6c)
 ]
