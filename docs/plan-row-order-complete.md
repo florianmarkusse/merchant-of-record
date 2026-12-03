@@ -5,25 +5,25 @@ every non-echo SQL statement in `src/mor`, `migrations/`, `migrations_fake/`
 and the fuzzer harness is parsed by `pglast` and proven by `row_order`. The
 echo flow stays in `IGNORED` until slice 6c removes it.
 
-Status as of 02-Dec-2026. When step 6 is done, this plan file goes and the
+Status as of 03-Dec-2026. When step 6 is done, this plan file goes and the
 rules that stay live in `~/Desktop/conventions/fuzzing.md` and `AGENTS.md`.
 
 ## Where this stands
 
-Step 1 is done: `Code.runs_migrations` supports psycopg's `execute` and
-multiple folders per runner file, and `row_order.postgresql.migration_refusals`
-is implemented and tested in `~/Desktop/conventions/row_order/`. Nothing is
-deployed (there is no server).
+Steps 1 and 2 are done: `row_order.postgresql.migration_refusals` and
+`Code.runs_migrations` are in `~/Desktop/conventions/row_order/`, `migrations/`
+is squashed to `0039_baseline.sql`, `migrations_fake/` is squashed to
+`0014_baseline.sql` (both verified identical to the old chains on an empty
+database, and `mor_dev` and `mor_sandbox` are updated to match), and
+`src/mor/db/migrate.py` is out of `UNREADABLE`. Nothing is deployed (there is
+no server).
 
-**Next: step 2, squash migrations and remove `src/mor/db/migrate.py` from `UNREADABLE`.**
+**Next: step 3, principled `EXECUTE` DDL proving in `row_order` (`~/Desktop/conventions`).**
 
-- `tests/row_order/test_row_order.py` currently passes (`2 passed`) with 4
-  echo paths in `IGNORED` and 5 files in `UNREADABLE`:
-  `src/mor/db/migrate.py`, `tests/helpers.py`, `tests/concurrent/run.py`,
-  `tests/replay.py`, `tests/run_clock.py`.
-- Before step 2 (squashing migrations): confirm `mor_dev` and `mor_sandbox`
-  are at the latest migration (`0039` and fake `0014` or current head) so
-  squashing replaces applied history safely.
+- `tests/row_order/test_row_order.py` currently passes (`3 passed`) with 4
+  echo paths in `IGNORED` and 4 files in `UNREADABLE`:
+  `tests/helpers.py`, `tests/concurrent/run.py`, `tests/replay.py`,
+  `tests/run_clock.py`.
 
 ## Rules applied
 
