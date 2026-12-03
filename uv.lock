@@ -542,13 +542,13 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "ast-grep-cli", specifier = ">=0.51.3" },
-    { name = "hypothesis", specifier = ">=6.170.15" },
+    { name = "hypothesis", specifier = ">=6.170.17" },
     { name = "module-state", editable = "/home/florian/Desktop/conventions/module-state" },
     { name = "playwright", specifier = ">=1.65.2" },
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "row-order", extras = ["postgresql"], editable = "/home/florian/Desktop/conventions" },
-    { name = "ruff", specifier = ">=0.17.5" },
+    { name = "ruff", specifier = ">=0.17.6" },
     { name = "schema-check", extras = ["postgresql"], editable = "/home/florian/Desktop/conventions/schema-check" },
     { name = "vulture", specifier = ">=2.16" },
 ]
