@@ -55,6 +55,7 @@ settings.register_profile(
     "replay",
     max_examples=int(os.environ.get("SOAK_EXAMPLES", "50")),
     phases=[Phase.explicit, Phase.generate],
+    database=None,
     verbosity=Verbosity.debug,
     deadline=None,
     suppress_health_check=UNTIMED,

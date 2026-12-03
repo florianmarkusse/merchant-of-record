@@ -228,6 +228,11 @@ woff = [
 ]
 
 [[package]]
+name = "fuzz-check"
+version = "0.1.0"
+source = { editable = "/home/florian/Desktop/conventions/fuzz-check" }
+
+[[package]]
 name = "greenlet"
 version = "3.5.6"
 source = { registry = "https://pypi.org/simple" }
@@ -515,6 +520,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "ast-grep-cli" },
+    { name = "fuzz-check" },
     { name = "hypothesis" },
     { name = "module-state" },
     { name = "playwright" },
@@ -542,6 +548,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "ast-grep-cli", specifier = ">=0.51.3" },
+    { name = "fuzz-check", editable = "/home/florian/Desktop/conventions/fuzz-check" },
     { name = "hypothesis", specifier = ">=6.170.17" },
     { name = "module-state", editable = "/home/florian/Desktop/conventions/module-state" },
     { name = "playwright", specifier = ">=1.65.2" },
@@ -875,6 +882,8 @@ provides-extras = ["postgresql"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "fuzz-check", editable = "../conventions/fuzz-check" },
+    { name = "hypothesis", specifier = ">=6.170.27" },
     { name = "module-state", editable = "../conventions/module-state" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
     { name = "pyright", specifier = ">=1.1.414" },

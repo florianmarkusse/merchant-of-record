@@ -66,6 +66,7 @@ pythonpath = ["."]
 [dependency-groups]
 dev = [
     "ast-grep-cli>=0.51.3",
+    "fuzz-check",
     "hypothesis>=6.170.17",
     "module-state",
     "playwright>=1.65.2",
@@ -88,6 +89,7 @@ python-preference = "only-managed"
 row-order = { path = "/home/florian/Desktop/conventions", editable = true }
 module-state = { path = "/home/florian/Desktop/conventions/module-state", editable = true }
 schema-check = { path = "/home/florian/Desktop/conventions/schema-check", editable = true }
+fuzz-check = { path = "/home/florian/Desktop/conventions/fuzz-check", editable = true }
 
 [tool.conventions]
 # Where a process step reads the clock and makes its random source, once,

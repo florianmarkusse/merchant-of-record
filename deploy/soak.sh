@@ -106,7 +106,7 @@ TARGETS=(
   "shipment-flow|4000|40m|tests/flow/test_shipment_flow_fuzz.py"
   "shipment-runs|300|40m|tests/concurrent/test_shipment_runs.py"
   "browser-smoke|1|10m|tests_browser"
-  "properties|100000|45m|tests/money tests/echo/test_events.py tests/messaging/test_facts.py tests/markets/test_markets.py tests/tax/test_tax_paths.py tests/tax/test_duty_modes.py tests/quote/test_quote_properties.py tests/api/test_api_properties.py tests/checkout/test_addresses.py tests/payments/test_payment_properties.py tests/settlement/test_settlement_properties.py tests/bank/test_bank_properties.py tests/carriers/test_carrier_properties.py tests/test_ids.py tests/test_hypothesis_profiles.py"
+  "properties|100000|45m|tests/money tests/echo/test_events.py tests/messaging/test_facts.py tests/markets/test_markets.py tests/tax/test_tax_paths.py tests/tax/test_duty_modes.py tests/quote/test_quote_properties.py tests/api/test_api_properties.py tests/checkout/test_addresses.py tests/payments/test_payment_properties.py tests/settlement/test_settlement_properties.py tests/bank/test_bank_properties.py tests/carriers/test_carrier_properties.py tests/test_ids.py"
 )
 
 # Replay targets, in the same shape: every state machine is in one but echo's
