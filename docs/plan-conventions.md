@@ -92,9 +92,9 @@ Replay as `plan-replay.md`, Serial fuzzers. Besides it: managed Python
 only (`pyproject.toml`); sequences restarted by `empty_tables`
 (`tests/helpers.py`, held by `tests/test_helpers.py`); no profile timed
 (`tests/test_hypothesis_profiles.py`); the schema test
-(`tests/db/test_schema.py`); and the candidates `no-module-state` and
-`no-select-star`, copied into `ast-grep/`. Each was tried by planting what
-it must catch.
+(`tests/db/test_schema.py`); the candidate `no-module-state`, copied
+into `ast-grep/`; and the shared `no-select-star`. Each was tried by
+planting what it must catch.
 
 ## 2. The test cluster (built)
 
@@ -140,8 +140,8 @@ so it is the one place that marks a step's boundaries for the scheduler.
   returns.
 - Reads outside a transaction see each statement's own snapshot, as inside
   one (`READ COMMITTED`).
-- Three rules hold it: the candidate `only-transaction-begins-or-commits`,
-  copied; `connections-are-autocommit` (psycopg's own `transaction()`, or
+- Three rules hold it: the shared `only-transaction-begins-or-commits`;
+  `connections-are-autocommit` (psycopg's own `transaction()`, or
   a connection left at its default); and `transaction-only-in-callers`,
   which lists the callers. Only `src/mor/fakes/echo.py` is ignored; the
   echo tests open their connections with `connect`, so they are converted.
@@ -182,7 +182,8 @@ decides by it. What decides (migration `0038`):
 **4b. Clock (built).** `[tool.conventions] entry-points` in
 `pyproject.toml` lists the server, the worker, the seed, the migrate runners
 and the command lines, which switches both shared rules on; what 4c converts
-waits in `one-random-source`'s ignores. `no-clock-in-sql` is copied.
+waits in `one-random-source`'s ignores. SQL is held by the shared
+`no-clock-in-sql`.
 
 The fuzzers' clocks start in 2043, and `check_moments`
 (`tests/run_clock.py`) checks that every stored moment lies within the run,
