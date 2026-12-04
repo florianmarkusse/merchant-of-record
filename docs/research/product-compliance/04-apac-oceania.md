@@ -15,22 +15,22 @@ and is marked **UNVERIFIED**. Verify these before launch.
 
 | Market | Rule | Applies to us? | Who owes it | Date / status | Per-SKU data |
 |---|---|---|---|---|---|
-| AU | Care Labelling Information Standard 2023 | **Yes.** Applies to any "supplier" in trade or commerce. The ACL reaches foreign corporations carrying on business in AU, which covers targeted online selling. | Us, as supplier. The VN merchant sews the label. | In force 5 Sep 2023; transition ended 4 Mar 2025. Only AS/NZS 1957 or ISO 3758 labels from 5 Mar 2025. [P] | Permanent English care label (symbols + words). Label photo. Exempt flag for footwear, hats, belts, bags, jewellery. |
+| AU | Care Labelling Information Standard 2023 | **Yes.** Applies to any "supplier" in trade or commerce. The ACL reaches foreign corporations carrying on business in AU, which covers targeted online selling. | Us, as supplier. The VN merchant sews the label. | In force 05-Sep-2023; transition ended 04-Mar-2025. Only AS/NZS 1957 or ISO 3758 labels from 05-Mar-2025. [P] | Permanent English care label (symbols + words). Label photo. Exempt flag for footwear, hats, belts, bags, jewellery. |
 | AU | Mandatory reporting (ACL s131) | **Yes.** Covers online sellers, and incidents anywhere in the world. | Us (every supplier in the chain) | In force. Report within **2 days** of becoming aware. [P] | Product ID, batch, supplier, so we can trace incidents. Needs an ops process. |
 | AU | Sunglasses & Fashion Spectacles Safety Standard (AS/NZS 1067.1:2016) | **Yes**, for sunglasses | Us | In force (2017 instrument). **UNVERIFIED** details | Lens category (0–4), the required labels and warnings, and a test report from the VN supplier |
 | AU | Children's nightwear (AS/NZS 1249) | Kids only | Us | In force | Fire-hazard label, fabric test |
 | AU | General safety provision | **No such duty exists yet.** No bill had been introduced as of Nov 2026. | — | Proposed only [A/N] | — |
-| AU | PFOS/PFOA/PFHxS ban (IChEMS Sch. 7) | Probably covers imported articles. **UNVERIFIED for articles.** | Importer / us | From 1 Jul 2025 [P, TGA] | Supplier declaration: no PFOS/PFOA/PFHxS (water-repellent finishes) |
+| AU | PFOS/PFOA/PFHxS ban (IChEMS Sch. 7) | Probably covers imported articles. **UNVERIFIED for articles.** | Importer / us | From 01-Jul-2025 [P, TGA] | Supplier declaration: no PFOS/PFOA/PFHxS (water-repellent finishes) |
 | AU | Azo dyes / country-of-origin label | No mandatory ban or standard. Origin labelling is mandatory for food only; claims must not mislead. **UNVERIFIED** | — | — | Country of origin (still needed for customs and to avoid misleading claims) |
-| AU | Modern Slavery Act | Only if consolidated revenue ≥ A$100m and we carry on business in AU | Us (if over threshold) | Threshold kept at A$100m. Failure-to-prevent offence announced 16 Jul 2026, legislation pending [N] | Supplier mapping (factory, country) |
+| AU | Modern Slavery Act | Only if consolidated revenue ≥ A$100m and we carry on business in AU | Us (if over threshold) | Threshold kept at A$100m. Failure-to-prevent offence announced 16-Jul-2026, legislation pending [N] | Supplier mapping (factory, country) |
 | NZ | Care labelling CIS | Yes in substance. FTA reach to foreign sellers not "carrying on business in NZ" is untested. | Us (anyone who supplies, offers or advertises) | In force [P] | Same care label as AU. English, visible before purchase. |
 | NZ | Fibre content labelling CIS | Yes (same caveat) | Us | In force [P] | Fibres in descending order (percentages optional). English, letters ≥1.5 mm. Exempt: footwear, belts, hats, bags. |
 | NZ | Country of origin (clothing & footwear) CIS | Yes (same caveat) | Us | In force [P] | "Made in Vietnam" on a **permanent label** (clothing) or marked on each shoe. English, letters ≥1.5 mm. Exempt: jewellery, handbags. |
 | NZ | Children's nightwear standard | Kids only | Us | In force [P] | Fire-hazard label |
 | NZ | Recall notification (FTA s31A) | Yes, if we recall | Us | 2 working days. **UNVERIFIED** | — |
-| JP | Household Goods Quality Labeling Act | **Grey area.** CAA FAQ Q10: a consumer buying directly from an overseas seller (personal import) is out of scope. Q9: selling to consumers in Japan is in scope "regardless of shipping route". | The "labeler", either manufacturer or seller, must have a **Japan base**. | 2024 JIS L 0001 care-symbol revision in force 20 Aug 2024; transition to 19 Aug 2025 [P] | Japanese label: fibre %, JIS L 0001 care symbols, labeler name + JP address + phone. Bags, shoes, hats, scarves, gloves, sunglasses each have their own items. |
-| JP | Harmful Substances Act (formaldehyde, 24 azo amines, organotin, flame retardants) | Binds sale in Japan. Personal imports likely outside. **UNVERIFIED** | Manufacturer/importer; sellers may not sell non-compliant goods | Azo rule since 1 Apr 2016. **UNVERIFIED** | Test report: formaldehyde (underwear, socks, gloves ≤75 ppm; infants ≤16 ppm), azo ≤30 µg/g (textiles + leather) |
-| JP | Customs: counterfeit seizure on B2C imports | **Yes** | Goods are seized; the merchant is exposed | Since 1 Oct 2022. **UNVERIFIED** date | Brand-authorisation evidence |
+| JP | Household Goods Quality Labeling Act | **Grey area.** CAA FAQ Q10: a consumer buying directly from an overseas seller (personal import) is out of scope. Q9: selling to consumers in Japan is in scope "regardless of shipping route". | The "labeler", either manufacturer or seller, must have a **Japan base**. | 2024 JIS L 0001 care-symbol revision in force 20-Aug-2024; transition to 19-Aug-2025 [P] | Japanese label: fibre %, JIS L 0001 care symbols, labeler name + JP address + phone. Bags, shoes, hats, scarves, gloves, sunglasses each have their own items. |
+| JP | Harmful Substances Act (formaldehyde, 24 azo amines, organotin, flame retardants) | Binds sale in Japan. Personal imports likely outside. **UNVERIFIED** | Manufacturer/importer; sellers may not sell non-compliant goods | Azo rule since 01-Apr-2016. **UNVERIFIED** | Test report: formaldehyde (underwear, socks, gloves ≤75 ppm; infants ≤16 ppm), azo ≤30 µg/g (textiles + leather) |
+| JP | Customs: counterfeit seizure on B2C imports | **Yes** | Goods are seized; the merchant is exposed | Since 01-Oct-2022. **UNVERIFIED** date | Brand-authorisation evidence |
 | KR | KC under the Electrical Appliances & Consumer Products Safety Control Act | Adult textiles and leather fall under supplier's conformity confirmation or "safety-standard compliance" (no lab certification). Personal direct purchases (해외직구) are exempt from KC. **UNVERIFIED** | Domestic manufacturer/importer; not applicable to personal import | The 2024 KC-only direct-purchase ban was withdrawn May 2024; post-market testing and blocking instead [N, memory] | Fibre %, care, origin, importer details in Korean if sold B2B/domestic. Chemical test report for kids' items and jewellery (Pb/Cd). |
 | KR | Children's products (Special Act) | Kids <13: KC 안전확인 (third-party test) for domestic sale; personal import exempt | Importer | In force | KC test |
 | TW | Commodity Labeling Act + Textile Labeling Standards; BSMI | Labelling applies to goods sold by businesses in TW. BSMI mainly covers infant/children's textiles; small personal-use imports exempt. **UNVERIFIED** | Domestic seller/importer | — | Chinese label: fibre, care, origin, size, importer |
@@ -75,9 +75,9 @@ and is marked **UNVERIFIED**. Verify these before launch.
 - (b) Applies to any supply in trade or commerce to AU consumers. There is no carve-out for
   online or cross-border sellers.
 - (c) Owed by **us**. The VN manufacturer physically sews the label.
-- (d) **Dates:** commenced 5 Sep 2023. Transition 1 ran 5 Sep 2023 to 4 Mar 2024 (old 2010
-  notice or new standard); transition 2 ran 5 Mar 2024 to 4 Mar 2025 (ISO 3758:2012 also
-  allowed). **From 5 Mar 2025, labels must follow AS/NZS 1957 or ISO 3758 as named in the
+- (d) **Dates:** commenced 05-Sep-2023. Transition 1 ran 05-Sep-2023 to 04-Mar-2024 (old 2010
+  notice or new standard); transition 2 ran 05-Mar-2024 to 04-Mar-2025 (ISO 3758:2012 also
+  allowed). **From 05-Mar-2025, labels must follow AS/NZS 1957 or ISO 3758 as named in the
   2023 standard.**
 - (e) **Enforcement:** the ACCC runs surveillance and test purchases. Small parcels are not
   inspected at the border for care labels; the risk is complaints or ACCC action. Low
@@ -132,14 +132,14 @@ and is marked **UNVERIFIED**. Verify these before launch.
   guide and a ~Sep 2026 article in The Conversation both say the ACL still has no general
   safety provision. The Conversation calls for reviving the 2023 Treasury consultation [A/N].
 - Unrelated 2026 change: the Competition and Consumer Amendment (Unfair Trading Practices)
-  Act passed 2 Jul 2026 and commences 1 Jul 2027. It covers manipulative online practices
+  Act passed 02-Jul-2026 and commences 01-Jul-2027. It covers manipulative online practices
   (dark patterns, subscription traps) and affects our checkout UX, not product safety [P/A].
 - Design note: if a GSP arrives (modelled on the EU GPSR), it would add a positive duty to
   supply only safe products. Keep test reports and risk assessment per SKU now, so we are
   ready.
 
 ### 1.6 PFAS (IChEMS)
-- From **1 Jul 2025**, PFOS, PFOA and PFHxS (plus salts, isomers and precursors) are listed
+- From **01-Jul-2025**, PFOS, PFOA and PFHxS (plus salts, isomers and precursors) are listed
   on IChEMS Schedule 7: import, manufacture, export and use are prohibited. Only narrow
   exemptions apply (therapeutic goods per TGA; trace-contaminant thresholds per secondary
   sources) [P: TGA; A]. States and territories enforce use; import is controlled
@@ -163,7 +163,7 @@ and is marked **UNVERIFIED**. Verify these before launch.
 
 ### 1.8 Modern Slavery Act 2018 (Cth)
 - Reporting entities: consolidated revenue **≥ A$100m** and carrying on business in AU. The
-  government kept the threshold after the 2023 review recommended A$50m. On **16 Jul 2026**
+  government kept the threshold after the 2023 review recommended A$50m. On **16-Jul-2026**
   it announced a new "failure to prevent" style criminal offence for entities over A$100m,
   plus non-reporting penalties and due diligence for high-risk sectors. Legislation is
   expected in 2026 but not yet confirmed passed [N: Wolters Kluwer, Baptist World Aid].
@@ -235,14 +235,14 @@ and is marked **UNVERIFIED**. Verify these before launch.
   to answer consumer inquiries and inspections in Japan. Without a JP entity we cannot be
   labeler. If labelling is required, we need a JP representative or contracted labeler
   whose name goes on the label.
-- (d) **Dates:** textile labelling rules revised **20 Aug 2024** to follow JIS L 0001's
+- (d) **Dates:** textile labelling rules revised **20-Aug-2024** to follow JIS L 0001's
   alignment with ISO 3758:2023 (new symbols 111 hand-wash 30°C and 511 no-steam iron;
   iron temperatures changed to 210/160/120°C; dry-clean P/F symbols widened). Goods
-  labelled under the old rules **by 19 Aug 2025** may continue to be sold [P: CAA news
-  release 20-Aug-2024]. Further amendment notice 25 Dec 2024 for textiles and miscellaneous
+  labelled under the old rules **by 19-Aug-2025** may continue to be sold [P: CAA news
+  release 20-Aug-2024]. Further amendment notice 25-Dec-2024 for textiles and miscellaneous
   goods (content not checked).
 - (e) **Enforcement:** CAA plus METI/prefectures run inspections and publish annual results
-  (FY2025 report 26 Jun 2026). Unlikely to reach individual B2C parcels at the border.
+  (FY2025 report 26-Jun-2026). Unlikely to reach individual B2C parcels at the border.
 - (f) **Per SKU:** fibre % by part, JIS L 0001 care symbols (2024 version), item type per
   CAA list; for bags/shoes, material of outer/upper and lining or sole plus handling notes
   (**UNVERIFIED** detail); for sunglasses, lens type/UV data. Japanese text.
@@ -252,7 +252,7 @@ From prior knowledge (MHLW page 404). **UNVERIFIED** this session:
 - **Formaldehyde:** infant textiles (≤24 months: diapers, underwear, nightwear, gloves,
   socks, outerwear, hats, bedding) ≤16 ppm (absorbance ≤0.05). Adult **underwear,
   nightwear, gloves, socks, tabi** ≤75 ppm. Outerwear for adults is not covered.
-- **Specified azo dyes** (24 aromatic amines, ≤30 µg/g each), since **1 Apr 2016**:
+- **Specified azo dyes** (24 aromatic amines, ≤30 µg/g each), since **01-Apr-2016**:
   textiles (diapers, underwear, nightwear, gloves, socks, middle and outer garments, hats,
   bedding, floor coverings) and **leather** (including fur) underwear, gloves, garments, hats.
 - **Organotin** (TBT, TPT, not detectable): diapers, bibs, underwear, gloves, socks, plus
@@ -269,7 +269,7 @@ From prior knowledge (MHLW page 404). **UNVERIFIED** this session:
   address, phone, price, returns terms, etc. Covered by the consumer-law researcher.
 
 ### 3.4 IP border enforcement
-- A Customs Act amendment, in force **1 Oct 2022**, lets Japan Customs seize trademark- or
+- A Customs Act amendment, in force **01-Oct-2022**, lets Japan Customs seize trademark- or
   design-infringing goods **sent by an overseas business to an individual** even when the
   buyer imports for personal use. **UNVERIFIED** date (prior knowledge). Impact: counterfeit
   or look-alike SKUs from VN merchants will be seized, and we carry the refund and
@@ -290,7 +290,7 @@ From prior knowledge (MHLW page 404). **UNVERIFIED** this session:
 - **Children's products** (under 13, Special Act on Children's Products Safety): KC 안전확인
   with a third-party test is required for domestic sale.
 - **Overseas direct purchase (해외직구).** Goods bought by individuals for personal use are
-  exempt from KC. On 16 May 2024 the government announced it would ban direct purchases of
+  exempt from KC. On 16-May-2024 the government announced it would ban direct purchases of
   80 categories (including children's products) without KC. After public backlash it
   **withdrew the plan within days (around 19–20 May 2024)**. Instead, KATS, the Korea
   Customs Service and Seoul city test products sold on AliExpress, Temu and Shein (many

@@ -7,12 +7,19 @@
   margin: 18mm 16mm;
 }
 
+:root {
+  --bg: #ffffff;
+  --ink: #1c2026;
+  --muted: #5c6470;
+  --line: #dde1e7;
+}
+
 * { box-sizing: border-box; }
 
 body {
   margin: 0;
-  background: #ffffff;
-  color: #1c2026;
+  background: var(--bg);
+  color: var(--ink);
   font: 11pt/1.45 "DejaVu Sans", system-ui, sans-serif;
 }
 
@@ -35,7 +42,7 @@ h2 { font-size: 1em; margin: 0 0 0.25rem; }
   gap: 0.15rem 1rem;
   margin: 0 0 1.25rem;
 }
-.facts dt { color: #5c6470; }
+.facts dt { color: var(--muted); }
 .facts dd { margin: 0; }
 
 .parties {
@@ -57,17 +64,17 @@ address span { display: block; }
 .lines th, .lines td {
   text-align: left;
   padding: 0.35rem 0.5rem 0.35rem 0;
-  border-bottom: 1px solid #dde1e7;
+  border-bottom: 1px solid var(--line);
   vertical-align: top;
 }
 .lines .num { text-align: right; white-space: nowrap; }
-.lines thead th { font-weight: 600; color: #5c6470; }
+.lines thead th { font-weight: 600; color: var(--muted); }
 .lines .section th { padding-top: 0.9rem; font-weight: 600; }
-.lines .rule { display: block; font-size: 0.85em; color: #5c6470; }
+.lines .rule { display: block; font-size: 0.85em; color: var(--muted); }
 .lines .total th, .lines .total td {
   font-weight: 700;
   border-bottom: none;
-  border-top: 2px solid #1c2026;
+  border-top: 2px solid var(--ink);
 }
 
-.note { margin-top: 1rem; color: #5c6470; font-size: 0.9em; }
+.note { margin-top: 1rem; color: var(--muted); font-size: 0.9em; }

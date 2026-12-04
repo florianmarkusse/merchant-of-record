@@ -679,6 +679,6 @@ Advisers and secondary:
   https://wantrich.chinatimes.com/news/20260107900289-420501
 - Comgateway, TW NT$2,000 and 6/half-year: https://www.comgateway.com/sv/blogs/how-much-tax-and-duty-will-i-pay-for-shipping-from-the-usa-to-taiwan/
 - The Core, India de minimis: https://www.thecore.in/business/shein-temu-hit-as-us-ends-de-minimis-what-are-indias-rules-like-820262
-- Khaitan & Co, India GST rate change (retail) 19-Sep-2025: https://www.khaitanco.com/sites/default/files/2025-09/Ergo - GST Rate Change-LM-Retail sector - 19 September 2025.pdf
+- Khaitan & Co, India GST rate change (retail) 19-Sep-2025: https://www.khaitanco.com/sites/default/files/2025-09/Ergo%20-%20GST%20Rate%20Change-LM-Retail%20sector%20-%2019%20September%202025.pdf
 - Tribune India, Notification 33/2026-Customs (NT): https://www.tribuneindia.com/news/business/cbic-operationalises-reforms-to-boost-e-com-exports-from-april-1/
 - PwC Australia GST update 2017-11 (ARN on documents): https://www.pwc.com.au/tax/taxtalk/assets/alerts/gst-update-14nov17.pdf

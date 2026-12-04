@@ -94,7 +94,7 @@ Source labels: [P] primary/official, [A] adviser/law firm, [N] news/vendor.
   listing, and selling after publication is an offence (fine and/or imprisonment).
 - (f) Per SKU: jewellery Pb/Cd test (ASTM F2999), and for children's lines the cord/drawstring
   conformity and ASTM F2923.
-- Source: CGSR Information Booklet (updated 26 Sep 2025),
+- Source: CGSR Information Booklet (updated 26-Sep-2025),
   https://isomer-user-content.by.gov.sg/498/9dcd3fad-8da8-4d63-863b-53f130d9fa40/cgsr-info-book.pdf [P]
 
 ### SG-3/4 CPFTA and CPTDSA (UNVERIFIED, prior knowledge)

@@ -113,7 +113,7 @@ Researched 06-Nov-2026. Scope: adult apparel, footwear, bags, fashion jewellery 
   - Then one repair or replacement, then price reduction or final rejection. Any deduction for use is not allowed within the first 6 months.
   - Faults showing within 6 months are presumed present at delivery. Limitation is 6 years.
   - The trader bears the cost of returning rejected goods.
-- **DMCC Act 2024 (Part 4 in force 6 April 2025):**
+- **DMCC Act 2024 (Part 4 in force 06-Apr-2025):**
   - Under the UCPD replacement (Sch 20), drip pricing is banned: the headline price must include all unavoidable fees. For DDP that means duties and VAT in the price.
   - Fake and incentivised reviews without disclosure are banned.
   - The CMA can fine directly, up to 10% of global turnover.
