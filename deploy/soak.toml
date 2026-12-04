@@ -1,0 +1,157 @@
+# Nightly soak configuration (fuzz_check.soak_runner).
+#
+# Budgets measured on the laptop:
+# - echo-flow, probe-flow (17-Nov-2026): ~30m, ~10m
+# - duty-flow, shipping-price-flow (19-Nov-2026): ~0.11 s/example (~18m each)
+# - quote-flow (19-Nov-2026): ~0.17 s/example (~17m)
+# - payment-flow, order-flow (20-Nov-2026): ~0.12 s, ~0.19 s/example (~12m, ~19m)
+# - settlement-flow (25-Nov-2026): ~0.4 s/example (~40m, guard 60m)
+# - shipment-flow (26-Nov-2026): ~0.3 s/example (~20m)
+# - shipment-runs (27-Nov-2026): ~4.2 s/run (~21m; budget is number of seeds)
+# - browser-smoke (25-Nov-2026): ~15 s (no Hypothesis; budget unused)
+# - properties (27-Nov-2026, 01-Dec-2026): ~30m beside other soaks (guard 45m)
+# - replay targets (01-Dec-2026): 50 examples took 26-54 s (~3m per target at 100x2)
+#
+# Every test file using Hypothesis must be in a target, and every state machine
+# except echo's in a replay target (tests/test_soak_targets.py).
+
+name = "mor"
+alert_prefix = "MoR soak"
+alert_chat_env = "TELEGRAM_CHAT_ID_ALERTS"
+database = "postgresql_cluster"
+prepare_npm = true
+
+[[targets]]
+name = "echo-flow"
+examples = 6000
+guard_minutes = 75
+paths = ["tests/flow/test_echo_flow_fuzz.py"]
+
+[[targets]]
+name = "probe-flow"
+examples = 8000
+guard_minutes = 30
+paths = ["tests/flow/test_probe_flow.py"]
+
+[[targets]]
+name = "duty-flow"
+examples = 10000
+guard_minutes = 45
+paths = ["tests/flow/test_duty_lookup_fuzz.py"]
+
+[[targets]]
+name = "shipping-price-flow"
+examples = 10000
+guard_minutes = 45
+paths = ["tests/flow/test_shipping_price_fuzz.py"]
+
+[[targets]]
+name = "quote-flow"
+examples = 6000
+guard_minutes = 45
+paths = ["tests/flow/test_quote_flow_fuzz.py"]
+
+[[targets]]
+name = "payment-flow"
+examples = 6000
+guard_minutes = 45
+paths = ["tests/flow/test_payment_flow_fuzz.py"]
+
+[[targets]]
+name = "order-flow"
+examples = 6000
+guard_minutes = 45
+paths = ["tests/flow/test_order_flow_fuzz.py"]
+
+[[targets]]
+name = "settlement-flow"
+examples = 6000
+guard_minutes = 60
+paths = ["tests/flow/test_settlement_flow_fuzz.py"]
+
+[[targets]]
+name = "shipment-flow"
+examples = 4000
+guard_minutes = 40
+paths = ["tests/flow/test_shipment_flow_fuzz.py"]
+
+[[targets]]
+name = "shipment-runs"
+examples = 300
+guard_minutes = 40
+paths = ["tests/concurrent/test_shipment_runs.py"]
+
+[[targets]]
+name = "browser-smoke"
+examples = 1
+guard_minutes = 10
+paths = ["tests_browser"]
+
+[[targets]]
+name = "properties"
+examples = 100000
+guard_minutes = 45
+paths = [
+    "tests/money",
+    "tests/echo/test_events.py",
+    "tests/messaging/test_facts.py",
+    "tests/markets/test_markets.py",
+    "tests/tax/test_tax_paths.py",
+    "tests/tax/test_duty_modes.py",
+    "tests/quote/test_quote_properties.py",
+    "tests/api/test_api_properties.py",
+    "tests/checkout/test_addresses.py",
+    "tests/payments/test_payment_properties.py",
+    "tests/settlement/test_settlement_properties.py",
+    "tests/bank/test_bank_properties.py",
+    "tests/carriers/test_carrier_properties.py",
+    "tests/test_ids.py",
+]
+
+[[replay_targets]]
+name = "probe-replay"
+examples = 100
+guard_minutes = 20
+paths = ["tests/flow/test_probe_flow.py"]
+
+[[replay_targets]]
+name = "duty-replay"
+examples = 100
+guard_minutes = 20
+paths = ["tests/flow/test_duty_lookup_fuzz.py"]
+
+[[replay_targets]]
+name = "shipping-price-replay"
+examples = 100
+guard_minutes = 20
+paths = ["tests/flow/test_shipping_price_fuzz.py"]
+
+[[replay_targets]]
+name = "quote-replay"
+examples = 100
+guard_minutes = 20
+paths = ["tests/flow/test_quote_flow_fuzz.py"]
+
+[[replay_targets]]
+name = "payment-replay"
+examples = 100
+guard_minutes = 20
+paths = ["tests/flow/test_payment_flow_fuzz.py"]
+
+[[replay_targets]]
+name = "order-replay"
+examples = 100
+guard_minutes = 20
+paths = ["tests/flow/test_order_flow_fuzz.py"]
+
+[[replay_targets]]
+name = "settlement-replay"
+examples = 100
+guard_minutes = 20
+paths = ["tests/flow/test_settlement_flow_fuzz.py"]
+
+[[replay_targets]]
+name = "shipment-replay"
+examples = 100
+guard_minutes = 20
+paths = ["tests/flow/test_shipment_flow_fuzz.py"]

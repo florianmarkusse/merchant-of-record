@@ -892,6 +892,7 @@ provides-extras = ["postgresql"]
 [package.metadata.requires-dev]
 dev = [
     { name = "fuzz-check", editable = "../conventions/fuzz-check" },
+    { name = "html-builder", editable = "../conventions/html-builder" },
     { name = "hypothesis", specifier = ">=6.170.27" },
     { name = "module-state", editable = "../conventions/module-state" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },

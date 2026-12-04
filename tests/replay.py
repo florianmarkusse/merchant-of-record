@@ -1,5 +1,5 @@
 """The replay check's trace (the conventions' fuzzing.md, Replay Check;
-`deploy/soak.sh`, REPLAY_TARGETS).
+`deploy/soak.toml`, `replay_targets`).
 
 The soak runs each flow fuzzer twice on one seed, in two processes that hash
 strings differently. Each run writes a trace: what Hypothesis drew and each

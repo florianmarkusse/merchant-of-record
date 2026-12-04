@@ -134,7 +134,7 @@ uv run python -m mor.web.serve           # the web app on SELF_URL (default 127.
 uv run python -m mor.seed                # test setup: echo accounts per provider and mode, duty vendor accounts and a carrier account per routed carrier at the fake (the booking guards and tracking modes spread over them), a fake PSP account per wiring with a default route, the Sandbox Shop merchant and its key (server must run; load market data first, or it makes no duty or carrier accounts)
 uv run python -m mor.markets.load        # show what docs/markets/ would change; --write loads it as a new set
 uv run python -m mor.merchants           # create/list merchants; `key mer_…` prints a new API key once; `revoke <key id>`; `kyb mer_… approved` (or pending, suspended); `ship-from mer_… …` sets where its parcels leave from
-deploy/soak.sh                           # the nightly soak, now; `install` sets up its timer, `test-alert` checks Telegram; SOAK_SEED=<seed> SOAK_REF=<commit> reruns one
+uv run soak run                          # the nightly soak, now; `install` sets up its timer, `test-alert` checks Telegram; --seed <seed> --ref <commit> reruns one
 npx tsc                                  # compile ts/ into static/js/ (after `npm install` once)
 uv run pytest                            # starts the checkout's cluster, recreates mor_test on it, runs the suite; waits while another run in this checkout has it
 uv run python -m tests.cluster           # start that cluster and print its version; `"$(pg_config --bindir)"/pg_ctl stop -D .pgtest` stops it
@@ -155,12 +155,12 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 - Databases are `builtin` `C.UTF-8`, and the migration runner refuses any
   other. A list a person reads sorted by a name orders by it `COLLATE
   "und-x-icu"`.
-- A new property test or fuzzer joins a target in `deploy/soak.sh` in the
+- A new property test or fuzzer joins a target in `deploy/soak.toml` in the
   same change, with a budget from a timed run; `tests/test_soak_targets.py`
   fails until it does.
 - A state machine runs through `replay.run_machine`, calls
   `replay.trace_state` after each step and after its drain, and is in a
-  replay target of `deploy/soak.sh` (`docs/plan-replay.md`).
+  replay target of `deploy/soak.toml` (`docs/plan-replay.md`).
 - Every query of `src/mor`, of the tests a fuzzer runs and of the
   migrations' functions is proven to give its rows in one order, or
   refused: the conventions' `row_order` package, wired in by
