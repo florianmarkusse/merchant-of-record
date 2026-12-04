@@ -171,6 +171,23 @@ one-task-at-a-time = [
     "tests/messaging/test_wake.py",
     "tests/payments/test_payment_flow.py",
 ]
+# Positional row indexing and tuple unpacking written before the shared rule
+# (echo files go with the echo flow).
+no-tuple-rows = [
+    "src/mor/db/enums.py",
+    "src/mor/echo/fake_client.py",
+    "src/mor/fakes/carrier.py",
+    "src/mor/fakes/duty.py",
+    "src/mor/fakes/echo.py",
+    "src/mor/seed.py",
+    "src/mor/web/sandbox.py",
+    "tests/flow/payment_checks.py",
+    "tests/flow/test_duty_lookup_fuzz.py",
+    "tests/flow/test_echo_flow_fuzz.py",
+    "tests/flow/test_order_flow_fuzz.py",
+    "tests/flow/test_quote_flow_fuzz.py",
+    "tests/flow/test_shipping_price_fuzz.py",
+]
 # Positional `%s` with a tuple, written before the shared rule; converted as
 # each file is touched.
 named-placeholders = [
