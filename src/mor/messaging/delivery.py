@@ -44,7 +44,9 @@ from mor.messaging.store import AlreadyHandled, mark_handled
 
 MAX_BACKOFF = timedelta(hours=1)
 # A bound on prepare/call/complete rounds in one run; more is a bug.
-MAX_EFFECT_STEPS = 50
+# Compensable deduplication takes two steps per extra label (find + cancel),
+# so 200 covers ~99 extras while still catching an infinite `Again` loop.
+MAX_EFFECT_STEPS = 200
 
 
 @dataclass(frozen=True, kw_only=True)

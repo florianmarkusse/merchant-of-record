@@ -21,6 +21,8 @@ from mor.merchants.records import KeyEnv
 from mor.merchants.ship_from import set_ship_from
 from mor.merchants.store import create_api_key, create_merchant
 from mor.messaging.guard import DuplicateGuard
+from mor.messaging.routing import ConsumerName
+from mor.messaging.worker import Failed, find_candidates, run_one
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
@@ -33,7 +35,7 @@ from mor.shipments.records import (
     ShipmentFailure,
 )
 from mor.shipments.store import customs_lines, merchant_document
-from tests.helpers import VENDOR_TIMEOUT, count_rows
+from tests.helpers import ENV, VENDOR_TIMEOUT, count_rows, crash_around_a_call
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
@@ -357,5 +359,73 @@ def test_a_shipment_with_no_account_and_a_moved_ship_from_waits_for_the_account(
         await _carrier_account(setup, DuplicateGuard.VENDOR_CONSTRAINT)
         note = await _book_again(setup, shipment)
         assert "by hand" in note
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+def test_many_lost_booking_answers_on_a_compensable_carrier_still_deduplicate(
+    database_url: str,
+) -> None:
+    """26 lost booking answers on a compensable carrier leave 26 extra labels,
+    taking 54 prepare/call/complete steps to book and cancel them all (found by
+    the shipment-flow soak, seed 296814172)."""
+
+    async def body(setup: Setup) -> None:
+        await _carrier_account(setup, DuplicateGuard.COMPENSABLE)
+        await approve_at_the_psp(setup)
+        async with await connect(setup.url) as worker:
+            # Drain everything up to CARRIER_BOOK so the booking delivery is due.
+            for _ in range(20):
+                candidates = await find_candidates(worker, setup.clock[0], 50)
+                booking = [
+                    c for c in candidates if c.consumer == ConsumerName.CARRIER_BOOK
+                ]
+                if booking:
+                    candidate = booking[0]
+                    break
+                assert candidates, "expected carrier_book candidate"
+                for other in candidates:
+                    result = await run_one(
+                        worker,
+                        setup.wired.http,
+                        ENV,
+                        other,
+                        setup.clock[0],
+                        setup.rng,
+                    )
+                    assert not isinstance(result, Failed), result
+            else:
+                raise AssertionError("carrier_book never became due")
+
+            for _ in range(26):
+                crashed = await crash_around_a_call(
+                    candidate,
+                    True,
+                    setup.wired.http,
+                    setup.wired.network,
+                    setup.clock[0],
+                    setup.rng,
+                )
+                assert crashed
+
+            result = await run_one(
+                worker,
+                setup.wired.http,
+                ENV,
+                candidate,
+                setup.clock[0],
+                setup.rng,
+            )
+            assert not isinstance(result, Failed), result
+
+        shipment = await shipment_of_session(setup)
+        assert shipment.booking_state == BookingState.LABELLED
+        labels = await _labels_at_the_carrier(setup, shipment)
+        live: list[str] = []
+        for label in labels:
+            if label.state == "live":
+                live.append(label.tracking_number)
+        assert live == [shipment.tracking_number]
+        assert len(labels) == 27
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
