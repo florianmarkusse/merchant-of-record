@@ -238,8 +238,11 @@ postgresql = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "psycopg", marker = "extra == 'postgresql'", specifier = ">=3.3.9" }]
-provides-extras = ["postgresql"]
+requires-dist = [
+    { name = "aiosqlite", marker = "extra == 'sqlite'", specifier = ">=0.22.1" },
+    { name = "psycopg", marker = "extra == 'postgresql'", specifier = ">=3.3.9" },
+]
+provides-extras = ["postgresql", "sqlite"]
 
 [[package]]
 name = "greenlet"
@@ -891,6 +894,8 @@ provides-extras = ["postgresql"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "aiosqlite", specifier = ">=0.22.1" },
+    { name = "deploy-kit", editable = "../conventions/deploy-kit" },
     { name = "fuzz-check", editable = "../conventions/fuzz-check" },
     { name = "html-builder", editable = "../conventions/html-builder" },
     { name = "hypothesis", specifier = ">=6.170.27" },
