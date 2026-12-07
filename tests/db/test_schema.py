@@ -5,7 +5,7 @@ import asyncio
 from types import MappingProxyType
 from typing import Final
 
-from schema_check.postgresql import assert_postgresql_schema_async
+from schema_check.postgresql import ExpectedEnum, assert_postgresql_schema_async
 
 from mor.db.connect import connect
 from mor.db.enums import DATABASE_ENUMS
@@ -35,13 +35,17 @@ ALLOWED_FLOATS: Final = MappingProxyType[str, str](
 
 
 def test_migrated_schema_holds_storage_rules(database_url: str) -> None:
+    expected_enums: list[ExpectedEnum] = []
+    for name, enum in DATABASE_ENUMS:
+        expected_enums.append(ExpectedEnum(name=name, values=enum))
+
     async def body() -> None:
         async with await connect(database_url) as conn:
             await assert_postgresql_schema_async(
                 conn,
                 schemas=("public", "fake_vendor"),
                 enum_schemas=("public",),
-                expected_enums=DATABASE_ENUMS,
+                expected_enums=expected_enums,
                 allowed_blobs=ALLOWED_BLOBS,
                 allowed_floats=ALLOWED_FLOATS,
             )
