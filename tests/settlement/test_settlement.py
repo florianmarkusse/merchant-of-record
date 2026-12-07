@@ -12,6 +12,7 @@ from datetime import timedelta
 from fractions import Fraction
 
 import pytest
+from messaging_kit.outcome import Failed, Stale
 from psycopg.rows import class_row
 
 from mor.db.connect import connect, transaction
@@ -28,9 +29,8 @@ from mor.ledger.store import balance
 from mor.messaging.consumers import run_local
 from mor.messaging.facts import SettlementLineReceivedV1, SettlementPayoutReportedV1
 from mor.messaging.guard import DuplicateGuard
-from mor.messaging.outcome import Stale
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import Failed, find_candidates, run_one
+from mor.messaging.worker import find_candidates, run_one
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payments.inbound import store_inbox

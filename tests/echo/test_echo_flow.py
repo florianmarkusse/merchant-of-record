@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import httpx2
+from messaging_kit.outcome import Applied, Deferred, Failed, Ran, Stale
 
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
@@ -23,16 +24,7 @@ from mor.echo.port import EchoProvider
 from mor.echo.records import EchoJobState
 from mor.fakes.echo import make_app
 from mor.fakes.hang import hang_a_minute
-from mor.messaging.delivery import (
-    Deferred,
-    Ran,
-)
-from mor.messaging.outcome import Applied, Stale
-from mor.messaging.worker import (
-    Failed,
-    drain_once,
-    find_candidates,
-)
+from mor.messaging.worker import drain_once, find_candidates
 from tests.helpers import (
     ENV,
     NO_HTTP,

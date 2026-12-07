@@ -15,6 +15,7 @@ import random
 from dataclasses import dataclass
 from datetime import datetime
 
+from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -34,7 +35,6 @@ from mor.invoices.records import (
 )
 from mor.merchants.store import read_merchant
 from mor.messaging.facts import InvoiceIssuedV1
-from mor.messaging.outcome import Applied, ConsumerOutcome, Stale
 from mor.messaging.store import append_fact
 from mor.money.currency import Currency
 from mor.orders.store import LockedOrder

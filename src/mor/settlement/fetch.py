@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import httpx2
+from messaging_kit.outcome import Again, Applied, Done, NoCall, RetryLater
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -34,7 +35,6 @@ from mor.db.connect import Connection
 from mor.db.fetch import one_row
 from mor.ids import PspAccountId, PspPayoutId
 from mor.messaging.facts import PspSettlementDueV1
-from mor.messaging.outcome import Again, Applied, Done, NoCall, RetryLater
 from mor.messaging.store import append_fact
 from mor.payments.inbound import store_inbox
 from mor.psp import registry

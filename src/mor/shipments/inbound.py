@@ -31,6 +31,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
+from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -54,7 +55,6 @@ from mor.messaging.facts import (
     CarrierInboxStoredV1,
     ShipmentEventsWantedV1,
 )
-from mor.messaging.outcome import Applied, ConsumerOutcome, Stale
 from mor.messaging.store import append_fact
 from mor.vendor_failures import UndecodableBody
 from mor.vendor_inbox import AlreadyStored, Stored, UndecodableInbox, body_sha256

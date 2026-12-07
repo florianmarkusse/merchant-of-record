@@ -22,6 +22,8 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
+
 from mor.audit import Actor, ActorKind
 from mor.checkout.addresses import Address
 from mor.checkout.quotes import (
@@ -77,7 +79,6 @@ from mor.messaging.facts import (
     ShippingPriceNeedsPersonV1,
     ShippingPriceNotServedV1,
 )
-from mor.messaging.outcome import Applied, ConsumerOutcome, Stale
 from mor.messaging.store import append_fact
 from mor.quote.build import InputsMissing, Quote, QuoteLine, QuoteRequest, build_quote
 from mor.quote.inputs import (

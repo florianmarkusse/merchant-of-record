@@ -6,20 +6,15 @@ import random
 import time
 from datetime import UTC, datetime, timedelta
 
+from messaging_kit.outcome import Failed
+from messaging_kit.postgresql import listen, next_retry_at, wait_for_work
+
 from mor.audit import Actor, ActorKind
 from mor.config import Settings
 from mor.db.connect import connect, transaction
 from mor.messaging.facts import ProbeStartedV1
 from mor.messaging.store import append_fact
-from mor.messaging.worker import (
-    Failed,
-    drain_once,
-    idle_wait,
-    listen,
-    next_retry_at,
-    run_worker,
-    wait_for_work,
-)
+from mor.messaging.worker import drain_once, run_worker
 from mor.probe.flow import probe_state, start_probe
 from mor.probe.records import ProbeState
 from tests.helpers import ENV, NO_HTTP
@@ -28,14 +23,6 @@ from tests.helpers import ENV, NO_HTTP
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
 LONG_AGO = datetime(2020, 1, 1, tzinfo=UTC)
 ACTOR = Actor(ActorKind.SYSTEM, "test")
-FALLBACK = timedelta(seconds=5)
-
-
-def test_idle_wait_is_the_fallback_or_less_until_the_next_retry() -> None:
-    assert idle_wait(NOW, None, FALLBACK) == FALLBACK
-    assert idle_wait(NOW, NOW + timedelta(seconds=2), FALLBACK) == timedelta(seconds=2)
-    assert idle_wait(NOW, NOW + timedelta(minutes=5), FALLBACK) == FALLBACK
-    assert idle_wait(NOW, NOW - timedelta(seconds=1), FALLBACK) == timedelta(0)
 
 
 def test_next_retry_counts_only_deliveries_that_could_run_next(

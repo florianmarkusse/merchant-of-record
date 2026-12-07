@@ -31,6 +31,7 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
+from messaging_kit.outcome import Failed, Skipped
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -45,17 +46,10 @@ from mor.duties.port import DutyProvider, RateQuestion
 from mor.ids import CountryCode, DutyLookupId, HsCode
 from mor.markets.source import parse
 from mor.markets.store import load_market
-from mor.messaging.delivery import (
-    Candidate,
-    Skipped,
-)
+from mor.messaging.delivery import Candidate
 from mor.messaging.facts import AggregateType
 from mor.messaging.routing import ConsumerName, Effect, consumer_kind
-from mor.messaging.worker import (
-    Failed,
-    find_candidates,
-    run_one,
-)
+from mor.messaging.worker import find_candidates, run_one
 from mor.provider_accounts import ProviderAccountKind
 from tests import replay
 from tests.flow.run_rng import run_rngs

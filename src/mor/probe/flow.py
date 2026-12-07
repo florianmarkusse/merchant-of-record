@@ -12,6 +12,7 @@ import random
 from dataclasses import dataclass
 from datetime import datetime
 
+from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -19,7 +20,6 @@ from mor.db.connect import Connection
 from mor.db.fetch import one_row
 from mor.ids import ProbeId, new_uuid7
 from mor.messaging.facts import ProbeEchoedV1, ProbeStartedV1
-from mor.messaging.outcome import Applied, ConsumerOutcome, Stale
 from mor.messaging.store import append_fact
 from mor.probe.records import ProbeState
 

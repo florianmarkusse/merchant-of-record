@@ -40,6 +40,7 @@ from hypothesis.stateful import (
     rule,
     run_state_machine_as_test,
 )
+from messaging_kit.outcome import Failed, Skipped
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection, connect, transaction
@@ -50,18 +51,10 @@ from mor.echo.inbound import record_manual_event
 from mor.echo.port import EchoProvider, EventKind, EventMode
 from mor.echo.records import EchoJobState
 from mor.echo.reports import start_report_schedule
-from mor.messaging.delivery import (
-    Candidate,
-    Skipped,
-)
+from mor.messaging.delivery import Candidate
 from mor.messaging.facts import AggregateType
 from mor.messaging.routing import ConsumerName, Effect, Local, consumer_kind
-from mor.messaging.worker import (
-    Failed,
-    find_candidates,
-    handle_delivery,
-    run_one,
-)
+from mor.messaging.worker import find_candidates, handle_delivery, run_one
 from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,

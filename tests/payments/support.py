@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import httpx2
+from messaging_kit.outcome import Failed
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.records import Parcel
@@ -39,7 +40,7 @@ from mor.merchants.ship_from import set_ship_from
 from mor.merchants.store import create_merchant, set_kyb_state
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import Failed, drain_once, find_candidates, run_one
+from mor.messaging.worker import drain_once, find_candidates, run_one
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payments.attempts import Attempt, session_attempts

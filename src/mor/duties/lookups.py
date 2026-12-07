@@ -22,6 +22,7 @@ from fractions import Fraction
 from typing import Literal
 
 import httpx2
+from messaging_kit.outcome import Applied, Done, NoCall, RetryLater, Stale
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -55,7 +56,6 @@ from mor.messaging.facts import (
     DutyRateNeedsPersonV1,
     DutyRateUnknownCodeV1,
 )
-from mor.messaging.outcome import Applied, Done, NoCall, RetryLater, Stale
 from mor.messaging.store import append_fact
 from mor.provider_accounts import ProviderAccountKind
 from mor.tax.line_rates import Line, own_standard_row

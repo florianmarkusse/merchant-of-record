@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import httpx2
+from messaging_kit.outcome import Again, Applied, Done, NoCall, RetryLater, Stale
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -40,7 +41,6 @@ from mor.echo.port import (
     ReportList,
 )
 from mor.messaging.facts import EchoReportDueV1
-from mor.messaging.outcome import Again, Applied, Done, NoCall, RetryLater, Stale
 from mor.messaging.store import append_fact
 from mor.vendor_failures import OutcomeUnknown, Unavailable
 

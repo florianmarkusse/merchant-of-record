@@ -26,6 +26,7 @@ from datetime import datetime
 from fractions import Fraction
 from typing import LiteralString
 
+from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -50,7 +51,6 @@ from mor.messaging.facts import (
     SettlementLineReceivedV1,
     SettlementPayoutReportedV1,
 )
-from mor.messaging.outcome import Applied, ConsumerOutcome, Stale
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.money.currency import Currency

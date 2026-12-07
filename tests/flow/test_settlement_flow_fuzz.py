@@ -51,6 +51,7 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
+from messaging_kit.outcome import Failed
 from psycopg.rows import class_row
 
 from mor.bank.accounts import create_bank_account, set_payout_destination
@@ -66,11 +67,7 @@ from mor.messaging.delivery import (
 )
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName, Effect, Local, consumer_kind
-from mor.messaging.worker import (
-    Failed,
-    find_candidates,
-    run_one,
-)
+from mor.messaging.worker import find_candidates, run_one
 from mor.money.currency import Currency
 from mor.payments.flow import Paying, pay
 from mor.provider_accounts import ProviderAccountKind

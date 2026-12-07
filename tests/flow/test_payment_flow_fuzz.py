@@ -41,6 +41,7 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
+from messaging_kit.outcome import Failed
 
 from mor.checkout.flow import QUOTE_VALID_FOR, refresh_quote
 from mor.checkout.records import SESSION_LIFETIME
@@ -53,11 +54,7 @@ from mor.messaging.delivery import (
 )
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import Effect, Local, consumer_kind
-from mor.messaging.worker import (
-    Failed,
-    find_candidates,
-    run_one,
-)
+from mor.messaging.worker import find_candidates, run_one
 from mor.payments.flow import Paying, pay, pay_another_way
 from mor.psp.port import CaptureMode, StatusMode
 from tests import replay

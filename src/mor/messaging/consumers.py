@@ -11,6 +11,8 @@ import random
 from datetime import datetime
 
 import httpx2
+from messaging_kit.codec import WrongFact, expect
+from messaging_kit.outcome import ConsumerOutcome, Deferred, Ran, Skipped, Stale
 
 import mor.bank.fetch
 import mor.bank.inbound
@@ -34,14 +36,7 @@ import mor.shipments.inbound
 from mor.checkout.sessions import lock_session
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.messaging.delivery import (
-    Candidate,
-    Deferred,
-    EffectRun,
-    Ran,
-    Skipped,
-    run_steps,
-)
+from mor.messaging.delivery import Candidate, EffectRun, run_steps
 from mor.messaging.facts import (
     BankEntryReceivedV1,
     BankInboxStoredV1,
@@ -88,27 +83,14 @@ from mor.messaging.facts import (
     ShippingPriceNeedsPersonV1,
     ShippingPriceNotServedV1,
 )
-from mor.messaging.outcome import (
-    ConsumerOutcome,
-    Stale,
-)
 from mor.messaging.routing import (
     ConsumerName,
     EffectConsumer,
     LocalConsumer,
-    WrongFact,
 )
 from mor.orders.store import lock_order
 from mor.payments.attempts import lock_attempt
 from mor.settlement.store import AlreadyBooked, PendingFor, Unmatched
-
-
-def expect[F](fact: Fact, record: type[F]) -> F:
-    """The fact as the one record its consumer gets; any other is a bug in
-    routing."""
-    if not isinstance(fact, record):
-        raise WrongFact(f"expected {record.__name__}, got {fact!r}")
-    return fact
 
 
 async def run_effect(
@@ -220,7 +202,7 @@ async def run_effect(
                 ):
                     pass
                 case _:
-                    raise WrongFact(f"carrier_book got {fact!r}")
+                    raise WrongFact(expected="carrier_book", actual=fact)
             return await run_steps(
                 run,
                 shipment_id,
@@ -243,7 +225,7 @@ async def run_effect(
                 case EchoPollDueV1() | EchoEventsWantedV1():
                     wanted = fact
                 case _:
-                    raise WrongFact(f"echo_poll got {fact!r}")
+                    raise WrongFact(expected="echo_poll", actual=fact)
             return await run_steps(
                 run,
                 wanted,
@@ -314,7 +296,7 @@ async def run_local(
                 ):
                     return await mor.checkout.flow.notify_waiting(conn, fact, now, rng)
                 case _:
-                    raise WrongFact(f"quote_wait_notify got {fact!r}")
+                    raise WrongFact(expected="quote_wait_notify", actual=fact)
         case ConsumerName.QUOTE_BUILD:
             arrived = expect(fact, QuoteInputsArrivedV1)
             session = await lock_session(conn, arrived.checkout_session_id)
@@ -354,7 +336,7 @@ async def run_local(
                         conn, session, fact.payment_attempt_id, now, rng
                     )
                 case _:
-                    raise WrongFact(f"session_payment_ended got {fact!r}")
+                    raise WrongFact(expected="session_payment_ended", actual=fact)
         case ConsumerName.SETTLEMENT_LINE_BOOK:
             # A line with its attempt, the lines waiting for an order, or
             # the lines of a payment that ended: under the attempt's lock.
@@ -384,7 +366,7 @@ async def run_local(
                 ):
                     pass
                 case _:
-                    raise WrongFact(f"settlement_line_book got {fact!r}")
+                    raise WrongFact(expected="settlement_line_book", actual=fact)
             attempt = await lock_attempt(conn, attempt_id)
             return await mor.settlement.store.settle_pending(conn, attempt, now, rng)
         case ConsumerName.SETTLEMENT_PAYOUT_BOOK:
@@ -398,7 +380,7 @@ async def run_local(
                 case SettlementLineReceivedV1() | SettlementPayoutReportedV1():
                     key = await mor.settlement.store.payout_key(conn, fact)
                 case _:
-                    raise WrongFact(f"settlement_payout_reconcile got {fact!r}")
+                    raise WrongFact(expected="settlement_payout_reconcile", actual=fact)
             payout = await mor.settlement.store.lock_payout_by_key(conn, key)
             return await mor.settlement.store.reconcile_payout(conn, payout, now, rng)
         case ConsumerName.BANK_INBOX_DECODE:
@@ -423,7 +405,7 @@ async def run_local(
                         )
                     bank_account_id = destination
                 case _:
-                    raise WrongFact(f"bank_entry_match got {fact!r}")
+                    raise WrongFact(expected="bank_entry_match", actual=fact)
             bank_account = await mor.bank.matching.lock_bank_account(
                 conn, bank_account_id
             )
@@ -456,7 +438,7 @@ async def run_local(
                         conn, shipment_id
                     )
                 case _:
-                    raise WrongFact(f"carrier_event_match got {fact!r}")
+                    raise WrongFact(expected="carrier_event_match", actual=fact)
             return await mor.shipments.inbound.match_unmatched(
                 conn, carrier_account_id, tracking_number, now, rng
             )

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import httpx2
+from messaging_kit.outcome import Applied, Done, RetryLater
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -30,7 +31,6 @@ from mor.db.connect import Connection
 from mor.db.fetch import one_row
 from mor.ids import BankAccountId
 from mor.messaging.facts import BankStatementDueV1
-from mor.messaging.outcome import Applied, Done, RetryLater
 from mor.messaging.store import append_fact
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 

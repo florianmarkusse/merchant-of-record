@@ -31,6 +31,15 @@ from datetime import datetime
 from typing import Literal
 
 import httpx2
+from messaging_kit.outcome import (
+    Again,
+    Applied,
+    ConsumerOutcome,
+    Done,
+    NoCall,
+    RetryLater,
+    Stale,
+)
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -79,15 +88,6 @@ from mor.messaging.facts import (
     ShipmentNeedsPersonV1,
 )
 from mor.messaging.guard import DuplicateGuard, VendorRequestState
-from mor.messaging.outcome import (
-    Again,
-    Applied,
-    ConsumerOutcome,
-    Done,
-    NoCall,
-    RetryLater,
-    Stale,
-)
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.orders.store import LockedOrder

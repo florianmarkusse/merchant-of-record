@@ -47,7 +47,7 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "echo/tracking.py::start_tracking": "flow/test_echo_flow_fuzz.py",
         "echo/tracking.py::complete_poll": "flow/test_echo_flow_fuzz.py",
         "invoices/store.py::issue_invoice": "flow/test_order_flow_fuzz.py",
-        "messaging/delivery.py::run_steps": "flow/test_probe_flow.py",
+        "messaging/store.py::append_fact": "flow/test_probe_flow.py",
         "messaging/worker.py::run_one": "flow/test_probe_flow.py",
         "messaging/worker.py::_record_failure": "flow/test_probe_flow.py",
         "orders/flow.py::create_order": "flow/test_order_flow_fuzz.py",

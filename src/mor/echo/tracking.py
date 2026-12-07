@@ -20,6 +20,14 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import httpx2
+from messaging_kit.outcome import (
+    Applied,
+    ConsumerOutcome,
+    Done,
+    NoCall,
+    RetryLater,
+    Stale,
+)
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -37,14 +45,6 @@ from mor.echo.port import (
 from mor.messaging.facts import (
     EchoEventsWantedV1,
     EchoPollDueV1,
-)
-from mor.messaging.outcome import (
-    Applied,
-    ConsumerOutcome,
-    Done,
-    NoCall,
-    RetryLater,
-    Stale,
 )
 from mor.messaging.store import append_fact
 from mor.vendor_failures import OutcomeUnknown, Unavailable

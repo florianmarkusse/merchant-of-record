@@ -14,6 +14,12 @@ import asyncio
 import random
 from datetime import UTC, datetime, timedelta
 
+from messaging_kit.postgresql import (
+    finish_delivery,
+    try_lock_aggregate,
+    unlock_aggregate,
+)
+
 import mor.carriers.prices
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
@@ -36,14 +42,8 @@ from mor.markets.store import load_market
 from mor.merchants.classifications import classify
 from mor.merchants.ship_from import set_ship_from
 from mor.merchants.store import create_merchant
-from mor.messaging.delivery import finish_delivery
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import (
-    drain_once,
-    find_candidates,
-    try_lock_aggregate,
-    unlock_aggregate,
-)
+from mor.messaging.worker import drain_once, find_candidates
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind

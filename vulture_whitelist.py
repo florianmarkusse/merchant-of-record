@@ -84,3 +84,9 @@ _.divide  # money.rounding
 # bank_entry_match runs over the whole account (docs/plan-payments.md §7,
 # the bank statement).
 _.bank_entry_id
+
+# Fields of Candidate (mor.messaging.delivery) satisfying
+# messaging_kit.postgresql_sql.DeliveryCandidate: populated by psycopg's
+# class_row and read by messaging_kit.postgresql_sql.lock_name.
+_.aggregate_type
+_.aggregate_id

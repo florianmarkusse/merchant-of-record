@@ -33,6 +33,7 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
+from messaging_kit.outcome import Failed
 
 from mor.checkout.records import SESSION_LIFETIME
 from mor.db.connect import Connection, connect, transaction
@@ -43,11 +44,7 @@ from mor.messaging.delivery import (
 )
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName, Effect, Local, consumer_kind
-from mor.messaging.worker import (
-    Failed,
-    find_candidates,
-    run_one,
-)
+from mor.messaging.worker import find_candidates, run_one
 from mor.payments.flow import Paying, pay
 from mor.psp.port import CaptureMode, StatusMode
 from tests import replay

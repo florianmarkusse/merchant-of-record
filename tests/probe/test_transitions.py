@@ -1,6 +1,6 @@
 import pytest
+from messaging_kit.outcome import Stale
 
-from mor.messaging.outcome import Stale
 from mor.probe.flow import after_echo, after_finish
 from mor.probe.records import ProbeState
 

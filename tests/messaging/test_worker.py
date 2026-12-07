@@ -5,27 +5,17 @@ from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
+from messaging_kit.outcome import Applied, Failed, Ran, Skipped, Stale
+from messaging_kit.postgresql import try_lock_aggregate
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection, connect, transaction
 from mor.ids import CheckoutSessionId, MerchantId, OrderId, ProbeId
-from mor.messaging.delivery import (
-    Candidate,
-    Ran,
-    Skipped,
-)
+from mor.messaging.delivery import Candidate
 from mor.messaging.facts import AggregateType, OrderPaidV1, ProbeStartedV1
-from mor.messaging.outcome import Applied, Stale
 from mor.messaging.routing import ConsumerName
 from mor.messaging.store import append_fact
-from mor.messaging.worker import (
-    Failed,
-    drain_once,
-    find_candidates,
-    handle_delivery,
-    run_one,
-    try_lock_aggregate,
-)
+from mor.messaging.worker import drain_once, find_candidates, handle_delivery, run_one
 from mor.probe.flow import probe_state, start_probe
 from mor.probe.records import ProbeState
 from tests.helpers import (

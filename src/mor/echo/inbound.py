@@ -16,6 +16,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -38,7 +39,6 @@ from mor.messaging.facts import (
     EchoVendorEventReceivedV1,
     Fact,
 )
-from mor.messaging.outcome import Applied, ConsumerOutcome, Stale
 from mor.messaging.store import append_fact
 from mor.provider_accounts import ProviderAccountKind
 from mor.vendor_failures import UndecodableBody

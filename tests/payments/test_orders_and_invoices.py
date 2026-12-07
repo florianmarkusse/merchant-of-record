@@ -8,6 +8,8 @@ import asyncio
 import uuid
 from datetime import timedelta
 
+from messaging_kit.outcome import Stale
+
 from mor.audit import ActorKind
 from mor.checkout.records import SESSION_LIFETIME, AfterPayment
 from mor.db.connect import connect, transaction
@@ -16,7 +18,6 @@ from mor.merchants.records import KeyEnv, KybState
 from mor.merchants.store import create_api_key, create_merchant, set_kyb_state
 from mor.messaging.consumers import run_local
 from mor.messaging.facts import OrderPaidV1
-from mor.messaging.outcome import Stale
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import (
     find_candidates,

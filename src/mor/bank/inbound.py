@@ -14,6 +14,8 @@ the body hash, which only means "these bytes are stored already".
 import random
 from datetime import datetime
 
+from messaging_kit.outcome import Applied, ConsumerOutcome
+
 from mor.audit import Actor, ActorKind
 from mor.bank import registry
 from mor.bank.accounts import read_bank_account
@@ -23,7 +25,6 @@ from mor.db.fetch import one_value
 from mor.ids import BankAccountId, BankEntryId, BankInboxId, new_uuid7
 from mor.ledger.store import record_entry
 from mor.messaging.facts import BankEntryReceivedV1, BankInboxStoredV1
-from mor.messaging.outcome import Applied, ConsumerOutcome
 from mor.messaging.store import append_fact
 from mor.vendor_failures import UndecodableBody
 from mor.vendor_inbox import AlreadyStored, Stored, UndecodableInbox, body_sha256

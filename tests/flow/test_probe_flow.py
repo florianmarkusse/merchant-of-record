@@ -28,25 +28,18 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
+from messaging_kit.outcome import Failed, Skipped
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
 from mor.ids import ProbeId
-from mor.messaging.delivery import (
-    Candidate,
-    Skipped,
-)
+from mor.messaging.delivery import Candidate
 from mor.messaging.facts import AggregateType, ProbeStartedV1
 from mor.messaging.routing import ConsumerName
 from mor.messaging.store import append_fact
-from mor.messaging.worker import (
-    Failed,
-    find_candidates,
-    handle_delivery,
-    run_one,
-)
+from mor.messaging.worker import find_candidates, handle_delivery, run_one
 from mor.probe.flow import start_probe
 from mor.probe.records import ProbeState
 from tests import replay

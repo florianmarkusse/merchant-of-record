@@ -6,6 +6,8 @@ import asyncio
 import random
 from datetime import UTC, datetime
 
+from messaging_kit.outcome import Failed
+
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import carrier_account
 from mor.carriers.records import PriceExpiry
@@ -18,7 +20,7 @@ from mor.ids import CarrierCode
 from mor.markets.store import load_market
 from mor.merchants.records import KeyEnv, NewKey
 from mor.merchants.store import authenticate
-from mor.messaging.worker import Failed, drain_once
+from mor.messaging.worker import drain_once
 from mor.money.currency import Currency
 from mor.seed import (
     DEFAULT_PSP,

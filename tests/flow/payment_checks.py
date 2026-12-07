@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import httpx2
+from messaging_kit.codec import UndecodableFact
+from messaging_kit.outcome import Failed
 from psycopg.rows import class_row
 
 from mor.db.connect import Connection, connect, transaction
@@ -19,14 +21,9 @@ from mor.messaging import consumers
 from mor.messaging.delivery import (
     Candidate,
 )
-from mor.messaging.facts import AggregateType, MessageType, UndecodableFact, decode
+from mor.messaging.facts import AggregateType, MessageType, decode
 from mor.messaging.routing import ConsumerName, Local, consumer_kind
-from mor.messaging.worker import (
-    Failed,
-    find_candidates,
-    handle_delivery,
-    run_one,
-)
+from mor.messaging.worker import find_candidates, handle_delivery, run_one
 from tests.helpers import ENV, TEST_URL, crash, local_consumer
 
 

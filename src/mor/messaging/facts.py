@@ -15,9 +15,10 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import ClassVar, Literal
+from typing import ClassVar
 
 import msgspec
+from messaging_kit.codec import UndecodableFact, decode_payload
 
 from mor.carriers.port import ShipmentEventKind
 from mor.echo.port import EventKind
@@ -818,14 +819,6 @@ type Fact = (
 )
 
 
-@dataclass(frozen=True, kw_only=True)
-class UndecodableFact:
-    message_type: MessageType
-    schema_version: int
-    reason: Literal["unknown_version", "invalid_payload"]
-    detail: str
-
-
 def aggregate_of(fact: Fact) -> Aggregate:
     """The thing a fact is about. An effect consumer of the fact holds the
     session advisory lock on it across its vendor call, so it is the row
@@ -926,20 +919,9 @@ def aggregate_of(fact: Fact) -> Aggregate:
             return Aggregate(AggregateType.CARRIER_ACCOUNT, carrier_account_id)
 
 
-def encode(fact: Fact) -> bytes:
-    return msgspec.json.encode(fact)
-
-
-def _decode[T](payload: bytes, record: type[T]) -> T | str:
-    try:
-        return msgspec.json.decode(payload, type=record)
-    except msgspec.DecodeError as error:
-        return str(error)
-
-
 def decode(
     message_type: MessageType, schema_version: int, payload: bytes
-) -> Fact | UndecodableFact:
+) -> Fact | UndecodableFact[MessageType]:
     """Bytes from the outbox back into the record they were written from.
     Every type has only version 1 so far."""
     if schema_version != 1:
@@ -952,125 +934,125 @@ def decode(
     decoded: Fact | str
     match message_type:
         case MessageType.PROBE_STARTED:
-            decoded = _decode(payload, ProbeStartedV1)
+            decoded = decode_payload(payload, ProbeStartedV1)
         case MessageType.PROBE_ECHOED:
-            decoded = _decode(payload, ProbeEchoedV1)
+            decoded = decode_payload(payload, ProbeEchoedV1)
         case MessageType.ECHO_JOB_REQUESTED:
-            decoded = _decode(payload, EchoJobRequestedV1)
+            decoded = decode_payload(payload, EchoJobRequestedV1)
         case MessageType.ECHO_JOB_ECHOED:
-            decoded = _decode(payload, EchoJobEchoedV1)
+            decoded = decode_payload(payload, EchoJobEchoedV1)
         case MessageType.ECHO_JOB_REFUSED:
-            decoded = _decode(payload, EchoJobRefusedV1)
+            decoded = decode_payload(payload, EchoJobRefusedV1)
         case MessageType.ECHO_JOB_NEEDS_PERSON:
-            decoded = _decode(payload, EchoJobNeedsPersonV1)
+            decoded = decode_payload(payload, EchoJobNeedsPersonV1)
         case MessageType.ECHO_INBOX_STORED:
-            decoded = _decode(payload, EchoInboxStoredV1)
+            decoded = decode_payload(payload, EchoInboxStoredV1)
         case MessageType.ECHO_VENDOR_EVENT_RECEIVED:
-            decoded = _decode(payload, EchoVendorEventReceivedV1)
+            decoded = decode_payload(payload, EchoVendorEventReceivedV1)
         case MessageType.ECHO_JOB_CONFIRMED:
-            decoded = _decode(payload, EchoJobConfirmedV1)
+            decoded = decode_payload(payload, EchoJobConfirmedV1)
         case MessageType.ECHO_JOB_ARCHIVED:
-            decoded = _decode(payload, EchoJobArchivedV1)
+            decoded = decode_payload(payload, EchoJobArchivedV1)
         case MessageType.ECHO_POLL_DUE:
-            decoded = _decode(payload, EchoPollDueV1)
+            decoded = decode_payload(payload, EchoPollDueV1)
         case MessageType.ECHO_EVENTS_WANTED:
-            decoded = _decode(payload, EchoEventsWantedV1)
+            decoded = decode_payload(payload, EchoEventsWantedV1)
         case MessageType.ECHO_REPORT_DUE:
-            decoded = _decode(payload, EchoReportDueV1)
+            decoded = decode_payload(payload, EchoReportDueV1)
         case MessageType.DUTY_RATE_NEEDED:
-            decoded = _decode(payload, DutyRateNeededV1)
+            decoded = decode_payload(payload, DutyRateNeededV1)
         case MessageType.DUTY_RATE_FOUND:
-            decoded = _decode(payload, DutyRateFoundV1)
+            decoded = decode_payload(payload, DutyRateFoundV1)
         case MessageType.DUTY_RATE_UNKNOWN_CODE:
-            decoded = _decode(payload, DutyRateUnknownCodeV1)
+            decoded = decode_payload(payload, DutyRateUnknownCodeV1)
         case MessageType.DUTY_RATE_NEEDS_PERSON:
-            decoded = _decode(payload, DutyRateNeedsPersonV1)
+            decoded = decode_payload(payload, DutyRateNeedsPersonV1)
         case MessageType.DUTY_RATE_DISAGREED:
-            decoded = _decode(payload, DutyRateDisagreedV1)
+            decoded = decode_payload(payload, DutyRateDisagreedV1)
         case MessageType.SHIPPING_PRICE_NEEDED:
-            decoded = _decode(payload, ShippingPriceNeededV1)
+            decoded = decode_payload(payload, ShippingPriceNeededV1)
         case MessageType.SHIPPING_PRICE_FOUND:
-            decoded = _decode(payload, ShippingPriceFoundV1)
+            decoded = decode_payload(payload, ShippingPriceFoundV1)
         case MessageType.SHIPPING_PRICE_NOT_SERVED:
-            decoded = _decode(payload, ShippingPriceNotServedV1)
+            decoded = decode_payload(payload, ShippingPriceNotServedV1)
         case MessageType.SHIPPING_PRICE_NEEDS_PERSON:
-            decoded = _decode(payload, ShippingPriceNeedsPersonV1)
+            decoded = decode_payload(payload, ShippingPriceNeedsPersonV1)
         case MessageType.CHECKOUT_SESSION_CREATED:
-            decoded = _decode(payload, CheckoutSessionCreatedV1)
+            decoded = decode_payload(payload, CheckoutSessionCreatedV1)
         case MessageType.QUOTE_REQUESTED:
-            decoded = _decode(payload, QuoteRequestedV1)
+            decoded = decode_payload(payload, QuoteRequestedV1)
         case MessageType.QUOTE_MADE:
-            decoded = _decode(payload, QuoteMadeV1)
+            decoded = decode_payload(payload, QuoteMadeV1)
         case MessageType.QUOTE_REFUSED:
-            decoded = _decode(payload, QuoteRefusedV1)
+            decoded = decode_payload(payload, QuoteRefusedV1)
         case MessageType.QUOTE_INPUTS_ARRIVED:
-            decoded = _decode(payload, QuoteInputsArrivedV1)
+            decoded = decode_payload(payload, QuoteInputsArrivedV1)
         case MessageType.CHECKOUT_SESSION_EXPIRY_DUE:
-            decoded = _decode(payload, CheckoutSessionExpiryDueV1)
+            decoded = decode_payload(payload, CheckoutSessionExpiryDueV1)
         case MessageType.CHECKOUT_SESSION_EXPIRED:
-            decoded = _decode(payload, CheckoutSessionExpiredV1)
+            decoded = decode_payload(payload, CheckoutSessionExpiredV1)
         case MessageType.PAYMENT_ATTEMPT_CREATED:
-            decoded = _decode(payload, PaymentAttemptCreatedV1)
+            decoded = decode_payload(payload, PaymentAttemptCreatedV1)
         case MessageType.PAYMENT_ACTION_REQUIRED:
-            decoded = _decode(payload, PaymentActionRequiredV1)
+            decoded = decode_payload(payload, PaymentActionRequiredV1)
         case MessageType.PAYMENT_AUTHORISED:
-            decoded = _decode(payload, PaymentAuthorisedV1)
+            decoded = decode_payload(payload, PaymentAuthorisedV1)
         case MessageType.PAYMENT_CAPTURED:
-            decoded = _decode(payload, PaymentCapturedV1)
+            decoded = decode_payload(payload, PaymentCapturedV1)
         case MessageType.PAYMENT_DECLINED:
-            decoded = _decode(payload, PaymentDeclinedV1)
+            decoded = decode_payload(payload, PaymentDeclinedV1)
         case MessageType.PAYMENT_EXPIRED:
-            decoded = _decode(payload, PaymentExpiredV1)
+            decoded = decode_payload(payload, PaymentExpiredV1)
         case MessageType.PAYMENT_CANCELLED:
-            decoded = _decode(payload, PaymentCancelledV1)
+            decoded = decode_payload(payload, PaymentCancelledV1)
         case MessageType.PAYMENT_NEEDS_PERSON:
-            decoded = _decode(payload, PaymentNeedsPersonV1)
+            decoded = decode_payload(payload, PaymentNeedsPersonV1)
         case MessageType.PAYMENT_CANCEL_WANTED:
-            decoded = _decode(payload, PaymentCancelWantedV1)
+            decoded = decode_payload(payload, PaymentCancelWantedV1)
         case MessageType.PAYMENT_POLL_DUE:
-            decoded = _decode(payload, PaymentPollDueV1)
+            decoded = decode_payload(payload, PaymentPollDueV1)
         case MessageType.PAYMENT_EVENTS_WANTED:
-            decoded = _decode(payload, PaymentEventsWantedV1)
+            decoded = decode_payload(payload, PaymentEventsWantedV1)
         case MessageType.PSP_INBOX_STORED:
-            decoded = _decode(payload, PspInboxStoredV1)
+            decoded = decode_payload(payload, PspInboxStoredV1)
         case MessageType.PSP_EVENT_RECEIVED:
-            decoded = _decode(payload, PspEventReceivedV1)
+            decoded = decode_payload(payload, PspEventReceivedV1)
         case MessageType.CHECKOUT_SESSION_COMPLETED:
-            decoded = _decode(payload, CheckoutSessionCompletedV1)
+            decoded = decode_payload(payload, CheckoutSessionCompletedV1)
         case MessageType.ORDER_PAID:
-            decoded = _decode(payload, OrderPaidV1)
+            decoded = decode_payload(payload, OrderPaidV1)
         case MessageType.INVOICE_ISSUED:
-            decoded = _decode(payload, InvoiceIssuedV1)
+            decoded = decode_payload(payload, InvoiceIssuedV1)
         case MessageType.PSP_SETTLEMENT_DUE:
-            decoded = _decode(payload, PspSettlementDueV1)
+            decoded = decode_payload(payload, PspSettlementDueV1)
         case MessageType.SETTLEMENT_LINE_RECEIVED:
-            decoded = _decode(payload, SettlementLineReceivedV1)
+            decoded = decode_payload(payload, SettlementLineReceivedV1)
         case MessageType.SETTLEMENT_PAYOUT_REPORTED:
-            decoded = _decode(payload, SettlementPayoutReportedV1)
+            decoded = decode_payload(payload, SettlementPayoutReportedV1)
         case MessageType.BANK_STATEMENT_DUE:
-            decoded = _decode(payload, BankStatementDueV1)
+            decoded = decode_payload(payload, BankStatementDueV1)
         case MessageType.BANK_INBOX_STORED:
-            decoded = _decode(payload, BankInboxStoredV1)
+            decoded = decode_payload(payload, BankInboxStoredV1)
         case MessageType.BANK_ENTRY_RECEIVED:
-            decoded = _decode(payload, BankEntryReceivedV1)
+            decoded = decode_payload(payload, BankEntryReceivedV1)
         case MessageType.SHIPMENT_CREATED:
-            decoded = _decode(payload, ShipmentCreatedV1)
+            decoded = decode_payload(payload, ShipmentCreatedV1)
         case MessageType.SHIPMENT_LABEL_BOOKED:
-            decoded = _decode(payload, ShipmentLabelBookedV1)
+            decoded = decode_payload(payload, ShipmentLabelBookedV1)
         case MessageType.SHIPMENT_LABEL_FAILED:
-            decoded = _decode(payload, ShipmentLabelFailedV1)
+            decoded = decode_payload(payload, ShipmentLabelFailedV1)
         case MessageType.SHIPMENT_NEEDS_PERSON:
-            decoded = _decode(payload, ShipmentNeedsPersonV1)
+            decoded = decode_payload(payload, ShipmentNeedsPersonV1)
         case MessageType.SHIPMENT_BOOKING_RETRIED:
-            decoded = _decode(payload, ShipmentBookingRetriedV1)
+            decoded = decode_payload(payload, ShipmentBookingRetriedV1)
         case MessageType.CARRIER_INBOX_STORED:
-            decoded = _decode(payload, CarrierInboxStoredV1)
+            decoded = decode_payload(payload, CarrierInboxStoredV1)
         case MessageType.CARRIER_EVENT_RECEIVED:
-            decoded = _decode(payload, CarrierEventReceivedV1)
+            decoded = decode_payload(payload, CarrierEventReceivedV1)
         case MessageType.CARRIER_EVENT_UNMATCHED:
-            decoded = _decode(payload, CarrierEventUnmatchedV1)
+            decoded = decode_payload(payload, CarrierEventUnmatchedV1)
         case MessageType.SHIPMENT_EVENTS_WANTED:
-            decoded = _decode(payload, ShipmentEventsWantedV1)
+            decoded = decode_payload(payload, ShipmentEventsWantedV1)
     if isinstance(decoded, str):
         return UndecodableFact(
             message_type=message_type,

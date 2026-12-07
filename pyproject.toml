@@ -6,6 +6,7 @@ requires-python = ">=3.14"
 dependencies = [
     "htpy>=26.5.1",
     "httpx2>=2.16.2",
+    "messaging-kit[postgresql]",
     "msgspec>=0.22.0",
     "psycopg[binary]>=3.3.9",
     "segno>=1.6.6",
@@ -66,14 +67,14 @@ pythonpath = ["."]
 dev = [
     "ast-grep-cli>=0.51.3",
     "fuzz-check[postgresql]",
-    "hypothesis>=6.170.17",
+    "hypothesis>=6.170.32",
     "module-state",
     "playwright>=1.65.2",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "row-order[postgresql]",
     "ruff>=0.17.6",
-    "schema-check[postgresql]",
+    "schema-check[messages,postgresql]",
     "vulture>=2.16",
 ]
 
@@ -89,6 +90,7 @@ row-order = { path = "/home/florian/Desktop/conventions", editable = true }
 module-state = { path = "/home/florian/Desktop/conventions/module-state", editable = true }
 schema-check = { path = "/home/florian/Desktop/conventions/schema-check", editable = true }
 fuzz-check = { path = "/home/florian/Desktop/conventions/fuzz-check", editable = true }
+messaging-kit = { path = "/home/florian/Desktop/conventions/messaging-kit", editable = true }
 
 [tool.conventions]
 # Where a process step reads the clock and makes its random source, once,
@@ -262,7 +264,6 @@ named-placeholders = [
     "src/mor/merchants/ship_from.py",
     "src/mor/merchants/store.py",
     "src/mor/merchants/vendor_asks.py",
-    "src/mor/messaging/worker.py",
     "src/mor/orders/flow.py",
     "src/mor/orders/store.py",
     "src/mor/payments/attempts.py",

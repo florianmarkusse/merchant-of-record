@@ -53,6 +53,7 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
+from messaging_kit.outcome import Failed
 from psycopg.rows import class_row
 
 from mor.carriers.accounts import create_carrier_account
@@ -65,7 +66,7 @@ from mor.ids import CarrierAccountId, CarrierCode, ShipmentId
 from mor.messaging.delivery import Candidate
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName, Effect, Local, consumer_kind
-from mor.messaging.worker import Failed, find_candidates, run_one
+from mor.messaging.worker import find_candidates, run_one
 from mor.payments.flow import Paying, pay
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, StatusMode

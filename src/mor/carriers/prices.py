@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import httpx2
+from messaging_kit.outcome import Applied, Done, NoCall, RetryLater, Stale
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -61,7 +62,6 @@ from mor.messaging.facts import (
     ShippingPriceNeedsPersonV1,
     ShippingPriceNotServedV1,
 )
-from mor.messaging.outcome import Applied, Done, NoCall, RetryLater, Stale
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.money.currency import Currency

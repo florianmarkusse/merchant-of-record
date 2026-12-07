@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from messaging_kit.outcome import Deferred, Failed, RunResult
 
 import mor.fakes.echo
 from mor.audit import Actor, ActorKind
@@ -21,14 +22,7 @@ from mor.echo.inbound import JobNotFound, record_manual_event, store_inbox
 from mor.echo.port import EchoProvider, EventKind, EventMode
 from mor.echo.reports import start_report_schedule
 from mor.fakes.hang import hang_a_minute
-from mor.messaging.delivery import (
-    Deferred,
-)
-from mor.messaging.worker import (
-    Failed,
-    RunResult,
-    drain_once,
-)
+from mor.messaging.worker import drain_once
 from mor.web.main import Fakes, FakesInProd, make_app
 from tests.helpers import ENV, NO_HTTP, Wired, count_rows, wire
 

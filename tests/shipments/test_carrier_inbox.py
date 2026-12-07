@@ -11,6 +11,8 @@ import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 
+from messaging_kit.codec import UndecodableFact
+from messaging_kit.outcome import Failed
 from psycopg.rows import class_row
 
 from mor.carriers.accounts import create_carrier_account
@@ -26,12 +28,11 @@ from mor.messaging.facts import (
     CarrierInboxStoredV1,
     MessageType,
     ShipmentEventsWantedV1,
-    UndecodableFact,
     decode,
 )
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import Failed, find_candidates, run_one
+from mor.messaging.worker import find_candidates, run_one
 from mor.provider_accounts import ProviderAccountKind
 from mor.seed import carrier_flavour
 from mor.shipments.inbound import decode_inbox, store_inbox

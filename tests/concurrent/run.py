@@ -20,11 +20,11 @@ from datetime import datetime, timedelta
 from typing import LiteralString
 
 import httpx2
+from messaging_kit.outcome import Failed, Ran
 
 from mor.db.connect import Connection, connect, transaction
 from mor.db.fetch import one_value
-from mor.messaging.delivery import Ran
-from mor.messaging.worker import Failed, drain_once
+from mor.messaging.worker import drain_once
 from tests.helpers import ENV, WorkerCrash, crash
 
 

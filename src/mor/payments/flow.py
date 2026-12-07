@@ -26,6 +26,7 @@ from datetime import datetime
 from typing import Literal
 
 import httpx2
+from messaging_kit.outcome import Applied, Done, NoCall, RetryLater, Stale
 from psycopg.rows import class_row
 
 from mor.audit import Actor
@@ -48,7 +49,6 @@ from mor.messaging.facts import (
     PaymentPollDueV1,
 )
 from mor.messaging.guard import DuplicateGuard, VendorRequestState
-from mor.messaging.outcome import Applied, Done, NoCall, RetryLater, Stale
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.payments.attempts import (

@@ -12,6 +12,8 @@ import base64
 import random
 from datetime import datetime
 
+from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
+
 from mor.audit import Actor, ActorKind
 from mor.checkout.quotes import read_made_quote
 from mor.checkout.records import LockedSession, SessionState
@@ -25,7 +27,6 @@ from mor.messaging.facts import (
     OrderPaidV1,
     PaymentCapturedV1,
 )
-from mor.messaging.outcome import Applied, ConsumerOutcome, Stale
 from mor.messaging.store import append_fact
 from mor.orders.posting import capture_entry
 from mor.orders.records import OrderState

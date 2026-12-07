@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 
 import pytest
+from messaging_kit.outcome import Failed
 from psycopg.rows import class_row
 
 from mor.carriers.accounts import create_carrier_account
@@ -22,7 +23,7 @@ from mor.merchants.ship_from import set_ship_from
 from mor.merchants.store import create_api_key, create_merchant
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import Failed, find_candidates, run_one
+from mor.messaging.worker import find_candidates, run_one
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind

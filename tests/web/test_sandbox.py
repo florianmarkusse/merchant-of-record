@@ -9,12 +9,13 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 import httpx2
+from messaging_kit.outcome import Failed
 
 from mor.config import Settings
 from mor.db.connect import connect, transaction
 from mor.db.fetch import one_value
 from mor.echo.port import EchoProvider, EventMode
-from mor.messaging.worker import Failed, drain_once
+from mor.messaging.worker import drain_once
 from mor.seed import SeedInProd, base_url, seed_accounts, subscribe_webhooks
 from tests.helpers import ENV, Wired, wire
 
