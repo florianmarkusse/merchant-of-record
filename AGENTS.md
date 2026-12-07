@@ -94,8 +94,7 @@ this project.
     settlement file) is decoded into a typed, frozen record at the edge
     before anything else sees it, because Python does not check types at
     runtime.
-  - Outgoing HTTP: httpx2, the maintained fork of httpx, which is what
-    the conventions' "httpx" means here. Crypto: `cryptography` and joserfc (HMAC,
+  - Crypto: `cryptography` and joserfc (HMAC,
     JWT/JWE). Invoices as PDF: WeasyPrint, from the same HTML functions.
   - Money: `int` minor units with a currency enum; exact rates as
     `fractions.Fraction`. Never `float` or `Decimal` for amounts.

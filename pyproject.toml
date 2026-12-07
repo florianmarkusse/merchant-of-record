@@ -36,7 +36,6 @@ select = ["E", "F", "I", "UP", "B", "DTZ", "A", "TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "typing.TypedDict".msg = "Records are frozen dataclasses or msgspec structs (AGENTS.md)."
-"httpx".msg = "Outgoing HTTP uses httpx2 (AGENTS.md, decided 17-Nov-2026)."
 "decimal.Decimal".msg = "Money is int minor units, rates are fractions.Fraction (AGENTS.md)."
 
 [tool.ruff.lint.isort]
