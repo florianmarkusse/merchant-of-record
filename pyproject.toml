@@ -122,6 +122,8 @@ transaction-callers = [
 ]
 # Where the Starlette route table lives (web.md).
 route-tables = ["src/mor/web/main.py"]
+# Catch-all net in the outbox worker (shared nets-are-listed).
+nets = ["src/mor/messaging/worker.py::run_one"]
 
 # What docs/plan-conventions.md still converts; the lists only shrink.
 [tool.conventions.ignores]
