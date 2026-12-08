@@ -1,6 +1,8 @@
-"""Names vulture reports that are used in ways it cannot see. Reviewed
-23-Nov-2026; add a name only after checking it is really used, with the
-reason. Run `uv run vulture` (paths and settings are in pyproject.toml).
+"""Names vulture reports that are used in ways it cannot see. Add a name
+only after checking it is really used, with the reason. Run
+`python3 ~/Desktop/conventions/hooks/agent_hook.py vulture` (paths and
+settings are in pyproject.toml; proven-read TypedDict keys and SQL-bound
+dataclass fields are filtered automatically).
 
 Attribute access on `_` is vulture's convention: it marks the name used.
 vulture only parses this file, so `_` is a plain stand-in that type-checks.
@@ -14,9 +16,6 @@ _: Any = None
 # StrEnum members that mirror a database enum: rows read through
 # `mor.db.enums` arrive as these members, and every label must exist for
 # `tests/db/test_enums.py`, even one no code names yet.
-_.CARRIER_PAYABLE  # ledger AccountKind: the carrier invoice slice
-_.CARRIER_VARIANCE
-_.RESERVE
 _.CONDITIONAL  # markets.records enums
 _.CLOSED
 _.UNDECIDED
@@ -43,14 +42,6 @@ _.REDIRECT  # psp.port ActionKind: the PSP sends it, the buyer page shows a link
 _.REVOKED  # merchants.records KeyState
 _.SALE  # psp.port CaptureMode
 _.AUTHORISE_CAPTURE
-_.SUCCEEDED  # messaging.guard VendorRequestState
-_.PICKED_UP  # shipments.records TrackingStatus: derived from events in 6b
-_.IN_TRANSIT
-_.HELD_AT_CUSTOMS
-_.DELIVERED
-_.RETURNING
-_.RETURNED
-_.LOST
 
 # Fields of msgspec wire records: msgspec encodes them into the merchant
 # API's JSON, which vulture does not see as a read.
@@ -58,14 +49,9 @@ _.min_days  # web.api_estimates
 _.max_days
 _.transit_days_min  # web.api_wire
 _.transit_days_max
-_.phone
 _.checkout_session
 _.ship_to
 _.order_url
-
-# Read by callers that match on the result; kept so a caller can name the
-# journal entry.
-_.entry_id  # ledger.store Recorded, AlreadyRecorded
 
 # Read by psycopg when the transaction's block ends (mor.db.connect).
 _.force_rollback
