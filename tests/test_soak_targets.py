@@ -22,15 +22,15 @@ def test_soak_targets() -> None:
 
 
 def test_every_state_machine_traces_its_state() -> None:
-    """After each step and after the drain (tests/replay.py)."""
+    """After each step and after the drain (`fuzz_check.replay`)."""
     machines = set(state_machine_files(REPO))
     tracing: set[str] = set()
     for relative in machines:
         text = (REPO / relative).read_text(encoding="utf-8")
         if (
             "replay.run_machine(" in text
-            and "self.run(replay.trace_state(self.worker))" in text
-            and "await replay.trace_state(self.worker)" in text
+            and "self.run(replay_postgresql.trace_state_async(self.worker))" in text
+            and "await replay_postgresql.trace_state_async(self.worker)" in text
         ):
             tracing.add(relative)
     assert len(machines) > 5

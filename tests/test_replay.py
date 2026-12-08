@@ -1,9 +1,11 @@
-"""The state digest the replay check compares (tests/replay.py)."""
+"""The state digest the replay check compares (`fuzz_check.replay_postgresql`)."""
 
 import asyncio
 import random
 import uuid
 from datetime import UTC, datetime
+
+from fuzz_check.replay_postgresql import TableDigest, table_digests_async
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect, transaction
@@ -12,7 +14,6 @@ from mor.messaging.facts import ProbeStartedV1
 from mor.messaging.store import append_fact
 from mor.probe.flow import start_probe
 from tests.helpers import empty_tables
-from tests.replay import TableDigest, table_digests
 
 
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
@@ -21,7 +22,7 @@ CLI = Actor(ActorKind.SYSTEM, "test")
 
 async def _digests(url: str) -> list[TableDigest]:
     async with await connect(url) as conn:
-        return await table_digests(conn)
+        return await table_digests_async(conn)
 
 
 async def _probes_at(url: str, moments: list[datetime]) -> list[TableDigest]:
@@ -66,13 +67,13 @@ def test_a_row_that_only_moved_within_its_table_changes_no_digest(
                 for number in range(2):
                     fact = ProbeStartedV1(probe_id=ProbeId(uuid.UUID(int=number)))
                     await append_fact(conn, fact, CLI, NOW, rng)
-            before = await table_digests(conn)
+            before = await table_digests_async(conn)
             async with transaction(conn):
                 # An update writes the row anew, behind the other.
                 await conn.execute(
                     "UPDATE outbox_delivery SET attempts = attempts"
                     " WHERE seq = (SELECT min(seq) FROM outbox_delivery)"
                 )
-            assert await table_digests(conn) == before
+            assert await table_digests_async(conn) == before
 
     asyncio.run(body())

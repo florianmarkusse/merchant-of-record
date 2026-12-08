@@ -43,6 +43,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
 
+from fuzz_check import replay, replay_postgresql
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -73,7 +74,6 @@ from mor.payments.flow import Paying, pay
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from mor.settlement.fetch import start_settlement_reading
-from tests import replay
 from tests.flow import reach
 from tests.flow.payment_checks import (
     Handled,
@@ -480,7 +480,7 @@ class SettlementFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        self.run(replay.trace_state(self.worker))
+        self.run(replay_postgresql.trace_state_async(self.worker))
 
     @invariant()
     def the_payment_rules_hold(self) -> None:
@@ -789,7 +789,7 @@ class SettlementFlow(RuleBasedStateMachine):
         if self.guard == DuplicateGuard.VENDOR_CONSTRAINT:
             assert states == {"completed": len(self.sessions)}, states
         await check_moments(self.worker, T0, self.now)
-        await replay.trace_state(self.worker)
+        await replay_postgresql.trace_state_async(self.worker)
 
 
 def _examples() -> int:

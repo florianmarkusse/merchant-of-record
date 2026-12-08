@@ -25,6 +25,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
 
+from fuzz_check import replay, replay_postgresql
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -59,7 +60,6 @@ from mor.messaging.facts import AggregateType
 from mor.messaging.routing import ConsumerName, Effect, consumer_kind
 from mor.messaging.worker import find_candidates, run_one
 from mor.provider_accounts import ProviderAccountKind
-from tests import replay
 from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
@@ -263,7 +263,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        self.run(replay.trace_state(self.worker))
+        self.run(replay_postgresql.trace_state_async(self.worker))
 
     @invariant()
     def at_most_one_request_is_open_per_combination(self) -> None:
@@ -464,7 +464,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
         row = await cur.fetchone()
         assert row == (0,), "a delivery is still open after the drain"
         await check_moments(self.worker, T0, self.now)
-        await replay.trace_state(self.worker)
+        await replay_postgresql.trace_state_async(self.worker)
 
 
 def _examples() -> int:

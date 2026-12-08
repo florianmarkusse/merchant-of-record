@@ -25,6 +25,7 @@ from collections import Counter
 from collections.abc import Coroutine
 from datetime import timedelta
 
+from fuzz_check import replay, replay_postgresql
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -47,7 +48,6 @@ from mor.messaging.routing import ConsumerName, Effect, Local, consumer_kind
 from mor.messaging.worker import find_candidates, run_one
 from mor.payments.flow import Paying, pay
 from mor.psp.port import CaptureMode, StatusMode
-from tests import replay
 from tests.flow import reach
 from tests.flow.payment_checks import (
     catch_up,
@@ -278,7 +278,7 @@ class OrderFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        self.run(replay.trace_state(self.worker))
+        self.run(replay_postgresql.trace_state_async(self.worker))
 
     @invariant()
     def the_payment_rules_hold(self) -> None:
@@ -353,7 +353,7 @@ class OrderFlow(RuleBasedStateMachine):
         numbers = [row[0] for row in await cur.fetchall()]
         assert numbers == list(range(1, invoiced + 1)), numbers
         await check_moments(self.worker, T0, self.now)
-        await replay.trace_state(self.worker)
+        await replay_postgresql.trace_state_async(self.worker)
 
 
 def _examples() -> int:

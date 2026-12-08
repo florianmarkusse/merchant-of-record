@@ -35,7 +35,6 @@ IGNORED = frozenset(
 UNREADABLE = {
     "tests/concurrent/run.py": "makes a trigger on every table",
     "tests/helpers.py": "empties every table, in one statement",
-    "tests/replay.py": "makes a view of every table",
 }
 
 # As the connection of whoever runs the file's SQL sets it.

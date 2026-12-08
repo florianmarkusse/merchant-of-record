@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
+from fuzz_check import replay, replay_postgresql
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -73,7 +74,6 @@ from mor.psp.port import CaptureMode, StatusMode
 from mor.seed import carrier_flavour
 from mor.shipments.flow import book_again
 from mor.shipments.inbound import store_inbox
-from tests import replay
 from tests.flow import reach
 from tests.flow.label_checks import check_labels, label_counts
 from tests.flow.payment_checks import (
@@ -552,7 +552,7 @@ class ShipmentFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        self.run(replay.trace_state(self.worker))
+        self.run(replay_postgresql.trace_state_async(self.worker))
 
     @invariant()
     def the_payment_and_label_rules_hold(self) -> None:
@@ -876,7 +876,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         await check_events_routed(self.worker)
         await check_tracking_drained(self.worker, self._account(), self.mode)
         await check_moments(self.worker, T0, self.now)
-        await replay.trace_state(self.worker)
+        await replay_postgresql.trace_state_async(self.worker)
 
 
 def _examples() -> int:

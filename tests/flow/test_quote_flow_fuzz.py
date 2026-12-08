@@ -24,6 +24,7 @@ import random
 from collections.abc import Coroutine
 from datetime import timedelta
 
+from fuzz_check import replay, replay_postgresql
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -69,7 +70,6 @@ from mor.messaging.worker import find_candidates, run_one
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
-from tests import replay
 from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
@@ -282,7 +282,7 @@ class QuoteFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        self.run(replay.trace_state(self.worker))
+        self.run(replay_postgresql.trace_state_async(self.worker))
 
     @invariant()
     def each_state_matches_its_address_and_quote(self) -> None:
@@ -519,7 +519,7 @@ class QuoteFlow(RuleBasedStateMachine):
         row = await cur.fetchone()
         assert row == (0,), "a session outlived its life"
         await check_moments(self.worker, T0, self.now)
-        await replay.trace_state(self.worker)
+        await replay_postgresql.trace_state_async(self.worker)
 
 
 def _examples() -> int:

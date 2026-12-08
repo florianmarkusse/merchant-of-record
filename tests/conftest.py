@@ -6,10 +6,11 @@ from datetime import UTC, datetime
 
 import psycopg
 import pytest
+from fuzz_check.replay_postgresql import make_digest_view_async
 from hypothesis import HealthCheck, Phase, Verbosity, settings
 
 from mor.config import Environment
-from mor.db.connect import connect
+from mor.db.connect import connect, transaction
 from mor.db.migrate import (
     MIGRATIONS_DIR,
     Migrated,
@@ -20,7 +21,6 @@ from mor.db.migrate import (
 from mor.fakes.migrate import migrate_fakes
 from tests.cluster import ADMIN_URL, SUITE_LOCK, ensure_cluster, only_run
 from tests.helpers import SCRATCH_URL, TEST_URL, empty_tables
-from tests.replay import make_digest_view
 from tests.run_clock import make_moments_view
 
 
@@ -49,7 +49,7 @@ settings.register_profile(
     suppress_health_check=UNTIMED,
     print_blob=True,
 )
-# The replay check's two runs (tests/replay.py) must draw the same examples, so
+# The replay check's two runs (fuzz_check.replay) must draw the same examples, so
 # it never shrinks; at this verbosity Hypothesis prints every step.
 settings.register_profile(
     "replay",
@@ -110,7 +110,8 @@ async def _migrate_test_database() -> None:
     fakes = await migrate_fakes(TEST_URL, Environment.TEST, MIGRATED_AT)
     assert isinstance(fakes, Migrated), fakes
     await make_moments_view(TEST_URL)
-    await make_digest_view(TEST_URL)
+    async with await connect(TEST_URL) as conn, transaction(conn):
+        await make_digest_view_async(conn, schemas=("public", "fake_vendor"))
 
 
 @pytest.fixture(scope="session")

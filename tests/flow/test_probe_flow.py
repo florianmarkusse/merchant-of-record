@@ -20,6 +20,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
 
+from fuzz_check import replay, replay_postgresql
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -42,7 +43,6 @@ from mor.messaging.store import append_fact
 from mor.messaging.worker import find_candidates, handle_delivery, run_one
 from mor.probe.flow import start_probe
 from mor.probe.records import ProbeState
-from tests import replay
 from tests.flow.run_rng import run_rngs
 from tests.helpers import ENV, NO_HTTP, TEST_URL, crash, empty_tables, local_consumer
 from tests.run_clock import RUN_START, check_moments
@@ -211,7 +211,7 @@ class ProbeFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        self.run(replay.trace_state(self.worker))
+        self.run(replay_postgresql.trace_state_async(self.worker))
 
     @invariant()
     def states_only_move_forward(self) -> None:
@@ -310,7 +310,7 @@ class ProbeFlow(RuleBasedStateMachine):
         assert unfinished == 0
         assert await self._advisory_locks() == 0
         await check_moments(self.worker, T0, self.now)
-        await replay.trace_state(self.worker)
+        await replay_postgresql.trace_state_async(self.worker)
 
 
 def _examples() -> int:
