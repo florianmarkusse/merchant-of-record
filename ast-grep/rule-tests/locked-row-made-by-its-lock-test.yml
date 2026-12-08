@@ -1,11 +1,8 @@
 id: locked-row-made-by-its-lock
 valid:
   - |
-    async def lock_attempt(conn, attempt_id):
-        return LockedAttempt(_attempt(row))
-  - |
-    async def lock_session(conn, session_id):
-        return None if found is None else LockedSession(found)
+    async def read(conn, session_id):
+        return await session_by_id(conn, session_id)
 invalid:
   - |
     async def pay(conn, session_id):

@@ -14,12 +14,3 @@ rule:
   has:
     field: function
     regex: ^Locked(Attempt|Session|Order)$
-  not:
-    inside:
-      stopBy: end
-      kind: function_definition
-      has:
-        field: name
-        # record_payment writes the locked attempt and returns it updated,
-        # still under the same lock.
-        regex: ^(lock_\w+|record_payment)$

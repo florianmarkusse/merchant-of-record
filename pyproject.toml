@@ -125,6 +125,16 @@ route-tables = ["src/mor/web/main.py"]
 # Catch-all net in the outbox worker (shared nets-are-listed).
 nets = ["src/mor/messaging/worker.py::run_one"]
 
+[tool.conventions.function-ignores]
+# Lock functions that read FOR UPDATE, plus record_payment which writes the
+# locked attempt and returns it updated under the same lock.
+locked-row-made-by-its-lock = [
+    "src/mor/checkout/sessions.py::lock_session",
+    "src/mor/orders/store.py::lock_order",
+    "src/mor/payments/attempts.py::lock_attempt",
+    "src/mor/payments/attempts.py::record_payment",
+]
+
 # What docs/plan-conventions.md still converts; the lists only shrink.
 [tool.conventions.ignores]
 # Fake vendor Starlette HTTP servers for tests and dev: exempt for good.

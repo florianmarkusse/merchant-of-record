@@ -1,7 +1,7 @@
-"""The ast-grep rules (sgconfig.yml, ast-grep/rules/) for what ruff cannot
-say (AGENTS.md, Checks): the code breaks none, and each
-rule's examples in ast-grep/rule-tests/ hold, so a rule that stopped
-matching what it is for fails here too."""
+"""The project's ast-grep rule examples (`sgconfig.yml`, `ast-grep/rule-tests/`):
+each rule's examples hold, so a rule that stopped matching what it is for fails
+here. Scanning the codebase against `sgconfig.yml` (with
+`[tool.conventions.function-ignores]`) runs in `agent_hook.py scan`."""
 
 import subprocess
 from pathlib import Path
@@ -10,17 +10,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 
 
-def _ast_grep(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["ast-grep", *args], cwd=REPO, capture_output=True, text=True, check=False
-    )
-
-
-def test_the_code_breaks_no_ast_grep_rule() -> None:
-    scan = _ast_grep("scan", "--error")
-    assert scan.returncode == 0, scan.stdout + scan.stderr
-
-
 def test_every_ast_grep_rule_catches_its_examples() -> None:
-    tested = _ast_grep("test", "--skip-snapshot-tests")
+    tested = subprocess.run(
+        ["ast-grep", "test", "--skip-snapshot-tests"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     assert tested.returncode == 0, tested.stdout + tested.stderr
