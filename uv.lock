@@ -710,13 +710,13 @@ dev = [
     { name = "fuzz-check", extra = ["postgresql"] },
     { name = "hypothesis" },
     { name = "module-state" },
-    { name = "newtype-flow" },
     { name = "playwright" },
     { name = "pyright" },
     { name = "pytest" },
     { name = "row-order", extra = ["postgresql"] },
     { name = "ruff" },
     { name = "schema-check", extra = ["messages", "postgresql"] },
+    { name = "typed-checks" },
     { name = "vulture" },
 ]
 
@@ -741,13 +741,13 @@ dev = [
     { name = "fuzz-check", extras = ["postgresql"], editable = "/home/florian/Desktop/conventions/fuzz-check" },
     { name = "hypothesis", specifier = ">=6.170.32" },
     { name = "module-state", editable = "/home/florian/Desktop/conventions/module-state" },
-    { name = "newtype-flow", editable = "/home/florian/Desktop/conventions/newtype-flow" },
     { name = "playwright", specifier = ">=1.65.2" },
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "row-order", extras = ["postgresql"], editable = "/home/florian/Desktop/conventions" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "schema-check", extras = ["messages", "postgresql"], editable = "/home/florian/Desktop/conventions/schema-check" },
+    { name = "typed-checks", editable = "/home/florian/Desktop/conventions/typed-checks" },
     { name = "vulture", specifier = ">=2.16" },
 ]
 
@@ -850,17 +850,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/d0/6f/43edf3be2748d0e40
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b5/99/7b1adac7e97ce7bbda34792dc6e9b2f5cc5cffd1875883f78a818b2a2687/mypy_extensions-1.2.0-py3-none-any.whl", hash = "sha256:993e7a20aa5671eb41a7132cf555af30062da99729601601b9a8382b11cae768", size = 5114, upload-time = "2026-11-03T16:26:32.731Z" },
 ]
-
-[[package]]
-name = "newtype-flow"
-version = "0.1.0"
-source = { editable = "/home/florian/Desktop/conventions/newtype-flow" }
-dependencies = [
-    { name = "mypy" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "mypy", specifier = "==2.4.1" }]
 
 [[package]]
 name = "nodeenv"
@@ -1164,7 +1153,6 @@ dev = [
     { name = "hypothesis", specifier = ">=6.170.27" },
     { name = "messaging-kit", extras = ["postgresql"], editable = "../conventions/messaging-kit" },
     { name = "module-state", editable = "../conventions/module-state" },
-    { name = "newtype-flow", editable = "../conventions/newtype-flow" },
     { name = "postgresql-kit", editable = "../conventions/postgresql-kit" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
     { name = "pyright", specifier = ">=1.1.414" },
@@ -1172,6 +1160,7 @@ dev = [
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "schema-check", extras = ["messages"], editable = "../conventions/schema-check" },
     { name = "sqlite-kit", editable = "../conventions/sqlite-kit" },
+    { name = "typed-checks", editable = "../conventions/typed-checks" },
 ]
 
 [[package]]
@@ -1284,6 +1273,17 @@ sdist = { url = "https://files.pythonhosted.org/packages/ee/9f/c5201d42a484c061e
 wheels = [
     { url = "https://files.pythonhosted.org/packages/51/e9/3a7820be2bb0fe53b6bc9c3be26d3d1158004e4c3ab953aa6840b955b1e9/truststore-0.10.5-py3-none-any.whl", hash = "sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c", size = 19017, upload-time = "2026-10-12T22:27:30.377Z" },
 ]
+
+[[package]]
+name = "typed-checks"
+version = "0.1.0"
+source = { editable = "/home/florian/Desktop/conventions/typed-checks" }
+dependencies = [
+    { name = "mypy" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "mypy", specifier = "==2.4.1" }]
 
 [[package]]
 name = "typing-extensions"
