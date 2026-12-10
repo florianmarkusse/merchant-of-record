@@ -74,7 +74,9 @@ this project.
   webhooks come next to this, not instead of it.
 - Libraries:
   - Web: Starlette with plain handlers; the request is an argument, never
-    hidden global state. HTML: htpy (typed functions, escaped by default).
+    hidden global state. HTML: the conventions' shared `html-builder`
+    (web.md). The pages still on htpy convert to it
+    (`docs/plan-conventions.md`, step 6); no new code uses htpy.
   - Database: psycopg 3 (async) with hand-written SQL, rows read into
     frozen dataclasses; migrations run by a small runner of our own.
     A connection comes from `mor.db.connect.connect` and is read-only

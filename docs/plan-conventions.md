@@ -426,3 +426,13 @@ slice checks it.
 - **Transitional comments** say what must be true on prod. All are
   echo's, so this is 6c.
 - `getattr` in `markets/changes.py`: still to decide (`README.md`).
+- **HTML through the shared `html-builder`** (the conventions' web.md),
+  not htpy: 16 files import htpy, about 1,060 calls (counted
+  10-Dec-2026), the staff and buyer pages, the invoice, the QR code and
+  the fakes' pages in `src/mor/web/` and `src/mor/fakes/`, plus the
+  PEP 723 script `scripts/markets.py`. First see what htpy gives these
+  pages that `html-builder` lacks; a gap goes into `html-builder`, not
+  around it. It takes a vendored wheel like recruitment's
+  (`vendor/`, `[tool.uv.sources]`), then the pages convert a file at a
+  time, each session ending with its tests green. With the last import,
+  htpy leaves `pyproject.toml` and the conventions' allowed list.
