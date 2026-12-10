@@ -39,6 +39,9 @@ Findings so far, all on list prices (no account discount yet):
 
 ## Next steps
 
+Steps 1, 2 and 5 are the user's own work (decisions, accounts, replies),
+so they have no tier. The two a session can do say so.
+
 ### 1. Decide which company holds the carrier accounts
 
 Blocks the account step. A DHL, FedEx or UPS business account in
@@ -99,6 +102,9 @@ areas, returns, discounts (no quotes yet).
 
 ### 4. Check product rules per carrier (partly done)
 
+Tier: light — reading each carrier's terms into `service_restrictions.csv`
+in the shape the finished rows have.
+
 `service_restrictions.csv` now has DHL (VN pages), FedEx and UPS (from the
 VN rate PDFs; their web pages block automated reads) and VIO. Findings:
 
@@ -143,6 +149,8 @@ delivery (who pays duties, under whose tax numbers), API and webhooks,
 pickup in Ho Chi Minh City, and returns.
 
 ### 6. Keep weekly values current before any comparison
+
+Tier: light — the same pages read again into the same files.
 
 Fuel for DHL, FedEx and UPS (their surcharge pages, readable in
 Chrome), the demand surcharges (loaded 07-Nov-2026: DHL from 01-Oct-2026 to

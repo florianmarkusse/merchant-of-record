@@ -8,7 +8,8 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 ## Where this stands
 
 Steps 1 to 4 are built and pushed; nothing is deployed, there is no server.
-**Next: step 5, the scheduler.**
+**Next: step 5a, the scheduler's pause and first run (step 5 is three
+sessions, below).** Tier: heavy.
 
 - Not done from here: `recruitment` gets the two test cluster rules of
   `postgresql.md` when that project is next updated (its
@@ -379,6 +380,23 @@ shared `one-task-at-a-time` holds what is left: its `ignores` in
 goes onto the scheduler or is pinned as a two-connection test, and leaves
 the list; the scheduler's own tests stay on it.
 
+Step 5 is three sessions, each ending with `/handoff`:
+
+- **5a: the pause and the scheduler alone.** The `SIGSTOP` and
+  `pg_blocking_pids` pause, built and checked with two tasks and one lock
+  (`plan-replay.md`, Parallel runs), then the gated connection class and
+  `tests/scheduler.py`. Tier: heavy — concurrency, a first of its kind
+  with no code to start from, and shared with the conventions.
+- **5b: the shipment run onto it.** The fake PSP's webhook change, the
+  two `tests/cluster.py` changes below, and `tests/concurrent/run.py`
+  moved onto the scheduler with its planted bugs found and replayed.
+  Tier: heavy — the deadlock detector and the lock-held fake touch
+  concurrency again, and the run's checks are fuzzer work.
+- **5c: the other ignores.** Each remaining `one-task-at-a-time` finding
+  goes onto the scheduler or becomes a two-connection test, 16 findings
+  in 10 files. Tier: standard — 5b's pattern, a test or two at a time;
+  escalate if one of them needs the scheduler changed.
+
 The fake PSP pushes its webhook inside its own transaction
 (`fakes/psp.py`, `_record_event` and `handle_redeliver`), an outside call
 under a row lock, which `transaction` is not for; the fake carrier commits
@@ -407,25 +425,35 @@ slice checks it.
 
 ## 6. After that, beside the slices
 
-6b step 3 starts here. Alongside:
+6b step 3 starts here. Alongside, each item a session of its own or
+more, in no fixed order; each names its tier:
 
-- **Errors as values.** `UndecodableInbox` is raised in 9 places (payments
+- **Errors as values.** Tier: standard — a design the item already
+  gives, over 9 places each needing its decode moved before its first
+  write. `UndecodableInbox` is raised in 9 places (payments
   3, shipments 3, echo 2, bank 1) for what a vendor can cause; the worker
   stores its `repr` and retries. It becomes a returned outcome with a
   closed set of kinds. The raise is also what rolls back today, so each
   place decodes before its first write. Every consumer that returns a
   failure is read for a write before it; the handlers were, 30-Nov-2026.
 - **Named placeholders.** 337 (305 in `src`). Mechanical; files leave the
-  list as they are touched, and the rest in one go at the end.
+  list as they are touched, and the rest in one go at the end. Tier:
+  light — a codemod over 337 sites, past the 40-site line, the same
+  change in each.
 - **Module containers** typed `Final` with a read-only type, about 25 in
-  `src`.
+  `src`. Tier: light — the same change in each of about 25 places.
 - **Dates.** Two `<time>` attributes in `buyer_html.py` use `isoformat()`
-  for `format_instant`.
+  for `format_instant`. Tier: light — two edits; do it in the session
+  that next touches the file.
 - **Accessibility and CSS.** The test for what a machine can check; 48
   margin lines in `static/css`; the literal colours in `invoice.css`.
+  Tier: standard — the test is new, the margin and colour changes after
+  it are light.
 - **Transitional comments** say what must be true on prod. All are
   echo's, so this is 6c.
-- `getattr` in `markets/changes.py`: still to decide (`README.md`).
+- `getattr` in `markets/changes.py`: still to decide (`README.md`). It
+  waits on the user, so it has no tier yet; once decided, the explicit
+  field lists (about 200 lines and their test) are standard.
 - **HTML through the shared `html-builder`** (the conventions' web.md),
   not htpy: 16 files import htpy, about 1,060 calls (counted
   10-Dec-2026), the staff and buyer pages, the invoice, the QR code and
@@ -436,3 +464,11 @@ slice checks it.
   (`vendor/`, `[tool.uv.sources]`), then the pages convert a file at a
   time, each session ending with its tests green. With the last import,
   htpy leaves `pyproject.toml` and the conventions' allowed list.
+  Two kinds of session. **The first** compares htpy and `html-builder`,
+  closes any gap in `html-builder`, vendors the wheel and converts one
+  small file to set the pattern. Tier: heavy — a shared package and the
+  first step of a conversion. **Each later one** converts the files that
+  fit its session (about 1,060 calls in 16 files, so several sessions;
+  a codemod where the call shapes repeat). Tier: light — the first
+  session's pattern over many sites; a gap found goes back to the first
+  kind, as an escalation.

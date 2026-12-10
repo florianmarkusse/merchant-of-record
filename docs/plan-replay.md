@@ -133,4 +133,11 @@ it fails again, which neither replays nor shrinks.
 ## After it
 
 The settlement-with-bank run on the scheduler, then payment and order, as
-`README.md` says.
+`README.md` says. Each is a session of its own.
+
+- Settlement with the bank. Tier: heavy — a concurrent run with a planted
+  bug (two locks in opposite order) the scheduler must find, and the
+  first run after the shipment's.
+- Payment, then order, each with its soak target. Tier: standard — the
+  settlement run's pattern; escalate if a run finds a bug the pattern
+  did not expect.

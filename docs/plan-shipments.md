@@ -2,7 +2,7 @@
 
 Status: 6a-1 and 6a-2 are built (§4, §6); 6b, tracking, is being built
 (steps 1 and 2, the fake's tracking and the carrier inbox, are done), then
-6c.
+6c. Next is 6b step 3, tier heavy (§1).
 
 Applies `plan-architecture.md` §5, §6, §7 and §9 (booking, tracking) to
 shipments against the fake carrier in every mode. Slice 5 left a paid
@@ -68,28 +68,42 @@ entries.
        `CarrierEvent`, and writes `tracking_status` on `shipment`.
      - The fuzzer's drain check grows: each status equals
        `derive_status` of the released events (§9).
+     Tier: heavy — the open status rule is a design choice, the apply
+     step is a lock-guarded state change, and the drain check is fuzzer
+     work.
   4. `shipment_milestone` (once per milestone) and the seven milestone
-     facts (§7, §8).
+     facts (§7, §8). Tier: standard — §7 and §8 design it; step 3's
+     apply step is the pattern.
   5. Polling: `shipment_tracking_start` on `shipment_label_booked`,
      `shipment_poll_due` and `carrier_poll` (which also takes
      `shipment_events_wanted`), ending at `returned`, `lost`, or the
-     return window's close (§7).
+     return window's close (§7). Tier: heavy — time starts work while a
+     lock decides it, and a stop condition is a state the fuzzer must
+     reach.
   6. `return_window_days` per buyer country in market data, a
      `placeholder` until the consumer law adviser answers (prod refuses
      a placeholder), and `return_window_ends_at` on the shipment (§7).
+     Tier: standard — a data column and a field, with the placeholder
+     status pattern market data already has.
   7. The order page and the orders API showing the tracking status and
      milestones; the staff shipments page and the unmatched events whose
      tracking number still names no shipment; the browser smoke suite
-     checking the order page (§9).
+     checking the order page (§9). Tier: standard — pages in the shapes
+     the earlier slices set; split the staff page from the order page
+     and API if one session cannot hold both.
   8. The fuzzer's checks of statuses and milestones, and the
      `derive_status` properties in a soak target (§9); its tracking
-     actions and the decoder properties came with step 2.
+     actions and the decoder properties came with step 2. Tier: heavy —
+     fuzzers and reach.
   It adds tables and message shapes, so its design is confirmed first:
   §7 is the draft.
 - **6c: the echo flow retired.** Its code, routes, fuzzer machine and
   `typed-ids` ignores go; its tables are dropped, its enum values stay
   (`plan-messaging.md` §9). The shipment machine takes over its reach
   milestones (the `compensable` guard, a status from a set of events).
+  Tier: standard — removal that the plan fully designs; about 2,600
+  lines go, so it is deletion by directory, not by site. The reach
+  hand-over is fuzzer work: if it needs a design, escalate to heavy.
 
 ## 2. Accounts and capabilities
 

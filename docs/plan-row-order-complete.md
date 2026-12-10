@@ -19,6 +19,7 @@ database, and `mor_dev` and `mor_sandbox` are updated to match), and
 no server).
 
 **Next: step 3, principled `EXECUTE` DDL proving in `row_order` (`~/Desktop/conventions`).**
+Its tier is heavy (below).
 
 - `tests/row_order/test_row_order.py` currently passes (`3 passed`) with 4
   echo paths in `IGNORED` and 4 files in `UNREADABLE`:
@@ -117,6 +118,9 @@ change in `~/Desktop/conventions/row_order/`, also run
 
 ### Step 3: Principled `EXECUTE` DDL proving in `row_order` (`~/Desktop/conventions`)
 
+Tier: heavy — the shared prover, and what it accepts as safe is a design
+choice.
+
 - Add `ast.AlterSeqStmt` (and any other pure utility DDL needed) to
   `PLAIN_STATEMENTS` in `row_order/proof.py`.
 - In `row_order/functions.py`, resolve `PLpgSQL_stmt_dynexecute` when its
@@ -137,6 +141,9 @@ change in `~/Desktop/conventions/row_order/`, also run
 
 ### Step 4: Remove `tests/helpers.py` and `tests/concurrent/run.py` from `UNREADABLE` (`merchant-of-record`)
 
+Tier: light — one loop rewritten to the form step 3 accepts, two
+entries removed, one planted check.
+
 - In `tests/helpers.py`, rewrite the `ALTER SEQUENCE` loop to select
   `n.nspname, c.relname` and execute
   `format('ALTER SEQUENCE %I.%I RESTART', seq.nspname, seq.relname)` (no
@@ -149,6 +156,9 @@ change in `~/Desktop/conventions/row_order/`, also run
 - End with `/handoff`.
 
 ### Step 5: Principled view proving in `row_order` (`~/Desktop/conventions`)
+
+Tier: heavy — the shared prover again: a view's rules (an unordered
+relation) are a new case, not step 3's pattern.
 
 - In `row_order/proof.py`, add `view_refusals(sql, schema, *, search_path)`
   that proves a view's `SELECT` as an unordered relation (every internal
@@ -170,6 +180,9 @@ change in `~/Desktop/conventions/row_order/`, also run
 - End with `/handoff`.
 
 ### Step 6: Prove `test_support` views and drop `UNREADABLE` (`merchant-of-record`)
+
+Tier: standard — builds on step 5's checks; the planted bug and the test
+over a migrated database need care, but no design.
 
 - In `tests/row_order/test_row_order.py`:
   - Declare `builds_views` for `tests/replay.py` (`test_support.table_digest`)
