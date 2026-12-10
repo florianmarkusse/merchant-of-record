@@ -145,6 +145,25 @@ locked-row-made-by-its-lock = [
 [tool.conventions.ignores]
 # Fake vendor Starlette HTTP servers for tests and dev: exempt for good.
 routes-in-route-table = ["src/mor/fakes/*.py"]
+# pytest exports no public type for its capture manager, which the run lock
+# narrows to so its waiting message reaches the terminal.
+allowed-imports = ["tests/cluster.py"]
+# Records that set no `forbid_unknown_fields`: the API's output, and the
+# vendor fakes' wire records, whose schemas are the vendors'.
+msgspec-structs-are-frozen-and-closed = [
+    "src/mor/bank/fake_client.py",
+    "src/mor/carriers/fake_client.py",
+    "src/mor/duties/fake_client.py",
+    "src/mor/echo/fake_client.py",
+    "src/mor/fakes/bank.py",
+    "src/mor/fakes/carrier.py",
+    "src/mor/fakes/echo.py",
+    "src/mor/fakes/psp.py",
+    "src/mor/psp/fake_client.py",
+    "src/mor/web/api_estimates.py",
+    "src/mor/web/api_wire.py",
+    "src/mor/web/buyer.py",
+]
 postgresql-connections-are-autocommit = [
     # Its fake keeps psycopg's default until it goes with the echo flow (6c).
     "src/mor/fakes/echo.py",

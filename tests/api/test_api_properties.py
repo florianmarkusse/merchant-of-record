@@ -23,7 +23,7 @@ from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.quote.build import Quote, QuoteLine, QuoteRequest, build_quote
 from mor.quote.refusals import Refusal, offered_in
-from mor.web.api_estimates import estimate_out
+from mor.web.api_estimates import EstimateOut, estimate_out
 from mor.web.api_wire import ApiError, ErrorType, EstimateIn, SessionIn, decode
 from tests.quote.fixtures import quote_market
 
@@ -138,18 +138,18 @@ def test_every_estimate_option_is_its_parts_summed(
     if isinstance(offered, Refusal):
         assert prod and offered.code in ("pricing_unavailable", "no_service_for_lane")
         return
-    estimate = msgspec.json.decode(estimate_out(offered))
-    assert estimate["currency"] == result.currency.value
+    estimate = msgspec.json.decode(estimate_out(offered), type=EstimateOut)
+    assert estimate.currency == result.currency
     goods_total = 0
     for part in result.goods:
         goods_total += part.amount.amount_minor
-    for option in estimate["options"]:
+    for option in estimate.options:
         total = 0
         of_goods_and_fees = 0
-        for part in option["parts"]:
-            assert part["amount"]["currency"] == result.currency.value
-            total += part["amount"]["amount_minor"]
-            if part["group"] in ("goods", "fees"):
-                of_goods_and_fees += part["amount"]["amount_minor"]
-        assert total == option["total"]["amount_minor"]
+        for part in option.parts:
+            assert part.amount.currency == result.currency
+            total += part.amount.amount_minor
+            if part.group in ("goods", "fees"):
+                of_goods_and_fees += part.amount.amount_minor
+        assert total == option.total.amount_minor
         assert of_goods_and_fees == goods_total
