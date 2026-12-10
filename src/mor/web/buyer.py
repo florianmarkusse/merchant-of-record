@@ -111,7 +111,7 @@ def _country_names(
     named: list[tuple[str, str]] = []
     for country in market.countries:
         if country.iso2 in countries and country.status == MarketStatus.OPEN:
-            named.append((country.iso2, country.name))
+            named.append((str(country.iso2), country.name))
     named.sort(key=lambda pair: pair[1])
     return tuple(named)
 

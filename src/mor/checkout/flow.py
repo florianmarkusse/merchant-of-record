@@ -83,7 +83,7 @@ from mor.messaging.store import append_fact
 from mor.quote.build import InputsMissing, Quote, QuoteLine, QuoteRequest, build_quote
 from mor.quote.inputs import (
     Asked,
-    NoAccount,
+    account_name,
     ask_missing,
     held_lookups,
     held_prices,
@@ -318,10 +318,12 @@ async def _attempt(
                 return Quoted(quote_id)
             case InputsMissing():
                 asked = await ask_missing(conn, result, actor, now, rng)
-                if isinstance(asked, NoAccount):
+                if not isinstance(asked, Asked):
                     refusal = Refusal(
                         code="pricing_unavailable",
-                        message=f"pricing through {asked.name} is not set up here",
+                        message=(
+                            f"pricing through {account_name(asked)} is not set up here"
+                        ),
                         param=None,
                         ours=True,
                     )

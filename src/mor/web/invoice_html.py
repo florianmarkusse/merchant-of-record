@@ -94,7 +94,7 @@ def invoice_body(tax_invoice: Invoice) -> htpy.Node:
                         buyer.city,
                         buyer.region,
                         buyer.postcode,
-                        buyer.country,
+                        str(buyer.country),
                     ]
                 ),
             ],

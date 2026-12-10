@@ -141,7 +141,7 @@ def read_texts(directory: Path) -> dict[str, str] | list[SourceError]:
 def parse(texts: Mapping[str, str]) -> MarketSet | list[SourceError]:
     errors: list[SourceError] = []
     countries = _countries(texts["countries"], errors)
-    country_codes: set[str] = set()
+    country_codes: set[CountryCode] = set()
     for country in countries:
         country_codes.add(country.iso2)
     market = MarketSet(
@@ -157,7 +157,7 @@ def parse(texts: Mapping[str, str]) -> MarketSet | list[SourceError]:
         rate_cards=tuple(_rate_cards(texts["rate_cards"], errors)),
         zones=tuple(_zones(texts["zones"], errors)),
         rates=tuple(_card_rates(texts["rates"], errors)),
-        surcharges=tuple(_surcharges(texts["surcharges"], errors)),
+        surcharges=tuple(_surcharges(texts["surcharges"], country_codes, errors)),
         transit=tuple(_transit(texts["transit"], country_codes, errors)),
         restrictions=tuple(_restrictions(texts["service_restrictions"], errors)),
         routes=tuple(_routes(texts["shipping_routes"], country_codes, errors)),
@@ -341,7 +341,7 @@ def _groups(text: str, errors: list[SourceError]) -> list[Group]:
 
 
 def _landed_rates(
-    text: str, country_codes: set[str], errors: list[SourceError]
+    text: str, country_codes: set[CountryCode], errors: list[SourceError]
 ) -> list[LandedRate]:
     """A row's `country` is a country if the countries file lists it, else a
     group (EU looks like a country code, but is a group)."""
@@ -505,7 +505,7 @@ def _fx_rates(text: str, errors: list[SourceError]) -> list[FxRate]:
 
 
 def _hs_rates(
-    text: str, country_codes: set[str], errors: list[SourceError]
+    text: str, country_codes: set[CountryCode], errors: list[SourceError]
 ) -> list[HsRate]:
     parsed: list[HsRate] = []
     for at in _rows("hs_rates", text, errors):
@@ -634,7 +634,7 @@ def _optional_day(
 
 
 def _place(
-    errors: list[SourceError], at: At, column: str, country_codes: set[str]
+    errors: list[SourceError], at: At, column: str, country_codes: set[CountryCode]
 ) -> Scope | Unparsed:
     """A country if the countries file lists it, else a group (checked
     against the groups with the other references)."""
@@ -644,6 +644,19 @@ def _place(
     if place in country_codes:
         return Scope(CountryCode(place), None)
     return Scope(None, GroupCode(place))
+
+
+def _places(
+    text: str, country_codes: set[CountryCode]
+) -> tuple[CountryCode | GroupCode, ...]:
+    """Places separated by spaces, each read as `_place` reads one."""
+    places: list[CountryCode | GroupCode] = []
+    for place in text.split():
+        if place in country_codes:
+            places.append(CountryCode(place))
+        else:
+            places.append(GroupCode(place))
+    return tuple(places)
 
 
 def _services(text: str, errors: list[SourceError]) -> list[Service]:
@@ -775,7 +788,9 @@ def _card_rates(text: str, errors: list[SourceError]) -> list[CardRate]:
     return parsed
 
 
-def _surcharges(text: str, errors: list[SourceError]) -> list[Surcharge]:
+def _surcharges(
+    text: str, country_codes: set[CountryCode], errors: list[SourceError]
+) -> list[Surcharge]:
     parsed: list[Surcharge] = []
     for at in _rows("surcharges", text, errors):
         service = _required(errors, at, "service")
@@ -822,7 +837,7 @@ def _surcharges(text: str, errors: list[SourceError]) -> list[Surcharge]:
                 min_amount_minor=minimum,
                 currency=currency,
                 trigger=trigger,
-                destinations=tuple(destinations.split()),
+                destinations=_places(destinations, country_codes),
                 fuel_applies=fuel_applies,
                 valid_until=valid_until,
                 status=status,
@@ -833,7 +848,7 @@ def _surcharges(text: str, errors: list[SourceError]) -> list[Surcharge]:
 
 
 def _transit(
-    text: str, country_codes: set[str], errors: list[SourceError]
+    text: str, country_codes: set[CountryCode], errors: list[SourceError]
 ) -> list[Transit]:
     parsed: list[Transit] = []
     for at in _rows("transit", text, errors):
@@ -889,7 +904,7 @@ def _restrictions(text: str, errors: list[SourceError]) -> list[ServiceRestricti
 
 
 def _routes(
-    text: str, country_codes: set[str], errors: list[SourceError]
+    text: str, country_codes: set[CountryCode], errors: list[SourceError]
 ) -> list[ShippingRoute]:
     parsed: list[ShippingRoute] = []
     for at in _rows("shipping_routes", text, errors):
@@ -927,7 +942,7 @@ def _routes(
 
 
 def _fees(
-    text: str, country_codes: set[str], errors: list[SourceError]
+    text: str, country_codes: set[CountryCode], errors: list[SourceError]
 ) -> list[FeeRule]:
     parsed: list[FeeRule] = []
     for at in _rows("fees", text, errors):
@@ -980,12 +995,12 @@ def _check_references(market: MarketSet, errors: list[SourceError]) -> None:
         if category.category in categories:
             errors.append(SourceError("categories", 0, f"{category.category} twice"))
         categories.add(category.category)
-    countries: set[str] = set()
+    countries: set[CountryCode] = set()
     for country in market.countries:
         if country.iso2 in countries:
             errors.append(SourceError("countries", 0, f"{country.iso2} twice"))
         countries.add(country.iso2)
-    groups: set[str] = set()
+    groups: set[GroupCode] = set()
     for group in market.groups:
         if group.code in groups or group.code in countries:
             errors.append(SourceError("groups", 0, f"{group.code} twice"))
@@ -1005,7 +1020,7 @@ def _check_references(market: MarketSet, errors: list[SourceError]) -> None:
         if rate.category is not None and rate.category not in categories:
             problem = f"unknown category {rate.category}"
             errors.append(SourceError("landed_rates", rate.line_no, problem))
-    registered: set[tuple[str, str]] = set()
+    registered: set[tuple[CountryCode, str]] = set()
     for registration in market.registrations:
         if registration.country not in countries:
             problem = f"unknown country {registration.country}"
@@ -1024,7 +1039,7 @@ def _check_references(market: MarketSet, errors: list[SourceError]) -> None:
         if hs.origin is not None and hs.origin not in countries:
             problem = f"unknown origin {hs.origin}"
             errors.append(SourceError("hs_rates", hs.line_no, problem))
-    sourced: set[str] = set()
+    sourced: set[CountryCode] = set()
     for duty_source in market.duty_sources:
         if duty_source.country not in countries:
             problem = f"unknown country {duty_source.country}"
@@ -1041,7 +1056,9 @@ def _check_references(market: MarketSet, errors: list[SourceError]) -> None:
     _check_shipping(market, countries, groups, categories, errors)
 
 
-def _once(errors: list[SourceError], file: str, seen: set[str], key: str) -> None:
+def _once[Key: str](
+    errors: list[SourceError], file: str, seen: set[Key], key: Key
+) -> None:
     """Record `key` as seen in `file`; a second time is an error."""
     if key in seen:
         errors.append(SourceError(file, 0, f"{key} twice"))
@@ -1050,20 +1067,20 @@ def _once(errors: list[SourceError], file: str, seen: set[str], key: str) -> Non
 
 def _check_shipping(
     market: MarketSet,
-    countries: set[str],
-    groups: set[str],
+    countries: set[CountryCode],
+    groups: set[GroupCode],
     categories: set[str],
     errors: list[SourceError],
 ) -> None:
     places = countries | groups
-    services: set[str] = set()
+    services: set[ServiceCode] = set()
     for service in market.services:
         _once(errors, "services", services, service.code)
         if service.origin not in countries:
             errors.append(
                 SourceError("services", 0, f"unknown origin {service.origin}")
             )
-    card_service: dict[str, str] = {}
+    card_service: dict[str, ServiceCode] = {}
     for card in market.rate_cards:
         if card.code in card_service:
             errors.append(SourceError("rate_cards", 0, f"{card.code} twice"))

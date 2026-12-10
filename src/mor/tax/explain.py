@@ -314,7 +314,7 @@ def _country_name(market: MarketSet, iso2: CountryCode) -> str:
     for country in market.countries:
         if country.iso2 == iso2:
             return country.name
-    return iso2
+    return str(iso2)
 
 
 def _band_text(row: LandedRate) -> str:

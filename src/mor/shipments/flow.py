@@ -678,7 +678,7 @@ async def _complete_send(
                 request.id,
                 VendorRequestState.SUCCEEDED,
                 now,
-                label.tracking_number,
+                str(label.tracking_number),
             )
             if may_duplicate:
                 await set_booking(
@@ -763,7 +763,7 @@ async def _complete_lookup(
                 request.id,
                 VendorRequestState.SUCCEEDED,
                 now,
-                live[0].tracking_number,
+                str(live[0].tracking_number),
             )
             return await _labelled(conn, shipment, live[0], now, rng)
         case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):

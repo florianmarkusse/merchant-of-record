@@ -203,7 +203,7 @@ async def _send(
 ) -> httpx2.Response | Unavailable | OutcomeUnknown:
     headers: dict[str, str] = {}
     if key is not None:
-        headers["Idempotency-Key"] = key
+        headers["Idempotency-Key"] = str(key)
     try:
         async with asyncio.timeout(account.timeout.total_seconds()):
             if method == "GET":

@@ -52,7 +52,8 @@ from mor.quote.build import (
     build_quote,
 )
 from mor.quote.inputs import (
-    NoAccount,
+    Asked,
+    account_name,
     ask_missing,
     held_lookups,
     held_prices,
@@ -401,12 +402,12 @@ async def _ask(
                 retry_after_s=_next_utc_midnight_s(now),
             )
         asked = await ask_missing(conn, missing, actor, now, rng)
-        if isinstance(asked, NoAccount):
+        if not isinstance(asked, Asked):
             tx.force_rollback = True
             return ApiError(
                 status=503,
                 type=ErrorType.UNAVAILABLE,
                 code="pricing_unavailable",
-                message=f"pricing through {asked.name} is not set up here",
+                message=f"pricing through {account_name(asked)} is not set up here",
             )
     return pending

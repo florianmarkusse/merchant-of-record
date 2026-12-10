@@ -64,12 +64,14 @@ async def held_lookups(
     return lookups
 
 
-@dataclass(frozen=True)
-class NoAccount:
-    """A vendor or carrier the market data routes to has no account in
-    this environment."""
-
-    name: str
+def account_name(missing: NoVendorAccount | NoCarrierAccount) -> str:
+    """The vendor or carrier, routed to by the market data, that has no
+    account in this environment, as a refusal names it."""
+    match missing:
+        case NoVendorAccount(vendor=vendor):
+            return vendor
+        case NoCarrierAccount(carrier=carrier):
+            return str(carrier)
 
 
 def new_asks(missing: InputsMissing) -> int:
@@ -93,7 +95,7 @@ async def ask_missing(
     actor: Actor,
     now: datetime,
     rng: random.Random,
-) -> Asked | NoAccount:
+) -> Asked | NoVendorAccount | NoCarrierAccount:
     """Ask for every missing input: lookup rows and their facts, in the
     caller's transaction. Never commits."""
     duty_lookups = list(missing.waiting)
@@ -101,12 +103,12 @@ async def ask_missing(
     for ask in missing.asks:
         asked = await request_duty_rate(conn, ask.vendor, ask.question, actor, now, rng)
         if isinstance(asked, NoVendorAccount):
-            return NoAccount(asked.vendor)
+            return asked
         duty_lookups.append(asked)
     for question in missing.price_asks:
         priced = await request_shipping_price(conn, question, actor, now, rng)
         if isinstance(priced, NoCarrierAccount):
-            return NoAccount(priced.carrier)
+            return priced
         price_lookups.append(priced)
     return Asked(tuple(duty_lookups), tuple(price_lookups))
 

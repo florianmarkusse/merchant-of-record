@@ -519,5 +519,5 @@ def address_values(address: Address) -> dict[str, str]:
         addresses.CITY: address.city,
         addresses.REGION: address.region or "",
         addresses.POSTCODE: address.postcode or "",
-        addresses.COUNTRY: address.country,
+        addresses.COUNTRY: str(address.country),
     }

@@ -528,7 +528,7 @@ async def live_prices(conn: Connection, limit: int) -> list[LivePriceRow]:
             {"limit": limit},
         )
         rows = await cur.fetchall()
-    accounts: dict[str, CarrierAccount] = {}
+    accounts: dict[CarrierCode, CarrierAccount] = {}
     result: list[LivePriceRow] = []
     for row in rows:
         if row.carrier not in accounts:

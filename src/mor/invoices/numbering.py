@@ -29,7 +29,7 @@ DEFAULT_SERIES: dict[str, str] = {"placeholder": "INV"}
 # (entity code, buyer country) -> series, where a country needs its own.
 # None yet (answered 19-Nov-2026: one series per entity until an adviser
 # says otherwise).
-SERIES_BY_COUNTRY: dict[tuple[str, str], str] = {}
+SERIES_BY_COUNTRY: dict[tuple[str, CountryCode], str] = {}
 
 
 def series_for(entity: SellingEntity, buyer_country: CountryCode) -> str:

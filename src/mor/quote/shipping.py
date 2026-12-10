@@ -219,7 +219,7 @@ def routes_to(market: MarketSet, destination: CountryCode) -> list[ShippingRoute
     for group in market.groups:
         if destination in group.members:
             groups.add(group.code)
-    chosen: dict[str, ShippingRoute] = {}
+    chosen: dict[ServiceCode, ShippingRoute] = {}
     for route in market.routes:
         if route.scope.country == destination:
             chosen[route.service] = route
@@ -308,7 +308,7 @@ def carries_duties_paid(
         case DutiesPaid.YES | DutiesPaid.MANDATORY:
             return True
         case DutiesPaid.IOSS_ONLY:
-            return _in_places(market, destination, ("EU",))
+            return _in_places(market, destination, (GroupCode("EU"),))
         case DutiesPaid.ON_REQUEST | DutiesPaid.NO | DutiesPaid.UNKNOWN:
             return False
 
@@ -354,7 +354,7 @@ def _offer(
             return NotOffered(code, NotOfferedReason.CATEGORY_RESTRICTED, restricted)
     zone = _zone(market, code, destination)
     if zone is None:
-        return NotOffered(code, NotOfferedReason.NO_ZONE, destination)
+        return NotOffered(code, NotOfferedReason.NO_ZONE, str(destination))
     if zone.status not in USABLE_STATUSES:
         return NotOffered(code, NotOfferedReason.ZONE_NOT_CONFIRMED, zone.status.value)
     chargeable = chargeable_kg(service, parcel)
@@ -822,7 +822,7 @@ def _card(market: MarketSet, code: str) -> RateCard:
     raise AssertionError(f"route to unknown card {code}: the loader checks this")
 
 
-def _service(market: MarketSet, code: str) -> Service:
+def _service(market: MarketSet, code: ServiceCode) -> Service:
     for service in market.services:
         if service.code == code:
             return service
@@ -867,7 +867,9 @@ def _transit(
 
 
 def _in_places(
-    market: MarketSet, destination: CountryCode, places: tuple[str, ...]
+    market: MarketSet,
+    destination: CountryCode,
+    places: tuple[CountryCode | GroupCode, ...],
 ) -> bool:
     if destination in places:
         return True

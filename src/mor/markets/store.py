@@ -199,7 +199,7 @@ async def _insert_rows(
             " VALUES (%s, %s, %s, %s)",
             [(load_id, g.code, g.label, g.kind.value) for g in market.groups],
         )
-        members: list[tuple[MarketLoadId, str, str]] = []
+        members: list[tuple[MarketLoadId, GroupCode, CountryCode]] = []
         for group in market.groups:
             for iso2 in group.members:
                 members.append((load_id, group.code, iso2))
@@ -955,7 +955,7 @@ class _SurchargeRow:
     min_amount_minor: int | None
     currency: Currency
     trigger: SurchargeTrigger
-    destinations: list[str]
+    destinations: list[CountryCode | GroupCode]
     fuel_applies: FuelApplies
     valid_until: date | None
     status: ResearchStatus

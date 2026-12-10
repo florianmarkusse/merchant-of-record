@@ -220,13 +220,13 @@ def scope_of(account: Account) -> str:
         ):
             return str(bank_account_id)
         case TaxPayable(country=country):
-            return country
+            return str(country)
         case (
             DutiesPayable(carrier=carrier)
             | ShippingPayable(carrier=carrier)
             | CarrierPayable(carrier=carrier)
             | CarrierVariance(carrier=carrier)
         ):
-            return carrier
+            return str(carrier)
         case PspFeeCollected() | RevenueMorMargin() | FxPosition():
             return ""

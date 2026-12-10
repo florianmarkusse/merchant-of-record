@@ -474,7 +474,7 @@ class SessionOut(msgspec.Struct, frozen=True, kw_only=True):
 def session_out(
     session: CheckoutSession,
     self_url: str,
-    ship_to_country: str | None,
+    ship_to_country: CountryCode | None,
     quote: StoredQuote | None,
     order_id: OrderId | None,
 ) -> bytes:
@@ -501,7 +501,7 @@ def session_out(
             height_mm=parcel.height_mm,
         ),
         lines=lines,
-        ship_to_country=ship_to_country,
+        ship_to_country=None if ship_to_country is None else str(ship_to_country),
         quote=None if quote is None else quote_out(quote),
         order_id=None if order_id is None else order_public_id(order_id),
     )

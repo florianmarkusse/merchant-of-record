@@ -27,7 +27,7 @@ from fractions import Fraction
 from typing import Literal
 
 from mor.duties.records import LookupState, StoredAnswer, VendorLookup
-from mor.ids import CountryCode, DutyLookupId, HsCode
+from mor.ids import CountryCode, DutyLookupId, GroupCode, HsCode
 from mor.markets.records import (
     USABLE_STATUSES,
     Charge,
@@ -247,7 +247,7 @@ def _matching_rows(
     is the line's or any, in force on `on`; the destination's own rows, or
     else its groups'."""
     assert line.hs_code is not None
-    places: list[tuple[str | None, str | None]] = [(destination, None)]
+    places: list[tuple[CountryCode | None, GroupCode | None]] = [(destination, None)]
     for group in market.groups:
         if destination in group.members:
             places.append((None, group.code))

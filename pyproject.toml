@@ -69,6 +69,7 @@ dev = [
     "fuzz-check[postgresql]",
     "hypothesis>=6.170.32",
     "module-state",
+    "newtype-flow",
     "playwright>=1.65.2",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
@@ -82,15 +83,20 @@ dev = [
 # Every checkout on a machine runs the same Python (the conventions'
 # new-project.md), so a replay meets the same one.
 python-preference = "only-managed"
+# newtype-flow subclasses a mypy visitor the compiled wheel refuses (the
+# conventions' new-project.md).
+no-binary-package = ["mypy"]
 
 [tool.uv.sources]
-# The row-order and module-state checks (the conventions' fuzzing.md, Checks).
+# The row-order and module-state checks (the conventions' fuzzing.md, Checks),
+# and the NewType-flow check (tests/test_newtype_flow.py).
 # An absolute path: uv expands no `~`, and the soak's worktree lies elsewhere.
 row-order = { path = "/home/florian/Desktop/conventions", editable = true }
 module-state = { path = "/home/florian/Desktop/conventions/module-state", editable = true }
 schema-check = { path = "/home/florian/Desktop/conventions/schema-check", editable = true }
 fuzz-check = { path = "/home/florian/Desktop/conventions/fuzz-check", editable = true }
 messaging-kit = { path = "/home/florian/Desktop/conventions/messaging-kit", editable = true }
+newtype-flow = { path = "/home/florian/Desktop/conventions/newtype-flow", editable = true }
 
 [tool.conventions]
 # Where a process step reads the clock and makes its random source, once,

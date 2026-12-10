@@ -373,7 +373,7 @@ class Surcharge:
     min_amount_minor: int | None
     currency: Currency
     trigger: SurchargeTrigger
-    destinations: tuple[str, ...]  # countries or groups; empty: everywhere
+    destinations: tuple[CountryCode | GroupCode, ...]  # empty: everywhere
     fuel_applies: FuelApplies
     valid_until: date | None  # a weekly fuel rate's last day
     status: ResearchStatus

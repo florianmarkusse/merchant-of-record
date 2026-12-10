@@ -172,7 +172,7 @@ def _party(party: Party) -> dict[str, str | None]:
         "city": party.city,
         "region": party.region,
         "postcode": party.postcode,
-        "country": party.country,
+        "country": str(party.country),
     }
 
 

@@ -348,7 +348,7 @@ async def _payout_fetched(
                 account_id,
                 InboundMode.SETTLEMENT_PAYOUT,
                 body,
-                payout_call.payout_id,
+                str(payout_call.payout_id),
                 now,
                 rng,
             )
@@ -387,7 +387,7 @@ async def _lines_fetched(
                 account_id,
                 InboundMode.SETTLEMENT_PAGE,
                 body,
-                lines_call.payout_id,
+                str(lines_call.payout_id),
                 now,
                 rng,
             )
@@ -398,7 +398,7 @@ async def _lines_fetched(
                     (last_line_id, account_id),
                 )
             else:
-                await _read_whole(conn, account_id, lines_call.payout_id)
+                await _read_whole(conn, account_id, str(lines_call.payout_id))
             await _look_now(conn, account_id, now, rng)
             return Done(Applied())
         case Unavailable() | OutcomeUnknown() | UndecodableBody():

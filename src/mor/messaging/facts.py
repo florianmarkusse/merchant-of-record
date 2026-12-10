@@ -138,10 +138,28 @@ class MessageType(StrEnum):
     SHIPMENT_EVENTS_WANTED = "shipment_events_wanted"
 
 
+type AggregateId = (
+    ProbeId
+    | DutyLookupId
+    | ShippingPriceLookupId
+    | CheckoutSessionId
+    | PaymentAttemptId
+    | PspAccountId
+    | SettlementLineId
+    | SettlementPayoutId
+    | OrderId
+    | BankAccountId
+    | ShipmentId
+    | CarrierAccountId
+    # The echo flow's job and account ids: transitional, with the echo flow.
+    | uuid.UUID
+)
+
+
 @dataclass(frozen=True)
 class Aggregate:
     type: AggregateType
-    id: uuid.UUID
+    id: AggregateId
 
 
 class ProbeStartedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
