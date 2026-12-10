@@ -320,6 +320,7 @@ requires-dist = [
     { name = "conventions-core", editable = "../conventions/conventions-core" },
     { name = "httpx2", specifier = ">=2.16.2" },
     { name = "psycopg", marker = "extra == 'postgresql'", specifier = ">=3.3.9" },
+    { name = "sqlite-kit", marker = "extra == 'sqlite'", editable = "../conventions/sqlite-kit" },
 ]
 provides-extras = ["postgresql", "sqlite"]
 
@@ -1136,8 +1137,9 @@ postgresql = [
 requires-dist = [
     { name = "pglast", specifier = ">=8.9" },
     { name = "psycopg", marker = "extra == 'postgresql'", specifier = ">=3.3.9" },
+    { name = "sqlite-kit", marker = "extra == 'sqlite'", editable = "../conventions/sqlite-kit" },
 ]
-provides-extras = ["postgresql"]
+provides-extras = ["postgresql", "sqlite"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1203,8 +1205,9 @@ requires-dist = [
     { name = "hypothesis", marker = "extra == 'messages'", specifier = ">=6.170.27" },
     { name = "msgspec", marker = "extra == 'messages'", specifier = ">=0.22.0" },
     { name = "psycopg", marker = "extra == 'postgresql'", specifier = ">=3.3.9" },
+    { name = "sqlite-kit", marker = "extra == 'sqlite'", editable = "../conventions/sqlite-kit" },
 ]
-provides-extras = ["postgresql", "messages"]
+provides-extras = ["postgresql", "sqlite", "messages"]
 
 [[package]]
 name = "segno"
