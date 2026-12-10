@@ -7,13 +7,13 @@ import random
 from datetime import UTC, datetime
 
 from messaging_kit.outcome import Failed
+from postgresql_kit.rows import one_value
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import carrier_account
 from mor.carriers.records import PriceExpiry
 from mor.config import Environment, Settings
 from mor.db.connect import connect, transaction
-from mor.db.fetch import one_value
 from mor.echo.flow import create_echo_job
 from mor.echo.port import EchoProvider, EventMode
 from mor.ids import CarrierCode
@@ -127,8 +127,8 @@ def test_a_seeded_push_account_receives_the_vendors_events(
             async with await connect(database_url) as conn:
                 vendor_echo_id = await one_value(
                     conn,
-                    "SELECT vendor_echo_id FROM echo_job WHERE id = %s",
-                    (job_id,),
+                    "SELECT vendor_echo_id FROM echo_job WHERE id = %(job)s",
+                    {"job": job_id},
                     str,
                 )
             response = await wired.control.post(

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from fractions import Fraction
 
+from postgresql_kit.rows import has_row
 from psycopg.rows import class_row
 
 from mor.audit import Actor
@@ -295,22 +296,31 @@ async def resolve_exception(
     second form sent leaves the first note as it is."""
     if not note.strip():
         return EmptyNote()
-    cur = await conn.execute(
-        "SELECT 1 FROM settlement_exception WHERE id = %s AND account_id = %s",
-        (exception_id, account_id),
+    known = await has_row(
+        conn,
+        "SELECT 1 FROM settlement_exception"
+        " WHERE id = %(exception)s AND account_id = %(account)s",
+        {"exception": exception_id, "account": account_id},
     )
-    if await cur.fetchone() is None:
+    if not known:
         return NoSuchException()
-    cur = await conn.execute(
+    inserted = await has_row(
+        conn,
         """
         INSERT INTO settlement_exception_resolved
           (exception_id, note, resolved_at, actor_kind, actor_id)
-        VALUES (%s, %s, %s, %s, %s)
+        VALUES (%(exception)s, %(note)s, %(now)s, %(actor_kind)s, %(actor_id)s)
         ON CONFLICT (exception_id) DO NOTHING
         RETURNING exception_id
         """,
-        (exception_id, note.strip(), now, actor.kind.value, actor.id),
+        {
+            "exception": exception_id,
+            "note": note.strip(),
+            "now": now,
+            "actor_kind": actor.kind.value,
+            "actor_id": actor.id,
+        },
     )
-    if await cur.fetchone() is None:
+    if not inserted:
         return AlreadyResolved()
     return Resolved()

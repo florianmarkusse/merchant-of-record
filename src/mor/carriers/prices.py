@@ -17,11 +17,13 @@ its transactions under the lookup's row lock (they never commit),
 """
 
 import random
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import httpx2
 from messaging_kit.outcome import Applied, Done, NoCall, RetryLater, Stale
+from postgresql_kit.rows import maybe_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -155,7 +157,8 @@ async def request_shipping_price(
     if held.latest is not None and held.latest.usable_until > now:
         return held.latest.id
     parcel = question.parcel
-    cur = await conn.execute(
+    inserted = await maybe_value(
+        conn,
         """
         INSERT INTO shipping_price_lookup
           (id, number, carrier, service, origin, destination, weight_g,
@@ -185,10 +188,10 @@ async def request_shipping_price(
             "height_mm": parcel.height_mm,
             "now": now,
         },
+        uuid.UUID,
     )
-    row = await cur.fetchone()
-    if row is not None:
-        lookup_id: ShippingPriceLookupId = row[0]
+    if inserted is not None:
+        lookup_id = ShippingPriceLookupId(inserted)
         await append_fact(
             conn,
             ShippingPriceNeededV1(shipping_price_lookup_id=lookup_id),

@@ -1,9 +1,8 @@
 from dataclasses import dataclass
 
-from psycopg.rows import class_row
+from postgresql_kit.rows import has_row, one_row, one_value
 
 from mor.db.connect import Connection
-from mor.db.fetch import one_row, one_value
 from mor.ids import JournalEntryId, JournalKey
 from mor.ledger.account import Account, kind_of, scope_of
 from mor.ledger.entry import JournalEntry
@@ -44,7 +43,8 @@ async def record_entry(
     """Append a balanced entry in the caller's transaction. The unique
     idempotency key decides "already recorded": insert first, and only on a
     conflict read what is there. Never commits."""
-    cur = await conn.execute(
+    inserted = await has_row(
+        conn,
         """
         INSERT INTO journal_entry
           (id, idempotency_key, description, effective_at, recorded_at,
@@ -65,7 +65,7 @@ async def record_entry(
             "actor_id": entry.actor.id,
         },
     )
-    if await cur.fetchone() is None:
+    if not inserted:
         return await _compare_with_recorded(conn, entry)
 
     params: list[dict[str, object]] = []
@@ -112,60 +112,60 @@ async def _compare_with_recorded(
         scopes.append(scope_of(line.account))
         amounts.append(line.amount.amount_minor)
         currencies.append(line.amount.currency.value)
-    async with conn.cursor(row_factory=class_row(_Comparison)) as cur:
-        await cur.execute(
-            """
-            WITH given AS (
-              SELECT g.line_no, g.account_kind, g.account_scope,
-                     g.amount_minor, g.currency
-              FROM unnest(
-                %(line_nos)s::int[], %(kinds)s::account_kind[],
-                %(scopes)s::text[], %(amounts)s::bigint[],
-                %(currencies)s::currency[]
-              ) AS g (line_no, account_kind, account_scope, amount_minor,
-                      currency)
-            ), stored AS (
-              SELECT l.line_no, l.account_kind, l.account_scope,
-                     l.amount_minor, l.currency
-              FROM journal_line l JOIN journal_entry e ON e.id = l.entry_id
-              WHERE e.idempotency_key = %(key)s
-            )
-            SELECT e.id,
-                   e.description = %(description)s
-                   AND e.effective_at = %(effective_at)s
-                   AND e.actor_kind = %(actor_kind)s::actor_kind
-                   AND e.actor_id = %(actor_id)s
-                   AND NOT EXISTS (
-                     SELECT line_no, account_kind, account_scope,
-                            amount_minor, currency FROM given
-                     EXCEPT
-                     SELECT line_no, account_kind, account_scope,
-                            amount_minor, currency FROM stored
-                   )
-                   AND NOT EXISTS (
-                     SELECT line_no, account_kind, account_scope,
-                            amount_minor, currency FROM stored
-                     EXCEPT
-                     SELECT line_no, account_kind, account_scope,
-                            amount_minor, currency FROM given
-                   )
-                     AS same
-            FROM journal_entry e WHERE e.idempotency_key = %(key)s
-            """,
-            {
-                "key": entry.idempotency_key,
-                "description": entry.description,
-                "effective_at": entry.effective_at,
-                "actor_kind": entry.actor.kind.value,
-                "actor_id": entry.actor.id,
-                "line_nos": line_nos,
-                "kinds": kinds,
-                "scopes": scopes,
-                "amounts": amounts,
-                "currencies": currencies,
-            },
+    recorded = await one_row(
+        conn,
+        """
+        WITH given AS (
+          SELECT g.line_no, g.account_kind, g.account_scope,
+                 g.amount_minor, g.currency
+          FROM unnest(
+            %(line_nos)s::int[], %(kinds)s::account_kind[],
+            %(scopes)s::text[], %(amounts)s::bigint[],
+            %(currencies)s::currency[]
+          ) AS g (line_no, account_kind, account_scope, amount_minor,
+                  currency)
+        ), stored AS (
+          SELECT l.line_no, l.account_kind, l.account_scope,
+                 l.amount_minor, l.currency
+          FROM journal_line l JOIN journal_entry e ON e.id = l.entry_id
+          WHERE e.idempotency_key = %(key)s
         )
-        recorded = await one_row(cur, f"journal entry {entry.idempotency_key}")
+        SELECT e.id,
+               e.description = %(description)s
+               AND e.effective_at = %(effective_at)s
+               AND e.actor_kind = %(actor_kind)s::actor_kind
+               AND e.actor_id = %(actor_id)s
+               AND NOT EXISTS (
+                 SELECT line_no, account_kind, account_scope,
+                        amount_minor, currency FROM given
+                 EXCEPT
+                 SELECT line_no, account_kind, account_scope,
+                        amount_minor, currency FROM stored
+               )
+               AND NOT EXISTS (
+                 SELECT line_no, account_kind, account_scope,
+                        amount_minor, currency FROM stored
+                 EXCEPT
+                 SELECT line_no, account_kind, account_scope,
+                        amount_minor, currency FROM given
+               )
+                 AS same
+        FROM journal_entry e WHERE e.idempotency_key = %(key)s
+        """,
+        {
+            "key": entry.idempotency_key,
+            "description": entry.description,
+            "effective_at": entry.effective_at,
+            "actor_kind": entry.actor.kind.value,
+            "actor_id": entry.actor.id,
+            "line_nos": line_nos,
+            "kinds": kinds,
+            "scopes": scopes,
+            "amounts": amounts,
+            "currencies": currencies,
+        },
+        _Comparison,
+    )
     if not recorded.same:
         raise IdempotencyKeyReused(entry.idempotency_key)
     return AlreadyRecorded(recorded.id)

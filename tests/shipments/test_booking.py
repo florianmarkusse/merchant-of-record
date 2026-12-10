@@ -10,13 +10,13 @@ from datetime import timedelta
 
 import pytest
 from messaging_kit.outcome import Failed
+from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.checkout import addresses
 from mor.db.connect import connect, transaction
-from mor.db.fetch import one_value
 from mor.ids import CountryCode
 from mor.merchants.records import KeyEnv
 from mor.merchants.ship_from import set_ship_from
@@ -100,9 +100,9 @@ async def _book_requests(setup: Setup, shipment: Shipment) -> int:
             conn,
             """
             SELECT count(*)::int FROM carrier_request
-            WHERE shipment_id = %s AND operation = 'book'
+            WHERE shipment_id = %(shipment)s AND operation = 'book'
             """,
-            (shipment.id,),
+            {"shipment": shipment.id},
             int,
         )
 

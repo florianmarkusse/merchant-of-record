@@ -6,8 +6,9 @@ address here is made up."""
 import asyncio
 import uuid
 
+from postgresql_kit.rows import one_value
+
 from mor.db.connect import connect, transaction
-from mor.db.fetch import one_value
 from mor.messaging.guard import DuplicateGuard
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.accounts import create_psp_account
@@ -109,7 +110,7 @@ def test_the_staff_page_shows_an_exception_and_resolving_records_one_note(
         assert "unknown_type" in text and "Resolve" in text
         async with await connect(setup.url) as conn:
             exception_id = await one_value(
-                conn, "SELECT id FROM settlement_exception", None, uuid.UUID
+                conn, "SELECT id FROM settlement_exception", {}, uuid.UUID
             )
         action = f"{account_page}/exceptions/{exception_id}"
 

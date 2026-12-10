@@ -23,12 +23,12 @@ from typing import Literal
 
 import httpx2
 from messaging_kit.outcome import Again, Applied, Done, NoCall, RetryLater, Stale
+from postgresql_kit.rows import one_row, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.db.fetch import one_row, one_value
 from mor.echo import registry
 from mor.echo.capabilities import send_guard
 from mor.echo.port import (
@@ -196,7 +196,10 @@ async def create_echo_job(
 
 async def echo_job_state(conn: Connection, job_id: uuid.UUID) -> EchoJobState:
     return await one_value(
-        conn, "SELECT state FROM echo_job WHERE id = %s", (job_id,), EchoJobState
+        conn,
+        "SELECT state FROM echo_job WHERE id = %(job)s",
+        {"job": job_id},
+        EchoJobState,
     )
 
 
@@ -216,13 +219,13 @@ async def _lock_job(conn: Connection, job_id: uuid.UUID) -> _JobRow:
 
 
 async def _account(conn: Connection, account_id: uuid.UUID) -> EchoAccount:
-    async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
-        await cur.execute(
-            "SELECT id, provider, kind, base_url, timeout_ms FROM echo_account"
-            " WHERE id = %s",
-            (account_id,),
-        )
-        row = await one_row(cur, f"echo account {account_id}")
+    row = await one_row(
+        conn,
+        "SELECT id, provider, kind, base_url, timeout_ms FROM echo_account"
+        " WHERE id = %(account)s",
+        {"account": account_id},
+        _AccountRow,
+    )
     return EchoAccount(
         id=row.id,
         provider=row.provider,

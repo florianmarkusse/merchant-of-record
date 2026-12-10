@@ -2,7 +2,7 @@ id: no-fetchone-assert
 language: python
 severity: error
 message: >-
-  A read that must find a row uses mor.db.fetch (one_row, one_value), not
+  A read that must find a row uses postgresql_kit.rows (one_row, one_value), not
   fetchone() and an assert (AGENTS.md, Code Style).
 files:
   - src/**/*.py

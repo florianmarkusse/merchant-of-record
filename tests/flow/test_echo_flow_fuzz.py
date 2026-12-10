@@ -28,6 +28,7 @@ import os
 import random
 import uuid
 from collections.abc import Coroutine
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import LiteralString
 
@@ -41,10 +42,10 @@ from hypothesis.stateful import (
     run_state_machine_as_test,
 )
 from messaging_kit.outcome import Failed, Skipped
+from postgresql_kit.rows import one_row
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection, connect, transaction
-from mor.db.fetch import one_row
 from mor.echo.events import VendorStatus, derive_status, rank
 from mor.echo.flow import create_echo_account, create_echo_job
 from mor.echo.inbound import record_manual_event
@@ -87,6 +88,16 @@ LISTENING = {EventMode.PUSH, EventMode.PUSH_THIN, EventMode.POLL, EventMode.FILE
 PUSHED = {EventMode.PUSH, EventMode.PUSH_THIN}
 PERSON = Actor(ActorKind.STAFF, "fuzz-person")
 SECRET = "fuzz-secret"
+
+
+@dataclass(frozen=True)
+class _Progress:
+    """What a worker turn moves on: when none of it changes, the flow has
+    settled."""
+
+    inbox: int
+    events: int
+    undelivered: int
 
 
 class EchoFlow(RuleBasedStateMachine):
@@ -454,14 +465,16 @@ class EchoFlow(RuleBasedStateMachine):
                 assert not isinstance(result, Failed), result
         raise AssertionError("the worker never caught up")
 
-    async def _progress(self) -> tuple[object, ...]:
-        cur = await self.worker.execute(
-            "SELECT (SELECT count(*) FROM echo_inbox),"
-            " (SELECT count(*) FROM echo_job_event),"
+    async def _progress(self) -> _Progress:
+        return await one_row(
+            self.worker,
+            "SELECT (SELECT count(*) FROM echo_inbox) AS inbox,"
+            " (SELECT count(*) FROM echo_job_event) AS events,"
             " (SELECT count(*) FROM outbox_delivery WHERE handled_at IS NULL"
-            "  AND consumer <> 'echo_report_fetch')"
+            "  AND consumer <> 'echo_report_fetch') AS undelivered",
+            {},
+            _Progress,
         )
-        return tuple(await one_row(cur, "the progress counts"))
 
     async def _vendor_echo_ids(self) -> dict[uuid.UUID, str]:
         cur = await self.worker.execute(

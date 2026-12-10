@@ -21,9 +21,9 @@ from typing import LiteralString
 
 import httpx2
 from messaging_kit.outcome import Failed, Ran
+from postgresql_kit.rows import one_value
 
 from mor.db.connect import Connection, connect, transaction
-from mor.db.fetch import one_value
 from mor.messaging.worker import drain_once
 from tests.helpers import ENV, WorkerCrash, crash
 
@@ -173,8 +173,8 @@ async def _due(conn: Connection, now: datetime) -> int:
     return await one_value(
         conn,
         "SELECT count(*)::int FROM outbox_delivery"
-        " WHERE handled_at IS NULL AND not_before <= %s",
-        (now,),
+        " WHERE handled_at IS NULL AND not_before <= %(now)s",
+        {"now": now},
         int,
     )
 

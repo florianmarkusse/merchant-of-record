@@ -13,10 +13,10 @@ from fractions import Fraction
 
 import pytest
 from messaging_kit.outcome import Failed, Stale
+from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.db.connect import connect, transaction
-from mor.db.fetch import one_value
 from mor.fakes.psp import HELD_BACK_MINOR
 from mor.ids import PspPaymentId, SettlementLineId, SettlementPayoutId
 from mor.ledger.account import (
@@ -157,7 +157,7 @@ async def _fees(setup: Setup) -> tuple[int, int]:
         kept = await one_value(
             conn,
             "SELECT coalesce(sum(fee_minor), 0)::bigint FROM settlement_line",
-            None,
+            {},
             int,
         )
         estimated = await one_value(
@@ -166,9 +166,9 @@ async def _fees(setup: Setup) -> tuple[int, int]:
             SELECT coalesce(-sum(l.amount_minor), 0)::bigint FROM journal_line l
             JOIN journal_entry e ON e.id = l.entry_id
             WHERE l.account_kind = 'psp_fee_collected'
-              AND e.idempotency_key LIKE 'capture:%'
+              AND e.idempotency_key LIKE 'capture:%%'
             """,
-            None,
+            {},
             int,
         )
     return kept, estimated
@@ -619,12 +619,10 @@ def test_a_line_and_a_payout_met_again_book_nothing_more(database_url: str) -> N
         entries = await count_rows(setup.url, "SELECT count(*) FROM journal_entry")
         async with await connect(setup.url) as conn, transaction(conn):
             line_id = SettlementLineId(
-                await one_value(conn, "SELECT id FROM settlement_line", None, uuid.UUID)
+                await one_value(conn, "SELECT id FROM settlement_line", {}, uuid.UUID)
             )
             payout_id = SettlementPayoutId(
-                await one_value(
-                    conn, "SELECT id FROM settlement_payout", None, uuid.UUID
-                )
+                await one_value(conn, "SELECT id FROM settlement_payout", {}, uuid.UUID)
             )
             account_id = setup.shop.account.id
             line_fact = SettlementLineReceivedV1(

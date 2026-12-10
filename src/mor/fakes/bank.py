@@ -31,6 +31,7 @@ from typing import Literal
 
 import msgspec
 import psycopg
+from postgresql_kit.rows import fetch_all, maybe_value, one_value
 from psycopg.rows import TupleRow, class_row
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -38,7 +39,6 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from mor.db.connect import READ_ONLY_OPTIONS, open_connection, transaction
-from mor.db.fetch import one_value
 from mor.fakes.hang import Hang
 
 
@@ -139,7 +139,7 @@ def decimal_text(amount_minor: int, currency: str) -> str:
 async def _new_id(conn: FakeConnection, prefix: str) -> str:
     """From the fakes' sequence, never at random: ids sort in the order they
     were made, so a fuzzer's replay meets the same order."""
-    number = await one_value(conn, "SELECT nextval('fake_id')", None, int)
+    number = await one_value(conn, "SELECT nextval('fake_id')", {}, int)
     return f"{prefix}_{number:012d}"
 
 
@@ -176,17 +176,17 @@ async def credit_payout(
     destination for this currency, if it names one, in the PSP's own
     transaction. `faults` are this credit's (the caller passes them for its
     first batch only)."""
-    cur = await conn.execute(
+    bank_account = await maybe_value(
+        conn,
         """
         SELECT bank_account FROM bank_fake_destination
-        WHERE psp_account = %s AND currency = %s
+        WHERE psp_account = %(psp_account)s AND currency = %(currency)s
         """,
-        (psp_account, currency),
+        {"psp_account": psp_account, "currency": currency},
+        str,
     )
-    row = await cur.fetchone()
-    if row is None or net_minor <= 0:
+    if bank_account is None or net_minor <= 0:
         return
-    bank_account: str = row[0]
     description = f"PAYOUT {payout_id} {psp_account}"
     amount = net_minor
     applied: list[BankFault] = []
@@ -246,6 +246,20 @@ async def handle_setup(request: Request, database_url: str) -> Response:
     return Response(status_code=204)
 
 
+async def _account_currency(conn: FakeConnection, account: str) -> str | None:
+    return await maybe_value(
+        conn,
+        "SELECT currency FROM bank_fake_account WHERE name = %(account)s",
+        {"account": account},
+        str,
+    )
+
+
+@dataclass(frozen=True)
+class _Scripted:
+    fault: str
+
+
 async def handle_destination(request: Request, database_url: str) -> Response:
     account = request.path_params["account"]
     try:
@@ -253,11 +267,8 @@ async def handle_destination(request: Request, database_url: str) -> Response:
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     async with await _connect(database_url) as conn:
-        cur = await conn.execute(
-            "SELECT currency FROM bank_fake_account WHERE name = %s", (account,)
-        )
-        row = await cur.fetchone()
-        if row is None:
+        currency = await _account_currency(conn, account)
+        if currency is None:
             return _error(404, "unknown_account")
         try:
             async with transaction(conn):
@@ -265,11 +276,15 @@ async def handle_destination(request: Request, database_url: str) -> Response:
                     """
                     INSERT INTO bank_fake_destination
                       (psp_account, currency, bank_account)
-                    VALUES (%s, %s, %s)
+                    VALUES (%(psp_account)s, %(currency)s, %(account)s)
                     ON CONFLICT (psp_account, currency)
                     DO UPDATE SET bank_account = excluded.bank_account
                     """,
-                    (body.psp_account, row[0], account),
+                    {
+                        "psp_account": body.psp_account,
+                        "currency": currency,
+                        "account": account,
+                    },
                 )
         except psycopg.errors.ForeignKeyViolation:
             return _error(404, "unknown_psp_account")
@@ -293,14 +308,15 @@ async def handle_book(
     account = request.path_params["account"]
     booked: list[str] = []
     async with await _connect(database_url) as conn, transaction(conn):
-        cur = await conn.execute(
-            "SELECT balance_minor FROM bank_fake_account WHERE name = %s FOR UPDATE",
-            (account,),
+        balance = await maybe_value(
+            conn,
+            "SELECT balance_minor FROM bank_fake_account"
+            " WHERE name = %(account)s FOR UPDATE",
+            {"account": account},
+            int,
         )
-        row = await cur.fetchone()
-        if row is None:
+        if balance is None:
             return _error(404, "unknown_account")
-        balance: int = row[0]
         async with conn.cursor(row_factory=class_row(_PendingRow)) as rows:
             await rows.execute(
                 """
@@ -375,21 +391,19 @@ async def handle_list(request: Request, database_url: str, hang: Hang) -> Respon
     account = request.path_params["account"]
     after = request.query_params.get("pageKey", "0")
     async with await _connect(database_url) as conn:
-        cur = await conn.execute(
-            "SELECT currency FROM bank_fake_account WHERE name = %s", (account,)
-        )
-        row = await cur.fetchone()
-        if row is None:
+        currency = await _account_currency(conn, account)
+        if currency is None:
             return _error(404, "unknown_account")
-        currency: str = row[0]
         async with transaction(conn):
-            cur = await conn.execute(
-                "DELETE FROM bank_fake_scripted WHERE account = %s RETURNING fault",
-                (account,),
+            scripted = await fetch_all(
+                conn,
+                "DELETE FROM bank_fake_scripted WHERE account = %(account)s"
+                " RETURNING fault",
+                {"account": account},
+                _Scripted,
             )
-            scripted = await cur.fetchone()
-        if scripted is not None:
-            if scripted[0] == "timeout":
+        if scripted:
+            if scripted[0].fault == "timeout":
                 await hang()
             return _error(500, "internal")
         if not after.isdigit():

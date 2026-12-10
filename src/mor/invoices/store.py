@@ -16,13 +16,13 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
+from postgresql_kit.rows import has_row, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
 from mor.checkout.quotes import read_made_quote
 from mor.checkout.sessions import read_address, session_by_id
 from mor.db.connect import Connection
-from mor.db.fetch import one_value
 from mor.entity import ENTITY, registration_for
 from mor.ids import CountryCode, InvoiceId, OrderId, new_uuid7
 from mor.invoices.lines import invoice_lines
@@ -50,20 +50,20 @@ async def _take_number(conn: Connection, code: str) -> tuple[Series, int]:
     series = SERIES[code]
     await conn.execute(
         """
-        INSERT INTO invoice_series (code, next_number) VALUES (%s, 1)
+        INSERT INTO invoice_series (code, next_number) VALUES (%(code)s, 1)
         ON CONFLICT (code) DO NOTHING
         """,
-        (code,),
+        {"code": code},
     )
     number = await one_value(
         conn,
-        "SELECT next_number FROM invoice_series WHERE code = %s FOR UPDATE",
-        (code,),
+        "SELECT next_number FROM invoice_series WHERE code = %(code)s FOR UPDATE",
+        {"code": code},
         int,
     )
     await conn.execute(
-        "UPDATE invoice_series SET next_number = next_number + 1 WHERE code = %s",
-        (code,),
+        "UPDATE invoice_series SET next_number = next_number + 1 WHERE code = %(code)s",
+        {"code": code},
     )
     return series, number
 
@@ -72,8 +72,10 @@ async def issue_invoice(
     conn: Connection, order: LockedOrder, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Consumer `invoice_issue`, on order_paid, the order locked."""
-    cur = await conn.execute("SELECT 1 FROM invoice WHERE order_id = %s", (order.id,))
-    if await cur.fetchone() is not None:
+    issued = await has_row(
+        conn, "SELECT 1 FROM invoice WHERE order_id = %(order)s", {"order": order.id}
+    )
+    if issued:
         return Stale()  # issued already
     quote = await read_made_quote(conn, order.quote_id)
     session = await session_by_id(conn, order.session_id)

@@ -17,10 +17,12 @@ Persistence functions take the connection first and never commit.
 """
 
 import random
+import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
+from postgresql_kit.rows import has_row, maybe_value, one_row
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -31,7 +33,6 @@ from mor.bank.entries import (
     pairs,
 )
 from mor.db.connect import Connection
-from mor.db.fetch import one_row
 from mor.ids import (
     BankAccountId,
     BankEntryId,
@@ -57,12 +58,12 @@ class LockedBankAccount:
 async def lock_bank_account(
     conn: Connection, account_id: BankAccountId
 ) -> LockedBankAccount:
-    async with conn.cursor(row_factory=class_row(LockedBankAccount)) as cur:
-        await cur.execute(
-            "SELECT id, currency FROM bank_account WHERE id = %s FOR UPDATE",
-            (account_id,),
-        )
-        return await one_row(cur, f"bank account {account_id}")
+    return await one_row(
+        conn,
+        "SELECT id, currency FROM bank_account WHERE id = %(account)s FOR UPDATE",
+        {"account": account_id},
+        LockedBankAccount,
+    )
 
 
 async def destination_of(
@@ -70,18 +71,19 @@ async def destination_of(
 ) -> BankAccountId | None:
     """The bank account a payout was paid out to, if its PSP account names
     one for its currency."""
-    cur = await conn.execute(
+    found = await maybe_value(
+        conn,
         """
         SELECT d.bank_account_id
         FROM settlement_payout p
         JOIN psp_payout_destination d
           ON d.psp_account_id = p.account_id AND d.currency = p.currency
-        WHERE p.id = %s
+        WHERE p.id = %(payout)s
         """,
-        (payout_id,),
+        {"payout": payout_id},
+        uuid.UUID,
     )
-    row = await cur.fetchone()
-    return None if row is None else BankAccountId(row[0])
+    return None if found is None else BankAccountId(found)
 
 
 async def _unmatched_credits(
@@ -145,21 +147,22 @@ async def _book_match(
 ) -> None:
     """Record the pair and move what arrived out of suspense. Both sides
     were read unmatched under the account's lock."""
-    async with conn.cursor(row_factory=class_row(_Credit)) as cur:
-        await cur.execute(
-            """
-            SELECT vendor_entry_id, amount_minor, currency, booked_on
-            FROM bank_entry WHERE id = %s
-            """,
-            (entry_id,),
-        )
-        found_credit = await one_row(cur, f"bank entry {entry_id}")
-    async with conn.cursor(row_factory=class_row(_Payout)) as cur:
-        await cur.execute(
-            "SELECT account_id, vendor_payout_id FROM settlement_payout WHERE id = %s",
-            (payout_id,),
-        )
-        payout = await one_row(cur, f"settlement payout {payout_id}")
+    found_credit = await one_row(
+        conn,
+        """
+        SELECT vendor_entry_id, amount_minor, currency, booked_on
+        FROM bank_entry WHERE id = %(entry)s
+        """,
+        {"entry": entry_id},
+        _Credit,
+    )
+    payout = await one_row(
+        conn,
+        "SELECT account_id, vendor_payout_id FROM settlement_payout"
+        " WHERE id = %(payout)s",
+        {"payout": payout_id},
+        _Payout,
+    )
     await conn.execute(
         """
         INSERT INTO bank_match (entry_id, payout_id, matched_at, actor_kind, actor_id)
@@ -287,22 +290,31 @@ async def note_entry(
     is the guard. Books nothing."""
     if not note.strip():
         return EmptyNote()
-    cur = await conn.execute(
-        "SELECT 1 FROM bank_entry WHERE id = %s AND bank_account_id = %s",
-        (entry_id, account_id),
+    known = await has_row(
+        conn,
+        "SELECT 1 FROM bank_entry"
+        " WHERE id = %(entry)s AND bank_account_id = %(account)s",
+        {"entry": entry_id, "account": account_id},
     )
-    if await cur.fetchone() is None:
+    if not known:
         return NothingToNote()
-    cur = await conn.execute(
+    inserted = await has_row(
+        conn,
         """
         INSERT INTO bank_entry_note (entry_id, note, noted_at, actor_kind, actor_id)
-        VALUES (%s, %s, %s, %s, %s)
+        VALUES (%(entry)s, %(note)s, %(now)s, %(actor_kind)s, %(actor_id)s)
         ON CONFLICT (entry_id) DO NOTHING
         RETURNING entry_id
         """,
-        (entry_id, note.strip(), now, actor.kind, actor.id),
+        {
+            "entry": entry_id,
+            "note": note.strip(),
+            "now": now,
+            "actor_kind": actor.kind,
+            "actor_id": actor.id,
+        },
     )
-    if await cur.fetchone() is None:
+    if not inserted:
         return AlreadyNoted()
     return Noted()
 
@@ -319,22 +331,31 @@ async def note_payout(
     nothing."""
     if not note.strip():
         return EmptyNote()
-    cur = await conn.execute(
-        "SELECT 1 FROM settlement_payout WHERE id = %s AND account_id = %s",
-        (payout_id, psp_account_id),
+    known = await has_row(
+        conn,
+        "SELECT 1 FROM settlement_payout"
+        " WHERE id = %(payout)s AND account_id = %(account)s",
+        {"payout": payout_id, "account": psp_account_id},
     )
-    if await cur.fetchone() is None:
+    if not known:
         return NothingToNote()
-    cur = await conn.execute(
+    inserted = await has_row(
+        conn,
         """
         INSERT INTO settlement_payout_note
           (payout_id, note, noted_at, actor_kind, actor_id)
-        VALUES (%s, %s, %s, %s, %s)
+        VALUES (%(payout)s, %(note)s, %(now)s, %(actor_kind)s, %(actor_id)s)
         ON CONFLICT (payout_id) DO NOTHING
         RETURNING payout_id
         """,
-        (payout_id, note.strip(), now, actor.kind, actor.id),
+        {
+            "payout": payout_id,
+            "note": note.strip(),
+            "now": now,
+            "actor_kind": actor.kind,
+            "actor_id": actor.id,
+        },
     )
-    if await cur.fetchone() is None:
+    if not inserted:
         return AlreadyNoted()
     return Noted()

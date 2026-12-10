@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import httpx2
+from postgresql_kit.rows import fetch_one, has_row
 
 from mor.audit import Actor, ActorKind
 from mor.bank.accounts import (
@@ -144,6 +145,12 @@ class SeededEchoAccount:
     created: bool
 
 
+@dataclass(frozen=True)
+class _EchoAccountRow:
+    id: uuid.UUID
+    webhook_secret: str
+
+
 def _flavour(provider: EchoProvider) -> str:
     match provider:
         case EchoProvider.FAKE_KEYED:
@@ -166,17 +173,19 @@ async def _seed_account(
     now: datetime,
     rng: random.Random,
 ) -> SeededEchoAccount:
-    cur = await conn.execute(
-        "SELECT id, webhook_secret FROM echo_account WHERE base_url = %s ORDER BY id",
-        (url,),
+    row = await fetch_one(
+        conn,
+        "SELECT id, webhook_secret FROM echo_account WHERE base_url = %(url)s"
+        " ORDER BY id",
+        {"url": url},
+        _EchoAccountRow,
     )
-    row = await cur.fetchone()
     if row is not None:
         return SeededEchoAccount(
-            account_id=row[0],
+            account_id=row.id,
             base_url=url,
             event_mode=mode,
-            webhook_secret=row[1],
+            webhook_secret=row.webhook_secret,
             created=False,
         )
     secret = rng.randbytes(16).hex()
@@ -421,8 +430,7 @@ async def seed_psp_accounts(
                 # keeps a second seed run from starting a second reader.
                 await start_settlement_reading(conn, account.id, SEEDER, now, rng)
                 seeded.append(account)
-    cur = await conn.execute("SELECT 1 FROM psp_route LIMIT 1")
-    if await cur.fetchone() is None:
+    if not await has_row(conn, "SELECT 1 FROM psp_route LIMIT 1", {}):
         default = await psp_account_by_name(conn, DEFAULT_PSP)
         assert default is not None
         await add_route(conn, default.id, None, None, now, SEEDER, now, rng)

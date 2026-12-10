@@ -12,10 +12,10 @@ from datetime import datetime
 import httpx2
 from messaging_kit.codec import UndecodableFact
 from messaging_kit.outcome import Failed
+from postgresql_kit.rows import one_row
 from psycopg.rows import class_row
 
 from mor.db.connect import Connection, connect, transaction
-from mor.db.fetch import one_row
 from mor.ids import CheckoutSessionId
 from mor.messaging import consumers
 from mor.messaging.delivery import (
@@ -233,14 +233,14 @@ async def check_settlement_is_booked_once(conn: Connection) -> None:
         """
     )
     assert await cur.fetchall() == []
-    async with conn.cursor(row_factory=class_row(_SettlementSumsRow)) as sums_cur:
-        await sums_cur.execute(
-            """
+    sums = await one_row(
+        conn,
+        """
         SELECT
           (SELECT coalesce(sum(l.amount_minor), 0) FROM journal_line l
             JOIN journal_entry e ON e.id = l.entry_id
             WHERE l.account_kind = 'psp_clearing'
-              AND e.idempotency_key LIKE 'settlement:%') AS fees_booked,
+              AND e.idempotency_key LIKE 'settlement:%%') AS fees_booked,
           (SELECT coalesce(-sum(fee_minor), 0) FROM settlement_line
             WHERE state = 'booked') AS fees_of_lines,
           (SELECT coalesce(sum(amount_minor), 0) FROM journal_line
@@ -252,15 +252,16 @@ async def check_settlement_is_booked_once(conn: Connection) -> None:
           (SELECT coalesce(sum(l.amount_minor), 0) FROM journal_line l
             JOIN journal_entry e ON e.id = l.entry_id
             WHERE l.account_kind = 'psp_clearing'
-              AND e.idempotency_key LIKE 'payout-rounding:%') AS rounding_booked,
+              AND e.idempotency_key LIKE 'payout-rounding:%%') AS rounding_booked,
           (SELECT coalesce(sum(rounding_minor), 0) FROM settlement_payout)
             AS rounding_said,
           (SELECT count(*) FROM settlement_payout
             WHERE reconciliation = 'open' AND rounding_minor <> 0)
             AS open_with_rounding
-            """
-        )
-        sums = await one_row(sums_cur, "the settlement sums")
+        """,
+        {},
+        _SettlementSumsRow,
+    )
     assert sums.fees_booked == sums.fees_of_lines, sums
     assert sums.in_transit == sums.nets, sums
     assert sums.rounding_booked == sums.rounding_said, sums
@@ -286,16 +287,16 @@ async def check_bank_is_booked_once(conn: Connection) -> None:
     entries no payout explains. An entry booked twice or a match lost or
     doubled breaks one of the sums; a credit matched twice breaks the
     unique constraints first."""
-    async with conn.cursor(row_factory=class_row(_BankSumsRow)) as sums_cur:
-        await sums_cur.execute(
-            """
+    sums = await one_row(
+        conn,
+        """
         SELECT
           (SELECT count(*) FROM bank_entry) AS entries,
           (SELECT count(*) FROM journal_entry
-            WHERE idempotency_key LIKE 'bank-entry:%') AS entries_booked,
+            WHERE idempotency_key LIKE 'bank-entry:%%') AS entries_booked,
           (SELECT count(*) FROM bank_match) AS matches,
           (SELECT count(*) FROM journal_entry
-            WHERE idempotency_key LIKE 'bank-match:%') AS matches_booked,
+            WHERE idempotency_key LIKE 'bank-match:%%') AS matches_booked,
           (SELECT coalesce(sum(amount_minor), 0) FROM journal_line
             WHERE account_kind = 'bank') AS in_bank,
           (SELECT coalesce(sum(amount_minor), 0) FROM bank_entry) AS shown,
@@ -304,9 +305,10 @@ async def check_bank_is_booked_once(conn: Connection) -> None:
           (SELECT coalesce(-sum(e.amount_minor), 0) FROM bank_entry e
             WHERE NOT EXISTS (SELECT 1 FROM bank_match m
                               WHERE m.entry_id = e.id)) AS unexplained
-            """
-        )
-        sums = await one_row(sums_cur, "the bank sums")
+        """,
+        {},
+        _BankSumsRow,
+    )
     assert sums.entries == sums.entries_booked, sums
     assert sums.matches == sums.matches_booked, sums
     assert sums.in_bank == sums.shown, sums
@@ -537,23 +539,24 @@ async def check_settlement_drained(conn: Connection) -> None:
         "SELECT count(*) FROM settlement_line WHERE state IN ('received', 'waiting')"
     )
     assert await cur.fetchone() == (0,)
-    async with conn.cursor(row_factory=class_row(_ClearingRow)) as clearing_cur:
-        await clearing_cur.execute(
-            """
-            SELECT
-              (SELECT coalesce(sum(amount_minor), 0) FROM journal_line
-                WHERE account_kind = 'psp_clearing') AS booked,
-              (SELECT coalesce(sum(a.amount_minor), 0) FROM order_ o
-                JOIN payment_attempt a ON a.id = o.attempt_id)
-              - (SELECT coalesce(sum(fee_minor), 0) FROM settlement_line
-                  WHERE state = 'booked')
-              - (SELECT coalesce(sum(net_minor), 0)
-                  FROM fake_vendor.psp_fake_settlement_batch)
-              + (SELECT coalesce(sum(rounding_minor), 0) FROM settlement_payout)
-                AS expected
-            """
-        )
-        clearing = await one_row(clearing_cur, "the clearing balance")
+    clearing = await one_row(
+        conn,
+        """
+        SELECT
+          (SELECT coalesce(sum(amount_minor), 0) FROM journal_line
+            WHERE account_kind = 'psp_clearing') AS booked,
+          (SELECT coalesce(sum(a.amount_minor), 0) FROM order_ o
+            JOIN payment_attempt a ON a.id = o.attempt_id)
+          - (SELECT coalesce(sum(fee_minor), 0) FROM settlement_line
+              WHERE state = 'booked')
+          - (SELECT coalesce(sum(net_minor), 0)
+              FROM fake_vendor.psp_fake_settlement_batch)
+          + (SELECT coalesce(sum(rounding_minor), 0) FROM settlement_payout)
+            AS expected
+        """,
+        {},
+        _ClearingRow,
+    )
     assert clearing.booked == clearing.expected, clearing
 
 

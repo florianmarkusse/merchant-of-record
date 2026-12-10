@@ -35,6 +35,7 @@ from hypothesis.stateful import (
     rule,
 )
 from messaging_kit.outcome import Failed, Skipped
+from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -53,7 +54,6 @@ from mor.carriers.records import (
     PriceState,
 )
 from mor.db.connect import Connection, connect, transaction
-from mor.db.fetch import one_value
 from mor.ids import CarrierCode, CountryCode, ServiceCode, ShippingPriceLookupId
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import AggregateType
@@ -383,15 +383,15 @@ class ShippingPriceFlow(RuleBasedStateMachine):
     async def _is_open(self, lookup_id: ShippingPriceLookupId) -> bool:
         state = await one_value(
             self.worker,
-            "SELECT state FROM shipping_price_lookup WHERE id = %s",
-            (lookup_id,),
+            "SELECT state FROM shipping_price_lookup WHERE id = %(lookup)s",
+            {"lookup": lookup_id},
             PriceState,
         )
         return state == PriceState.REQUESTED
 
     async def _faults_waiting(self) -> int:
         return await one_value(
-            self.worker, "SELECT count(*) FROM fake_vendor.carrier_fault", None, int
+            self.worker, "SELECT count(*) FROM fake_vendor.carrier_fault", {}, int
         )
 
     async def _used(self, kinds: tuple[str, ...]) -> int:

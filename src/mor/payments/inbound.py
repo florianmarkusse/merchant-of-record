@@ -23,11 +23,10 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
-from psycopg.rows import class_row
+from postgresql_kit.rows import has_row, one_row
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection
-from mor.db.fetch import one_row
 from mor.ids import PspAccountId, PspEventId, PspInboxId, new_uuid7
 from mor.messaging.facts import (
     PaymentEventsWantedV1,
@@ -69,25 +68,27 @@ async def store_inbox(
     on its own. Insert, and a conflict means stored already. Never
     commits."""
     inbox_id = PspInboxId(new_uuid7(now, rng))
-    cur = await conn.execute(
+    inserted = await has_row(
+        conn,
         """
         INSERT INTO psp_inbox
           (id, account_id, mode, body_sha256, body, request_ref, received_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(account)s, %(mode)s, %(body_sha256)s, %(body)s,
+                %(request_ref)s, %(now)s)
         ON CONFLICT (account_id, body_sha256) DO NOTHING
         RETURNING id
         """,
-        (
-            inbox_id,
-            account_id,
-            mode.value,
-            body_sha256(body),
-            body,
-            request_ref,
-            now,
-        ),
+        {
+            "id": inbox_id,
+            "account": account_id,
+            "mode": mode.value,
+            "body_sha256": body_sha256(body),
+            "body": body,
+            "request_ref": request_ref,
+            "now": now,
+        },
     )
-    if await cur.fetchone() is None:
+    if not inserted:
         return AlreadyStored()
     await append_fact(
         conn,
@@ -114,11 +115,12 @@ async def decode_inbox(
     aggregate). Locks nothing: an inbox row never changes."""
     account_id = stored_fact.psp_account_id
     inbox_id = stored_fact.inbox_id
-    async with conn.cursor(row_factory=class_row(_InboxRow)) as cur:
-        await cur.execute(
-            "SELECT mode, body, request_ref FROM psp_inbox WHERE id = %s", (inbox_id,)
-        )
-        stored = await one_row(cur, f"inbox row {inbox_id}")
+    stored = await one_row(
+        conn,
+        "SELECT mode, body, request_ref FROM psp_inbox WHERE id = %(inbox)s",
+        {"inbox": inbox_id},
+        _InboxRow,
+    )
     mode = stored.mode
     body = stored.body
     account = await read_psp_account(conn, account_id)
@@ -225,27 +227,29 @@ async def apply_event(
     """Consumer `payment_event_apply`, per attempt, the attempt locked:
     record the event once, and move the attempt as the transition table
     says."""
-    cur = await conn.execute(
+    inserted = await has_row(
+        conn,
         """
         INSERT INTO payment_event
           (attempt_id, vendor_event_id, kind, amount_minor, currency, occurred_at,
            inbox_id, recorded_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(attempt)s, %(vendor_event_id)s, %(kind)s, %(amount_minor)s,
+                %(currency)s, %(occurred_at)s, %(inbox)s, %(now)s)
         ON CONFLICT (attempt_id, vendor_event_id) DO NOTHING
         RETURNING vendor_event_id
         """,
-        (
-            attempt.id,
-            event.vendor_event_id,
-            event.kind,
-            event.amount_minor,
-            event.currency,
-            event.occurred_at,
-            event.inbox_id,
-            now,
-        ),
+        {
+            "attempt": attempt.id,
+            "vendor_event_id": event.vendor_event_id,
+            "kind": event.kind,
+            "amount_minor": event.amount_minor,
+            "currency": event.currency,
+            "occurred_at": event.occurred_at,
+            "inbox": event.inbox_id,
+            "now": now,
+        },
     )
-    if await cur.fetchone() is None:
+    if not inserted:
         return Stale()  # the same event, already recorded
     if attempt.provider_payment_id is None:
         # The webhook beat the create call's answer: keep the PSP's id now.

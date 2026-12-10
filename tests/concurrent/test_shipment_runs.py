@@ -34,13 +34,13 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 import httpx2
+from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.checkout import addresses
 from mor.db.connect import Connection, connect, transaction
-from mor.db.fetch import one_value
 from mor.fakes.carrier import SCRIPTS, Script
 from mor.ids import (
     CarrierAccountId,
@@ -419,7 +419,7 @@ async def _fetch_page(state: _Shipments, label: _Tracked, account: _Account) -> 
 async def _a_fault_is_scripted(state: _Shipments) -> None:
     async with await connect(TEST_URL) as conn:
         waiting = await one_value(
-            conn, "SELECT count(*)::int FROM fake_vendor.carrier_fault", None, int
+            conn, "SELECT count(*)::int FROM fake_vendor.carrier_fault", {}, int
         )
     if waiting < 2:
         operation, fault = state.rng.choice(FAULTS)
@@ -530,7 +530,7 @@ async def _all_paid(state: _Shipments) -> None:
                 conn,
                 "SELECT count(*)::int FROM payment_attempt WHERE state IN"
                 " ('requested', 'action_required', 'authorised', 'cancelling')",
-                None,
+                {},
                 int,
             )
         if not waiting and open_attempts == 0:
@@ -607,8 +607,8 @@ async def _check_drained(state: _Shipments) -> None:
         due = await one_value(
             conn,
             "SELECT count(*)::int FROM outbox_delivery"
-            " WHERE handled_at IS NULL AND not_before <= %s",
-            (state.run.clock[0],),
+            " WHERE handled_at IS NULL AND not_before <= %(now)s",
+            {"now": state.run.clock[0]},
             int,
         )
         assert due == 0, f"{due} deliveries left due"

@@ -13,6 +13,7 @@ from datetime import timedelta
 
 from messaging_kit.codec import UndecodableFact
 from messaging_kit.outcome import Failed
+from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.carriers.accounts import create_carrier_account
@@ -20,7 +21,6 @@ from mor.carriers.fake_client import SIGNATURE_HEADER
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.db.connect import connect, transaction
-from mor.db.fetch import one_value
 from mor.ids import CarrierAccountId, TrackingNumber
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import (
@@ -298,8 +298,8 @@ def test_an_event_before_the_label_is_ours_is_matched_once_it_is(
             found = await one_value(
                 conn,
                 "SELECT tracking_number FROM fake_vendor.carrier_shipment"
-                " WHERE reference = %s",
-                (str(booking.id),),
+                " WHERE reference = %(reference)s",
+                {"reference": str(booking.id)},
                 str,
             )
         tracking_number = TrackingNumber(found)
@@ -376,8 +376,8 @@ def test_an_event_decoded_while_its_label_commits_is_matched_by_its_own_fact(
             found = await one_value(
                 conn,
                 "SELECT tracking_number FROM fake_vendor.carrier_shipment"
-                " WHERE reference = %s",
-                (str(booking.id),),
+                " WHERE reference = %(reference)s",
+                {"reference": str(booking.id)},
                 str,
             )
         released = await setup.wired.control.post(
@@ -503,7 +503,7 @@ def test_an_undecodable_body_is_kept_and_its_delivery_fails_visibly(
                 setup.url,
                 "SELECT count(*) FROM outbox_delivery"
                 " WHERE consumer = 'carrier_inbox_decode'"
-                " AND handled_at IS NULL AND last_error LIKE '%UndecodableInbox%'",
+                " AND handled_at IS NULL AND last_error LIKE '%%UndecodableInbox%%'",
             )
             == 1
         )

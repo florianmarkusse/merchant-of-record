@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import NewType
 
+from postgresql_kit.rows import has_row
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -256,11 +257,13 @@ async def attempt_of_account(
         attempt_id = PaymentAttemptId(uuid.UUID(reference))
     except ValueError:
         return None
-    cur = await conn.execute(
-        "SELECT id FROM payment_attempt WHERE id = %s AND psp_account_id = %s",
-        (attempt_id, account_id),
+    found = await has_row(
+        conn,
+        "SELECT id FROM payment_attempt"
+        " WHERE id = %(attempt)s AND psp_account_id = %(account)s",
+        {"attempt": attempt_id, "account": account_id},
     )
-    return None if await cur.fetchone() is None else attempt_id
+    return attempt_id if found else None
 
 
 async def record_payment(
@@ -316,14 +319,14 @@ async def record_payment(
 
 
 async def _other_capture(conn: Connection, attempt: Attempt) -> bool:
-    cur = await conn.execute(
+    return await has_row(
+        conn,
         """
         SELECT 1 FROM payment_attempt
-        WHERE session_id = %s AND state = 'captured' AND id <> %s
+        WHERE session_id = %(session)s AND state = 'captured' AND id <> %(attempt)s
         """,
-        (attempt.session_id, attempt.id),
+        {"session": attempt.session_id, "attempt": attempt.id},
     )
-    return await cur.fetchone() is not None
 
 
 async def move(

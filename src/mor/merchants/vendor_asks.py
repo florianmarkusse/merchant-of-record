@@ -6,8 +6,9 @@ transaction; the day is a business rule compared under that lock."""
 
 from datetime import date
 
+from postgresql_kit.rows import one_value
+
 from mor.db.connect import Connection
-from mor.db.fetch import one_value
 from mor.ids import MerchantId
 
 
@@ -21,27 +22,27 @@ async def take_vendor_asks(
     await conn.execute(
         """
         INSERT INTO merchant_vendor_asks (merchant_id, day, asks)
-        VALUES (%s, %s, 0)
+        VALUES (%(merchant)s, %(day)s, 0)
         ON CONFLICT (merchant_id, day) DO NOTHING
         """,
-        (merchant_id, day),
+        {"merchant": merchant_id, "day": day},
     )
     asks = await one_value(
         conn,
         """
         SELECT asks FROM merchant_vendor_asks
-        WHERE merchant_id = %s AND day = %s FOR UPDATE
+        WHERE merchant_id = %(merchant)s AND day = %(day)s FOR UPDATE
         """,
-        (merchant_id, day),
+        {"merchant": merchant_id, "day": day},
         int,
     )
     if asks + count > limit:
         return False
     await conn.execute(
         """
-        UPDATE merchant_vendor_asks SET asks = asks + %s
-        WHERE merchant_id = %s AND day = %s
+        UPDATE merchant_vendor_asks SET asks = asks + %(count)s
+        WHERE merchant_id = %(merchant)s AND day = %(day)s
         """,
-        (count, merchant_id, day),
+        {"count": count, "merchant": merchant_id, "day": day},
     )
     return True

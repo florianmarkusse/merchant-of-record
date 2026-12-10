@@ -31,6 +31,7 @@ from urllib.parse import urlencode
 import htpy
 import httpx2
 import msgspec
+from postgresql_kit.rows import fetch_one, maybe_value
 from psycopg.rows import class_row
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
@@ -446,29 +447,37 @@ async def record_by_hand(
     return _back(f"recorded {form.kind} by hand for {form.job_id}")
 
 
+@dataclass(frozen=True)
+class _JobAtVendorRow:
+    base_url: str
+    vendor_echo_id: str | None
+
+
 async def _job_at_vendor(
     database_url: str, job_id: uuid.UUID
 ) -> tuple[str, str] | None:
     """The job's account URL at the fake and its echo id there."""
     async with await connect(database_url) as conn:
-        cur = await conn.execute(
+        row = await fetch_one(
+            conn,
             "SELECT a.base_url, j.vendor_echo_id FROM echo_job j"
-            " JOIN echo_account a ON a.id = j.account_id WHERE j.id = %s",
-            (job_id,),
+            " JOIN echo_account a ON a.id = j.account_id WHERE j.id = %(job)s",
+            {"job": job_id},
+            _JobAtVendorRow,
         )
-        row = await cur.fetchone()
-    if row is None or row[1] is None:
+    if row is None or row.vendor_echo_id is None:
         return None
-    return row[0], row[1]
+    return row.base_url, row.vendor_echo_id
 
 
 async def _account_url(database_url: str, account_id: uuid.UUID) -> str | None:
     async with await connect(database_url) as conn:
-        cur = await conn.execute(
-            "SELECT base_url FROM echo_account WHERE id = %s", (account_id,)
+        return await maybe_value(
+            conn,
+            "SELECT base_url FROM echo_account WHERE id = %(account)s",
+            {"account": account_id},
+            str,
         )
-        row = await cur.fetchone()
-    return None if row is None else row[0]
 
 
 async def _vendor_call(http: httpx2.AsyncClient, url: str, body: object) -> str:
@@ -542,19 +551,20 @@ async def cut_settlement(
     if form.bank_fault and form.bank_fault not in BANK_FAULTS:
         return Response("bad form", status_code=400)
     async with await connect(database_url) as conn:
-        cur = await conn.execute(
-            "SELECT base_url FROM psp_account WHERE id = %s AND kind = 'fake'",
-            (form.account_id,),
+        base_url = await maybe_value(
+            conn,
+            "SELECT base_url FROM psp_account WHERE id = %(account)s AND kind = 'fake'",
+            {"account": form.account_id},
+            str,
         )
-        row = await cur.fetchone()
-    if row is None:
+    if base_url is None:
         return _back(f"no fake PSP account {form.account_id}")
     faults = [form.fault] if form.fault else []
     bank_faults = [form.bank_fault] if form.bank_fault else []
     return _back(
         await _vendor_call(
             http,
-            f"{row[0]}/settlements",
+            f"{base_url}/settlements",
             {"faults": faults, "bank_faults": bank_faults},
         )
     )
@@ -569,11 +579,13 @@ async def book_at_bank(
     if form is None:
         return Response("bad form", status_code=400)
     async with await connect(database_url) as conn:
-        cur = await conn.execute(
-            "SELECT base_url FROM bank_account WHERE id = %s AND kind = 'fake'",
-            (form.bank_account_id,),
+        base_url = await maybe_value(
+            conn,
+            "SELECT base_url FROM bank_account"
+            " WHERE id = %(account)s AND kind = 'fake'",
+            {"account": form.bank_account_id},
+            str,
         )
-        row = await cur.fetchone()
-    if row is None:
+    if base_url is None:
         return _back(f"no fake bank account {form.bank_account_id}")
-    return _back(await _vendor_call(http, f"{row[0]}/book", {}))
+    return _back(await _vendor_call(http, f"{base_url}/book", {}))

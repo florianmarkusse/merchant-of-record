@@ -13,13 +13,13 @@ import random
 from datetime import datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
+from postgresql_kit.rows import has_row, one_value
 
 from mor.audit import Actor, ActorKind
 from mor.checkout.quotes import read_made_quote
 from mor.checkout.records import LockedSession, SessionState
 from mor.checkout.sessions import read_address, set_session_state
 from mor.db.connect import Connection
-from mor.db.fetch import one_value
 from mor.ids import CarrierCode, MarketLoadId, OrderId, ServiceCode, new_uuid7
 from mor.ledger.store import record_entry
 from mor.messaging.facts import (
@@ -42,8 +42,9 @@ async def _carrier(
 ) -> CarrierCode:
     carrier = await one_value(
         conn,
-        "SELECT carrier FROM shipping_service WHERE load_id = %s AND code = %s",
-        (load_id, service),
+        "SELECT carrier FROM shipping_service"
+        " WHERE load_id = %(load)s AND code = %(service)s",
+        {"load": load_id, "service": service},
         str,
     )
     return CarrierCode(carrier)
@@ -68,30 +69,32 @@ async def create_order(
     assert attempt is not None and attempt.state == AttemptState.CAPTURED
     quote = await read_made_quote(conn, attempt.quote_id)
     order_id = OrderId(new_uuid7(now, rng))
-    cur = await conn.execute(
+    inserted = await has_row(
+        conn,
         """
         INSERT INTO order_
           (id, session_id, attempt_id, merchant_id, quote_id, option_no,
            address_id, state, paid_at, buyer_token, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(session)s, %(attempt)s, %(merchant)s, %(quote)s,
+                %(option_no)s, %(address)s, %(state)s, %(now)s, %(buyer_token)s,
+                %(now)s)
         ON CONFLICT (session_id) DO NOTHING
         RETURNING id
         """,
-        (
-            order_id,
-            session.id,
-            attempt.id,
-            session.merchant_id,
-            quote.id,
-            attempt.option_no,
-            quote.address_id,
-            OrderState.PAID,
-            now,
-            _buyer_token(rng),
-            now,
-        ),
+        {
+            "id": order_id,
+            "session": session.id,
+            "attempt": attempt.id,
+            "merchant": session.merchant_id,
+            "quote": quote.id,
+            "option_no": attempt.option_no,
+            "address": quote.address_id,
+            "state": OrderState.PAID,
+            "now": now,
+            "buyer_token": _buyer_token(rng),
+        },
     )
-    if await cur.fetchone() is None:
+    if not inserted:
         return Stale()  # made already
     address = await read_address(conn, quote.address_id)
     assert address is not None

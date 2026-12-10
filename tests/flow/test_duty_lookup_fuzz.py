@@ -33,11 +33,11 @@ from hypothesis.stateful import (
     rule,
 )
 from messaging_kit.outcome import Failed, Skipped
+from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection, connect, transaction
-from mor.db.fetch import one_value
 from mor.duties.lookups import (
     NoVendorAccount,
     create_vendor_account,
@@ -314,7 +314,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
 
     async def _faults_waiting(self) -> int:
         return await one_value(
-            self.worker, "SELECT count(*) FROM fake_vendor.duty_fault", None, int
+            self.worker, "SELECT count(*) FROM fake_vendor.duty_fault", {}, int
         )
 
     async def _used(self, kinds: tuple[str, ...]) -> int:

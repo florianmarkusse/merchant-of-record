@@ -27,12 +27,11 @@ from datetime import datetime
 
 import httpx2
 from messaging_kit.outcome import Again, Applied, Done, NoCall, RetryLater
-from psycopg.rows import class_row
+from postgresql_kit.rows import has_row, one_row
 
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.db.fetch import one_row
 from mor.ids import PspAccountId, PspPayoutId
 from mor.messaging.facts import PspSettlementDueV1
 from mor.messaging.store import append_fact
@@ -136,14 +135,16 @@ async def start_settlement_reading(
     """An account's first look, now; each look schedules the next. The
     cursor's insert is the guard: an account already reading is left as
     it is, so its looks never run twice over. Never commits."""
-    cur = await conn.execute(
+    started = await has_row(
+        conn,
         """
-        INSERT INTO psp_settlement_cursor (account_id, started_at) VALUES (%s, %s)
+        INSERT INTO psp_settlement_cursor (account_id, started_at)
+        VALUES (%(account)s, %(now)s)
         ON CONFLICT (account_id) DO NOTHING RETURNING account_id
         """,
-        (account_id, now),
+        {"account": account_id, "now": now},
     )
-    if await cur.fetchone() is None:
+    if not started:
         return False
     await append_fact(
         conn, PspSettlementDueV1(psp_account_id=account_id), actor, now, rng
@@ -152,15 +153,15 @@ async def start_settlement_reading(
 
 
 async def _lock_cursor(conn: Connection, account_id: PspAccountId) -> _Cursor:
-    async with conn.cursor(row_factory=class_row(_Cursor)) as cur:
-        await cur.execute(
-            """
-            SELECT last_read, pending, pending_phase, pending_after
-            FROM psp_settlement_cursor WHERE account_id = %s FOR UPDATE
-            """,
-            (account_id,),
-        )
-        return await one_row(cur, f"settlement cursor for {account_id}")
+    return await one_row(
+        conn,
+        """
+        SELECT last_read, pending, pending_phase, pending_after
+        FROM psp_settlement_cursor WHERE account_id = %(account)s FOR UPDATE
+        """,
+        {"account": account_id},
+        _Cursor,
+    )
 
 
 # --- the consumer psp_settlement_fetch: prepare_fetch, read_settlement,

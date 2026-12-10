@@ -10,11 +10,11 @@ polling, nothing is unmatched, as only our own labels are fetched.
 
 from dataclasses import dataclass
 
+from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection
-from mor.db.fetch import one_value
 from mor.ids import CarrierAccountId
 
 
@@ -107,8 +107,8 @@ async def check_tracking_drained(
             unmatched = await one_value(
                 conn,
                 "SELECT count(*)::int FROM carrier_event_unmatched"
-                " WHERE account_id = %s",
-                (account_id,),
+                " WHERE account_id = %(account)s",
+                {"account": account_id},
                 int,
             )
             assert unmatched == 0, "a poll fetches only our own labels"
@@ -121,7 +121,7 @@ async def tracking_reached(conn: Connection, mode: CarrierTrackingMode) -> set[s
         conn,
         "SELECT count(*)::int FROM outbox WHERE message_type IN"
         " ('carrier_event_received', 'shipment_events_wanted')",
-        None,
+        {},
         int,
     )
     if tracked:
@@ -129,7 +129,7 @@ async def tracking_reached(conn: Connection, mode: CarrierTrackingMode) -> set[s
     matched = await one_value(
         conn,
         "SELECT count(*)::int FROM outbox WHERE actor_id = 'carrier_event_match'",
-        None,
+        {},
         int,
     )
     if matched:
@@ -145,7 +145,7 @@ async def tracking_reached(conn: Connection, mode: CarrierTrackingMode) -> set[s
                    payload->>'carrier_event_id'
           HAVING count(*) > 1) twice
         """,
-        None,
+        {},
         int,
     )
     if twice:
@@ -157,7 +157,7 @@ async def tracking_reached(conn: Connection, mode: CarrierTrackingMode) -> set[s
         WHERE NOT EXISTS (
           SELECT 1 FROM shipment s WHERE s.tracking_number = u.tracking_number)
         """,
-        None,
+        {},
         int,
     )
     if never_ours:

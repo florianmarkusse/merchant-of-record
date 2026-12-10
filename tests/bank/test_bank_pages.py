@@ -6,10 +6,11 @@ here is made up."""
 import asyncio
 import uuid
 
+from postgresql_kit.rows import one_value
+
 from mor.bank.accounts import create_bank_account
 from mor.bank.port import BankProvider
 from mor.db.connect import connect, transaction
-from mor.db.fetch import one_value
 from mor.ledger.account import BankSuspense, PayoutInTransit
 from mor.messaging.guard import DuplicateGuard
 from mor.money.currency import Currency
@@ -54,11 +55,9 @@ def test_a_person_links_a_credit_no_rule_matched_on_the_bank_page(
         assert page.status_code == 200
         assert "Link" in words(page.text)
         async with await connect(setup.url) as conn:
-            entry_id = await one_value(
-                conn, "SELECT id FROM bank_entry", None, uuid.UUID
-            )
+            entry_id = await one_value(conn, "SELECT id FROM bank_entry", {}, uuid.UUID)
             payout_id = await one_value(
-                conn, "SELECT id FROM settlement_payout", None, uuid.UUID
+                conn, "SELECT id FROM settlement_payout", {}, uuid.UUID
             )
         action = f"{page_url}/entries/{entry_id}/link"
 
@@ -100,7 +99,7 @@ def test_an_entry_no_payout_explains_takes_one_note_and_books_nothing(
             entry_id = await one_value(
                 conn,
                 "SELECT id FROM bank_entry WHERE amount_minor < 0",
-                None,
+                {},
                 uuid.UUID,
             )
         action = f"{page_url}/entries/{entry_id}/note"
@@ -147,7 +146,7 @@ def test_a_payout_whose_credit_arrived_short_is_flagged_and_takes_a_note(
 
         async with await connect(setup.url) as conn:
             payout_id = await one_value(
-                conn, "SELECT id FROM settlement_payout", None, uuid.UUID
+                conn, "SELECT id FROM settlement_payout", {}, uuid.UUID
             )
         sent = await setup.wired.control.post(
             f"{page_url}/payouts/{payout_id}/note",

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
+from postgresql_kit.rows import fetch_all, one_value
 
 from mor.audit import Actor, ActorKind
 from mor.checkout.addresses import Address
@@ -50,7 +51,6 @@ from mor.checkout.sessions import (
 )
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.db.fetch import one_value
 from mor.duties.records import LookupState
 from mor.ids import (
     CheckoutAddressId,
@@ -437,6 +437,12 @@ type LookupFinished = (
 )
 
 
+@dataclass(frozen=True)
+class _Waiting:
+    session_id: CheckoutSessionId
+    address_id: CheckoutAddressId
+
+
 async def notify_waiting(
     conn: Connection, finished: LookupFinished, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
@@ -449,30 +455,36 @@ async def notify_waiting(
             | DutyRateUnknownCodeV1(duty_lookup_id=lookup_id)
             | DutyRateNeedsPersonV1(duty_lookup_id=lookup_id)
         ):
-            cur = await conn.execute(
+            waiting = await fetch_all(
+                conn,
                 """
                 SELECT DISTINCT session_id, address_id FROM quote_wait
-                WHERE duty_lookup_id = %s ORDER BY session_id, address_id
+                WHERE duty_lookup_id = %(lookup)s ORDER BY session_id, address_id
                 """,
-                (lookup_id,),
+                {"lookup": lookup_id},
+                _Waiting,
             )
         case (
             ShippingPriceFoundV1(shipping_price_lookup_id=lookup_id)
             | ShippingPriceNotServedV1(shipping_price_lookup_id=lookup_id)
             | ShippingPriceNeedsPersonV1(shipping_price_lookup_id=lookup_id)
         ):
-            cur = await conn.execute(
+            waiting = await fetch_all(
+                conn,
                 """
                 SELECT DISTINCT session_id, address_id FROM quote_wait
-                WHERE shipping_price_lookup_id = %s ORDER BY session_id, address_id
+                WHERE shipping_price_lookup_id = %(lookup)s
+                ORDER BY session_id, address_id
                 """,
-                (lookup_id,),
+                {"lookup": lookup_id},
+                _Waiting,
             )
-    waiting = await cur.fetchall()
-    for session_id, address_id in waiting:
+    for wait in waiting:
         await append_fact(
             conn,
-            QuoteInputsArrivedV1(checkout_session_id=session_id, address_id=address_id),
+            QuoteInputsArrivedV1(
+                checkout_session_id=wait.session_id, address_id=wait.address_id
+            ),
             FLOW,
             now,
             rng,

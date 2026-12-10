@@ -174,7 +174,7 @@ def test_poll_account_captures_once_after_the_buyer_approves(
             await count_rows(
                 setup.url,
                 "SELECT count(*) FROM outbox_delivery"
-                " WHERE handled_at IS NULL AND consumer::text LIKE 'psp_%'",
+                " WHERE handled_at IS NULL AND consumer::text LIKE 'psp_%%'",
             )
             == 0
         )

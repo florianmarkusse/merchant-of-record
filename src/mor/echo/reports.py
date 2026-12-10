@@ -24,12 +24,11 @@ from datetime import datetime
 
 import httpx2
 from messaging_kit.outcome import Again, Applied, Done, NoCall, RetryLater, Stale
-from psycopg.rows import class_row
+from postgresql_kit.rows import one_row
 
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.db.fetch import one_row
 from mor.echo import registry
 from mor.echo.inbound import inbound_account, store_inbox
 from mor.echo.port import (
@@ -108,13 +107,13 @@ async def _lock_cursor(conn: Connection, account_id: uuid.UUID) -> _Cursor:
         " ON CONFLICT (account_id) DO NOTHING",
         (account_id,),
     )
-    async with conn.cursor(row_factory=class_row(_Cursor)) as cur:
-        await cur.execute(
-            "SELECT last_report, pending_report FROM echo_report_cursor"
-            " WHERE account_id = %s FOR UPDATE",
-            (account_id,),
-        )
-        return await one_row(cur, f"echo report cursor for {account_id}")
+    return await one_row(
+        conn,
+        "SELECT last_report, pending_report FROM echo_report_cursor"
+        " WHERE account_id = %(account)s FOR UPDATE",
+        {"account": account_id},
+        _Cursor,
+    )
 
 
 async def prepare_reports(

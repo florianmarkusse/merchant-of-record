@@ -40,7 +40,7 @@ from messaging_kit.outcome import (
     RetryLater,
     Stale,
 )
-from psycopg.rows import class_row
+from postgresql_kit.rows import one_row
 
 from mor.audit import Actor, ActorKind
 from mor.carriers import registry
@@ -67,7 +67,6 @@ from mor.checkout.records import SoldLine
 from mor.checkout.sessions import read_address, session_by_id
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.db.fetch import one_row
 from mor.ids import (
     CarrierCode,
     CarrierIdempotencyKey,
@@ -196,15 +195,15 @@ class _ServiceRow:
 async def _service(
     conn: Connection, load_id: MarketLoadId, service: ServiceCode
 ) -> _ServiceRow:
-    async with conn.cursor(row_factory=class_row(_ServiceRow)) as cur:
-        await cur.execute(
-            """
-            SELECT carrier, origin_iso2 FROM shipping_service
-            WHERE load_id = %s AND code = %s
-            """,
-            (load_id, service),
-        )
-        return await one_row(cur, f"service {service} in load {load_id}")
+    return await one_row(
+        conn,
+        """
+        SELECT carrier, origin_iso2 FROM shipping_service
+        WHERE load_id = %(load)s AND code = %(service)s
+        """,
+        {"load": load_id, "service": service},
+        _ServiceRow,
+    )
 
 
 # --- shipment_create ----------------------------------------------------------

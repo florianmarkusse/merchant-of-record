@@ -4,9 +4,9 @@ that starts the same before every test and example."""
 import asyncio
 
 import psycopg
+from postgresql_kit.rows import one_value
 
 from mor.db.connect import connect, transaction
-from mor.db.fetch import one_value
 from tests.cluster import ADMIN_URL
 from tests.helpers import advisory_locks_held, empty_tables
 
@@ -18,7 +18,7 @@ async def _sequences_used(database_url: str) -> int:
             "SELECT count(*) FROM pg_sequences"
             " WHERE schemaname IN ('public', 'fake_vendor')"
             " AND last_value IS NOT NULL",
-            None,
+            {},
             int,
         )
 

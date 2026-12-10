@@ -19,11 +19,13 @@ would be.
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
 import msgspec
 import psycopg
+from postgresql_kit.rows import fetch_one, maybe_value
 from psycopg.rows import TupleRow
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -85,36 +87,45 @@ def _error(status: int, code: str) -> JSONResponse:
 
 
 async def _take_fault(conn: FakeConnection) -> Fault | None:
-    cur = await conn.execute(
+    taken = await maybe_value(
+        conn,
         """
         DELETE FROM duty_fault WHERE seq = (SELECT min(seq) FROM duty_fault)
         RETURNING fault::text
-        """
+        """,
+        {},
+        str,
     )
-    row = await cur.fetchone()
-    if row is None:
+    if taken is None:
         return None
     for fault in FAULTS:
-        if fault == row[0]:
+        if fault == taken:
             return fault
-    raise AssertionError(f"unknown fault {row[0]!r}")
+    raise AssertionError(f"unknown fault {taken!r}")
+
+
+@dataclass(frozen=True)
+class _Formulas:
+    duty_formula: str
+    tax_formula: str
 
 
 async def _formulas(
     conn: FakeConnection, destination: str, hs_code: str
 ) -> tuple[str, str]:
-    cur = await conn.execute(
+    row = await fetch_one(
+        conn,
         """
         SELECT duty_formula, tax_formula FROM duty_rate
-        WHERE destination = %s AND starts_with(%s, hs_prefix)
+        WHERE destination = %(destination)s AND starts_with(%(hs_code)s, hs_prefix)
         ORDER BY length(hs_prefix) DESC, hs_prefix LIMIT 1
         """,
-        (destination, hs_code),
+        {"destination": destination, "hs_code": hs_code},
+        _Formulas,
     )
-    row = await cur.fetchone()
     if row is None:
         return DEFAULT_DUTY, DEFAULT_TAX
-    return row[0], row[1]
+    return row.duty_formula, row.tax_formula
 
 
 async def handle_ask(

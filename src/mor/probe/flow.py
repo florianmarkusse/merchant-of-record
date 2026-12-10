@@ -13,11 +13,10 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
-from psycopg.rows import class_row
+from postgresql_kit.rows import maybe_value, one_row
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection
-from mor.db.fetch import one_row
 from mor.ids import ProbeId, new_uuid7
 from mor.messaging.facts import ProbeEchoedV1, ProbeStartedV1
 from mor.messaging.store import append_fact
@@ -48,19 +47,21 @@ async def start_probe(
 ) -> ProbeId:
     probe_id = ProbeId(new_uuid7(now, rng))
     await conn.execute(
-        "INSERT INTO probe (id, state, created_at) VALUES (%s, 'started', %s)",
-        (probe_id, now),
+        "INSERT INTO probe (id, state, created_at)"
+        " VALUES (%(probe)s, 'started', %(now)s)",
+        {"probe": probe_id, "now": now},
     )
     await append_fact(conn, ProbeStartedV1(probe_id=probe_id), actor, now, rng)
     return probe_id
 
 
 async def probe_state(conn: Connection, probe_id: ProbeId) -> ProbeState | None:
-    cur = await conn.execute("SELECT state FROM probe WHERE id = %s", (probe_id,))
-    row = await cur.fetchone()
-    if row is None:
-        return None
-    return ProbeState(row[0])
+    return await maybe_value(
+        conn,
+        "SELECT state FROM probe WHERE id = %(probe)s",
+        {"probe": probe_id},
+        ProbeState,
+    )
 
 
 @dataclass(frozen=True)
@@ -72,11 +73,12 @@ class LockedProbe:
 
 
 async def lock_probe(conn: Connection, probe_id: ProbeId) -> LockedProbe:
-    async with conn.cursor(row_factory=class_row(LockedProbe)) as cur:
-        await cur.execute(
-            "SELECT id, state FROM probe WHERE id = %s FOR UPDATE", (probe_id,)
-        )
-        return await one_row(cur, f"probe {probe_id}")
+    return await one_row(
+        conn,
+        "SELECT id, state FROM probe WHERE id = %(probe)s FOR UPDATE",
+        {"probe": probe_id},
+        LockedProbe,
+    )
 
 
 async def echo(
@@ -89,8 +91,9 @@ async def echo(
             return stale
         case new_state:
             await conn.execute(
-                "UPDATE probe SET state = %s, echoed_at = %s WHERE id = %s",
-                (new_state.value, now, probe_id),
+                "UPDATE probe SET state = %(state)s, echoed_at = %(now)s"
+                " WHERE id = %(probe)s",
+                {"state": new_state.value, "now": now, "probe": probe_id},
             )
             await append_fact(
                 conn,
@@ -112,7 +115,8 @@ async def finish(
             return stale
         case new_state:
             await conn.execute(
-                "UPDATE probe SET state = %s, finished_at = %s WHERE id = %s",
-                (new_state.value, now, probe_id),
+                "UPDATE probe SET state = %(state)s, finished_at = %(now)s"
+                " WHERE id = %(probe)s",
+                {"state": new_state.value, "now": now, "probe": probe_id},
             )
             return Applied()

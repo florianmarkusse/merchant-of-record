@@ -17,9 +17,11 @@ This module may not import `mor.db.connect`, which imports it: it names
 the connection type itself.
 """
 
+from dataclasses import dataclass
 from enum import StrEnum
 
 import psycopg
+from postgresql_kit.rows import fetch_all
 from psycopg.rows import TupleRow
 from psycopg.types.enum import EnumInfo, register_enum
 
@@ -185,6 +187,14 @@ DATABASE_ENUMS: tuple[tuple[str, type[StrEnum]], ...] = (
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class _EnumType:
+    typname: str
+    oid: int
+    typarray: int
+    labels: list[str]
+
+
 async def register_enums(conn: psycopg.AsyncConnection[TupleRow]) -> None:
     """Register every listed enum the database has, in one query. One it
     lacks yet (a database before its migration, as the migration runner
@@ -192,25 +202,31 @@ async def register_enums(conn: psycopg.AsyncConnection[TupleRow]) -> None:
     by_name: dict[str, type[StrEnum]] = {}
     for name, enum in DATABASE_ENUMS:
         by_name[name] = enum
-    cur = await conn.execute(
+    found = await fetch_all(
+        conn,
         """
         SELECT t.typname, t.oid, t.typarray,
-               array_agg(e.enumlabel ORDER BY e.enumsortorder)
+               array_agg(e.enumlabel ORDER BY e.enumsortorder) AS labels
         FROM pg_type t
         JOIN pg_namespace n ON n.oid = t.typnamespace
         JOIN pg_enum e ON e.enumtypid = t.oid
-        WHERE n.nspname = 'public' AND t.typname = ANY(%s)
+        WHERE n.nspname = 'public' AND t.typname = ANY(%(names)s)
         GROUP BY t.typname, t.oid, t.typarray
         ORDER BY t.typname
         """,
-        (list(by_name),),
+        {"names": list(by_name)},
+        _EnumType,
     )
-    rows = await cur.fetchall()
-    for name, oid, array_oid, labels in rows:
-        enum = by_name[name]
+    for enum_type in found:
+        enum = by_name[enum_type.typname]
         mapping: dict[StrEnum, str] = {}
         for member in enum:
             mapping[member] = member.value
         register_enum(
-            EnumInfo(name, oid, array_oid, labels), conn, enum, mapping=mapping
+            EnumInfo(
+                enum_type.typname, enum_type.oid, enum_type.typarray, enum_type.labels
+            ),
+            conn,
+            enum,
+            mapping=mapping,
         )

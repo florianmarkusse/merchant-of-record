@@ -78,6 +78,7 @@ import htpy
 import httpx2
 import msgspec
 import psycopg
+from postgresql_kit.rows import fetch_all, has_row, maybe_value, one_value
 from psycopg.rows import TupleRow, class_row
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -85,7 +86,6 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 from starlette.routing import Route
 
 from mor.db.connect import READ_ONLY_OPTIONS, open_connection, transaction
-from mor.db.fetch import one_value
 from mor.fakes.bank import BankFault, credit_payout
 from mor.fakes.hang import Hang
 
@@ -267,31 +267,32 @@ async def _new_id(conn: FakeConnection, prefix: str) -> str:
     """The fake's next id (`pay_000000000042`): from a sequence, never at
     random, so ids sort in the order they were made and a fuzzer's replay
     meets the same order."""
-    number = await one_value(conn, "SELECT nextval('fake_id')", None, int)
+    number = await one_value(conn, "SELECT nextval('fake_id')", {}, int)
     return f"{prefix}_{number:012d}"
 
 
 async def _take_fault(
     conn: FakeConnection, account: str, operation: Operation
 ) -> Fault | None:
-    cur = await conn.execute(
+    taken = await maybe_value(
+        conn,
         """
         DELETE FROM psp_fake_fault_next
         WHERE seq = (
           SELECT min(seq) FROM psp_fake_fault_next
-          WHERE account = %s AND operation = %s
+          WHERE account = %(account)s AND operation = %(operation)s
         )
         RETURNING fault::text
         """,
-        (account, operation),
+        {"account": account, "operation": operation},
+        str,
     )
-    row = await cur.fetchone()
-    if row is None:
+    if taken is None:
         return None
     for fault in FAULTS:
-        if row[0] == fault:
+        if taken == fault:
             return fault
-    raise AssertionError(f"unknown fault {row[0]!r}")
+    raise AssertionError(f"unknown fault {taken!r}")
 
 
 @dataclass(frozen=True)
@@ -803,15 +804,16 @@ async def handle_capture(
             return _error(404, "unknown_payment")
         replay = False
         if keyed and key is not None:
-            cur = await conn.execute(
+            replay = not await has_row(
+                conn,
                 """
                 INSERT INTO psp_fake_capture_key
                   (account, idempotency_key, payment_id)
-                VALUES (%s, %s, %s) ON CONFLICT DO NOTHING RETURNING 1
+                VALUES (%(account)s, %(key)s, %(payment)s)
+                ON CONFLICT DO NOTHING RETURNING 1
                 """,
-                (account, key, psp_payment.id),
+                {"account": account, "key": key, "payment": psp_payment.id},
             )
-            replay = await cur.fetchone() is None
         if replay:
             pass  # the first answer stands: the payment as it is now
         elif psp_payment.status != "authorised" or body.amount_minor != (
@@ -1063,11 +1065,12 @@ async def handle_fields_form(request: Request, database_url: str) -> Response:
     if payment_id is None:
         return HTMLResponse("No such payment.", status_code=404)
     async with await _connect(database_url) as conn:
-        cur = await conn.execute(
-            "SELECT 1 FROM psp_fake_payment WHERE id = %s AND method = 'card'",
-            (payment_id,),
+        card_payment = await has_row(
+            conn,
+            "SELECT 1 FROM psp_fake_payment WHERE id = %(payment)s AND method = 'card'",
+            {"payment": payment_id},
         )
-        if await cur.fetchone() is None:
+        if not card_payment:
             return HTMLResponse("No such payment.", status_code=404)
     return _fake_page(
         "Card details",
@@ -1223,10 +1226,12 @@ async def handle_cut_settlement(
         return _error(400, "invalid_body")
     faults = set(body.faults)
     async with await _connect(database_url) as conn, transaction(conn):
-        cur = await conn.execute(
-            "SELECT 1 FROM psp_fake_account WHERE name = %s FOR UPDATE", (account,)
+        known = await has_row(
+            conn,
+            "SELECT 1 FROM psp_fake_account WHERE name = %(account)s FOR UPDATE",
+            {"account": account},
         )
-        if await cur.fetchone() is None:
+        if not known:
             return _error(404, "unknown_account")
         async with conn.cursor(row_factory=class_row(_SettleableRow)) as rows:
             await rows.execute(
@@ -1357,7 +1362,7 @@ async def handle_cut_settlement(
                         reference=str(
                             uuid.UUID(
                                 int=await one_value(
-                                    conn, "SELECT nextval('fake_id')", None, int
+                                    conn, "SELECT nextval('fake_id')", {}, int
                                 )
                             )
                         ),
@@ -1439,7 +1444,8 @@ async def handle_cut_settlement(
 
 
 async def _batches_after(conn: FakeConnection, account: str, after: str) -> list[str]:
-    cur = await conn.execute(
+    batches = await fetch_all(
+        conn,
         """
         SELECT id FROM psp_fake_settlement_batch
         WHERE account = %(account)s
@@ -1448,11 +1454,17 @@ async def _batches_after(conn: FakeConnection, account: str, after: str) -> list
         ORDER BY seq
         """,
         {"account": account, "after": after},
+        _BatchIdRow,
     )
     found: list[str] = []
-    for row in await cur.fetchall():
-        found.append(row[0])
+    for batch in batches:
+        found.append(batch.id)
     return found
+
+
+@dataclass(frozen=True)
+class _BatchIdRow:
+    id: str
 
 
 @dataclass(frozen=True, kw_only=True)

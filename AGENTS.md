@@ -204,10 +204,12 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 - Checks enforce these, and each says why when it fails: a `match` over
   a closed set lists every case with no `assert_never` fallback (`case
   _:` only where it does real work); a record of 4 or more fields is
-  `kw_only` and built with keywords; a query of two or more columns is
-  read with `class_row`, never as a tuple, and a single column with
-  `one_value`; a read that must find a row uses `mor.db.fetch`, not
-  `fetchone()` and an assert; a function that changes a row it read
+  `kw_only` and built with keywords; rows are read through
+  `postgresql_kit.rows` (`fetch_one`, `fetch_all`, `one_row`, a single
+  column with `one_value` or `maybe_value`, an existence test with
+  `has_row`) or a `class_row` cursor, never as a tuple; a read that must
+  find a row uses `one_row` or `one_value`, not `fetchone()` and an
+  assert; a function that changes a row it read
   takes the row's `Locked…` type, made only by its `lock_*` function; no
   import aliases; no local named after a domain name, module or builtin.
 - Every id and code has its own `NewType` in `mor.ids` (`MerchantId`,

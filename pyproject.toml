@@ -8,6 +8,7 @@ dependencies = [
     "httpx2>=2.16.2",
     "messaging-kit[postgresql]",
     "msgspec>=0.22.0",
+    "postgresql-kit",
     "psycopg[binary]>=3.3.9",
     "segno>=1.6.6",
     "starlette>=1.10.0",
@@ -97,6 +98,7 @@ schema-check = { path = "/home/florian/Desktop/conventions/schema-check", editab
 fuzz-check = { path = "/home/florian/Desktop/conventions/fuzz-check", editable = true }
 messaging-kit = { path = "/home/florian/Desktop/conventions/messaging-kit", editable = true }
 newtype-flow = { path = "/home/florian/Desktop/conventions/newtype-flow", editable = true }
+postgresql-kit = { path = "/home/florian/Desktop/conventions/postgresql-kit", editable = true }
 
 [tool.conventions]
 # Where a process step reads the clock and makes its random source, once,
@@ -210,41 +212,9 @@ one-task-at-a-time = [
     "tests/payments/test_payment_flow.py",
 ]
 # Rows fetched off a plain cursor, not through postgresql_kit's typed fetch
-# helpers or a class_row cursor (the conventions' AGENTS.md, Storage). `src`
-# converts in one step, `mor/db/fetch.py` replaced by `postgresql_kit.rows`
-# (the conventions' docs/plan-positive-rules.md, step 5c); tests as each file
-# is touched.
+# helpers or a class_row cursor (the conventions' AGENTS.md, Storage),
+# converted as each file is touched.
 rows-through-one-place = [
-    "src/mor/bank/fetch.py",
-    "src/mor/bank/inbound.py",
-    "src/mor/bank/matching.py",
-    "src/mor/carriers/prices.py",
-    "src/mor/checkout/flow.py",
-    "src/mor/checkout/quotes.py",
-    "src/mor/db/enums.py",
-    "src/mor/db/fetch.py",
-    "src/mor/duties/lookups.py",
-    "src/mor/echo/inbound.py",
-    "src/mor/fakes/bank.py",
-    "src/mor/fakes/carrier.py",
-    "src/mor/fakes/duty.py",
-    "src/mor/fakes/echo.py",
-    "src/mor/fakes/psp.py",
-    "src/mor/invoices/store.py",
-    "src/mor/ledger/store.py",
-    "src/mor/merchants/idempotency.py",
-    "src/mor/merchants/store.py",
-    "src/mor/orders/flow.py",
-    "src/mor/payments/attempts.py",
-    "src/mor/payments/inbound.py",
-    "src/mor/probe/flow.py",
-    "src/mor/seed.py",
-    "src/mor/settlement/fetch.py",
-    "src/mor/settlement/review.py",
-    "src/mor/settlement/store.py",
-    "src/mor/shipments/inbound.py",
-    "src/mor/shipments/store.py",
-    "src/mor/web/sandbox.py",
     "tests/bank/test_bank.py",
     "tests/carriers/test_shipping_price_lookups.py",
     "tests/cluster.py",
@@ -323,7 +293,6 @@ typed-ids = [
 named-placeholders = [
     "src/mor/bank/accounts.py",
     "src/mor/bank/fetch.py",
-    "src/mor/bank/inbound.py",
     "src/mor/bank/matching.py",
     "src/mor/bank/review.py",
     "src/mor/carriers/accounts.py",
@@ -331,7 +300,6 @@ named-placeholders = [
     "src/mor/checkout/flow.py",
     "src/mor/checkout/quotes.py",
     "src/mor/checkout/sessions.py",
-    "src/mor/db/enums.py",
     "src/mor/db/migrate.py",
     "src/mor/duties/lookups.py",
     "src/mor/echo/flow.py",
@@ -345,27 +313,20 @@ named-placeholders = [
     "src/mor/invoices/store.py",
     "src/mor/markets/store.py",
     "src/mor/merchants/classifications.py",
-    "src/mor/merchants/idempotency.py",
     "src/mor/merchants/ship_from.py",
     "src/mor/merchants/store.py",
-    "src/mor/merchants/vendor_asks.py",
-    "src/mor/orders/flow.py",
     "src/mor/orders/store.py",
     "src/mor/payments/attempts.py",
     "src/mor/payments/flow.py",
     "src/mor/payments/inbound.py",
-    "src/mor/probe/flow.py",
     "src/mor/psp/accounts.py",
     "src/mor/quote/inputs.py",
     "src/mor/seed.py",
     "src/mor/settlement/fetch.py",
     "src/mor/settlement/review.py",
     "src/mor/settlement/store.py",
-    "src/mor/shipments/flow.py",
     "src/mor/shipments/inbound.py",
     "src/mor/shipments/store.py",
-    "src/mor/web/sandbox.py",
-    "tests/bank/support.py",
     "tests/carriers/test_shipping_price_lookups.py",
     "tests/db/test_enums.py",
     "tests/duties/test_duty_lookups.py",
@@ -374,7 +335,6 @@ named-placeholders = [
     "tests/flow/label_checks.py",
     "tests/flow/test_quote_flow_fuzz.py",
     "tests/flow/test_shipment_flow_fuzz.py",
-    "tests/flow/test_shipping_price_fuzz.py",
     "tests/flow/tracking_checks.py",
     "tests/helpers.py",
     "tests/messaging/test_wake.py",
@@ -383,7 +343,6 @@ named-placeholders = [
     "tests/shipments/test_booking.py",
     "tests/shipments/test_carrier_inbox.py",
     "tests/test_seed.py",
-    "tests/web/test_sandbox.py",
 ]
 
 [tool.vulture]

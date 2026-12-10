@@ -8,12 +8,12 @@ import random
 from dataclasses import dataclass
 from datetime import datetime
 
+from postgresql_kit.rows import has_row, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.db.fetch import one_value
 from mor.ids import CountryCode, MerchantId, new_uuid7
 from mor.merchants.records import (
     Authenticated,
@@ -123,11 +123,11 @@ async def lock_merchant(conn: Connection, merchant_id: MerchantId) -> bool:
     `FOR NO KEY UPDATE`: a second writer and a pay step's `FOR SHARE` wait
     for it, but an insert that references the merchant (a session, an
     order) does not, as it would for `FOR UPDATE`."""
-    cur = await conn.execute(
+    return await has_row(
+        conn,
         "SELECT 1 FROM merchant WHERE id = %(merchant)s FOR NO KEY UPDATE",
         {"merchant": merchant_id},
     )
-    return await cur.fetchone() is not None
 
 
 async def set_kyb_state(
@@ -170,8 +170,8 @@ async def kyb_state_for_pay(conn: Connection, merchant_id: MerchantId) -> KybSta
     a KYB change waits for it, and it waits for a KYB change."""
     return await one_value(
         conn,
-        "SELECT kyb_state FROM merchant WHERE id = %s FOR SHARE",
-        (merchant_id,),
+        "SELECT kyb_state FROM merchant WHERE id = %(merchant)s FOR SHARE",
+        {"merchant": merchant_id},
         KybState,
     )
 
@@ -218,23 +218,23 @@ async def create_api_key(
 
 async def revoke_api_key(conn: Connection, key_id: str, now: datetime) -> bool:
     """False if there is no such active key."""
-    cur = await conn.execute(
+    return await has_row(
+        conn,
         """
-        UPDATE api_key SET state = 'revoked', revoked_at = %s
-        WHERE id = %s AND state = 'active'
+        UPDATE api_key SET state = 'revoked', revoked_at = %(now)s
+        WHERE id = %(key)s AND state = 'active'
         RETURNING id
         """,
-        (now, key_id),
+        {"now": now, "key": key_id},
     )
-    return await cur.fetchone() is not None
 
 
 async def merchant_has_key(conn: Connection, merchant_id: MerchantId) -> bool:
-    cur = await conn.execute(
-        "SELECT 1 FROM api_key WHERE merchant_id = %s AND state = 'active'",
-        (merchant_id,),
+    return await has_row(
+        conn,
+        "SELECT 1 FROM api_key WHERE merchant_id = %(merchant)s AND state = 'active'",
+        {"merchant": merchant_id},
     )
-    return await cur.fetchone() is not None
 
 
 @dataclass(frozen=True, kw_only=True)

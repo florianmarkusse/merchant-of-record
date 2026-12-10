@@ -24,14 +24,13 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
-from typing import LiteralString
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
+from postgresql_kit.rows import has_row, maybe_value, one_row, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection
-from mor.db.fetch import one_row, one_value
 from mor.ids import (
     OrderId,
     PaymentAttemptId,
@@ -110,39 +109,42 @@ async def record_document(
         return document
     payout = document.payout
     if payout is not None:
-        cur = await conn.execute(
+        payout_id = await maybe_value(
+            conn,
             """
             INSERT INTO settlement_payout
               (id, account_id, vendor_payout_id, currency, net_numerator,
                net_denominator, net_minor, paid_out_at, inbox_id, recorded_at,
                reconciliation, difference_numerator, difference_denominator,
                rounding_minor, rounding_entries)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0)
+            VALUES (%(id)s, %(account)s, %(vendor_payout_id)s, %(currency)s,
+                    %(net_numerator)s, %(net_denominator)s, %(net_minor)s,
+                    %(paid_out_at)s, %(inbox)s, %(now)s, %(reconciliation)s,
+                    %(net_numerator)s, %(net_denominator)s, 0, 0)
             ON CONFLICT (account_id, vendor_payout_id) DO NOTHING
             RETURNING id
             """,
-            (
-                new_uuid7(now, rng),
-                account.id,
-                payout.vendor_payout_id,
-                payout.currency.value,
-                payout.net.numerator,
-                payout.net.denominator,
-                to_minor(payout.net),
-                payout.paid_out_at,
-                inbox_id,
-                now,
-                Reconciliation.OPEN,
-                payout.net.numerator,
-                payout.net.denominator,
-            ),
+            {
+                "id": new_uuid7(now, rng),
+                "account": account.id,
+                "vendor_payout_id": payout.vendor_payout_id,
+                "currency": payout.currency.value,
+                "net_numerator": payout.net.numerator,
+                "net_denominator": payout.net.denominator,
+                "net_minor": to_minor(payout.net),
+                "paid_out_at": payout.paid_out_at,
+                "inbox": inbox_id,
+                "now": now,
+                "reconciliation": Reconciliation.OPEN,
+            },
+            uuid.UUID,
         )
-        inserted = await cur.fetchone()
-        if inserted is not None:
+        if payout_id is not None:
             await append_fact(
                 conn,
                 SettlementPayoutReportedV1(
-                    settlement_payout_id=inserted[0], psp_account_id=account.id
+                    settlement_payout_id=SettlementPayoutId(payout_id),
+                    psp_account_id=account.id,
                 ),
                 DECODER,
                 now,
@@ -154,7 +156,8 @@ async def record_document(
         attempt_id: PaymentAttemptId | None = None
         if line.line_type == LineType.CAPTURE:
             attempt_id = await attempt_of_account(conn, account.id, line.reference)
-        cur = await conn.execute(
+        line_id = await maybe_value(
+            conn,
             """
             INSERT INTO settlement_line
               (id, vendor_payout_id, account_id, vendor_line_id, type,
@@ -162,41 +165,45 @@ async def record_document(
                gross_numerator, gross_denominator, gross_minor, fee_numerator,
                fee_denominator, fee_minor, rounding, attempt_id, state,
                settled_at, recorded_at, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s)
+            VALUES (%(id)s, %(vendor_payout_id)s, %(account)s, %(vendor_line_id)s,
+                    %(type)s, %(vendor_type)s, %(provider_payment_id)s,
+                    %(our_reference)s, %(currency)s, %(gross_numerator)s,
+                    %(gross_denominator)s, %(gross_minor)s, %(fee_numerator)s,
+                    %(fee_denominator)s, %(fee_minor)s, %(rounding)s,
+                    %(attempt)s, %(state)s, %(settled_at)s, %(now)s, %(now)s)
             ON CONFLICT (account_id, vendor_line_id) DO NOTHING
             RETURNING id
             """,
-            (
-                new_uuid7(now, rng),
-                line.vendor_payout_id,
-                account.id,
-                line.vendor_line_id,
-                line.line_type.value,
-                line.vendor_type,
-                line.provider_payment_id,
-                line.reference,
-                line.currency.value,
-                line.gross.numerator,
-                line.gross.denominator,
-                to_minor(line.gross),
-                line.fee.numerator,
-                line.fee.denominator,
-                to_minor(line.fee),
-                ROUNDING.value,
-                attempt_id,
-                LineState.RECEIVED,
-                line.settled_at,
-                now,
-                now,
-            ),
+            {
+                "id": new_uuid7(now, rng),
+                "vendor_payout_id": line.vendor_payout_id,
+                "account": account.id,
+                "vendor_line_id": line.vendor_line_id,
+                "type": line.line_type.value,
+                "vendor_type": line.vendor_type,
+                "provider_payment_id": line.provider_payment_id,
+                "our_reference": line.reference,
+                "currency": line.currency.value,
+                "gross_numerator": line.gross.numerator,
+                "gross_denominator": line.gross.denominator,
+                "gross_minor": to_minor(line.gross),
+                "fee_numerator": line.fee.numerator,
+                "fee_denominator": line.fee.denominator,
+                "fee_minor": to_minor(line.fee),
+                "rounding": ROUNDING.value,
+                "attempt": attempt_id,
+                "state": LineState.RECEIVED,
+                "settled_at": line.settled_at,
+                "now": now,
+            },
+            uuid.UUID,
         )
-        inserted = await cur.fetchone()
-        if inserted is not None:
+        if line_id is not None:
             await append_fact(
                 conn,
                 SettlementLineReceivedV1(
-                    settlement_line_id=inserted[0], psp_account_id=account.id
+                    settlement_line_id=SettlementLineId(line_id),
+                    psp_account_id=account.id,
                 ),
                 DECODER,
                 now,
@@ -235,9 +242,12 @@ _LINE_SELECT = """
 
 
 async def lock_line(conn: Connection, line_id: SettlementLineId) -> LockedLine:
-    async with conn.cursor(row_factory=class_row(LockedLine)) as cur:
-        await cur.execute(_LINE_SELECT + " WHERE l.id = %s FOR UPDATE OF l", (line_id,))
-        return await one_row(cur, f"settlement line {line_id}")
+    return await one_row(
+        conn,
+        _LINE_SELECT + " WHERE l.id = %(line)s FOR UPDATE OF l",
+        {"line": line_id},
+        LockedLine,
+    )
 
 
 async def _lock_pending_lines(
@@ -290,9 +300,14 @@ async def _estimate(
         """
         SELECT coalesce(sum(l.amount_minor), 0)::bigint
         FROM journal_line l JOIN journal_entry e ON e.id = l.entry_id
-        WHERE e.idempotency_key = %s AND l.account_kind = %s AND l.currency = %s
+        WHERE e.idempotency_key = %(key)s AND l.account_kind = %(kind)s
+          AND l.currency = %(currency)s
         """,
-        (capture_key(attempt_id), AccountKind.PSP_FEE_COLLECTED.value, currency.value),
+        {
+            "key": capture_key(attempt_id),
+            "kind": AccountKind.PSP_FEE_COLLECTED.value,
+            "currency": currency.value,
+        },
         int,
     )
     return Money(-collected, currency)  # collected is a credit
@@ -351,34 +366,41 @@ async def _settle(
             rng,
         )
         return
-    cur = await conn.execute(
+    # One capture line of an attempt is booked at most: a second becomes
+    # this exception.
+    earlier = await maybe_value(
+        conn,
         """
         SELECT vendor_line_id FROM settlement_line
-        WHERE attempt_id = %s AND type = 'capture' AND state = 'booked' AND id <> %s
+        WHERE attempt_id = %(attempt)s AND type = 'capture' AND state = 'booked'
+          AND id <> %(line)s
         """,
-        (attempt.id, line.id),
+        {"attempt": attempt.id, "line": line.id},
+        str,
     )
-    earlier = await cur.fetchone()
     if earlier is not None:
         await _exception(
             conn,
             line,
             ExceptionKind.SETTLED_TWICE,
-            f"attempt {attempt.id} was settled by line {earlier[0]}",
+            f"attempt {attempt.id} was settled by line {earlier}",
             now,
             rng,
         )
         return
-    cur = await conn.execute(
-        "SELECT 1 FROM order_ WHERE attempt_id = %s", (attempt.id,)
+    ordered = await has_row(
+        conn,
+        "SELECT 1 FROM order_ WHERE attempt_id = %(attempt)s",
+        {"attempt": attempt.id},
     )
-    if await cur.fetchone() is None:
+    if not ordered:
         # Settlement got ahead of our books. The order's making, or the
         # payment's end, books this line or turns it into an exception.
         if line.state != LineState.WAITING:
             await conn.execute(
-                "UPDATE settlement_line SET state = %s, updated_at = %s WHERE id = %s",
-                (LineState.WAITING, now, line.id),
+                "UPDATE settlement_line SET state = %(state)s, updated_at = %(now)s"
+                " WHERE id = %(line)s",
+                {"state": LineState.WAITING, "now": now, "line": line.id},
             )
             if attempt.state in OPEN_STATES:
                 await append_fact(
@@ -403,8 +425,9 @@ async def _settle(
     if entry is not None:
         await record_entry(conn, entry)
     await conn.execute(
-        "UPDATE settlement_line SET state = %s, updated_at = %s WHERE id = %s",
-        (LineState.BOOKED, now, line.id),
+        "UPDATE settlement_line SET state = %(state)s, updated_at = %(now)s"
+        " WHERE id = %(line)s",
+        {"state": LineState.BOOKED, "now": now, "line": line.id},
     )
 
 
@@ -440,12 +463,12 @@ async def line_booking(conn: Connection, line_id: SettlementLineId) -> LineBooki
     Read without a lock: a line's attempt is set when it is stored and
     never updated, and its state only moves forward, which the locked step
     checks again."""
-    async with conn.cursor(row_factory=class_row(_LineStateRow)) as cur:
-        await cur.execute(
-            "SELECT attempt_id, state FROM settlement_line WHERE id = %s",
-            (line_id,),
-        )
-        found = await one_row(cur, f"settlement line {line_id}")
+    found = await one_row(
+        conn,
+        "SELECT attempt_id, state FROM settlement_line WHERE id = %(line)s",
+        {"line": line_id},
+        _LineStateRow,
+    )
     if found.state != LineState.RECEIVED:
         return AlreadyBooked()
     if found.attempt_id is not None:
@@ -456,7 +479,10 @@ async def line_booking(conn: Connection, line_id: SettlementLineId) -> LineBooki
 async def order_attempt(conn: Connection, order_id: OrderId) -> PaymentAttemptId:
     """The order's attempt, which never changes."""
     found = await one_value(
-        conn, "SELECT attempt_id FROM order_ WHERE id = %s", (order_id,), uuid.UUID
+        conn,
+        "SELECT attempt_id FROM order_ WHERE id = %(order)s",
+        {"order": order_id},
+        uuid.UUID,
     )
     return PaymentAttemptId(found)
 
@@ -542,9 +568,12 @@ _PAYOUT_SELECT = """
 
 
 async def lock_payout(conn: Connection, payout_id: SettlementPayoutId) -> LockedPayout:
-    async with conn.cursor(row_factory=class_row(LockedPayout)) as cur:
-        await cur.execute(_PAYOUT_SELECT + " WHERE id = %s FOR UPDATE", (payout_id,))
-        return await one_row(cur, f"settlement payout {payout_id}")
+    return await one_row(
+        conn,
+        _PAYOUT_SELECT + " WHERE id = %(payout)s FOR UPDATE",
+        {"payout": payout_id},
+        LockedPayout,
+    )
 
 
 async def book_payout(
@@ -586,19 +615,21 @@ async def payout_key(
     the payout may be stored."""
     match fact:
         case SettlementLineReceivedV1(settlement_line_id=line_id):
-            query: LiteralString = (
-                "SELECT account_id, vendor_payout_id FROM settlement_line WHERE id = %s"
+            return await one_row(
+                conn,
+                "SELECT account_id, vendor_payout_id FROM settlement_line"
+                " WHERE id = %(line)s",
+                {"line": line_id},
+                PayoutKey,
             )
-            row_id = line_id
         case SettlementPayoutReportedV1(settlement_payout_id=payout_id):
-            query = (
+            return await one_row(
+                conn,
                 "SELECT account_id, vendor_payout_id FROM settlement_payout"
-                " WHERE id = %s"
+                " WHERE id = %(payout)s",
+                {"payout": payout_id},
+                PayoutKey,
             )
-            row_id = payout_id
-    async with conn.cursor(row_factory=class_row(PayoutKey)) as cur:
-        await cur.execute(query, (row_id,))
-        return await one_row(cur, f"settlement row {row_id}")
 
 
 async def lock_payout_by_key(conn: Connection, key: PayoutKey) -> LockedPayout | None:

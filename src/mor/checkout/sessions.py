@@ -6,6 +6,7 @@ import random
 from dataclasses import dataclass
 from datetime import datetime
 
+from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor
@@ -22,7 +23,6 @@ from mor.checkout.records import (
     SoldLine,
 )
 from mor.db.connect import Connection
-from mor.db.fetch import one_value
 from mor.ids import (
     CheckoutAddressId,
     CheckoutSessionId,
@@ -341,8 +341,8 @@ async def add_address(
 async def address_count(conn: Connection, session_id: CheckoutSessionId) -> int:
     return await one_value(
         conn,
-        "SELECT count(*) FROM checkout_address WHERE session_id = %s",
-        (session_id,),
+        "SELECT count(*) FROM checkout_address WHERE session_id = %(session)s",
+        {"session": session_id},
         int,
     )
 

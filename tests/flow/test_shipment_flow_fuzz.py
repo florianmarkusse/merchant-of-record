@@ -55,13 +55,13 @@ from hypothesis.stateful import (
     rule,
 )
 from messaging_kit.outcome import Failed
+from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.checkout import addresses
 from mor.db.connect import Connection, connect, transaction
-from mor.db.fetch import one_value
 from mor.fakes.carrier import SCRIPTS, Script
 from mor.ids import CarrierAccountId, CarrierCode, ShipmentId
 from mor.messaging.delivery import Candidate
@@ -359,9 +359,9 @@ class ShipmentFlow(RuleBasedStateMachine):
                 waiting_id = await one_value(
                     self.worker,
                     "SELECT id FROM fake_vendor.psp_fake_payment"
-                    " WHERE reference = %s AND status = 'requires_action'"
-                    " ORDER BY id",
-                    (str(paid.attempt_id),),
+                    " WHERE reference = %(reference)s"
+                    " AND status = 'requires_action' ORDER BY id LIMIT 1",
+                    {"reference": str(paid.attempt_id)},
                     str,
                 )
                 response = await self.control.post(
@@ -604,7 +604,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         return await one_value(
             self.worker,
             "SELECT count(*)::int FROM fake_vendor.carrier_fault",
-            None,
+            {},
             int,
         )
 
@@ -649,7 +649,7 @@ class ShipmentFlow(RuleBasedStateMachine):
             self.worker,
             "SELECT count(*)::int FROM fake_vendor.carrier_fault"
             " WHERE operation IN ('book', 'find')",
-            None,
+            {},
             int,
         )
         if faults:
@@ -715,9 +715,9 @@ class ShipmentFlow(RuleBasedStateMachine):
         bookings run."""
         due = await one_value(
             self.worker,
-            "SELECT coalesce(max(not_before), %s) FROM outbox_delivery"
+            "SELECT coalesce(max(not_before), %(now)s) FROM outbox_delivery"
             " WHERE consumer = 'carrier_book' AND handled_at IS NULL",
-            (self.now,),
+            {"now": self.now},
             datetime,
         )
         self.now = max(self.now, due)
@@ -812,7 +812,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         labelled = await one_value(
             self.worker,
             "SELECT count(*)::int FROM shipment WHERE booking_state = 'labelled'",
-            None,
+            {},
             int,
         )
         if labelled:
@@ -821,7 +821,7 @@ class ShipmentFlow(RuleBasedStateMachine):
             self.worker,
             "SELECT count(*)::int FROM carrier_request"
             " WHERE operation = 'cancel' AND state = 'succeeded'",
-            None,
+            {},
             int,
         )
         if cancelled:

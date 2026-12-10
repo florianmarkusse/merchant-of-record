@@ -23,12 +23,12 @@ from typing import Literal
 
 import httpx2
 from messaging_kit.outcome import Applied, Done, NoCall, RetryLater, Stale
+from postgresql_kit.rows import maybe_value, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.db.fetch import one_value
 from mor.duties import registry
 from mor.duties.port import (
     AskResult,
@@ -183,28 +183,29 @@ async def request_duty_rate(
     the answer. Never commits."""
     if await vendor_account(conn, vendor_name) is None:
         return NoVendorAccount(vendor_name)
-    cur = await conn.execute(
+    inserted = await maybe_value(
+        conn,
         """
         INSERT INTO duty_lookup
           (id, vendor_name, destination, origin, hs_code, state, created_at,
            updated_at)
-        VALUES (%s, %s, %s, %s, %s, 'requested', %s, %s)
+        VALUES (%(id)s, %(vendor_name)s, %(destination)s, %(origin)s, %(hs_code)s,
+                'requested', %(now)s, %(now)s)
         ON CONFLICT (vendor_name, destination, origin, hs_code) DO NOTHING
         RETURNING id
         """,
-        (
-            new_uuid7(now, rng),
-            vendor_name,
-            question.destination,
-            question.origin,
-            question.hs_code,
-            now,
-            now,
-        ),
+        {
+            "id": new_uuid7(now, rng),
+            "vendor_name": vendor_name,
+            "destination": question.destination,
+            "origin": question.origin,
+            "hs_code": question.hs_code,
+            "now": now,
+        },
+        uuid.UUID,
     )
-    row = await cur.fetchone()
-    if row is not None:
-        lookup_id: DutyLookupId = row[0]
+    if inserted is not None:
+        lookup_id = DutyLookupId(inserted)
         await append_fact(
             conn, DutyRateNeededV1(duty_lookup_id=lookup_id), actor, now, rng
         )
@@ -214,9 +215,15 @@ async def request_duty_rate(
         conn,
         """
         SELECT id FROM duty_lookup
-        WHERE vendor_name = %s AND destination = %s AND origin = %s AND hs_code = %s
+        WHERE vendor_name = %(vendor_name)s AND destination = %(destination)s
+          AND origin = %(origin)s AND hs_code = %(hs_code)s
         """,
-        (vendor_name, question.destination, question.origin, question.hs_code),
+        {
+            "vendor_name": vendor_name,
+            "destination": question.destination,
+            "origin": question.origin,
+            "hs_code": question.hs_code,
+        },
         uuid.UUID,
     )
     return DutyLookupId(found)

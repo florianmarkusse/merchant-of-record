@@ -17,11 +17,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
+from postgresql_kit.rows import fetch_all, has_row, one_row, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection
-from mor.db.fetch import one_row, one_value
 from mor.echo import registry
 from mor.echo.events import VendorStatus, derive_status, rank
 from mor.echo.port import (
@@ -126,23 +126,24 @@ async def store_inbox(
     decoding, in the caller's transaction. The unique key decides
     "already stored": insert, and a conflict means it was. Never commits."""
     inbox_id = uuid.uuid7()
-    cur = await conn.execute(
+    inserted = await has_row(
+        conn,
         """
         INSERT INTO echo_inbox (id, account_id, mode, body_sha256, body, received_at)
-        VALUES (%s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(account)s, %(mode)s, %(body_sha256)s, %(body)s, %(now)s)
         ON CONFLICT (account_id, body_sha256) DO NOTHING
         RETURNING id
         """,
-        (
-            inbox_id,
-            account_id,
-            mode.value,
-            body_sha256(body),
-            body,
-            now,
-        ),
+        {
+            "id": inbox_id,
+            "account": account_id,
+            "mode": mode.value,
+            "body_sha256": body_sha256(body),
+            "body": body,
+            "now": now,
+        },
     )
-    if await cur.fetchone() is None:
+    if not inserted:
         return AlreadyStored()
     await append_fact(
         conn,
@@ -160,6 +161,11 @@ class _InboxRow:
     body: bytes
 
 
+@dataclass(frozen=True)
+class _EventKindRow:
+    kind: EventKind
+
+
 async def decode_inbox(
     conn: Connection, stored_fact: EchoInboxStoredV1, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
@@ -168,11 +174,12 @@ async def decode_inbox(
     Locks nothing: an inbox row never changes."""
     account_id = stored_fact.account_id
     inbox_id = stored_fact.inbox_id
-    async with conn.cursor(row_factory=class_row(_InboxRow)) as cur:
-        await cur.execute(
-            "SELECT mode, body FROM echo_inbox WHERE id = %s", (inbox_id,)
-        )
-        stored = await one_row(cur, f"echo inbox row {inbox_id}")
+    stored = await one_row(
+        conn,
+        "SELECT mode, body FROM echo_inbox WHERE id = %(inbox)s",
+        {"inbox": inbox_id},
+        _InboxRow,
+    )
     mode = stored.mode
     body = stored.body
     inbound = await inbound_account(conn, account_id)
@@ -222,12 +229,12 @@ async def _job_of_account(
         job_id = uuid.UUID(reference)
     except ValueError:
         return None
-    cur = await conn.execute(
-        "SELECT id FROM echo_job WHERE id = %s AND account_id = %s",
-        (job_id, account_id),
+    found = await has_row(
+        conn,
+        "SELECT id FROM echo_job WHERE id = %(job)s AND account_id = %(account)s",
+        {"job": job_id, "account": account_id},
     )
-    row = await cur.fetchone()
-    return None if row is None else job_id
+    return job_id if found else None
 
 
 async def record_manual_event(
@@ -242,8 +249,10 @@ async def record_manual_event(
     """A person records what they saw (on the vendor's website, say). It
     enters where a decoded vendor event does, with the person as actor.
     Never commits."""
-    cur = await conn.execute("SELECT 1 FROM echo_job WHERE id = %s", (job_id,))
-    if await cur.fetchone() is None:
+    known = await has_row(
+        conn, "SELECT 1 FROM echo_job WHERE id = %(job)s", {"job": job_id}
+    )
+    if not known:
         return JobNotFound(job_id)
     return await append_fact(
         conn,
@@ -265,8 +274,8 @@ async def lock_job_status(conn: Connection, job_id: uuid.UUID) -> VendorStatus:
     """An echo job's vendor status, under the job's row lock."""
     return await one_value(
         conn,
-        "SELECT vendor_status FROM echo_job WHERE id = %s FOR UPDATE",
-        (job_id,),
+        "SELECT vendor_status FROM echo_job WHERE id = %(job)s FOR UPDATE",
+        {"job": job_id},
         VendorStatus,
     )
 
@@ -283,53 +292,59 @@ async def apply_event(
     event the job has, and emit each milestone the first time it is
     reached."""
 
-    cur = await conn.execute(
+    inserted = await has_row(
+        conn,
         """
         INSERT INTO echo_job_event
           (echo_job_id, vendor_event_id, kind, occurred_at, source, inbox_id,
            recorded_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(job)s, %(vendor_event_id)s, %(kind)s, %(occurred_at)s,
+                %(source)s, %(inbox)s, %(now)s)
         ON CONFLICT (echo_job_id, vendor_event_id) DO NOTHING
         RETURNING vendor_event_id
         """,
-        (
-            event.echo_job_id,
-            event.vendor_event_id,
-            event.kind,
-            event.occurred_at,
-            event.source,
-            event.inbox_id,
-            now,
-        ),
+        {
+            "job": event.echo_job_id,
+            "vendor_event_id": event.vendor_event_id,
+            "kind": event.kind,
+            "occurred_at": event.occurred_at,
+            "source": event.source,
+            "inbox": event.inbox_id,
+            "now": now,
+        },
     )
-    if await cur.fetchone() is None:
+    if not inserted:
         return Stale()  # the same event, already recorded
 
-    cur = await conn.execute(
-        "SELECT kind FROM echo_job_event WHERE echo_job_id = %s",
-        (event.echo_job_id,),
+    recorded = await fetch_all(
+        conn,
+        "SELECT kind FROM echo_job_event WHERE echo_job_id = %(job)s",
+        {"job": event.echo_job_id},
+        _EventKindRow,
     )
     kinds: list[EventKind] = []
-    for (kind,) in await cur.fetchall():
-        kinds.append(kind)
+    for row in recorded:
+        kinds.append(row.kind)
     status = derive_status(kinds)
     if rank(status) <= rank(current):
         return Applied()
 
     await conn.execute(
-        "UPDATE echo_job SET vendor_status = %s, updated_at = %s WHERE id = %s",
-        (status.value, now, event.echo_job_id),
+        "UPDATE echo_job SET vendor_status = %(status)s, updated_at = %(now)s"
+        " WHERE id = %(job)s",
+        {"status": status.value, "now": now, "job": event.echo_job_id},
     )
-    cur = await conn.execute(
+    reached = await has_row(
+        conn,
         """
         INSERT INTO echo_job_milestone (echo_job_id, status, reached_at)
-        VALUES (%s, %s, %s)
+        VALUES (%(job)s, %(status)s, %(now)s)
         ON CONFLICT (echo_job_id, status) DO NOTHING
         RETURNING status
         """,
-        (event.echo_job_id, status.value, now),
+        {"job": event.echo_job_id, "status": status.value, "now": now},
     )
-    if await cur.fetchone() is not None:
+    if reached:
         milestone: Fact
         match status:
             case VendorStatus.CONFIRMED:

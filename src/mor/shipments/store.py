@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from postgresql_kit.rows import has_row, one_row
 from psycopg.rows import class_row
 
 from mor.carriers.port import Incoterm, Label
 from mor.carriers.records import Parcel
 from mor.db.connect import Connection
-from mor.db.fetch import one_row
 from mor.ids import (
     CarrierAccountId,
     CarrierCode,
@@ -138,7 +138,8 @@ async def insert_shipment(
     key decides, never a read first)."""
     shipment_id = ShipmentId(new_uuid7(now, rng))
     parcel = new.parcel
-    cur = await conn.execute(
+    inserted = await has_row(
+        conn,
         """
         INSERT INTO shipment
           (id, order_id, sequence, carrier, carrier_account_id, service,
@@ -175,7 +176,7 @@ async def insert_shipment(
             "now": now,
         },
     )
-    if await cur.fetchone() is None:
+    if not inserted:
         return None
     return shipment_id
 
@@ -241,19 +242,19 @@ async def customs_lines(conn: Connection, shipment_id: ShipmentId) -> list[Custo
 async def lock_shipment(conn: Connection, shipment_id: ShipmentId) -> LockedShipment:
     """The shipment under its row lock, for a step that changes it. Every
     caller holds an id a fact or a page named, which a foreign key keeps."""
-    async with conn.cursor(row_factory=class_row(_ShipmentRow)) as cur:
-        await cur.execute(
-            """
-            SELECT id, order_id, sequence, carrier, carrier_account_id, service,
-                   market_load_id, weight_g, length_mm, width_mm, height_mm,
-                   ship_from_id, receiver_address_id, incoterm, booking_state,
-                   failure, detail, tracking_status, tracking_number,
-                   export_declaration_no, created_at, updated_at
-            FROM shipment WHERE id = %s FOR UPDATE
-            """,
-            (shipment_id,),
-        )
-        row = await one_row(cur, f"shipment {shipment_id}")
+    row = await one_row(
+        conn,
+        """
+        SELECT id, order_id, sequence, carrier, carrier_account_id, service,
+               market_load_id, weight_g, length_mm, width_mm, height_mm,
+               ship_from_id, receiver_address_id, incoterm, booking_state,
+               failure, detail, tracking_status, tracking_number,
+               export_declaration_no, created_at, updated_at
+        FROM shipment WHERE id = %(shipment)s FOR UPDATE
+        """,
+        {"shipment": shipment_id},
+        _ShipmentRow,
+    )
     return LockedShipment(_shipment(row))
 
 

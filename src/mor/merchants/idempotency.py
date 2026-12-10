@@ -11,10 +11,9 @@ stored, and a crash rolls back the row with the work.
 from dataclasses import dataclass
 from datetime import datetime
 
-from psycopg.rows import class_row
+from postgresql_kit.rows import has_row, one_row
 
 from mor.db.connect import Connection
-from mor.db.fetch import one_row
 from mor.ids import ApiIdempotencyKey, MerchantId
 
 
@@ -55,27 +54,33 @@ async def claim_key(
 ) -> Claim:
     """Insert first; a conflict means the key was used, and its row says
     for what. Never commits."""
-    cur = await conn.execute(
+    claimed = await has_row(
+        conn,
         """
         INSERT INTO api_idempotency (merchant_id, key, request_sha256, created_at)
-        VALUES (%s, %s, %s, %s)
+        VALUES (%(merchant)s, %(key)s, %(request_sha256)s, %(now)s)
         ON CONFLICT (merchant_id, key) DO NOTHING
         RETURNING key
         """,
-        (merchant_id, key, request_sha256, now),
+        {
+            "merchant": merchant_id,
+            "key": key,
+            "request_sha256": request_sha256,
+            "now": now,
+        },
     )
-    if await cur.fetchone() is not None:
+    if claimed:
         return Claimed()
-    async with conn.cursor(row_factory=class_row(_StoredRow)) as cur:
-        await cur.execute(
-            """
-            SELECT request_sha256, status, response FROM api_idempotency
-            WHERE merchant_id = %s AND key = %s
-            """,
-            (merchant_id, key),
-        )
-        # The insert waited for the conflicting row to commit.
-        stored = await one_row(cur, f"idempotency key {key}")
+    # The insert waited for the conflicting row to commit.
+    stored = await one_row(
+        conn,
+        """
+        SELECT request_sha256, status, response FROM api_idempotency
+        WHERE merchant_id = %(merchant)s AND key = %(key)s
+        """,
+        {"merchant": merchant_id, "key": key},
+        _StoredRow,
+    )
     if stored.request_sha256 != request_sha256:
         return KeyReused()
     assert stored.status is not None and stored.response is not None, (
@@ -94,8 +99,8 @@ async def store_response(
     """The answer to replay for this key. Never commits."""
     await conn.execute(
         """
-        UPDATE api_idempotency SET status = %s, response = %s
-        WHERE merchant_id = %s AND key = %s AND status IS NULL
+        UPDATE api_idempotency SET status = %(status)s, response = %(response)s
+        WHERE merchant_id = %(merchant)s AND key = %(key)s AND status IS NULL
         """,
-        (status, response, merchant_id, key),
+        {"status": status, "response": response, "merchant": merchant_id, "key": key},
     )

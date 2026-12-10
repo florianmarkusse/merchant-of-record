@@ -35,10 +35,10 @@ from hypothesis.stateful import (
     rule,
 )
 from messaging_kit.outcome import Failed
+from postgresql_kit.rows import one_value
 
 from mor.checkout.records import SESSION_LIFETIME
 from mor.db.connect import Connection, connect, transaction
-from mor.db.fetch import one_value
 from mor.ids import CheckoutSessionId
 from mor.messaging.delivery import (
     Candidate,
@@ -171,9 +171,9 @@ class OrderFlow(RuleBasedStateMachine):
                 waiting_id = await one_value(
                     self.worker,
                     "SELECT id FROM fake_vendor.psp_fake_payment"
-                    " WHERE reference = %s AND status = 'requires_action'"
-                    " ORDER BY id",
-                    (str(paid.attempt_id),),
+                    " WHERE reference = %(reference)s"
+                    " AND status = 'requires_action' ORDER BY id LIMIT 1",
+                    {"reference": str(paid.attempt_id)},
                     str,
                 )
                 response = await self.control.post(
@@ -304,7 +304,7 @@ class OrderFlow(RuleBasedStateMachine):
         return found
 
     async def _orders(self) -> int:
-        return await one_value(self.worker, "SELECT count(*) FROM order_", None, int)
+        return await one_value(self.worker, "SELECT count(*) FROM order_", {}, int)
 
     async def _reached(self) -> set[str]:
         cur = await self.worker.execute(

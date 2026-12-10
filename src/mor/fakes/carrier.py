@@ -76,6 +76,7 @@ import htpy
 import httpx2
 import msgspec
 import psycopg
+from postgresql_kit.rows import fetch_all, fetch_one, has_row, maybe_value, one_value
 from psycopg.rows import TupleRow, class_row
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -85,7 +86,6 @@ from weasyprint import HTML
 from weasyprint.urls import URLFetcher
 
 from mor.db.connect import READ_ONLY_OPTIONS, open_connection, transaction
-from mor.db.fetch import one_value
 from mor.fakes.hang import Hang
 
 
@@ -376,43 +376,39 @@ def _flavour(request: Request) -> Flavour | None:
 
 
 async def _take_fault(conn: FakeConnection, operation: Operation) -> Fault | None:
-    cur = await conn.execute(
+    taken = await maybe_value(
+        conn,
         """
         DELETE FROM carrier_fault
-        WHERE seq = (SELECT min(seq) FROM carrier_fault WHERE operation = %s)
+        WHERE seq = (SELECT min(seq) FROM carrier_fault WHERE operation = %(operation)s)
         RETURNING fault::text
         """,
-        (operation,),
+        {"operation": operation},
+        str,
     )
-    row = await cur.fetchone()
-    if row is None:
+    if taken is None:
         return None
     for fault in FAULTS:
-        if fault == row[0]:
+        if fault == taken:
             return fault
-    raise AssertionError(f"unknown fault {row[0]!r}")
+    raise AssertionError(f"unknown fault {taken!r}")
 
 
 async def _rate(conn: FakeConnection, service: str, destination: str) -> FakeRate:
-    cur = await conn.execute(
+    rate = await fetch_one(
+        conn,
         """
         SELECT currency, base_minor, per_kg_minor, fuel_bp, surcharge_minor,
                valid_until
-        FROM carrier_rate WHERE service = %s AND destination = %s
+        FROM carrier_rate
+        WHERE service = %(service)s AND destination = %(destination)s
         """,
-        (service, destination),
+        {"service": service, "destination": destination},
+        FakeRate,
     )
-    row = await cur.fetchone()
-    if row is None:
+    if rate is None:
         return DEFAULT_RATE
-    return FakeRate(
-        currency=row[0],
-        base_minor=row[1],
-        per_kg_minor=row[2],
-        fuel_bp=row[3],
-        surcharge_minor=row[4],
-        valid_until=row[5],
-    )
+    return rate
 
 
 def billed_half_kilos(body: AskBody) -> int:
@@ -615,7 +611,7 @@ async def _new_id(conn: FakeConnection, prefix: str) -> str:
     """The fake's next number (`FK000000000042`): from a sequence, never at
     random, so a fuzzer's replay meets the same numbers in the same
     order."""
-    number = await one_value(conn, "SELECT nextval('fake_id')", None, int)
+    number = await one_value(conn, "SELECT nextval('fake_id')", {}, int)
     return f"{prefix}{number:012d}"
 
 
@@ -634,25 +630,44 @@ def _label_json(answer: LabelAnswer, status: int) -> Response:
     )
 
 
+@dataclass(frozen=True, kw_only=True)
+class _KeyedLabelRow:
+    tracking_number: str
+    export_declaration_no: str
+    label: bytes
+    commercial_invoice: bytes
+
+
+@dataclass(frozen=True, kw_only=True)
+class _FoundRow:
+    tracking_number: str
+    export_declaration_no: str
+    state: str
+    label: bytes
+    commercial_invoice: bytes
+
+
 async def _keyed_label(
     conn: FakeConnection, account: str, key: str
 ) -> LabelAnswer | None:
-    cur = await conn.execute(
+    row = await fetch_one(
+        conn,
         """
         SELECT tracking_number, export_declaration_no, label, commercial_invoice
         FROM carrier_shipment
-        WHERE flavour = 'keyed' AND account = %s AND idempotency_key = %s
+        WHERE flavour = 'keyed' AND account = %(account)s
+          AND idempotency_key = %(key)s
         """,
-        (account, key),
+        {"account": account, "key": key},
+        _KeyedLabelRow,
     )
-    row = await cur.fetchone()
     if row is None:
         return None
     return LabelAnswer(
-        tracking_number=row[0],
-        export_declaration_no=row[1],
-        label_pdf=bytes(row[2]),
-        commercial_invoice_pdf=bytes(row[3]),
+        tracking_number=row.tracking_number,
+        export_declaration_no=row.export_declaration_no,
+        label_pdf=row.label,
+        commercial_invoice_pdf=row.commercial_invoice,
     )
 
 
@@ -687,32 +702,36 @@ async def handle_book(
         invoice_pdf = await asyncio.to_thread(
             _render, invoice_page(body, export_declaration_no)
         )
-        cur = await conn.execute(
+        booked = await has_row(
+            conn,
             """
             INSERT INTO carrier_shipment
               (tracking_number, flavour, account, reference, idempotency_key,
                service, origin, destination, export_declaration_no, state,
                script, label, commercial_invoice, created_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'live', %s, %s, %s, %s)
+            VALUES (%(tracking_number)s, %(flavour)s, %(account)s, %(reference)s,
+                    %(key)s, %(service)s, %(origin)s, %(destination)s,
+                    %(export_declaration_no)s, 'live', %(script)s, %(label)s,
+                    %(commercial_invoice)s, %(now)s)
             ON CONFLICT (account, idempotency_key) WHERE flavour = 'keyed'
             DO NOTHING
             RETURNING tracking_number
             """,
-            (
-                tracking_number,
-                flavour,
-                account,
-                body.reference,
-                key if flavour == "keyed" else None,
-                body.service,
-                body.shipper.country,
-                body.receiver.country,
-                export_declaration_no,
-                script_of(body.receiver.line1),
-                label_pdf,
-                invoice_pdf,
-                clock(),
-            ),
+            {
+                "tracking_number": tracking_number,
+                "flavour": flavour,
+                "account": account,
+                "reference": body.reference,
+                "key": key if flavour == "keyed" else None,
+                "service": body.service,
+                "origin": body.shipper.country,
+                "destination": body.receiver.country,
+                "export_declaration_no": export_declaration_no,
+                "script": script_of(body.receiver.line1),
+                "label": label_pdf,
+                "commercial_invoice": invoice_pdf,
+                "now": clock(),
+            },
         )
         answer = LabelAnswer(
             tracking_number=tracking_number,
@@ -720,7 +739,7 @@ async def handle_book(
             label_pdf=label_pdf,
             commercial_invoice_pdf=invoice_pdf,
         )
-        if await cur.fetchone() is None:
+        if not booked:
             # The same key booked meanwhile: its label is the answer.
             assert key is not None
             earlier = await _keyed_label(conn, account, key)
@@ -756,28 +775,34 @@ async def handle_find(request: Request, database_url: str, hang: Hang) -> Respon
             fault = await _take_fault(conn, "find")
         if fault == "fail_500":
             return _error(500, "internal_error")
-        cur = await conn.execute(
+        rows = await fetch_all(
+            conn,
             """
             SELECT tracking_number, export_declaration_no, state::text, label,
                    commercial_invoice
             FROM carrier_shipment
-            WHERE flavour = %s AND account = %s AND reference = %s
+            WHERE flavour = %(flavour)s AND account = %(account)s
+              AND reference = %(reference)s
             ORDER BY created_at, tracking_number
             """,
-            (flavour, request.path_params["account"], reference),
+            {
+                "flavour": flavour,
+                "account": request.path_params["account"],
+                "reference": reference,
+            },
+            _FoundRow,
         )
-        rows = await cur.fetchall()
     if fault == "timeout_after_work":
         await hang()
     found: list[FoundAnswer] = []
     for row in rows:
         found.append(
             FoundAnswer(
-                tracking_number=row[0],
-                export_declaration_no=row[1],
-                state="cancelled" if row[2] == "cancelled" else "live",
-                label_pdf=bytes(row[3]),
-                commercial_invoice_pdf=bytes(row[4]),
+                tracking_number=row.tracking_number,
+                export_declaration_no=row.export_declaration_no,
+                state="cancelled" if row.state == "cancelled" else "live",
+                label_pdf=row.label,
+                commercial_invoice_pdf=row.commercial_invoice,
             )
         )
     return Response(
@@ -795,16 +820,20 @@ async def handle_cancel(request: Request, database_url: str, hang: Hang) -> Resp
         fault = await _take_fault(conn, "cancel")
         if fault == "fail_500":
             return _error(500, "internal_error")
-        cur = await conn.execute(
+        cancelled = await has_row(
+            conn,
             """
             UPDATE carrier_shipment SET state = 'cancelled'
-            WHERE flavour = 'cancellable' AND account = %s AND tracking_number = %s
+            WHERE flavour = 'cancellable' AND account = %(account)s
+              AND tracking_number = %(tracking_number)s
             RETURNING tracking_number
             """,
-            (request.path_params["account"], request.path_params["tracking_number"]),
+            {
+                "account": request.path_params["account"],
+                "tracking_number": request.path_params["tracking_number"],
+            },
         )
-        cancelled = await cur.fetchone()
-    if cancelled is None:
+    if not cancelled:
         return _error(404, "not_found")
     match fault:
         case "fail_500_after_work":
@@ -1111,14 +1140,20 @@ async def handle_tracking(request: Request, database_url: str, hang: Hang) -> Re
             fault = await _take_fault(conn, "track")
         if fault == "fail_500":
             return _error(500, "internal_error")
-        known = await conn.execute(
+        known = await has_row(
+            conn,
             """
             SELECT 1 FROM carrier_shipment
-            WHERE flavour = %s AND account = %s AND tracking_number = %s
+            WHERE flavour = %(flavour)s AND account = %(account)s
+              AND tracking_number = %(tracking_number)s
             """,
-            (flavour, request.path_params["account"], tracking_number),
+            {
+                "flavour": flavour,
+                "account": request.path_params["account"],
+                "tracking_number": tracking_number,
+            },
         )
-        if await known.fetchone() is None:
+        if not known:
             return _error(404, "unknown_tracking_number")
         async with conn.cursor(row_factory=class_row(_EventRow)) as cur:
             await cur.execute(

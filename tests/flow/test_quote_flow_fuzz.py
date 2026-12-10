@@ -34,6 +34,7 @@ from hypothesis.stateful import (
     rule,
 )
 from messaging_kit.outcome import Failed
+from postgresql_kit.rows import one_value
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
@@ -50,7 +51,6 @@ from mor.checkout.records import (
 )
 from mor.checkout.sessions import create_session
 from mor.db.connect import Connection, connect, transaction
-from mor.db.fetch import one_value
 from mor.ids import (
     CarrierCode,
     CheckoutSessionId,
@@ -469,7 +469,7 @@ class QuoteFlow(RuleBasedStateMachine):
 
     async def _faults_waiting(self) -> int:
         return await one_value(
-            self.worker, "SELECT count(*) FROM fake_vendor.carrier_fault", None, int
+            self.worker, "SELECT count(*) FROM fake_vendor.carrier_fault", {}, int
         )
 
     async def _catch_up(self) -> None:

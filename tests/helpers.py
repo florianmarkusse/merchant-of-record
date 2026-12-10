@@ -7,6 +7,7 @@ from typing import Literal, LiteralString
 
 import httpx2
 import psycopg
+from postgresql_kit.rows import one_value
 from starlette.applications import Starlette
 from starlette.types import Receive, Scope, Send
 
@@ -15,7 +16,6 @@ import mor.web.main
 import tests.cluster
 from mor.config import Environment, Settings
 from mor.db.connect import Connection, connect
-from mor.db.fetch import one_value
 from mor.messaging.delivery import (
     Candidate,
 )
@@ -95,7 +95,7 @@ async def advisory_locks_held(database_url: str) -> int:
             "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
             " AND database = (SELECT oid FROM pg_database"
             " WHERE datname = current_database())",
-            None,
+            {},
             int,
         )
 
@@ -103,7 +103,7 @@ async def advisory_locks_held(database_url: str) -> int:
 async def count_rows(url: str, sql: LiteralString) -> int:
     """The single count a `SELECT count(*) …` gives."""
     async with await connect(url) as conn:
-        return await one_value(conn, sql, None, int)
+        return await one_value(conn, sql, {}, int)
 
 
 async def carrier_faults_off(conn: Connection) -> None:
@@ -236,7 +236,7 @@ async def crash(conn: psycopg.AsyncConnection[tuple[object, ...]]) -> None:
     locks as that process exits, a moment after the client closes; a check
     right after must not see that moment. Production needs no such wait:
     a worker that meets the lock in it gets "busy" and tries later."""
-    pid = await one_value(conn, "SELECT pg_backend_pid()", None, int)
+    pid = await one_value(conn, "SELECT pg_backend_pid()", {}, int)
     await conn.close()
     async with await psycopg.AsyncConnection.connect(
         TEST_URL, autocommit=True

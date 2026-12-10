@@ -53,13 +53,12 @@ from hypothesis.stateful import (
     rule,
 )
 from messaging_kit.outcome import Failed
-from psycopg.rows import class_row
+from postgresql_kit.rows import one_row, one_value
 
 from mor.bank.accounts import create_bank_account, set_payout_destination
 from mor.bank.fetch import start_reading
 from mor.bank.port import BankProvider
 from mor.db.connect import Connection, connect, transaction
-from mor.db.fetch import one_row, one_value
 from mor.fakes.bank import BANK_FAULTS, BankFault, ListFault
 from mor.fakes.psp import CUT_FAULTS, CutFault
 from mor.ids import CheckoutSessionId
@@ -313,9 +312,9 @@ class SettlementFlow(RuleBasedStateMachine):
                 waiting_id = await one_value(
                     self.worker,
                     "SELECT id FROM fake_vendor.psp_fake_payment"
-                    " WHERE reference = %s AND status = 'requires_action'"
-                    " ORDER BY id",
-                    (str(paid.attempt_id),),
+                    " WHERE reference = %(reference)s"
+                    " AND status = 'requires_action' ORDER BY id LIMIT 1",
+                    {"reference": str(paid.attempt_id)},
                     str,
                 )
                 response = await self.control.post(
@@ -609,7 +608,7 @@ class SettlementFlow(RuleBasedStateMachine):
         return await one_value(
             self.worker,
             "SELECT count(*) FROM fake_vendor.bank_fake_scripted",
-            None,
+            {},
             int,
         )
 
@@ -633,7 +632,7 @@ class SettlementFlow(RuleBasedStateMachine):
         return await one_value(
             self.worker,
             "SELECT count(*) FROM fake_vendor.psp_fake_fault_next",
-            None,
+            {},
             int,
         )
 
@@ -645,7 +644,8 @@ class SettlementFlow(RuleBasedStateMachine):
 
     async def _arrival_orders(self) -> set[str]:
         seen: set[str] = set()
-        cur = await self.worker.cursor(row_factory=class_row(_ArrivalOrders)).execute(
+        orders = await one_row(
+            self.worker,
             """
             SELECT
               EXISTS (SELECT 1 FROM settlement_line l WHERE NOT EXISTS (
@@ -675,9 +675,10 @@ class SettlementFlow(RuleBasedStateMachine):
                          AND l.vendor_payout_id = p.vendor_payout_id)
                     < (SELECT count(*) FROM fake_vendor.psp_fake_settlement_line fl
                        WHERE fl.batch_id = f.id)) AS open_while_arriving
-            """
+            """,
+            {},
+            _ArrivalOrders,
         )
-        orders = await one_row(cur, "the arrival orders")
         if orders.line_first:
             seen.add("a line stored before its payout")
         if orders.older_page_first:
@@ -688,7 +689,8 @@ class SettlementFlow(RuleBasedStateMachine):
 
     async def _reached(self) -> set[str]:
         reached = set(self.met & set(MILESTONES))
-        cur = await self.worker.cursor(row_factory=class_row(_Reached)).execute(
+        found = await one_row(
+            self.worker,
             """
             SELECT
               (SELECT count(*) FROM settlement_line WHERE state = 'booked')
@@ -709,9 +711,10 @@ class SettlementFlow(RuleBasedStateMachine):
                       AND NOT EXISTS (SELECT 1 FROM bank_match m
                                       WHERE m.entry_id = e.id))
                 AS credit_unmatched
-            """
+            """,
+            {},
+            _Reached,
         )
-        found = await one_row(cur, "the settlement milestones")
         booked_lines = found.booked_lines
         payout_booked = found.payout_booked
         balanced = found.balanced

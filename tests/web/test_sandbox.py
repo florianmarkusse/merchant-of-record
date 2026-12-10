@@ -10,10 +10,10 @@ from datetime import UTC, datetime
 
 import httpx2
 from messaging_kit.outcome import Failed
+from postgresql_kit.rows import one_value
 
 from mor.config import Settings
 from mor.db.connect import connect, transaction
-from mor.db.fetch import one_value
 from mor.echo.port import EchoProvider, EventMode
 from mor.messaging.worker import drain_once
 from mor.seed import SeedInProd, base_url, seed_accounts, subscribe_webhooks
@@ -46,8 +46,8 @@ async def _account_id(url: str, provider: EchoProvider, mode: EventMode) -> uuid
     async with await connect(url) as conn:
         return await one_value(
             conn,
-            "SELECT id FROM echo_account WHERE base_url = %s",
-            (base_url(SELF_URL, provider, mode),),
+            "SELECT id FROM echo_account WHERE base_url = %(url)s",
+            {"url": base_url(SELF_URL, provider, mode)},
             uuid.UUID,
         )
 

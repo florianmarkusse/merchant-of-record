@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
+from postgresql_kit.rows import has_row, one_row, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -40,7 +41,6 @@ from mor.carriers.accounts import read_carrier_account
 from mor.carriers.port import CarrierEvent
 from mor.carriers.records import CarrierAccount, CarrierTrackingMode
 from mor.db.connect import Connection
-from mor.db.fetch import one_row, one_value
 from mor.ids import (
     CarrierAccountId,
     CarrierEventId,
@@ -77,17 +77,25 @@ async def store_inbox(
     decoding. Insert, and a conflict means stored already. Never
     commits."""
     inbox_id = CarrierInboxId(new_uuid7(now, rng))
-    cur = await conn.execute(
+    inserted = await has_row(
+        conn,
         """
         INSERT INTO carrier_inbox
           (id, account_id, mode, body_sha256, body, received_at)
-        VALUES (%s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(account)s, %(mode)s, %(body_sha256)s, %(body)s, %(now)s)
         ON CONFLICT (account_id, body_sha256) DO NOTHING
         RETURNING id
         """,
-        (inbox_id, account_id, mode, body_sha256(body), body, now),
+        {
+            "id": inbox_id,
+            "account": account_id,
+            "mode": mode,
+            "body_sha256": body_sha256(body),
+            "body": body,
+            "now": now,
+        },
     )
-    if await cur.fetchone() is None:
+    if not inserted:
         return AlreadyStored()
     await append_fact(
         conn,
@@ -106,11 +114,12 @@ class _InboxRow:
 
 
 async def _inbox(conn: Connection, inbox_id: CarrierInboxId) -> _InboxRow:
-    async with conn.cursor(row_factory=class_row(_InboxRow)) as cur:
-        await cur.execute(
-            "SELECT mode, body FROM carrier_inbox WHERE id = %s", (inbox_id,)
-        )
-        return await one_row(cur, f"carrier inbox row {inbox_id}")
+    return await one_row(
+        conn,
+        "SELECT mode, body FROM carrier_inbox WHERE id = %(inbox)s",
+        {"inbox": inbox_id},
+        _InboxRow,
+    )
 
 
 async def _account(conn: Connection, account_id: CarrierAccountId) -> CarrierAccount:
@@ -164,17 +173,25 @@ async def _unmatched(
 ) -> None:
     """Keep an event no shipment has yet, once by its id, with the fact
     that matches it: the same event in a later page adds nothing."""
-    cur = await conn.execute(
+    inserted = await has_row(
+        conn,
         """
         INSERT INTO carrier_event_unmatched
           (account_id, carrier_event_id, tracking_number, inbox_id, recorded_at)
-        VALUES (%s, %s, %s, %s, %s)
+        VALUES (%(account)s, %(carrier_event_id)s, %(tracking_number)s, %(inbox)s,
+                %(now)s)
         ON CONFLICT (account_id, carrier_event_id) DO NOTHING
         RETURNING carrier_event_id
         """,
-        (account_id, carrier_event_id, tracking_number, inbox_id, now),
+        {
+            "account": account_id,
+            "carrier_event_id": carrier_event_id,
+            "tracking_number": tracking_number,
+            "inbox": inbox_id,
+            "now": now,
+        },
     )
-    if await cur.fetchone() is None:
+    if not inserted:
         return
     await append_fact(
         conn,
@@ -322,8 +339,8 @@ async def label_account(conn: Connection, shipment_id: ShipmentId) -> CarrierAcc
     (`shipment`'s CHECK)."""
     found = await one_value(
         conn,
-        "SELECT carrier_account_id FROM shipment WHERE id = %s",
-        (shipment_id,),
+        "SELECT carrier_account_id FROM shipment WHERE id = %(shipment)s",
+        {"shipment": shipment_id},
         uuid.UUID,
     )
     return CarrierAccountId(found)

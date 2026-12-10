@@ -19,7 +19,7 @@ from datetime import datetime
 
 import httpx2
 from messaging_kit.outcome import Applied, Done, RetryLater
-from psycopg.rows import class_row
+from postgresql_kit.rows import has_row, one_row
 
 from mor.audit import Actor, ActorKind
 from mor.bank import registry
@@ -28,7 +28,6 @@ from mor.bank.inbound import store_inbox
 from mor.bank.port import BankAccount, PageResult, TransactionsPage
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.db.fetch import one_row
 from mor.ids import BankAccountId
 from mor.messaging.facts import BankStatementDueV1
 from mor.messaging.store import append_fact
@@ -59,14 +58,16 @@ async def start_reading(
     """An account's first look, now; each look schedules the next. The
     cursor's insert is the guard: an account already reading is left as it
     is. Never commits."""
-    cur = await conn.execute(
+    started = await has_row(
+        conn,
         """
-        INSERT INTO bank_cursor (bank_account_id, started_at) VALUES (%s, %s)
+        INSERT INTO bank_cursor (bank_account_id, started_at)
+        VALUES (%(account)s, %(now)s)
         ON CONFLICT (bank_account_id) DO NOTHING RETURNING bank_account_id
         """,
-        (account_id, now),
+        {"account": account_id, "now": now},
     )
-    if await cur.fetchone() is None:
+    if not started:
         return False
     await append_fact(
         conn, BankStatementDueV1(bank_account_id=account_id), actor, now, rng
@@ -75,12 +76,13 @@ async def start_reading(
 
 
 async def _lock_cursor(conn: Connection, account_id: BankAccountId) -> _Cursor:
-    async with conn.cursor(row_factory=class_row(_Cursor)) as cur:
-        await cur.execute(
-            "SELECT page_key FROM bank_cursor WHERE bank_account_id = %s FOR UPDATE",
-            (account_id,),
-        )
-        return await one_row(cur, f"bank cursor for {account_id}")
+    return await one_row(
+        conn,
+        "SELECT page_key FROM bank_cursor"
+        " WHERE bank_account_id = %(account)s FOR UPDATE",
+        {"account": account_id},
+        _Cursor,
+    )
 
 
 # --- the consumer bank_statement_fetch: prepare_fetch, read_page,

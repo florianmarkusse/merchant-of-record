@@ -38,6 +38,7 @@ from typing import Literal, LiteralString
 import httpx2
 import msgspec
 import psycopg
+from postgresql_kit.rows import fetch_all, fetch_one, has_row, maybe_value, one_row
 from psycopg.rows import TupleRow, class_row
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -45,7 +46,6 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from mor.db.connect import SESSION_OPTIONS
-from mor.db.fetch import one_row
 from mor.fakes.hang import Hang
 
 
@@ -123,9 +123,21 @@ def _flavour(request: Request) -> Flavour | None:
     return None
 
 
-def _echo_json(row: tuple[object, ...]) -> dict[str, object]:
-    echo_id, reference, message, state = row
-    return {"id": echo_id, "reference": reference, "message": message, "state": state}
+@dataclass(frozen=True, kw_only=True)
+class _EchoRow:
+    id: str
+    reference: str
+    message: str
+    state: str
+
+
+def _echo_json(row: _EchoRow) -> dict[str, object]:
+    return {
+        "id": row.id,
+        "reference": row.reference,
+        "message": row.message,
+        "state": row.state,
+    }
 
 
 def _error(status: int, code: str) -> JSONResponse:
@@ -135,31 +147,36 @@ def _error(status: int, code: str) -> JSONResponse:
 async def _take_fault(
     conn: FakeConnection, flavour: Flavour, operation: Literal["send", "events"]
 ) -> Fault | None:
-    cur = await conn.execute(
+    taken = await maybe_value(
+        conn,
         """
         DELETE FROM echo_fault
         WHERE seq = (
-          SELECT min(seq) FROM echo_fault WHERE flavour = %s AND operation = %s
+          SELECT min(seq) FROM echo_fault
+          WHERE flavour = %(flavour)s AND operation = %(operation)s
         )
         RETURNING fault::text
         """,
-        (flavour, operation),
+        {"flavour": flavour, "operation": operation},
+        str,
     )
-    row = await cur.fetchone()
-    if row is None:
-        return None
-    fault = row[0]
-    assert fault in ("fail_500", "fail_500_after_work", "timeout_after_work", "refuse")
-    return fault
+    match taken:
+        case None:
+            return None
+        case "fail_500" | "fail_500_after_work" | "timeout_after_work" | "refuse":
+            return taken
+        case _:
+            raise AssertionError(f"unknown fault {taken!r}")
 
 
 async def _known_key(conn: FakeConnection, flavour: Flavour, key: str | None) -> bool:
     if flavour != "keyed" or key is None:
         return False
-    cur = await conn.execute(
-        "SELECT 1 FROM echo WHERE flavour = 'keyed' AND idempotency_key = %s", (key,)
+    return await has_row(
+        conn,
+        "SELECT 1 FROM echo WHERE flavour = 'keyed' AND idempotency_key = %(key)s",
+        {"key": key},
     )
-    return await cur.fetchone() is not None
 
 
 async def handle_send(request: Request, database_url: str, hang: Hang) -> Response:
@@ -186,36 +203,39 @@ async def handle_send(request: Request, database_url: str, hang: Hang) -> Respon
 
         # Insert first; for `keyed`, a conflict on the key means it was
         # seen before, and the first echo is the answer.
-        cur = await conn.execute(
+        row = await fetch_one(
+            conn,
             """
             INSERT INTO echo
               (id, flavour, vendor_account, reference, idempotency_key,
                message, state, created_at)
-            VALUES (%s, %s, %s, %s, %s, %s, 'live', %s)
+            VALUES (%(id)s, %(flavour)s, %(account)s, %(reference)s, %(key)s,
+                    %(message)s, 'live', %(now)s)
             ON CONFLICT (idempotency_key) WHERE flavour = 'keyed' DO NOTHING
             RETURNING id, reference, message, state::text
             """,
-            (
-                f"echo_{uuid.uuid4().hex}",
-                flavour,
-                account,
-                body.reference,
-                key if flavour == "keyed" else None,
-                body.message,
-                datetime.now(UTC),
-            ),
+            {
+                "id": f"echo_{uuid.uuid4().hex}",
+                "flavour": flavour,
+                "account": account,
+                "reference": body.reference,
+                "key": key if flavour == "keyed" else None,
+                "message": body.message,
+                "now": datetime.now(UTC),
+            },
+            _EchoRow,
         )
-        row = await cur.fetchone()
         status = 201
         if row is None:
-            cur = await conn.execute(
+            row = await one_row(
+                conn,
                 """
                 SELECT id, reference, message, state::text FROM echo
-                WHERE flavour = 'keyed' AND idempotency_key = %s
+                WHERE flavour = 'keyed' AND idempotency_key = %(key)s
                 """,
-                (key,),
+                {"key": key},
+                _EchoRow,
             )
-            row = await one_row(cur, f"keyed echo {key}")
             status = 200
         await conn.commit()
 
@@ -234,15 +254,21 @@ async def handle_find(request: Request, database_url: str) -> Response:
     if reference is None:
         return _error(400, "reference_required")
     async with await _connect(database_url) as conn:
-        cur = await conn.execute(
+        rows = await fetch_all(
+            conn,
             """
             SELECT id, reference, message, state::text FROM echo
-            WHERE flavour = %s AND vendor_account = %s AND reference = %s
+            WHERE flavour = %(flavour)s AND vendor_account = %(account)s
+              AND reference = %(reference)s
             ORDER BY created_at, id
             """,
-            (flavour, request.path_params["account"], reference),
+            {
+                "flavour": flavour,
+                "account": request.path_params["account"],
+                "reference": reference,
+            },
+            _EchoRow,
         )
-        rows = await cur.fetchall()
     echoes: list[dict[str, object]] = []
     for row in rows:
         echoes.append(_echo_json(row))
@@ -254,15 +280,20 @@ async def handle_cancel(request: Request, database_url: str) -> Response:
     if flavour != "cancellable":
         return _error(404, "not_supported")
     async with await _connect(database_url) as conn:
-        cur = await conn.execute(
+        row = await fetch_one(
+            conn,
             """
             UPDATE echo SET state = 'cancelled'
-            WHERE flavour = 'cancellable' AND vendor_account = %s AND id = %s
+            WHERE flavour = 'cancellable' AND vendor_account = %(account)s
+              AND id = %(echo)s
             RETURNING id, reference, message, state::text
             """,
-            (request.path_params["account"], request.path_params["echo_id"]),
+            {
+                "account": request.path_params["account"],
+                "echo": request.path_params["echo_id"],
+            },
+            _EchoRow,
         )
-        row = await cur.fetchone()
         await conn.commit()
     if row is None:
         return _error(404, "unknown_echo")
@@ -557,6 +588,11 @@ async def handle_cut_report(request: Request, database_url: str) -> Response:
     return JSONResponse({"name": name, "events": len(rows)})
 
 
+@dataclass(frozen=True)
+class _ReportName:
+    name: str
+
+
 async def handle_list_reports(
     request: Request, database_url: str, hang: Hang
 ) -> Response:
@@ -569,21 +605,26 @@ async def handle_list_reports(
         await conn.commit()
         if fault in ("fail_500", "fail_500_after_work"):
             return _error(500, "internal_error")
-        cur = await conn.execute(
+        rows = await fetch_all(
+            conn,
             """
             SELECT name FROM echo_report
-            WHERE flavour = %s AND vendor_account = %s AND name > %s
+            WHERE flavour = %(flavour)s AND vendor_account = %(account)s
+              AND name > %(after)s
             ORDER BY name
             """,
-            (flavour, request.path_params["account"], after),
+            {
+                "flavour": flavour,
+                "account": request.path_params["account"],
+                "after": after,
+            },
+            _ReportName,
         )
-        rows = await cur.fetchall()
     if fault == "timeout_after_work":
         await hang()
     names: list[str] = []
-    for (name,) in rows:
-        assert isinstance(name, str)
-        names.append(name)
+    for row in rows:
+        names.append(row.name)
     return JSONResponse({"reports": names})
 
 
@@ -598,20 +639,24 @@ async def handle_get_report(
         await conn.commit()
         if fault in ("fail_500", "fail_500_after_work"):
             return _error(500, "internal_error")
-        cur = await conn.execute(
+        body = await maybe_value(
+            conn,
             """
             SELECT body FROM echo_report
-            WHERE flavour = %s AND vendor_account = %s AND name = %s
+            WHERE flavour = %(flavour)s AND vendor_account = %(account)s
+              AND name = %(name)s
             """,
-            (flavour, request.path_params["account"], request.path_params["name"]),
+            {
+                "flavour": flavour,
+                "account": request.path_params["account"],
+                "name": request.path_params["name"],
+            },
+            str,
         )
-        row = await cur.fetchone()
-    if row is None:
+    if body is None:
         return _error(404, "unknown_report")
     if fault == "timeout_after_work":
         await hang()
-    body = row[0]
-    assert isinstance(body, str)
     return Response(body, media_type="text/csv")
 
 

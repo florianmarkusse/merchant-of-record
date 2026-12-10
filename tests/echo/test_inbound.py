@@ -11,12 +11,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from messaging_kit.outcome import Deferred, Failed, RunResult
+from postgresql_kit.rows import one_value
 
 import mor.fakes.echo
 from mor.audit import Actor, ActorKind
 from mor.config import Environment, Settings
 from mor.db.connect import Connection, connect, transaction
-from mor.db.fetch import one_value
 from mor.echo.flow import create_echo_account, create_echo_job
 from mor.echo.inbound import JobNotFound, record_manual_event, store_inbox
 from mor.echo.port import EchoProvider, EventKind, EventMode
@@ -101,8 +101,8 @@ async def _echoed_job(setup: Setup, account_id: uuid.UUID) -> tuple[uuid.UUID, s
     async with await connect(setup.url) as conn:
         vendor_echo_id = await one_value(
             conn,
-            "SELECT vendor_echo_id FROM echo_job WHERE id = %s",
-            (job_id,),
+            "SELECT vendor_echo_id FROM echo_job WHERE id = %(job)s",
+            {"job": job_id},
             str,
         )
     return job_id, vendor_echo_id
@@ -327,9 +327,9 @@ async def _scheduled_polls(setup: Setup, job_id: uuid.UUID) -> int:
     async with await connect(setup.url) as conn:
         return await one_value(
             conn,
-            "SELECT count(*) FROM outbox_delivery WHERE aggregate_id = %s"
+            "SELECT count(*) FROM outbox_delivery WHERE aggregate_id = %(job)s"
             " AND consumer = 'echo_poll' AND handled_at IS NULL",
-            (job_id,),
+            {"job": job_id},
             int,
         )
 

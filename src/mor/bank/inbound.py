@@ -15,13 +15,13 @@ import random
 from datetime import datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome
+from postgresql_kit.rows import has_row, one_value
 
 from mor.audit import Actor, ActorKind
 from mor.bank import registry
 from mor.bank.accounts import read_bank_account
 from mor.bank.entries import bank_entry
 from mor.db.connect import Connection
-from mor.db.fetch import one_value
 from mor.ids import BankAccountId, BankEntryId, BankInboxId, new_uuid7
 from mor.ledger.store import record_entry
 from mor.messaging.facts import BankEntryReceivedV1, BankInboxStoredV1
@@ -44,16 +44,23 @@ async def store_inbox(
     """Keep the raw bytes, nothing decoded, with the fact that starts the
     decoding. Insert, and a conflict means stored already. Never commits."""
     inbox_id = BankInboxId(new_uuid7(now, rng))
-    cur = await conn.execute(
+    inserted = await has_row(
+        conn,
         """
         INSERT INTO bank_inbox (id, bank_account_id, body_sha256, body, received_at)
-        VALUES (%s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(account)s, %(body_sha256)s, %(body)s, %(now)s)
         ON CONFLICT (bank_account_id, body_sha256) DO NOTHING
         RETURNING id
         """,
-        (inbox_id, account_id, body_sha256(body), body, now),
+        {
+            "id": inbox_id,
+            "account": account_id,
+            "body_sha256": body_sha256(body),
+            "body": body,
+            "now": now,
+        },
     )
-    if await cur.fetchone() is None:
+    if not inserted:
         return AlreadyStored()
     await append_fact(
         conn,
@@ -74,7 +81,7 @@ async def decode_inbox(
     account_id = stored_fact.bank_account_id
     inbox_id = stored_fact.inbox_id
     body = await one_value(
-        conn, "SELECT body FROM bank_inbox WHERE id = %s", (inbox_id,), bytes
+        conn, "SELECT body FROM bank_inbox WHERE id = %(id)s", {"id": inbox_id}, bytes
     )
     account = await read_bank_account(conn, account_id)
     assert account is not None, f"no bank account {account_id}"
@@ -87,41 +94,48 @@ async def decode_inbox(
         await conn.execute(
             """
             INSERT INTO bank_balance_shown (bank_account_id, inbox_id, balance_minor)
-            VALUES (%s, %s, %s)
+            VALUES (%(account)s, %(inbox)s, %(balance_minor)s)
             ON CONFLICT (bank_account_id) DO UPDATE
             SET inbox_id = excluded.inbox_id,
                 balance_minor = excluded.balance_minor
             WHERE bank_balance_shown.inbox_id < excluded.inbox_id
             """,
-            (account_id, inbox_id, transactions[-1].balance_after.amount_minor),
+            {
+                "account": account_id,
+                "inbox": inbox_id,
+                "balance_minor": transactions[-1].balance_after.amount_minor,
+            },
         )
     for transaction in transactions:
         entry_id = BankEntryId(new_uuid7(now, rng))
-        cur = await conn.execute(
+        inserted = await has_row(
+            conn,
             """
             INSERT INTO bank_entry
               (id, bank_account_id, vendor_entry_id, amount_minor, currency,
                remittance, counterparty, booked_on, balance_after_minor,
                inbox_id, recorded_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%(id)s, %(account)s, %(vendor_entry_id)s, %(amount_minor)s,
+                    %(currency)s, %(remittance)s, %(counterparty)s, %(booked_on)s,
+                    %(balance_after_minor)s, %(inbox)s, %(now)s)
             ON CONFLICT (bank_account_id, vendor_entry_id) DO NOTHING
             RETURNING id
             """,
-            (
-                entry_id,
-                account_id,
-                transaction.vendor_entry_id,
-                transaction.amount.amount_minor,
-                transaction.amount.currency,
-                transaction.remittance,
-                transaction.counterparty,
-                transaction.booked_on,
-                transaction.balance_after.amount_minor,
-                inbox_id,
-                now,
-            ),
+            {
+                "id": entry_id,
+                "account": account_id,
+                "vendor_entry_id": transaction.vendor_entry_id,
+                "amount_minor": transaction.amount.amount_minor,
+                "currency": transaction.amount.currency,
+                "remittance": transaction.remittance,
+                "counterparty": transaction.counterparty,
+                "booked_on": transaction.booked_on,
+                "balance_after_minor": transaction.balance_after.amount_minor,
+                "inbox": inbox_id,
+                "now": now,
+            },
         )
-        if await cur.fetchone() is None:
+        if not inserted:
             continue  # listed before: stored and booked then
         await record_entry(
             conn,

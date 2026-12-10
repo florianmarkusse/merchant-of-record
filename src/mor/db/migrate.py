@@ -18,11 +18,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.config import load_settings
 from mor.db.connect import Connection, connect, transaction
-from mor.db.fetch import one_value
 
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "migrations"
@@ -134,7 +134,7 @@ async def migrate(
         conn,
         "SELECT datlocprovider::text || ' ' || coalesce(datlocale, datcollate)"
         " FROM pg_database WHERE datname = current_database()",
-        None,
+        {},
         str,
     )
     if locale != "b C.UTF-8":
