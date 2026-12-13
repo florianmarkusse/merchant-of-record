@@ -233,7 +233,7 @@ wheels = [
 [[package]]
 name = "conventions-core"
 version = "0.1.0"
-source = { editable = "../conventions/conventions-core" }
+source = { editable = "/home/florian/Desktop/conventions/conventions-core" }
 
 [[package]]
 name = "cssselect2"
@@ -716,6 +716,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "ast-grep-cli" },
+    { name = "conventions-core" },
     { name = "fuzz-check", extra = ["postgresql"] },
     { name = "hypothesis" },
     { name = "module-state" },
@@ -748,6 +749,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "ast-grep-cli", specifier = ">=0.51.3" },
+    { name = "conventions-core", editable = "/home/florian/Desktop/conventions/conventions-core" },
     { name = "fuzz-check", extras = ["postgresql"], editable = "/home/florian/Desktop/conventions/fuzz-check" },
     { name = "hypothesis", specifier = ">=6.170.32" },
     { name = "module-state", editable = "/home/florian/Desktop/conventions/module-state" },
@@ -1305,11 +1307,15 @@ name = "typed-checks"
 version = "0.1.0"
 source = { editable = "/home/florian/Desktop/conventions/typed-checks" }
 dependencies = [
+    { name = "conventions-core" },
     { name = "mypy" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "mypy", specifier = "==2.4.1" }]
+requires-dist = [
+    { name = "conventions-core", editable = "../conventions/conventions-core" },
+    { name = "mypy", specifier = "==2.4.1" },
+]
 
 [[package]]
 name = "typing-extensions"

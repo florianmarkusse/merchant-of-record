@@ -8,8 +8,7 @@ from typing import Literal, LiteralString
 import httpx2
 import psycopg
 from postgresql_kit.rows import one_value
-from starlette.applications import Starlette
-from starlette.types import Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 import mor.fakes.app
 import mor.web.main
@@ -189,7 +188,7 @@ class Wired:
     code reaches vendors (through `network`, which can refuse); the fakes'
     webhooks come back into our app through their own client."""
 
-    app: Starlette
+    app: ASGIApp
     http: httpx2.AsyncClient
     network: RefusingTransport
     control: httpx2.AsyncClient  # test control: bypasses the refusing network
@@ -202,7 +201,7 @@ def wire(
 ) -> Wired:
     # Our app mounts the fakes and the fakes post webhooks to our app: the
     # fakes' client forwards to an app that exists only a line later.
-    built: list[Starlette] = []
+    built: list[ASGIApp] = []
 
     async def our_app(scope: Scope, receive: Receive, send: Send) -> None:
         await built[0](scope, receive, send)

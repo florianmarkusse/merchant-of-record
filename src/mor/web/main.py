@@ -12,12 +12,11 @@ from datetime import datetime
 
 import httpx2
 from starlette.applications import Starlette
-from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
-from starlette.types import Lifespan
+from starlette.types import ASGIApp, Lifespan
 
 import mor.psp.registry
 from mor.config import Environment, Settings
@@ -59,7 +58,7 @@ def make_app(
     clock: Callable[[], datetime],
     make_rng: Callable[[], random.Random],
     lifespan: Lifespan[Starlette] | None = None,
-) -> Starlette:
+) -> ASGIApp:
     """`clock` gives the current time, aware UTC: `datetime.now(UTC)` when
     serving, a controlled one in tests, so time is an argument here too;
     `make_rng` gives a request its random source the same way."""
@@ -330,8 +329,7 @@ def make_app(
         )
         routes.extend(fakes.app.routes)
     header = csp.policy(mor.psp.registry.browser_origins(settings))
-    return Starlette(
-        routes=routes,
-        middleware=[Middleware(csp.with_policy, header=header)],
-        lifespan=lifespan,
+    return csp.with_policy(
+        Starlette(routes=routes, lifespan=lifespan),
+        header=header,
     )

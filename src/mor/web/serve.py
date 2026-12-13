@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 import httpx2
 import uvicorn
 from starlette.applications import Starlette
+from starlette.types import ASGIApp
 
 import mor.fakes.app
 from mor.config import Environment, load_settings
@@ -42,7 +43,7 @@ def _rng() -> random.Random:
     return random.SystemRandom()
 
 
-def create_app() -> Starlette:
+def create_app() -> ASGIApp:
     """uvicorn's app factory: settings from the environment, and the
     outgoing client closed when the app shuts down."""
     settings = load_settings(os.environ)

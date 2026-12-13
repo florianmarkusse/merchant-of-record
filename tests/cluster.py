@@ -11,7 +11,6 @@ bytes). It keeps running between runs, and a reboot stops it.
     "$(pg_config --bindir)"/pg_ctl stop -D .pgtest
 """
 
-import fcntl
 import hashlib
 import os
 import re
@@ -24,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, LiteralString, cast
 
+import conventions_core.process_lock
 import psycopg
 import pytest
 from _pytest.capture import CaptureManager
@@ -35,7 +35,6 @@ CHECKOUT = Path(__file__).resolve().parent.parent
 DATA = CHECKOUT / ".pgtest"
 # initdb fills this one, which then becomes DATA: one cut short is no DATA.
 NEW_DATA = CHECKOUT / ".pgtest.new"
-SETUP_LOCK = CHECKOUT / ".pgtest.lock"
 SERVER_LOG = DATA / "server.log"
 SOCKETS = (
     Path(os.environ["XDG_RUNTIME_DIR"])
@@ -237,8 +236,7 @@ def ensure_cluster() -> None:
     version, and started, unless it answers. Two runs at once take turns on
     a file lock, which the kernel frees when a run dies."""
     bin_dir = Path(_run("pg_config", "--bindir").strip())
-    with SETUP_LOCK.open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with conventions_core.process_lock.exclusive(DATA):
         version = DATA / "PG_VERSION"
         if DATA.exists() and version.read_text().strip() != _installed_major(bin_dir):
             if _postmaster() is not None:

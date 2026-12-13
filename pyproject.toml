@@ -67,6 +67,7 @@ pythonpath = ["."]
 [dependency-groups]
 dev = [
     "ast-grep-cli>=0.51.3",
+    "conventions-core",
     "fuzz-check[postgresql]",
     "hypothesis>=6.170.32",
     "module-state",
@@ -94,6 +95,7 @@ no-binary-package = ["mypy"]
 # and the NewType-flow check (tests/test_typed_checks.py).
 # An absolute path: uv expands no `~`, and the soak's worktree lies elsewhere.
 row-order = { path = "/home/florian/Desktop/conventions", editable = true }
+conventions-core = { path = "/home/florian/Desktop/conventions/conventions-core", editable = true }
 module-state = { path = "/home/florian/Desktop/conventions/module-state", editable = true }
 schema-check = { path = "/home/florian/Desktop/conventions/schema-check", editable = true }
 fuzz-check = { path = "/home/florian/Desktop/conventions/fuzz-check", editable = true }
