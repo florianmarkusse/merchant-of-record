@@ -25,7 +25,8 @@ import tests.cluster
 
 
 REPO = Path(__file__).resolve().parent.parent
-DATABASE_URL = tests.cluster.url("mor_smoke")
+SMOKE_DB = tests.cluster.SMOKE_DB
+DATABASE_URL = tests.cluster.url(SMOKE_DB)
 PORT = 8742
 SELF_URL = f"http://127.0.0.1:{PORT}"
 ENV = {
@@ -58,8 +59,8 @@ def _run(*args: str) -> str:
 
 def _recreate_database() -> None:
     with psycopg.connect(tests.cluster.ADMIN_URL, autocommit=True) as admin:
-        admin.execute("DROP DATABASE IF EXISTS mor_smoke WITH (FORCE)")
-        admin.execute("CREATE DATABASE mor_smoke")
+        admin.execute(f"DROP DATABASE IF EXISTS {SMOKE_DB} WITH (FORCE)")
+        admin.execute(f"CREATE DATABASE {SMOKE_DB}")
 
 
 def _wait_for(log: Path, ready: str, process: subprocess.Popen[bytes]) -> None:
@@ -77,7 +78,9 @@ def _wait_for(log: Path, ready: str, process: subprocess.Popen[bytes]) -> None:
 def smoke_cluster(request: pytest.FixtureRequest) -> Iterator[None]:
     """The checkout's cluster, started, and `mor_smoke` held by this run."""
     tests.cluster.ensure_cluster()
-    with tests.cluster.only_run(tests.cluster.SMOKE_LOCK, request.config):
+    with tests.cluster.only_run(
+        tests.cluster.SMOKE_LOCK, request.config, databases=(SMOKE_DB,)
+    ):
         yield
 
 

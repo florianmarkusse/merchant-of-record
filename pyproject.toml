@@ -74,6 +74,7 @@ dev = [
     "playwright>=1.65.2",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
+    "pytest-xdist>=3.9.0",
     "row-order[postgresql]",
     "ruff>=0.17.6",
     "schema-check[messages,postgresql]",
@@ -217,7 +218,6 @@ one-task-at-a-time = [
 rows-through-one-place = [
     "tests/bank/test_bank.py",
     "tests/carriers/test_shipping_price_lookups.py",
-    "tests/cluster.py",
     "tests/concurrent/test_shipment_runs.py",
     "tests/db/test_connect.py",
     "tests/db/test_enums.py",

@@ -32,9 +32,9 @@ from mor.messaging.worker import (
 
 
 # The suite's own databases on the checkout's test cluster, dropped and
-# recreated by every run.
-TEST_URL = tests.cluster.url("mor_test")
-SCRATCH_URL = tests.cluster.url("mor_test_migrations")
+# recreated by every run (isolated per pytest-xdist worker when set).
+TEST_URL = tests.cluster.url(tests.cluster.TEST_DB)
+SCRATCH_URL = tests.cluster.url(tests.cluster.SCRATCH_DB)
 
 
 async def empty_tables(database_url: str) -> None:
