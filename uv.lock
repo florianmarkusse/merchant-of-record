@@ -1157,6 +1157,7 @@ dev = [
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-xdist", specifier = ">=3.9.0" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "schema-check", extras = ["messages"], editable = "../conventions/schema-check" },
     { name = "sqlite-kit", editable = "../conventions/sqlite-kit" },
