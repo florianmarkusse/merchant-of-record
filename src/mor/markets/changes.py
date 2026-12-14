@@ -266,7 +266,11 @@ def value_text(value: object) -> str:
                 return agreement
             return f"{agreement} (needs {', '.join(sorted(needs))})"
         case Scope(country=country, group=group):
-            return country or group or "none"
+            if country:
+                return str(country)
+            if group:
+                return str(group)
+            return "none"
         case _:
             return str(value)
 
