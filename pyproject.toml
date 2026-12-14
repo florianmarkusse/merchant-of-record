@@ -153,6 +153,10 @@ no-sql-composition = [
     "tests/conftest.py::_recreate_test_database",
     "tests_browser/conftest.py::_recreate_database",
 ]
+inline-suppression = [
+    "tests/ledger/test_entry.py::test_naive_or_non_utc_timestamps_are_refused",
+    "tests/money/test_amount.py::test_money_refuses_a_float_amount",
+]
 
 # What docs/plan-conventions.md still converts; the lists only shrink.
 [tool.conventions.ignores]
