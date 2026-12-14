@@ -232,19 +232,17 @@ class LockedLine:
     settled_at: datetime
 
 
-_LINE_SELECT = """
-    SELECT l.id, l.account_id, l.vendor_line_id, l.type, l.vendor_type,
-           l.provider_payment_id, l.our_reference, l.currency,
-           l.gross_numerator, l.gross_denominator, l.fee_minor, l.state,
-           l.settled_at
-    FROM settlement_line l
-"""
-
-
 async def lock_line(conn: Connection, line_id: SettlementLineId) -> LockedLine:
     return await one_row(
         conn,
-        _LINE_SELECT + " WHERE l.id = %(line)s FOR UPDATE OF l",
+        """
+        SELECT l.id, l.account_id, l.vendor_line_id, l.type, l.vendor_type,
+               l.provider_payment_id, l.our_reference, l.currency,
+               l.gross_numerator, l.gross_denominator, l.fee_minor, l.state,
+               l.settled_at
+        FROM settlement_line l
+        WHERE l.id = %(line)s FOR UPDATE OF l
+        """,
         {"line": line_id},
         LockedLine,
     )
@@ -259,9 +257,16 @@ async def _lock_pending_lines(
     decides, and a PSP's ids need not sort by when they were made."""
     async with conn.cursor(row_factory=class_row(LockedLine)) as cur:
         await cur.execute(
-            _LINE_SELECT + " WHERE l.attempt_id = %(attempt)s"
-            " AND l.state IN ('received', 'waiting')"
-            " ORDER BY l.settled_at, l.vendor_line_id, l.account_id FOR UPDATE OF l",
+            """
+            SELECT l.id, l.account_id, l.vendor_line_id, l.type, l.vendor_type,
+                   l.provider_payment_id, l.our_reference, l.currency,
+                   l.gross_numerator, l.gross_denominator, l.fee_minor, l.state,
+                   l.settled_at
+            FROM settlement_line l
+            WHERE l.attempt_id = %(attempt)s
+              AND l.state IN ('received', 'waiting')
+            ORDER BY l.settled_at, l.vendor_line_id, l.account_id FOR UPDATE OF l
+            """,
             {"attempt": attempt_id},
         )
         return await cur.fetchall()
@@ -559,18 +564,16 @@ class LockedPayout:
     rounding_entries: int
 
 
-_PAYOUT_SELECT = """
-    SELECT id, account_id, vendor_payout_id, currency, net_numerator,
-           net_denominator, paid_out_at, booked_at, rounding_minor,
-           rounding_entries
-    FROM settlement_payout
-"""
-
-
 async def lock_payout(conn: Connection, payout_id: SettlementPayoutId) -> LockedPayout:
     return await one_row(
         conn,
-        _PAYOUT_SELECT + " WHERE id = %(payout)s FOR UPDATE",
+        """
+        SELECT id, account_id, vendor_payout_id, currency, net_numerator,
+               net_denominator, paid_out_at, booked_at, rounding_minor,
+               rounding_entries
+        FROM settlement_payout
+        WHERE id = %(payout)s FOR UPDATE
+        """,
         {"payout": payout_id},
         LockedPayout,
     )
@@ -636,9 +639,19 @@ async def lock_payout_by_key(conn: Connection, key: PayoutKey) -> LockedPayout |
     """The payout a key names, under its lock, if it is stored yet."""
     async with conn.cursor(row_factory=class_row(LockedPayout)) as cur:
         await cur.execute(
-            _PAYOUT_SELECT
-            + " WHERE account_id = %s AND vendor_payout_id = %s FOR UPDATE",
-            (key.account_id, key.vendor_payout_id),
+            """
+            SELECT id, account_id, vendor_payout_id, currency, net_numerator,
+                   net_denominator, paid_out_at, booked_at, rounding_minor,
+                   rounding_entries
+            FROM settlement_payout
+            WHERE account_id = %(account_id)s
+              AND vendor_payout_id = %(vendor_payout_id)s
+            FOR UPDATE
+            """,
+            {
+                "account_id": key.account_id,
+                "vendor_payout_id": key.vendor_payout_id,
+            },
         )
         return await cur.fetchone()
 

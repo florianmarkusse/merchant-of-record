@@ -252,9 +252,9 @@ class PaymentFlow(RuleBasedStateMachine):
                 return
             cur = await self.worker.execute(
                 "SELECT id FROM fake_vendor.psp_fake_payment"
-                " WHERE reference = %s AND status = 'requires_action'"
+                " WHERE reference = %(reference)s AND status = 'requires_action'"
                 " ORDER BY id",
-                (str(paid.attempt_id),),
+                {"reference": str(paid.attempt_id)},
             )
             row = await cur.fetchone()
             if row is None:  # a fault ended it, or it is still being made

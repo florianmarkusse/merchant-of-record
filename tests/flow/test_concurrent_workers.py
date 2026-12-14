@@ -332,8 +332,8 @@ def test_a_webhook_is_applied_while_the_capture_call_is_out(
         async with await connect(setup.url) as conn:
             cur = await conn.execute(
                 "SELECT consumer FROM outbox_delivery"
-                " WHERE handled_at IS NULL AND not_before <= %s",
-                (setup.clock[0],),
+                " WHERE handled_at IS NULL AND not_before <= %(now)s",
+                {"now": setup.clock[0]},
             )
             assert await cur.fetchall() == []
         assert await advisory_locks_held(setup.url) == 0

@@ -168,8 +168,12 @@ class ProbeFlow(RuleBasedStateMachine):
             async with transaction(crashing):
                 await crashing.execute(
                     "SELECT 1 FROM outbox_delivery"
-                    " WHERE message_id = %s AND consumer = %s FOR UPDATE",
-                    (candidate.message_id, candidate.consumer),
+                    " WHERE message_id = %(message_id)s"
+                    " AND consumer = %(consumer)s FOR UPDATE",
+                    {
+                        "message_id": candidate.message_id,
+                        "consumer": candidate.consumer,
+                    },
                 )
                 await crash(crashing)
 
@@ -266,9 +270,9 @@ class ProbeFlow(RuleBasedStateMachine):
         cur = await self.worker.cursor(row_factory=class_row(_DeliveryRow)).execute(
             "SELECT d.message_id, d.consumer::text AS consumer, d.aggregate_id"
             " FROM outbox_delivery d"
-            " WHERE (d.handled_at IS NOT NULL) = %s"
+            " WHERE (d.handled_at IS NOT NULL) = %(handled)s"
             " ORDER BY d.seq, d.consumer, d.message_id",
-            (handled,),
+            {"handled": handled},
         )
         deliveries: list[Candidate] = []
         for delivery in await cur.fetchall():

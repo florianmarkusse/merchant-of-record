@@ -428,27 +428,27 @@ class EchoFlow(RuleBasedStateMachine):
                 "vendor",
                 "SELECT e.id, e.state::text, v.kind::text, v.push::text, v.report"
                 " FROM fake_vendor.echo e LEFT JOIN fake_vendor.echo_event v"
-                " ON v.echo_id = e.id WHERE e.reference = %s",
+                " ON v.echo_id = e.id WHERE e.reference = %(id)s",
             ),
             (
                 "recorded",
                 "SELECT vendor_event_id, kind::text, source::text, inbox_id"
-                " FROM echo_job_event WHERE echo_job_id = %s::uuid",
+                " FROM echo_job_event WHERE echo_job_id = %(id)s::uuid",
             ),
             (
                 "job",
                 "SELECT state::text, vendor_status::text, vendor_echo_id"
-                " FROM echo_job WHERE id = %s::uuid",
+                " FROM echo_job WHERE id = %(id)s::uuid",
             ),
             (
                 "inbox",
                 "SELECT i.mode::text, convert_from(i.body, 'UTF8') FROM echo_inbox i"
                 " JOIN echo_job j ON j.account_id = i.account_id"
-                " WHERE j.id = %s::uuid",
+                " WHERE j.id = %(id)s::uuid",
             ),
         ]
         for label, query in queries:
-            cur = await self.worker.execute(query, (str(job_id),))
+            cur = await self.worker.execute(query, {"id": str(job_id)})
             parts.append(f"{label}: {await cur.fetchall()}")
         parts.append(f"manual: {sorted(self.manual[job_id])}")
         return "; ".join(parts)
@@ -542,8 +542,8 @@ class EchoFlow(RuleBasedStateMachine):
     async def _echo_counts(self, live_only: bool) -> dict[uuid.UUID, int]:
         cur = await self.worker.execute(
             "SELECT reference, count(*) FROM fake_vendor.echo"
-            " WHERE NOT %s OR state = 'live' GROUP BY reference",
-            (live_only,),
+            " WHERE NOT %(live_only)s OR state = 'live' GROUP BY reference",
+            {"live_only": live_only},
         )
         counts: dict[uuid.UUID, int] = {}
         for reference, count in await cur.fetchall():

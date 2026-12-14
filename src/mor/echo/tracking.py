@@ -84,8 +84,8 @@ async def lock_tracked_job(conn: Connection, job_id: uuid.UUID) -> TrackedJob:
     async with conn.cursor(row_factory=class_row(TrackedJob)) as cur:
         await cur.execute(
             "SELECT id, account_id, vendor_status FROM echo_job"
-            " WHERE id = %s FOR UPDATE",
-            (job_id,),
+            " WHERE id = %(job_id)s FOR UPDATE",
+            {"job_id": job_id},
         )
         job = await cur.fetchone()
     if job is None:

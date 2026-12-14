@@ -145,6 +145,14 @@ locked-row-made-by-its-lock = [
     "src/mor/payments/attempts.py::lock_attempt",
     "src/mor/payments/attempts.py::record_payment",
 ]
+# Per-worker pytest-xdist smoke database (`DROP/CREATE DATABASE {SMOKE_DB}`):
+# PostgreSQL DDL cannot take SQL parameters.
+no-sql-composition = [
+    "tests/conftest.py::_recreate_scratch_database",
+    "tests/conftest.py::_recreate_scratch_database_sorting_by_libc",
+    "tests/conftest.py::_recreate_test_database",
+    "tests_browser/conftest.py::_recreate_database",
+]
 
 # What docs/plan-conventions.md still converts; the lists only shrink.
 [tool.conventions.ignores]

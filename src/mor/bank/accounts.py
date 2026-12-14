@@ -91,25 +91,34 @@ async def create_bank_account(
     )
 
 
-_SELECT = """
-    SELECT id, name, provider, kind, base_url, timeout_ms, external_ref,
-           currency, statement_interval_s
-    FROM bank_account
-"""
-
-
 async def read_bank_account(
     conn: Connection, account_id: BankAccountId
 ) -> BankAccount | None:
     async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
-        await cur.execute(_SELECT + " WHERE id = %s", (account_id,))
+        await cur.execute(
+            """
+            SELECT id, name, provider, kind, base_url, timeout_ms, external_ref,
+                   currency, statement_interval_s
+            FROM bank_account
+            WHERE id = %s
+            """,
+            (account_id,),
+        )
         row = await cur.fetchone()
     return None if row is None else _account(row)
 
 
 async def bank_account_by_name(conn: Connection, name: str) -> BankAccount | None:
     async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
-        await cur.execute(_SELECT + " WHERE name = %s", (name,))
+        await cur.execute(
+            """
+            SELECT id, name, provider, kind, base_url, timeout_ms, external_ref,
+                   currency, statement_interval_s
+            FROM bank_account
+            WHERE name = %s
+            """,
+            (name,),
+        )
         row = await cur.fetchone()
     return None if row is None else _account(row)
 
