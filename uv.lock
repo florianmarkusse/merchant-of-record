@@ -1309,12 +1309,16 @@ source = { editable = "/home/florian/Desktop/conventions/typed-checks" }
 dependencies = [
     { name = "conventions-core" },
     { name = "mypy" },
+    { name = "row-order" },
+    { name = "schema-check" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "conventions-core", editable = "../conventions/conventions-core" },
     { name = "mypy", specifier = "==2.4.1" },
+    { name = "row-order", editable = "../conventions" },
+    { name = "schema-check", editable = "../conventions/schema-check" },
 ]
 
 [[package]]
