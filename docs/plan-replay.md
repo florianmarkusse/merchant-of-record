@@ -71,9 +71,11 @@ but echo's runs twice on the soak's seed, and the two traces must be equal.
 
 ## Parallel runs
 
-`tests/scheduler.py`: one statement or fake call at a time, in an order
-Hypothesis draws. The conventions describe tasks, gate, step, pause, pick
-and deadlocks. What is particular here:
+The shared `fuzz_check.postgresql_scheduler`, not built yet
+(`~/Desktop/conventions/docs/plan-postgresql-scheduler.md`): one
+statement or fake call at a time, in an order Hypothesis draws. The
+conventions describe tasks, gate, step, pause, pick and deadlocks. What is
+particular here, and what that plan's design starts from:
 
 - **Where the gate sits.** On the connection, not the cursor. A cursor
   subclass sees statements but not `COMMIT`, `ROLLBACK` or a transaction's
@@ -82,10 +84,7 @@ and deadlocks. What is particular here:
   `AsyncConnection.wait` (probed on our psycopg, 30-Nov-2026: a cursor
   subclass saw the `execute` only, `wait` saw it, the commit and both ends
   of `transaction()`). So a test-only subclass overrides `wait`.
-- **How a run gets it.** `postgresql_kit.connection.connect` looks up
-  its module's `AsyncConnection` (psycopg's) when it connects, so the
-  run puts the gated class there for its length: the library replaced,
-  none of our code patched or changed.
+- **How a run gets it** is the shared plan's to decide.
 - **Tasks.** The eight workers, the driver and the monitor are the tasks.
   A web request or a fake runs inside the task that called it (in-process
   HTTP), with its own connection; a task whose own two connections block
@@ -103,11 +102,6 @@ and deadlocks. What is particular here:
   what a crashed run left paused only under the run lock
   (`plan-conventions.md`, step 5).
 
-The schedulers of news-check and profile-manager give the structure
-(tasks, pick, step list). They are SQLite's, so the pause (`SIGSTOP`,
-`pg_blocking_pids`) has no code to start from; it is built and checked
-first, alone, with two tasks and one lock.
-
 **Checks.** The planted bugs: `carrier_event_unmatched` routed to nothing,
 and the effect's advisory lock dropped, each found within the normal
 budget and replayed twice with the same steps. Two locks in opposite order
@@ -117,7 +111,6 @@ reach table as now, and the soak budget measured again.
 
 ## Costs
 
-- About 400 lines of test code.
 - A run is slower: statements no longer overlap. One at a time with real
   lock waits still gives every interleaving of whole statements; what it
   gives up is two statements inside the server at once, such as a race

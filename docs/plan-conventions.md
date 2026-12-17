@@ -8,8 +8,9 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 ## Where this stands
 
 Steps 1 to 4 are built and pushed; nothing is deployed, there is no server.
-**Next: step 5a, the scheduler's pause and first run (step 5 is three
-sessions, below).** Tier: heavy.
+**Next: step 5a, which waits on the shared scheduler**
+(`~/Desktop/conventions/docs/plan-postgresql-scheduler.md`, shared with
+`recruitment`; its first step is a design the user replies to).
 
 - Not done from here: `recruitment` gets the two test cluster rules of
   `postgresql.md` when that project is next updated (its
@@ -381,13 +382,14 @@ shared `one-task-at-a-time` holds what is left: its `ignores` in
 goes onto the scheduler or is pinned as a two-connection test, and leaves
 the list; the scheduler's own tests stay on it.
 
-Step 5 is three sessions, each ending with `/handoff`:
+The scheduler itself is built once, in the conventions
+(`~/Desktop/conventions/docs/plan-postgresql-scheduler.md`), as
+`fuzz_check.postgresql_scheduler`; that plan lists what this project needs
+from it. Step 5 is three sessions, each ending with `/handoff`:
 
-- **5a: the pause and the scheduler alone.** The `SIGSTOP` and
-  `pg_blocking_pids` pause, built and checked with two tasks and one lock
-  (`plan-replay.md`, Parallel runs), then the gated connection class and
-  `tests/scheduler.py`. Tier: heavy — concurrency, a first of its kind
-  with no code to start from, and shared with the conventions.
+- **5a: adopt the shared scheduler.** Once that plan's step 3 is done: one
+  run of two of our tasks on it, on `tests/cluster.py`'s database. Tier:
+  standard — it uses a built package.
 - **5b: the shipment run onto it.** The fake PSP's webhook change, the
   two `tests/cluster.py` changes below, and `tests/concurrent/run.py`
   moved onto the scheduler with its planted bugs found and replayed.
