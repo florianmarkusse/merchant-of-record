@@ -96,11 +96,6 @@ Slices of their own, placed when needed:
   (`plan-messaging.md` §12).
 - `src/mor/markets/source.py` decoded with msgspec structs instead of
   hand-parsed files with `isinstance` checks.
-- **To decide**: reflection in `src/mor/markets/changes.py`, which
-  compares 17 record types field by field with `getattr` for the market
-  change report. Explicit field lists per record (about 200 lines, with a
-  test that each list names every field), or a documented exception.
-  No ast-grep rule until decided.
 - The payment fuzzer could meet an earlier attempt's end again while a
   second attempt is open, a case that can hide a bug; a reach milestone for it
   would show the soak reaching it.

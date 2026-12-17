@@ -6,12 +6,13 @@ are inserted above it. A changed row lists only the fields that changed,
 written as people read them (9%, 400.00 SGD, 01-Jul-2026)."""
 
 from collections.abc import Callable, Hashable, Sequence
-from dataclasses import fields, is_dataclass
+from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 from fractions import Fraction
 
 from mor.dates import format_day
+from mor.ids import CountryCode, GroupCode
 from mor.markets.records import (
     Base,
     CardRate,
@@ -55,29 +56,79 @@ def describe_changes(old: MarketSet | None, new: MarketSet) -> list[str]:
             f" {len(new.fees)} fee rules"
         ]
     lines: list[str] = []
-    lines.extend(_table("category", old.categories, new.categories, _category_key))
-    lines.extend(_table("country", old.countries, new.countries, _country_key))
-    lines.extend(_table("group", old.groups, new.groups, _group_key))
-    lines.extend(_table("landed rate", old.landed_rates, new.landed_rates, _landed_key))
     lines.extend(
-        _table("registration", old.registrations, new.registrations, _registration_key)
+        _table(
+            "category", old.categories, new.categories, _category_key, _category_fields
+        )
     )
-    lines.extend(_table("FX rate", old.fx_rates, new.fx_rates, _fx_key))
-    lines.extend(_table("HS rate", old.hs_rates, new.hs_rates, _hs_key))
     lines.extend(
-        _table("duty source", old.duty_sources, new.duty_sources, _duty_source_key)
+        _table("country", old.countries, new.countries, _country_key, _country_fields)
     )
-    lines.extend(_table("service", old.services, new.services, _service_key))
-    lines.extend(_table("rate card", old.rate_cards, new.rate_cards, _card_key))
-    lines.extend(_table("zone", old.zones, new.zones, _zone_key))
-    lines.extend(_table("weight rate", old.rates, new.rates, _card_rate_key))
-    lines.extend(_table("surcharge", old.surcharges, new.surcharges, _surcharge_key))
-    lines.extend(_table("transit", old.transit, new.transit, _transit_key))
+    lines.extend(_table("group", old.groups, new.groups, _group_key, _group_fields))
     lines.extend(
-        _table("restriction", old.restrictions, new.restrictions, _restriction_key)
+        _table(
+            "landed rate",
+            old.landed_rates,
+            new.landed_rates,
+            _landed_key,
+            _landed_fields,
+        )
     )
-    lines.extend(_table("shipping route", old.routes, new.routes, _route_key))
-    lines.extend(_table("fee rule", old.fees, new.fees, _fee_key))
+    lines.extend(
+        _table(
+            "registration",
+            old.registrations,
+            new.registrations,
+            _registration_key,
+            _registration_fields,
+        )
+    )
+    lines.extend(_table("FX rate", old.fx_rates, new.fx_rates, _fx_key, _fx_fields))
+    lines.extend(_table("HS rate", old.hs_rates, new.hs_rates, _hs_key, _hs_fields))
+    lines.extend(
+        _table(
+            "duty source",
+            old.duty_sources,
+            new.duty_sources,
+            _duty_source_key,
+            _duty_source_fields,
+        )
+    )
+    lines.extend(
+        _table("service", old.services, new.services, _service_key, _service_fields)
+    )
+    lines.extend(
+        _table("rate card", old.rate_cards, new.rate_cards, _card_key, _card_fields)
+    )
+    lines.extend(_table("zone", old.zones, new.zones, _zone_key, _zone_fields))
+    lines.extend(
+        _table("weight rate", old.rates, new.rates, _card_rate_key, _card_rate_fields)
+    )
+    lines.extend(
+        _table(
+            "surcharge",
+            old.surcharges,
+            new.surcharges,
+            _surcharge_key,
+            _surcharge_fields,
+        )
+    )
+    lines.extend(
+        _table("transit", old.transit, new.transit, _transit_key, _transit_fields)
+    )
+    lines.extend(
+        _table(
+            "restriction",
+            old.restrictions,
+            new.restrictions,
+            _restriction_key,
+            _restriction_fields,
+        )
+    )
+    lines.extend(
+        _table("shipping route", old.routes, new.routes, _route_key, _route_fields)
+    )
+    lines.extend(_table("fee rule", old.fees, new.fees, _fee_key, _fee_fields))
     return lines
 
 
@@ -171,12 +222,222 @@ def _landed_key(rate: LandedRate) -> Hashable:
     )
 
 
-# Fields that say where a row sits, not what it says: a move is no change.
-_IGNORED = frozenset({"line_no"})
+@dataclass(frozen=True)
+class _Field:
+    name: str
+    value: object
+    text: str
+
+
+def _f(name: str, value: object) -> _Field:
+    return _Field(name=name, value=value, text=value_text(value))
+
+
+def _percent(name: str, rate: Fraction) -> _Field:
+    return _Field(name=name, value=rate, text=percent_text(rate))
+
+
+def _places(name: str, places: tuple[CountryCode | GroupCode, ...]) -> _Field:
+    return _Field(name=name, value=places, text=" ".join(places) or "everywhere")
+
+
+# Each table's fields, in column order. `line_no` is left out: it says where a
+# row sits, not what it says, so a move is no change.
+
+
+def _category_fields(row: Category) -> list[_Field]:
+    return [_f("category", row.category), _f("label", row.label)]
+
+
+def _country_fields(row: Country) -> list[_Field]:
+    return [
+        _f("iso2", row.iso2),
+        _f("name", row.name),
+        _f("currency", row.currency),
+        _f("status", row.status),
+        _f("status_note", row.status_note),
+    ]
+
+
+def _group_fields(row: Group) -> list[_Field]:
+    return [
+        _f("code", row.code),
+        _f("label", row.label),
+        _f("kind", row.kind),
+        _Field(name="members", value=row.members, text=" ".join(row.members)),
+    ]
+
+
+def _landed_fields(row: LandedRate) -> list[_Field]:
+    return [
+        _f("scope", row.scope),
+        _f("category", row.category),
+        _f("charge", row.charge),
+        _f("collector", row.collector),
+        _f("band", row.band),
+        _f("limit", row.limit),
+        _f("amount", row.amount),
+        _f("effective_from", row.effective_from),
+        _f("status", row.status),
+        _f("source", row.source),
+        _f("source_url", row.source_url),
+    ]
+
+
+def _hs_fields(row: HsRate) -> list[_Field]:
+    return [
+        _f("scope", row.scope),
+        _f("hs_prefix", row.hs_prefix),
+        _f("charge", row.charge),
+        _f("origin", row.origin),
+        _f("preference", row.preference),
+        _percent("rate", row.rate),
+        _f("effective_from", row.effective_from),
+        _f("status", row.status),
+        _f("source", row.source),
+        _f("source_url", row.source_url),
+    ]
+
+
+def _duty_source_fields(row: DutySource) -> list[_Field]:
+    return [_f("country", row.country), _f("mode", row.mode), _f("vendor", row.vendor)]
+
+
+def _registration_fields(row: Registration) -> list[_Field]:
+    return [
+        _f("country", row.country),
+        _f("scheme", row.scheme),
+        _f("number", row.number),
+        _f("effective_from", row.effective_from),
+    ]
+
+
+def _fx_fields(row: FxRate) -> list[_Field]:
+    return [
+        _f("base", row.base),
+        _f("quote", row.quote),
+        _f("rate", row.rate),
+        _f("as_of", row.as_of),
+        _f("status", row.status),
+        _f("source", row.source),
+    ]
+
+
+def _service_fields(row: Service) -> list[_Field]:
+    return [
+        _f("code", row.code),
+        _f("carrier", row.carrier),
+        _f("name", row.name),
+        _f("origin", row.origin),
+        _f("tier", row.tier),
+        _f("duties_paid", row.duties_paid),
+        _f("volumetric_divisor", row.volumetric_divisor),
+        _f("max_weight_kg", row.max_weight_kg),
+        _f("status", row.status),
+    ]
+
+
+def _card_fields(row: RateCard) -> list[_Field]:
+    return [
+        _f("code", row.code),
+        _f("service", row.service),
+        _f("currency", row.currency),
+        _f("effective_from", row.effective_from),
+        _f("effective_to", row.effective_to),
+        _f("fuel", row.fuel),
+        _f("status", row.status),
+        _f("source", row.source),
+    ]
+
+
+def _zone_fields(row: CardZone) -> list[_Field]:
+    return [
+        _f("rate_card", row.rate_card),
+        _f("destination", row.destination),
+        _f("zone", row.zone),
+        _f("status", row.status),
+    ]
+
+
+def _card_rate_fields(row: CardRate) -> list[_Field]:
+    return [
+        _f("rate_card", row.rate_card),
+        _f("zone", row.zone),
+        _f("weight_kg", row.weight_kg),
+        _f("amount_minor", row.amount_minor),
+        _f("amount_max_minor", row.amount_max_minor),
+    ]
+
+
+def _surcharge_fields(row: Surcharge) -> list[_Field]:
+    rate = _f("rate", None)
+    if row.rate is not None:
+        rate = _percent("rate", row.rate)
+    return [
+        _f("service", row.service),
+        _f("rate_card", row.rate_card),
+        _f("name", row.name),
+        _f("basis", row.basis),
+        rate,
+        _f("amount_minor", row.amount_minor),
+        _f("min_amount_minor", row.min_amount_minor),
+        _f("currency", row.currency),
+        _f("trigger", row.trigger),
+        _places("destinations", row.destinations),
+        _f("fuel_applies", row.fuel_applies),
+        _f("valid_until", row.valid_until),
+        _f("status", row.status),
+        _f("source", row.source),
+    ]
+
+
+def _transit_fields(row: Transit) -> list[_Field]:
+    return [
+        _f("service", row.service),
+        _f("scope", row.scope),
+        _f("days_min", row.days_min),
+        _f("days_max", row.days_max),
+        _f("status", row.status),
+    ]
+
+
+def _restriction_fields(row: ServiceRestriction) -> list[_Field]:
+    return [
+        _f("service", row.service),
+        _f("category", row.category),
+        _f("rule", row.rule),
+        _f("status", row.status),
+    ]
+
+
+def _route_fields(row: ShippingRoute) -> list[_Field]:
+    return [
+        _f("scope", row.scope),
+        _f("service", row.service),
+        _f("rate_card", row.rate_card),
+        _f("source", row.source),
+        _f("standing", row.standing),
+    ]
+
+
+def _fee_fields(row: FeeRule) -> list[_Field]:
+    return [
+        _f("component", row.component),
+        _f("scope", row.scope),
+        _percent("rate", row.rate),
+        _f("fixed", row.fixed),
+        _f("effective_from", row.effective_from),
+        _f("standing", row.standing),
+        _f("source", row.source),
+    ]
 
 
 def _table[R](
-    name: str, old: Sequence[R], new: Sequence[R], key: Callable[[R], Hashable]
+    name: str,
+    old: Sequence[R],
+    new: Sequence[R],
+    key: Callable[[R], Hashable],
+    fields_of: Callable[[R], list[_Field]],
 ) -> list[str]:
     before: dict[Hashable, R] = {}
     for row in old:
@@ -187,54 +448,30 @@ def _table[R](
     lines: list[str] = []
     for row_key, row in after.items():
         if row_key not in before:
-            lines.append(f"+ {name} {row_key}: {_record_text(row)}")
+            lines.append(f"+ {name} {row_key}: {_record_text(fields_of(row))}")
             continue
-        changed = _changed_fields(before[row_key], row)
+        changed = _changed_fields(fields_of(before[row_key]), fields_of(row))
         if changed:
             lines.append(f"~ {name} {row_key}: {'; '.join(changed)}")
     for row_key, row in before.items():
         if row_key not in after:
-            lines.append(f"- {name} {row_key}: {_record_text(row)}")
+            lines.append(f"- {name} {row_key}: {_record_text(fields_of(row))}")
     return lines
 
 
-def _changed_fields(old: object, new: object) -> list[str]:
+def _changed_fields(old: list[_Field], new: list[_Field]) -> list[str]:
     changed: list[str] = []
-    if not is_dataclass(old) or not is_dataclass(new):
-        return changed
-    for field in fields(old):
-        if field.name in _IGNORED:
-            continue
-        if getattr(old, field.name) != getattr(new, field.name):
-            before = _field_text(old, field.name)
-            after = _field_text(new, field.name)
-            changed.append(f"{field.name} {before} -> {after}")
+    for before, after in zip(old, new, strict=True):
+        if before.value != after.value:
+            changed.append(f"{after.name} {before.text} -> {after.text}")
     return changed
 
 
-def _record_text(row: object) -> str:
+def _record_text(row: list[_Field]) -> str:
     parts: list[str] = []
-    if not is_dataclass(row):
-        return value_text(row)
-    for field in fields(row):
-        if field.name in _IGNORED:
-            continue
-        parts.append(f"{field.name} {_field_text(row, field.name)}")
+    for field in row:
+        parts.append(f"{field.name} {field.text}")
     return "; ".join(parts)
-
-
-def _field_text(row: object, name: str) -> str:
-    if isinstance(row, Group) and name == "members":
-        return " ".join(row.members)
-    if isinstance(row, HsRate) and name == "rate":
-        return percent_text(row.rate)
-    if isinstance(row, FeeRule) and name == "rate":
-        return percent_text(row.rate)
-    if isinstance(row, Surcharge) and name == "rate" and row.rate is not None:
-        return percent_text(row.rate)
-    if isinstance(row, Surcharge) and name == "destinations":
-        return " ".join(row.destinations) or "everywhere"
-    return value_text(getattr(row, name))
 
 
 def value_text(value: object) -> str:

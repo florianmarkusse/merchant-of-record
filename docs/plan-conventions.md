@@ -451,9 +451,6 @@ more, in no fixed order; each names its tier:
   it are light.
 - **Transitional comments** say what must be true on prod. All are
   echo's, so this is 6c.
-- `getattr` in `markets/changes.py`: still to decide (`README.md`). It
-  waits on the user, so it has no tier yet; once decided, the explicit
-  field lists (about 200 lines and their test) are standard.
 - **HTML through the shared `html-builder`** (the conventions' web.md),
   not htpy: 16 files import htpy, about 1,060 calls (counted
   10-Dec-2026), the staff and buyer pages, the invoice, the QR code and
