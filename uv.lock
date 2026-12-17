@@ -1182,6 +1182,7 @@ dev = [
     { name = "module-state", editable = "../conventions/module-state" },
     { name = "postgresql-kit", editable = "../conventions/postgresql-kit" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
+    { name = "psycopg-pool", specifier = ">=3.3.3" },
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-xdist", specifier = ">=3.9.0" },
