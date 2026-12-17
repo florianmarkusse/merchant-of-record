@@ -8,9 +8,8 @@ file goes; the rules that stay are in `AGENTS.md` and the conventions.
 ## Where this stands
 
 Steps 1 to 4 are built and pushed; nothing is deployed, there is no server.
-**Next: step 5a, which waits on the shared scheduler**
-(`~/Desktop/conventions/docs/plan-postgresql-scheduler.md`, shared with
-`recruitment`; its first step is a design the user replies to).
+**Next: step 5a.** The shared scheduler, `fuzz_check.postgresql_scheduler`,
+is built and reports deadlocks; step 5 adopts it.
 
 - Before starting: the last soak (`~/.local/state/mor-soak/logs`); a
   finding in it comes first. The one of 02-Dec-2026, on `7a543da` (after
@@ -378,14 +377,25 @@ shared `one-task-at-a-time` holds what is left: its `ignores` in
 goes onto the scheduler or is pinned as a two-connection test, and leaves
 the list; the scheduler's own tests stay on it.
 
-The scheduler itself is built once, in the conventions
-(`~/Desktop/conventions/docs/plan-postgresql-scheduler.md`), as
-`fuzz_check.postgresql_scheduler`; that plan lists what this project needs
-from it. Step 5 is three sessions, each ending with `/handoff`:
+The scheduler itself is built once, in the conventions, as
+`fuzz_check.postgresql_scheduler` (its docstring has the rules it keeps;
+`fuzzing.md`, Replayable Parallel Runs; `postgresql.md`, Parallel Runs). This
+project needs from it:
 
-- **5a: adopt the shared scheduler.** Once that plan's step 3 is done: one
-  run of two of our tasks on it, on `tests/cluster.py`'s database. Tier:
-  standard — it uses a built package.
+- Eight workers, a driver and a monitor that reads one `REPEATABLE READ`
+  snapshot.
+- A web request or a fake runs inside the task that called it, on its own
+  connection: one task holds several, and a task whose own two connections
+  block each other is a deadlock, reported as one.
+- A worker that crashes: its connection is closed, and its backend waited
+  for, inside its turn.
+- An idle wait is a gated turn that does nothing.
+
+`fuzz-check[postgresql]` is a dependency by editable path already. Step 5
+is three sessions, each ending with `/handoff`:
+
+- **5a: adopt the shared scheduler.** One run of two of our tasks on it, on
+  `tests/cluster.py`'s database. Tier: standard — it uses a built package.
 - **5b: the shipment run onto it.** The fake PSP's webhook change, the
   `tests/cluster.py` change below, and `tests/concurrent/run.py`
   moved onto the scheduler with its planted bugs found and replayed.
@@ -409,6 +419,13 @@ Cluster):
   the scheduler report deadlocks. A running cluster keeps its old options, so
   stop it in every checkout (`pg_ctl stop -D .pgtest`). Tests that overlap
   connections outside the scheduler then have no deadlock detector.
+
+The `pg-test-advisory-lock` check refuses the setting until a test imports
+`fuzz_check.postgresql_scheduler`. `fruggals`' 7a3 moves what the three
+`tests/cluster.py` modules share (starting the cluster with its options, the
+run lock) into `postgresql_kit`; recovery of paused backends stays each
+project's. Whichever of the two comes second builds on the first; they are
+not worked on at the same time.
 
 Paused backends are already resumed under the run lock (`only_run`). Planted
 once the scheduler pauses one: a second run, the browser suite and

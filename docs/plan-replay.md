@@ -71,11 +71,10 @@ but echo's runs twice on the soak's seed, and the two traces must be equal.
 
 ## Parallel runs
 
-The shared `fuzz_check.postgresql_scheduler`, not built yet
-(`~/Desktop/conventions/docs/plan-postgresql-scheduler.md`): one
-statement or fake call at a time, in an order Hypothesis draws. The
-conventions describe tasks, gate, step, pause, pick and deadlocks. What is
-particular here, and what that plan's design starts from:
+The shared `fuzz_check.postgresql_scheduler` (`plan-conventions.md`, step
+5, adopts it): one statement or fake call at a time, in an order Hypothesis
+draws. The conventions describe tasks, gate, step, pause, pick and
+deadlocks. What is particular here:
 
 - **Where the gate sits.** On the connection, not the cursor. A cursor
   subclass sees statements but not `COMMIT`, `ROLLBACK` or a transaction's
@@ -84,7 +83,7 @@ particular here, and what that plan's design starts from:
   `AsyncConnection.wait` (probed on our psycopg, 30-Nov-2026: a cursor
   subclass saw the `execute` only, `wait` saw it, the commit and both ends
   of `transaction()`). So a test-only subclass overrides `wait`.
-- **How a run gets it** is the shared plan's to decide.
+- **How a run gets it:** see the module's docstring.
 - **Tasks.** The eight workers, the driver and the monitor are the tasks.
   A web request or a fake runs inside the task that called it (in-process
   HTTP), with its own connection; a task whose own two connections block
