@@ -7,13 +7,14 @@ import random
 from datetime import UTC, datetime
 
 from messaging_kit.outcome import Failed
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import carrier_account
 from mor.carriers.records import PriceExpiry
 from mor.config import Environment, Settings
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.echo.flow import create_echo_job
 from mor.echo.port import EchoProvider, EventMode
 from mor.ids import CarrierCode

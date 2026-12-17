@@ -6,11 +6,12 @@ here is made up."""
 import asyncio
 import uuid
 
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
 from mor.bank.accounts import create_bank_account
 from mor.bank.port import BankProvider
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ledger.account import BankSuspense, PayoutInTransit
 from mor.messaging.guard import DuplicateGuard
 from mor.money.currency import Currency

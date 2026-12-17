@@ -6,6 +6,7 @@ buyer and address here is made up."""
 import asyncio
 
 import pytest
+from postgresql_kit.connection import transaction
 
 from mor.bank.matching import (
     Linked,
@@ -14,7 +15,7 @@ from mor.bank.matching import (
     lock_bank_account,
 )
 from mor.bank.port import BankAccount
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.fakes.bank import CHARGE_MINOR, DEBIT_MINOR, UNANNOUNCED_MINOR
 from mor.ids import BankEntryId, SettlementPayoutId
 from mor.ledger.account import Bank, BankSuspense, PayoutInTransit

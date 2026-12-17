@@ -8,16 +8,12 @@ import psycopg
 import pytest
 from fuzz_check.replay_postgresql import make_digest_view_async
 from hypothesis import HealthCheck, Phase, Verbosity, settings
+from postgresql_kit.connection import transaction
+from postgresql_kit.migration_runner import Migrated
 
 from mor.config import Environment
-from mor.db.connect import connect, transaction
-from mor.db.migrate import (
-    MIGRATIONS_DIR,
-    Migrated,
-    MigrationRefused,
-    migrate,
-    read_migrations,
-)
+from mor.db.connect import connect
+from mor.db.migrate import migrate
 from mor.fakes.migrate import migrate_fakes
 from tests.cluster import (
     ADMIN_URL,
@@ -98,23 +94,9 @@ async def _recreate_scratch_database() -> None:
         await admin.execute(f"CREATE DATABASE {SCRATCH_DB}")
 
 
-async def _recreate_scratch_database_sorting_by_libc() -> None:
-    async with await psycopg.AsyncConnection.connect(
-        ADMIN_URL, autocommit=True
-    ) as admin:
-        await admin.execute(f"DROP DATABASE IF EXISTS {SCRATCH_DB} WITH (FORCE)")
-        await admin.execute(
-            f"CREATE DATABASE {SCRATCH_DB}"
-            " LOCALE_PROVIDER libc LOCALE 'C.UTF-8' TEMPLATE template0"
-        )
-
-
 async def _migrate_test_database() -> None:
-    files = await read_migrations(MIGRATIONS_DIR)
-    assert not isinstance(files, MigrationRefused), files
-    async with await connect(TEST_URL) as conn:
-        result = await migrate(conn, files, MIGRATED_AT)
-    assert not isinstance(result, MigrationRefused), result
+    ours = await migrate(TEST_URL, MIGRATED_AT)
+    assert isinstance(ours, Migrated), ours
     fakes = await migrate_fakes(TEST_URL, Environment.TEST, MIGRATED_AT)
     assert isinstance(fakes, Migrated), fakes
     await make_moments_view(TEST_URL)
@@ -156,14 +138,6 @@ def database_url(migrated_test_database: str) -> str:
 
 @pytest.fixture
 def scratch_database_url(test_cluster: None) -> str:
-    """An empty database with no migrations, for the runner's own tests."""
+    """An empty database with no migrations."""
     asyncio.run(_recreate_scratch_database())
-    return SCRATCH_URL
-
-
-@pytest.fixture
-def libc_database_url(test_cluster: None) -> str:
-    """An empty database that sorts text by the OS's locale, which the
-    runner refuses."""
-    asyncio.run(_recreate_scratch_database_sorting_by_libc())
     return SCRATCH_URL

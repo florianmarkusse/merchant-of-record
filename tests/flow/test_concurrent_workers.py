@@ -14,10 +14,11 @@ from messaging_kit.postgresql import (
     try_lock_aggregate,
     unlock_aggregate,
 )
+from postgresql_kit.connection import transaction
 
 import mor.payments.flow
 from mor.audit import Actor, ActorKind
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.echo.flow import create_echo_account, create_echo_job
 from mor.echo.port import EchoProvider
 from mor.fakes.echo import make_app

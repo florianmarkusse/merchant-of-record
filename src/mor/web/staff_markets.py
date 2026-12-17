@@ -30,6 +30,7 @@ from fractions import Fraction
 from urllib.parse import urlencode
 
 import msgspec
+from postgresql_kit.connection import transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
@@ -44,7 +45,7 @@ from mor.carriers.prices import (
 from mor.carriers.records import Parcel, PriceHeld, PriceQuestion
 from mor.checkout.quotes import session_quotes
 from mor.checkout.sessions import address_countries, recent_sessions, session_by_id
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.duties.lookups import (
     NoVendorAccount,
     agreement,

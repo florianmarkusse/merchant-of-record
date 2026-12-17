@@ -9,6 +9,7 @@ import random
 import uuid
 from datetime import datetime
 
+from postgresql_kit.connection import transaction
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -18,7 +19,7 @@ import mor.psp.registry
 import mor.shipments.inbound
 from mor.carriers.accounts import read_carrier_account
 from mor.carriers.records import CarrierTrackingMode
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.echo import registry
 from mor.echo.fake_client import SIGNATURE_HEADER
 from mor.echo.inbound import inbound_account, store_inbox

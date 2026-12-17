@@ -7,9 +7,10 @@ import psycopg
 import pytest
 from messaging_kit.outcome import Applied, Failed, Ran, Skipped, Stale
 from messaging_kit.postgresql import try_lock_aggregate
+from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.ids import CheckoutSessionId, MerchantId, OrderId, ProbeId
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import AggregateType, OrderPaidV1, ProbeStartedV1

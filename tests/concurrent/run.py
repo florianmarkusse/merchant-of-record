@@ -21,9 +21,10 @@ from typing import LiteralString
 
 import httpx2
 from messaging_kit.outcome import Failed, Ran
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.messaging.worker import drain_once
 from tests.helpers import ENV, WorkerCrash, crash
 
@@ -124,7 +125,7 @@ DO $$
 DECLARE target record;
 BEGIN
   FOR target IN SELECT tablename FROM pg_tables
-                WHERE schemaname = 'public' AND tablename <> 'schema_migration'
+                WHERE schemaname = 'public' AND tablename <> 'schema_migrations'
                 ORDER BY tablename
   LOOP
     EXECUTE format(

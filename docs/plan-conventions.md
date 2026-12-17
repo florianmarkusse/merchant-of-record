@@ -119,7 +119,8 @@ checkout has its own, and `mor_test` is the one name; the browser suite's
 
 ## 3. The transaction helper (built)
 
-`src/mor/db/connect.py`: `connect` always opens autocommit, and
+The shared `postgresql_kit.connection`: `connect` always opens autocommit
+(`src/mor/db/connect.py` adds our enums and numerics), and
 `transaction(conn)` is the only code that begins, commits or rolls back,
 so it is the one place that marks a step's boundaries for the scheduler.
 
@@ -279,7 +280,7 @@ How:
 - **Rows that tie and return the same** need no order, which lets an
   existence check (`SELECT 1`) pass, unless a lock takes some of them.
 - **Ignores:** `IGNORED` in `test_row_order.py`, the echo flow only. Four test
-  helpers and the migration runner run SQL built at runtime; `UNREADABLE`
+  helpers run SQL built at runtime; `UNREADABLE`
   lists them, and exempts only that SQL.
 
 Judged on:

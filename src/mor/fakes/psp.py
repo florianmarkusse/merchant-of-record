@@ -78,6 +78,7 @@ import htpy
 import httpx2
 import msgspec
 import psycopg
+from postgresql_kit.connection import connect, transaction
 from postgresql_kit.rows import fetch_all, has_row, maybe_value, one_value
 from psycopg.rows import TupleRow, class_row
 from starlette.applications import Starlette
@@ -85,7 +86,6 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from mor.db.connect import READ_ONLY_OPTIONS, open_connection, transaction
 from mor.fakes.bank import BankFault, credit_payout
 from mor.fakes.hang import Hang
 
@@ -245,9 +245,7 @@ def sign(secret: str, body: bytes) -> str:
 
 
 async def _connect(database_url: str) -> FakeConnection:
-    return await open_connection(
-        database_url, f"-c search_path=fake_vendor {READ_ONLY_OPTIONS}"
-    )
+    return await connect(database_url, extra_options="-c search_path=fake_vendor")
 
 
 def _error(status: int, code: str, psp_payment: Payment | None = None) -> JSONResponse:

@@ -33,11 +33,12 @@ from hypothesis.stateful import (
     rule,
 )
 from messaging_kit.outcome import Failed, Skipped
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.duties.lookups import (
     NoVendorAccount,
     create_vendor_account,

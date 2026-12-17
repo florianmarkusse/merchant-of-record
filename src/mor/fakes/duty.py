@@ -25,6 +25,7 @@ from typing import Literal
 
 import msgspec
 import psycopg
+from postgresql_kit.connection import connect, transaction
 from postgresql_kit.rows import fetch_one, maybe_value
 from psycopg.rows import TupleRow
 from starlette.applications import Starlette
@@ -32,7 +33,6 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from mor.db.connect import READ_ONLY_OPTIONS, open_connection, transaction
 from mor.fakes.hang import Hang
 
 
@@ -77,9 +77,7 @@ type FakeConnection = psycopg.AsyncConnection[TupleRow]
 
 
 async def _connect(database_url: str) -> FakeConnection:
-    return await open_connection(
-        database_url, f"-c search_path=fake_vendor {READ_ONLY_OPTIONS}"
-    )
+    return await connect(database_url, extra_options="-c search_path=fake_vendor")
 
 
 def _error(status: int, code: str) -> JSONResponse:

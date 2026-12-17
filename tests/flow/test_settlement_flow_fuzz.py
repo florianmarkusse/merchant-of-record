@@ -53,12 +53,13 @@ from hypothesis.stateful import (
     rule,
 )
 from messaging_kit.outcome import Failed
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_row, one_value
 
 from mor.bank.accounts import create_bank_account, set_payout_destination
 from mor.bank.fetch import start_reading
 from mor.bank.port import BankProvider
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.fakes.bank import BANK_FAULTS, BankFault, ListFault
 from mor.fakes.psp import CUT_FAULTS, CutFault
 from mor.ids import CheckoutSessionId

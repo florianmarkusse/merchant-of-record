@@ -12,6 +12,7 @@ from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import msgspec
+from postgresql_kit.connection import transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
@@ -29,7 +30,7 @@ from mor.checkout.quotes import MadeQuote, RefusedQuote, read_quote
 from mor.checkout.records import AfterPayment, CheckoutSession, SessionState
 from mor.checkout.sessions import read_address, session_by_id
 from mor.config import Settings
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.ids import CheckoutSessionId, CountryCode
 from mor.markets.records import MarketSet, MarketStatus
 from mor.markets.rules import Open, country_rules

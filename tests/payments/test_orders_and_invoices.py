@@ -9,10 +9,11 @@ import uuid
 from datetime import timedelta
 
 from messaging_kit.outcome import Stale
+from postgresql_kit.connection import transaction
 
 from mor.audit import ActorKind
 from mor.checkout.records import SESSION_LIFETIME, AfterPayment
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ids import CountryCode
 from mor.merchants.records import KeyEnv, KybState
 from mor.merchants.store import create_api_key, create_merchant, set_kyb_state

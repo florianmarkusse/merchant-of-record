@@ -31,6 +31,7 @@ from urllib.parse import urlencode
 import htpy
 import httpx2
 import msgspec
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_one, maybe_value
 from psycopg.rows import class_row
 from starlette.requests import Request
@@ -38,7 +39,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.dates import format_moment
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.echo.events import VendorStatus
 from mor.echo.flow import create_echo_job
 from mor.echo.inbound import JobNotFound, record_manual_event

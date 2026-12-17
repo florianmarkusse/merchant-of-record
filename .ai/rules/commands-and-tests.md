@@ -26,7 +26,8 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   the checkout's cluster once per session with the real migrations, and
   empties every table before each test that asks for `database_url`. Tests
   commit for real, so commit-time triggers (the ledger balance check) run as
-  in prod. The runner's own tests use a throwaway `mor_test_migrations`.
+  in prod. The row-order check applies the migrations to a throwaway
+  `mor_test_migrations`.
 - Databases are `builtin` `C.UTF-8`, and the migration runner refuses any
   other. A list a person reads sorted by a name orders by it `COLLATE
   "und-x-icu"`.

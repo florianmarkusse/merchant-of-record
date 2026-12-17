@@ -13,10 +13,11 @@ from fuzz_check.run_clock import (
     assert_fuzzers_check_moments,
 )
 from fuzz_check.run_clock_postgresql import known_moment_sources_async
+from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.port import ShipmentEventKind
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ids import (
     CarrierEventId,
     CarrierInboxId,

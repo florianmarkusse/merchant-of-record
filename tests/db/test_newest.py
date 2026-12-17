@@ -9,13 +9,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.prices import NoCarrierAccount, read_price, request_shipping_price
 from mor.carriers.records import CarrierProvider, Parcel, PriceExpiry, PriceQuestion
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.ids import CarrierCode, CountryCode, HsCode, MerchantSku, ServiceCode
 from mor.markets.store import Loaded, latest_load, load_market
 from mor.merchants.classifications import (

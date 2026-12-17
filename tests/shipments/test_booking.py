@@ -10,13 +10,14 @@ from datetime import timedelta
 
 import pytest
 from messaging_kit.outcome import Failed
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.checkout import addresses
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ids import CountryCode
 from mor.merchants.records import KeyEnv
 from mor.merchants.ship_from import set_ship_from

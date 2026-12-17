@@ -13,10 +13,11 @@ from fractions import Fraction
 
 import pytest
 from messaging_kit.outcome import Failed, Stale
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.fakes.psp import HELD_BACK_MINOR
 from mor.ids import PspPaymentId, SettlementLineId, SettlementPayoutId
 from mor.ledger.account import (

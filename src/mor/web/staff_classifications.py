@@ -16,12 +16,13 @@ from urllib.parse import urlencode
 
 import htpy
 import msgspec
+from postgresql_kit.connection import transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.dates import format_moment
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ids import MerchantSku
 from mor.merchants.classifications import (
     SkuClassification,

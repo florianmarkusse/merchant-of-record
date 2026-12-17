@@ -12,9 +12,10 @@ from datetime import datetime
 import httpx2
 import messaging_kit.postgresql
 from messaging_kit.outcome import Deferred, NoCall, Ran, StepResult
+from postgresql_kit.connection import transaction
 
 from mor.config import Environment
-from mor.db.connect import Connection, transaction
+from mor.db.connect import Connection
 from mor.messaging.facts import AggregateType
 from mor.messaging.routing import ConsumerName
 

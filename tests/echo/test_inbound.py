@@ -11,12 +11,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from messaging_kit.outcome import Deferred, Failed, RunResult
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
 import mor.fakes.echo
 from mor.audit import Actor, ActorKind
 from mor.config import Environment, Settings
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.echo.flow import create_echo_account, create_echo_job
 from mor.echo.inbound import JobNotFound, record_manual_event, store_inbox
 from mor.echo.port import EchoProvider, EventKind, EventMode

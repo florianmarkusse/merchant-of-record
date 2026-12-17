@@ -12,9 +12,11 @@ import random
 import sys
 from datetime import UTC, datetime
 
+from postgresql_kit.connection import transaction
+
 from mor.audit import Actor, ActorKind
 from mor.config import load_settings
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.probe.flow import probe_state, start_probe
 from mor.probe.records import ProbeState
 

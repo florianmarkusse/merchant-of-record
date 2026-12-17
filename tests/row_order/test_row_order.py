@@ -71,7 +71,6 @@ def test_every_statement_gives_and_touches_its_rows_in_one_order(
         search_path=("public",),
         search_paths=SEARCH_PATHS,
         module_roots=("src", "."),
-        runs_migrations={"src/mor/db/migrate.py": ("migrations", "migrations_fake")},
     )
     outcome = code_refusals(code, schema)
     assert outcome.refusals == [], "\n".join(outcome.refusals)

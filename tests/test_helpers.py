@@ -8,9 +8,10 @@ from pathlib import Path
 
 import postgresql_kit.rows_sync
 import psycopg
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from tests.cluster import (
     ADMIN_URL,
     SCRATCH_DB,

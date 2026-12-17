@@ -11,12 +11,13 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 import httpx2
+from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.config import Environment, Settings
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ids import CarrierCode, CountryCode, HsCode, MerchantSku
 from mor.markets.records import Category, MarketSet
 from mor.markets.store import load_market

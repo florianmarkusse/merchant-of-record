@@ -21,11 +21,13 @@ import random
 import sys
 from datetime import UTC, datetime
 
+from postgresql_kit.connection import transaction
+
 from mor.audit import Actor, ActorKind
 from mor.checkout import addresses
 from mor.checkout.addresses import Address, parse_address
 from mor.config import load_settings
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.markets.store import market_in_force
 from mor.merchants.records import DEFAULT_DAILY_VENDOR_ASKS, KybState
 from mor.merchants.ship_from import set_ship_from, ship_from_countries

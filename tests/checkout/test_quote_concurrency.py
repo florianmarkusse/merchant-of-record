@@ -19,6 +19,7 @@ from messaging_kit.postgresql import (
     try_lock_aggregate,
     unlock_aggregate,
 )
+from postgresql_kit.connection import transaction
 
 import mor.carriers.prices
 from mor.audit import Actor, ActorKind
@@ -29,7 +30,7 @@ from mor.checkout.addresses import Address
 from mor.checkout.flow import Waiting, submit_address
 from mor.checkout.records import AfterPayment, Customs, SessionDraft, SoldLine
 from mor.checkout.sessions import create_session, session_by_id
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ids import (
     CarrierCode,
     CheckoutSessionId,

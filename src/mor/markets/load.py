@@ -18,9 +18,11 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from postgresql_kit.connection import transaction
+
 from mor.audit import Actor, ActorKind
 from mor.config import load_settings
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.markets.changes import describe_changes
 from mor.markets.records import MarketSet
 from mor.markets.source import error_text, parse, read_texts

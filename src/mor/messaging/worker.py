@@ -21,11 +21,12 @@ import messaging_kit.postgresql
 import watchfiles
 from messaging_kit.outcome import Failed, Ran, RunResult, Skipped
 from messaging_kit.timing import idle_wait
+from postgresql_kit.connection import transaction
 from watchfiles import PythonFilter
 
 from mor.config import Environment, Settings, load_settings
 from mor.dates import format_moment
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.messaging import consumers
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import decode

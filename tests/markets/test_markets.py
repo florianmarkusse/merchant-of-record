@@ -13,9 +13,10 @@ from pathlib import Path
 import psycopg
 import pytest
 from hypothesis import given, strategies
+from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ids import CountryCode
 from mor.markets.changes import describe_changes
 from mor.markets.load import MARKETS_DIR

@@ -17,12 +17,13 @@ from datetime import datetime
 from urllib.parse import urlencode
 
 import htpy
+from postgresql_kit.connection import transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.dates import format_moment
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.public_ids import order_public_id, parse_shipment_id, shipment_public_id
 from mor.shipments.flow import (
     BookingRetried,

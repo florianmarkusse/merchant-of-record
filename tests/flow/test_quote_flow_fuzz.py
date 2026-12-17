@@ -34,6 +34,7 @@ from hypothesis.stateful import (
     rule,
 )
 from messaging_kit.outcome import Failed
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
 from mor.audit import Actor, ActorKind
@@ -50,7 +51,7 @@ from mor.checkout.records import (
     SoldLine,
 )
 from mor.checkout.sessions import create_session
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.ids import (
     CarrierCode,
     CheckoutSessionId,

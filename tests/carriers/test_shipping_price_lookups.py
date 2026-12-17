@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.carriers import registry
@@ -32,7 +33,7 @@ from mor.carriers.records import (
     PriceState,
 )
 from mor.config import Environment
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.ids import CarrierCode, CountryCode, ServiceCode, ShippingPriceLookupId
 from mor.markets.store import Loaded, load_market
 from mor.messaging.worker import drain_once

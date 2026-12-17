@@ -5,9 +5,10 @@ from datetime import UTC, datetime
 
 import psycopg
 import pytest
+from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ids import (
     CarrierCode,
     CountryCode,

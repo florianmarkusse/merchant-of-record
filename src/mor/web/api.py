@@ -14,6 +14,7 @@ request.
 import random
 from datetime import UTC, datetime, time, timedelta
 
+from postgresql_kit.connection import transaction
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -21,7 +22,7 @@ from mor.audit import Actor, ActorKind
 from mor.checkout.quotes import StoredQuote, read_made_quote, read_quote
 from mor.checkout.sessions import create_session, read_address, read_session
 from mor.config import Settings
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.ids import ApiIdempotencyKey, CountryCode
 from mor.invoices.store import invoice_for_order
 from mor.markets.store import market_in_force

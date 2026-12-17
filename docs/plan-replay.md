@@ -82,10 +82,10 @@ and deadlocks. What is particular here:
   `AsyncConnection.wait` (probed on our psycopg, 30-Nov-2026: a cursor
   subclass saw the `execute` only, `wait` saw it, the commit and both ends
   of `transaction()`). So a test-only subclass overrides `wait`.
-- **How a run gets it.** `mor.db.connect` looks up
-  `psycopg.AsyncConnection` when it connects, so the run puts the gated
-  class there for its length: the library replaced, none of our code
-  patched or changed.
+- **How a run gets it.** `postgresql_kit.connection.connect` looks up
+  its module's `AsyncConnection` (psycopg's) when it connects, so the
+  run puts the gated class there for its length: the library replaced,
+  none of our code patched or changed.
 - **Tasks.** The eight workers, the driver and the monitor are the tasks.
   A web request or a fake runs inside the task that called it (in-process
   HTTP), with its own connection; a task whose own two connections block

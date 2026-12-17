@@ -11,10 +11,11 @@ from fractions import Fraction
 
 import httpx2
 import pytest
+from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.duties import registry
 from mor.duties.lookups import (
     NoVendorAccount,

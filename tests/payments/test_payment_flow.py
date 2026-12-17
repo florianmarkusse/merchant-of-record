@@ -13,11 +13,12 @@ from datetime import timedelta
 
 import psycopg
 import pytest
+from postgresql_kit.connection import transaction
 
 import mor.psp.fake_client
 from mor.checkout.flow import QUOTE_VALID_FOR
 from mor.checkout.records import SESSION_LIFETIME
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ledger.account import FxPosition, MerchantPayable, PspClearing
 from mor.ledger.store import balance
 from mor.messaging.facts import PaymentDeclinedV1

@@ -15,7 +15,7 @@ Steps 1 and 2 are done: `row_order.postgresql.migration_refusals` and
 is squashed to `0039_baseline.sql`, `migrations_fake/` is squashed to
 `0014_baseline.sql` (both verified identical to the old chains on an empty
 database, and `mor_dev` and `mor_sandbox` are updated to match), and
-`src/mor/db/migrate.py` is out of `UNREADABLE`. Nothing is deployed (there is
+`src/mor/db/migrate.py` runs no SQL of its own (the shared runner does). Nothing is deployed (there is
 no server).
 
 **Next: step 3, principled `EXECUTE` DDL proving in `row_order` (`~/Desktop/conventions`).**

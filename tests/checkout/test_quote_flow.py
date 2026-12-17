@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import httpx2
+from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
@@ -29,7 +30,7 @@ from mor.checkout.records import (
     SoldLine,
 )
 from mor.checkout.sessions import create_session, session_by_id
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ids import (
     CarrierCode,
     CheckoutSessionId,

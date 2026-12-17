@@ -8,9 +8,10 @@ from datetime import UTC, datetime
 
 import psycopg
 import pytest
+from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.probe.flow import start_probe
 from tests.helpers import count_rows
 
@@ -78,7 +79,7 @@ def test_a_transaction_inside_another_is_refused_and_neither_commits(
 ) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn:
-            with pytest.raises(AssertionError, match="inside another"):
+            with pytest.raises(RuntimeError, match="inside another"):
                 async with transaction(conn):
                     await start_probe(conn, ACTOR, NOW, rng)
                     async with transaction(conn):

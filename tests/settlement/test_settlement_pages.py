@@ -6,9 +6,10 @@ address here is made up."""
 import asyncio
 import uuid
 
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.messaging.guard import DuplicateGuard
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.accounts import create_psp_account

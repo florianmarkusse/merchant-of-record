@@ -16,8 +16,9 @@ from fuzz_check.run_clock_postgresql import (
     make_moments_view_async,
     stored_moments_async,
 )
+from postgresql_kit.connection import transaction
 
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.messaging.facts import MessageType
 
 
@@ -81,7 +82,7 @@ async def make_moments_view(database_url: str) -> None:
         await make_moments_view_async(
             conn,
             schemas=("public", "fake_vendor"),
-            exclude_tables=("schema_migration",),
+            exclude_tables=("schema_migrations",),
             jsonb_fact_columns=JSONB_FACT_COLUMNS,
         )
 

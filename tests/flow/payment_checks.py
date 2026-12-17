@@ -12,10 +12,11 @@ from datetime import datetime
 import httpx2
 from messaging_kit.codec import UndecodableFact
 from messaging_kit.outcome import Failed
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_row
 from psycopg.rows import class_row
 
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.ids import CheckoutSessionId
 from mor.messaging import consumers
 from mor.messaging.delivery import (

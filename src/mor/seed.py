@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import httpx2
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_one, has_row
 
 from mor.audit import Actor, ActorKind
@@ -72,7 +73,7 @@ from mor.carriers.records import (
 )
 from mor.checkout.addresses import Address
 from mor.config import Environment, Settings, load_settings
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.duties.lookups import create_vendor_account, vendor_account
 from mor.duties.port import DutyProvider
 from mor.echo.flow import create_echo_account

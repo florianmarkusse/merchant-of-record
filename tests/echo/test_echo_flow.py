@@ -11,10 +11,11 @@ from datetime import UTC, datetime, timedelta
 
 import httpx2
 from messaging_kit.outcome import Applied, Deferred, Failed, Ran, Stale
+from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.echo.flow import (
     create_echo_account,
     create_echo_job,

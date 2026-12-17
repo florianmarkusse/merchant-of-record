@@ -42,10 +42,11 @@ from hypothesis.stateful import (
     run_state_machine_as_test,
 )
 from messaging_kit.outcome import Failed, Skipped
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_row
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.echo.events import VendorStatus, derive_status, rank
 from mor.echo.flow import create_echo_account, create_echo_job
 from mor.echo.inbound import record_manual_event

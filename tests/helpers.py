@@ -57,7 +57,7 @@ async def empty_tables(database_url: str) -> None:
                 INTO tables
               FROM pg_tables
               WHERE schemaname IN ('public', 'fake_vendor')
-                AND tablename <> 'schema_migration';
+                AND tablename <> 'schema_migrations';
               IF tables IS NOT NULL THEN
                 EXECUTE 'TRUNCATE ' || tables || ' RESTART IDENTITY CASCADE';
               END IF;

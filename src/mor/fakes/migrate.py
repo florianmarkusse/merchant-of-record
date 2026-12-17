@@ -3,7 +3,7 @@
     uv run python -m mor.fakes.migrate         # DATABASE_URL, default mor_dev
 
 The same runner as ours, on a connection whose search_path is the
-`fake_vendor` schema: the files and the runner's `schema_migration` record
+`fake_vendor` schema: the files and the runner's `schema_migrations` record
 land there, apart from our tables, with no SQL composed at runtime.
 """
 
@@ -14,9 +14,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from postgresql_kit.connection import connect, transaction
+from postgresql_kit.migration_runner import (
+    Migrated,
+    MigrationRefused,
+    run_pending_migrations,
+)
+
 from mor.config import Environment, load_settings
-from mor.db.connect import READ_ONLY_OPTIONS, open_connection, transaction
-from mor.db.migrate import Migrated, MigrationRefused, migrate, read_migrations
+from mor.db.migrate import MIGRATION_LOCK_KEY
 
 
 FAKE_MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "migrations_fake"
@@ -32,15 +38,14 @@ async def migrate_fakes(
 ) -> Migrated | MigrationRefused | FakesRefusedInProd:
     if environment == Environment.PROD:
         return FakesRefusedInProd()
-    files = await read_migrations(FAKE_MIGRATIONS_DIR)
-    if isinstance(files, MigrationRefused):
-        return files
-    async with await open_connection(
-        database_url, f"-c search_path=fake_vendor {READ_ONLY_OPTIONS}"
+    async with await connect(
+        database_url, extra_options="-c search_path=fake_vendor"
     ) as conn:
         async with transaction(conn):
             await conn.execute("CREATE SCHEMA IF NOT EXISTS fake_vendor")
-        return await migrate(conn, files, now)
+        return await run_pending_migrations(
+            conn, FAKE_MIGRATIONS_DIR, lock_key=MIGRATION_LOCK_KEY, now=now
+        )
 
 
 async def _main() -> int:

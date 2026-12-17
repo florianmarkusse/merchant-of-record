@@ -119,11 +119,10 @@ entry-points = [
 ]
 # Where a transaction opens around what belongs together: the handlers, the
 # fakes' handlers, the command-line mains, the worker and `run_steps`, the
-# migration runners. Persistence functions never open one (AGENTS.md,
+# fakes' migration. Persistence functions never open one (AGENTS.md,
 # Storage).
 transaction-callers = [
     "src/mor/**/__main__.py",
-    "src/mor/db/migrate.py",
     "src/mor/fakes/**",
     "src/mor/markets/load.py",
     "src/mor/messaging/delivery.py",
@@ -149,7 +148,6 @@ locked-row-made-by-its-lock = [
 # PostgreSQL DDL cannot take SQL parameters.
 no-sql-composition = [
     "tests/conftest.py::_recreate_scratch_database",
-    "tests/conftest.py::_recreate_scratch_database_sorting_by_libc",
     "tests/conftest.py::_recreate_test_database",
     "tests_browser/conftest.py::_recreate_database",
 ]
@@ -212,7 +210,6 @@ one-task-at-a-time = [
     "tests/api/test_merchant_api.py",
     "tests/checkout/test_quote_concurrency.py",
     "tests/concurrent/run.py",
-    "tests/db/test_migrate.py",
     "tests/db/test_newest.py",
     "tests/flow/test_concurrent_workers.py",
     "tests/flow/test_payment_flow_fuzz.py",
@@ -229,7 +226,6 @@ rows-through-one-place = [
     "tests/concurrent/test_shipment_runs.py",
     "tests/db/test_connect.py",
     "tests/db/test_enums.py",
-    "tests/db/test_migrate.py",
     "tests/duties/test_duty_lookups.py",
     "tests/echo/test_echo_flow.py",
     "tests/echo/test_inbound.py",
@@ -308,7 +304,6 @@ named-placeholders = [
     "src/mor/checkout/flow.py",
     "src/mor/checkout/quotes.py",
     "src/mor/checkout/sessions.py",
-    "src/mor/db/migrate.py",
     "src/mor/duties/lookups.py",
     "src/mor/echo/flow.py",
     "src/mor/echo/inbound.py",

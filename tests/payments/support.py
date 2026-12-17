@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 
 import httpx2
 from messaging_kit.outcome import Failed
+from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.records import Parcel
@@ -22,7 +23,7 @@ from mor.checkout.flow import submit_address
 from mor.checkout.quotes import MadeQuote, read_quote
 from mor.checkout.records import AfterPayment, Customs, SessionDraft, SoldLine
 from mor.checkout.sessions import create_session, session_by_id
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ids import (
     CheckoutSessionId,
     CountryCode,

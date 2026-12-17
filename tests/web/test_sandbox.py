@@ -10,10 +10,11 @@ from datetime import UTC, datetime
 
 import httpx2
 from messaging_kit.outcome import Failed
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
 from mor.config import Settings
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.echo.port import EchoProvider, EventMode
 from mor.messaging.worker import drain_once
 from mor.seed import SeedInProd, base_url, seed_accounts, subscribe_webhooks

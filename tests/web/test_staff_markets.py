@@ -10,12 +10,13 @@ import re
 from datetime import UTC, datetime, timedelta
 
 import httpx2
+from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.config import Environment, Settings
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.duties.lookups import create_vendor_account
 from mor.duties.port import DutyProvider
 from mor.ids import CarrierCode

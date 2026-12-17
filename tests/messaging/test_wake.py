@@ -8,10 +8,11 @@ from datetime import UTC, datetime, timedelta
 
 from messaging_kit.outcome import Failed
 from messaging_kit.postgresql import listen, next_retry_at, wait_for_work
+from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.config import Settings
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.messaging.facts import ProbeStartedV1
 from mor.messaging.store import append_fact
 from mor.messaging.worker import drain_once, run_worker

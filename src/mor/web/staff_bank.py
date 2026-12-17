@@ -20,6 +20,7 @@ from urllib.parse import urlencode
 
 import htpy
 import msgspec
+from postgresql_kit.connection import transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
@@ -45,7 +46,7 @@ from mor.bank.review import (
     linkable_payouts,
 )
 from mor.dates import format_day, format_moment
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ids import BankAccountId, BankEntryId, SettlementPayoutId
 from mor.money.amount import Money
 from mor.money.currency import Currency

@@ -83,7 +83,6 @@ STAFF_CRUD = "staff/merchant CRUD action, tested via web tests"
 
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
     {
-        "db/migrate.py::migrate": "runs on deploy and before every test",
         "markets/load.py::_main": "CLI loader for static market files",
         "merchants/__main__.py::_main": "CLI setup for merchant records",
         "probe/__main__.py::_main": "CLI entry point for the fuzzed probe flow",

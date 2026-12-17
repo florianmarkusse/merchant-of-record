@@ -78,12 +78,13 @@ this project.
     (web.md). The pages still on htpy convert to it
     (`docs/plan-conventions.md`, step 6); no new code uses htpy.
   - Database: psycopg 3 (async) with hand-written SQL, rows read into
-    frozen dataclasses; migrations run by a small runner of our own.
-    A connection comes from `mor.db.connect.connect` and is read-only
-    until `transaction(conn)` begins; only callers open one (a handler, a
-    CLI, the worker, a fake), never a persistence function, and never
-    across an outside call. A `return` out of it commits: a refusal after
-    a write sets `tx.force_rollback = True` first.
+    frozen dataclasses; migrations run by the shared
+    `postgresql_kit.migration_runner`.
+    A connection comes from `mor.db.connect.connect` and is read-only until
+    `postgresql_kit.connection.transaction(conn)` begins; only callers open
+    one (a handler, a CLI, the worker, a fake), never a persistence
+    function, and never across an outside call. A `return` out of it
+    commits: a refusal after a write sets `tx.force_rollback = True` first.
     Every database enum loads as its StrEnum through `mor.db.enums`,
     so `class_row` reads a row straight into its
     domain record; `tests/db/test_enums.py` keeps that table complete.
@@ -180,7 +181,7 @@ or database setup, or managing ledger permissions and deployment.
   is aware UTC: a vendor's timestamp is decoded as
   `mor.dates.AwareDatetime` (one without an offset is refused) and
   converted with `to_utc`, a CSV cell with `parse_instant`; every database
-  connection sets `TimeZone=UTC` (`mor.db.connect.SESSION_OPTIONS`), so a
+  connection sets `TimeZone=UTC` (`postgresql_kit.connection`), so a
   `timestamptz` comes back in UTC whatever the server's zone. Never patch
   a read with `.astimezone(UTC)`.
 

@@ -34,13 +34,14 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 import httpx2
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.checkout import addresses
-from mor.db.connect import Connection, connect, transaction
+from mor.db.connect import Connection, connect
 from mor.fakes.carrier import SCRIPTS, Script
 from mor.ids import (
     CarrierAccountId,

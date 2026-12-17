@@ -6,12 +6,13 @@ merchant, buyer and address here is made up."""
 
 import dataclasses
 
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
 from mor.bank.accounts import create_bank_account, set_payout_destination
 from mor.bank.fetch import start_reading
 from mor.bank.port import BankAccount, BankProvider
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ledger.account import Bank, BankSuspense, PayoutInTransit
 from mor.ledger.store import balance
 from mor.money.currency import Currency

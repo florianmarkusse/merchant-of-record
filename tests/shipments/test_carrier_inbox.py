@@ -13,6 +13,7 @@ from datetime import timedelta
 
 from messaging_kit.codec import UndecodableFact
 from messaging_kit.outcome import Failed
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
@@ -20,7 +21,7 @@ from mor.carriers.accounts import create_carrier_account
 from mor.carriers.fake_client import SIGNATURE_HEADER
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
-from mor.db.connect import connect, transaction
+from mor.db.connect import connect
 from mor.ids import CarrierAccountId, TrackingNumber
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import (
