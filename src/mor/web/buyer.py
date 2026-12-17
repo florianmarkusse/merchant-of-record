@@ -297,7 +297,7 @@ async def post_refresh(
     return RedirectResponse(f"/c/{session_public_id(session_id)}", status_code=303)
 
 
-class PayForm(msgspec.Struct, frozen=True):
+class PayForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     option: str
     method: str
 

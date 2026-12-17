@@ -30,7 +30,7 @@ line-length = 88
 # All of DTZ: timestamps are aware UTC. A: no shadowing of builtins (AGENTS.md,
 # Code Style). TID251: this project's own banned APIs below, each with its
 # rule; the shared bans are the conventions' ast-grep rules.
-select = ["E", "F", "I", "UP", "B", "DTZ", "A", "TID251"]
+select = ["E", "F", "I", "UP", "B", "DTZ", "A", "PGH004", "RUF100", "TID251"]
 
 [tool.ruff.lint.per-file-ignores]
 # Vulture's whitelist format is bare attribute expressions.
@@ -177,9 +177,6 @@ msgspec-structs-are-frozen-and-closed = [
     "src/mor/fakes/echo.py",
     "src/mor/fakes/psp.py",
     "src/mor/psp/fake_client.py",
-    "src/mor/web/api_estimates.py",
-    "src/mor/web/api_wire.py",
-    "src/mor/web/buyer.py",
 ]
 postgresql-connections-are-autocommit = [
     # Its fake keeps psycopg's default until it goes with the echo flow (6c).

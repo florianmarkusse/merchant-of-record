@@ -159,14 +159,14 @@ class ApiError:
     retry_after_s: int | None = None
 
 
-class _ErrorBody(msgspec.Struct, frozen=True, kw_only=True):
+class _ErrorBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     type: ErrorType
     code: ErrorCode
     message: str
     param: str | None
 
 
-class _ErrorOut(msgspec.Struct, frozen=True):
+class _ErrorOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     error: _ErrorBody
 
 
@@ -359,7 +359,7 @@ def session_draft(
 # --- what goes out -----------------------------------------------------------------
 
 
-class MoneyOut(msgspec.Struct, frozen=True):
+class MoneyOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     amount_minor: int
     currency: Currency
 
@@ -368,18 +368,20 @@ def money_out(money: Money) -> MoneyOut:
     return MoneyOut(money.amount_minor, money.currency)
 
 
-class CustomsOut(msgspec.Struct, frozen=True, kw_only=True):
+class CustomsOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     description: str
     origin_country: CountryCode
     weight_g: int
     hs_code: HsCode | None  # the merchant's, as sent
 
 
-class ClassificationOut(msgspec.Struct, frozen=True, kw_only=True):
+class ClassificationOut(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
     hs_code: HsCode  # ours: what we price and declare
 
 
-class LineOut(msgspec.Struct, frozen=True, kw_only=True):
+class LineOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     name: str
     quantity: int
     unit_price: MoneyOut
@@ -389,26 +391,28 @@ class LineOut(msgspec.Struct, frozen=True, kw_only=True):
     classification: ClassificationOut
 
 
-class ParcelOut(msgspec.Struct, frozen=True, kw_only=True):
+class ParcelOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     weight_g: int
     length_mm: int
     width_mm: int
     height_mm: int
 
 
-class QuoteOptionOut(msgspec.Struct, frozen=True, kw_only=True):
+class QuoteOptionOut(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
     key: str
     service: ServiceCode
     name: str
     total: MoneyOut
 
 
-class RefusalOut(msgspec.Struct, frozen=True):
+class RefusalOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     code: str
     message: str
 
 
-class QuoteOut(msgspec.Struct, frozen=True, kw_only=True):
+class QuoteOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     """The buyer's quote, without its build-up (the estimate gives that)."""
 
     id: str
@@ -452,7 +456,7 @@ def quote_out(stored: StoredQuote) -> QuoteOut:
             )
 
 
-class SessionOut(msgspec.Struct, frozen=True, kw_only=True):
+class SessionOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     id: str
     object: str
     merchant: str
@@ -534,7 +538,9 @@ def _lines_out(sold: tuple[SoldLine, ...]) -> list[LineOut]:
 # --- orders and the merchant (docs/plan-payments.md §6) -------------------------
 
 
-class ShippingOut(msgspec.Struct, frozen=True, kw_only=True):
+class ShippingOut(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
     key: str
     service: ServiceCode
     name: str
@@ -542,7 +548,7 @@ class ShippingOut(msgspec.Struct, frozen=True, kw_only=True):
     transit_days_max: int | None
 
 
-class AddressOut(msgspec.Struct, frozen=True, kw_only=True):
+class AddressOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     """The full address, for fulfilment: personal data."""
 
     name: str
@@ -556,7 +562,9 @@ class AddressOut(msgspec.Struct, frozen=True, kw_only=True):
     country: CountryCode
 
 
-class ShipmentOut(msgspec.Struct, frozen=True, kw_only=True):
+class ShipmentOut(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
     """The order's parcel (docs/plan-shipments.md §6): once `labelled`, its
     label is at `label_url` (a PDF, with the merchant's key)."""
 
@@ -569,7 +577,7 @@ class ShipmentOut(msgspec.Struct, frozen=True, kw_only=True):
     label_url: str | None
 
 
-class OrderOut(msgspec.Struct, frozen=True, kw_only=True):
+class OrderOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     id: str
     object: str
     merchant: str
@@ -669,7 +677,9 @@ class SettingsIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     support_email: Email | None
 
 
-class MerchantOut(msgspec.Struct, frozen=True, kw_only=True):
+class MerchantOut(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
     id: str
     object: str
     display_name: str

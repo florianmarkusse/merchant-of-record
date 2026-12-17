@@ -33,7 +33,7 @@ def collected_by(collector: Collector | None) -> Literal["customs", "us"] | None
             return "us"
 
 
-class PartOut(msgspec.Struct, frozen=True, kw_only=True):
+class PartOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     group: PartGroup
     kind: PartKind
     line: int | None
@@ -41,12 +41,12 @@ class PartOut(msgspec.Struct, frozen=True, kw_only=True):
     collected_by: Literal["customs", "us"] | None
 
 
-class TransitOut(msgspec.Struct, frozen=True):
+class TransitOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     min_days: int
     max_days: int
 
 
-class OptionOut(msgspec.Struct, frozen=True, kw_only=True):
+class OptionOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     key: str
     service: ServiceCode
     name: str
@@ -56,12 +56,14 @@ class OptionOut(msgspec.Struct, frozen=True, kw_only=True):
     parts: list[PartOut]
 
 
-class NotOfferedOut(msgspec.Struct, frozen=True):
+class NotOfferedOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     key: str
     reason: NotOfferedReason
 
 
-class EstimateOut(msgspec.Struct, frozen=True, kw_only=True):
+class EstimateOut(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
     object: str
     country: CountryCode
     currency: Currency

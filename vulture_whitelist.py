@@ -43,16 +43,6 @@ _.REVOKED  # merchants.records KeyState
 _.SALE  # psp.port CaptureMode
 _.AUTHORISE_CAPTURE
 
-# Fields of msgspec wire records: msgspec encodes them into the merchant
-# API's JSON, which vulture does not see as a read.
-_.min_days  # web.api_estimates
-_.max_days
-_.transit_days_min  # web.api_wire
-_.transit_days_max
-_.checkout_session
-_.ship_to
-_.order_url
-
 # Named by string: uvicorn's factory "mor.web.serve:create_app".
 _.create_app
 
@@ -62,11 +52,6 @@ _.set_price_rule  # carriers.prices
 _.echo_job_state  # echo.flow
 _.subtract  # money.amount
 _.divide  # money.rounding
-
-# A fact names what happened: bank_entry_received names its entry, though
-# bank_entry_match runs over the whole account (docs/plan-payments.md §7,
-# the bank statement).
-_.bank_entry_id
 
 # Fields of Candidate (mor.messaging.delivery) satisfying
 # messaging_kit.postgresql_sql.DeliveryCandidate: populated by psycopg's

@@ -472,3 +472,37 @@ more, in no fixed order; each names its tier:
   a codemod where the call shapes repeat). Tier: light — the first
   session's pattern over many sites; a gap found goes back to the first
   kind, as an escalation.
+
+## Steps
+
+Found by the cross-project audit (16-Dec-2026, counts from the ledger,
+`python3 hooks/ledger.py` in the conventions). Each is a session of its
+own; the first two need a design before any code.
+
+### 7. Fakes out of `src/`
+Tier: heavy — open design: where the fakes live and how the entry points reach them.
+
+`fake_client.py` in `bank`, `carriers`, `duties`, `echo` and `psp`, and
+`src/mor/fakes/`, sit in `src/` against `testing.md` (test fakes live in
+`tests/`) and `vendors.md` (dev stand-ins). The echo flow goes with 6c.
+
+### 8. One JSON writer and one PostgreSQL connect
+Tier: heavy — open design: the shared writer and `connect-modules` for this project.
+
+`one-json-writer` (20 sites) and `one-postgresql-connect` (19, with no
+`connect-modules` set), plus `one-json-reader` (1).
+
+### 9. Rules switched on over small sets
+Tier: standard — each rule is a local fix over a few sites, then its switch.
+
+`fromisoformat-only-in-dates` (7), `no-thread-start` (4),
+`thread-audit-loaded` (1, `tests/conftest.py`), `sleep-only-at-entry-points`
+(11), `environment-only-at-entry-points` (22), `reads-inside-transaction`
+(13), `html-response-takes-html-markup` (26),
+`no-wildcard-over-closed-set` (21).
+
+### 10. Structured tuples
+Tier: light — a codemod over 90 sites to records, split by module.
+
+`no-structured-tuple` (90 sites): past the 40-site line, so a codemod
+script or several sessions.
