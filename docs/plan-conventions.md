@@ -12,10 +12,6 @@ Steps 1 to 4 are built and pushed; nothing is deployed, there is no server.
 (`~/Desktop/conventions/docs/plan-postgresql-scheduler.md`, shared with
 `recruitment`; its first step is a design the user replies to).
 
-- Not done from here: `recruitment` gets the two test cluster rules of
-  `postgresql.md` when that project is next updated (its
-  `tests/pg_cluster.py` has a long `deadlock_timeout` without a scheduler,
-  and resumes paused backends before any lock).
 - Before starting: the last soak (`~/.local/state/mor-soak/logs`); a
   finding in it comes first. The one of 02-Dec-2026, on `7a543da` (after
   4e), passed all 12 targets and all 8 replay targets, in 5 hours 57
@@ -391,7 +387,7 @@ from it. Step 5 is three sessions, each ending with `/handoff`:
   run of two of our tasks on it, on `tests/cluster.py`'s database. Tier:
   standard — it uses a built package.
 - **5b: the shipment run onto it.** The fake PSP's webhook change, the
-  two `tests/cluster.py` changes below, and `tests/concurrent/run.py`
+  `tests/cluster.py` change below, and `tests/concurrent/run.py`
   moved onto the scheduler with its planted bugs found and replayed.
   Tier: heavy — the deadlock detector and the lock-held fake touch
   concurrency again, and the run's checks are fuzzer work.
@@ -406,19 +402,18 @@ under a row lock, which `transaction` is not for; the fake carrier commits
 first. Under the scheduler the webhook's statements would gate while the
 fake's lock is held, so it is changed here, before the fakes are gated.
 
-Two changes in `tests/cluster.py` belong to this step (`postgresql.md`, Test
+One change in `tests/cluster.py` belongs to this step (`postgresql.md`, Test
 Cluster):
 
 - **Put `-c deadlock_timeout=1d` back** in `_start`, in the change that makes
   the scheduler report deadlocks. A running cluster keeps its old options, so
   stop it in every checkout (`pg_ctl stop -D .pgtest`). Tests that overlap
   connections outside the scheduler then have no deadlock detector.
-- **Resume paused backends under the run lock.** `ensure_cluster` does it
-  before the lock today, which would wake a live scheduler's. It moves to the
-  holder of `SUITE_LOCK`, before `mor_test` is dropped; `ensure_cluster` keeps
-  it only before stopping an older major version. Planted: a second run, the
-  browser suite and `python -m tests.cluster`, each started while a run has a
-  backend paused, leave it paused.
+
+Paused backends are already resumed under the run lock (`only_run`). Planted
+once the scheduler pauses one: a second run, the browser suite and
+`python -m tests.cluster`, each started while a run has a backend paused,
+leave it paused.
 
 **Before prod, every flow that moves money or calls a vendor has its
 parallel run** (Deterministic by design): uvicorn handles requests beside

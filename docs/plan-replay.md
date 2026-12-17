@@ -98,8 +98,7 @@ particular here, and what that plan's design starts from:
   switch does not change another task's ids. `CONCURRENT_SEED`, the run's
   `random` and the stretched writes go.
 - **The monitor** still checks in one `REPEATABLE READ` snapshot.
-- **The test cluster** gets its long `deadlock_timeout` back, and resumes
-  what a crashed run left paused only under the run lock
+- **The test cluster** gets its long `deadlock_timeout` back
   (`plan-conventions.md`, step 5).
 
 **Checks.** The planted bugs: `carrier_event_unmatched` routed to nothing,
