@@ -14,9 +14,7 @@ bytes). It keeps running between runs, and a reboot stops it.
 import hashlib
 import os
 import re
-import shutil
 import signal
-import subprocess
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -27,19 +25,14 @@ import conventions_core.process_lock
 import psycopg
 import pytest
 from _pytest.capture import CaptureManager
-from postgresql_kit.rows_sync import fetch_all, one_value
+from postgresql_kit import test_cluster
+from postgresql_kit.rows_sync import fetch_all
 from psycopg.rows import TupleRow
 
 
 CHECKOUT = Path(__file__).resolve().parent.parent
 DATA = CHECKOUT / ".pgtest"
-# initdb fills this one, which then becomes DATA: one cut short is no DATA.
-NEW_DATA = CHECKOUT / ".pgtest.new"
-SERVER_LOG = DATA / "server.log"
-SOCKETS = (
-    Path(os.environ["XDG_RUNTIME_DIR"])
-    / f"pgtest-{hashlib.sha256(str(CHECKOUT).encode()).hexdigest()[:12]}"
-)
+SOCKETS = test_cluster.socket_dir(CHECKOUT, Path(os.environ["XDG_RUNTIME_DIR"]))
 
 DatabaseName = NewType("DatabaseName", str)
 
@@ -87,17 +80,6 @@ SCRATCH_DB = worker_db("mor_test_migrations")
 SMOKE_DB = worker_db("mor_smoke")
 SUITE_LOCK: int = worker_lock(SUITE_LOCK_BASE, TEST_DB)
 SMOKE_LOCK: int = worker_lock(SMOKE_LOCK_BASE, SMOKE_DB)
-
-
-def _run(*args: str | Path) -> str:
-    done = subprocess.run(args, capture_output=True, text=True, check=False)
-    assert done.returncode == 0, f"{args}: {done.stdout}\n{done.stderr}"
-    return done.stdout
-
-
-def _installed_major(bin_dir: Path) -> str:
-    # "postgres (PostgreSQL) 18.7 (Ubuntu 18.7-1.pgdg26.04+5)"
-    return _run(bin_dir / "postgres", "--version").split()[2].split(".")[0]
 
 
 def _postmaster() -> int | None:
@@ -177,80 +159,16 @@ def resume_paused_backends(
     return resumed
 
 
-def _init(bin_dir: Path) -> None:
-    if NEW_DATA.exists():
-        shutil.rmtree(NEW_DATA)
-    done = subprocess.run(
-        [
-            bin_dir / "initdb",
-            f"--pgdata={NEW_DATA}",
-            "--encoding=UTF8",
-            "--locale-provider=builtin",
-            "--locale=C.UTF-8",
-            # The folder of the socket is ours alone.
-            "--auth=peer",
-            "--no-sync",
-        ],
-        # initdb takes the cluster's time zone from the shell.
-        env={**os.environ, "TZ": "UTC"},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode == 0, f"initdb: {done.stdout}\n{done.stderr}"
-    NEW_DATA.rename(DATA)
-
-
-def _answers(bin_dir: Path) -> bool:
-    ready = subprocess.run(
-        [bin_dir / "pg_isready", "--quiet", f"--dbname={ADMIN_URL}"], check=False
-    )
-    return ready.returncode == 0
-
-
-def _start(bin_dir: Path) -> None:
-    SOCKETS.mkdir(mode=0o700, parents=True, exist_ok=True)
-    options = (
-        "-c listen_addresses=''"
-        f" -c unix_socket_directories='{SOCKETS}'"
-        " -c autovacuum=off"
-        # deadlock_timeout stays PostgreSQL's default until the scheduler
-        # reports deadlocks (docs/plan-conventions.md, step 5).
-        " -c lock_timeout=0"
-        " -c statement_timeout=0"
-    )
-    started = subprocess.run(
-        [
-            bin_dir / "pg_ctl",
-            "start",
-            "--wait",
-            f"--pgdata={DATA}",
-            f"--log={SERVER_LOG}",
-            f"--options={options}",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    assert started.returncode == 0, f"the test cluster did not start: {SERVER_LOG}"
-
-
 def ensure_cluster() -> None:
     """The cluster made, if this checkout has none of the installed major
     version, and started, unless it answers. Two runs at once take turns on
     a file lock, which the kernel frees when a run dies."""
-    bin_dir = Path(_run("pg_config", "--bindir").strip())
+    binaries = test_cluster.binary_dir()
     with conventions_core.process_lock.exclusive(DATA):
-        version = DATA / "PG_VERSION"
-        if DATA.exists() and version.read_text().strip() != _installed_major(bin_dir):
-            if _postmaster() is not None:
-                _resume_all_paused_backends()
-                _run(bin_dir / "pg_ctl", "stop", "--mode=immediate", f"--pgdata={DATA}")
-            shutil.rmtree(DATA)  # test data is disposable
-        if not DATA.exists():
-            _init(bin_dir)
-        if not _answers(bin_dir):
-            _start(bin_dir)
+        if test_cluster.needs_replacement(DATA, binaries):
+            _resume_all_paused_backends()
+            test_cluster.discard_old_cluster(DATA, binaries)
+        test_cluster.ensure_started(DATA, SOCKETS, binaries)
 
 
 @contextmanager
@@ -262,13 +180,7 @@ def only_run(
     backend a crashed run left paused on `databases`. A session lock: a run
     that dies frees it with its connection."""
     with psycopg.connect(ADMIN_URL, autocommit=True) as conn:
-        taken = one_value(
-            conn,
-            "SELECT pg_try_advisory_lock(%(key)s)",
-            {"key": key},
-            bool,
-        )
-        if not taken:
+        if not test_cluster.try_run_lock(conn, key):
             capture = config.pluginmanager.get_plugin("capturemanager")
             assert isinstance(capture, CaptureManager)
             with capture.global_and_fixture_disabled():
@@ -276,7 +188,7 @@ def only_run(
                     "another run in this checkout is using the test database: waiting",
                     flush=True,
                 )
-            conn.execute("SELECT pg_advisory_lock(%(key)s)", {"key": key})
+            test_cluster.acquire_run_lock(conn, key)
         resume_paused_backends(conn, databases)
         yield
 

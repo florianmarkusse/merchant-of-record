@@ -415,17 +415,16 @@ fake's lock is held, so it is changed here, before the fakes are gated.
 One change in `tests/cluster.py` belongs to this step (`postgresql.md`, Test
 Cluster):
 
-- **Put `-c deadlock_timeout=1d` back** in `_start`, in the change that makes
-  the scheduler report deadlocks. A running cluster keeps its old options, so
-  stop it in every checkout (`pg_ctl stop -D .pgtest`). Tests that overlap
-  connections outside the scheduler then have no deadlock detector.
+- Set `scheduler_reports_deadlocks=True` on the shared startup call in
+  `ensure_cluster` when the scheduler reports deadlocks. A running cluster
+  keeps its old options. Stop it in each checkout (`pg_ctl stop -D .pgtest`)
+  so startup applies the new setting. Tests outside the scheduler then rely
+  on PostgreSQL's one-day timeout for deadlock detection.
 
-The `pg-test-advisory-lock` check refuses the setting until a test imports
-`fuzz_check.postgresql_scheduler`. `fruggals`' 7a3 moves what the three
-`tests/cluster.py` modules share (starting the cluster with its options, the
-run lock) into `postgresql_kit`; recovery of paused backends stays each
-project's. Whichever of the two comes second builds on the first; they are
-not worked on at the same time.
+The `pg-test-advisory-lock` check requires a test import of
+`fuzz_check.postgresql_scheduler` before enabling the override. The
+`postgresql_kit.test_cluster` module supplies startup and lock acquisition.
+This project's `only_run` still owns recovery for its databases.
 
 Paused backends are already resumed under the run lock (`only_run`). Planted
 once the scheduler pauses one: a second run, the browser suite and
