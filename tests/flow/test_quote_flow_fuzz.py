@@ -6,7 +6,7 @@ Actions: a buyer gives an address (again, or another; also a step that
 crashes before it commits); asks for the current price; run a delivery;
 the worker catches up; crash after an effect's `prepare`; script a
 carrier fault; refuse the next connection; move the clock, now and then
-past a quote's hold or a session's life.
+past a quote's hold or across a session's expiry on the buyer page.
 
 After every action: each session points at its newest address, and its
 state matches that address and its quote;
@@ -50,7 +50,7 @@ from mor.checkout.records import (
     SessionDraft,
     SoldLine,
 )
-from mor.checkout.sessions import create_session
+from mor.checkout.sessions import create_session, session_by_id
 from mor.db.connect import Connection, connect
 from mor.ids import (
     CarrierCode,
@@ -71,6 +71,7 @@ from mor.messaging.worker import find_candidates, run_one
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
+from mor.public_ids import session_public_id
 from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
@@ -271,9 +272,31 @@ class QuoteFlow(RuleBasedStateMachine):
         self.now += QUOTE_VALID_FOR
 
     @precondition(lambda self: self.now < T0 + SESSION_LIFETIME)
-    @rule()
-    def clock_passes_the_sessions_life(self) -> None:
-        self.now = T0 + SESSION_LIFETIME
+    @rule(session=strategies.integers(0, 1))
+    def the_buyer_returns_as_the_session_expires(self, session: int) -> None:
+        async def step() -> None:
+            session_id = self.sessions[session]
+            deadline = T0 + SESSION_LIFETIME
+            stored = await session_by_id(self.worker, session_id)
+            assert stored is not None
+            assert stored.expires_at == deadline
+
+            url = f"http://mor/c/{session_public_id(session_id)}"
+            self.now = deadline - timedelta(microseconds=1)
+            live = await self.control.get(url)
+            assert live.status_code == 200
+
+            # No worker delivery runs between the two requests.
+            self.now = deadline
+            expired = await self.control.get(url)
+            assert expired.status_code == 303
+            assert expired.headers["location"] == "https://shop.example/cart"
+
+            after = await session_by_id(self.worker, session_id)
+            assert after is not None
+            assert after.state == stored.state
+
+        self.run(step())
 
     # --- checks after every action ---------------------------------------
 

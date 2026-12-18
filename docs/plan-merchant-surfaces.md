@@ -211,6 +211,25 @@ sign-in (users with roles `owner | admin | fulfilment | developer |
 viewer`, 2FA required because this is money, every change recorded with
 who and when). It calls the same code as the API.
 
+At merchant sign-in, take one UTC clock reading for `created_at` and add
+the configured merchant session lifetime for `expires_at`. Store both as
+non-null `timestamptz` with `CHECK (expires_at > created_at)` and derive the
+cookie lifetime from the same issuance policy. A policy change applies to
+new sessions. Every protected request uses its entry point's clock reading
+and accepts the credential only while `now < expires_at` and the session
+and merchant user account remain valid. Logout and revocation can end
+access earlier. Expiry cleanup may delete rows at `now >= expires_at`
+using the same stored deadline.
+
+Acceptance requires a fuzzer event on a protected dashboard page with a
+monotonic injected clock. Derive each deadline independently from the
+sign-in time and the policy in force at issuance, then check the exact
+stored deadline, including across a policy change. Send the same cookie
+immediately before and at the modeled deadline, before cleanup. Check
+that access succeeds before the deadline, fails at it, and succeeds after
+a fresh sign-in. Keep credentials and session IDs out of reports. See
+`storage.md` and `fuzzing.md` in the shared conventions.
+
 - **Onboarding and KYB:** company details, documents, beneficial owners,
   the payout bank account, and the review state (today's `kyb_state` is
   set by us, `plan-payments.md` §6). Nothing can be sold before approval.

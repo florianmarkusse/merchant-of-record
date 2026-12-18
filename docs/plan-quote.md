@@ -963,6 +963,25 @@ check on every POST, the person recorded as actor) is a slice of its own,
 before the first prod deploy; the page is mounted in
 prod behind it, unchanged.
 
+At staff sign-in, take one UTC clock reading for `created_at` and add the
+configured staff session lifetime for `expires_at`. Store both as non-null
+`timestamptz` with `CHECK (expires_at > created_at)` and derive the cookie
+lifetime from the same issuance policy. A policy change applies to new
+sessions. Every protected request uses its entry point's clock reading
+and accepts the credential only while `now < expires_at` and the session
+and staff account remain valid. Logout and revocation can end access
+earlier. Expiry cleanup may delete rows at `now >= expires_at` using the
+same stored deadline.
+
+Acceptance requires a fuzzer event on a protected staff page with a
+monotonic injected clock. Derive each deadline independently from the
+sign-in time and the policy in force at issuance, then check the exact
+stored deadline, including across a policy change. Send the same cookie
+immediately before and at the modeled deadline, before cleanup. Check
+that access succeeds before the deadline, fails at it, and succeeds after
+a fresh sign-in. Keep credentials and session IDs out of reports. See
+`storage.md` and `fuzzing.md` in the shared conventions.
+
 ## 6. Decisions
 
 1. **A quote relies on `verified` and `secondary` values only.** A
