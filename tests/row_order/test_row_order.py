@@ -5,6 +5,7 @@ in the migrated schema's functions and triggers. The check is the conventions'
 
 from pathlib import Path
 
+import postgresql_test_kit.reset
 import psycopg
 import pytest
 from row_order.code import (
@@ -29,13 +30,6 @@ IGNORED = frozenset(
         "tests/flow/test_echo_flow_fuzz.py",
     }
 )
-
-# SQL the check cannot read, and why that is sound. Only that: the rest of the
-# file is held to it.
-UNREADABLE = {
-    "tests/conftest.py": "drops and creates the worker's test databases",
-    "tests/helpers.py": "empties every table, in one statement",
-}
 
 # As the connection of whoever runs the file's SQL sets it.
 SEARCH_PATHS = {"src/mor/fakes": ("fake_vendor",)}
@@ -66,7 +60,7 @@ def test_every_statement_gives_and_touches_its_rows_in_one_order(
         files=[*python_files(REPO / "src"), *_fuzzer_files()],
         driver="psycopg",
         ignored=IGNORED,
-        unreadable=UNREADABLE,
+        unreadable={},
         search_path=("public",),
         search_paths=SEARCH_PATHS,
         module_roots=("src", "."),
@@ -74,6 +68,26 @@ def test_every_statement_gives_and_touches_its_rows_in_one_order(
     outcome = code_refusals(code, schema)
     assert outcome.refusals == [], "\n".join(outcome.refusals)
     assert outcome.proven > 400, "the check reads nothing"
+
+
+def test_the_shared_reset_gives_and_touches_its_rows_in_one_order(
+    schema: Schema,
+) -> None:
+    source = Path(postgresql_test_kit.reset.__file__)
+    outcome = code_refusals(
+        Code(
+            root=source.parent,
+            files=[source],
+            driver="psycopg",
+            ignored=frozenset(),
+            unreadable={},
+            search_path=("public",),
+            search_paths={},
+        ),
+        schema,
+    )
+    assert outcome.refusals == [], "\n".join(outcome.refusals)
+    assert outcome.proven == 4
 
 
 def test_the_schema_holds_no_sql_with_another_order(

@@ -79,7 +79,8 @@ def test_worker_db_and_lock_isolate_xdist_workers() -> None:
     get their own database names and distinct positive advisory lock keys."""
     assert worker_db("mor_test", worker="") == "mor_test"
     assert worker_db("mor_test_migrations", worker="") == "mor_test_migrations"
-    assert worker_lock(SUITE_LOCK_BASE, "mor_test", worker="") == SUITE_LOCK_BASE
+    serial_db = worker_db("mor_test", worker="")
+    assert worker_lock(SUITE_LOCK_BASE, serial_db, worker="") == SUITE_LOCK_BASE
 
     gw0_db = worker_db("mor_test", worker="gw0")
     gw1_db = worker_db("mor_test", worker="gw1")

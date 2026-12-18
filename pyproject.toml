@@ -73,6 +73,7 @@ dev = [
     "module-state",
     "typed-checks",
     "playwright>=1.65.2",
+    "postgresql-test-kit",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-xdist>=3.9.0",
@@ -102,6 +103,7 @@ fuzz-check = { path = "/home/florian/Desktop/conventions/fuzz-check", editable =
 messaging-kit = { path = "/home/florian/Desktop/conventions/messaging-kit", editable = true }
 typed-checks = { path = "/home/florian/Desktop/conventions/typed-checks", editable = true }
 postgresql-kit = { path = "/home/florian/Desktop/conventions/postgresql-kit", editable = true }
+postgresql-test-kit = { path = "/home/florian/Desktop/conventions/postgresql-test-kit", editable = true }
 
 [tool.conventions]
 # Where a process step reads the clock and makes its random source, once,
@@ -143,13 +145,6 @@ locked-row-made-by-its-lock = [
     "src/mor/orders/store.py::lock_order",
     "src/mor/payments/attempts.py::lock_attempt",
     "src/mor/payments/attempts.py::record_payment",
-]
-# Per-worker pytest-xdist smoke database (`DROP/CREATE DATABASE {SMOKE_DB}`):
-# PostgreSQL DDL cannot take SQL parameters.
-no-sql-composition = [
-    "tests/conftest.py::_recreate_scratch_database",
-    "tests/conftest.py::_recreate_test_database",
-    "tests_browser/conftest.py::_recreate_database",
 ]
 inline-suppression = [
     "tests/ledger/test_entry.py::test_naive_or_non_utc_timestamps_are_refused",

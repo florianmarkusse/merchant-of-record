@@ -10,6 +10,7 @@ from fuzz_check.replay_postgresql import make_digest_view_async
 from hypothesis import HealthCheck, Phase, Verbosity, settings
 from postgresql_kit.connection import transaction
 from postgresql_kit.migration_runner import Migrated
+from psycopg import sql
 
 from mor.config import Environment
 from mor.db.connect import connect
@@ -82,16 +83,28 @@ async def _recreate_test_database() -> None:
     async with await psycopg.AsyncConnection.connect(
         ADMIN_URL, autocommit=True
     ) as admin:
-        await admin.execute(f"DROP DATABASE IF EXISTS {TEST_DB} WITH (FORCE)")
-        await admin.execute(f"CREATE DATABASE {TEST_DB}")
+        await admin.execute(
+            sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                sql.Identifier(TEST_DB)
+            )
+        )
+        await admin.execute(
+            sql.SQL("CREATE DATABASE {}").format(sql.Identifier(TEST_DB))
+        )
 
 
 async def _recreate_scratch_database() -> None:
     async with await psycopg.AsyncConnection.connect(
         ADMIN_URL, autocommit=True
     ) as admin:
-        await admin.execute(f"DROP DATABASE IF EXISTS {SCRATCH_DB} WITH (FORCE)")
-        await admin.execute(f"CREATE DATABASE {SCRATCH_DB}")
+        await admin.execute(
+            sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                sql.Identifier(SCRATCH_DB)
+            )
+        )
+        await admin.execute(
+            sql.SQL("CREATE DATABASE {}").format(sql.Identifier(SCRATCH_DB))
+        )
 
 
 async def _migrate_test_database() -> None:

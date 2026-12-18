@@ -21,7 +21,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, LiteralString, cast
+from typing import Literal, NewType
 
 import conventions_core.process_lock
 import psycopg
@@ -41,20 +41,22 @@ SOCKETS = (
     / f"pgtest-{hashlib.sha256(str(CHECKOUT).encode()).hexdigest()[:12]}"
 )
 
+DatabaseName = NewType("DatabaseName", str)
+
 type TestDatabase = Literal["mor_test", "mor_test_migrations", "mor_smoke"]
 
 
-def worker_db(base: TestDatabase, worker: str | None = None) -> LiteralString:
+def worker_db(base: TestDatabase, worker: str | None = None) -> DatabaseName:
     """Per-worker database name under pytest-xdist (`PYTEST_XDIST_WORKER`), or
     `base` in a single-process run."""
     active = os.environ.get("PYTEST_XDIST_WORKER", "") if worker is None else worker
     if not active:
-        return base
+        return DatabaseName(base)
     assert re.fullmatch(r"[A-Za-z0-9_]+", active), f"invalid worker id: {active!r}"
-    return cast(LiteralString, f"{base}_{active}")
+    return DatabaseName(f"{base}_{active}")
 
 
-def url(database: LiteralString) -> str:
+def url(database: DatabaseName) -> str:
     return f"postgresql:///{database}?host={SOCKETS}"
 
 
@@ -68,7 +70,9 @@ SUITE_LOCK_BASE: RunLock = 7_201_100_101  # mor_test, mor_test_migrations
 SMOKE_LOCK_BASE: RunLock = 7_201_100_102  # mor_smoke
 
 
-def worker_lock(base_lock: RunLock, db_name: str, worker: str | None = None) -> int:
+def worker_lock(
+    base_lock: RunLock, db_name: DatabaseName, worker: str | None = None
+) -> int:
     """Session advisory lock key for `db_name`: `base_lock` in a single-process
     run, or a deterministic positive 56-bit key derived from `db_name` under
     pytest-xdist so workers run concurrently without colliding."""
@@ -78,9 +82,9 @@ def worker_lock(base_lock: RunLock, db_name: str, worker: str | None = None) -> 
     return int.from_bytes(hashlib.sha256(db_name.encode()).digest()[:7], "big")
 
 
-TEST_DB: LiteralString = worker_db("mor_test")
-SCRATCH_DB: LiteralString = worker_db("mor_test_migrations")
-SMOKE_DB: LiteralString = worker_db("mor_smoke")
+TEST_DB = worker_db("mor_test")
+SCRATCH_DB = worker_db("mor_test_migrations")
+SMOKE_DB = worker_db("mor_smoke")
 SUITE_LOCK: int = worker_lock(SUITE_LOCK_BASE, TEST_DB)
 SMOKE_LOCK: int = worker_lock(SMOKE_LOCK_BASE, SMOKE_DB)
 
@@ -143,7 +147,7 @@ class _BackendPid:
 
 
 def resume_paused_backends(
-    conn: psycopg.Connection[TupleRow], databases: tuple[str, ...]
+    conn: psycopg.Connection[TupleRow], databases: tuple[DatabaseName, ...]
 ) -> list[int]:
     """A backend a crashed run left paused keeps its locks. Once we hold this
     worker's run lock, resume every stopped child of the cluster's postmaster
@@ -251,7 +255,7 @@ def ensure_cluster() -> None:
 
 @contextmanager
 def only_run(
-    key: int, config: pytest.Config, *, databases: tuple[str, ...]
+    key: int, config: pytest.Config, *, databases: tuple[DatabaseName, ...]
 ) -> Generator[None]:
     """Hold this worker's run lock; while another run has it, wait and say
     so on the terminal (a print would be captured). Once held, resume any

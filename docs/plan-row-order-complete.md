@@ -18,13 +18,10 @@ database, and `mor_dev` and `mor_sandbox` are updated to match), and
 `src/mor/db/migrate.py` runs no SQL of its own (the shared runner does). Nothing is deployed (there is
 no server).
 
-**Next: step 3, principled `EXECUTE` DDL proving in `row_order` (`~/Desktop/conventions`).**
-Its tier is heavy (below).
+Merchant setup now uses the shared reset and verified database identifiers.
+The source scan has no unreadable files.
 
-- `tests/row_order/test_row_order.py` currently passes (`3 passed`) with 4
-  echo paths in `IGNORED` and 4 files in `UNREADABLE`:
-  `tests/helpers.py`, `tests/concurrent/run.py`, `tests/replay.py`,
-  `tests/run_clock.py`.
+**Next, prove the test_support views in steps 5–6.**
 
 ## Rules applied
 
@@ -41,7 +38,7 @@ Its tier is heavy (below).
 
 ## Design principles (no parser bandaids)
 
-Every dynamic SQL call in `UNREADABLE` is verified by parsing real SQL with
+Each supported dynamic SQL call is verified by parsing real SQL with
 `pglast` and running `row_order.proof`, never by prefix-matching strings or
 exempting a file:
 
@@ -60,7 +57,7 @@ exempting a file:
    `proof.refusals`. Any `%s` injection, multi-statement string, or dynamic
    DML (`DELETE`, `UPDATE`, `INSERT`, `SELECT`) that `proof.refusals` cannot
    prove is still refused.
-3. **Dynamic views (`tests/replay.py`, `tests/run_clock.py`):** A view is an
+3. **Dynamic views (`test_support.table_digest`, `test_support.moment`):** A view is an
    unordered relation (like a CTE or subquery in `FROM`): its internal
    evaluation must not depend on row order (no unordered `string_agg` or
    `array_agg`, no untied `LIMIT`, `DISTINCT ON`, or `ARRAY(...)`), while its
@@ -78,7 +75,7 @@ Each step is one session. Before committing code, run full checks
 change in `~/Desktop/conventions/row_order/`, also run
 `python3 ~/Desktop/conventions/hooks/audit.py`. End every step with `/handoff`.
 
-### Step 1: PostgreSQL migrations in `row_order` (`~/Desktop/conventions`)
+### 1. PostgreSQL migrations in `row_order` (`~/Desktop/conventions`)
 
 - Generalize `Code.runs_migrations` in `row_order/code.py` so it works for
   psycopg's `execute` (not only SQLite's `executescript`) and accepts one or
@@ -97,9 +94,9 @@ change in `~/Desktop/conventions/row_order/`, also run
 - Add unit tests in `~/Desktop/conventions/tests/` (including a failing
   migration with an unlocked multi-row `UPDATE` and a failing function).
 - Run `~/Desktop/conventions/hooks/audit.py`.
-- End with `/handoff`.
+Done.
 
-### Step 2: Squash migrations and remove `migrate.py` from `UNREADABLE` (`merchant-of-record`)
+### 2. Squash migrations and remove `migrate.py` from `UNREADABLE` (`merchant-of-record`)
 
 - Confirm `mor_dev` and `mor_sandbox` are migrated to head; migrate them if
   behind.
@@ -114,48 +111,21 @@ change in `~/Desktop/conventions/row_order/`, also run
     against `mor_test_migrations`.
   - Remove `src/mor/db/migrate.py` from `UNREADABLE`.
 - Run full checks (`agent_hook.py checks`).
-- End with `/handoff`.
+Done.
 
-### Step 3: Principled `EXECUTE` DDL proving in `row_order` (`~/Desktop/conventions`)
+### 3. Prove bounded test setup DDL
 
-Tier: heavy — the shared prover, and what it accepts as safe is a design
-choice.
+The shared prover covers the concurrent trigger installer and the scoped
+reset in `postgresql_test_kit.reset`.
 
-- Add `ast.AlterSeqStmt` (and any other pure utility DDL needed) to
-  `PLAIN_STATEMENTS` in `row_order/proof.py`.
-- In `row_order/functions.py`, resolve `PLpgSQL_stmt_dynexecute` when its
-  expression is:
-  - `format('<literal>', ...)` where every placeholder in `<literal>` is
-    `%I` or `%L` (substituting synthetic identifiers/literals), or
-  - concatenation (`||`) of literals and a PL/pgSQL variable whose sole
-    assignment in the `DO` block is `SELECT string_agg(format('%I.%I', ...), ', ' ORDER BY ...) INTO <var>`
-    (substituting a synthetic qualified identifier).
-- Parse the substituted SQL with `pglast.parse_sql`, require a single
-  statement, and run `proof.refusals` on it. Refuse anything else as
-  `BUILT_AT_RUNTIME`.
-- Add positive and negative unit tests in `~/Desktop/conventions/tests/`
-  (accepts `TRUNCATE`, `ALTER SEQUENCE`, `CREATE TRIGGER` via `%I`; refuses
-  `%s`, multi-statement `;`, and dynamic `DELETE`/`UPDATE`/`SELECT`).
-- Run `~/Desktop/conventions/hooks/audit.py`.
-- End with `/handoff`.
+Done.
 
-### Step 4: Remove `tests/helpers.py` and `tests/concurrent/run.py` from `UNREADABLE` (`merchant-of-record`)
+### 4. Adopt the shared reset and prove test database setup
 
-Tier: light — one loop rewritten to the form step 3 accepts, two
-entries removed, one planted check.
+Done. Worker, scratch and browser setup use verified identifiers. The
+shared reset covers public and fake_vendor under autocommit.
 
-- In `tests/helpers.py`, rewrite the `ALTER SEQUENCE` loop to select
-  `n.nspname, c.relname` and execute
-  `format('ALTER SEQUENCE %I.%I RESTART', seq.nspname, seq.relname)` (no
-  `regclass` string concatenation).
-- Remove `tests/helpers.py` and `tests/concurrent/run.py` from `UNREADABLE`
-  in `tests/row_order/test_row_order.py`.
-- Verify by planting an unproved dynamic `DELETE` in a scratch test or copy
-  and confirming `row_order` refuses it.
-- Run full checks (`agent_hook.py checks`).
-- End with `/handoff`.
-
-### Step 5: Principled view proving in `row_order` (`~/Desktop/conventions`)
+### 5. Principled view proving in `row_order` (`~/Desktop/conventions`)
 
 Tier: heavy — the shared prover again: a view's rules (an unordered
 relation) are a new case, not step 3's pattern.
@@ -179,23 +149,24 @@ relation) are a new case, not step 3's pattern.
 - Run `~/Desktop/conventions/hooks/audit.py`.
 - End with `/handoff`.
 
-### Step 6: Prove `test_support` views and drop `UNREADABLE` (`merchant-of-record`)
+### 6. Prove `test_support` views (`merchant-of-record`)
 
 Tier: standard — builds on step 5's checks; the planted bug and the test
 over a migrated database need care, but no design.
 
 - In `tests/row_order/test_row_order.py`:
-  - Declare `builds_views` for `tests/replay.py` (`test_support.table_digest`)
-    and `tests/run_clock.py` (`test_support.moment`).
-  - Remove `UNREADABLE` completely (`unreadable={}`).
-  - In `test_the_schema_holds_no_sql_with_another_order`, install
-    `test_support` views (`run_clock.install`, `replay.install`) on a fresh
-    or migrated test database and run `database_refusals` across
+  - Scan the installers used by `tests/conftest.py`:
+    `fuzz_check/replay_postgresql.py` builds `test_support.table_digest`,
+    and `tests/run_clock.py` calls `fuzz_check/run_clock_postgresql.py`
+    to build `test_support.moment`. Match their actual forms before
+    selecting any `builds_views` declarations.
+  - In `test_the_schema_holds_no_sql_with_another_order`, use
+    the views already installed by the `migrated_test_database` fixture and run `database_refusals` across
     `("public", "fake_vendor", "test_support")`, asserting both views exist
     and are proven.
-- Plant a bug in `tests/replay.py` (drop `ORDER BY whole_row::text` from
+- Plant a bug in a copy of `fuzz_check/replay_postgresql.py` (drop `ORDER BY whole_row::text` from
   `string_agg`) in a temporary check and confirm `test_row_order.py` catches
-  it; revert before committing.
+  it.
 - Update `AGENTS.md` and `docs/README.md`, delete `docs/plan-row-order-complete.md`.
 - Run full checks (`agent_hook.py checks`).
 - End with `/handoff`.

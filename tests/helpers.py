@@ -8,6 +8,7 @@ from typing import Literal, LiteralString
 import httpx2
 import psycopg
 from postgresql_kit.rows import one_value
+from postgresql_test_kit.reset import reset_async
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 import mor.fakes.app
@@ -37,47 +38,11 @@ SCRATCH_URL = tests.cluster.url(tests.cluster.SCRATCH_DB)
 
 
 async def empty_tables(database_url: str) -> None:
-    """Empty every table, ours and the fakes', but the migration records,
-    and restart every sequence, so ids do not depend on what ran before.
-    The server lists both, so a new one needs no name here. `RESTART
-    IDENTITY` restarts the sequences a column owns; the loop restarts the
-    others (the fakes' `fake_id`)."""
+    """Reset application and fake-vendor tables before the next test or replay."""
     async with await psycopg.AsyncConnection.connect(
         database_url, autocommit=True
     ) as conn:
-        await conn.execute(
-            """
-            DO $$
-            DECLARE
-              tables text;
-              unowned regclass;
-            BEGIN
-              SELECT string_agg(format('%I.%I', schemaname, tablename), ', '
-                                ORDER BY schemaname, tablename)
-                INTO tables
-              FROM pg_tables
-              WHERE schemaname IN ('public', 'fake_vendor')
-                AND tablename <> 'schema_migrations';
-              IF tables IS NOT NULL THEN
-                EXECUTE 'TRUNCATE ' || tables || ' RESTART IDENTITY CASCADE';
-              END IF;
-              FOR unowned IN
-                SELECT c.oid FROM pg_class c
-                WHERE c.relkind = 'S'
-                  AND c.relnamespace::regnamespace::text
-                      IN ('public', 'fake_vendor')
-                  AND NOT EXISTS (
-                    SELECT 1 FROM pg_depend d
-                    WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
-                      AND d.deptype IN ('a', 'i')
-                  )
-                ORDER BY c.oid
-              LOOP
-                EXECUTE 'ALTER SEQUENCE ' || unowned || ' RESTART';
-              END LOOP;
-            END $$
-            """
-        )
+        await reset_async(conn, scope="public_and_fake_vendor")
         # Every TRUNCATE rewrites the catalog's rows, which the cluster's
         # autovacuum=off leaves: without this, 2,400 examples left 114 MB
         # and slowed each emptying from 55 to 77 ms.

@@ -20,6 +20,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
+from psycopg import sql
 
 import tests.cluster
 
@@ -59,8 +60,12 @@ def _run(*args: str) -> str:
 
 def _recreate_database() -> None:
     with psycopg.connect(tests.cluster.ADMIN_URL, autocommit=True) as admin:
-        admin.execute(f"DROP DATABASE IF EXISTS {SMOKE_DB} WITH (FORCE)")
-        admin.execute(f"CREATE DATABASE {SMOKE_DB}")
+        admin.execute(
+            sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                sql.Identifier(SMOKE_DB)
+            )
+        )
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(SMOKE_DB)))
 
 
 def _wait_for(log: Path, ready: str, process: subprocess.Popen[bytes]) -> None:
