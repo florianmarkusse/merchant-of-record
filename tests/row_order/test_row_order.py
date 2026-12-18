@@ -33,7 +33,6 @@ IGNORED = frozenset(
 # SQL the check cannot read, and why that is sound. Only that: the rest of the
 # file is held to it.
 UNREADABLE = {
-    "tests/concurrent/run.py": "makes a trigger on every table",
     "tests/conftest.py": "drops and creates the worker's test databases",
     "tests/helpers.py": "empties every table, in one statement",
 }
