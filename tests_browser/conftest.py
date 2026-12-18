@@ -18,9 +18,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-import psycopg
 import pytest
-from psycopg import sql
+from postgresql_kit.administration import replace_database
 
 import tests.cluster
 
@@ -58,16 +57,6 @@ def _run(*args: str) -> str:
     return done.stdout
 
 
-def _recreate_database() -> None:
-    with psycopg.connect(tests.cluster.ADMIN_URL, autocommit=True) as admin:
-        admin.execute(
-            sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
-                sql.Identifier(SMOKE_DB)
-            )
-        )
-        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(SMOKE_DB)))
-
-
 def _wait_for(log: Path, ready: str, process: subprocess.Popen[bytes]) -> None:
     deadline = time.monotonic() + BOUND_WITHIN_SECONDS
     while time.monotonic() < deadline:
@@ -94,7 +83,7 @@ def smoke(
     smoke_cluster: None, tmp_path_factory: pytest.TempPathFactory
 ) -> Iterator[Smoke]:
     logs = tmp_path_factory.mktemp("smoke")
-    _recreate_database()
+    replace_database(DATABASE_URL)
     _run("python", "-m", "mor.db.migrate")
     _run("python", "-m", "mor.fakes.migrate")
     _run("python", "-m", "mor.markets.load", "--write")
