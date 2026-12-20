@@ -152,7 +152,9 @@ Slices of their own, placed when needed:
 `research-logistics.md` and `research-product-compliance.md` with their
 sources in `research/`, and their summaries `logistics.html` and
 `product-compliance.html`. `markets/` holds the market and carrier data
-(`plan-markets-data.md`); `markets.html` is generated from it.
+(`plan-markets-data.md`); `markets.html` is generated from it. `vendors/`
+holds vendor API specs, contracts, and integration/contract question
+trackers.
 
 Applied migrations are never edited, so their comments cite docs by the
 names they had then (`plan-messaging-rework.md`,

@@ -3,7 +3,10 @@
 Provider id `shipx`. 28 No. 6 Street, Bay Hien Ward, Ho Chi Minh City;
 hotline 1900 633 027. The terms also say SG LINK or SGLINK. Questions q36
 (answered by these files), q47 (meeting of 02-Dec-2026; its questions with
-reasons and evidence are in `meeting-2026-12-02.md`).
+reasons and evidence are in `docs/vendors/shipx/meeting-2026-12-02.md`).
+
+Vendor integration docs, contracts, account-creation forms, and question
+trackers live in `docs/vendors/shipx/`.
 
 | File | What | Status |
 |---|---|---|
@@ -12,6 +15,7 @@ reasons and evidence are in `meeting-2026-12-02.md`).
 | `Rate Card-Direct US-SGL-06.11.2026.xlsx` | own VN→US line; a visible sheet with PSS (peak season surcharge), a hidden one without; rural ZIP list | visible sheet, central area loaded |
 | `Rate Card-Regular Express-FSG-19.11.2026.xlsx` | resold FedEx, 0.5 to 20 kg; out-of-delivery-area list | loaded |
 | `Rate Card-UPS Vietnam Export-UPS-02.11.2026.xlsx` | resold UPS Saver and Expedited (zone sheet `UPS_VTP`) | non-documents, 0.5 to 20 kg loaded |
+| `Singpost (QSM)_EU_PDDP_Surcharges_16_Countries.xlsx` | QSM EU PDDP per-shipment surcharges for the 16 EU DDP countries (`<= EUR 150` and `> EUR 150`) | added 20-Dec-2026; not yet loaded into `surcharges.csv` |
 
 The cards are general price lists, not a discounted offer: no volume
 tiers, no validity date. `received_on` is the day the files were added.
