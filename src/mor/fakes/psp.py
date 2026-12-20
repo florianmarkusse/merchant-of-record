@@ -71,7 +71,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Literal, LiteralString
+from typing import Literal
 from urllib.parse import parse_qsl
 
 import htpy
@@ -308,7 +308,8 @@ class _Account:
 async def _account(conn: FakeConnection, name: str) -> _Account | None:
     async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
         await cur.execute(
-            "SELECT capture::text, keyed FROM psp_fake_account WHERE name = %s",
+            "SELECT capture::text AS capture, keyed "
+            "FROM psp_fake_account WHERE name = %s",
             (name,),
         )
         row = await cur.fetchone()
@@ -332,15 +333,6 @@ class _PaymentRow:
     qr_expires_at: datetime | None
 
 
-async def _payment_rows(
-    conn: FakeConnection, query: LiteralString, params: tuple[object, ...]
-) -> list[_PaymentRow]:
-    """A query whose columns are a payment's (SELECT or RETURNING)."""
-    async with conn.cursor(row_factory=class_row(_PaymentRow)) as cur:
-        await cur.execute(query, params)
-        return await cur.fetchall()
-
-
 @dataclass(frozen=True, kw_only=True)
 class _EventRow:
     id: str
@@ -350,14 +342,6 @@ class _EventRow:
     amount_minor: int
     currency: str
     occurred_at: datetime
-
-
-async def _event_rows(
-    conn: FakeConnection, query: LiteralString, params: tuple[object, ...]
-) -> list[_EventRow]:
-    async with conn.cursor(row_factory=class_row(_EventRow)) as cur:
-        await cur.execute(query, params)
-        return await cur.fetchall()
 
 
 def _payment(row: _PaymentRow, base: str) -> Payment:
@@ -399,14 +383,15 @@ def _status(text: str) -> Status:
 async def _read_payment(
     conn: FakeConnection, account: str, payment_id: str, base: str
 ) -> Payment | None:
-    rows = await _payment_rows(
+    rows = await fetch_all(
         conn,
         """
-        SELECT id, reference, amount_minor, currency, method, status::text,
-               qr_expires_at
-        FROM psp_fake_payment WHERE account = %s AND id = %s
+        SELECT id, reference, amount_minor, currency, method,
+               status::text AS status, qr_expires_at
+        FROM psp_fake_payment WHERE account = %(account)s AND id = %(payment_id)s
         """,
-        (account, payment_id),
+        {"account": account, "payment_id": payment_id},
+        _PaymentRow,
     )
     row = rows[0] if rows else None
     return None if row is None else _payment(row, base)
@@ -415,29 +400,32 @@ async def _read_payment(
 async def _lock_payment(
     conn: FakeConnection, account: str, payment_id: str, base: str
 ) -> Payment | None:
-    rows = await _payment_rows(
+    rows = await fetch_all(
         conn,
         """
-        SELECT id, reference, amount_minor, currency, method, status::text,
-               qr_expires_at
-        FROM psp_fake_payment WHERE account = %s AND id = %s FOR UPDATE
+        SELECT id, reference, amount_minor, currency, method,
+               status::text AS status, qr_expires_at
+        FROM psp_fake_payment WHERE account = %(account)s AND id = %(payment_id)s
+        FOR UPDATE
         """,
-        (account, payment_id),
+        {"account": account, "payment_id": payment_id},
+        _PaymentRow,
     )
     row = rows[0] if rows else None
     return None if row is None else _payment(row, base)
 
 
 async def _events(conn: FakeConnection, payment_id: str) -> list[Event]:
-    rows = await _event_rows(
+    rows = await fetch_all(
         conn,
         """
-        SELECT v.id, v.payment_id, p.reference, v.kind::text, v.amount_minor,
+        SELECT v.id, v.payment_id, p.reference, v.kind::text AS kind, v.amount_minor,
                p.currency, v.occurred_at
         FROM psp_fake_event v JOIN psp_fake_payment p ON p.id = v.payment_id
-        WHERE v.payment_id = %s ORDER BY v.seq
+        WHERE v.payment_id = %(payment_id)s ORDER BY v.seq
         """,
-        (payment_id,),
+        {"payment_id": payment_id},
+        _EventRow,
     )
     found: list[Event] = []
     for row in rows:
@@ -524,7 +512,7 @@ async def _push(
     async with conn.cursor(row_factory=class_row(_WebhookRow)) as cur:
         await cur.execute(
             """
-            SELECT webhook_url, webhook_secret, webhook_payload::text
+            SELECT webhook_url, webhook_secret, webhook_payload::text AS webhook_payload
             FROM psp_fake_account WHERE name = %s
             """,
             (account,),
@@ -594,14 +582,15 @@ async def _record_event(
 async def _set_status(
     conn: FakeConnection, psp_payment: Payment, status: Status, base: str
 ) -> Payment:
-    rows = await _payment_rows(
+    rows = await fetch_all(
         conn,
         """
-        UPDATE psp_fake_payment SET status = %s WHERE id = %s
-        RETURNING id, reference, amount_minor, currency, method, status::text,
-                  qr_expires_at
+        UPDATE psp_fake_payment SET status = %(status)s WHERE id = %(payment_id)s
+        RETURNING id, reference, amount_minor, currency, method,
+                  status::text AS status, qr_expires_at
         """,
-        (status, psp_payment.id),
+        {"status": status, "payment_id": psp_payment.id},
+        _PaymentRow,
     )
     row = rows[0] if rows else None
     assert row is not None
@@ -675,44 +664,48 @@ async def handle_create(
         expires = clock() + QR_LIFETIME if body.method == "qr" else None
         # Insert first; on a keyed account a conflict on the key means
         # it was seen before, and the first payment is the answer.
-        rows = await _payment_rows(
+        rows = await fetch_all(
             conn,
             """
             INSERT INTO psp_fake_payment
               (id, account, reference, idempotency_key, amount_minor,
                currency, method, status, return_url, qr_expires_at,
                created_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%(payment_id)s, %(account)s, %(reference)s, %(key)s,
+                    %(amount_minor)s, %(currency)s, %(method)s, %(status)s,
+                    %(return_url)s, %(expires)s, %(created_at)s)
             ON CONFLICT (account, idempotency_key) DO NOTHING
-            RETURNING id, reference, amount_minor, currency, method, status::text,
-                      qr_expires_at
+            RETURNING id, reference, amount_minor, currency, method,
+                      status::text AS status, qr_expires_at
             """,
-            (
-                await _new_id(conn, "pay"),
-                account,
-                body.reference,
-                key if keyed else None,
-                body.amount_minor,
-                body.currency,
-                body.method,
-                "declined" if declined else "requires_action",
-                body.return_url,
-                expires,
-                clock(),
-            ),
+            {
+                "payment_id": await _new_id(conn, "pay"),
+                "account": account,
+                "reference": body.reference,
+                "key": key if keyed else None,
+                "amount_minor": body.amount_minor,
+                "currency": body.currency,
+                "method": body.method,
+                "status": "declined" if declined else "requires_action",
+                "return_url": body.return_url,
+                "expires": expires,
+                "created_at": clock(),
+            },
+            _PaymentRow,
         )
         row = rows[0] if rows else None
         status = 201
         if row is None:
-            rows = await _payment_rows(
+            rows = await fetch_all(
                 conn,
                 """
-                SELECT id, reference, amount_minor, currency, method, status::text,
-                       qr_expires_at
+                SELECT id, reference, amount_minor, currency, method,
+                       status::text AS status, qr_expires_at
                 FROM psp_fake_payment
-                WHERE account = %s AND idempotency_key = %s
+                WHERE account = %(account)s AND idempotency_key = %(key)s
                 """,
-                (account, key),
+                {"account": account, "key": key},
+                _PaymentRow,
             )
             row = rows[0] if rows else None
             status = 200
@@ -737,15 +730,17 @@ async def handle_find(request: Request, database_url: str, hang: Hang) -> Respon
             fault = await _take_fault(conn, request.path_params["account"], "get")
         if fault in ("fail_500", "fail_500_after_work"):
             return _error(500, "internal_error")
-        rows = await _payment_rows(
+        rows = await fetch_all(
             conn,
             """
-            SELECT id, reference, amount_minor, currency, method, status::text,
-                   qr_expires_at
+            SELECT id, reference, amount_minor, currency, method,
+                   status::text AS status, qr_expires_at
             FROM psp_fake_payment
-            WHERE account = %s AND reference = %s ORDER BY created_at, id
+            WHERE account = %(account)s AND reference = %(reference)s
+            ORDER BY created_at, id
             """,
-            (request.path_params["account"], reference),
+            {"account": request.path_params["account"], "reference": reference},
+            _PaymentRow,
         )
     if fault == "timeout_after_work":
         await hang()
@@ -939,16 +934,17 @@ async def handle_redeliver(
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     async with await _connect(database_url) as conn, transaction(conn):
-        rows = await _event_rows(
+        rows = await fetch_all(
             conn,
             """
-            SELECT v.id, v.payment_id, p.reference, v.kind::text,
+            SELECT v.id, v.payment_id, p.reference, v.kind::text AS kind,
                    v.amount_minor, p.currency, v.occurred_at
             FROM psp_fake_event v JOIN psp_fake_payment p ON p.id = v.payment_id
-            WHERE p.account = %s AND (%s OR v.push = 'failed')
+            WHERE p.account = %(account)s AND (%(all_events)s OR v.push = 'failed')
             ORDER BY v.seq DESC
             """,
-            (account, body.all),
+            {"account": account, "all_events": body.all},
+            _EventRow,
         )
         delivered = 0
         # Newest first: an older event arrives after a newer one.

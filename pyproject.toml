@@ -106,6 +106,7 @@ postgresql-kit = { path = "/home/florian/Desktop/conventions/postgresql-kit", ed
 postgresql-test-kit = { path = "/home/florian/Desktop/conventions/postgresql-test-kit", editable = true }
 
 [tool.conventions]
+candidates = ["dataclass-projections"]
 # Where a process step reads the clock and makes its random source, once,
 # and passes them down (the conventions' fuzzing.md, One Clock).
 entry-points = [

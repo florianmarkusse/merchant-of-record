@@ -776,7 +776,7 @@ async def handle_find(request: Request, database_url: str, hang: Hang) -> Respon
         rows = await fetch_all(
             conn,
             """
-            SELECT tracking_number, export_declaration_no, state::text, label,
+            SELECT tracking_number, export_declaration_no, state::text AS state, label,
                    commercial_invoice
             FROM carrier_shipment
             WHERE flavour = %(flavour)s AND account = %(account)s
@@ -895,7 +895,7 @@ async def _webhook(
     async with conn.cursor(row_factory=class_row(_WebhookRow)) as cur:
         await cur.execute(
             """
-            SELECT url, secret, payload::text FROM carrier_webhook
+            SELECT url, secret, payload::text AS payload FROM carrier_webhook
             WHERE flavour = %s AND account = %s
             """,
             (flavour, account),

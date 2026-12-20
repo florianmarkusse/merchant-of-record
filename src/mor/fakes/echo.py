@@ -33,7 +33,7 @@ import hmac
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal, LiteralString
+from typing import Literal
 
 import httpx2
 import msgspec
@@ -211,7 +211,7 @@ async def handle_send(request: Request, database_url: str, hang: Hang) -> Respon
             VALUES (%(id)s, %(flavour)s, %(account)s, %(reference)s, %(key)s,
                     %(message)s, 'live', %(now)s)
             ON CONFLICT (idempotency_key) WHERE flavour = 'keyed' DO NOTHING
-            RETURNING id, reference, message, state::text
+            RETURNING id, reference, message, state::text AS state
             """,
             {
                 "id": f"echo_{uuid.uuid4().hex}",
@@ -229,7 +229,7 @@ async def handle_send(request: Request, database_url: str, hang: Hang) -> Respon
             row = await one_row(
                 conn,
                 """
-                SELECT id, reference, message, state::text FROM echo
+                SELECT id, reference, message, state::text AS state FROM echo
                 WHERE flavour = 'keyed' AND idempotency_key = %(key)s
                 """,
                 {"key": key},
@@ -256,7 +256,7 @@ async def handle_find(request: Request, database_url: str) -> Response:
         rows = await fetch_all(
             conn,
             """
-            SELECT id, reference, message, state::text FROM echo
+            SELECT id, reference, message, state::text AS state FROM echo
             WHERE flavour = %(flavour)s AND vendor_account = %(account)s
               AND reference = %(reference)s
             ORDER BY created_at, id
@@ -285,7 +285,7 @@ async def handle_cancel(request: Request, database_url: str) -> Response:
             UPDATE echo SET state = 'cancelled'
             WHERE flavour = 'cancellable' AND vendor_account = %(account)s
               AND id = %(echo)s
-            RETURNING id, reference, message, state::text
+            RETURNING id, reference, message, state::text AS state
             """,
             {
                 "account": request.path_params["account"],
@@ -344,15 +344,6 @@ class _EventRow:
     occurred_at: datetime
 
 
-async def _event_rows(
-    conn: FakeConnection, query: LiteralString, params: tuple[object, ...]
-) -> list[_EventRow]:
-    """A query whose columns are a released event's."""
-    async with conn.cursor(row_factory=class_row(_EventRow)) as cur:
-        await cur.execute(query, params)
-        return await cur.fetchall()
-
-
 def _event(row: _EventRow) -> _Event:
     match row.kind:
         case "confirmed" | "archived":
@@ -385,7 +376,7 @@ async def _push(
     async with conn.cursor(row_factory=class_row(_WebhookRow)) as cur:
         await cur.execute(
             """
-            SELECT url, secret, payload::text FROM echo_webhook
+            SELECT url, secret, payload::text AS payload FROM echo_webhook
             WHERE flavour = %s AND vendor_account = %s
             """,
             (flavour, account),
@@ -485,16 +476,18 @@ async def handle_redeliver(
         return _error(404, "unknown_flavour")
     account = request.path_params["account"]
     async with await _connect(database_url) as conn:
-        rows = await _event_rows(
+        rows = await fetch_all(
             conn,
             """
             SELECT v.id, v.echo_id, e.reference, v.kind::text AS kind,
                    v.occurred_at
             FROM echo_event v JOIN echo e ON e.id = v.echo_id
-            WHERE e.flavour = %s AND e.vendor_account = %s AND v.push = 'failed'
+            WHERE e.flavour = %(flavour)s AND e.vendor_account = %(account)s
+              AND v.push = 'failed'
             ORDER BY v.seq
             """,
-            (flavour, account),
+            {"flavour": flavour, "account": account},
+            _EventRow,
         )
         delivered = 0
         for row in rows:
@@ -524,16 +517,22 @@ async def handle_events(request: Request, database_url: str, hang: Hang) -> Resp
         await conn.commit()
         if fault in ("fail_500", "fail_500_after_work"):
             return _error(500, "internal_error")
-        rows = await _event_rows(
+        rows = await fetch_all(
             conn,
             """
             SELECT v.id, v.echo_id, e.reference, v.kind::text AS kind,
                    v.occurred_at
             FROM echo_event v JOIN echo e ON e.id = v.echo_id
-            WHERE e.flavour = %s AND e.vendor_account = %s AND e.reference = %s
+            WHERE e.flavour = %(flavour)s AND e.vendor_account = %(account)s
+              AND e.reference = %(reference)s
             ORDER BY v.seq
             """,
-            (flavour, request.path_params["account"], reference),
+            {
+                "flavour": flavour,
+                "account": request.path_params["account"],
+                "reference": reference,
+            },
+            _EventRow,
         )
     released: list[_Event] = []
     for row in rows:
@@ -556,17 +555,19 @@ async def handle_cut_report(request: Request, database_url: str) -> Response:
     account = request.path_params["account"]
     name = f"r{uuid.uuid7().hex}"
     async with await _connect(database_url) as conn:
-        rows = await _event_rows(
+        rows = await fetch_all(
             conn,
             """
             SELECT v.id, v.echo_id, e.reference, v.kind::text AS kind,
                    v.occurred_at
             FROM echo_event v JOIN echo e ON e.id = v.echo_id
-            WHERE e.flavour = %s AND e.vendor_account = %s AND v.report IS NULL
+            WHERE e.flavour = %(flavour)s AND e.vendor_account = %(account)s
+              AND v.report IS NULL
             ORDER BY v.seq
             FOR UPDATE OF v
             """,
-            (flavour, account),
+            {"flavour": flavour, "account": account},
+            _EventRow,
         )
         lines = ["event_id,echo_id,reference,kind,occurred_at"]
         for row in rows:
