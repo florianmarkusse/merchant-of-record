@@ -57,24 +57,27 @@ async def create_session(
           (id, merchant_id, state, merchant_reference, return_url, cancel_url,
            after_payment, weight_g, length_mm, width_mm, height_mm, created_at,
            expires_at, actor_kind, actor_id)
-        VALUES (%s, %s, 'open', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(session_id)s, %(merchant_id)s, 'open', %(merchant_reference)s,
+            %(return_url)s, %(cancel_url)s, %(after_payment)s, %(weight_g)s,
+            %(length_mm)s, %(width_mm)s, %(height_mm)s, %(now)s, %(expires_at)s,
+            %(kind)s, %(id)s)
         """,
-        (
-            session_id,
-            merchant_id,
-            draft.merchant_reference,
-            draft.return_url,
-            draft.cancel_url,
-            draft.after_payment.value,
-            parcel.weight_g,
-            parcel.length_mm,
-            parcel.width_mm,
-            parcel.height_mm,
-            now,
-            expires_at,
-            actor.kind.value,
-            actor.id,
-        ),
+        {
+            "session_id": session_id,
+            "merchant_id": merchant_id,
+            "merchant_reference": draft.merchant_reference,
+            "return_url": draft.return_url,
+            "cancel_url": draft.cancel_url,
+            "after_payment": draft.after_payment.value,
+            "weight_g": parcel.weight_g,
+            "length_mm": parcel.length_mm,
+            "width_mm": parcel.width_mm,
+            "height_mm": parcel.height_mm,
+            "now": now,
+            "expires_at": expires_at,
+            "kind": actor.kind.value,
+            "id": actor.id,
+        },
     )
     for line_no, line in enumerate(draft.lines):
         await conn.execute(
@@ -83,24 +86,27 @@ async def create_session(
               (session_id, line_no, name, quantity, unit_price_minor, currency,
                category, merchant_sku, customs_description, origin_country,
                weight_g, merchant_hs_code, classification_id, hs_code)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%(session_id)s, %(line_no)s, %(name)s, %(quantity)s,
+                %(unit_price_minor)s, %(currency)s, %(category)s, %(merchant_sku)s,
+                %(customs_description)s, %(origin_country)s, %(weight_g)s,
+                %(merchant_hs_code)s, %(classification_id)s, %(hs_code)s)
             """,
-            (
-                session_id,
-                line_no,
-                line.name,
-                line.quantity,
-                line.unit_price.amount_minor,
-                line.unit_price.currency.value,
-                line.category,
-                line.merchant_sku,
-                line.customs.description,
-                line.customs.origin_country,
-                line.customs.weight_g,
-                line.customs.merchant_hs_code,
-                line.classification_id,
-                line.customs.hs_code,
-            ),
+            {
+                "session_id": session_id,
+                "line_no": line_no,
+                "name": line.name,
+                "quantity": line.quantity,
+                "unit_price_minor": line.unit_price.amount_minor,
+                "currency": line.unit_price.currency.value,
+                "category": line.category,
+                "merchant_sku": line.merchant_sku,
+                "customs_description": line.customs.description,
+                "origin_country": line.customs.origin_country,
+                "weight_g": line.customs.weight_g,
+                "merchant_hs_code": line.customs.merchant_hs_code,
+                "classification_id": line.classification_id,
+                "hs_code": line.customs.hs_code,
+            },
         )
     await append_fact(
         conn,
@@ -181,9 +187,9 @@ async def _session(conn: Connection, row: _SessionRow | None) -> CheckoutSession
             SELECT name, quantity, unit_price_minor, currency, category,
                    merchant_sku, customs_description, origin_country, weight_g,
                    merchant_hs_code, classification_id, hs_code
-            FROM checkout_session_line WHERE session_id = %s ORDER BY line_no
+            FROM checkout_session_line WHERE session_id = %(id)s ORDER BY line_no
             """,
-            (row.id,),
+            {"id": row.id},
         )
         line_rows = await cur.fetchall()
     lines: list[SoldLine] = []
@@ -227,20 +233,25 @@ async def _session(conn: Connection, row: _SessionRow | None) -> CheckoutSession
     )
 
 
+_SESSION_COLUMNS = """
+id, merchant_id, state, merchant_reference, return_url, cancel_url,
+after_payment, weight_g, length_mm, width_mm, height_mm, created_at,
+expires_at, address_id, quote_id
+"""
+
+
 async def read_session(
     conn: Connection, merchant_id: MerchantId, session_id: CheckoutSessionId
 ) -> CheckoutSession | None:
     """The merchant's own session; another merchant's reads as none."""
     async with conn.cursor(row_factory=class_row(_SessionRow)) as cur:
         await cur.execute(
-            """
-            SELECT id, merchant_id, state, merchant_reference, return_url,
-                   cancel_url, after_payment, weight_g, length_mm,
-                   width_mm, height_mm, created_at, expires_at, address_id,
-                   quote_id
-            FROM checkout_session WHERE id = %s AND merchant_id = %s
+            f"""
+            SELECT {_SESSION_COLUMNS}
+            FROM checkout_session WHERE id = %(session_id)s AND merchant_id =
+                %(merchant_id)s
             """,
-            (session_id, merchant_id),
+            {"session_id": session_id, "merchant_id": merchant_id},
         )
         row = await cur.fetchone()
     return await _session(conn, row)
@@ -252,14 +263,11 @@ async def session_by_id(
     """A session by its id alone: the buyer's link is its own bearer token."""
     async with conn.cursor(row_factory=class_row(_SessionRow)) as cur:
         await cur.execute(
-            """
-            SELECT id, merchant_id, state, merchant_reference, return_url,
-                   cancel_url, after_payment, weight_g, length_mm,
-                   width_mm, height_mm, created_at, expires_at, address_id,
-                   quote_id
-            FROM checkout_session WHERE id = %s
+            f"""
+            SELECT {_SESSION_COLUMNS}
+            FROM checkout_session WHERE id = %(session_id)s
             """,
-            (session_id,),
+            {"session_id": session_id},
         )
         row = await cur.fetchone()
     return await _session(conn, row)
@@ -271,14 +279,11 @@ async def lock_session(
     """The session under its row lock, for a step that changes it."""
     async with conn.cursor(row_factory=class_row(_SessionRow)) as cur:
         await cur.execute(
-            """
-            SELECT id, merchant_id, state, merchant_reference, return_url,
-                   cancel_url, after_payment, weight_g, length_mm,
-                   width_mm, height_mm, created_at, expires_at, address_id,
-                   quote_id
-            FROM checkout_session WHERE id = %s FOR UPDATE
+            f"""
+            SELECT {_SESSION_COLUMNS}
+            FROM checkout_session WHERE id = %(session_id)s FOR UPDATE
             """,
-            (session_id,),
+            {"session_id": session_id},
         )
         row = await cur.fetchone()
     found = await _session(conn, row)
@@ -295,10 +300,16 @@ async def set_session_state(
     """Never commits."""
     await conn.execute(
         """
-        UPDATE checkout_session SET state = %s, address_id = %s, quote_id = %s
-        WHERE id = %s
+        UPDATE checkout_session SET state = %(state)s, address_id = %(address_id)s,
+            quote_id = %(quote_id)s
+        WHERE id = %(id)s
         """,
-        (state.value, address_id, quote_id, session.id),
+        {
+            "state": state.value,
+            "address_id": address_id,
+            "quote_id": quote_id,
+            "id": session.id,
+        },
     )
 
 
@@ -317,23 +328,25 @@ async def add_address(
         INSERT INTO checkout_address
           (id, session_id, name, email, phone_dial_code, phone_number, line1,
            line2, city, region, postcode, country, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(session_id)s, %(name)s, %(email)s, %(phone_dial_code)s,
+            %(phone_number)s, %(line1)s, %(line2)s, %(city)s, %(region)s, %(postcode)s,
+            %(country)s, %(created_at)s)
         """,
-        (
-            address_id,
-            session.id,
-            address.name,
-            address.email,
-            address.phone_dial_code,
-            address.phone_number,
-            address.line1,
-            address.line2,
-            address.city,
-            address.region,
-            address.postcode,
-            address.country,
-            now,
-        ),
+        {
+            "id": address_id,
+            "session_id": session.id,
+            "name": address.name,
+            "email": address.email,
+            "phone_dial_code": address.phone_dial_code,
+            "phone_number": address.phone_number,
+            "line1": address.line1,
+            "line2": address.line2,
+            "city": address.city,
+            "region": address.region,
+            "postcode": address.postcode,
+            "country": address.country,
+            "created_at": now,
+        },
     )
     return address_id
 
@@ -355,9 +368,9 @@ async def read_address(
             """
             SELECT name, email, phone_dial_code, phone_number, line1, line2, city,
                    region, postcode, country
-            FROM checkout_address WHERE id = %s
+            FROM checkout_address WHERE id = %(address_id)s
             """,
-            (address_id,),
+            {"address_id": address_id},
         )
         return await cur.fetchone()
 
@@ -404,9 +417,9 @@ async def address_countries(
     """Each of the session's addresses (id in hex) to its country only."""
     async with conn.cursor(row_factory=class_row(_AddressCountryRow)) as cur:
         await cur.execute(
-            "SELECT id, country FROM checkout_address WHERE session_id = %s"
+            "SELECT id, country FROM checkout_address WHERE session_id = %(session_id)s"
             " ORDER BY id",
-            (session_id,),
+            {"session_id": session_id},
         )
         found = await cur.fetchall()
     countries: dict[str, CountryCode] = {}

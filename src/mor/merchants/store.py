@@ -65,18 +65,19 @@ async def create_merchant(
         INSERT INTO merchant
           (id, legal_name, display_name, country, daily_vendor_asks, created_at,
            actor_kind, actor_id)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(legal_name)s, %(display_name)s, %(country)s,
+            %(daily_vendor_asks)s, %(created_at)s, %(actor_kind)s, %(actor_id)s)
         """,
-        (
-            merchant_id,
-            legal_name,
-            display_name,
-            country,
-            daily_vendor_asks,
-            now,
-            actor.kind.value,
-            actor.id,
-        ),
+        {
+            "id": merchant_id,
+            "legal_name": legal_name,
+            "display_name": display_name,
+            "country": country,
+            "daily_vendor_asks": daily_vendor_asks,
+            "created_at": now,
+            "actor_kind": actor.kind.value,
+            "actor_id": actor.id,
+        },
     )
     return Merchant(
         id=merchant_id,
@@ -90,15 +91,20 @@ async def create_merchant(
     )
 
 
+_MERCHANT_COLUMNS = """
+id, legal_name, display_name, country, daily_vendor_asks, created_at,
+kyb_state, support_email
+"""
+
+
 async def read_merchant(conn: Connection, merchant_id: MerchantId) -> Merchant | None:
     async with conn.cursor(row_factory=class_row(Merchant)) as cur:
         await cur.execute(
-            """
-            SELECT id, legal_name, display_name, country, daily_vendor_asks,
-                   created_at, kyb_state, support_email
-            FROM merchant WHERE id = %s
+            f"""
+            SELECT {_MERCHANT_COLUMNS}
+            FROM merchant WHERE id = %(merchant_id)s
             """,
-            (merchant_id,),
+            {"merchant_id": merchant_id},
         )
         return await cur.fetchone()
 
@@ -106,9 +112,8 @@ async def read_merchant(conn: Connection, merchant_id: MerchantId) -> Merchant |
 async def merchants(conn: Connection) -> list[Merchant]:
     async with conn.cursor(row_factory=class_row(Merchant)) as cur:
         await cur.execute(
-            """
-            SELECT id, legal_name, display_name, country, daily_vendor_asks,
-                   created_at, kyb_state, support_email
+            f"""
+            SELECT {_MERCHANT_COLUMNS}
             FROM merchant ORDER BY created_at, id
             """
         )
@@ -144,23 +149,24 @@ async def set_kyb_state(
     if not await lock_merchant(conn, merchant_id):
         return False
     await conn.execute(
-        "UPDATE merchant SET kyb_state = %s WHERE id = %s",
-        (state.value, merchant_id),
+        "UPDATE merchant SET kyb_state = %(state)s WHERE id = %(merchant_id)s",
+        {"state": state.value, "merchant_id": merchant_id},
     )
     await conn.execute(
         """
         INSERT INTO merchant_kyb_change
           (id, merchant_id, state, changed_at, actor_kind, actor_id)
-        VALUES (%s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(merchant_id)s, %(state)s, %(changed_at)s, %(actor_kind)s,
+            %(actor_id)s)
         """,
-        (
-            new_uuid7(now, rng),
-            merchant_id,
-            state.value,
-            now,
-            actor.kind.value,
-            actor.id,
-        ),
+        {
+            "id": new_uuid7(now, rng),
+            "merchant_id": merchant_id,
+            "state": state.value,
+            "changed_at": now,
+            "actor_kind": actor.kind.value,
+            "actor_id": actor.id,
+        },
     )
     return True
 
@@ -187,11 +193,17 @@ async def set_support_email(
     await conn.execute(
         """
         UPDATE merchant
-        SET support_email = %s, settings_changed_at = %s,
-            settings_actor_kind = %s, settings_actor_id = %s
-        WHERE id = %s
+        SET support_email = %(support_email)s, settings_changed_at = %(now)s,
+            settings_actor_kind = %(kind)s, settings_actor_id = %(id)s
+        WHERE id = %(merchant_id)s
         """,
-        (support_email, now, actor.kind.value, actor.id, merchant_id),
+        {
+            "support_email": support_email,
+            "now": now,
+            "kind": actor.kind.value,
+            "id": actor.id,
+            "merchant_id": merchant_id,
+        },
     )
 
 
@@ -209,9 +221,16 @@ async def create_api_key(
     await conn.execute(
         """
         INSERT INTO api_key (id, merchant_id, env, secret_sha256, state, created_at)
-        VALUES (%s, %s, %s, %s, 'active', %s)
+        VALUES (%(key_id)s, %(merchant_id)s, %(env)s, %(secret_hash)s, 'active',
+            %(now)s)
         """,
-        (key_id, merchant_id, env.value, _sha256(secret), now),
+        {
+            "key_id": key_id,
+            "merchant_id": merchant_id,
+            "env": env.value,
+            "secret_hash": _sha256(secret),
+            "now": now,
+        },
     )
     return NewKey(key_id, f"{KEY_PREFIX}_{env.value}_{key_id}_{secret}")
 
@@ -262,9 +281,9 @@ async def authenticate(
         await cur.execute(
             """
             SELECT merchant_id, env, secret_sha256, state
-            FROM api_key WHERE id = %s
+            FROM api_key WHERE id = %(key_id)s
             """,
-            (key_id,),
+            {"key_id": key_id},
         )
         row = await cur.fetchone()
     if row is None:

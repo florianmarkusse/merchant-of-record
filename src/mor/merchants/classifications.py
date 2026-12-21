@@ -76,20 +76,25 @@ async def classify(
     return classification_id
 
 
+_CLASSIFICATION_COLUMNS = """
+id, merchant_id, merchant_sku, hs_code, created_at, actor_id
+"""
+
+
 async def classifications_in_force(
     conn: Connection, merchant_id: MerchantId
 ) -> dict[MerchantSku, SkuClassification]:
     """The code in force for each SKU of the merchant we classified."""
     async with conn.cursor(row_factory=class_row(SkuClassification)) as cur:
         await cur.execute(
-            """
+            f"""
             SELECT DISTINCT ON (merchant_sku)
-                   id, merchant_id, merchant_sku, hs_code, created_at, actor_id
+                   {_CLASSIFICATION_COLUMNS}
             FROM sku_classification
-            WHERE merchant_id = %s
+            WHERE merchant_id = %(merchant_id)s
             ORDER BY merchant_sku, number DESC
             """,
-            (merchant_id,),
+            {"merchant_id": merchant_id},
         )
         rows = await cur.fetchall()
     in_force: dict[MerchantSku, SkuClassification] = {}
@@ -105,14 +110,14 @@ async def classifications_of(
     did not is missing from the answer."""
     async with conn.cursor(row_factory=class_row(SkuClassification)) as cur:
         await cur.execute(
-            """
+            f"""
             SELECT DISTINCT ON (merchant_sku)
-                   id, merchant_id, merchant_sku, hs_code, created_at, actor_id
+                   {_CLASSIFICATION_COLUMNS}
             FROM sku_classification
-            WHERE merchant_id = %s AND merchant_sku = ANY(%s)
+            WHERE merchant_id = %(merchant_id)s AND merchant_sku = ANY(%(skus)s)
             ORDER BY merchant_sku, number DESC
             """,
-            (merchant_id, skus),
+            {"merchant_id": merchant_id, "skus": skus},
         )
         rows = await cur.fetchall()
     in_force: dict[MerchantSku, SkuClassification] = {}

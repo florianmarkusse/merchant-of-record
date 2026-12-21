@@ -76,24 +76,32 @@ async def create_carrier_account(
           (id, carrier, provider, kind, base_url, timeout_ms, price_valid_for_s,
            price_expiry, book_guard, tracking_mode, poll_interval_s,
            webhook_secret)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(carrier)s, %(provider)s, %(kind)s, %(base_url)s,
+            %(timeout_ms)s, %(price_valid_for_s)s, %(price_expiry)s, %(book_guard)s,
+            %(tracking_mode)s, %(poll_interval_s)s, %(webhook_secret)s)
         """,
-        (
-            account_id,
-            carrier,
-            provider,
-            kind,
-            base_url,
-            int(timeout.total_seconds() * 1000),
-            int(price_valid_for.total_seconds()),
-            price_expiry,
-            book_guard,
-            tracking_mode,
-            int(poll_interval.total_seconds()),
-            webhook_secret,
-        ),
+        {
+            "id": account_id,
+            "carrier": carrier,
+            "provider": provider,
+            "kind": kind,
+            "base_url": base_url,
+            "timeout_ms": int(timeout.total_seconds() * 1000),
+            "price_valid_for_s": int(price_valid_for.total_seconds()),
+            "price_expiry": price_expiry,
+            "book_guard": book_guard,
+            "tracking_mode": tracking_mode,
+            "poll_interval_s": int(poll_interval.total_seconds()),
+            "webhook_secret": webhook_secret,
+        },
     )
     return account_id
+
+
+_ACCOUNT_COLUMNS = """
+id, carrier, provider, kind, base_url, timeout_ms, price_valid_for_s,
+price_expiry, book_guard, tracking_mode, webhook_secret
+"""
 
 
 async def carrier_account(
@@ -101,13 +109,11 @@ async def carrier_account(
 ) -> CarrierAccount | None:
     async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
         await cur.execute(
-            """
-            SELECT id, carrier, provider, kind, base_url, timeout_ms,
-                   price_valid_for_s, price_expiry, book_guard, tracking_mode,
-                   webhook_secret
-            FROM carrier_account WHERE carrier = %s
+            f"""
+            SELECT {_ACCOUNT_COLUMNS}
+            FROM carrier_account WHERE carrier = %(carrier)s
             """,
-            (carrier,),
+            {"carrier": carrier},
         )
         row = await cur.fetchone()
     return None if row is None else _account(row)
@@ -118,13 +124,11 @@ async def read_carrier_account(
 ) -> CarrierAccount | None:
     async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
         await cur.execute(
-            """
-            SELECT id, carrier, provider, kind, base_url, timeout_ms,
-                   price_valid_for_s, price_expiry, book_guard, tracking_mode,
-                   webhook_secret
-            FROM carrier_account WHERE id = %s
+            f"""
+            SELECT {_ACCOUNT_COLUMNS}
+            FROM carrier_account WHERE id = %(account_id)s
             """,
-            (account_id,),
+            {"account_id": account_id},
         )
         row = await cur.fetchone()
     return None if row is None else _account(row)

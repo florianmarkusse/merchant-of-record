@@ -134,16 +134,17 @@ async def create_vendor_account(
         """
         INSERT INTO duty_vendor_account
           (id, vendor_name, provider, kind, base_url, timeout_ms)
-        VALUES (%s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(vendor_name)s, %(provider)s, %(kind)s, %(base_url)s,
+            %(timeout_ms)s)
         """,
-        (
-            account_id,
-            vendor_name,
-            provider,
-            kind,
-            base_url,
-            int(timeout.total_seconds() * 1000),
-        ),
+        {
+            "id": account_id,
+            "vendor_name": vendor_name,
+            "provider": provider,
+            "kind": kind,
+            "base_url": base_url,
+            "timeout_ms": int(timeout.total_seconds() * 1000),
+        },
     )
     return account_id
 
@@ -154,8 +155,8 @@ async def vendor_account(
     async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
         await cur.execute(
             "SELECT id, vendor_name, provider, kind, base_url, timeout_ms"
-            " FROM duty_vendor_account WHERE vendor_name = %s",
-            (vendor_name,),
+            " FROM duty_vendor_account WHERE vendor_name = %(vendor_name)s",
+            {"vendor_name": vendor_name},
         )
         row = await cur.fetchone()
     if row is None:
@@ -229,20 +230,30 @@ async def request_duty_rate(
     return DutyLookupId(found)
 
 
+_LOOKUP_COLUMNS = """
+id, vendor_name, destination, origin, hs_code, state, calls, detail
+"""
+
+
 async def read_lookup(
     conn: Connection, vendor_name: str, question: RateQuestion
 ) -> VendorLookup | None:
     """What we hold for a combination from a vendor, with its answers."""
     async with conn.cursor(row_factory=class_row(_LookupRow)) as cur:
         await cur.execute(
-            """
-            SELECT id, vendor_name, destination, origin, hs_code, state,
-                   calls, detail
+            f"""
+            SELECT {_LOOKUP_COLUMNS}
             FROM duty_lookup
-            WHERE vendor_name = %s AND destination = %s AND origin = %s
-              AND hs_code = %s
+            WHERE vendor_name = %(vendor_name)s AND destination = %(destination)s AND
+                origin = %(origin)s
+              AND hs_code = %(hs_code)s
             """,
-            (vendor_name, question.destination, question.origin, question.hs_code),
+            {
+                "vendor_name": vendor_name,
+                "destination": question.destination,
+                "origin": question.origin,
+                "hs_code": question.hs_code,
+            },
         )
         row = await cur.fetchone()
     if row is None:
@@ -258,9 +269,9 @@ async def _with_answers(conn: Connection, row: _LookupRow) -> VendorLookup:
             SELECT charge, formula, rate_numerator, rate_denominator, note,
                    hs_code_used, own_rate_numerator, own_rate_denominator,
                    own_line_no
-            FROM duty_answer WHERE lookup_id = %s ORDER BY charge
+            FROM duty_answer WHERE lookup_id = %(id)s ORDER BY charge
             """,
-            (row.id,),
+            {"id": row.id},
         )
         for answer in await cur.fetchall():
             answers.append(
@@ -295,12 +306,11 @@ def _fraction(numerator: int | None, denominator: int | None) -> Fraction | None
 async def _lock_lookup(conn: Connection, lookup_id: DutyLookupId) -> _LookupRow:
     async with conn.cursor(row_factory=class_row(_LookupRow)) as cur:
         await cur.execute(
-            """
-            SELECT id, vendor_name, destination, origin, hs_code, state,
-                   calls, detail
-            FROM duty_lookup WHERE id = %s FOR UPDATE
+            f"""
+            SELECT {_LOOKUP_COLUMNS}
+            FROM duty_lookup WHERE id = %(lookup_id)s FOR UPDATE
             """,
-            (lookup_id,),
+            {"lookup_id": lookup_id},
         )
         row = await cur.fetchone()
     if row is None:
@@ -322,8 +332,9 @@ async def prepare_ask(
     # Counted before the call and committed with this step: a call that is
     # made is always counted, even if the worker dies right after.
     await conn.execute(
-        "UPDATE duty_lookup SET calls = calls + 1, updated_at = %s WHERE id = %s",
-        (now, lookup.id),
+        "UPDATE duty_lookup SET calls = calls + 1, updated_at = %(now)s WHERE id ="
+        " %(id)s",
+        {"now": now, "id": lookup.id},
     )
     question = RateQuestion(lookup.destination, lookup.origin, lookup.hs_code)
     return AskCall(account, question)
@@ -380,8 +391,9 @@ async def _set_state(
     now: datetime,
 ) -> None:
     await conn.execute(
-        "UPDATE duty_lookup SET state = %s, detail = %s, updated_at = %s WHERE id = %s",
-        (state.value, detail, now, lookup_id),
+        "UPDATE duty_lookup SET state = %(state)s, detail = %(detail)s, updated_at ="
+        " %(now)s WHERE id = %(lookup_id)s",
+        {"state": state.value, "detail": detail, "now": now, "lookup_id": lookup_id},
     )
 
 
@@ -423,22 +435,29 @@ async def _store_answers(
               (lookup_id, charge, formula, rate_numerator, rate_denominator, note,
                hs_code_used, compared_load_id, own_rate_numerator,
                own_rate_denominator, own_line_no, answered_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%(lookup_id)s, %(charge)s, %(formula)s, %(rate_numerator)s,
+                %(rate_denominator)s, %(note)s, %(hs_code_used)s, %(compared_load_id)s,
+                %(own_rate_numerator)s, %(own_rate_denominator)s, %(own_line_no)s,
+                %(answered_at)s)
             """,
-            (
-                lookup.id,
-                rate.charge.value,
-                rate.formula,
-                None if rate.rate is None else rate.rate.numerator,
-                None if rate.rate is None else rate.rate.denominator,
-                rate.note,
-                rates.hs_code_used,
-                load_id,
-                None if own_rate is None else own_rate.numerator,
-                None if own_rate is None else own_rate.denominator,
-                own_line_no,
-                now,
-            ),
+            {
+                "lookup_id": lookup.id,
+                "charge": rate.charge.value,
+                "formula": rate.formula,
+                "rate_numerator": None if rate.rate is None else rate.rate.numerator,
+                "rate_denominator": None
+                if rate.rate is None
+                else rate.rate.denominator,
+                "note": rate.note,
+                "hs_code_used": rates.hs_code_used,
+                "compared_load_id": load_id,
+                "own_rate_numerator": None if own_rate is None else own_rate.numerator,
+                "own_rate_denominator": None
+                if own_rate is None
+                else own_rate.denominator,
+                "own_line_no": own_line_no,
+                "answered_at": now,
+            },
         )
         if (
             rate.rate is not None
@@ -566,9 +585,9 @@ async def vendor_answers(conn: Connection, limit: int) -> list[AnswerRow]:
               END,
               a.answered_at DESC, l.destination, l.origin, l.hs_code,
               l.vendor_name, a.charge
-            LIMIT %s
+            LIMIT %(limit)s
             """,
-            (limit,),
+            {"limit": limit},
         )
         found = await cur.fetchall()
     rows: list[AnswerRow] = []

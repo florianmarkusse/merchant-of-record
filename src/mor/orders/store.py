@@ -39,15 +39,20 @@ class Order:
 LockedOrder = NewType("LockedOrder", Order)
 
 
+_ORDER_COLUMNS = """
+id, session_id, attempt_id, merchant_id, quote_id, option_no, address_id,
+paid_at, buyer_token
+"""
+
+
 async def order_by_token(conn: Connection, buyer_token: str) -> Order | None:
     async with conn.cursor(row_factory=class_row(Order)) as cur:
         await cur.execute(
-            """
-            SELECT id, session_id, attempt_id, merchant_id, quote_id, option_no,
-                   address_id, paid_at, buyer_token
-            FROM order_ WHERE buyer_token = %s
+            f"""
+            SELECT {_ORDER_COLUMNS}
+            FROM order_ WHERE buyer_token = %(buyer_token)s
             """,
-            (buyer_token,),
+            {"buyer_token": buyer_token},
         )
         return await cur.fetchone()
 
@@ -57,12 +62,11 @@ async def order_by_session(
 ) -> Order | None:
     async with conn.cursor(row_factory=class_row(Order)) as cur:
         await cur.execute(
-            """
-            SELECT id, session_id, attempt_id, merchant_id, quote_id, option_no,
-                   address_id, paid_at, buyer_token
-            FROM order_ WHERE session_id = %s
+            f"""
+            SELECT {_ORDER_COLUMNS}
+            FROM order_ WHERE session_id = %(session_id)s
             """,
-            (session_id,),
+            {"session_id": session_id},
         )
         return await cur.fetchone()
 
@@ -73,12 +77,11 @@ async def read_order(
     """The merchant's own order; another merchant's reads as none."""
     async with conn.cursor(row_factory=class_row(Order)) as cur:
         await cur.execute(
-            """
-            SELECT id, session_id, attempt_id, merchant_id, quote_id, option_no,
-                   address_id, paid_at, buyer_token
-            FROM order_ WHERE id = %s AND merchant_id = %s
+            f"""
+            SELECT {_ORDER_COLUMNS}
+            FROM order_ WHERE id = %(order_id)s AND merchant_id = %(merchant_id)s
             """,
-            (order_id, merchant_id),
+            {"order_id": order_id, "merchant_id": merchant_id},
         )
         return await cur.fetchone()
 
@@ -87,12 +90,11 @@ async def lock_order(conn: Connection, order_id: OrderId) -> LockedOrder | None:
     """The order under its row lock, for a step that adds to it."""
     async with conn.cursor(row_factory=class_row(Order)) as cur:
         await cur.execute(
-            """
-            SELECT id, session_id, attempt_id, merchant_id, quote_id, option_no,
-                   address_id, paid_at, buyer_token
-            FROM order_ WHERE id = %s FOR UPDATE
+            f"""
+            SELECT {_ORDER_COLUMNS}
+            FROM order_ WHERE id = %(order_id)s FOR UPDATE
             """,
-            (order_id,),
+            {"order_id": order_id},
         )
         found = await cur.fetchone()
     return None if found is None else LockedOrder(found)

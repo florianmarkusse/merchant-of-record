@@ -190,18 +190,19 @@ async def insert_customs_lines(
             INSERT INTO shipment_customs_line
               (shipment_id, line_no, description, hs_code, origin, quantity,
                value_minor, currency)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%(shipment_id)s, %(line_no)s, %(description)s, %(hs_code)s,
+                %(origin)s, %(quantity)s, %(value_minor)s, %(currency)s)
             """,
-            (
-                shipment_id,
-                line_no,
-                line.description,
-                line.hs_code,
-                line.origin,
-                line.quantity,
-                line.value.amount_minor,
-                line.value.currency,
-            ),
+            {
+                "shipment_id": shipment_id,
+                "line_no": line_no,
+                "description": line.description,
+                "hs_code": line.hs_code,
+                "origin": line.origin,
+                "quantity": line.quantity,
+                "value_minor": line.value.amount_minor,
+                "currency": line.value.currency,
+            },
         )
 
 
@@ -220,9 +221,10 @@ async def customs_lines(conn: Connection, shipment_id: ShipmentId) -> list[Custo
         await cur.execute(
             """
             SELECT description, hs_code, origin, quantity, value_minor, currency
-            FROM shipment_customs_line WHERE shipment_id = %s ORDER BY line_no
+            FROM shipment_customs_line WHERE shipment_id = %(shipment_id)s ORDER BY
+                line_no
             """,
-            (shipment_id,),
+            {"shipment_id": shipment_id},
         )
         rows = await cur.fetchall()
     lines: list[CustomsLine] = []
@@ -239,17 +241,22 @@ async def customs_lines(conn: Connection, shipment_id: ShipmentId) -> list[Custo
     return lines
 
 
+_SHIPMENT_COLUMNS = """
+id, order_id, sequence, carrier, carrier_account_id, service,
+market_load_id, weight_g, length_mm, width_mm, height_mm, ship_from_id,
+receiver_address_id, incoterm, booking_state, failure, detail,
+tracking_status, tracking_number, export_declaration_no, created_at,
+updated_at
+"""
+
+
 async def lock_shipment(conn: Connection, shipment_id: ShipmentId) -> LockedShipment:
     """The shipment under its row lock, for a step that changes it. Every
     caller holds an id a fact or a page named, which a foreign key keeps."""
     row = await one_row(
         conn,
-        """
-        SELECT id, order_id, sequence, carrier, carrier_account_id, service,
-               market_load_id, weight_g, length_mm, width_mm, height_mm,
-               ship_from_id, receiver_address_id, incoterm, booking_state,
-               failure, detail, tracking_status, tracking_number,
-               export_declaration_no, created_at, updated_at
+        f"""
+        SELECT {_SHIPMENT_COLUMNS}
         FROM shipment WHERE id = %(shipment)s FOR UPDATE
         """,
         {"shipment": shipment_id},
@@ -262,15 +269,11 @@ async def order_shipment(conn: Connection, order_id: OrderId) -> Shipment | None
     """The order's outbound shipment, once it exists."""
     async with conn.cursor(row_factory=class_row(_ShipmentRow)) as cur:
         await cur.execute(
-            """
-            SELECT id, order_id, sequence, carrier, carrier_account_id, service,
-                   market_load_id, weight_g, length_mm, width_mm, height_mm,
-                   ship_from_id, receiver_address_id, incoterm, booking_state,
-                   failure, detail, tracking_status, tracking_number,
-                   export_declaration_no, created_at, updated_at
-            FROM shipment WHERE order_id = %s AND sequence = 0
+            f"""
+            SELECT {_SHIPMENT_COLUMNS}
+            FROM shipment WHERE order_id = %(order_id)s AND sequence = 0
             """,
-            (order_id,),
+            {"order_id": order_id},
         )
         row = await cur.fetchone()
     return None if row is None else _shipment(row)
@@ -328,9 +331,16 @@ async def store_documents(
             """
             INSERT INTO shipment_document
               (shipment_id, kind, content_type, body, created_at)
-            VALUES (%s, %s, %s, %s, %s)
+            VALUES (%(shipment_id)s, %(kind)s, %(content_type)s, %(body)s,
+                %(created_at)s)
             """,
-            (shipment_id, kind, PDF, body, now),
+            {
+                "shipment_id": shipment_id,
+                "kind": kind,
+                "content_type": PDF,
+                "body": body,
+                "created_at": now,
+            },
         )
 
 
@@ -352,10 +362,11 @@ async def merchant_document(
             FROM shipment_document d
             JOIN shipment s ON s.id = d.shipment_id
             JOIN order_ o ON o.id = s.order_id
-            WHERE o.id = %s AND o.merchant_id = %s AND s.sequence = 0
-              AND d.kind = %s
+            WHERE o.id = %(order_id)s AND o.merchant_id = %(merchant_id)s AND s.sequence
+                = 0
+              AND d.kind = %(kind)s
             """,
-            (order_id, merchant_id, kind),
+            {"order_id": order_id, "merchant_id": merchant_id, "kind": kind},
         )
         return await cur.fetchone()
 
@@ -382,10 +393,10 @@ async def latest_request(
             SELECT id, number, idempotency_key, state, sends,
                    target_tracking_number
             FROM carrier_request
-            WHERE shipment_id = %s AND operation = %s
+            WHERE shipment_id = %(shipment_id)s AND operation = %(operation)s
             ORDER BY number DESC LIMIT 1
             """,
-            (shipment_id, operation),
+            {"shipment_id": shipment_id, "operation": operation},
         )
         return await cur.fetchone()
 
@@ -406,18 +417,19 @@ async def new_request(
         INSERT INTO carrier_request
           (id, shipment_id, operation, number, idempotency_key, state,
            target_tracking_number, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(shipment_id)s, %(operation)s, %(number)s, %(idempotency_key)s,
+            %(state)s, %(target_tracking_number)s, %(created_at)s)
         """,
-        (
-            request_id,
-            shipment_id,
-            operation,
-            number,
-            key,
-            VendorRequestState.NOT_SENT,
-            target,
-            now,
-        ),
+        {
+            "id": request_id,
+            "shipment_id": shipment_id,
+            "operation": operation,
+            "number": number,
+            "idempotency_key": key,
+            "state": VendorRequestState.NOT_SENT,
+            "target_tracking_number": target,
+            "created_at": now,
+        },
     )
     return CarrierRequest(
         id=request_id,
@@ -432,8 +444,9 @@ async def new_request(
 async def mark_sent(conn: Connection, request_id: CarrierRequestId) -> None:
     """The committed "we are about to ask" mark, before any call."""
     await conn.execute(
-        "UPDATE carrier_request SET state = %s, sends = sends + 1 WHERE id = %s",
-        (VendorRequestState.SENT, request_id),
+        "UPDATE carrier_request SET state = %(SENT)s, sends = sends + 1 WHERE id ="
+        " %(request_id)s",
+        {"SENT": VendorRequestState.SENT, "request_id": request_id},
     )
 
 
@@ -446,10 +459,11 @@ async def finish_request(
 ) -> None:
     await conn.execute(
         """
-        UPDATE carrier_request SET state = %s, result = %s, completed_at = %s
-        WHERE id = %s
+        UPDATE carrier_request SET state = %(state)s, result = %(result)s, completed_at
+            = %(now)s
+        WHERE id = %(request_id)s
         """,
-        (state, result, now, request_id),
+        {"state": state, "result": result, "now": now, "request_id": request_id},
     )
 
 
@@ -457,8 +471,8 @@ async def unsend_request(conn: Connection, request_id: CarrierRequestId) -> None
     """The carrier said the call did nothing (Unavailable): the request
     goes back to `not_sent`, and the retry sends it with the same key."""
     await conn.execute(
-        "UPDATE carrier_request SET state = %s WHERE id = %s",
-        (VendorRequestState.NOT_SENT, request_id),
+        "UPDATE carrier_request SET state = %(NOT_SENT)s WHERE id = %(request_id)s",
+        {"NOT_SENT": VendorRequestState.NOT_SENT, "request_id": request_id},
     )
 
 

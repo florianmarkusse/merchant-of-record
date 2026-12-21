@@ -90,14 +90,19 @@ async def set_ship_from(
     return ship_from_id
 
 
+_SHIP_FROM_COLUMNS = """
+id, merchant_id, name, email, phone_dial_code, phone_number, line1, line2,
+city, region, postcode, country, created_at
+"""
+
+
 async def ship_from_in_force(
     conn: Connection, merchant_id: MerchantId
 ) -> ShipFrom | None:
     async with conn.cursor(row_factory=class_row(ShipFrom)) as cur:
         await cur.execute(
-            """
-            SELECT id, merchant_id, name, email, phone_dial_code, phone_number,
-                   line1, line2, city, region, postcode, country, created_at
+            f"""
+            SELECT {_SHIP_FROM_COLUMNS}
             FROM merchant_ship_from
             WHERE merchant_id = %(merchant)s
             ORDER BY number DESC
@@ -114,11 +119,10 @@ async def read_ship_from(
     """One row, in force or not: a shipment names the one it was made with."""
     async with conn.cursor(row_factory=class_row(ShipFrom)) as cur:
         await cur.execute(
-            """
-            SELECT id, merchant_id, name, email, phone_dial_code, phone_number,
-                   line1, line2, city, region, postcode, country, created_at
-            FROM merchant_ship_from WHERE id = %s
+            f"""
+            SELECT {_SHIP_FROM_COLUMNS}
+            FROM merchant_ship_from WHERE id = %(ship_from_id)s
             """,
-            (ship_from_id,),
+            {"ship_from_id": ship_from_id},
         )
         return await cur.fetchone()

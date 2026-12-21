@@ -185,19 +185,22 @@ async def insert_attempt(
     return attempt_id
 
 
+_ATTEMPT_COLUMNS = """
+id, session_id, quote_id, option_no, psp_account_id, route_id, method,
+amount_minor, currency, return_url, state, provider_payment_id, action_kind,
+action_url, action_expires_at, action_fields_secret, ended_reason,
+created_at
+"""
+
+
 async def lock_attempt(conn: Connection, attempt_id: PaymentAttemptId) -> LockedAttempt:
     async with conn.cursor(row_factory=class_row(_Row)) as cur:
         await cur.execute(
-            """
-            SELECT id, session_id, quote_id, option_no, psp_account_id, route_id,
-                   method, amount_minor, currency, return_url,
-                   state,
-                   provider_payment_id, action_kind, action_url,
-                   action_expires_at, action_fields_secret, ended_reason,
-                   created_at
-            FROM payment_attempt WHERE id = %s FOR UPDATE
+            f"""
+            SELECT {_ATTEMPT_COLUMNS}
+            FROM payment_attempt WHERE id = %(attempt_id)s FOR UPDATE
             """,
-            (attempt_id,),
+            {"attempt_id": attempt_id},
         )
         row = await cur.fetchone()
     if row is None:
@@ -211,15 +214,11 @@ async def read_attempt(
     """Without a lock: for a step that reads another aggregate's attempt."""
     async with conn.cursor(row_factory=class_row(_Row)) as cur:
         await cur.execute(
-            """
-            SELECT id, session_id, quote_id, option_no, psp_account_id, route_id,
-                   method, amount_minor, currency, return_url,
-                   state, provider_payment_id, action_kind, action_url,
-                   action_expires_at, action_fields_secret, ended_reason,
-                   created_at
-            FROM payment_attempt WHERE id = %s
+            f"""
+            SELECT {_ATTEMPT_COLUMNS}
+            FROM payment_attempt WHERE id = %(attempt_id)s
             """,
-            (attempt_id,),
+            {"attempt_id": attempt_id},
         )
         row = await cur.fetchone()
     return None if row is None else _attempt(row)
@@ -231,13 +230,8 @@ async def session_attempts(
     """Oldest first; the last is the newest."""
     async with conn.cursor(row_factory=class_row(_Row)) as cur:
         await cur.execute(
-            """
-            SELECT id, session_id, quote_id, option_no, psp_account_id, route_id,
-                   method, amount_minor, currency, return_url,
-                   state,
-                   provider_payment_id, action_kind, action_url,
-                   action_expires_at, action_fields_secret, ended_reason,
-                   created_at
+            f"""
+            SELECT {_ATTEMPT_COLUMNS}
             FROM payment_attempt WHERE session_id = %(session)s ORDER BY number
             """,
             {"session": session_id},
@@ -284,19 +278,21 @@ async def record_payment(
     await conn.execute(
         """
         UPDATE payment_attempt
-        SET provider_payment_id = %s, action_kind = %s, action_url = %s,
-            action_expires_at = %s, action_fields_secret = %s, updated_at = %s
-        WHERE id = %s
+        SET provider_payment_id = %(provider_payment_id)s, action_kind = %(kind)s,
+            action_url = %(url)s,
+            action_expires_at = %(expires_at)s, action_fields_secret =
+                %(fields_secret)s, updated_at = %(now)s
+        WHERE id = %(id)s
         """,
-        (
-            provider_payment_id,
-            None if keep is None else keep.kind,
-            None if keep is None else keep.url,
-            None if keep is None else keep.expires_at,
-            None if keep is None else keep.fields_secret,
-            now,
-            attempt.id,
-        ),
+        {
+            "provider_payment_id": provider_payment_id,
+            "kind": None if keep is None else keep.kind,
+            "url": None if keep is None else keep.url,
+            "expires_at": None if keep is None else keep.expires_at,
+            "fields_secret": None if keep is None else keep.fields_secret,
+            "now": now,
+            "id": attempt.id,
+        },
     )
     return LockedAttempt(
         Attempt(
@@ -352,10 +348,11 @@ async def move(
             reason = "a second capture for one session: refund it"
     await conn.execute(
         """
-        UPDATE payment_attempt SET state = %s, ended_reason = %s, updated_at = %s
-        WHERE id = %s
+        UPDATE payment_attempt SET state = %(state)s, ended_reason = %(reason)s,
+            updated_at = %(now)s
+        WHERE id = %(id)s
         """,
-        (state.value, reason, now, attempt.id),
+        {"state": state.value, "reason": reason, "now": now, "id": attempt.id},
     )
     attempt_id = attempt.id
     session_id = attempt.session_id

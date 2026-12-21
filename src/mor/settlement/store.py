@@ -232,14 +232,18 @@ class LockedLine:
     settled_at: datetime
 
 
+_LINE_COLUMNS = """
+l.id, l.account_id, l.vendor_line_id, l.type, l.vendor_type,
+l.provider_payment_id, l.our_reference, l.currency, l.gross_numerator,
+l.gross_denominator, l.fee_minor, l.state, l.settled_at
+"""
+
+
 async def lock_line(conn: Connection, line_id: SettlementLineId) -> LockedLine:
     return await one_row(
         conn,
-        """
-        SELECT l.id, l.account_id, l.vendor_line_id, l.type, l.vendor_type,
-               l.provider_payment_id, l.our_reference, l.currency,
-               l.gross_numerator, l.gross_denominator, l.fee_minor, l.state,
-               l.settled_at
+        f"""
+        SELECT {_LINE_COLUMNS}
         FROM settlement_line l
         WHERE l.id = %(line)s FOR UPDATE OF l
         """,
@@ -257,11 +261,8 @@ async def _lock_pending_lines(
     decides, and a PSP's ids need not sort by when they were made."""
     async with conn.cursor(row_factory=class_row(LockedLine)) as cur:
         await cur.execute(
-            """
-            SELECT l.id, l.account_id, l.vendor_line_id, l.type, l.vendor_type,
-                   l.provider_payment_id, l.our_reference, l.currency,
-                   l.gross_numerator, l.gross_denominator, l.fee_minor, l.state,
-                   l.settled_at
+            f"""
+            SELECT {_LINE_COLUMNS}
             FROM settlement_line l
             WHERE l.attempt_id = %(attempt)s
               AND l.state IN ('received', 'waiting')
@@ -284,14 +285,23 @@ async def _exception(
         """
         INSERT INTO settlement_exception
           (id, account_id, line_id, kind, detail, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(account_id)s, %(line_id)s, %(kind)s, %(detail)s,
+            %(created_at)s)
         ON CONFLICT (line_id) DO NOTHING
         """,
-        (new_uuid7(now, rng), line.account_id, line.id, kind, detail, now),
+        {
+            "id": new_uuid7(now, rng),
+            "account_id": line.account_id,
+            "line_id": line.id,
+            "kind": kind,
+            "detail": detail,
+            "created_at": now,
+        },
     )
     await conn.execute(
-        "UPDATE settlement_line SET state = %s, updated_at = %s WHERE id = %s",
-        (LineState.EXCEPTION, now, line.id),
+        "UPDATE settlement_line SET state = %(EXCEPTION)s, updated_at = %(now)s"
+        " WHERE id = %(id)s",
+        {"EXCEPTION": LineState.EXCEPTION, "now": now, "id": line.id},
     )
 
 
@@ -504,8 +514,9 @@ async def book_unmatched_line(
             # Money moved between the PSP's batches: nothing to book, its
             # payout's reconciliation counts it.
             await conn.execute(
-                "UPDATE settlement_line SET state = %s, updated_at = %s WHERE id = %s",
-                (LineState.COUNTED, now, line.id),
+                "UPDATE settlement_line SET state = %(COUNTED)s, updated_at ="
+                " %(now)s WHERE id = %(id)s",
+                {"COUNTED": LineState.COUNTED, "now": now, "id": line.id},
             )
         case LineType.UNKNOWN:
             await _exception(
@@ -564,13 +575,17 @@ class LockedPayout:
     rounding_entries: int
 
 
+_PAYOUT_COLUMNS = """
+id, account_id, vendor_payout_id, currency, net_numerator, net_denominator,
+paid_out_at, booked_at, rounding_minor, rounding_entries
+"""
+
+
 async def lock_payout(conn: Connection, payout_id: SettlementPayoutId) -> LockedPayout:
     return await one_row(
         conn,
-        """
-        SELECT id, account_id, vendor_payout_id, currency, net_numerator,
-               net_denominator, paid_out_at, booked_at, rounding_minor,
-               rounding_entries
+        f"""
+        SELECT {_PAYOUT_COLUMNS}
         FROM settlement_payout
         WHERE id = %(payout)s FOR UPDATE
         """,
@@ -600,7 +615,8 @@ async def book_payout(
     if entry is not None:
         await record_entry(conn, entry)
     await conn.execute(
-        "UPDATE settlement_payout SET booked_at = %s WHERE id = %s", (now, payout.id)
+        "UPDATE settlement_payout SET booked_at = %(now)s WHERE id = %(id)s",
+        {"now": now, "id": payout.id},
     )
     return Applied()
 
@@ -609,6 +625,9 @@ async def book_payout(
 class PayoutKey:
     account_id: PspAccountId
     vendor_payout_id: PspPayoutId
+
+
+_PAYOUT_KEY_COLUMNS = "account_id, vendor_payout_id"
 
 
 async def payout_key(
@@ -620,7 +639,7 @@ async def payout_key(
         case SettlementLineReceivedV1(settlement_line_id=line_id):
             return await one_row(
                 conn,
-                "SELECT account_id, vendor_payout_id FROM settlement_line"
+                f"SELECT {_PAYOUT_KEY_COLUMNS} FROM settlement_line"
                 " WHERE id = %(line)s",
                 {"line": line_id},
                 PayoutKey,
@@ -628,7 +647,7 @@ async def payout_key(
         case SettlementPayoutReportedV1(settlement_payout_id=payout_id):
             return await one_row(
                 conn,
-                "SELECT account_id, vendor_payout_id FROM settlement_payout"
+                f"SELECT {_PAYOUT_KEY_COLUMNS} FROM settlement_payout"
                 " WHERE id = %(payout)s",
                 {"payout": payout_id},
                 PayoutKey,
@@ -639,10 +658,8 @@ async def lock_payout_by_key(conn: Connection, key: PayoutKey) -> LockedPayout |
     """The payout a key names, under its lock, if it is stored yet."""
     async with conn.cursor(row_factory=class_row(LockedPayout)) as cur:
         await cur.execute(
-            """
-            SELECT id, account_id, vendor_payout_id, currency, net_numerator,
-                   net_denominator, paid_out_at, booked_at, rounding_minor,
-                   rounding_entries
+            f"""
+            SELECT {_PAYOUT_COLUMNS}
             FROM settlement_payout
             WHERE account_id = %(account_id)s
               AND vendor_payout_id = %(vendor_payout_id)s
@@ -673,10 +690,15 @@ async def reconcile_payout(
             SELECT gross_numerator, gross_denominator, fee_numerator,
                    fee_denominator
             FROM settlement_line
-            WHERE account_id = %s AND vendor_payout_id = %s AND currency = %s
+            WHERE account_id = %(account_id)s AND vendor_payout_id =
+                %(vendor_payout_id)s AND currency = %(currency)s
             ORDER BY vendor_line_id
             """,
-            (payout.account_id, payout.vendor_payout_id, payout.currency),
+            {
+                "account_id": payout.account_id,
+                "vendor_payout_id": payout.vendor_payout_id,
+                "currency": payout.currency,
+            },
         )
         line_rows = await cur.fetchall()
     amounts: list[LineAmounts] = []
@@ -715,20 +737,20 @@ async def reconcile_payout(
     await conn.execute(
         """
         UPDATE settlement_payout
-        SET reconciliation = %s, difference_numerator = %s,
-            difference_denominator = %s, rounding_minor = %s,
-            rounding_entries = %s, reconciled_at = %s
-        WHERE id = %s
+        SET reconciliation = %(reconciliation)s, difference_numerator = %(numerator)s,
+            difference_denominator = %(denominator)s, rounding_minor = %(target)s,
+            rounding_entries = %(rounding_entries)s, reconciled_at = %(now)s
+        WHERE id = %(id)s
         """,
-        (
-            reconciliation,
-            difference.numerator,
-            difference.denominator,
-            target,
-            rounding_entries,
-            now,
-            payout.id,
-        ),
+        {
+            "reconciliation": reconciliation,
+            "numerator": difference.numerator,
+            "denominator": difference.denominator,
+            "target": target,
+            "rounding_entries": rounding_entries,
+            "now": now,
+            "id": payout.id,
+        },
     )
     return Applied()
 

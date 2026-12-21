@@ -63,20 +63,21 @@ async def create_bank_account(
         INSERT INTO bank_account
           (id, name, provider, kind, base_url, timeout_ms, external_ref,
            currency, statement_interval_s, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(name)s, %(provider)s, %(kind)s, %(base_url)s, %(timeout_ms)s,
+            %(external_ref)s, %(currency)s, %(statement_interval_s)s, %(created_at)s)
         """,
-        (
-            account_id,
-            name,
-            provider,
-            kind,
-            base_url,
-            int(timeout.total_seconds() * 1000),
-            external_ref,
-            currency,
-            int(statement_interval.total_seconds()),
-            now,
-        ),
+        {
+            "id": account_id,
+            "name": name,
+            "provider": provider,
+            "kind": kind,
+            "base_url": base_url,
+            "timeout_ms": int(timeout.total_seconds() * 1000),
+            "external_ref": external_ref,
+            "currency": currency,
+            "statement_interval_s": int(statement_interval.total_seconds()),
+            "created_at": now,
+        },
     )
     return BankAccount(
         id=account_id,
@@ -91,18 +92,23 @@ async def create_bank_account(
     )
 
 
+_ACCOUNT_COLUMNS = """
+id, name, provider, kind, base_url, timeout_ms, external_ref, currency,
+statement_interval_s
+"""
+
+
 async def read_bank_account(
     conn: Connection, account_id: BankAccountId
 ) -> BankAccount | None:
     async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
         await cur.execute(
-            """
-            SELECT id, name, provider, kind, base_url, timeout_ms, external_ref,
-                   currency, statement_interval_s
+            f"""
+            SELECT {_ACCOUNT_COLUMNS}
             FROM bank_account
-            WHERE id = %s
+            WHERE id = %(account_id)s
             """,
-            (account_id,),
+            {"account_id": account_id},
         )
         row = await cur.fetchone()
     return None if row is None else _account(row)
@@ -111,13 +117,12 @@ async def read_bank_account(
 async def bank_account_by_name(conn: Connection, name: str) -> BankAccount | None:
     async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
         await cur.execute(
-            """
-            SELECT id, name, provider, kind, base_url, timeout_ms, external_ref,
-                   currency, statement_interval_s
+            f"""
+            SELECT {_ACCOUNT_COLUMNS}
             FROM bank_account
-            WHERE name = %s
+            WHERE name = %(name)s
             """,
-            (name,),
+            {"name": name},
         )
         row = await cur.fetchone()
     return None if row is None else _account(row)
@@ -136,8 +141,13 @@ async def set_payout_destination(
         """
         INSERT INTO psp_payout_destination
           (psp_account_id, currency, bank_account_id, created_at)
-        VALUES (%s, %s, %s, %s)
+        VALUES (%(psp_account_id)s, %(currency)s, %(bank_account_id)s, %(created_at)s)
         ON CONFLICT (psp_account_id, currency) DO NOTHING
         """,
-        (psp_account_id, bank_account.currency, bank_account.id, now),
+        {
+            "psp_account_id": psp_account_id,
+            "currency": bank_account.currency,
+            "bank_account_id": bank_account.id,
+            "created_at": now,
+        },
     )

@@ -93,12 +93,14 @@ class Unchanged:
     load_id: MarketLoadId
 
 
+_LOAD_COLUMNS = "id, content_sha256, git_commit, loaded_at"
+
+
 async def latest_load(conn: Connection) -> LoadRow | None:
     """The load in force: the newest."""
     async with conn.cursor(row_factory=class_row(LoadRow)) as cur:
         await cur.execute(
-            "SELECT id, content_sha256, git_commit, loaded_at FROM market_load"
-            " ORDER BY number DESC LIMIT 1"
+            f"SELECT {_LOAD_COLUMNS} FROM market_load ORDER BY number DESC LIMIT 1"
         )
         return await cur.fetchone()
 
@@ -129,7 +131,7 @@ async def recent_loads(conn: Connection, limit: int) -> list[LoadRow]:
     """The newest loads first; the first is the one in force."""
     async with conn.cursor(row_factory=class_row(LoadRow)) as cur:
         await cur.execute(
-            "SELECT id, content_sha256, git_commit, loaded_at FROM market_load"
+            f"SELECT {_LOAD_COLUMNS} FROM market_load"
             " ORDER BY number DESC LIMIT %(limit)s",
             {"limit": limit},
         )
@@ -147,7 +149,8 @@ async def load_market(
     """Write `market` as a new load, unless it equals the latest one. Under
     a transaction-level lock, so two loads never interleave. Never commits."""
     await conn.execute(
-        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (LOAD_LOCK,)
+        "SELECT pg_advisory_xact_lock(hashtextextended(%(LOAD_LOCK)s, 0))",
+        {"LOAD_LOCK": LOAD_LOCK},
     )
     previous = await latest_load(conn)
     sha = content_sha256(market)
@@ -182,33 +185,54 @@ async def _insert_rows(
     async with conn.cursor() as cur:
         await cur.executemany(
             "INSERT INTO market_category (load_id, category, label)"
-            " VALUES (%s, %s, %s)",
-            [(load_id, c.category, c.label) for c in market.categories],
+            " VALUES (%(load_id)s, %(category)s, %(label)s)",
+            [
+                {"load_id": load_id, "category": c.category, "label": c.label}
+                for c in market.categories
+            ],
         )
         await cur.executemany(
             "INSERT INTO market_country"
             " (load_id, iso2, name, currency, status, status_note)"
-            " VALUES (%s, %s, %s, %s, %s, %s)",
+            " VALUES (%(load_id)s, %(iso2)s, %(name)s, %(currency)s, %(status)s,"
+            " %(status_note)s)",
             [
-                (load_id, c.iso2, c.name, c.currency, c.status.value, c.status_note)
+                {
+                    "load_id": load_id,
+                    "iso2": c.iso2,
+                    "name": c.name,
+                    "currency": c.currency,
+                    "status": c.status.value,
+                    "status_note": c.status_note,
+                }
                 for c in market.countries
             ],
         )
         await cur.executemany(
             "INSERT INTO market_group (load_id, code, label, kind)"
-            " VALUES (%s, %s, %s, %s)",
-            [(load_id, g.code, g.label, g.kind.value) for g in market.groups],
+            " VALUES (%(load_id)s, %(code)s, %(label)s, %(kind)s)",
+            [
+                {
+                    "load_id": load_id,
+                    "code": g.code,
+                    "label": g.label,
+                    "kind": g.kind.value,
+                }
+                for g in market.groups
+            ],
         )
-        members: list[tuple[MarketLoadId, GroupCode, CountryCode]] = []
+        members: list[dict[str, object]] = []
         for group in market.groups:
             for iso2 in group.members:
-                members.append((load_id, group.code, iso2))
+                members.append(
+                    {"load_id": load_id, "group_code": group.code, "iso2": iso2}
+                )
         await cur.executemany(
             "INSERT INTO market_group_member (load_id, group_code, iso2)"
-            " VALUES (%s, %s, %s)",
+            " VALUES (%(load_id)s, %(group_code)s, %(iso2)s)",
             members,
         )
-        rates: list[tuple[object, ...]] = []
+        rates: list[dict[str, object]] = []
         for rate in market.landed_rates:
             rates.append(_landed_params(load_id, rate))
         await cur.executemany(
@@ -217,16 +241,27 @@ async def _insert_rows(
             "  collector, band, limit_minor, limit_currency, limit_basis, basis,"
             "  rate_numerator, rate_denominator, amount_minor, amount_currency,"
             "  base, effective_from, status, source, source_url)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-            "  %s, %s, %s, %s, %s, %s, %s)",
+            " VALUES (%(load_id)s, %(line_no)s, %(country_iso2)s, %(group_code)s,"
+            " %(category)s, %(charge)s, %(collector)s, %(band)s, %(limit_minor)s,"
+            " %(limit_currency)s, %(limit_basis)s, %(basis)s, %(rate_numerator)s,"
+            " %(rate_denominator)s,"
+            "  %(amount_minor)s, %(amount_currency)s, %(base)s, %(effective_from)s,"
+            " %(status)s, %(source)s, %(source_url)s)",
             rates,
         )
         await cur.executemany(
             "INSERT INTO market_registration"
             " (load_id, iso2, scheme, number, effective_from)"
-            " VALUES (%s, %s, %s, %s, %s)",
+            " VALUES (%(load_id)s, %(iso2)s, %(scheme)s, %(number)s,"
+            " %(effective_from)s)",
             [
-                (load_id, r.country, r.scheme, r.number, r.effective_from)
+                {
+                    "load_id": load_id,
+                    "iso2": r.country,
+                    "scheme": r.scheme,
+                    "number": r.number,
+                    "effective_from": r.effective_from,
+                }
                 for r in market.registrations
             ],
         )
@@ -234,22 +269,24 @@ async def _insert_rows(
             "INSERT INTO market_fx_rate"
             " (load_id, base_currency, quote_currency, rate_numerator,"
             "  rate_denominator, as_of, status, source)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            " VALUES (%(load_id)s, %(base_currency)s, %(quote_currency)s,"
+            " %(rate_numerator)s, %(rate_denominator)s, %(as_of)s, %(status)s,"
+            " %(source)s)",
             [
-                (
-                    load_id,
-                    fx.base.value,
-                    fx.quote.value,
-                    fx.rate.numerator,
-                    fx.rate.denominator,
-                    fx.as_of,
-                    fx.status.value,
-                    fx.source,
-                )
+                {
+                    "load_id": load_id,
+                    "base_currency": fx.base.value,
+                    "quote_currency": fx.quote.value,
+                    "rate_numerator": fx.rate.numerator,
+                    "rate_denominator": fx.rate.denominator,
+                    "as_of": fx.as_of,
+                    "status": fx.status.value,
+                    "source": fx.source,
+                }
                 for fx in market.fx_rates
             ],
         )
-        hs_rows: list[tuple[object, ...]] = []
+        hs_rows: list[dict[str, object]] = []
         for hs in market.hs_rates:
             hs_rows.append(_hs_params(load_id, hs))
         await cur.executemany(
@@ -257,14 +294,25 @@ async def _insert_rows(
             " (load_id, line_no, country_iso2, group_code, hs_prefix, charge,"
             "  origin_iso2, agreement, conditions, rate_numerator,"
             "  rate_denominator, effective_from, status, source, source_url)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s,"
-            "  %s::text[]::preference_condition[], %s, %s, %s, %s, %s, %s)",
+            " VALUES (%(load_id)s, %(line_no)s, %(country_iso2)s, %(group_code)s,"
+            " %(hs_prefix)s, %(charge)s, %(origin_iso2)s, %(agreement)s,"
+            "  %(conditions)s::text[]::preference_condition[], %(rate_numerator)s,"
+            " %(rate_denominator)s, %(effective_from)s, %(status)s, %(source)s,"
+            " %(source_url)s)",
             hs_rows,
         )
         await cur.executemany(
             "INSERT INTO duty_source (load_id, iso2, mode, vendor_name)"
-            " VALUES (%s, %s, %s, %s)",
-            [(load_id, d.country, d.mode.value, d.vendor) for d in market.duty_sources],
+            " VALUES (%(load_id)s, %(iso2)s, %(mode)s, %(vendor_name)s)",
+            [
+                {
+                    "load_id": load_id,
+                    "iso2": d.country,
+                    "mode": d.mode.value,
+                    "vendor_name": d.vendor,
+                }
+                for d in market.duty_sources
+            ],
         )
     await _insert_shipping(conn, load_id, market)
 
@@ -286,21 +334,23 @@ async def _insert_shipping(
             " (load_id, code, carrier, name, origin_iso2, tier, duties_paid,"
             "  volumetric_divisor, max_weight_numerator, max_weight_denominator,"
             "  status)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " VALUES (%(load_id)s, %(code)s, %(carrier)s, %(name)s, %(origin_iso2)s,"
+            " %(tier)s, %(duties_paid)s, %(volumetric_divisor)s,"
+            " %(max_weight_numerator)s, %(max_weight_denominator)s, %(status)s)",
             [
-                (
-                    load_id,
-                    s.code,
-                    s.carrier,
-                    s.name,
-                    s.origin,
-                    s.tier.value,
-                    s.duties_paid.value,
-                    s.volumetric_divisor,
-                    _numerator(s.max_weight_kg),
-                    _denominator(s.max_weight_kg),
-                    s.status.value,
-                )
+                {
+                    "load_id": load_id,
+                    "code": s.code,
+                    "carrier": s.carrier,
+                    "name": s.name,
+                    "origin_iso2": s.origin,
+                    "tier": s.tier.value,
+                    "duties_paid": s.duties_paid.value,
+                    "volumetric_divisor": s.volumetric_divisor,
+                    "max_weight_numerator": _numerator(s.max_weight_kg),
+                    "max_weight_denominator": _denominator(s.max_weight_kg),
+                    "status": s.status.value,
+                }
                 for s in market.services
             ],
         )
@@ -308,28 +358,36 @@ async def _insert_shipping(
             "INSERT INTO rate_card"
             " (load_id, code, service, currency, effective_from, effective_to,"
             "  fuel, status, source)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " VALUES (%(load_id)s, %(code)s, %(service)s, %(currency)s,"
+            " %(effective_from)s, %(effective_to)s, %(fuel)s, %(status)s, %(source)s)",
             [
-                (
-                    load_id,
-                    c.code,
-                    c.service,
-                    c.currency.value,
-                    c.effective_from,
-                    c.effective_to,
-                    c.fuel.value,
-                    c.status.value,
-                    c.source,
-                )
+                {
+                    "load_id": load_id,
+                    "code": c.code,
+                    "service": c.service,
+                    "currency": c.currency.value,
+                    "effective_from": c.effective_from,
+                    "effective_to": c.effective_to,
+                    "fuel": c.fuel.value,
+                    "status": c.status.value,
+                    "source": c.source,
+                }
                 for c in market.rate_cards
             ],
         )
         await cur.executemany(
             "INSERT INTO rate_card_zone"
             " (load_id, rate_card, destination_iso2, zone, status)"
-            " VALUES (%s, %s, %s, %s, %s)",
+            " VALUES (%(load_id)s, %(rate_card)s, %(destination_iso2)s, %(zone)s,"
+            " %(status)s)",
             [
-                (load_id, z.rate_card, z.destination, z.zone, z.status.value)
+                {
+                    "load_id": load_id,
+                    "rate_card": z.rate_card,
+                    "destination_iso2": z.destination,
+                    "zone": z.zone,
+                    "status": z.status.value,
+                }
                 for z in market.zones
             ],
         )
@@ -337,17 +395,18 @@ async def _insert_shipping(
             "INSERT INTO rate_card_rate"
             " (load_id, rate_card, zone, weight_numerator, weight_denominator,"
             "  amount_minor, amount_max_minor)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            " VALUES (%(load_id)s, %(rate_card)s, %(zone)s, %(weight_numerator)s,"
+            " %(weight_denominator)s, %(amount_minor)s, %(amount_max_minor)s)",
             [
-                (
-                    load_id,
-                    r.rate_card,
-                    r.zone,
-                    r.weight_kg.numerator,
-                    r.weight_kg.denominator,
-                    r.amount_minor,
-                    r.amount_max_minor,
-                )
+                {
+                    "load_id": load_id,
+                    "rate_card": r.rate_card,
+                    "zone": r.zone,
+                    "weight_numerator": r.weight_kg.numerator,
+                    "weight_denominator": r.weight_kg.denominator,
+                    "amount_minor": r.amount_minor,
+                    "amount_max_minor": r.amount_max_minor,
+                }
                 for r in market.rates
             ],
         )
@@ -356,28 +415,31 @@ async def _insert_shipping(
             " (load_id, line_no, service, rate_card, name, basis, rate_numerator,"
             "  rate_denominator, amount_minor, min_amount_minor, currency, trigger,"
             "  destinations, fuel_applies, valid_until, status, source)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-            "  %s, %s)",
+            " VALUES (%(load_id)s, %(line_no)s, %(service)s, %(rate_card)s,"
+            " %(name)s, %(basis)s, %(rate_numerator)s, %(rate_denominator)s,"
+            " %(amount_minor)s, %(min_amount_minor)s, %(currency)s, %(trigger)s,"
+            " %(destinations)s, %(fuel_applies)s, %(valid_until)s,"
+            "  %(status)s, %(source)s)",
             [
-                (
-                    load_id,
-                    s.line_no,
-                    s.service,
-                    s.rate_card,
-                    s.name,
-                    s.basis.value,
-                    _numerator(s.rate),
-                    _denominator(s.rate),
-                    s.amount_minor,
-                    s.min_amount_minor,
-                    s.currency.value,
-                    s.trigger.value,
-                    list(s.destinations),
-                    s.fuel_applies.value,
-                    s.valid_until,
-                    s.status.value,
-                    s.source,
-                )
+                {
+                    "load_id": load_id,
+                    "line_no": s.line_no,
+                    "service": s.service,
+                    "rate_card": s.rate_card,
+                    "name": s.name,
+                    "basis": s.basis.value,
+                    "rate_numerator": _numerator(s.rate),
+                    "rate_denominator": _denominator(s.rate),
+                    "amount_minor": s.amount_minor,
+                    "min_amount_minor": s.min_amount_minor,
+                    "currency": s.currency.value,
+                    "trigger": s.trigger.value,
+                    "destinations": list(s.destinations),
+                    "fuel_applies": s.fuel_applies.value,
+                    "valid_until": s.valid_until,
+                    "status": s.status.value,
+                    "source": s.source,
+                }
                 for s in market.surcharges
             ],
         )
@@ -385,104 +447,115 @@ async def _insert_shipping(
             "INSERT INTO shipping_transit"
             " (load_id, service, country_iso2, group_code, days_min, days_max,"
             "  status)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            " VALUES (%(load_id)s, %(service)s, %(country_iso2)s, %(group_code)s,"
+            " %(days_min)s, %(days_max)s, %(status)s)",
             [
-                (
-                    load_id,
-                    t.service,
-                    t.scope.country,
-                    t.scope.group,
-                    t.days_min,
-                    t.days_max,
-                    t.status.value,
-                )
+                {
+                    "load_id": load_id,
+                    "service": t.service,
+                    "country_iso2": t.scope.country,
+                    "group_code": t.scope.group,
+                    "days_min": t.days_min,
+                    "days_max": t.days_max,
+                    "status": t.status.value,
+                }
                 for t in market.transit
             ],
         )
         await cur.executemany(
             "INSERT INTO service_restriction (load_id, service, category, rule, status)"
-            " VALUES (%s, %s, %s, %s, %s)",
+            " VALUES (%(load_id)s, %(service)s, %(category)s, %(rule)s, %(status)s)",
             [
-                (load_id, r.service, r.category, r.rule.value, r.status.value)
+                {
+                    "load_id": load_id,
+                    "service": r.service,
+                    "category": r.category,
+                    "rule": r.rule.value,
+                    "status": r.status.value,
+                }
                 for r in market.restrictions
             ],
         )
         await cur.executemany(
             "INSERT INTO shipping_route"
             " (load_id, country_iso2, group_code, service, rate_card, source,"
-            " standing) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            " standing) VALUES (%(load_id)s, %(country_iso2)s, %(group_code)s,"
+            " %(service)s, %(rate_card)s, %(source)s, %(standing)s)",
             [
-                (
-                    load_id,
-                    r.scope.country,
-                    r.scope.group,
-                    r.service,
-                    r.rate_card,
-                    r.source.value,
-                    r.standing.value,
-                )
+                {
+                    "load_id": load_id,
+                    "country_iso2": r.scope.country,
+                    "group_code": r.scope.group,
+                    "service": r.service,
+                    "rate_card": r.rate_card,
+                    "source": r.source.value,
+                    "standing": r.standing.value,
+                }
                 for r in market.routes
             ],
         )
-        fee_rows: list[tuple[object, ...]] = []
+        fee_rows: list[dict[str, object]] = []
         for fee in market.fees:
             country = fee.scope.country if fee.scope is not None else None
             group = fee.scope.group if fee.scope is not None else None
             fixed_minor = fee.fixed.amount_minor if fee.fixed is not None else None
             fixed_currency = fee.fixed.currency.value if fee.fixed is not None else None
             fee_rows.append(
-                (
-                    load_id,
-                    fee.line_no,
-                    fee.component.value,
-                    country,
-                    group,
-                    fee.rate.numerator,
-                    fee.rate.denominator,
-                    fixed_minor,
-                    fixed_currency,
-                    fee.effective_from,
-                    fee.standing.value,
-                    fee.source,
-                )
+                {
+                    "load_id": load_id,
+                    "line_no": fee.line_no,
+                    "component": fee.component.value,
+                    "country_iso2": country,
+                    "group_code": group,
+                    "rate_numerator": fee.rate.numerator,
+                    "rate_denominator": fee.rate.denominator,
+                    "fixed_minor": fixed_minor,
+                    "fixed_currency": fixed_currency,
+                    "effective_from": fee.effective_from,
+                    "standing": fee.standing.value,
+                    "source": fee.source,
+                }
             )
         await cur.executemany(
             "INSERT INTO fee_rule"
             " (load_id, line_no, component, country_iso2, group_code,"
             "  rate_numerator, rate_denominator, fixed_minor, fixed_currency,"
             "  effective_from, standing, source)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " VALUES (%(load_id)s, %(line_no)s, %(component)s, %(country_iso2)s,"
+            " %(group_code)s, %(rate_numerator)s, %(rate_denominator)s,"
+            " %(fixed_minor)s, %(fixed_currency)s, %(effective_from)s, %(standing)s,"
+            " %(source)s)",
             fee_rows,
         )
 
 
-def _hs_params(load_id: MarketLoadId, hs: HsRate) -> tuple[object, ...]:
+def _hs_params(load_id: MarketLoadId, hs: HsRate) -> dict[str, object]:
     agreement: str | None = None
     conditions: list[str] = []
     if hs.preference is not None:
         agreement = hs.preference.agreement
         for condition in hs.preference.conditions:
             conditions.append(condition.value)
-    return (
-        load_id,
-        hs.line_no,
-        hs.scope.country,
-        hs.scope.group,
-        hs.hs_prefix,
-        hs.charge.value,
-        hs.origin,
-        agreement,
-        sorted(conditions),
-        hs.rate.numerator,
-        hs.rate.denominator,
-        hs.effective_from,
-        hs.status.value,
-        hs.source,
-        hs.source_url,
-    )
+    return {
+        "load_id": load_id,
+        "line_no": hs.line_no,
+        "country_iso2": hs.scope.country,
+        "group_code": hs.scope.group,
+        "hs_prefix": hs.hs_prefix,
+        "charge": hs.charge.value,
+        "origin_iso2": hs.origin,
+        "agreement": agreement,
+        "conditions": sorted(conditions),
+        "rate_numerator": hs.rate.numerator,
+        "rate_denominator": hs.rate.denominator,
+        "effective_from": hs.effective_from,
+        "status": hs.status.value,
+        "source": hs.source,
+        "source_url": hs.source_url,
+    }
 
 
-def _landed_params(load_id: MarketLoadId, rate: LandedRate) -> tuple[object, ...]:
+def _landed_params(load_id: MarketLoadId, rate: LandedRate) -> dict[str, object]:
     limit_minor: int | None = None
     limit_currency: str | None = None
     limit_basis: str | None = None
@@ -510,29 +583,29 @@ def _landed_params(load_id: MarketLoadId, rate: LandedRate) -> tuple[object, ...
             basis = LandedBasis.PER_PARCEL
             amount_minor = money.amount_minor
             amount_currency = money.currency.value
-    return (
-        load_id,
-        rate.line_no,
-        rate.scope.country,
-        rate.scope.group,
-        rate.category,
-        rate.charge.value,
-        rate.collector.value,
-        rate.band.value,
-        limit_minor,
-        limit_currency,
-        limit_basis,
-        basis,
-        numerator,
-        denominator,
-        amount_minor,
-        amount_currency,
-        base,
-        rate.effective_from,
-        rate.status.value,
-        rate.source,
-        rate.source_url,
-    )
+    return {
+        "load_id": load_id,
+        "line_no": rate.line_no,
+        "country_iso2": rate.scope.country,
+        "group_code": rate.scope.group,
+        "category": rate.category,
+        "charge": rate.charge.value,
+        "collector": rate.collector.value,
+        "band": rate.band.value,
+        "limit_minor": limit_minor,
+        "limit_currency": limit_currency,
+        "limit_basis": limit_basis,
+        "basis": basis,
+        "rate_numerator": numerator,
+        "rate_denominator": denominator,
+        "amount_minor": amount_minor,
+        "amount_currency": amount_currency,
+        "base": base,
+        "effective_from": rate.effective_from,
+        "status": rate.status.value,
+        "source": rate.source,
+        "source_url": rate.source_url,
+    }
 
 
 # --- reading a load back --------------------------------------------------------
@@ -546,30 +619,31 @@ async def read_market(conn: Connection, load_id: MarketLoadId) -> MarketSet:
     from this order."""
     async with conn.cursor(row_factory=class_row(Category)) as cur:
         await cur.execute(
-            "SELECT category, label FROM market_category WHERE load_id = %s"
+            "SELECT category, label FROM market_category WHERE load_id = %(load_id)s"
             " ORDER BY category",
-            (load_id,),
+            {"load_id": load_id},
         )
         categories = await cur.fetchall()
     async with conn.cursor(row_factory=class_row(Country)) as cur:
         await cur.execute(
             "SELECT iso2, name, currency, status, status_note FROM market_country"
-            " WHERE load_id = %s ORDER BY iso2",
-            (load_id,),
+            " WHERE load_id = %(load_id)s ORDER BY iso2",
+            {"load_id": load_id},
         )
         countries = await cur.fetchall()
     async with conn.cursor(row_factory=class_row(Registration)) as cur:
         await cur.execute(
             "SELECT iso2 AS country, scheme, number, effective_from"
-            " FROM market_registration WHERE load_id = %s ORDER BY iso2, scheme",
-            (load_id,),
+            " FROM market_registration WHERE load_id = %(load_id)s ORDER BY iso2,"
+            " scheme",
+            {"load_id": load_id},
         )
         registrations = await cur.fetchall()
     async with conn.cursor(row_factory=class_row(DutySource)) as cur:
         await cur.execute(
             "SELECT iso2 AS country, mode, vendor_name AS vendor FROM duty_source"
-            " WHERE load_id = %s ORDER BY iso2",
-            (load_id,),
+            " WHERE load_id = %(load_id)s ORDER BY iso2",
+            {"load_id": load_id},
         )
         duty_sources = await cur.fetchall()
     shipping = await _read_shipping(conn, load_id)
@@ -617,8 +691,8 @@ async def _read_groups(conn: Connection, load_id: MarketLoadId) -> tuple[Group, 
             " array(SELECT m.iso2::text FROM market_group_member m"
             "       WHERE m.load_id = g.load_id AND m.group_code = g.code"
             "       ORDER BY m.iso2) AS members"
-            " FROM market_group g WHERE g.load_id = %s ORDER BY g.code",
-            (load_id,),
+            " FROM market_group g WHERE g.load_id = %(load_id)s ORDER BY g.code",
+            {"load_id": load_id},
         )
         rows = await cur.fetchall()
     groups: list[Group] = []
@@ -668,8 +742,8 @@ async def _read_landed(
             " limit_basis, basis, rate_numerator, rate_denominator,"
             " amount_minor, amount_currency, base, effective_from,"
             " status, source, source_url"
-            " FROM landed_rate WHERE load_id = %s ORDER BY line_no",
-            (load_id,),
+            " FROM landed_rate WHERE load_id = %(load_id)s ORDER BY line_no",
+            {"load_id": load_id},
         )
         rows = await cur.fetchall()
     landed: list[LandedRate] = []
@@ -736,8 +810,8 @@ async def _read_fx_rates(conn: Connection, load_id: MarketLoadId) -> tuple[FxRat
         await cur.execute(
             "SELECT base_currency, quote_currency, rate_numerator,"
             " rate_denominator, as_of, status, source FROM market_fx_rate"
-            " WHERE load_id = %s ORDER BY base_currency, quote_currency",
-            (load_id,),
+            " WHERE load_id = %(load_id)s ORDER BY base_currency, quote_currency",
+            {"load_id": load_id},
         )
         rows = await cur.fetchall()
     fx_rates: list[FxRate] = []
@@ -779,8 +853,8 @@ async def _read_hs_rates(conn: Connection, load_id: MarketLoadId) -> tuple[HsRat
             "SELECT line_no, country_iso2, group_code, hs_prefix, charge,"
             " origin_iso2, agreement, conditions, rate_numerator,"
             " rate_denominator, effective_from, status, source, source_url"
-            " FROM hs_rate WHERE load_id = %s ORDER BY line_no",
-            (load_id,),
+            " FROM hs_rate WHERE load_id = %(load_id)s ORDER BY line_no",
+            {"load_id": load_id},
         )
         rows = await cur.fetchall()
     hs_rates: list[HsRate] = []
@@ -828,23 +902,23 @@ async def _read_shipping(conn: Connection, load_id: MarketLoadId) -> _Shipping:
     async with conn.cursor(row_factory=class_row(RateCard)) as cur:
         await cur.execute(
             "SELECT code, service, currency, effective_from, effective_to, fuel,"
-            " status, source FROM rate_card WHERE load_id = %s ORDER BY code",
-            (load_id,),
+            " status, source FROM rate_card WHERE load_id = %(load_id)s ORDER BY code",
+            {"load_id": load_id},
         )
         cards = await cur.fetchall()
     async with conn.cursor(row_factory=class_row(CardZone)) as cur:
         await cur.execute(
             "SELECT rate_card, destination_iso2 AS destination, zone, status"
-            " FROM rate_card_zone WHERE load_id = %s"
+            " FROM rate_card_zone WHERE load_id = %(load_id)s"
             " ORDER BY rate_card, destination_iso2",
-            (load_id,),
+            {"load_id": load_id},
         )
         zones = await cur.fetchall()
     async with conn.cursor(row_factory=class_row(ServiceRestriction)) as cur:
         await cur.execute(
             "SELECT service, category, rule, status FROM service_restriction"
-            " WHERE load_id = %s ORDER BY service, category",
-            (load_id,),
+            " WHERE load_id = %(load_id)s ORDER BY service, category",
+            {"load_id": load_id},
         )
         restrictions = await cur.fetchall()
     return _Shipping(
@@ -881,8 +955,8 @@ async def _read_services(
         await cur.execute(
             "SELECT code, carrier, name, origin_iso2, tier, duties_paid,"
             " volumetric_divisor, max_weight_numerator, max_weight_denominator,"
-            " status FROM shipping_service WHERE load_id = %s ORDER BY code",
-            (load_id,),
+            " status FROM shipping_service WHERE load_id = %(load_id)s ORDER BY code",
+            {"load_id": load_id},
         )
         rows = await cur.fetchall()
     services: list[Service] = []
@@ -922,10 +996,10 @@ async def _read_card_rates(
         await cur.execute(
             "SELECT rate_card, zone, weight_numerator, weight_denominator,"
             " amount_minor, amount_max_minor FROM rate_card_rate"
-            " WHERE load_id = %s ORDER BY rate_card, zone,"
+            " WHERE load_id = %(load_id)s ORDER BY rate_card, zone,"
             " weight_numerator::numeric / weight_denominator,"
             " weight_numerator, weight_denominator",
-            (load_id,),
+            {"load_id": load_id},
         )
         rows = await cur.fetchall()
     rates: list[CardRate] = []
@@ -970,9 +1044,9 @@ async def _read_surcharges(
             "SELECT line_no, service, rate_card, name, basis, rate_numerator,"
             " rate_denominator, amount_minor, min_amount_minor, currency,"
             " trigger, destinations, fuel_applies, valid_until,"
-            " status, source FROM shipping_surcharge WHERE load_id = %s"
+            " status, source FROM shipping_surcharge WHERE load_id = %(load_id)s"
             " ORDER BY line_no",
-            (load_id,),
+            {"load_id": load_id},
         )
         rows = await cur.fetchall()
     surcharges: list[Surcharge] = []
@@ -1013,9 +1087,9 @@ async def _read_transit(conn: Connection, load_id: MarketLoadId) -> tuple[Transi
     async with conn.cursor(row_factory=class_row(_TransitRow)) as cur:
         await cur.execute(
             "SELECT service, country_iso2, group_code, days_min, days_max, status"
-            " FROM shipping_transit WHERE load_id = %s"
+            " FROM shipping_transit WHERE load_id = %(load_id)s"
             " ORDER BY service, country_iso2, group_code",
-            (load_id,),
+            {"load_id": load_id},
         )
         rows = await cur.fetchall()
     transit: list[Transit] = []
@@ -1048,9 +1122,9 @@ async def _read_routes(
     async with conn.cursor(row_factory=class_row(_RouteRow)) as cur:
         await cur.execute(
             "SELECT country_iso2, group_code, service, rate_card, source,"
-            " standing FROM shipping_route WHERE load_id = %s"
+            " standing FROM shipping_route WHERE load_id = %(load_id)s"
             " ORDER BY service, rate_card, country_iso2, group_code",
-            (load_id,),
+            {"load_id": load_id},
         )
         rows = await cur.fetchall()
     routes: list[ShippingRoute] = []
@@ -1087,8 +1161,9 @@ async def _read_fees(conn: Connection, load_id: MarketLoadId) -> tuple[FeeRule, 
         await cur.execute(
             "SELECT line_no, component, country_iso2, group_code, rate_numerator,"
             " rate_denominator, fixed_minor, fixed_currency, effective_from,"
-            " standing, source FROM fee_rule WHERE load_id = %s ORDER BY line_no",
-            (load_id,),
+            " standing, source FROM fee_rule WHERE load_id = %(load_id)s ORDER BY"
+            " line_no",
+            {"load_id": load_id},
         )
         rows = await cur.fetchall()
     fees: list[FeeRule] = []

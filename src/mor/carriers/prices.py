@@ -128,10 +128,15 @@ async def set_price_rule(
     already held too: nothing stored changes. Never commits."""
     await conn.execute(
         """
-        UPDATE carrier_account SET price_valid_for_s = %s, price_expiry = %s
-        WHERE carrier = %s
+        UPDATE carrier_account SET price_valid_for_s = %(valid_for_seconds)s,
+            price_expiry = %(expiry)s
+        WHERE carrier = %(carrier)s
         """,
-        (int(valid_for.total_seconds()), expiry.value, carrier),
+        {
+            "valid_for_seconds": int(valid_for.total_seconds()),
+            "expiry": expiry.value,
+            "carrier": carrier,
+        },
     )
 
 
@@ -209,33 +214,40 @@ async def request_shipping_price(
     return held.latest.id
 
 
+_LOOKUP_COLUMNS = """
+id, carrier, service, origin, destination, weight_g, length_mm, width_mm,
+height_mm, state, calls, detail, total_minor, currency, finished_at,
+carrier_valid_until, own_load_id, own_rate_card, own_total_minor,
+own_currency
+"""
+
+
 async def read_price(conn: Connection, question: PriceQuestion) -> PriceHeld:
     """What we hold for a question: its newest finished lookup, with when
     it stops being usable by the account's rule now, and the open request."""
     parcel = question.parcel
     async with conn.cursor(row_factory=class_row(_LookupRow)) as cur:
         await cur.execute(
-            """
-            SELECT id, carrier, service, origin, destination, weight_g, length_mm,
-                   width_mm, height_mm, state, calls, detail, total_minor,
-                   currency, finished_at, carrier_valid_until, own_load_id,
-                   own_rate_card, own_total_minor, own_currency
+            f"""
+            SELECT {_LOOKUP_COLUMNS}
             FROM shipping_price_lookup
-            WHERE carrier = %s AND service = %s AND origin = %s
-              AND destination = %s AND weight_g = %s AND length_mm = %s
-              AND width_mm = %s AND height_mm = %s
+            WHERE carrier = %(carrier)s AND service = %(service)s AND origin =
+                %(origin)s
+              AND destination = %(destination)s AND weight_g = %(weight_g)s AND
+                  length_mm = %(length_mm)s
+              AND width_mm = %(width_mm)s AND height_mm = %(height_mm)s
             ORDER BY number DESC
             """,
-            (
-                question.carrier,
-                question.service,
-                question.origin,
-                question.destination,
-                parcel.weight_g,
-                parcel.length_mm,
-                parcel.width_mm,
-                parcel.height_mm,
-            ),
+            {
+                "carrier": question.carrier,
+                "service": question.service,
+                "origin": question.origin,
+                "destination": question.destination,
+                "weight_g": parcel.weight_g,
+                "length_mm": parcel.length_mm,
+                "width_mm": parcel.width_mm,
+                "height_mm": parcel.height_mm,
+            },
         )
         rows = await cur.fetchall()
     open_id: ShippingPriceLookupId | None = None
@@ -262,9 +274,9 @@ async def _finished(
             await cur.execute(
                 """
                 SELECT kind, name, amount_minor FROM shipping_price_part
-                WHERE lookup_id = %s ORDER BY line_no
+                WHERE lookup_id = %(id)s ORDER BY line_no
                 """,
-                (row.id,),
+                {"id": row.id},
             )
             parts = await cur.fetchall()
         own: OwnPrice | None = None
@@ -306,14 +318,11 @@ async def _lock_lookup(
 ) -> _LookupRow:
     async with conn.cursor(row_factory=class_row(_LookupRow)) as cur:
         await cur.execute(
-            """
-            SELECT id, carrier, service, origin, destination, weight_g, length_mm,
-                   width_mm, height_mm, state, calls, detail, total_minor,
-                   currency, finished_at, carrier_valid_until, own_load_id,
-                   own_rate_card, own_total_minor, own_currency
-            FROM shipping_price_lookup WHERE id = %s FOR UPDATE
+            f"""
+            SELECT {_LOOKUP_COLUMNS}
+            FROM shipping_price_lookup WHERE id = %(lookup_id)s FOR UPDATE
             """,
-            (lookup_id,),
+            {"lookup_id": lookup_id},
         )
         row = await cur.fetchone()
     if row is None:
@@ -354,10 +363,10 @@ async def prepare_rate(
     # made is always counted, even if the worker dies right after.
     await conn.execute(
         """
-        UPDATE shipping_price_lookup SET calls = calls + 1, updated_at = %s
-        WHERE id = %s
+        UPDATE shipping_price_lookup SET calls = calls + 1, updated_at = %(now)s
+        WHERE id = %(id)s
         """,
-        (now, lookup.id),
+        {"now": now, "id": lookup.id},
     )
     return PriceCall(account, _question(lookup))
 
@@ -430,10 +439,11 @@ async def _finish(
     await conn.execute(
         """
         UPDATE shipping_price_lookup
-        SET state = %s, detail = %s, finished_at = %s, updated_at = %s
-        WHERE id = %s
+        SET state = %(state)s, detail = %(detail)s, finished_at = %(now)s, updated_at =
+            %(now)s
+        WHERE id = %(lookup_id)s
         """,
-        (state.value, detail, now, now, lookup_id),
+        {"state": state.value, "detail": detail, "now": now, "lookup_id": lookup_id},
     )
 
 
@@ -465,24 +475,26 @@ async def _store_price(
     await conn.execute(
         """
         UPDATE shipping_price_lookup
-        SET state = 'answered', detail = NULL, total_minor = %s, currency = %s,
-            finished_at = %s, carrier_valid_until = %s, own_load_id = %s,
-            own_rate_card = %s, own_total_minor = %s, own_currency = %s,
-            updated_at = %s
-        WHERE id = %s
+        SET state = 'answered', detail = NULL, total_minor = %(total_minor)s, currency =
+            %(currency)s,
+            finished_at = %(now)s, carrier_valid_until = %(valid_until)s, own_load_id =
+                %(own_load_id)s,
+            own_rate_card = %(own_card)s, own_total_minor = %(own_total)s, own_currency
+                = %(own_currency)s,
+            updated_at = %(now)s
+        WHERE id = %(id)s
         """,
-        (
-            price.total_minor,
-            price.currency.value,
-            now,
-            price.valid_until,
-            own_load_id,
-            own_card,
-            own_total,
-            None if own_total is None else price.currency.value,
-            now,
-            lookup.id,
-        ),
+        {
+            "total_minor": price.total_minor,
+            "currency": price.currency.value,
+            "now": now,
+            "valid_until": price.valid_until,
+            "own_load_id": own_load_id,
+            "own_card": own_card,
+            "own_total": own_total,
+            "own_currency": None if own_total is None else price.currency.value,
+            "id": lookup.id,
+        },
     )
     line_no = 0
     for part in price.parts:
@@ -491,9 +503,15 @@ async def _store_price(
             """
             INSERT INTO shipping_price_part
               (lookup_id, line_no, kind, name, amount_minor)
-            VALUES (%s, %s, %s, %s, %s)
+            VALUES (%(lookup_id)s, %(line_no)s, %(kind)s, %(name)s, %(amount_minor)s)
             """,
-            (lookup.id, line_no, part.kind.value, part.name, part.amount_minor),
+            {
+                "lookup_id": lookup.id,
+                "line_no": line_no,
+                "kind": part.kind.value,
+                "name": part.name,
+                "amount_minor": part.amount_minor,
+            },
         )
 
 
@@ -520,11 +538,8 @@ async def live_prices(conn: Connection, limit: int) -> list[LivePriceRow]:
     account's rule now."""
     async with conn.cursor(row_factory=class_row(_LookupRow)) as cur:
         await cur.execute(
-            """
-            SELECT id, carrier, service, origin, destination, weight_g, length_mm,
-                   width_mm, height_mm, state, calls, detail, total_minor,
-                   currency, finished_at, carrier_valid_until, own_load_id,
-                   own_rate_card, own_total_minor, own_currency
+            f"""
+            SELECT {_LOOKUP_COLUMNS}
             FROM shipping_price_lookup
             ORDER BY created_at DESC, id DESC LIMIT %(limit)s
             """,
