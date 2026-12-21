@@ -141,15 +141,16 @@ async def handle_ask(
             """
             INSERT INTO duty_call
               (account, destination, origin, hs_code, called_at)
-            VALUES (%s, %s, %s, %s, %s)
+            VALUES (%(account)s, %(destination)s, %(origin)s, %(hs_code)s,
+                    %(called_at)s)
             """,
-            (
-                request.path_params["account"],
-                body.destination,
-                body.origin,
-                body.hs_code,
-                clock(),
-            ),
+            {
+                "account": request.path_params["account"],
+                "destination": body.destination,
+                "origin": body.origin,
+                "hs_code": body.hs_code,
+                "called_at": clock(),
+            },
         )
         duty, tax = await _formulas(conn, body.destination, body.hs_code)
     match fault:
@@ -185,12 +186,17 @@ async def handle_set_rate(request: Request, database_url: str) -> Response:
             """
             INSERT INTO duty_rate
               (destination, hs_prefix, duty_formula, tax_formula)
-            VALUES (%s, %s, %s, %s)
+            VALUES (%(destination)s, %(hs_prefix)s, %(duty_formula)s, %(tax_formula)s)
             ON CONFLICT (destination, hs_prefix)
             DO UPDATE SET duty_formula = excluded.duty_formula,
                           tax_formula = excluded.tax_formula
             """,
-            (body.destination, body.hs_prefix, body.duty, body.tax),
+            {
+                "destination": body.destination,
+                "hs_prefix": body.hs_prefix,
+                "duty_formula": body.duty,
+                "tax_formula": body.tax,
+            },
         )
     return Response(status_code=204)
 
@@ -201,7 +207,9 @@ async def handle_script_fault(request: Request, database_url: str) -> Response:
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     async with await _connect(database_url) as conn, transaction(conn):
-        await conn.execute("INSERT INTO duty_fault (fault) VALUES (%s)", (body.fault,))
+        await conn.execute(
+            "INSERT INTO duty_fault (fault) VALUES (%(fault)s)", {"fault": body.fault}
+        )
     return Response(status_code=204)
 
 

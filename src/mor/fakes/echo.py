@@ -122,6 +122,9 @@ def _flavour(request: Request) -> Flavour | None:
     return None
 
 
+ECHO_COLUMNS = "id, reference, message, state::text AS state"
+
+
 @dataclass(frozen=True, kw_only=True)
 class _EchoRow:
     id: str
@@ -204,14 +207,14 @@ async def handle_send(request: Request, database_url: str, hang: Hang) -> Respon
         # seen before, and the first echo is the answer.
         row = await fetch_one(
             conn,
-            """
+            f"""
             INSERT INTO echo
               (id, flavour, vendor_account, reference, idempotency_key,
                message, state, created_at)
             VALUES (%(id)s, %(flavour)s, %(account)s, %(reference)s, %(key)s,
                     %(message)s, 'live', %(now)s)
             ON CONFLICT (idempotency_key) WHERE flavour = 'keyed' DO NOTHING
-            RETURNING id, reference, message, state::text AS state
+            RETURNING {ECHO_COLUMNS}
             """,
             {
                 "id": f"echo_{uuid.uuid4().hex}",
@@ -228,8 +231,8 @@ async def handle_send(request: Request, database_url: str, hang: Hang) -> Respon
         if row is None:
             row = await one_row(
                 conn,
-                """
-                SELECT id, reference, message, state::text AS state FROM echo
+                f"""
+                SELECT {ECHO_COLUMNS} FROM echo
                 WHERE flavour = 'keyed' AND idempotency_key = %(key)s
                 """,
                 {"key": key},
@@ -255,8 +258,8 @@ async def handle_find(request: Request, database_url: str) -> Response:
     async with await _connect(database_url) as conn:
         rows = await fetch_all(
             conn,
-            """
-            SELECT id, reference, message, state::text AS state FROM echo
+            f"""
+            SELECT {ECHO_COLUMNS} FROM echo
             WHERE flavour = %(flavour)s AND vendor_account = %(account)s
               AND reference = %(reference)s
             ORDER BY created_at, id
@@ -281,11 +284,11 @@ async def handle_cancel(request: Request, database_url: str) -> Response:
     async with await _connect(database_url) as conn:
         row = await fetch_one(
             conn,
-            """
+            f"""
             UPDATE echo SET state = 'cancelled'
             WHERE flavour = 'cancellable' AND vendor_account = %(account)s
               AND id = %(echo)s
-            RETURNING id, reference, message, state::text AS state
+            RETURNING {ECHO_COLUMNS}
             """,
             {
                 "account": request.path_params["account"],
@@ -311,18 +314,18 @@ async def handle_subscribe(request: Request, database_url: str) -> Response:
         await conn.execute(
             """
             INSERT INTO echo_webhook (flavour, vendor_account, url, secret, payload)
-            VALUES (%s, %s, %s, %s, %s)
+            VALUES (%(flavour)s, %(vendor_account)s, %(url)s, %(secret)s, %(payload)s)
             ON CONFLICT (flavour, vendor_account) DO UPDATE
             SET url = excluded.url, secret = excluded.secret,
                 payload = excluded.payload
             """,
-            (
-                flavour,
-                request.path_params["account"],
-                body.url,
-                body.secret,
-                body.payload,
-            ),
+            {
+                "flavour": flavour,
+                "vendor_account": request.path_params["account"],
+                "url": body.url,
+                "secret": body.secret,
+                "payload": body.payload,
+            },
         )
         await conn.commit()
     return Response(status_code=204)
@@ -333,6 +336,9 @@ class _WebhookRow:
     url: str
     secret: str
     payload: str
+
+
+EVENT_COLUMNS = "v.id, v.echo_id, e.reference, v.kind::text AS kind, v.occurred_at"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -377,9 +383,9 @@ async def _push(
         await cur.execute(
             """
             SELECT url, secret, payload::text AS payload FROM echo_webhook
-            WHERE flavour = %s AND vendor_account = %s
+            WHERE flavour = %(flavour)s AND vendor_account = %(account)s
             """,
-            (flavour, account),
+            {"flavour": flavour, "account": account},
         )
         webhook = await cur.fetchone()
     if webhook is None:
@@ -435,9 +441,10 @@ async def handle_release(
                        array(SELECT kind::text FROM echo_event WHERE echo_id = e.id)
                          AS released
                 FROM echo e
-                WHERE e.flavour = %s AND e.vendor_account = %s AND e.id = %s
+                WHERE e.flavour = %(flavour)s AND e.vendor_account = %(account)s
+                  AND e.id = %(echo_id)s
                 """,
-                (flavour, account, echo_id),
+                {"flavour": flavour, "account": account, "echo_id": echo_id},
             )
             row = await cur.fetchone()
         if row is None:
@@ -460,9 +467,15 @@ async def handle_release(
         await conn.execute(
             """
             INSERT INTO echo_event (id, echo_id, kind, occurred_at, push)
-            VALUES (%s, %s, %s, %s, %s)
+            VALUES (%(id)s, %(echo_id)s, %(kind)s, %(occurred_at)s, %(push)s)
             """,
-            (event.id, echo_id, kind, event.occurred_at, push),
+            {
+                "id": event.id,
+                "echo_id": echo_id,
+                "kind": kind,
+                "occurred_at": event.occurred_at,
+                "push": push,
+            },
         )
         await conn.commit()
     return JSONResponse({"id": event.id, "kind": kind, "push": push})
@@ -478,9 +491,8 @@ async def handle_redeliver(
     async with await _connect(database_url) as conn:
         rows = await fetch_all(
             conn,
-            """
-            SELECT v.id, v.echo_id, e.reference, v.kind::text AS kind,
-                   v.occurred_at
+            f"""
+            SELECT {EVENT_COLUMNS}
             FROM echo_event v JOIN echo e ON e.id = v.echo_id
             WHERE e.flavour = %(flavour)s AND e.vendor_account = %(account)s
               AND v.push = 'failed'
@@ -494,7 +506,8 @@ async def handle_redeliver(
             event = _event(row)
             push = await _push(conn, flavour, account, event, "once", outgoing)
             await conn.execute(
-                "UPDATE echo_event SET push = %s WHERE id = %s", (push, event.id)
+                "UPDATE echo_event SET push = %(push)s WHERE id = %(event_id)s",
+                {"push": push, "event_id": event.id},
             )
             if push == "delivered":
                 delivered += 1
@@ -519,9 +532,8 @@ async def handle_events(request: Request, database_url: str, hang: Hang) -> Resp
             return _error(500, "internal_error")
         rows = await fetch_all(
             conn,
-            """
-            SELECT v.id, v.echo_id, e.reference, v.kind::text AS kind,
-                   v.occurred_at
+            f"""
+            SELECT {EVENT_COLUMNS}
             FROM echo_event v JOIN echo e ON e.id = v.echo_id
             WHERE e.flavour = %(flavour)s AND e.vendor_account = %(account)s
               AND e.reference = %(reference)s
@@ -557,9 +569,8 @@ async def handle_cut_report(request: Request, database_url: str) -> Response:
     async with await _connect(database_url) as conn:
         rows = await fetch_all(
             conn,
-            """
-            SELECT v.id, v.echo_id, e.reference, v.kind::text AS kind,
-                   v.occurred_at
+            f"""
+            SELECT {EVENT_COLUMNS}
             FROM echo_event v JOIN echo e ON e.id = v.echo_id
             WHERE e.flavour = %(flavour)s AND e.vendor_account = %(account)s
               AND v.report IS NULL
@@ -576,13 +587,20 @@ async def handle_cut_report(request: Request, database_url: str) -> Response:
         await conn.execute(
             """
             INSERT INTO echo_report (name, flavour, vendor_account, body, cut_at)
-            VALUES (%s, %s, %s, %s, %s)
+            VALUES (%(name)s, %(flavour)s, %(vendor_account)s, %(body)s, %(cut_at)s)
             """,
-            (name, flavour, account, "\n".join(lines) + "\n", datetime.now(UTC)),
+            {
+                "name": name,
+                "flavour": flavour,
+                "vendor_account": account,
+                "body": "\n".join(lines) + "\n",
+                "cut_at": datetime.now(UTC),
+            },
         )
         for row in rows:
             await conn.execute(
-                "UPDATE echo_event SET report = %s WHERE id = %s", (name, row.id)
+                "UPDATE echo_event SET report = %(report)s WHERE id = %(event_id)s",
+                {"report": name, "event_id": row.id},
             )
         await conn.commit()
     return JSONResponse({"name": name, "events": len(rows)})
@@ -667,8 +685,9 @@ async def handle_script_fault(request: Request, database_url: str) -> Response:
         return _error(400, "invalid_body")
     async with await _connect(database_url) as conn:
         await conn.execute(
-            "INSERT INTO echo_fault (flavour, fault, operation) VALUES (%s, %s, %s)",
-            (body.flavour, body.fault, body.operation),
+            "INSERT INTO echo_fault (flavour, fault, operation) VALUES (%(flavour)s, "
+            "%(fault)s, %(operation)s)",
+            {"flavour": body.flavour, "fault": body.fault, "operation": body.operation},
         )
         await conn.commit()
     return Response(status_code=204)

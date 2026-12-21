@@ -156,9 +156,18 @@ async def _pending(
         INSERT INTO bank_fake_transaction
           (account, amount_minor, description, counterparty, state, payout_id,
            faults)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(account)s, %(amount_minor)s, %(description)s,
+                %(counterparty)s, %(state)s, %(payout_id)s, %(faults)s)
         """,
-        (account, amount_minor, description, counterparty, state, payout_id, faults),
+        {
+            "account": account,
+            "amount_minor": amount_minor,
+            "description": description,
+            "counterparty": counterparty,
+            "state": state,
+            "payout_id": payout_id,
+            "faults": faults,
+        },
     )
 
 
@@ -236,10 +245,11 @@ async def handle_setup(request: Request, database_url: str) -> Response:
     async with await _connect(database_url) as conn, transaction(conn):
         await conn.execute(
             """
-            INSERT INTO bank_fake_account (name, currency) VALUES (%s, %s)
+            INSERT INTO bank_fake_account (name, currency)
+            VALUES (%(account)s, %(currency)s)
             ON CONFLICT (name) DO NOTHING
             """,
-            (request.path_params["account"], body.currency),
+            {"account": request.path_params["account"], "currency": body.currency},
         )
     return Response(status_code=204)
 
@@ -321,10 +331,10 @@ async def handle_book(
                 SELECT seq, amount_minor, description, counterparty, payout_id,
                        faults
                 FROM bank_fake_transaction
-                WHERE account = %s AND state = 'pending'
+                WHERE account = %(account)s AND state = 'pending'
                 ORDER BY seq
                 """,
-                (account,),
+                {"account": account},
             )
             pending = await rows.fetchall()
         today = clock().date()
@@ -335,11 +345,17 @@ async def handle_book(
             await conn.execute(
                 """
                 UPDATE bank_fake_transaction
-                SET state = 'booked', transaction_id = %s, booked_on = %s,
-                    balance_after_minor = %s
-                WHERE seq = %s
+                SET state = 'booked', transaction_id = %(transaction_id)s,
+                    booked_on = %(booked_on)s,
+                    balance_after_minor = %(balance_after_minor)s
+                WHERE seq = %(seq)s
                 """,
-                (transaction_id, today, balance, found.seq),
+                {
+                    "transaction_id": transaction_id,
+                    "booked_on": today,
+                    "balance_after_minor": balance,
+                    "seq": found.seq,
+                },
             )
             booked.append(transaction_id)
             if "listed_twice" in found.faults:
@@ -353,23 +369,27 @@ async def handle_book(
                   (account, transaction_id, amount_minor, description,
                    counterparty, state, booked_on, balance_after_minor,
                    payout_id, faults)
-                VALUES (%s, %s, %s, %s, %s, 'booked', %s, %s, %s, %s)
+                VALUES (%(account)s, %(transaction_id)s,
+                        %(amount_minor)s, %(description)s, %(counterparty)s, 'booked',
+                        %(booked_on)s, %(balance_after_minor)s, %(payout_id)s,
+                        %(faults)s)
                 """,
-                (
-                    account,
-                    transaction_id,
-                    found.amount_minor,
-                    found.description,
-                    found.counterparty,
-                    today,
-                    balance,
-                    found.payout_id,
-                    found.faults,
-                ),
+                {
+                    "account": account,
+                    "transaction_id": transaction_id,
+                    "amount_minor": found.amount_minor,
+                    "description": found.description,
+                    "counterparty": found.counterparty,
+                    "booked_on": today,
+                    "balance_after_minor": balance,
+                    "payout_id": found.payout_id,
+                    "faults": found.faults,
+                },
             )
         await conn.execute(
-            "UPDATE bank_fake_account SET balance_minor = %s WHERE name = %s",
-            (balance, account),
+            "UPDATE bank_fake_account SET balance_minor = %(balance_minor)s "
+            "WHERE name = %(account)s",
+            {"balance_minor": balance, "account": account},
         )
     return JSONResponse({"booked": booked})
 
@@ -451,10 +471,11 @@ async def handle_fault(request: Request, database_url: str) -> Response:
             async with transaction(conn):
                 await conn.execute(
                     """
-                    INSERT INTO bank_fake_scripted (account, fault) VALUES (%s, %s)
+                    INSERT INTO bank_fake_scripted (account, fault)
+                    VALUES (%(account)s, %(fault)s)
                     ON CONFLICT (account) DO UPDATE SET fault = excluded.fault
                     """,
-                    (body.account, body.fault),
+                    {"account": body.account, "fault": body.fault},
                 )
         except psycopg.errors.ForeignKeyViolation:
             return _error(404, "unknown_account")

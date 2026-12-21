@@ -309,8 +309,8 @@ async def _account(conn: FakeConnection, name: str) -> _Account | None:
     async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
         await cur.execute(
             "SELECT capture::text AS capture, keyed "
-            "FROM psp_fake_account WHERE name = %s",
-            (name,),
+            "FROM psp_fake_account WHERE name = %(account)s",
+            {"account": name},
         )
         row = await cur.fetchone()
     if row is None:
@@ -322,6 +322,12 @@ async def _account(conn: FakeConnection, name: str) -> _Account | None:
             raise AssertionError(f"unknown capture {row.capture!r}")
 
 
+PAYMENT_COLUMNS = (
+    "id, reference, amount_minor, currency, method, status::text AS status, "
+    "qr_expires_at"
+)
+
+
 @dataclass(frozen=True, kw_only=True)
 class _PaymentRow:
     id: str
@@ -331,6 +337,12 @@ class _PaymentRow:
     method: str
     status: str
     qr_expires_at: datetime | None
+
+
+EVENT_COLUMNS = (
+    "v.id, v.payment_id, p.reference, v.kind::text AS kind, v.amount_minor, "
+    "p.currency, v.occurred_at"
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -385,9 +397,8 @@ async def _read_payment(
 ) -> Payment | None:
     rows = await fetch_all(
         conn,
-        """
-        SELECT id, reference, amount_minor, currency, method,
-               status::text AS status, qr_expires_at
+        f"""
+        SELECT {PAYMENT_COLUMNS}
         FROM psp_fake_payment WHERE account = %(account)s AND id = %(payment_id)s
         """,
         {"account": account, "payment_id": payment_id},
@@ -402,9 +413,8 @@ async def _lock_payment(
 ) -> Payment | None:
     rows = await fetch_all(
         conn,
-        """
-        SELECT id, reference, amount_minor, currency, method,
-               status::text AS status, qr_expires_at
+        f"""
+        SELECT {PAYMENT_COLUMNS}
         FROM psp_fake_payment WHERE account = %(account)s AND id = %(payment_id)s
         FOR UPDATE
         """,
@@ -418,9 +428,8 @@ async def _lock_payment(
 async def _events(conn: FakeConnection, payment_id: str) -> list[Event]:
     rows = await fetch_all(
         conn,
-        """
-        SELECT v.id, v.payment_id, p.reference, v.kind::text AS kind, v.amount_minor,
-               p.currency, v.occurred_at
+        f"""
+        SELECT {EVENT_COLUMNS}
         FROM psp_fake_event v JOIN psp_fake_payment p ON p.id = v.payment_id
         WHERE v.payment_id = %(payment_id)s ORDER BY v.seq
         """,
@@ -513,9 +522,9 @@ async def _push(
         await cur.execute(
             """
             SELECT webhook_url, webhook_secret, webhook_payload::text AS webhook_payload
-            FROM psp_fake_account WHERE name = %s
+            FROM psp_fake_account WHERE name = %(account)s
             """,
-            (account,),
+            {"account": account},
         )
         webhook = await cur.fetchone()
     if webhook is None or webhook.webhook_url is None:
@@ -572,9 +581,17 @@ async def _record_event(
         """
         INSERT INTO psp_fake_event
           (id, payment_id, kind, amount_minor, occurred_at, push)
-        VALUES (%s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(payment_id)s, %(kind)s, %(amount_minor)s,
+                %(occurred_at)s, %(push)s)
         """,
-        (event.id, psp_payment.id, kind, event.amount_minor, event.occurred_at, push),
+        {
+            "id": event.id,
+            "payment_id": psp_payment.id,
+            "kind": kind,
+            "amount_minor": event.amount_minor,
+            "occurred_at": event.occurred_at,
+            "push": push,
+        },
     )
     return event
 
@@ -584,10 +601,9 @@ async def _set_status(
 ) -> Payment:
     rows = await fetch_all(
         conn,
-        """
+        f"""
         UPDATE psp_fake_payment SET status = %(status)s WHERE id = %(payment_id)s
-        RETURNING id, reference, amount_minor, currency, method,
-                  status::text AS status, qr_expires_at
+        RETURNING {PAYMENT_COLUMNS}
         """,
         {"status": status, "payment_id": psp_payment.id},
         _PaymentRow,
@@ -601,14 +617,14 @@ async def _charge(conn: FakeConnection, psp_payment: Payment) -> None:
     await conn.execute(
         """
         INSERT INTO psp_fake_charge (payment_id, reference, amount_minor, currency)
-        VALUES (%s, %s, %s, %s)
+        VALUES (%(payment_id)s, %(reference)s, %(amount_minor)s, %(currency)s)
         """,
-        (
-            psp_payment.id,
-            psp_payment.reference,
-            psp_payment.amount_minor,
-            psp_payment.currency,
-        ),
+        {
+            "payment_id": psp_payment.id,
+            "reference": psp_payment.reference,
+            "amount_minor": psp_payment.amount_minor,
+            "currency": psp_payment.currency,
+        },
     )
 
 
@@ -623,21 +639,22 @@ async def handle_setup(request: Request, database_url: str) -> Response:
             INSERT INTO psp_fake_account
               (name, capture, keyed, webhook_url, webhook_secret,
                webhook_payload)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            VALUES (%(account)s, %(capture)s, %(keyed)s, %(webhook_url)s,
+                    %(webhook_secret)s, %(webhook_payload)s)
             ON CONFLICT (name) DO UPDATE
             SET capture = excluded.capture, keyed = excluded.keyed,
                 webhook_url = excluded.webhook_url,
                 webhook_secret = excluded.webhook_secret,
                 webhook_payload = excluded.webhook_payload
             """,
-            (
-                request.path_params["account"],
-                body.capture,
-                body.keyed,
-                body.webhook_url,
-                body.webhook_secret,
-                body.webhook_payload,
-            ),
+            {
+                "account": request.path_params["account"],
+                "capture": body.capture,
+                "keyed": body.keyed,
+                "webhook_url": body.webhook_url,
+                "webhook_secret": body.webhook_secret,
+                "webhook_payload": body.webhook_payload,
+            },
         )
     return Response(status_code=204)
 
@@ -666,7 +683,7 @@ async def handle_create(
         # it was seen before, and the first payment is the answer.
         rows = await fetch_all(
             conn,
-            """
+            f"""
             INSERT INTO psp_fake_payment
               (id, account, reference, idempotency_key, amount_minor,
                currency, method, status, return_url, qr_expires_at,
@@ -675,8 +692,7 @@ async def handle_create(
                     %(amount_minor)s, %(currency)s, %(method)s, %(status)s,
                     %(return_url)s, %(expires)s, %(created_at)s)
             ON CONFLICT (account, idempotency_key) DO NOTHING
-            RETURNING id, reference, amount_minor, currency, method,
-                      status::text AS status, qr_expires_at
+            RETURNING {PAYMENT_COLUMNS}
             """,
             {
                 "payment_id": await _new_id(conn, "pay"),
@@ -698,9 +714,8 @@ async def handle_create(
         if row is None:
             rows = await fetch_all(
                 conn,
-                """
-                SELECT id, reference, amount_minor, currency, method,
-                       status::text AS status, qr_expires_at
+                f"""
+                SELECT {PAYMENT_COLUMNS}
                 FROM psp_fake_payment
                 WHERE account = %(account)s AND idempotency_key = %(key)s
                 """,
@@ -732,9 +747,8 @@ async def handle_find(request: Request, database_url: str, hang: Hang) -> Respon
             return _error(500, "internal_error")
         rows = await fetch_all(
             conn,
-            """
-            SELECT id, reference, amount_minor, currency, method,
-                   status::text AS status, qr_expires_at
+            f"""
+            SELECT {PAYMENT_COLUMNS}
             FROM psp_fake_payment
             WHERE account = %(account)s AND reference = %(reference)s
             ORDER BY created_at, id
@@ -936,9 +950,8 @@ async def handle_redeliver(
     async with await _connect(database_url) as conn, transaction(conn):
         rows = await fetch_all(
             conn,
-            """
-            SELECT v.id, v.payment_id, p.reference, v.kind::text AS kind,
-                   v.amount_minor, p.currency, v.occurred_at
+            f"""
+            SELECT {EVENT_COLUMNS}
             FROM psp_fake_event v JOIN psp_fake_payment p ON p.id = v.payment_id
             WHERE p.account = %(account)s AND (%(all_events)s OR v.push = 'failed')
             ORDER BY v.seq DESC
@@ -952,8 +965,8 @@ async def handle_redeliver(
             event = _event(row)
             push = await _push(conn, account, event, "once", outgoing)
             await conn.execute(
-                "UPDATE psp_fake_event SET push = %s WHERE id = %s",
-                (push, event.id),
+                "UPDATE psp_fake_event SET push = %(push)s WHERE id = %(event_id)s",
+                {"push": push, "event_id": event.id},
             )
             if push == "delivered":
                 delivered += 1
@@ -976,8 +989,8 @@ async def handle_hosted_page(request: Request, database_url: str) -> Response:
     ):
         await cur.execute(
             "SELECT amount_minor, currency, method, status::text AS status"
-            " FROM psp_fake_payment WHERE id = %s",
-            (payment_id,),
+            " FROM psp_fake_payment WHERE id = %(payment_id)s",
+            {"payment_id": payment_id},
         )
         hosted = await cur.fetchone()
     if hosted is None:
@@ -1179,8 +1192,9 @@ async def _answer(
     async with await _connect(database_url) as conn, transaction(conn):
         async with conn.cursor(row_factory=class_row(_HostedRow)) as cur:
             await cur.execute(
-                "SELECT account, return_url FROM psp_fake_payment WHERE id = %s",
-                (payment_id,),
+                "SELECT account, return_url FROM psp_fake_payment WHERE id = "
+                "%(payment_id)s",
+                {"payment_id": payment_id},
             )
             hosted = await cur.fetchone()
         if hosted is None:
@@ -1193,6 +1207,9 @@ async def _answer(
             conn, account, psp_payment, outcome, "once", base, outgoing, clock
         )
     return RedirectResponse(return_url, status_code=303)
+
+
+SETTLEABLE_COLUMNS = "p.id, p.reference, p.amount_minor, p.currency, p.method"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1229,15 +1246,15 @@ async def handle_cut_settlement(
             return _error(404, "unknown_account")
         async with conn.cursor(row_factory=class_row(_SettleableRow)) as rows:
             await rows.execute(
-                """
-                SELECT p.id, p.reference, p.amount_minor, p.currency, p.method
+                f"""
+                SELECT {SETTLEABLE_COLUMNS}
                 FROM psp_fake_payment p
-                WHERE p.account = %s AND p.status = 'captured'
+                WHERE p.account = %(account)s AND p.status = 'captured'
                   AND NOT EXISTS (SELECT 1 FROM psp_fake_settled s
                                   WHERE s.payment_id = p.id)
                 ORDER BY p.created_at, p.id
                 """,
-                (account,),
+                {"account": account},
             )
             unsettled = await rows.fetchall()
         # Ties on the test clock are broken by our own id, which numbers the
@@ -1260,16 +1277,16 @@ async def handle_cut_settlement(
         if "settled_again" in faults:
             async with conn.cursor(row_factory=class_row(_SettleableRow)) as rows:
                 await rows.execute(
-                    """
-                    SELECT p.id, p.reference, p.amount_minor, p.currency, p.method
+                    f"""
+                    SELECT {SETTLEABLE_COLUMNS}
                     FROM psp_fake_settled s
                     JOIN psp_fake_payment p ON p.id = s.payment_id
                     JOIN psp_fake_settlement_line l
                       ON l.payment_id = p.id AND l.fault IS NULL
-                    WHERE p.account = %s
+                    WHERE p.account = %(account)s
                     ORDER BY p.created_at, p.id LIMIT 1
                     """,
-                    (account,),
+                    {"account": account},
                 )
                 again = await rows.fetchone()
             if again is not None:
@@ -1287,8 +1304,8 @@ async def handle_cut_settlement(
         async with conn.cursor(row_factory=class_row(_CarryRow)) as rows:
             await rows.execute(
                 "SELECT currency, amount_minor FROM psp_fake_carry"
-                " WHERE account = %s ORDER BY currency",
-                (account,),
+                " WHERE account = %(account)s ORDER BY currency",
+                {"account": account},
             )
             carries = await rows.fetchall()
         carried: dict[str, int] = {}
@@ -1312,8 +1329,9 @@ async def handle_cut_settlement(
                     )
                 )
                 await conn.execute(
-                    "DELETE FROM psp_fake_carry WHERE account = %s AND currency = %s",
-                    (account, currency),
+                    "DELETE FROM psp_fake_carry WHERE account = %(account)s AND "
+                    "currency = %(currency)s",
+                    {"account": account, "currency": currency},
                 )
             if first and "balance_transfer" in faults:
                 lines.append(
@@ -1330,9 +1348,13 @@ async def handle_cut_settlement(
                 await conn.execute(
                     """
                     INSERT INTO psp_fake_carry (account, currency, amount_minor)
-                    VALUES (%s, %s, %s)
+                    VALUES (%(account)s, %(currency)s, %(amount_minor)s)
                     """,
-                    (account, currency, HELD_BACK_MINOR),
+                    {
+                        "account": account,
+                        "currency": currency,
+                        "amount_minor": HELD_BACK_MINOR,
+                    },
                 )
             if first and "gross_differs" in faults:
                 for index, line in enumerate(lines):
@@ -1392,17 +1414,18 @@ async def handle_cut_settlement(
                 INSERT INTO psp_fake_settlement_batch
                   (id, account, currency, net_minor, paid_out_at, fault,
                    reconciled_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                VALUES (%(id)s, %(account)s, %(currency)s,
+                        %(net_minor)s, %(paid_out_at)s, %(fault)s, %(reconciled_at)s)
                 """,
-                (
-                    batch_id,
-                    account,
-                    currency,
-                    net,
-                    clock(),
-                    batch_fault,
-                    clock() + RECONCILIATION_DELAY,
-                ),
+                {
+                    "id": batch_id,
+                    "account": account,
+                    "currency": currency,
+                    "net_minor": net,
+                    "paid_out_at": clock(),
+                    "fault": batch_fault,
+                    "reconciled_at": clock() + RECONCILIATION_DELAY,
+                },
             )
             for number, line in enumerate(lines, start=1):
                 await conn.execute(
@@ -1410,24 +1433,26 @@ async def handle_cut_settlement(
                     INSERT INTO psp_fake_settlement_line
                       (id, batch_id, type, payment_id, reference, gross_minor,
                        fee_minor, fault)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%(id)s, %(batch_id)s, %(type)s,
+                            %(payment_id)s, %(reference)s, %(gross_minor)s,
+                            %(fee_minor)s, %(fault)s)
                     """,
-                    (
-                        f"{batch_id}-{number}",
-                        batch_id,
-                        line.type,
-                        line.payment_id,
-                        line.reference,
-                        line.gross_minor,
-                        line.fee_minor,
-                        line.fault,
-                    ),
+                    {
+                        "id": f"{batch_id}-{number}",
+                        "batch_id": batch_id,
+                        "type": line.type,
+                        "payment_id": line.payment_id,
+                        "reference": line.reference,
+                        "gross_minor": line.gross_minor,
+                        "fee_minor": line.fee_minor,
+                        "fault": line.fault,
+                    },
                 )
                 if line.settles:
                     await conn.execute(
                         "INSERT INTO psp_fake_settled (payment_id, batch_id)"
-                        " VALUES (%s, %s)",
-                        (line.payment_id, batch_id),
+                        " VALUES (%(payment_id)s, %(batch_id)s)",
+                        {"payment_id": line.payment_id, "batch_id": batch_id},
                     )
             bank_faults: frozenset[BankFault] = frozenset()
             if first:
@@ -1475,9 +1500,9 @@ async def _batch(conn: FakeConnection, account: str, batch_id: str) -> _BatchRow
             """
             SELECT currency, net_minor, paid_out_at, reconciled_at
             FROM psp_fake_settlement_batch
-            WHERE account = %s AND id = %s
+            WHERE account = %(account)s AND id = %(batch_id)s
             """,
-            (account, batch_id),
+            {"account": account, "batch_id": batch_id},
         )
         return await cur.fetchone()
 
@@ -1497,9 +1522,9 @@ async def _batch_lines(conn: FakeConnection, batch_id: str) -> list[_BatchLineRo
         await cur.execute(
             """
             SELECT id, type, payment_id, reference, gross_minor, fee_minor
-            FROM psp_fake_settlement_line WHERE batch_id = %s ORDER BY seq
+            FROM psp_fake_settlement_line WHERE batch_id = %(batch_id)s ORDER BY seq
             """,
-            (batch_id,),
+            {"batch_id": batch_id},
         )
         return await cur.fetchall()
 
@@ -1682,8 +1707,8 @@ async def handle_script_fault(request: Request, database_url: str) -> Response:
     async with await _connect(database_url) as conn, transaction(conn):
         await conn.execute(
             "INSERT INTO psp_fake_fault_next (account, operation, fault)"
-            " VALUES (%s, %s, %s)",
-            (body.account, body.operation, body.fault),
+            " VALUES (%(account)s, %(operation)s, %(fault)s)",
+            {"account": body.account, "operation": body.operation, "fault": body.fault},
         )
     return Response(status_code=204)
 

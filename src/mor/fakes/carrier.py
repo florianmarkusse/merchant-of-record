@@ -445,19 +445,21 @@ async def handle_ask(
             INSERT INTO carrier_call
               (account, service, origin, destination, weight_g, length_mm,
                width_mm, height_mm, called_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%(account)s, %(service)s, %(origin)s, %(destination)s,
+                    %(weight_g)s, %(length_mm)s, %(width_mm)s,
+                    %(height_mm)s, %(called_at)s)
             """,
-            (
-                request.path_params["account"],
-                body.service,
-                body.origin,
-                body.destination,
-                body.weight_g,
-                body.length_mm,
-                body.width_mm,
-                body.height_mm,
-                clock(),
-            ),
+            {
+                "account": request.path_params["account"],
+                "service": body.service,
+                "origin": body.origin,
+                "destination": body.destination,
+                "weight_g": body.weight_g,
+                "length_mm": body.length_mm,
+                "width_mm": body.width_mm,
+                "height_mm": body.height_mm,
+                "called_at": clock(),
+            },
         )
         rate = await _rate(conn, body.service, body.destination)
     currency = rate.currency
@@ -509,7 +511,9 @@ async def handle_set_rate(request: Request, database_url: str) -> Response:
             INSERT INTO carrier_rate
               (service, destination, currency, base_minor, per_kg_minor,
                fuel_bp, surcharge_minor, valid_until)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%(service)s, %(destination)s, %(currency)s,
+                    %(base_minor)s, %(per_kg_minor)s, %(fuel_bp)s, %(surcharge_minor)s,
+                    %(valid_until)s)
             ON CONFLICT (service, destination)
             DO UPDATE SET currency = excluded.currency,
                           base_minor = excluded.base_minor,
@@ -518,16 +522,16 @@ async def handle_set_rate(request: Request, database_url: str) -> Response:
                           surcharge_minor = excluded.surcharge_minor,
                           valid_until = excluded.valid_until
             """,
-            (
-                body.service,
-                body.destination,
-                body.currency,
-                body.base_minor,
-                body.per_kg_minor,
-                body.fuel_bp,
-                body.surcharge_minor,
-                body.valid_until,
-            ),
+            {
+                "service": body.service,
+                "destination": body.destination,
+                "currency": body.currency,
+                "base_minor": body.base_minor,
+                "per_kg_minor": body.per_kg_minor,
+                "fuel_bp": body.fuel_bp,
+                "surcharge_minor": body.surcharge_minor,
+                "valid_until": body.valid_until,
+            },
         )
     return Response(status_code=204)
 
@@ -541,8 +545,9 @@ async def handle_script_fault(request: Request, database_url: str) -> Response:
         return _error(400, "fault_not_for_operation")
     async with await _connect(database_url) as conn, transaction(conn):
         await conn.execute(
-            "INSERT INTO carrier_fault (fault, operation) VALUES (%s, %s)",
-            (body.fault, body.operation),
+            "INSERT INTO carrier_fault (fault, operation) VALUES (%(fault)s, "
+            "%(operation)s)",
+            {"fault": body.fault, "operation": body.operation},
         )
     return Response(status_code=204)
 
@@ -866,18 +871,18 @@ async def handle_subscribe(request: Request, database_url: str) -> Response:
         await conn.execute(
             """
             INSERT INTO carrier_webhook (flavour, account, url, secret, payload)
-            VALUES (%s, %s, %s, %s, %s)
+            VALUES (%(flavour)s, %(account)s, %(url)s, %(secret)s, %(payload)s)
             ON CONFLICT (flavour, account) DO UPDATE
             SET url = excluded.url, secret = excluded.secret,
                 payload = excluded.payload
             """,
-            (
-                flavour,
-                request.path_params["account"],
-                body.url,
-                body.secret,
-                body.payload,
-            ),
+            {
+                "flavour": flavour,
+                "account": request.path_params["account"],
+                "url": body.url,
+                "secret": body.secret,
+                "payload": body.payload,
+            },
         )
     return Response(status_code=204)
 
@@ -896,9 +901,9 @@ async def _webhook(
         await cur.execute(
             """
             SELECT url, secret, payload::text AS payload FROM carrier_webhook
-            WHERE flavour = %s AND account = %s
+            WHERE flavour = %(flavour)s AND account = %(account)s
             """,
-            (flavour, account),
+            {"flavour": flavour, "account": account},
         )
         return await cur.fetchone()
 
@@ -948,6 +953,9 @@ def _script(text: str) -> Script:
         if script == text:
             return script
     raise AssertionError(f"unknown script {text!r}")
+
+
+TRACK_EVENT_COLUMNS = "e.id, e.tracking_number, s.reference, e.code, e.occurred_at"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1020,11 +1028,15 @@ async def handle_release(
                                  ORDER BY e.seq)
                              AS released
                     FROM carrier_shipment s
-                    WHERE s.flavour = %s AND s.account = %s
-                      AND s.tracking_number = %s
+                    WHERE s.flavour = %(flavour)s AND s.account = %(account)s
+                      AND s.tracking_number = %(tracking_number)s
                     FOR UPDATE
                     """,
-                    (flavour, account, body.tracking_number),
+                    {
+                        "flavour": flavour,
+                        "account": account,
+                        "tracking_number": body.tracking_number,
+                    },
                 )
                 label = await cur.fetchone()
             if label is None:
@@ -1052,17 +1064,18 @@ async def handle_release(
                     INSERT INTO carrier_track_event
                       (id, tracking_number, step, code, occurred_at, released_at,
                        push)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%(id)s, %(tracking_number)s, %(step)s,
+                            %(code)s, %(occurred_at)s, %(released_at)s, %(push)s)
                     """,
-                    (
-                        event.id,
-                        event.tracking_number,
-                        step,
-                        event.code,
-                        event.occurred_at,
-                        clock(),
-                        "not_subscribed" if webhook is None else "failed",
-                    ),
+                    {
+                        "id": event.id,
+                        "tracking_number": event.tracking_number,
+                        "step": step,
+                        "code": event.code,
+                        "occurred_at": event.occurred_at,
+                        "released_at": clock(),
+                        "push": "not_subscribed" if webhook is None else "failed",
+                    },
                 )
                 events.append(event)
         released: list[Released] = []
@@ -1072,8 +1085,9 @@ async def handle_release(
                 push = await _push(webhook, event, body.push, outgoing)
                 async with transaction(conn):
                     await conn.execute(
-                        "UPDATE carrier_track_event SET push = %s WHERE id = %s",
-                        (push, event.id),
+                        "UPDATE carrier_track_event SET push = %(push)s "
+                        "WHERE id = %(event_id)s",
+                        {"push": push, "event_id": event.id},
                     )
             released.append(Released(event, push))
     return Response(
@@ -1099,15 +1113,15 @@ async def handle_redeliver(
             return _error(409, "not_subscribed")
         async with conn.cursor(row_factory=class_row(_EventRow)) as cur:
             await cur.execute(
-                """
-                SELECT e.id, e.tracking_number, s.reference, e.code, e.occurred_at
+                f"""
+                SELECT {TRACK_EVENT_COLUMNS}
                 FROM carrier_track_event e
                 JOIN carrier_shipment s USING (tracking_number)
-                WHERE s.flavour = %s AND s.account = %s
-                  AND (%s OR e.push = 'failed')
+                WHERE s.flavour = %(flavour)s AND s.account = %(account)s
+                  AND (%(all_events)s OR e.push = 'failed')
                 ORDER BY e.seq DESC
                 """,
-                (flavour, account, body.all),
+                {"flavour": flavour, "account": account, "all_events": body.all},
             )
             rows = await cur.fetchall()
         delivered = 0
@@ -1116,8 +1130,9 @@ async def handle_redeliver(
             push = await _push(webhook, _event(row), "once", outgoing)
             async with transaction(conn):
                 await conn.execute(
-                    "UPDATE carrier_track_event SET push = %s WHERE id = %s",
-                    (push, row.id),
+                    "UPDATE carrier_track_event SET push = %(push)s "
+                    "WHERE id = %(event_id)s",
+                    {"push": push, "event_id": row.id},
                 )
             if push == "delivered":
                 delivered += 1
@@ -1155,14 +1170,14 @@ async def handle_tracking(request: Request, database_url: str, hang: Hang) -> Re
             return _error(404, "unknown_tracking_number")
         async with conn.cursor(row_factory=class_row(_EventRow)) as cur:
             await cur.execute(
-                """
-                SELECT e.id, e.tracking_number, s.reference, e.code, e.occurred_at
+                f"""
+                SELECT {TRACK_EVENT_COLUMNS}
                 FROM carrier_track_event e
                 JOIN carrier_shipment s USING (tracking_number)
-                WHERE e.tracking_number = %s
+                WHERE e.tracking_number = %(tracking_number)s
                 ORDER BY e.seq
                 """,
-                (tracking_number,),
+                {"tracking_number": tracking_number},
             )
             rows = await cur.fetchall()
     events: list[TrackEvent] = []
