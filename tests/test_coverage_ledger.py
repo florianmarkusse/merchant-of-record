@@ -1,5 +1,5 @@
-"""Every flow that opens a transaction or appends a fact names its fuzzer, or
-the reason it needs none (the conventions' fuzzing.md)."""
+"""Every flow that opens a transaction, appends a fact or books a journal entry
+names its fuzzer, or the reason it needs none (the conventions' fuzzing.md)."""
 
 import types
 from collections.abc import Mapping
@@ -9,7 +9,7 @@ from fuzz_check.coverage_ledger import assert_flow_coverage
 
 
 REPO = Path(__file__).resolve().parent.parent
-FLOW_CALLS = ("transaction", "append_fact")
+FLOW_CALLS = ("transaction", "append_fact", "record_entry")
 EXCLUDE_MODULES = ("db/connect.py", "fakes/*.py")
 
 FUZZED: Mapping[str, str] = types.MappingProxyType(
@@ -19,6 +19,7 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "bank/fetch.py::_look_later": "flow/test_settlement_flow_fuzz.py",
         "bank/inbound.py::store_inbox": "flow/test_settlement_flow_fuzz.py",
         "bank/inbound.py::decode_inbox": "flow/test_settlement_flow_fuzz.py",
+        "bank/matching.py::_book_match": "flow/test_settlement_flow_fuzz.py",
         "carriers/prices.py::request_shipping_price": (
             "flow/test_shipping_price_fuzz.py"
         ),
@@ -66,6 +67,8 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "settlement/fetch.py::_look_later": "flow/test_settlement_flow_fuzz.py",
         "settlement/store.py::record_document": "flow/test_settlement_flow_fuzz.py",
         "settlement/store.py::_settle": "flow/test_settlement_flow_fuzz.py",
+        "settlement/store.py::book_payout": "flow/test_settlement_flow_fuzz.py",
+        "settlement/store.py::reconcile_payout": "flow/test_settlement_flow_fuzz.py",
         "shipments/flow.py::create_shipment": "flow/test_shipment_flow_fuzz.py",
         "shipments/flow.py::book_again": "flow/test_shipment_flow_fuzz.py",
         "shipments/flow.py::_labelled": "flow/test_shipment_flow_fuzz.py",
@@ -79,7 +82,6 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
 )
 
 HTTP_DELEGATES = "HTTP handler delegating to fuzzed flow, tested via web tests"
-STAFF_CRUD = "staff/merchant CRUD action, tested via web tests"
 
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
     {
@@ -88,7 +90,10 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "probe/__main__.py::_main": "CLI entry point for the fuzzed probe flow",
         "seed.py::_main": "dev-only seed script",
         "web/api.py::create_checkout_session": HTTP_DELEGATES,
-        "web/api.py::post_merchant_settings": STAFF_CRUD,
+        "web/api.py::post_merchant_settings": (
+            "overwrites the merchant's own row with the values sent: sending them"
+            " again leaves the same settings"
+        ),
         "web/api.py::_ask": HTTP_DELEGATES,
         "web/buyer.py::post_address": HTTP_DELEGATES,
         "web/buyer.py::post_refresh": HTTP_DELEGATES,
@@ -96,13 +101,26 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/buyer.py::post_another_way": HTTP_DELEGATES,
         "web/sandbox.py::create_job": HTTP_DELEGATES,
         "web/sandbox.py::record_by_hand": HTTP_DELEGATES,
-        "web/staff_bank.py::link_entry": STAFF_CRUD,
-        "web/staff_bank.py::note_on_entry": STAFF_CRUD,
-        "web/staff_classifications.py::set_code": STAFF_CRUD,
+        "web/staff_bank.py::link_entry": HTTP_DELEGATES,
+        "web/staff_bank.py::note_on_entry": (
+            "one bank_entry_note, booking nothing: its primary key (entry_id)"
+            " keeps the first note"
+        ),
+        "web/staff_classifications.py::set_code": (
+            "one more sku_classification, numbered under the merchant's lock and"
+            " unique on (merchant_id, merchant_sku, number): sent twice, the same"
+            " code is in force, and lines already sold keep theirs"
+        ),
         "web/staff_markets.py::ask_vendor": HTTP_DELEGATES,
         "web/staff_markets.py::ask_carrier": HTTP_DELEGATES,
-        "web/staff_settlement.py::resolve": STAFF_CRUD,
-        "web/staff_settlement.py::note_on_payout": STAFF_CRUD,
+        "web/staff_settlement.py::resolve": (
+            "one settlement_exception_resolved, booking nothing: its primary key"
+            " (exception_id) keeps the first note"
+        ),
+        "web/staff_settlement.py::note_on_payout": (
+            "one settlement_payout_note, booking nothing: its primary key"
+            " (payout_id) keeps the first note"
+        ),
         "web/staff_shipments.py::book": HTTP_DELEGATES,
         "web/webhooks.py::echo_webhook": HTTP_DELEGATES,
         "web/webhooks.py::psp_webhook": HTTP_DELEGATES,

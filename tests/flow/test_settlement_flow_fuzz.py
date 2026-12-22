@@ -23,7 +23,8 @@ them); a handled fact met again by its consumer (a settlement or bank
 step's above all); the PSP sends every event again; the clock moves, or
 passes the settlement interval; the PSP cuts a settlement, some batches
 with faults; a settlement read fails; the bank books its day; a bank read
-fails.
+fails; a person links a credit to a payout on the staff page, twice or
+after the rule's own match (the model says which links are taken).
 
 After every action, the rules in payment_checks.py, settlement's and the
 bank's among them. After draining with faults off, one last clean cut and
@@ -32,7 +33,8 @@ guard, with a person), and everything the fake settled booked once, or
 the exception its fault calls for, with `psp_clearing` holding exactly
 what the fake has not paid out; every bank transaction stored once, our
 `bank` equal to the fake bank's balance, and each payout's credit matched
-unless its fault hid the reference.
+unless its fault hid the reference or a person linked one of the two
+elsewhere.
 """
 
 import asyncio
@@ -54,15 +56,24 @@ from hypothesis.stateful import (
 )
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_row, one_value
+from postgresql_kit.rows import fetch_all, one_row, one_value
 
+from mor.audit import Actor, ActorKind
 from mor.bank.accounts import create_bank_account, set_payout_destination
+from mor.bank.entries import Pair
 from mor.bank.fetch import start_reading
+from mor.bank.matching import Linked, NotLinkable, link, lock_bank_account
 from mor.bank.port import BankProvider
+from mor.bank.review import entries_of, linkable_payouts
 from mor.db.connect import Connection, connect
 from mor.fakes.bank import BANK_FAULTS, BankFault, ListFault
 from mor.fakes.psp import CUT_FAULTS, CutFault
-from mor.ids import CheckoutSessionId
+from mor.ids import (
+    BankAccountId,
+    BankEntryId,
+    CheckoutSessionId,
+    SettlementPayoutId,
+)
 from mor.messaging.delivery import (
     Candidate,
 )
@@ -79,6 +90,7 @@ from tests.flow.payment_checks import (
     Handled,
     catch_up,
     check_bank_drained,
+    check_bank_matches,
     check_drained,
     check_every_action,
     check_settlement_drained,
@@ -123,10 +135,21 @@ class _Reached:
     credit_unmatched: bool
 
 
+@dataclass(frozen=True)
+class _BankPage:
+    """What the staff page offers a person: the credits nothing explains
+    and the payouts not matched yet."""
+
+    entries: list[BankEntryId]
+    payouts: list[SettlementPayoutId]
+
+
 T0 = RUN_START
 READ_FAULTS = ("fail_500", "fail_500_after_work", "timeout_after_work")
 BANK_READ_FAULTS: tuple[ListFault, ...] = ("fail_500", "timeout")
 BANK = "bank-sgd"
+PERSON = Actor(ActorKind.STAFF, "settlement-fuzzer")
+ENTRIES_SHOWN = 100
 SETTLEMENT_STEPS = (
     ConsumerName.SETTLEMENT_LINE_BOOK,
     ConsumerName.SETTLEMENT_PAYOUT_BOOK,
@@ -170,6 +193,12 @@ MILESTONES = (
     "crash around a bank read",
     "met again: bank_entry_match",
     "met again: bank_inbox_decode",
+    # A person on the staff page.
+    "a person linked a credit",
+    "a link refused: sent twice",
+    "a link refused: the credit was linked",
+    "a link refused: the payout was linked",
+    "a link refused: the rule matched first",
 )
 TALLY: Counter[str] = Counter()
 
@@ -181,6 +210,9 @@ class SettlementFlow(RuleBasedStateMachine):
         self.run(empty_tables(TEST_URL))
         self.now = T0
         self.rng: random.Random  # drawn by the run's first action
+        self.bank_id: BankAccountId  # opened by the run's first action
+        # What a person linked, as the machine saw it accepted.
+        self.links: dict[BankEntryId, SettlementPayoutId] = {}
         wired = wire(TEST_URL, lambda: self.now, lambda: self.rng)
         self.network = wired.network
         self.http = wired.http
@@ -225,6 +257,8 @@ class SettlementFlow(RuleBasedStateMachine):
         book_first_cut=strategies.booleans(),
         decode_order=strategies.randoms(use_true_random=False),
         bank_first=strategies.booleans(),
+        cut_apart=strategies.booleans(),
+        match_left_due=strategies.booleans(),
     )
     def approved_payments(
         self,
@@ -239,6 +273,8 @@ class SettlementFlow(RuleBasedStateMachine):
         book_first_cut: bool,
         decode_order: random.Random,
         bank_first: bool,
+        cut_apart: bool,
+        match_left_due: bool,
     ) -> None:
         """A session per entry of `booked`, each approved at the PSP, and
         caught up in our books where its entry says so; then a first cut,
@@ -247,7 +283,10 @@ class SettlementFlow(RuleBasedStateMachine):
         come from the start, not from luck in the actions
         (plan-payments.md §7). The bank books its day and is read (its
         pages stored, not decoded) before the PSP's report is fetched or
-        after, as drawn: a credit can come before its payout."""
+        after, as drawn: a credit can come before its payout. With `cut_apart`
+        each session our books caught up with is cut on its own, so several
+        payouts and credits are open at once; with `match_left_due` a bank
+        read last is decoded, and the rule's match waits for the actions."""
         self.rng = rng
         self.guard = guard
 
@@ -281,6 +320,7 @@ class SettlementFlow(RuleBasedStateMachine):
                     VENDOR_TIMEOUT,
                     self.settlement_interval,
                 )
+                self.bank_id = bank.id
                 await set_payout_destination(conn, shop.account.id, bank, self.now)
                 await start_reading(conn, bank.id, ACTOR, self.now, self.rng)
             opened = await self.control.post(
@@ -326,6 +366,8 @@ class SettlementFlow(RuleBasedStateMachine):
                 if caught_up:
                     await self._books_catch_up()
                 self.sessions.append(session_id)
+                if cut_apart and len(self.sessions) < len(booked):
+                    await self._cut([], [])
             await self._cut(first_cut, first_bank_faults)
             # Both readers' next looks come due.
             self.now += self.settlement_interval
@@ -341,6 +383,8 @@ class SettlementFlow(RuleBasedStateMachine):
             if not bank_first:
                 await self._book_at_bank()
                 await self._fetch_only(ConsumerName.BANK_STATEMENT_FETCH)
+                if match_left_due:
+                    await self._run_only(ConsumerName.BANK_INBOX_DECODE)
 
         self.run(step())
 
@@ -472,6 +516,58 @@ class SettlementFlow(RuleBasedStateMachine):
         )
         assert response.status_code == 204, response.text
 
+    @precondition(lambda self: self.run(self._page_offers(1, 1)))
+    @rule(data=strategies.data(), twice=strategies.booleans())
+    def a_person_links_a_credit(self, data: strategies.DataObject, twice: bool) -> None:
+        """A person opens the bank page and links a credit it offers to a
+        payout it offers, right or wrong; the form may go out twice."""
+        page = self.run(self._bank_page())
+        sent = Pair(
+            data.draw(strategies.sampled_from(page.entries)),
+            data.draw(strategies.sampled_from(page.payouts)),
+        )
+        self.run(self._send_link(sent))
+        if twice:
+            self.run(self._send_link(sent))
+
+    @precondition(lambda self: self.run(self._page_offers(1, 2)))
+    @rule(data=strategies.data())
+    def a_person_links_one_credit_to_two_payouts(
+        self, data: strategies.DataObject
+    ) -> None:
+        """Two forms from one page, the second stale by then."""
+        page = self.run(self._bank_page())
+        entry = data.draw(strategies.sampled_from(page.entries))
+        payouts = data.draw(strategies.permutations(page.payouts))
+        self.run(self._send_link(Pair(entry, payouts[0])))
+        self.run(self._send_link(Pair(entry, payouts[1])))
+
+    @precondition(lambda self: self.run(self._page_offers(2, 1)))
+    @rule(data=strategies.data())
+    def a_person_links_two_credits_to_one_payout(
+        self, data: strategies.DataObject
+    ) -> None:
+        """Two forms from one page, the second stale by then."""
+        page = self.run(self._bank_page())
+        entries = data.draw(strategies.permutations(page.entries))
+        payout = data.draw(strategies.sampled_from(page.payouts))
+        self.run(self._send_link(Pair(entries[0], payout)))
+        self.run(self._send_link(Pair(entries[1], payout)))
+
+    @precondition(lambda self: self.run(self._a_match_is_due_on_the_page()))
+    @rule(data=strategies.data())
+    def the_rule_matches_while_a_person_reads_the_page(
+        self, data: strategies.DataObject
+    ) -> None:
+        """Only drawn while the rule's match is due: a short moment."""
+        page = self.run(self._bank_page())
+        sent = Pair(
+            data.draw(strategies.sampled_from(page.entries)),
+            data.draw(strategies.sampled_from(page.payouts)),
+        )
+        self.run(self._run_only(ConsumerName.BANK_ENTRY_MATCH))
+        self.run(self._send_link(sent))
+
     # --- checks ----------------------------------------------------------
 
     @invariant()
@@ -485,6 +581,7 @@ class SettlementFlow(RuleBasedStateMachine):
     @invariant()
     def the_payment_rules_hold(self) -> None:
         self.run(check_every_action(self.worker))
+        self.run(check_bank_matches(self.worker, self.links))
 
     @invariant()
     def note_lines_waiting(self) -> None:
@@ -515,6 +612,74 @@ class SettlementFlow(RuleBasedStateMachine):
         if not found:
             return None
         return data.draw(strategies.sampled_from(found))
+
+    async def _bank_page(self) -> _BankPage:
+        entries: list[BankEntryId] = []
+        for entry in await entries_of(self.worker, self.bank_id, ENTRIES_SHOWN):
+            if entry.payout is None and entry.amount_minor > 0:
+                entries.append(entry.id)
+        payouts: list[SettlementPayoutId] = []
+        for payout in await linkable_payouts(self.worker, self.bank_id):
+            payouts.append(payout.id)
+        return _BankPage(entries, payouts)
+
+    async def _page_offers(self, entries: int, payouts: int) -> bool:
+        """At least that many of each."""
+        page = await self._bank_page()
+        return len(page.entries) >= entries and len(page.payouts) >= payouts
+
+    async def _a_match_is_due_on_the_page(self) -> bool:
+        for candidate in await self._settlement_steps_due():
+            if candidate.consumer == ConsumerName.BANK_ENTRY_MATCH:
+                return await self._page_offers(1, 1)
+        return False
+
+    async def _matches(self) -> list[Pair]:
+        return await fetch_all(
+            self.worker,
+            "SELECT entry_id, payout_id FROM bank_match ORDER BY entry_id, payout_id",
+            {},
+            Pair,
+        )
+
+    async def _send_link(self, sent: Pair) -> None:
+        """The form sent. The model: taken exactly when nothing has matched
+        the credit or the payout yet; refused, it changes nothing."""
+        before = await self._matches()
+        refusals: set[str] = set()
+        for matched in before:
+            if matched.entry_id != sent.entry_id and (
+                matched.payout_id != sent.payout_id
+            ):
+                continue
+            if matched.entry_id not in self.links:
+                refusals.add("a link refused: the rule matched first")
+            elif matched == sent:
+                refusals.add("a link refused: sent twice")
+            elif matched.entry_id == sent.entry_id:
+                refusals.add("a link refused: the credit was linked")
+            else:
+                refusals.add("a link refused: the payout was linked")
+        async with await connect(TEST_URL) as conn, transaction(conn):
+            account = await lock_bank_account(conn, self.bank_id)
+            result = await link(
+                conn,
+                account,
+                sent.entry_id,
+                sent.payout_id,
+                PERSON,
+                self.now,
+                self.rng,
+            )
+        match result:
+            case Linked():
+                assert refusals == set(), (sent, refusals)
+                self.links[sent.entry_id] = sent.payout_id
+                self.met.add("a person linked a credit")
+            case NotLinkable():
+                assert refusals != set(), (sent, result)
+                assert await self._matches() == before
+                self.met |= refusals
 
     async def _books_catch_up(self) -> None:
         """Our side of the payment, through to its order and invoice: what
@@ -783,7 +948,8 @@ class SettlementFlow(RuleBasedStateMachine):
         await check_every_action(self.worker)
         await check_drained(self.worker)
         await check_settlement_drained(self.worker)
-        await check_bank_drained(self.worker)
+        await check_bank_matches(self.worker, self.links)
+        await check_bank_drained(self.worker, self.links)
         cur = await self.worker.execute(
             "SELECT s.state::text, count(*) FROM checkout_session s"
             " GROUP BY s.state ORDER BY s.state"

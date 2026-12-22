@@ -6,6 +6,7 @@ database's worker connection."""
 
 import random
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -16,8 +17,9 @@ from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_row
 from psycopg.rows import class_row
 
+from mor.audit import ActorKind
 from mor.db.connect import Connection, connect
-from mor.ids import CheckoutSessionId
+from mor.ids import BankEntryId, CheckoutSessionId, SettlementPayoutId
 from mor.messaging import consumers
 from mor.messaging.delivery import (
     Candidate,
@@ -274,6 +276,8 @@ class _BankSumsRow:
     entries: int
     entries_booked: int
     matches: int
+    entries_matched: int
+    payouts_matched: int
     matches_booked: int
     in_bank: int
     shown: int
@@ -284,10 +288,9 @@ class _BankSumsRow:
 async def check_bank_is_booked_once(conn: Connection) -> None:
     """The bank's rows and the ledger agree (docs/plan-payments.md §7, the
     bank statement): every stored entry has its one entry in `bank`, every
-    match its one entry out of suspense, and suspense holds exactly the
-    entries no payout explains. An entry booked twice or a match lost or
-    doubled breaks one of the sums; a credit matched twice breaks the
-    unique constraints first."""
+    match its one entry out of suspense, no entry and no payout is matched
+    twice, and suspense holds exactly the entries no payout explains. An
+    entry booked twice or a match lost or doubled breaks one of the sums."""
     sums = await one_row(
         conn,
         """
@@ -296,6 +299,8 @@ async def check_bank_is_booked_once(conn: Connection) -> None:
           (SELECT count(*) FROM journal_entry
             WHERE idempotency_key LIKE 'bank-entry:%%') AS entries_booked,
           (SELECT count(*) FROM bank_match) AS matches,
+          (SELECT count(DISTINCT entry_id) FROM bank_match) AS entries_matched,
+          (SELECT count(DISTINCT payout_id) FROM bank_match) AS payouts_matched,
           (SELECT count(*) FROM journal_entry
             WHERE idempotency_key LIKE 'bank-match:%%') AS matches_booked,
           (SELECT coalesce(sum(amount_minor), 0) FROM journal_line
@@ -311,25 +316,67 @@ async def check_bank_is_booked_once(conn: Connection) -> None:
         _BankSumsRow,
     )
     assert sums.entries == sums.entries_booked, sums
+    assert sums.matches == sums.entries_matched == sums.payouts_matched, sums
     assert sums.matches == sums.matches_booked, sums
     assert sums.in_bank == sums.shown, sums
     assert sums.in_suspense == sums.unexplained, sums
 
 
 @dataclass(frozen=True, kw_only=True)
+class _MatchRow:
+    entry_id: BankEntryId
+    payout_id: SettlementPayoutId
+    actor_kind: ActorKind
+    own_payout: bool
+
+
+async def check_bank_matches(
+    conn: Connection, links: Mapping[BankEntryId, SettlementPayoutId]
+) -> None:
+    """Every match is one the model knows: a person's is a link the machine
+    sent and saw accepted (`links`), each of those still stands, and the
+    rule's own pairs a credit with the payout the fake sent it for."""
+    async with conn.cursor(row_factory=class_row(_MatchRow)) as cur:
+        await cur.execute(
+            """
+            SELECT m.entry_id, m.payout_id, m.actor_kind,
+              EXISTS (SELECT 1 FROM fake_vendor.bank_fake_transaction t
+                      WHERE t.transaction_id = e.vendor_entry_id
+                        AND t.payout_id = p.vendor_payout_id) AS own_payout
+            FROM bank_match m
+            JOIN bank_entry e ON e.id = m.entry_id
+            JOIN settlement_payout p ON p.id = m.payout_id
+            ORDER BY m.entry_id, m.payout_id
+            """
+        )
+        matches = await cur.fetchall()
+    by_a_person: dict[BankEntryId, SettlementPayoutId] = {}
+    for match_seen in matches:
+        if match_seen.actor_kind == ActorKind.STAFF:
+            by_a_person[match_seen.entry_id] = match_seen.payout_id
+        else:
+            assert match_seen.own_payout, match_seen
+    assert by_a_person == links
+
+
+@dataclass(frozen=True, kw_only=True)
 class _BankCreditRow:
-    payout_id: str
     faults: list[str]
-    stored: bool
-    matched: bool
+    entry_id: BankEntryId | None
+    payout_id: SettlementPayoutId
+    matched_entry_id: BankEntryId | None
 
 
-async def check_bank_drained(conn: Connection) -> None:
+async def check_bank_drained(
+    conn: Connection, links: Mapping[BankEntryId, SettlementPayoutId]
+) -> None:
     """Every transaction the fake bank booked is stored once, our `bank`
     equals each fake account's balance, and each payout's credit is matched
     unless its fault hid the reference: a clean, short or twice-listed
     credit matched, one with no or a cut reference left for a person, one
-    that never arrived never stored."""
+    that never arrived never stored. What a person linked first (`links`)
+    stands: that payout keeps the credit they gave it, and a payout whose
+    own credit they gave to another stays unmatched."""
     cur = await conn.execute(
         """
         SELECT t.transaction_id, t.amount_minor, t.description
@@ -355,26 +402,33 @@ async def check_bank_drained(conn: Connection) -> None:
     async with conn.cursor(row_factory=class_row(_BankCreditRow)) as credits_cur:
         await credits_cur.execute(
             """
-            SELECT DISTINCT ON (t.payout_id) t.payout_id, t.faults,
-              EXISTS (SELECT 1 FROM bank_entry e
-                      WHERE e.vendor_entry_id = t.transaction_id) AS stored,
-              EXISTS (SELECT 1 FROM bank_match m
-                      JOIN settlement_payout p ON p.id = m.payout_id
-                      WHERE p.vendor_payout_id = t.payout_id) AS matched
+            SELECT DISTINCT ON (t.payout_id) t.faults, e.id AS entry_id,
+              p.id AS payout_id, m.entry_id AS matched_entry_id
             FROM fake_vendor.bank_fake_transaction t
+            LEFT JOIN bank_entry e ON e.vendor_entry_id = t.transaction_id
+            LEFT JOIN settlement_payout p ON p.vendor_payout_id = t.payout_id
+            LEFT JOIN bank_match m ON m.payout_id = p.id
             WHERE t.payout_id IS NOT NULL
-            ORDER BY t.payout_id, t.seq
+            ORDER BY t.payout_id, t.seq, e.id, p.id, m.entry_id
             """
         )
         credits_seen = await credits_cur.fetchall()
+    linked_payouts = set(links.values())
     for credit_seen in credits_seen:
         faults = set(credit_seen.faults)
-        if "never_arrives" in faults:
-            assert not credit_seen.stored and not credit_seen.matched, credit_seen
-        elif faults & {"no_reference", "reference_cut"}:
-            assert credit_seen.stored and not credit_seen.matched, credit_seen
+        arrived = "never_arrives" not in faults
+        assert (credit_seen.entry_id is not None) == arrived, credit_seen
+        if credit_seen.payout_id in linked_payouts:
+            # check_bank_matches holds which credit the person gave it.
+            assert credit_seen.matched_entry_id in links, credit_seen
+        elif (
+            not arrived
+            or faults & {"no_reference", "reference_cut"}
+            or credit_seen.entry_id in links
+        ):
+            assert credit_seen.matched_entry_id is None, credit_seen
         else:
-            assert credit_seen.matched, credit_seen
+            assert credit_seen.matched_entry_id == credit_seen.entry_id, credit_seen
 
 
 async def check_no_advisory_lock_is_held(conn: Connection) -> None:
@@ -440,7 +494,6 @@ async def check_drained(conn: Connection) -> None:
 EXCEPTION_OF_FAULT = {
     "unknown_reference": "unknown_reference",
     "gross_differs": "amount_differs",
-    "settled_again": "settled_twice",
     "unknown_type": "unknown_type",
 }
 
@@ -450,6 +503,8 @@ class _SettledLineRow:
     id: str
     fault: str | None
     type: str
+    reference: str
+    settled_again: bool
     state: str | None
     kind: str | None
     attempt_state: str | None
@@ -474,7 +529,8 @@ class _ClearingRow:
 async def check_settlement_drained(conn: Connection) -> None:
     """Everything the fake settled is in our books, each line once and as
     its fault says (docs/plan-payments.md §7): a clean line booked, a
-    faulty one its exception, a line whose payment went to a person (no
+    faulty one its exception, a payment settled again booked by exactly one
+    of its lines, a line whose payment went to a person (no
     guard) `not_captured`, a balance transfer counted; every batch's
     payout booked, and open exactly where the fake cut its net off, by
     that much (plan-payments.md §7). `psp_clearing` then
@@ -484,7 +540,11 @@ async def check_settlement_drained(conn: Connection) -> None:
     async with conn.cursor(row_factory=class_row(_SettledLineRow)) as lines_cur:
         await lines_cur.execute(
             """
-            SELECT f.id, f.fault, f.type, l.state::text AS state,
+            SELECT f.id, f.fault, f.type, f.reference,
+                   EXISTS (SELECT 1 FROM fake_vendor.psp_fake_settlement_line again
+                           WHERE again.reference = f.reference
+                             AND again.fault = 'settled_again') AS settled_again,
+                   l.state::text AS state,
                    x.kind::text AS kind, a.state::text AS attempt_state
             FROM fake_vendor.psp_fake_settlement_line f
             LEFT JOIN settlement_line l ON l.vendor_line_id = f.id
@@ -494,6 +554,7 @@ async def check_settlement_drained(conn: Connection) -> None:
             """
         )
         settled_lines = await lines_cur.fetchall()
+    booked_of_settled_again: dict[str, int] = {}
     for settled in settled_lines:
         line_id = settled.id
         fault = settled.fault
@@ -506,6 +567,14 @@ async def check_settlement_drained(conn: Connection) -> None:
             assert (state, kind) == ("exception", "not_captured"), line_id
         elif line_type == "balance_transfer":
             assert (state, kind) == ("counted", None), (line_id, state, kind)
+        elif settled.settled_again:
+            # Which of its lines is booked depends on what was stored when the
+            # first of them was booked; the others are the exception.
+            booked_so_far = booked_of_settled_again.setdefault(settled.reference, 0)
+            if state == "booked":
+                booked_of_settled_again[settled.reference] = booked_so_far + 1
+            else:
+                assert (state, kind) == ("exception", "settled_twice"), line_id
         elif fault is None:
             assert (state, kind) == ("booked", None), (line_id, state, kind)
         else:
@@ -515,6 +584,8 @@ async def check_settlement_drained(conn: Connection) -> None:
                 state,
                 kind,
             )
+    for reference, booked_lines in booked_of_settled_again.items():
+        assert booked_lines == 1, (reference, booked_lines)
     async with conn.cursor(row_factory=class_row(_BatchRow)) as batches_cur:
         await batches_cur.execute(
             """

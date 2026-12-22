@@ -528,11 +528,14 @@ still `in_progress` is looked at again after the account's interval.
   the PSP's payment id must agree with one attempt of this account) and
   never changes, so the table can read it to choose which row to lock.
   Every booking step locks the attempt and settles all its pending lines
-  by `settled_at`, then the PSP's line id: a payment settled twice keeps
-  the same line, its first by that order, whichever was stored or
-  delivered first. Lines of one report share their `settled_at`, so there
-  the id decides, and a real PSP's ids need not sort by when they were
-  made. Storing takes no lock, so a number of ours could not be right.
+  by `settled_at`, then the PSP's line id: of the lines stored by then, a
+  payment settled twice keeps its first by that order, whichever was
+  stored or delivered first. A line booked before an earlier one is stored
+  (its report decoded later) stays booked, and the earlier one is the
+  `settled_twice` exception: one line is booked either way. Lines of one
+  report share their `settled_at`, so there the id decides, and a real
+  PSP's ids need not sort by when they were made. Storing takes no lock,
+  so a number of ours could not be right.
 - The attempt must be `captured`, the line's gross and currency equal to
   what was captured, and no other line booked for it (a partial unique
   index on `settlement_line (attempt_id) WHERE type = 'capture' AND
@@ -827,7 +830,10 @@ and `bank_suspense`, scoped by bank account.
   fault says otherwise. The settlement machine also books the fake
   bank's pending credits and reads the bank in the drawn order; after
   draining, every payout with a clean credit is matched, `bank` per
-  account equals the fake bank's balance, and nothing is matched twice. With guard `none`, "waiting on a person" is
+  account equals the fake bank's balance, and nothing is matched twice.
+  A person links credits to payouts on the bank page there, right or wrong,
+  twice from one page and after the rule's own match; a payout or a credit
+  already matched is refused. With guard `none`, "waiting on a person" is
   allowed, never a double charge.
 - Planted bugs each caught: a resend on a `none` guard; expiring a session
   while it is paid; the invoice counter read without `FOR UPDATE`; the

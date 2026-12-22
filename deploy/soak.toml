@@ -5,7 +5,8 @@
 # - duty-flow, shipping-price-flow (19-Nov-2026): ~0.11 s/example (~18m each)
 # - quote-flow (19-Nov-2026): ~0.17 s/example (~17m)
 # - payment-flow, order-flow (20-Nov-2026): ~0.12 s, ~0.19 s/example (~12m, ~19m)
-# - settlement-flow (25-Nov-2026): ~0.4 s/example (~40m, guard 60m)
+# - settlement-flow (22-Dec-2026): ~0.45 s/example, 5% over the soak's 48m
+#   before a person's links were in it (~50m, guard 60m)
 # - shipment-flow (26-Nov-2026): ~0.3 s/example (~20m)
 # - shipment-runs (27-Nov-2026): ~4.2 s/run (~21m; budget is number of seeds)
 # - browser-smoke (25-Nov-2026): ~15 s (no Hypothesis; budget unused)
