@@ -9,7 +9,7 @@ and `postgresql.md`, Parallel Runs; this is how they are met here.
 Status (22-Dec-2026): the serial part is built, its ids and tokens drawn
 too (the echo flow's are not), and so is its check. The scheduler is built
 in the conventions and not yet adopted here: step 5a of
-`plan-conventions.md`, the next step.
+`plan-conventions.md`.
 
 ## Where replay falls short today
 
