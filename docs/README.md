@@ -18,7 +18,7 @@ Status as of 22-Dec-2026.
 | 5a–5c-3 | Payments against the fake PSP in every mode, the order, the invoice, settlement with each payout reconciled, the bank: every entry booked, each payout matched to its credit; card fields, the CSP the app sends, the browser smoke suite | `plan-payments.md` |
 | 6a-1 | What checkout refuses: apparel only, our classification per SKU and its staff page, the merchant's ship-from address | `plan-shipments.md` |
 | 6a-2 | Booking a paid order's label against the fake carrier under each duplicate guard, quotes from the ship-from's country, the staff shipments page, the label through the orders API | `plan-shipments.md` |
-| Layer 3 | Concurrent flow runs: shipments with tracking (eight workers, a driver and a monitor at once, writes stretched) | `plan-architecture.md` §10 |
+| Layer 3 | Concurrent flow runs: shipments with tracking (up to eight workers, a driver and a monitor on the shared scheduler, so a finding replays) | `plan-architecture.md` §10 |
 | 6b-1, 6b-2 | The fake carrier's tracking; the carrier inbox: webhooks stored raw, decoded into our event kinds, an event before its label is ours matched once it is; every inbox on one shared shape, and a PSP event naming no payment kept as a row | `plan-shipments.md`, `plan-messaging.md` §7 |
 
 The checks that run after every change (ruff, pyright strict, vulture,
@@ -30,17 +30,16 @@ The checks that run after every change (ruff, pyright strict, vulture,
 Slice 5 is done, 6a is built and 6b is being built.
 
 First, before 6b step 3: **the shared conventions**
-(`plan-conventions.md`), steps 5b and 5c: the shipment run and the other
-races go onto the scheduler for parallel runs (`plan-replay.md`), which two
-workers on the probe flow run on. 6b's remaining steps are then written under
+(`plan-conventions.md`), step 5c: the other races go onto the scheduler for
+parallel runs (`plan-replay.md`), which the probe flow and the shipment run
+are on. 6b's remaining steps are then written under
 these rules. The plan's steps from 6a on run beside the slices.
 
 With the scheduler, the **concurrent flow runs** go on
 (`plan-architecture.md` §10, layer 3, `tests/concurrent/`). They show what
 the serial fuzzers cannot: a missing lock, a step reading rows it does not
 lock, a deadlock, a webhook landing inside a worker's step. Shipments with
-tracking is built, with its soak target; it finds both bugs planted for
-it, and found none in the code in 160 runs. Next, on the scheduler:
+tracking is built, with its soak target. Next, on the scheduler:
 settlement with the bank, where the third planted bug (two locks taken in
 the opposite order) goes; then payment and order, as runs of their own
 with their own soak targets.

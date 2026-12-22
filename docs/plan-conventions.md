@@ -13,25 +13,26 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 5a are done and on `main`, here and in the conventions.
+Steps 1 to 5a are done and on `main`, here and in the conventions. Step 5b is
+on `main` too, but for D6.
 
-**Next: step 5b.** It waits on nothing. Steps 5a to 5c come before 6b step 3,
-so that 6b is written under the rules; the rest runs beside the slices. One
-decision is open: D4 blocks step 16.
+**Next: D6, then step 5c.** 5c does not wait on it. Steps 5a to 5c come before
+6b step 3, so that 6b is written under the rules; the rest runs beside the
+slices. Two decisions are open: D6, and D4, which blocks step 16.
 
 The last soak (22-Dec-2026, on `16e20e9`) passed every target and every
 replay target (logs: `~/.local/state/mor-soak/logs`). Closest to its guard:
 `settlement-flow`, 48 of 60 minutes. Step 4 made it 5% slower (timed alone, two
-seeds of 150 examples), so about 50; step 5b adds work to flows and times it
-again.
+seeds of 150 examples), so about 50; 5b did not slow it (one seed).
 
-Only a quick soak has run on steps 4 and 5a (22-Dec-2026, `ef13379`: every
-target passed). The timer runs a full one on `main` each night at 02:00 CET. In
-the first that has them, `probe-runs` should take about 7 of its 30 minutes; look at
+Only a quick soak has run on steps 4, 5a and 5b (22-Dec-2026, `8c8d0ca`: every
+target and replay target passed). The timer runs a full one on `main` each night at 02:00 CET. In
+the first that has them, `probe-runs` should take about 7 of its 30 minutes and
+`shipment-runs` about 20 of its 40; look at
 `settlement-flow`: its time, and its reach of "a link refused: the payout was
 linked", the rarest of the new milestones (1.8% of 1,865 runs over three
 seeds, but 2 of 602 on one of them, under the 0.5% floor). It does not block
-step 5b.
+step 5c.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -67,6 +68,9 @@ lasting rules are in `AGENTS.md`.
 - A fuzzer that misses a planted bug is first asked whether its runs reach the
   state the bug needs: a double match needs two payouts open at once, which
   the start of the run has to make.
+- A rate measured with a plain seed is not Hypothesis's: measure it through
+  the test itself. Runs side by side in one checkout share its cluster's 100
+  connections, and a run of eight workers takes over ten.
 - A change to the test setup, the cluster or a fuzzer is timed before it is
   kept, the one part alone.
 - A change to `deploy/soak.toml` is tried on the commit, beside the real one:
@@ -127,6 +131,16 @@ stubs in `typings/` for the calls made, as fruggals has for its untyped
 libraries. `scripts` joins pyright's `include`, and the `assert_never`
 exemption goes.
 
+D6. Where do the shipment run's turns come from? `fuzzing.md` (Pick) wants
+each a Hypothesis draw, so that a finding shrinks toward fewer switches. Drawn
+so, the runs resemble each other and the planted match bug is found in about 1
+of 300, against 9 of 360 from a plain seed (`plan-replay.md`, Checks).
+Recommendation: draw which of the two a run uses, half each: turns drawn one by
+one, or all from one drawn seed, whose findings replay but shrink only in the
+driver's actions. It needs a sentence in `fuzzing.md`. The other choice is to
+keep the draws and let the nightly budget find what `uv run pytest` does not.
+Open.
+
 ## Steps
 
 ### 1. The ledger reports what the checks report
@@ -175,60 +189,36 @@ Done.
 `tests/concurrent/test_probe_runs.py`: two workers drain the probe flow on
 `fuzz_check.postgresql_scheduler`, on `tests/cluster.py`'s database, and a run
 replays the same steps twice. `mor.db.connect.connect` takes the scheduler's
-`open_connection`. The other concurrent runs still need PostgreSQL's own
-deadlock detector, so `scheduler_reports_deadlocks` waits for 5b.
+`open_connection`.
 
 Done.
 
 ### 5b. The shipment run on the scheduler
-Tier: heavy — the deadlock detector, a fake that holds a lock, fuzzer checks.
 
-- First, the fake PSP: `_record_event` and `handle_redeliver` in
-  `fakes/psp.py` push the webhook inside their transaction, an outside call
-  under a row lock. It commits first, as the fake carrier does.
-- Our app and the fakes open a connection in each handler from a URL: 46 calls
-  in `src/mor/web/`, and one `_connect` in each fake, which calls
-  the kit's `connect` with `extra_options` of its own. During a run every one
-  must be the scheduler's (`gated_connect` takes `extra_options` too). Both
-  `make_app`s and `tests.helpers.wire` take the `Connect` beside the clock,
-  as `mor.db.connect.connect` takes `open_connection`.
-- `wire` takes one `make_rng`; for a stream a task, it looks up the caller with
-  `fuzz_check.scheduler.task_name`. `seeded` in
-  `tests/concurrent/test_probe_runs.py` makes the streams; that file is the
-  pattern for the picks, the step list on a failure and the replay test.
-- An idle turn is a turn: a pick that always stays with a worker that has
-  nothing to run never ends, and 0, which Hypothesis shrinks toward, stays.
-  Recruitment's pick (`tests/test_parallel_fuzz.py`) lets an idle task go only
-  when no other can.
-- `tests/concurrent/run.py` moves onto the scheduler: eight workers, a driver
-  and a monitor reading one `REPEATABLE READ` snapshot. A web request or a
-  fake runs inside the task that called it, on its own connection. A crashed
-  worker's connection is closed, and its backend waited for, inside its turn.
-  An idle wait is a gated turn that does nothing. `CONCURRENT_SEED` and the
-  stretched writes go.
-- `ensure_cluster` sets `scheduler_reports_deadlocks=True`. A running cluster
-  keeps its old options: stop it once in each checkout
-  (`pg_ctl stop -D .pgtest`). `pg-test-advisory-lock` wants a test that
-  imports the scheduler first.
-- Planted once it can pause a backend: a second run, the browser suite and
-  `python -m tests.cluster`, each started meanwhile, leave it paused.
+`tests/concurrent/run.py` holds what the flow runs share and
+`test_shipment_runs.py` is on it; how it works, and what was planted, is in
+`plan-replay.md`, Parallel runs. Both `make_app`s, every handler, every fake
+and `tests.helpers.wire` take the `Connect`; the fakes' plain one is
+`mor.fakes.connection.connect`. The fake PSP commits before it pushes a
+webhook. The cluster runs with `scheduler_reports_deadlocks`.
 
-Removes: `one-random-source` for the two concurrent files.
-Done when: the bugs planted in `plan-replay.md`, Checks, are found and
-replayed, and the soak budget is measured again.
+Left: D6. One of the two planted bugs is not found within the budget of
+`uv run pytest` (`plan-replay.md`, Checks).
+Tier: heavy — an open choice about how a fuzzer draws its turns.
 
 ### 5c. The other races
 Tier: standard — 5b's pattern; escalate if one needs the scheduler changed.
 
-11 places in 8 test files besides `run.py` (`one-task-at-a-time`), the
-payment fuzzer's double submit among them. Each goes onto the scheduler or
+11 places in 8 test files (`one-task-at-a-time`), the payment fuzzer's double
+submit among them. The cluster reports no deadlock any more, so until a race is
+converted one that deadlocks hangs. Each goes onto the scheduler or
 becomes a two-connection test that waits on `pg_blocking_pids`, as
 `tests/db/test_newest.py` does. `test_many_workers_finish_every_probe_once`
 checks what `tests/concurrent/test_probe_runs.py` now does on the scheduler,
 so it can go. The fixed sleeps in `test_wake.py` and
 `test_quote_concurrency.py` become waits on a condition here too.
 
-Switch on: `waits-through-tasks` (1, `tests/concurrent/run.py:47`).
+Switch on: `waits-through-tasks` (0 left).
 Removes: every `one-task-at-a-time` entry the scheduler does not need.
 Done when: full checks pass with it on.
 
