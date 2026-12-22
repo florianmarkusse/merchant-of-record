@@ -25,7 +25,9 @@ replay target (logs: `~/.local/state/mor-soak/logs`). Closest to its guard:
 seeds of 150 examples), so about 50; step 5b adds work to flows and times it
 again.
 
-No soak has run on step 4 yet. In the first one that has, look at
+Only a quick soak has run on steps 4 and 5a (22-Dec-2026, `ef13379`: every
+target passed). The timer runs a full one on `main` each night at 02:00 CET. In
+the first that has them, `probe-runs` should take about 7 of its 30 minutes; look at
 `settlement-flow`: its time, and its reach of "a link refused: the payout was
 linked", the rarest of the new milestones (1.8% of 1,865 runs over three
 seeds, but 2 of 602 on one of them, under the 0.5% floor). It does not block
@@ -58,6 +60,8 @@ lasting rules are in `AGENTS.md`.
   run, so compare counts and not the lines shown. The rest come from `ast-grep scan
   --config ~/Desktop/conventions/ast-grep/candidates/sgconfig.yml src tests
   tests_browser scripts`, which leaves out no entry point and no `ignores`.
+- A planted bug a Hypothesis run finds takes up to five minutes a seed, spent
+  shrinking it: run the seeds in the background, one command each.
 - Reach is compared over three seeds or more (`--hypothesis-seed`), old tree
   beside new: one more draw shifts a seed's whole stream.
 - A fuzzer that misses a planted bug is first asked whether its runs reach the
@@ -182,6 +186,20 @@ Tier: heavy — the deadlock detector, a fake that holds a lock, fuzzer checks.
 - First, the fake PSP: `_record_event` and `handle_redeliver` in
   `fakes/psp.py` push the webhook inside their transaction, an outside call
   under a row lock. It commits first, as the fake carrier does.
+- Our app and the fakes open a connection in each handler from a URL: 46 calls
+  in `src/mor/web/`, and one `_connect` in each fake, which calls
+  the kit's `connect` with `extra_options` of its own. During a run every one
+  must be the scheduler's (`gated_connect` takes `extra_options` too). Both
+  `make_app`s and `tests.helpers.wire` take the `Connect` beside the clock,
+  as `mor.db.connect.connect` takes `open_connection`.
+- `wire` takes one `make_rng`; for a stream a task, it looks up the caller with
+  `fuzz_check.scheduler.task_name`. `seeded` in
+  `tests/concurrent/test_probe_runs.py` makes the streams; that file is the
+  pattern for the picks, the step list on a failure and the replay test.
+- An idle turn is a turn: a pick that always stays with a worker that has
+  nothing to run never ends, and 0, which Hypothesis shrinks toward, stays.
+  Recruitment's pick (`tests/test_parallel_fuzz.py`) lets an idle task go only
+  when no other can.
 - `tests/concurrent/run.py` moves onto the scheduler: eight workers, a driver
   and a monitor reading one `REPEATABLE READ` snapshot. A web request or a
   fake runs inside the task that called it, on its own connection. A crashed
@@ -205,7 +223,9 @@ Tier: standard — 5b's pattern; escalate if one needs the scheduler changed.
 11 places in 8 test files besides `run.py` (`one-task-at-a-time`), the
 payment fuzzer's double submit among them. Each goes onto the scheduler or
 becomes a two-connection test that waits on `pg_blocking_pids`, as
-`tests/db/test_newest.py` does. The fixed sleeps in `test_wake.py` and
+`tests/db/test_newest.py` does. `test_many_workers_finish_every_probe_once`
+checks what `tests/concurrent/test_probe_runs.py` now does on the scheduler,
+so it can go. The fixed sleeps in `test_wake.py` and
 `test_quote_concurrency.py` become waits on a condition here too.
 
 Switch on: `waits-through-tasks` (1, `tests/concurrent/run.py:47`).

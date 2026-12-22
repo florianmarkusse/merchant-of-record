@@ -81,7 +81,8 @@ this project.
     frozen dataclasses; migrations run by the shared
     `postgresql_kit.migration_runner`.
     A connection comes from `mor.db.connect.connect` and is read-only until
-    `postgresql_kit.connection.transaction(conn)` begins; only callers open
+    `postgresql_kit.connection.transaction(conn)` begins (a parallel fuzzer
+    hands `connect` its scheduler's `open_connection`); only callers open
     one (a handler, a CLI, the worker, a fake), never a persistence
     function, and never across an outside call. A `return` out of it
     commits: a refusal after a write sets `tx.force_rollback = True` first.
