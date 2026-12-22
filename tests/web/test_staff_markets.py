@@ -10,6 +10,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 import httpx2
+import postgresql_kit.connection
 from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
@@ -65,6 +66,7 @@ async def _get(
         None,
         lambda: NOW,
         lambda: rng,
+        postgresql_kit.connection.connect,
     )
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport) as client:

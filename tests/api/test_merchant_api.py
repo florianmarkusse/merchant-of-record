@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 import httpx2
+import postgresql_kit.connection
 from conventions_core.json_utils import get_nested_safe, loads
 from postgresql_kit.connection import transaction
 
@@ -119,6 +120,7 @@ async def _call(
         None,
         lambda: now,
         lambda: rng,
+        postgresql_kit.connection.connect,
     )
     headers: dict[str, str] = {}
     if key is not None:
@@ -803,6 +805,7 @@ async def _staff_classify(
         None,
         lambda: NOW,
         lambda: rng,
+        postgresql_kit.connection.connect,
     )
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport) as client:

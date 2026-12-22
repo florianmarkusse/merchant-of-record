@@ -31,7 +31,7 @@ from urllib.parse import urlencode
 
 import msgspec
 from conventions_core.dates import parse_iso_day
-from postgresql_kit.connection import transaction
+from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
@@ -226,7 +226,9 @@ def _researched(market: MarketSet | None) -> list[Country]:
     return countries
 
 
-async def quote_page(request: Request, database_url: str, now: datetime) -> Response:
+async def quote_page(
+    request: Request, database_url: str, open_connection: Connect, now: datetime
+) -> Response:
     on = _day(request.query_params.get("on"), now.date())
     fields: dict[str, str] = {}
     for name in FIELDS:
@@ -242,7 +244,7 @@ async def quote_page(request: Request, database_url: str, now: datetime) -> Resp
     why: Explained | None = None
     ask: Ask | None = None
     no_account: set[CarrierCode] = set()
-    async with await connect(database_url) as conn:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         market = await market_in_force(conn)
         if isinstance(order, OrderForm) and market is not None:
             lookup = await _lookup_for(conn, market, order.check)
@@ -298,18 +300,22 @@ async def quote_page(request: Request, database_url: str, now: datetime) -> Resp
     return HTMLResponse(render_quote_page(view))
 
 
-async def answers_page(database_url: str, now: datetime) -> Response:
-    async with await connect(database_url) as conn:
+async def answers_page(
+    database_url: str, open_connection: Connect, now: datetime
+) -> Response:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         rows = await agreement(conn)
         answers = await vendor_answers(conn, ANSWERS_SHOWN)
         prices = await live_prices(conn, ANSWERS_SHOWN)
     return HTMLResponse(render_answers_page(rows, answers, prices, now))
 
 
-async def data_page(request: Request, database_url: str, now: datetime) -> Response:
+async def data_page(
+    request: Request, database_url: str, open_connection: Connect, now: datetime
+) -> Response:
     on = _day(request.query_params.get("on"), now.date())
     category = request.query_params.get("category", "apparel")
-    async with await connect(database_url) as conn:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         loads = await recent_loads(conn, LOADS_SHOWN)
         market: MarketSet | None = None
         changes: list[str] = []
@@ -404,7 +410,11 @@ class AskForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=T
 
 
 async def ask_vendor(
-    request: Request, database_url: str, now: datetime, rng: random.Random
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
 ) -> Response:
     """Ask the country's vendor about one combination, once: the lookup and
     its `duty_rate_needed` commit together, and the worker asks."""
@@ -418,7 +428,10 @@ async def ask_vendor(
     hs_code = HsCode(form.hs.replace(".", "").replace(" ", ""))
     if not hs_code.isdigit() or not 4 <= len(hs_code) <= 10:
         return Response("HS code: 4 to 10 digits", status_code=400)
-    async with await connect(database_url) as conn, transaction(conn):
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         market = await market_in_force(conn)
         if market is None:
             return Response("no market data loaded", status_code=409)
@@ -451,7 +464,11 @@ class PriceForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only
 
 
 async def ask_carrier(
-    request: Request, database_url: str, now: datetime, rng: random.Random
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
 ) -> Response:
     """Ask a carrier for a live price for one service, lane and parcel,
     unless a usable one is held or a request is open: the lookup and its
@@ -470,7 +487,10 @@ async def ask_carrier(
         weight_g=sizes[0], length_mm=sizes[1], width_mm=sizes[2], height_mm=sizes[3]
     )
     country = CountryCode(form.country.strip().upper())
-    async with await connect(database_url) as conn, transaction(conn):
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         market = await market_in_force(conn)
         if market is None:
             return Response("no market data loaded", status_code=409)
@@ -496,17 +516,21 @@ async def ask_carrier(
 SESSIONS_SHOWN = 100
 
 
-async def sessions_page(database_url: str, now: datetime) -> Response:
-    async with await connect(database_url) as conn:
+async def sessions_page(
+    database_url: str, open_connection: Connect, now: datetime
+) -> Response:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         rows = await recent_sessions(conn, SESSIONS_SHOWN)
     return HTMLResponse(render_sessions_page(rows, now))
 
 
-async def session_page(request: Request, database_url: str) -> Response:
+async def session_page(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     session_id = parse_session_id(request.path_params["session_id"])
     if session_id is None:
         return Response("no such session", status_code=404)
-    async with await connect(database_url) as conn:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         session = await session_by_id(conn, session_id)
         if session is None:
             return Response("no such session", status_code=404)

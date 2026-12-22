@@ -14,7 +14,6 @@ npx tsc                                  # compile ts/ into static/js/ (after `n
 uv run pytest                            # starts the checkout's cluster, recreates mor_test on it, runs the suite; waits while another run in this checkout has it
 uv run python -m tests.cluster           # start that cluster and print its version; `"$(pg_config --bindir)"/pg_ctl stop -D .pgtest` stops it
 HYPOTHESIS_PROFILE=soak uv run pytest    # the long property and fuzz run
-CONCURRENT_SEED=<seed> uv run pytest tests/concurrent  # replay a concurrent flow run's seed (printed, and on a failure)
 uv run pytest tests_browser              # the browser smoke suite: its own mor_smoke, server and worker on 8742
 uv run python -m tests.messaging.fact_schemas  # record a new fact version's shape (never rewrites an existing one)
 ```
@@ -53,7 +52,12 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   `tests/test_proof.py`.
 - A flow with a layer 2 machine that moves money or calls a vendor also
   gets a concurrent run in `tests/concurrent/` and its soak target
-  (`docs/plan-architecture.md` §10, layer 3).
+  (`docs/plan-architecture.md` §10, layer 3), on the shared scheduler:
+  `tests/concurrent/run.py` holds what they share. Whatever opens a
+  connection takes the kit's `Connect` beside the clock, so that a run can
+  hand in its scheduler's.
+- The test cluster reports no deadlock of its own: a test that is not on the
+  scheduler and deadlocks hangs.
 - A fuzzer's clock starts at `tests.run_clock.RUN_START` and
   `check_moments` holds every time the run stores to it; a new column whose
   moment may lie outside the run (a deadline) is listed there.

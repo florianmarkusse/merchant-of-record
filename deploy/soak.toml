@@ -8,7 +8,7 @@
 # - settlement-flow (22-Dec-2026): ~0.45 s/example, 5% over the soak's 48m
 #   before a person's links were in it (~50m, guard 60m)
 # - shipment-flow (26-Nov-2026): ~0.3 s/example (~20m)
-# - shipment-runs (27-Nov-2026): ~4.2 s/run (~21m; budget is number of seeds)
+# - shipment-runs (22-Dec-2026): ~2.4 s/run (~20m)
 # - probe-runs (22-Dec-2026): ~0.14 s/example (~7m)
 # - browser-smoke (25-Nov-2026): ~15 s (no Hypothesis; budget unused)
 # - properties (27-Nov-2026, 01-Dec-2026): ~30m beside other soaks (guard 45m)
@@ -79,7 +79,7 @@ paths = ["tests/flow/test_shipment_flow_fuzz.py"]
 
 [[targets]]
 name = "shipment-runs"
-examples = 300
+examples = 500
 guard_minutes = 40
 paths = ["tests/concurrent/test_shipment_runs.py"]
 

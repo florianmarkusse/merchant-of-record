@@ -196,9 +196,6 @@ one-clock-in-python = [
 ]
 one-random-source = [
     "src/mor/fakes/echo.py", # goes with the echo flow (6c)
-    # The driver's seed, until the scheduler draws it (step 5).
-    "tests/concurrent/run.py",
-    "tests/concurrent/test_shipment_runs.py",
 ]
 only-transaction-begins-or-commits = [
     # Its fake commits by hand until it goes with the echo flow (6c).
@@ -212,12 +209,10 @@ no-uuid7-from-the-wall-clock = [
     "tests/echo/test_inbound.py",
 ]
 # Races run side by side, until each goes onto the scheduler or is pinned as
-# a two-connection test (step 5); `tests/concurrent/run.py` is the parallel
-# run's driver.
+# a two-connection test (step 5c).
 one-task-at-a-time = [
     "tests/api/test_merchant_api.py",
     "tests/checkout/test_quote_concurrency.py",
-    "tests/concurrent/run.py",
     "tests/db/test_newest.py",
     "tests/flow/test_concurrent_workers.py",
     "tests/flow/test_payment_flow_fuzz.py",

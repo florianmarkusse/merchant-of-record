@@ -11,9 +11,10 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import httpx2
+import postgresql_kit.connection
 from messaging_kit.codec import UndecodableFact
 from messaging_kit.outcome import Failed
-from postgresql_kit.connection import transaction
+from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import one_row
 from psycopg.rows import class_row
 
@@ -653,11 +654,15 @@ class _CrashBeforeCommit(Exception):
 
 
 async def crash_in_a_local_step(
-    candidate: Candidate, now: datetime, rng: random.Random
+    candidate: Candidate,
+    now: datetime,
+    rng: random.Random,
+    *,
+    open_connection: Connect = postgresql_kit.connection.connect,
 ) -> None:
     """A local consumer's work done, and the worker gone before its one
     commit: nothing of it may stay (an invoice number taken, say)."""
-    crashing = await connect(TEST_URL)
+    crashing = await connect(TEST_URL, open_connection=open_connection)
     try:
         try:
             async with transaction(crashing):
@@ -705,7 +710,13 @@ async def handled_locally(worker: Connection) -> list[Handled]:
     return found
 
 
-async def meet_again(chosen: Handled, now: datetime, rng: random.Random) -> None:
+async def meet_again(
+    chosen: Handled,
+    now: datetime,
+    rng: random.Random,
+    *,
+    open_connection: Connect = postgresql_kit.connection.connect,
+) -> None:
     """A handled fact handed to its local consumer once more, past the
     inbox, and committed, as a broker's redelivery could. A consumer may
     emit its facts again (decoding a stored webhook does, by design); the
@@ -722,7 +733,7 @@ async def meet_again(chosen: Handled, now: datetime, rng: random.Random) -> None
         aggregate_type=AggregateType(chosen.aggregate_type),
         aggregate_id=chosen.aggregate_id,
     )
-    conn = await connect(TEST_URL)
+    conn = await connect(TEST_URL, open_connection=open_connection)
     try:
         async with transaction(conn):
             await consumers.run_local(

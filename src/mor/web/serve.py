@@ -19,11 +19,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx2
+import postgresql_kit.connection
 import uvicorn
 from starlette.applications import Starlette
 from starlette.types import ASGIApp
 
 import mor.fakes.app
+import mor.fakes.connection
 from mor.config import Environment, load_settings
 from mor.fakes.hang import hang_a_minute
 from mor.web.main import Fakes, make_app
@@ -52,7 +54,11 @@ def create_app() -> ASGIApp:
     if settings.environment != Environment.PROD:
         fakes = Fakes(
             mor.fakes.app.make_app(
-                settings.database_url, outgoing, _now, hang_a_minute
+                settings.database_url,
+                mor.fakes.connection.connect,
+                outgoing,
+                _now,
+                hang_a_minute,
             ),
             outgoing,
         )
@@ -62,7 +68,9 @@ def create_app() -> ASGIApp:
         yield
         await outgoing.aclose()
 
-    return make_app(settings, fakes, _now, _rng, lifespan)
+    return make_app(
+        settings, fakes, _now, _rng, postgresql_kit.connection.connect, lifespan
+    )
 
 
 if __name__ == "__main__":

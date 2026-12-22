@@ -75,11 +75,10 @@ from typing import Literal
 import htpy
 import httpx2
 import msgspec
-import psycopg
 from conventions_core.dates import rfc3339_seconds
-from postgresql_kit.connection import connect, transaction
+from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import fetch_all, fetch_one, has_row, maybe_value, one_value
-from psycopg.rows import TupleRow, class_row
+from psycopg.rows import class_row
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -87,6 +86,7 @@ from starlette.routing import Route
 from weasyprint import HTML
 from weasyprint.urls import URLFetcher
 
+from mor.fakes.connection import FakeConnection
 from mor.fakes.hang import Hang
 
 
@@ -343,9 +343,6 @@ class TrackingAnswer(msgspec.Struct, frozen=True):
     events: list[TrackEvent]
 
 
-type FakeConnection = psycopg.AsyncConnection[TupleRow]
-
-
 def sign(secret: str, body: bytes) -> str:
     """The signature the fake sends, HMAC-SHA256 over the raw body, hex."""
     return hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
@@ -356,10 +353,6 @@ def script_of(receiver_line1: str) -> Script:
         if receiver_line1.startswith(prefix):
             return script
     return "delivered"
-
-
-async def _connect(database_url: str) -> FakeConnection:
-    return await connect(database_url, extra_options="-c search_path=fake_vendor")
 
 
 def _error(status: int, code: str, detail: str = "") -> JSONResponse:
@@ -429,7 +422,11 @@ def _parts(rate: FakeRate, half_kilos: int) -> list[tuple[str, str, int]]:
 
 
 async def handle_ask(
-    request: Request, database_url: str, clock: Callable[[], datetime], hang: Hang
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    clock: Callable[[], datetime],
+    hang: Hang,
 ) -> Response:
     if _flavour(request) is None:
         return _error(404, "unknown_flavour")
@@ -437,7 +434,7 @@ async def handle_ask(
         body = msgspec.json.decode(await request.body(), type=AskBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "rate")
         if fault == "fail_500":
             return _error(500, "internal_error")
@@ -502,12 +499,14 @@ async def handle_ask(
     )
 
 
-async def handle_set_rate(request: Request, database_url: str) -> Response:
+async def handle_set_rate(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     try:
         body = msgspec.json.decode(await request.body(), type=RateBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
             INSERT INTO carrier_rate
@@ -538,14 +537,16 @@ async def handle_set_rate(request: Request, database_url: str) -> Response:
     return Response(status_code=204)
 
 
-async def handle_script_fault(request: Request, database_url: str) -> Response:
+async def handle_script_fault(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     try:
         body = msgspec.json.decode(await request.body(), type=FaultBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     if body.fault not in OPERATION_FAULTS[body.operation]:
         return _error(400, "fault_not_for_operation")
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             "INSERT INTO carrier_fault (fault, operation) VALUES (%(fault)s, "
             "%(operation)s)",
@@ -677,7 +678,11 @@ async def _keyed_label(
 
 
 async def handle_book(
-    request: Request, database_url: str, clock: Callable[[], datetime], hang: Hang
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    clock: Callable[[], datetime],
+    hang: Hang,
 ) -> Response:
     flavour = _flavour(request)
     if flavour is None:
@@ -690,7 +695,7 @@ async def handle_book(
     key = request.headers.get("idempotency-key")
     if flavour == "keyed" and not key:
         return _error(400, "idempotency_key_required")
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "book")
         if fault == "fail_500":
             return _error(500, "internal_error")
@@ -768,14 +773,16 @@ async def handle_book(
     return _label_json(answer, 201)
 
 
-async def handle_find(request: Request, database_url: str, hang: Hang) -> Response:
+async def handle_find(
+    request: Request, database_url: str, open_connection: Connect, hang: Hang
+) -> Response:
     flavour = _flavour(request)
     if flavour is None:
         return _error(404, "unknown_flavour")
     reference = request.query_params.get("reference")
     if not reference:
         return _error(400, "reference_required")
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         async with transaction(conn):
             fault = await _take_fault(conn, "find")
         if fault == "fail_500":
@@ -815,13 +822,15 @@ async def handle_find(request: Request, database_url: str, hang: Hang) -> Respon
     )
 
 
-async def handle_cancel(request: Request, database_url: str, hang: Hang) -> Response:
+async def handle_cancel(
+    request: Request, database_url: str, open_connection: Connect, hang: Hang
+) -> Response:
     flavour = _flavour(request)
     if flavour is None:
         return _error(404, "unknown_flavour")
     if flavour != "cancellable":
         return _error(405, "not_cancellable")
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "cancel")
         if fault == "fail_500":
             return _error(500, "internal_error")
@@ -861,7 +870,9 @@ async def handle_cancel(request: Request, database_url: str, hang: Hang) -> Resp
 # --- tracking -------------------------------------------------------------
 
 
-async def handle_subscribe(request: Request, database_url: str) -> Response:
+async def handle_subscribe(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     flavour = _flavour(request)
     if flavour is None:
         return _error(404, "unknown_flavour")
@@ -869,7 +880,7 @@ async def handle_subscribe(request: Request, database_url: str) -> Response:
         body = msgspec.json.decode(await request.body(), type=WebhookBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
             INSERT INTO carrier_webhook (flavour, account, url, secret, payload)
@@ -1003,6 +1014,7 @@ def _steps_to_release(
 async def handle_release(
     request: Request,
     database_url: str,
+    open_connection: Connect,
     clock: Callable[[], datetime],
     outgoing: httpx2.AsyncClient,
 ) -> Response:
@@ -1018,7 +1030,7 @@ async def handle_release(
         return _error(400, "invalid_body")
     if body.all and body.step is not None:
         return _error(400, "step_or_all")
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         async with transaction(conn):
             async with conn.cursor(row_factory=class_row(_LabelRow)) as cur:
                 await cur.execute(
@@ -1098,7 +1110,10 @@ async def handle_release(
 
 
 async def handle_redeliver(
-    request: Request, database_url: str, outgoing: httpx2.AsyncClient
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
 ) -> Response:
     flavour = _flavour(request)
     if flavour is None:
@@ -1109,7 +1124,7 @@ async def handle_redeliver(
         body = msgspec.json.decode(raw or b"{}", type=RedeliverBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         webhook = await _webhook(conn, flavour, account)
         if webhook is None:
             return _error(409, "not_subscribed")
@@ -1141,7 +1156,9 @@ async def handle_redeliver(
     return JSONResponse({"redelivered": delivered})
 
 
-async def handle_tracking(request: Request, database_url: str, hang: Hang) -> Response:
+async def handle_tracking(
+    request: Request, database_url: str, open_connection: Connect, hang: Hang
+) -> Response:
     """Every released event of one label, in release order: the poll, and
     what a thin push points at."""
     flavour = _flavour(request)
@@ -1150,7 +1167,7 @@ async def handle_tracking(request: Request, database_url: str, hang: Hang) -> Re
     tracking_number = request.query_params.get("tracking_number")
     if not tracking_number:
         return _error(400, "tracking_number_required")
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         async with transaction(conn):
             fault = await _take_fault(conn, "track")
         if fault == "fail_500":
@@ -1195,6 +1212,7 @@ async def handle_tracking(request: Request, database_url: str, hang: Hang) -> Re
 
 def make_app(
     database_url: str,
+    open_connection: Connect,
     outgoing: httpx2.AsyncClient,
     clock: Callable[[], datetime],
     hang: Hang,
@@ -1203,34 +1221,36 @@ def make_app(
     shared with tests as the other fakes'."""
 
     async def ask(request: Request) -> Response:
-        return await handle_ask(request, database_url, clock, hang)
+        return await handle_ask(request, database_url, open_connection, clock, hang)
 
     async def set_rate(request: Request) -> Response:
-        return await handle_set_rate(request, database_url)
+        return await handle_set_rate(request, database_url, open_connection)
 
     async def script_fault(request: Request) -> Response:
-        return await handle_script_fault(request, database_url)
+        return await handle_script_fault(request, database_url, open_connection)
 
     async def book(request: Request) -> Response:
-        return await handle_book(request, database_url, clock, hang)
+        return await handle_book(request, database_url, open_connection, clock, hang)
 
     async def find(request: Request) -> Response:
-        return await handle_find(request, database_url, hang)
+        return await handle_find(request, database_url, open_connection, hang)
 
     async def cancel(request: Request) -> Response:
-        return await handle_cancel(request, database_url, hang)
+        return await handle_cancel(request, database_url, open_connection, hang)
 
     async def subscribe(request: Request) -> Response:
-        return await handle_subscribe(request, database_url)
+        return await handle_subscribe(request, database_url, open_connection)
 
     async def release(request: Request) -> Response:
-        return await handle_release(request, database_url, clock, outgoing)
+        return await handle_release(
+            request, database_url, open_connection, clock, outgoing
+        )
 
     async def redeliver(request: Request) -> Response:
-        return await handle_redeliver(request, database_url, outgoing)
+        return await handle_redeliver(request, database_url, open_connection, outgoing)
 
     async def tracking(request: Request) -> Response:
-        return await handle_tracking(request, database_url, hang)
+        return await handle_tracking(request, database_url, open_connection, hang)
 
     account = "/_fake/carrier/{flavour}/{account}"
     return Starlette(

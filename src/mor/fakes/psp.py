@@ -77,17 +77,17 @@ from urllib.parse import parse_qsl
 import htpy
 import httpx2
 import msgspec
-import psycopg
 from conventions_core.dates import rfc3339_seconds
-from postgresql_kit.connection import connect, transaction
+from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import fetch_all, has_row, maybe_value, one_value
-from psycopg.rows import TupleRow, class_row
+from psycopg.rows import class_row
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from mor.fakes.bank import BankFault, credit_payout
+from mor.fakes.connection import FakeConnection
 from mor.fakes.hang import Hang
 
 
@@ -237,16 +237,9 @@ class ThinWebhook(msgspec.Struct, frozen=True):
     reference: str
 
 
-type FakeConnection = psycopg.AsyncConnection[TupleRow]
-
-
 def sign(secret: str, body: bytes) -> str:
     """HMAC-SHA256 over the raw body, hex."""
     return hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-
-
-async def _connect(database_url: str) -> FakeConnection:
-    return await connect(database_url, extra_options="-c search_path=fake_vendor")
 
 
 def _error(status: int, code: str, psp_payment: Payment | None = None) -> JSONResponse:
@@ -512,13 +505,14 @@ class _WebhookRow:
     webhook_payload: str
 
 
-async def _push(
-    conn: FakeConnection,
-    account: str,
-    event: Event,
-    how: PushHow,
-    outgoing: httpx2.AsyncClient,
-) -> Push:
+@dataclass(frozen=True)
+class _Webhook:
+    url: str
+    secret: str
+    thin: bool
+
+
+async def _webhook(conn: FakeConnection, account: str) -> _Webhook | None:
     async with conn.cursor(row_factory=class_row(_WebhookRow)) as cur:
         await cur.execute(
             """
@@ -527,25 +521,29 @@ async def _push(
             """,
             {"account": account},
         )
-        webhook = await cur.fetchone()
-    if webhook is None or webhook.webhook_url is None:
-        return "not_subscribed"
-    url = webhook.webhook_url
-    secret = webhook.webhook_secret
-    if webhook.webhook_payload == "thin":
+        row = await cur.fetchone()
+    if row is None or row.webhook_url is None:
+        return None
+    return _Webhook(row.webhook_url, row.webhook_secret, row.webhook_payload == "thin")
+
+
+async def _push(
+    webhook: _Webhook, event: Event, how: PushHow, outgoing: httpx2.AsyncClient
+) -> Push:
+    if webhook.thin:
         body = msgspec.json.encode(
             ThinWebhook(event.id, event.payment_id, event.reference)
         )
     else:
         body = msgspec.json.encode(FullWebhook([event]))
-    signature = sign(secret, body)
+    signature = sign(webhook.secret, body)
     if how == "bad_signature":
-        signature = sign(secret + "-wrong", body)
+        signature = sign(webhook.secret + "-wrong", body)
     delivered = True
     for _ in range(2 if how == "twice" else 1):
         try:
             response = await outgoing.post(
-                url,
+                webhook.url,
                 content=body,
                 headers={
                     SIGNATURE_HEADER: signature,
@@ -564,10 +562,10 @@ async def _record_event(
     account: str,
     psp_payment: Payment,
     kind: EventKind,
-    how: PushHow,
-    outgoing: httpx2.AsyncClient,
     clock: Callable[[], datetime],
 ) -> Event:
+    """The news, in the transaction that made it. `_push_event` sends it once
+    that is committed."""
     event = Event(
         id=await _new_id(conn, "evt"),
         payment_id=psp_payment.id,
@@ -577,7 +575,9 @@ async def _record_event(
         currency=psp_payment.currency,
         occurred_at=clock(),
     )
-    push = await _push(conn, account, event, how, outgoing)
+    webhook = await _webhook(conn, account)
+    # `failed` until pushed, so a crash before the push leaves it to a
+    # redelivery.
     await conn.execute(
         """
         INSERT INTO psp_fake_event
@@ -591,10 +591,31 @@ async def _record_event(
             "kind": kind,
             "amount_minor": event.amount_minor,
             "occurred_at": event.occurred_at,
-            "push": push,
+            "push": "not_subscribed" if webhook is None else "failed",
         },
     )
     return event
+
+
+async def _push_event(
+    conn: FakeConnection,
+    account: str,
+    event: Event,
+    how: PushHow,
+    outgoing: httpx2.AsyncClient,
+) -> Push:
+    """Sends a committed event, outside any transaction, so no lock is held
+    while our app answers, and records how it went."""
+    webhook = await _webhook(conn, account)
+    if webhook is None:
+        return "not_subscribed"
+    push = await _push(webhook, event, how, outgoing)
+    async with transaction(conn):
+        await conn.execute(
+            "UPDATE psp_fake_event SET push = %(push)s WHERE id = %(event_id)s",
+            {"push": push, "event_id": event.id},
+        )
+    return push
 
 
 async def _set_status(
@@ -629,12 +650,14 @@ async def _charge(conn: FakeConnection, psp_payment: Payment) -> None:
     )
 
 
-async def handle_setup(request: Request, database_url: str) -> Response:
+async def handle_setup(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     try:
         body = msgspec.json.decode(await request.body(), type=SetupBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
             INSERT INTO psp_fake_account
@@ -661,7 +684,11 @@ async def handle_setup(request: Request, database_url: str) -> Response:
 
 
 async def handle_create(
-    request: Request, database_url: str, clock: Callable[[], datetime], hang: Hang
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    clock: Callable[[], datetime],
+    hang: Hang,
 ) -> Response:
     account = request.path_params["account"]
     try:
@@ -670,7 +697,7 @@ async def handle_create(
         return _error(400, "invalid_body")
     key = request.headers.get("idempotency-key")
     base = _base(request)
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         known = await _account(conn, account)
         if known is None:
             return _error(404, "unknown_account")
@@ -736,12 +763,14 @@ async def handle_create(
     return _json({"payment": psp_payment}, status)
 
 
-async def handle_find(request: Request, database_url: str, hang: Hang) -> Response:
+async def handle_find(
+    request: Request, database_url: str, open_connection: Connect, hang: Hang
+) -> Response:
     reference = request.query_params.get("reference")
     if reference is None:
         return _error(400, "reference_required")
     base = _base(request)
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         async with transaction(conn):
             fault = await _take_fault(conn, request.path_params["account"], "get")
         if fault in ("fail_500", "fail_500_after_work"):
@@ -765,9 +794,11 @@ async def handle_find(request: Request, database_url: str, hang: Hang) -> Respon
     return _json({"payments": payments})
 
 
-async def handle_get(request: Request, database_url: str, hang: Hang) -> Response:
+async def handle_get(
+    request: Request, database_url: str, open_connection: Connect, hang: Hang
+) -> Response:
     account = request.path_params["account"]
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         async with transaction(conn):
             fault = await _take_fault(conn, account, "get")
         if fault in ("fail_500", "fail_500_after_work"):
@@ -786,6 +817,7 @@ async def handle_get(request: Request, database_url: str, hang: Hang) -> Respons
 async def handle_capture(
     request: Request,
     database_url: str,
+    open_connection: Connect,
     outgoing: httpx2.AsyncClient,
     clock: Callable[[], datetime],
     hang: Hang,
@@ -797,43 +829,47 @@ async def handle_capture(
         return _error(400, "invalid_body")
     key = request.headers.get("idempotency-key")
     base = _base(request)
-    async with await _connect(database_url) as conn, transaction(conn):
-        known = await _account(conn, account)
-        if known is None:
-            return _error(404, "unknown_account")
-        keyed = known.keyed
-        fault = await _take_fault(conn, account, "capture")
-        if fault == "fail_500":
-            return _error(500, "internal_error")
-        psp_payment = await _lock_payment(
-            conn, account, request.path_params["payment_id"], base
-        )
-        if psp_payment is None:
-            return _error(404, "unknown_payment")
-        replay = False
-        if keyed and key is not None:
-            replay = not await has_row(
-                conn,
-                """
-                INSERT INTO psp_fake_capture_key
-                  (account, idempotency_key, payment_id)
-                VALUES (%(account)s, %(key)s, %(payment)s)
-                ON CONFLICT DO NOTHING RETURNING 1
-                """,
-                {"account": account, "key": key, "payment": psp_payment.id},
+    async with await open_connection(database_url) as conn:
+        event: Event | None = None
+        async with transaction(conn):
+            known = await _account(conn, account)
+            if known is None:
+                return _error(404, "unknown_account")
+            keyed = known.keyed
+            fault = await _take_fault(conn, account, "capture")
+            if fault == "fail_500":
+                return _error(500, "internal_error")
+            psp_payment = await _lock_payment(
+                conn, account, request.path_params["payment_id"], base
             )
-        if replay:
-            pass  # the first answer stands: the payment as it is now
-        elif psp_payment.status != "authorised" or body.amount_minor != (
-            psp_payment.amount_minor
-        ):
-            return _error(409, "not_capturable", psp_payment)
-        else:
-            psp_payment = await _set_status(conn, psp_payment, "captured", base)
-            await _charge(conn, psp_payment)
-            await _record_event(
-                conn, account, psp_payment, "captured", "once", outgoing, clock
-            )
+            if psp_payment is None:
+                return _error(404, "unknown_payment")
+            replay = False
+            if keyed and key is not None:
+                replay = not await has_row(
+                    conn,
+                    """
+                    INSERT INTO psp_fake_capture_key
+                      (account, idempotency_key, payment_id)
+                    VALUES (%(account)s, %(key)s, %(payment)s)
+                    ON CONFLICT DO NOTHING RETURNING 1
+                    """,
+                    {"account": account, "key": key, "payment": psp_payment.id},
+                )
+            if replay:
+                pass  # the first answer stands: the payment as it is now
+            elif psp_payment.status != "authorised" or body.amount_minor != (
+                psp_payment.amount_minor
+            ):
+                return _error(409, "not_capturable", psp_payment)
+            else:
+                psp_payment = await _set_status(conn, psp_payment, "captured", base)
+                await _charge(conn, psp_payment)
+                event = await _record_event(
+                    conn, account, psp_payment, "captured", clock
+                )
+        if event is not None:
+            await _push_event(conn, account, event, "once", outgoing)
     if fault == "fail_500_after_work":
         return _error(500, "internal_error")
     if fault == "timeout_after_work":
@@ -844,27 +880,28 @@ async def handle_capture(
 async def handle_cancel(
     request: Request,
     database_url: str,
+    open_connection: Connect,
     outgoing: httpx2.AsyncClient,
     clock: Callable[[], datetime],
     hang: Hang,
 ) -> Response:
     account = request.path_params["account"]
     base = _base(request)
-    async with await _connect(database_url) as conn, transaction(conn):
-        fault = await _take_fault(conn, account, "cancel")
-        if fault == "fail_500":
-            return _error(500, "internal_error")
-        psp_payment = await _lock_payment(
-            conn, account, request.path_params["payment_id"], base
-        )
-        if psp_payment is None:
-            return _error(404, "unknown_payment")
-        if psp_payment.status not in ("requires_action", "authorised"):
-            return _error(409, "already_final", psp_payment)
-        psp_payment = await _set_status(conn, psp_payment, "cancelled", base)
-        await _record_event(
-            conn, account, psp_payment, "cancelled", "once", outgoing, clock
-        )
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            fault = await _take_fault(conn, account, "cancel")
+            if fault == "fail_500":
+                return _error(500, "internal_error")
+            psp_payment = await _lock_payment(
+                conn, account, request.path_params["payment_id"], base
+            )
+            if psp_payment is None:
+                return _error(404, "unknown_payment")
+            if psp_payment.status not in ("requires_action", "authorised"):
+                return _error(409, "already_final", psp_payment)
+            psp_payment = await _set_status(conn, psp_payment, "cancelled", base)
+            event = await _record_event(conn, account, psp_payment, "cancelled", clock)
+        await _push_event(conn, account, event, "once", outgoing)
     if fault == "fail_500_after_work":
         return _error(500, "internal_error")
     if fault == "timeout_after_work":
@@ -877,12 +914,11 @@ async def _release(
     account: str,
     psp_payment: Payment,
     outcome: Outcome,
-    how: PushHow,
     base: str,
-    outgoing: httpx2.AsyncClient,
     clock: Callable[[], datetime],
 ) -> Event | None:
-    """The buyer's (or the phone's) answer, once, while it is wanted."""
+    """The buyer's (or the phone's) answer, once, while it is wanted: its
+    event, for the caller to push once this is committed."""
     if psp_payment.status != "requires_action":
         return None
     known = await _account(conn, account)
@@ -894,27 +930,22 @@ async def _release(
                 psp_payment = await _set_status(conn, psp_payment, "captured", base)
                 await _charge(conn, psp_payment)
                 return await _record_event(
-                    conn, account, psp_payment, "captured", how, outgoing, clock
+                    conn, account, psp_payment, "captured", clock
                 )
             psp_payment = await _set_status(conn, psp_payment, "authorised", base)
-            return await _record_event(
-                conn, account, psp_payment, "authorised", how, outgoing, clock
-            )
+            return await _record_event(conn, account, psp_payment, "authorised", clock)
         case "declined":
             psp_payment = await _set_status(conn, psp_payment, "declined", base)
-            return await _record_event(
-                conn, account, psp_payment, "declined", how, outgoing, clock
-            )
+            return await _record_event(conn, account, psp_payment, "declined", clock)
         case "expired":
             psp_payment = await _set_status(conn, psp_payment, "expired", base)
-            return await _record_event(
-                conn, account, psp_payment, "expired", how, outgoing, clock
-            )
+            return await _record_event(conn, account, psp_payment, "expired", clock)
 
 
 async def handle_release(
     request: Request,
     database_url: str,
+    open_connection: Connect,
     outgoing: httpx2.AsyncClient,
     clock: Callable[[], datetime],
 ) -> Response:
@@ -925,22 +956,27 @@ async def handle_release(
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     base = _base(request)
-    async with await _connect(database_url) as conn, transaction(conn):
-        psp_payment = await _lock_payment(
-            conn, account, request.path_params["payment_id"], base
-        )
-        if psp_payment is None:
-            return _error(404, "unknown_payment")
-        event = await _release(
-            conn, account, psp_payment, body.outcome, body.push, base, outgoing, clock
-        )
-    if event is None:
-        return _error(409, "not_waiting", psp_payment)
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            psp_payment = await _lock_payment(
+                conn, account, request.path_params["payment_id"], base
+            )
+            if psp_payment is None:
+                return _error(404, "unknown_payment")
+            event = await _release(
+                conn, account, psp_payment, body.outcome, base, clock
+            )
+        if event is None:
+            return _error(409, "not_waiting", psp_payment)
+        await _push_event(conn, account, event, body.push, outgoing)
     return _json(event)
 
 
 async def handle_redeliver(
-    request: Request, database_url: str, outgoing: httpx2.AsyncClient
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
 ) -> Response:
     account = request.path_params["account"]
     raw = await request.body()
@@ -948,7 +984,7 @@ async def handle_redeliver(
         body = msgspec.json.decode(raw or b"{}", type=RedeliverBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn:
         rows = await fetch_all(
             conn,
             f"""
@@ -964,11 +1000,7 @@ async def handle_redeliver(
         # Newest first: an older event arrives after a newer one.
         for row in rows:
             event = _event(row)
-            push = await _push(conn, account, event, "once", outgoing)
-            await conn.execute(
-                "UPDATE psp_fake_event SET push = %(push)s WHERE id = %(event_id)s",
-                {"push": push, "event_id": event.id},
-            )
+            push = await _push_event(conn, account, event, "once", outgoing)
             if push == "delivered":
                 delivered += 1
     return JSONResponse({"redelivered": delivered})
@@ -982,10 +1014,12 @@ class _HostedPaymentRow:
     status: str
 
 
-async def handle_hosted_page(request: Request, database_url: str) -> Response:
+async def handle_hosted_page(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     payment_id = request.path_params["payment_id"]
     async with (
-        await _connect(database_url) as conn,
+        await open_connection(database_url) as conn,
         conn.cursor(row_factory=class_row(_HostedPaymentRow)) as cur,
     ):
         await cur.execute(
@@ -1066,13 +1100,15 @@ def _payment_of_secret(secret: str) -> str | None:
     return payment_id
 
 
-async def handle_fields_form(request: Request, database_url: str) -> Response:
+async def handle_fields_form(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     """The card form in the PSP's frame. It posts to the PSP's top-level
     page: the merchant's page never sees the card."""
     payment_id = _payment_of_secret(request.path_params["secret"])
     if payment_id is None:
         return HTMLResponse("No such payment.", status_code=404)
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         card_payment = await has_row(
             conn,
             "SELECT 1 FROM psp_fake_payment WHERE id = %(payment)s AND method = 'card'",
@@ -1115,6 +1151,7 @@ async def handle_fields_form(request: Request, database_url: str) -> Response:
 async def handle_fields_answer(
     request: Request,
     database_url: str,
+    open_connection: Connect,
     outgoing: httpx2.AsyncClient,
     clock: Callable[[], datetime],
 ) -> Response:
@@ -1154,13 +1191,20 @@ async def handle_fields_answer(
             status_code=400,
         )
     return await _answer(
-        database_url, payment_id, outcome, _base(request), outgoing, clock
+        database_url,
+        open_connection,
+        payment_id,
+        outcome,
+        _base(request),
+        outgoing,
+        clock,
     )
 
 
 async def handle_hosted_answer(
     request: Request,
     database_url: str,
+    open_connection: Connect,
     outgoing: httpx2.AsyncClient,
     clock: Callable[[], datetime],
 ) -> Response:
@@ -1176,12 +1220,19 @@ async def handle_hosted_answer(
     if outcome is None:
         return HTMLResponse("Pick an outcome.", status_code=400)
     return await _answer(
-        database_url, payment_id, outcome, _base(request), outgoing, clock
+        database_url,
+        open_connection,
+        payment_id,
+        outcome,
+        _base(request),
+        outgoing,
+        clock,
     )
 
 
 async def _answer(
     database_url: str,
+    open_connection: Connect,
     payment_id: str,
     outcome: Outcome,
     base: str,
@@ -1190,23 +1241,24 @@ async def _answer(
 ) -> Response:
     """The buyer's choice, released as the PSP's news; then back to the
     merchant's return_url."""
-    async with await _connect(database_url) as conn, transaction(conn):
-        async with conn.cursor(row_factory=class_row(_HostedRow)) as cur:
-            await cur.execute(
-                "SELECT account, return_url FROM psp_fake_payment WHERE id = "
-                "%(payment_id)s",
-                {"payment_id": payment_id},
-            )
-            hosted = await cur.fetchone()
-        if hosted is None:
-            return HTMLResponse("No such payment.", status_code=404)
-        account = hosted.account
-        return_url = hosted.return_url
-        psp_payment = await _lock_payment(conn, account, payment_id, base)
-        assert psp_payment is not None
-        await _release(
-            conn, account, psp_payment, outcome, "once", base, outgoing, clock
-        )
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            async with conn.cursor(row_factory=class_row(_HostedRow)) as cur:
+                await cur.execute(
+                    "SELECT account, return_url FROM psp_fake_payment WHERE id = "
+                    "%(payment_id)s",
+                    {"payment_id": payment_id},
+                )
+                hosted = await cur.fetchone()
+            if hosted is None:
+                return HTMLResponse("No such payment.", status_code=404)
+            account = hosted.account
+            return_url = hosted.return_url
+            psp_payment = await _lock_payment(conn, account, payment_id, base)
+            assert psp_payment is not None
+            event = await _release(conn, account, psp_payment, outcome, base, clock)
+        if event is not None:
+            await _push_event(conn, account, event, "once", outgoing)
     return RedirectResponse(return_url, status_code=303)
 
 
@@ -1229,7 +1281,10 @@ class _CarryRow:
 
 
 async def handle_cut_settlement(
-    request: Request, database_url: str, clock: Callable[[], datetime]
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    clock: Callable[[], datetime],
 ) -> Response:
     account = request.path_params["account"]
     try:
@@ -1237,7 +1292,7 @@ async def handle_cut_settlement(
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     faults = set(body.faults)
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         known = await has_row(
             conn,
             "SELECT 1 FROM psp_fake_account WHERE name = %(account)s FOR UPDATE",
@@ -1536,10 +1591,10 @@ async def _read_fault(conn: FakeConnection, account: str) -> Fault | None:
 
 
 async def handle_list_files(
-    request: Request, database_url: str, hang: Hang
+    request: Request, database_url: str, open_connection: Connect, hang: Hang
 ) -> Response:
     account = request.path_params["account"]
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         fault = await _read_fault(conn, account)
         if fault in ("fail_500", "fail_500_after_work"):
             return _error(500, "internal_error")
@@ -1555,10 +1610,12 @@ async def handle_list_files(
     return _json({"files": names})
 
 
-async def handle_get_file(request: Request, database_url: str, hang: Hang) -> Response:
+async def handle_get_file(
+    request: Request, database_url: str, open_connection: Connect, hang: Hang
+) -> Response:
     account = request.path_params["account"]
     batch_id = str(request.path_params["name"]).removesuffix(".csv")
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         fault = await _read_fault(conn, account)
         if fault in ("fail_500", "fail_500_after_work"):
             return _error(500, "internal_error")
@@ -1607,10 +1664,10 @@ async def handle_get_file(request: Request, database_url: str, hang: Hang) -> Re
 
 
 async def handle_list_payouts(
-    request: Request, database_url: str, hang: Hang
+    request: Request, database_url: str, open_connection: Connect, hang: Hang
 ) -> Response:
     account = request.path_params["account"]
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         fault = await _read_fault(conn, account)
         if fault in ("fail_500", "fail_500_after_work"):
             return _error(500, "internal_error")
@@ -1627,12 +1684,16 @@ def _reconciliation(batch: _BatchRow, now: datetime) -> str:
 
 
 async def handle_get_payout(
-    request: Request, database_url: str, hang: Hang, clock: Callable[[], datetime]
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    hang: Hang,
+    clock: Callable[[], datetime],
 ) -> Response:
     """The payout alone, as Stripe's object: no lines, no count."""
     account = request.path_params["account"]
     payout_id = request.path_params["payout_id"]
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         fault = await _read_fault(conn, account)
         if fault in ("fail_500", "fail_500_after_work"):
             return _error(500, "internal_error")
@@ -1653,7 +1714,11 @@ async def handle_get_payout(
 
 
 async def handle_payout_lines(
-    request: Request, database_url: str, hang: Hang, clock: Callable[[], datetime]
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    hang: Hang,
+    clock: Callable[[], datetime],
 ) -> Response:
     """A payout's lines, newest first, after the cursor, as Stripe's
     balance transactions filtered by payout. The page does not name the
@@ -1661,7 +1726,7 @@ async def handle_payout_lines(
     account = request.path_params["account"]
     payout_id = request.path_params["payout_id"]
     after = request.query_params.get("starting_after")
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         fault = await _read_fault(conn, account)
         if fault in ("fail_500", "fail_500_after_work"):
             return _error(500, "internal_error")
@@ -1700,12 +1765,14 @@ async def handle_payout_lines(
     return _json({"data": data, "has_more": len(newest_first) > SETTLEMENT_PAGE_SIZE})
 
 
-async def handle_script_fault(request: Request, database_url: str) -> Response:
+async def handle_script_fault(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     try:
         body = msgspec.json.decode(await request.body(), type=FaultBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             "INSERT INTO psp_fake_fault_next (account, operation, fault)"
             " VALUES (%(account)s, %(operation)s, %(fault)s)",
@@ -1716,6 +1783,7 @@ async def handle_script_fault(request: Request, database_url: str) -> Response:
 
 def make_app(
     database_url: str,
+    open_connection: Connect,
     outgoing: httpx2.AsyncClient,
     clock: Callable[[], datetime],
     hang: Hang,
@@ -1725,64 +1793,80 @@ def make_app(
     tests share theirs with it."""
 
     async def setup(request: Request) -> Response:
-        return await handle_setup(request, database_url)
+        return await handle_setup(request, database_url, open_connection)
 
     async def create(request: Request) -> Response:
-        return await handle_create(request, database_url, clock, hang)
+        return await handle_create(request, database_url, open_connection, clock, hang)
 
     async def find(request: Request) -> Response:
-        return await handle_find(request, database_url, hang)
+        return await handle_find(request, database_url, open_connection, hang)
 
     async def get(request: Request) -> Response:
-        return await handle_get(request, database_url, hang)
+        return await handle_get(request, database_url, open_connection, hang)
 
     async def capture(request: Request) -> Response:
-        return await handle_capture(request, database_url, outgoing, clock, hang)
+        return await handle_capture(
+            request, database_url, open_connection, outgoing, clock, hang
+        )
 
     async def cancel(request: Request) -> Response:
-        return await handle_cancel(request, database_url, outgoing, clock, hang)
+        return await handle_cancel(
+            request, database_url, open_connection, outgoing, clock, hang
+        )
 
     async def release(request: Request) -> Response:
-        return await handle_release(request, database_url, outgoing, clock)
+        return await handle_release(
+            request, database_url, open_connection, outgoing, clock
+        )
 
     async def redeliver(request: Request) -> Response:
-        return await handle_redeliver(request, database_url, outgoing)
+        return await handle_redeliver(request, database_url, open_connection, outgoing)
 
     async def hosted_page(request: Request) -> Response:
-        return await handle_hosted_page(request, database_url)
+        return await handle_hosted_page(request, database_url, open_connection)
 
     async def hosted_answer(request: Request) -> Response:
-        return await handle_hosted_answer(request, database_url, outgoing, clock)
+        return await handle_hosted_answer(
+            request, database_url, open_connection, outgoing, clock
+        )
 
     async def cut_settlement(request: Request) -> Response:
-        return await handle_cut_settlement(request, database_url, clock)
+        return await handle_cut_settlement(
+            request, database_url, open_connection, clock
+        )
 
     async def fields_script(request: Request) -> Response:
         return await handle_fields_script()
 
     async def fields_form(request: Request) -> Response:
-        return await handle_fields_form(request, database_url)
+        return await handle_fields_form(request, database_url, open_connection)
 
     async def fields_answer(request: Request) -> Response:
-        return await handle_fields_answer(request, database_url, outgoing, clock)
+        return await handle_fields_answer(
+            request, database_url, open_connection, outgoing, clock
+        )
 
     async def list_files(request: Request) -> Response:
-        return await handle_list_files(request, database_url, hang)
+        return await handle_list_files(request, database_url, open_connection, hang)
 
     async def get_file(request: Request) -> Response:
-        return await handle_get_file(request, database_url, hang)
+        return await handle_get_file(request, database_url, open_connection, hang)
 
     async def list_payouts(request: Request) -> Response:
-        return await handle_list_payouts(request, database_url, hang)
+        return await handle_list_payouts(request, database_url, open_connection, hang)
 
     async def get_payout(request: Request) -> Response:
-        return await handle_get_payout(request, database_url, hang, clock)
+        return await handle_get_payout(
+            request, database_url, open_connection, hang, clock
+        )
 
     async def payout_lines(request: Request) -> Response:
-        return await handle_payout_lines(request, database_url, hang, clock)
+        return await handle_payout_lines(
+            request, database_url, open_connection, hang, clock
+        )
 
     async def script_fault(request: Request) -> Response:
-        return await handle_script_fault(request, database_url)
+        return await handle_script_fault(request, database_url, open_connection)
 
     account_path = "/_fake/psp/{account}"
     return Starlette(

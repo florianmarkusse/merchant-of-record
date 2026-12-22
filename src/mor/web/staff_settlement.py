@@ -27,7 +27,7 @@ from urllib.parse import urlencode
 import htpy
 import msgspec
 from conventions_core.dates import nato_date, nato_minute
-from postgresql_kit.connection import transaction
+from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
@@ -343,17 +343,19 @@ def _account_id(request: Request) -> PspAccountId | None:
         return None
 
 
-async def accounts_page(database_url: str) -> Response:
-    async with await connect(database_url) as conn:
+async def accounts_page(database_url: str, open_connection: Connect) -> Response:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         summaries = await account_summaries(conn)
     return HTMLResponse(render_accounts(summaries))
 
 
-async def account_page(request: Request, database_url: str, now: datetime) -> Response:
+async def account_page(
+    request: Request, database_url: str, open_connection: Connect, now: datetime
+) -> Response:
     account_id = _account_id(request)
     if account_id is None:
         return Response("no such account", status_code=404)
-    async with await connect(database_url) as conn:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         summary = await account_summary(conn, account_id)
         if summary is None:
             return Response("no such account", status_code=404)
@@ -364,7 +366,9 @@ async def account_page(request: Request, database_url: str, now: datetime) -> Re
     return HTMLResponse(render_account(summary, payouts, found, unmatched, note, now))
 
 
-async def resolve(request: Request, database_url: str, now: datetime) -> Response:
+async def resolve(
+    request: Request, database_url: str, open_connection: Connect, now: datetime
+) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
     account_id = _account_id(request)
@@ -379,7 +383,10 @@ async def resolve(request: Request, database_url: str, now: datetime) -> Respons
     form = await read_form(request, ResolveForm)
     if form is None:
         return Response("bad form", status_code=400)
-    async with await connect(database_url) as conn, transaction(conn):
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         result = await resolve_exception(
             conn, account_id, exception_id, form.note, PERSON, now
         )
@@ -401,7 +408,7 @@ class NoteForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 async def note_on_payout(
-    request: Request, database_url: str, now: datetime
+    request: Request, database_url: str, open_connection: Connect, now: datetime
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
@@ -415,7 +422,10 @@ async def note_on_payout(
     form = await read_form(request, NoteForm)
     if form is None:
         return Response("bad form", status_code=400)
-    async with await connect(database_url) as conn, transaction(conn):
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         result = await mor.bank.matching.note_payout(
             conn, account_id, payout_id, form.note, PERSON, now
         )

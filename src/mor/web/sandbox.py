@@ -32,7 +32,7 @@ import htpy
 import httpx2
 import msgspec
 from conventions_core.dates import nato_minute
-from postgresql_kit.connection import transaction
+from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import fetch_one, maybe_value
 from psycopg.rows import class_row
 from starlette.requests import Request
@@ -402,9 +402,11 @@ def render(view: View) -> str:
 # --- handlers -------------------------------------------------------------
 
 
-async def show(request: Request, database_url: str) -> Response:
+async def show(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     note = request.query_params.get("note")
-    async with await connect(database_url) as conn:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         view = await read_view(conn, note)
     return HTMLResponse(render(view))
 
@@ -412,6 +414,7 @@ async def show(request: Request, database_url: str) -> Response:
 async def create_job(
     request: Request,
     database_url: str,
+    open_connection: Connect,
     clock: Callable[[], datetime],
     make_rng: Callable[[], random.Random],
 ) -> Response:
@@ -420,7 +423,10 @@ async def create_job(
     form = await read_form(request, CreateJobForm)
     if form is None:
         return Response("bad form", status_code=400)
-    async with await connect(database_url) as conn, transaction(conn):
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         job_id = await create_echo_job(
             conn, form.account_id, form.message, PERSON, clock(), make_rng()
         )
@@ -430,6 +436,7 @@ async def create_job(
 async def record_by_hand(
     request: Request,
     database_url: str,
+    open_connection: Connect,
     clock: Callable[[], datetime],
     make_rng: Callable[[], random.Random],
 ) -> Response:
@@ -439,7 +446,10 @@ async def record_by_hand(
     if form is None:
         return Response("bad form", status_code=400)
     now = clock()
-    async with await connect(database_url) as conn, transaction(conn):
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         recorded = await record_manual_event(
             conn, form.job_id, EventKind(form.kind), now, PERSON, now, make_rng()
         )
@@ -455,10 +465,10 @@ class _JobAtVendorRow:
 
 
 async def _job_at_vendor(
-    database_url: str, job_id: uuid.UUID
+    database_url: str, open_connection: Connect, job_id: uuid.UUID
 ) -> tuple[str, str] | None:
     """The job's account URL at the fake and its echo id there."""
-    async with await connect(database_url) as conn:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         row = await fetch_one(
             conn,
             "SELECT a.base_url, j.vendor_echo_id FROM echo_job j"
@@ -471,8 +481,10 @@ async def _job_at_vendor(
     return row.base_url, row.vendor_echo_id
 
 
-async def _account_url(database_url: str, account_id: uuid.UUID) -> str | None:
-    async with await connect(database_url) as conn:
+async def _account_url(
+    database_url: str, open_connection: Connect, account_id: uuid.UUID
+) -> str | None:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         return await maybe_value(
             conn,
             "SELECT base_url FROM echo_account WHERE id = %(account)s",
@@ -490,14 +502,17 @@ async def _vendor_call(http: httpx2.AsyncClient, url: str, body: object) -> str:
 
 
 async def release(
-    request: Request, database_url: str, http: httpx2.AsyncClient
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    http: httpx2.AsyncClient,
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
     form = await read_form(request, ReleaseForm)
     if form is None:
         return Response("bad form", status_code=400)
-    at_vendor = await _job_at_vendor(database_url, form.job_id)
+    at_vendor = await _job_at_vendor(database_url, open_connection, form.job_id)
     if at_vendor is None:
         return _back(f"job {form.job_id} has no echo at the vendor yet")
     base_url, echo_id = at_vendor
@@ -506,26 +521,40 @@ async def release(
 
 
 async def redeliver(
-    request: Request, database_url: str, http: httpx2.AsyncClient
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    http: httpx2.AsyncClient,
 ) -> Response:
-    return await _account_call(request, database_url, http, "/events/redeliver")
+    return await _account_call(
+        request, database_url, open_connection, http, "/events/redeliver"
+    )
 
 
 async def cut(
-    request: Request, database_url: str, http: httpx2.AsyncClient
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    http: httpx2.AsyncClient,
 ) -> Response:
-    return await _account_call(request, database_url, http, "/reports/cut")
+    return await _account_call(
+        request, database_url, open_connection, http, "/reports/cut"
+    )
 
 
 async def _account_call(
-    request: Request, database_url: str, http: httpx2.AsyncClient, path: str
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    http: httpx2.AsyncClient,
+    path: str,
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
     form = await read_form(request, AccountForm)
     if form is None:
         return Response("bad form", status_code=400)
-    base_url = await _account_url(database_url, form.account_id)
+    base_url = await _account_url(database_url, open_connection, form.account_id)
     if base_url is None:
         return _back(f"no account {form.account_id}")
     return _back(await _vendor_call(http, f"{base_url}{path}", {}))
@@ -542,7 +571,10 @@ async def fault(request: Request, self_url: str, http: httpx2.AsyncClient) -> Re
 
 
 async def cut_settlement(
-    request: Request, database_url: str, http: httpx2.AsyncClient
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    http: httpx2.AsyncClient,
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
@@ -551,7 +583,7 @@ async def cut_settlement(
         return Response("bad form", status_code=400)
     if form.bank_fault and form.bank_fault not in BANK_FAULTS:
         return Response("bad form", status_code=400)
-    async with await connect(database_url) as conn:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         base_url = await maybe_value(
             conn,
             "SELECT base_url FROM psp_account WHERE id = %(account)s AND kind = 'fake'",
@@ -572,14 +604,17 @@ async def cut_settlement(
 
 
 async def book_at_bank(
-    request: Request, database_url: str, http: httpx2.AsyncClient
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    http: httpx2.AsyncClient,
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
     form = await read_form(request, BankForm)
     if form is None:
         return Response("bad form", status_code=400)
-    async with await connect(database_url) as conn:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         base_url = await maybe_value(
             conn,
             "SELECT base_url FROM bank_account"

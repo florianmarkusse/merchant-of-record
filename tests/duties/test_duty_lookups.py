@@ -13,6 +13,7 @@ import httpx2
 import pytest
 from postgresql_kit.connection import transaction
 
+import mor.fakes.connection
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
 from mor.db.connect import Connection, connect
@@ -58,7 +59,9 @@ class Setup:
 async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> None:
     rng = random.Random(1)
     network = RefusingTransport(
-        httpx2.ASGITransport(app=make_app(url, lambda: NOW, hang_a_minute))
+        httpx2.ASGITransport(
+            app=make_app(url, mor.fakes.connection.connect, lambda: NOW, hang_a_minute)
+        )
     )
     async with (
         httpx2.AsyncClient(transport=network) as http,

@@ -28,12 +28,18 @@ unique violation raises) and no advisory lock held.
 """
 
 import asyncio
+import os
 import random
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
 import httpx2
+import psycopg
+from fuzz_check import postgresql_scheduler
+from hypothesis import given, settings, strategies
+from messaging_kit.outcome import Ran
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
@@ -52,8 +58,8 @@ from mor.ids import (
 )
 from mor.messaging.delivery import Candidate
 from mor.messaging.guard import DuplicateGuard
-from mor.messaging.routing import Local, consumer_kind
-from mor.messaging.worker import find_candidates
+from mor.messaging.routing import ConsumerName, Local, consumer_kind
+from mor.messaging.worker import drain_once, find_candidates, run_one
 from mor.payments.flow import pay
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, StatusMode
@@ -61,11 +67,19 @@ from mor.seed import carrier_flavour
 from mor.shipments.flow import book_again
 from mor.shipments.inbound import store_inbox
 from tests.concurrent.run import (
+    Draw,
     Run,
+    answered,
     drain,
-    pause,
+    drawn_pace,
+    last_steps,
+    move_clock,
+    new_run,
+    open_ours,
+    paused_at_a_lock,
     run_concurrently,
-    seeds,
+    seeded,
+    stream,
 )
 from tests.flow import reach
 from tests.flow.label_checks import check_labels, label_counts
@@ -83,6 +97,7 @@ from tests.flow.tracking_checks import (
     tracking_reached,
 )
 from tests.helpers import (
+    ENV,
     TEST_URL,
     VENDOR_TIMEOUT,
     RefusingTransport,
@@ -102,8 +117,12 @@ from tests.quote.fixtures import quote_market
 from tests.run_clock import RUN_START, check_moments
 
 
-SESSIONS = 16
-ACTIONS = 200
+SESSIONS = 4
+# Drawn lists are about the mean of the two long.
+LEAST_ACTIONS = 20
+MOST_ACTIONS = 40
+# How often the driver looks for a label that is not ours before it gives up.
+LABEL_LOOKS = 30
 WEBHOOK_SECRET = "whsec-carrier-concurrent"
 REFUSED_ADDRESS = SG_ADDRESS | {addresses.LINE1: "REFUSE 1 Example Road"}
 # The quote set's two services, each carried by a carrier of its own.
@@ -136,21 +155,36 @@ TRACKING_MODES = (
     CarrierTrackingMode.POLL,
 )
 PUSHES = ("once", "once", "twice", "bad_signature")
-# The driver's actions and their weights.
-ACTIONS_WEIGHED = {
-    "a buyer pays": 3,
-    "the psp releases a payment": 3,
-    "the carrier releases events": 6,
-    "failed pushes redelivered": 1,
-    "a page fetched": 2,
-    "a fault scripted": 1,
-    "a connection refused": 1,
-    "a worker dies at its call": 1,
-    "a local step crashes": 1,
-    "a fact met again": 1,
-    "a person books again": 1,
-    "the clock moves": 2,
-}
+EARLY_PUSHES = ("once", "twice")
+# What the driver does, the likelier the more often it is listed.
+ACTIONS = (
+    "a buyer pays",
+    "a buyer pays",
+    "a buyer pays",
+    "the psp releases a payment",
+    "the psp releases a payment",
+    "the psp releases a payment",
+    "the carrier releases events",
+    "the carrier releases events",
+    "the carrier releases events",
+    "the carrier releases events",
+    "the carrier releases events",
+    "the carrier releases events",
+    "the carrier releases events",
+    "the carrier releases events",
+    "failed pushes redelivered",
+    "a page fetched",
+    "a page fetched",
+    "a fault scripted",
+    "a fault scripted",
+    "a connection refused",
+    "a worker dies at its call",
+    "a local step crashes",
+    "a fact met again",
+    "a person books again",
+    "the clock moves",
+    "the clock moves",
+)
 MILESTONES = (
     "shipment_label_booked",
     "shipment_label_failed",
@@ -160,8 +194,14 @@ MILESTONES = (
     "matched by both sides",
     "an extra label's event kept unmatched",
     "a worker died at its call",
+    "a task paused at a lock",
 )
-TALLY: Counter[str] = Counter()
+
+
+@dataclass(frozen=True)
+class ShipmentRun:
+    steps: list[str]
+    reached: set[str]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -245,7 +285,7 @@ async def _pay(state: _Shipments, session: _Session) -> None:
     """A buyer presses pay. On a session paying already, or whose quote
     lapsed, it is refused as a value, and nothing is committed but what
     `pay` made."""
-    async with await connect(TEST_URL) as conn, transaction(conn):
+    async with await open_ours(state.run) as conn, transaction(conn):
         await pay(
             conn,
             session.id,
@@ -254,7 +294,7 @@ async def _pay(state: _Shipments, session: _Session) -> None:
             "http://mor/c/back",
             ACTOR,
             state.run.clock[0],
-            state.run.rng,
+            stream(state.run),
         )
 
 
@@ -278,7 +318,7 @@ async def _release_payment(state: _Shipments, payment_id: str, push: str) -> Non
 
 
 async def _the_psp_releases_a_payment(state: _Shipments) -> None:
-    async with await connect(TEST_URL) as conn:
+    async with await open_ours(state.run) as conn:
         waiting = await _waiting_payments(conn)
     if waiting:
         push = state.rng.choice(("once", "once", "twice"))
@@ -294,6 +334,7 @@ class _FakeLabel:
     account: str
     script: str
     released: list[int]
+    ours: bool  # a shipment of ours keeps it
 
 
 def _unreleased(label: _FakeLabel) -> list[int]:
@@ -319,7 +360,9 @@ async def _live_labels(conn: Connection) -> list[_FakeLabel]:
                    c.script::text AS script,
                    array(SELECT e.step FROM fake_vendor.carrier_track_event e
                          WHERE e.tracking_number = c.tracking_number
-                         ORDER BY e.step) AS released
+                         ORDER BY e.step) AS released,
+                   EXISTS (SELECT 1 FROM shipment s
+                           WHERE s.tracking_number = c.tracking_number) AS ours
             FROM fake_vendor.carrier_shipment c
             WHERE c.state = 'live'
             ORDER BY c.tracking_number
@@ -335,17 +378,37 @@ def _account_of(state: _Shipments, label: _FakeLabel) -> _Account:
     raise AssertionError(f"no account for {label}")
 
 
+async def _with_news(state: _Shipments, *, not_ours: bool) -> list[_FakeLabel]:
+    """The live labels with steps left; with `not_ours`, those no shipment of
+    ours keeps, on accounts that push, and a few turns of waiting for one to be
+    booked."""
+    for _ in range(LABEL_LOOKS if not_ours else 1):
+        async with await open_ours(state.run) as conn:
+            labels = await _live_labels(conn)
+        found: list[_FakeLabel] = []
+        for label in labels:
+            if not _unreleased(label):
+                continue
+            pushes = _account_of(state, label).mode != CarrierTrackingMode.POLL
+            if not not_ours or (pushes and not label.ours):
+                found.append(label)
+        if found:
+            return found
+        await postgresql_scheduler.gate(state.run.schedule, "turn: waits for a label")
+    return []
+
+
 async def _the_carrier_releases_events(state: _Shipments) -> None:
     """A live label's next step, the rest of its script, or a later step
     out of turn; pushed once, twice or badly signed where its account
-    pushes. What another action released or cancelled meanwhile is
-    refused by the fake (409)."""
-    async with await connect(TEST_URL) as conn:
-        labels = await _live_labels(conn)
-    with_news: list[_FakeLabel] = []
-    for label in labels:
-        if _unreleased(label):
-            with_news.append(label)
+    pushes. Mostly of a label that is not ours, as one just booked is
+    not until its booking is committed, and an extra one never is. What
+    another action released or cancelled meanwhile is refused by the fake
+    (409)."""
+    early = state.rng.randrange(3) != 2
+    with_news = await _with_news(state, not_ours=True) if early else []
+    if not with_news:
+        with_news = await _with_news(state, not_ours=False)
     if not with_news:
         return
     label = state.rng.choice(with_news)
@@ -358,7 +421,7 @@ async def _the_carrier_releases_events(state: _Shipments) -> None:
     elif how == "later" and len(steps) > 1:
         body["step"] = state.rng.choice(steps[1:])
     if account.mode != CarrierTrackingMode.POLL:
-        body["push"] = state.rng.choice(PUSHES)
+        body["push"] = state.rng.choice(EARLY_PUSHES if early else PUSHES)
     response = await state.control.post(f"{account.base}/events/release", json=body)
     assert response.status_code in (200, 409), response.text
 
@@ -380,7 +443,7 @@ class _Tracked:
 
 async def _fetchable(state: _Shipments) -> list[tuple[_Tracked, _Account]]:
     """Our kept labels on accounts that fetch pages (thin and poll)."""
-    async with await connect(TEST_URL) as conn:
+    async with await open_ours(state.run) as conn:
         async with conn.cursor(row_factory=class_row(_Tracked)) as cur:
             await cur.execute(
                 "SELECT tracking_number, carrier_account_id FROM shipment"
@@ -406,19 +469,19 @@ async def _fetch_page(state: _Shipments, label: _Tracked, account: _Account) -> 
         f"{account.base}/tracking", params={"tracking_number": label.tracking_number}
     )
     assert page.status_code == 200, page.text
-    async with await connect(TEST_URL) as conn, transaction(conn):
+    async with await open_ours(state.run) as conn, transaction(conn):
         await store_inbox(
             conn,
             account.id,
             CarrierTrackingMode.POLL,
             page.content,
             state.run.clock[0],
-            state.run.rng,
+            stream(state.run),
         )
 
 
 async def _a_fault_is_scripted(state: _Shipments) -> None:
-    async with await connect(TEST_URL) as conn:
+    async with await open_ours(state.run) as conn:
         waiting = await one_value(
             conn, "SELECT count(*)::int FROM fake_vendor.carrier_fault", {}, int
         )
@@ -432,7 +495,7 @@ async def _a_fault_is_scripted(state: _Shipments) -> None:
 
 
 async def _a_local_step_crashes(state: _Shipments) -> None:
-    async with await connect(TEST_URL) as conn:
+    async with await open_ours(state.run) as conn:
         due = await find_candidates(conn, state.run.clock[0], 50)
     local: list[Candidate] = []
     for candidate in due:
@@ -440,19 +503,27 @@ async def _a_local_step_crashes(state: _Shipments) -> None:
             local.append(candidate)
     if local:
         await crash_in_a_local_step(
-            state.rng.choice(local), state.run.clock[0], state.run.rng
+            state.rng.choice(local),
+            state.run.clock[0],
+            stream(state.run),
+            open_connection=state.run.open_connection,
         )
 
 
 async def _a_fact_is_met_again(state: _Shipments) -> None:
-    async with await connect(TEST_URL) as conn:
+    async with await open_ours(state.run) as conn:
         handled = await handled_locally(conn)
     if handled:
-        await meet_again(state.rng.choice(handled), state.run.clock[0], state.run.rng)
+        await meet_again(
+            state.rng.choice(handled),
+            state.run.clock[0],
+            stream(state.run),
+            open_connection=state.run.open_connection,
+        )
 
 
-async def _stuck() -> list[ShipmentId]:
-    async with await connect(TEST_URL) as conn:
+async def _stuck(state: _Shipments) -> list[ShipmentId]:
+    async with await open_ours(state.run) as conn:
         cur = await conn.execute(
             "SELECT id FROM shipment"
             " WHERE booking_state IN ('label_failed', 'needs_person')"
@@ -467,8 +538,10 @@ async def _stuck() -> list[ShipmentId]:
 
 
 async def _book_again(state: _Shipments, shipment_id: ShipmentId) -> None:
-    async with await connect(TEST_URL) as conn, transaction(conn):
-        await book_again(conn, shipment_id, ACTOR, state.run.clock[0], state.run.rng)
+    async with await open_ours(state.run) as conn, transaction(conn):
+        await book_again(
+            conn, shipment_id, ACTOR, state.run.clock[0], stream(state.run)
+        )
 
 
 async def _act(state: _Shipments, action: str) -> None:
@@ -498,13 +571,40 @@ async def _act(state: _Shipments, action: str) -> None:
         case "a fact met again":
             await _a_fact_is_met_again(state)
         case "a person books again":
-            stuck = await _stuck()
+            stuck = await _stuck(state)
             if stuck:
                 await _book_again(state, rng.choice(stuck))
         case "the clock moves":
-            state.run.clock[0] += timedelta(seconds=rng.randint(0, 120))
+            move_clock(state.run, timedelta(seconds=rng.randint(0, 120)))
         case _:
             raise AssertionError(f"unknown action {action!r}")
+
+
+async def _start_with_orders(state: _Shipments, http: httpx2.AsyncClient) -> None:
+    """Before the tasks start: some buyers have paid, and all is done for them
+    but the booking of their labels. Without it most labels were booked after
+    the driver's last action, and no event met one being booked."""
+    paid = 1 + state.rng.randrange(SESSIONS)
+    now = state.run.clock[0]
+    for session in state.sessions[:paid]:
+        await _pay(state, session)
+    async with await open_ours(state.run) as conn:
+        await drain_once(conn, http, ENV, now, stream(state.run))
+        waiting = await _waiting_payments(conn)
+        assert len(waiting) == paid
+        for payment_id in waiting:
+            await _release_payment(state, payment_id, "once")
+        ran = True
+        while ran:
+            ran = False
+            for candidate in await find_candidates(conn, now, 100):
+                if candidate.consumer == ConsumerName.CARRIER_BOOK:
+                    continue
+                result = await run_one(
+                    conn, http, ENV, candidate, now, stream(state.run)
+                )
+                assert isinstance(result, Ran), result
+                ran = True
 
 
 # --- the run --------------------------------------------------------------------
@@ -525,7 +625,7 @@ async def _all_paid(state: _Shipments) -> None:
         for session in state.sessions:
             await _pay(state, session)
         await drain(state.run, 1)
-        async with await connect(TEST_URL) as conn:
+        async with await open_ours(state.run) as conn:
             waiting = await _waiting_payments(conn)
             open_attempts = await one_value(
                 conn,
@@ -539,7 +639,7 @@ async def _all_paid(state: _Shipments) -> None:
         for payment_id in waiting:
             await _release_payment(state, payment_id, "once")
         await drain(state.run, 1)
-    async with await connect(TEST_URL) as conn:
+    async with await open_ours(state.run) as conn:
         cur = await conn.execute(
             "SELECT state::text, count(*) FROM payment_attempt GROUP BY 1 ORDER BY 1"
         )
@@ -547,14 +647,12 @@ async def _all_paid(state: _Shipments) -> None:
     raise AssertionError(f"attempts still open (state, count): {attempts}")
 
 
-async def _drive(state: _Shipments) -> None:
-    names = list(ACTIONS_WEIGHED)
-    weights = list(ACTIONS_WEIGHED.values())
-    for _ in range(ACTIONS):
-        await _act(state, state.rng.choices(names, weights)[0])
-        await pause(state.rng)
+async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
+    for action in actions:
+        await postgresql_scheduler.gate(state.run.schedule, f"turn: {action}")
+        await _act(state, action)
     # Faults off; a crash scripted and never met is dropped too.
-    async with await connect(TEST_URL) as conn, transaction(conn):
+    async with await open_ours(state.run) as conn, transaction(conn):
         await carrier_faults_off(conn)
     state.network.refuse_next = 0
     state.network.crash_next = None
@@ -562,7 +660,7 @@ async def _drive(state: _Shipments) -> None:
     await drain(state.run, 10)
     # Not one shipment left booking; a person books the stuck ones again
     # (on a carrier without keys, after checking it holds no label).
-    for shipment_id in await _stuck():
+    for shipment_id in await _stuck(state):
         await _book_again(state, shipment_id)
     await drain(state.run, 10)
     # What the carrier said reaches us: pushes that failed are sent again,
@@ -623,19 +721,29 @@ async def _reached(state: _Shipments) -> set[str]:
         )
         reached = {row[0] for row in await cur.fetchall()} & set(MILESTONES)
         reached |= await tracking_reached(conn, state.accounts[0].mode)
+    if paused_at_a_lock(state.run):
+        reached.add("a task paused at a lock")
     if state.run.crashes:
         reached.add("a worker died at its call")
     return reached & set(MILESTONES)
 
 
-async def _one_run(seed: int) -> None:
-    rng = random.Random(seed)
-    # The ids come from a source of their own: how many are made depends on
-    # the timing, and the driver's actions must not.
-    ids = random.Random(rng.getrandbits(64))
+async def _one_run(
+    actions: Sequence[str], seed: int, rng: random.Random, draw: Draw
+) -> ShipmentRun:
+    """`rng` draws the wiring and what each action picks, `seed` the ids."""
     await empty_tables(TEST_URL)
     clock = [RUN_START]
-    wired = wire(TEST_URL, lambda: clock[0], lambda: ids)
+    run = new_run(TEST_URL, clock, seed, drawn_pace(rng), draw)
+    wired = wire(
+        TEST_URL,
+        lambda: clock[0],
+        lambda: stream(run),
+        open_connection=run.open_connection,
+        open_at_fakes=run.open_at_fakes,
+        answered=lambda: answered(run),
+    )
+    ids = stream(run)
     try:
         shop = await make_shop(
             TEST_URL,
@@ -651,7 +759,7 @@ async def _one_run(seed: int) -> None:
         accounts = await _make_accounts(rng, wired.control, ids)
         sessions: list[_Session] = []
         for _ in range(SESSIONS):
-            refuse = rng.random() < 0.25
+            refuse = rng.randrange(4) == 3
             _, service = rng.choice(CARRIERS)
             session_id, option = await quoted_session(
                 TEST_URL,
@@ -664,40 +772,87 @@ async def _one_run(seed: int) -> None:
             )
             sessions.append(_Session(id=session_id, option=option, refused=refuse))
         state = _Shipments(
-            run=Run(url=TEST_URL, http=wired.http, clock=clock, rng=ids),
+            run=run,
             network=wired.network,
             control=wired.control,
             rng=rng,
             accounts=accounts,
             sessions=sessions,
         )
+        await _start_with_orders(state, wired.http)
 
         async def every_moment(conn: Connection) -> None:
             await _every_moment(state, conn)
 
         async def drive() -> None:
-            await _drive(state)
+            await _drive(state, actions)
 
-        await run_concurrently(state.run, every_moment, drive)
+        await run_concurrently(run, wired.http, every_moment, drive)
         await _check_drained(state)
-        reach.record(TALLY, await _reached(state))
-        print(
-            f"seed {seed}: {state.run.snapshots} snapshots checked,"
-            f" {state.run.crashes} workers died"
-        )
+        return ShipmentRun(run.schedule["core"]["steps"], await _reached(state))
+    except (AssertionError, psycopg.Error) as error:
+        error.add_note(last_steps(run))
+        raise
     finally:
         await wired.http.aclose()
         await wired.control.aclose()
 
 
+def _examples() -> int:
+    if os.environ.get("HYPOTHESIS_PROFILE", "dev") == "dev":
+        return 20
+    return settings().max_examples
+
+
 def test_shipments_run_concurrently_with_every_label_and_event_once(
     migrated_test_database: str,
 ) -> None:
-    TALLY.clear()
-    for seed in seeds("shipment runs"):
-        try:
-            asyncio.run(_one_run(seed))
-        except BaseException as error:
-            error.add_note(f"replay with CONCURRENT_SEED={seed}")
-            raise
-    reach.finish("shipment-runs", MILESTONES, TALLY)
+    tally: Counter[str] = Counter()
+
+    @settings(max_examples=_examples())
+    @given(
+        actions=strategies.lists(
+            strategies.sampled_from(ACTIONS),
+            min_size=LEAST_ACTIONS,
+            max_size=MOST_ACTIONS,
+        ),
+        seed=strategies.integers(0, 2**32 - 1),
+        rng=strategies.randoms(),
+        data=strategies.data(),
+    )
+    def fuzz(
+        actions: Sequence[str],
+        seed: int,
+        rng: random.Random,
+        data: strategies.DataObject,
+    ) -> None:
+        def draw(most: int) -> int:
+            return data.draw(strategies.integers(0, most))
+
+        ended = asyncio.run(_one_run(actions, seed, rng, draw))
+        reach.record(tally, ended.reached)
+
+    fuzz()
+    reach.finish("shipment-runs", MILESTONES, tally)
+
+
+def test_a_shipment_run_replays_the_same_steps_twice(
+    migrated_test_database: str,
+) -> None:
+    """The same turns drawn again, each run emptied before it."""
+
+    def once(seed: int) -> ShipmentRun:
+        turns = seeded(seed, "turns")
+        picks = seeded(seed, "picks")
+        actions = picks.choices(ACTIONS, k=LEAST_ACTIONS)
+        return asyncio.run(
+            _one_run(actions, seed, picks, lambda most: turns.randint(0, most))
+        )
+
+    paused = 0
+    for seed in range(4):
+        first = once(seed)
+        assert once(seed) == first
+        if "a task paused at a lock" in first.reached:
+            paused += 1
+    assert paused > 0, "no run paused a task"

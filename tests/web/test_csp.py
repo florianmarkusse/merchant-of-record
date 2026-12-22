@@ -8,6 +8,7 @@ import random
 from datetime import UTC, datetime
 
 import httpx2
+import postgresql_kit.connection
 
 from mor.config import Environment, Settings
 from mor.web.main import make_app
@@ -60,6 +61,7 @@ def test_prod_allows_no_fake_psp(database_url: str, rng: random.Random) -> None:
             None,
             lambda: NOW,
             lambda: rng,
+            postgresql_kit.connection.connect,
         )
         async with httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=app), base_url="http://mor"

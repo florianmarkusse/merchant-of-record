@@ -9,7 +9,7 @@ import random
 import uuid
 from datetime import datetime
 
-from postgresql_kit.connection import transaction
+from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -30,14 +30,21 @@ from mor.psp.port import InboundMode, StatusMode
 
 
 async def echo_webhook(
-    request: Request, database_url: str, now: datetime, rng: random.Random
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
 ) -> Response:
     try:
         account_id = uuid.UUID(request.path_params["account_id"])
     except ValueError:
         return Response(status_code=404)
     body = await request.body()
-    async with await connect(database_url) as conn, transaction(conn):
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         inbound = await inbound_account(conn, account_id)
         if inbound is None or inbound.event_mode not in (
             EventMode.PUSH,
@@ -55,7 +62,11 @@ async def echo_webhook(
 
 
 async def psp_webhook(
-    request: Request, database_url: str, now: datetime, rng: random.Random
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
 ) -> Response:
     """A PSP's webhook (docs/plan-payments.md §4): verify, store raw, 200."""
     try:
@@ -63,7 +74,10 @@ async def psp_webhook(
     except ValueError:
         return Response(status_code=404)
     body = await request.body()
-    async with await connect(database_url) as conn, transaction(conn):
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         account = await read_psp_account(conn, account_id)
         if account is None or account.status_mode == StatusMode.POLL:
             return Response(status_code=404)
@@ -84,7 +98,11 @@ async def psp_webhook(
 
 
 async def carrier_webhook(
-    request: Request, database_url: str, now: datetime, rng: random.Random
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
 ) -> Response:
     """A carrier's tracking webhook (docs/plan-shipments.md §7): verify,
     store raw, 200. An account that polls takes no webhooks."""
@@ -93,7 +111,10 @@ async def carrier_webhook(
     except ValueError:
         return Response(status_code=404)
     body = await request.body()
-    async with await connect(database_url) as conn, transaction(conn):
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         account = await read_carrier_account(conn, account_id)
         if account is None or account.tracking_mode == CarrierTrackingMode.POLL:
             return Response(status_code=404)

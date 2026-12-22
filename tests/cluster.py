@@ -162,13 +162,16 @@ def resume_paused_backends(
 def ensure_cluster() -> None:
     """The cluster made, if this checkout has none of the installed major
     version, and started, unless it answers. Two runs at once take turns on
-    a file lock, which the kernel frees when a run dies."""
+    a file lock, which the kernel frees when a run dies. PostgreSQL reports no
+    deadlock: the scheduler does (`fuzz_check.postgresql_scheduler`)."""
     binaries = test_cluster.binary_dir()
     with conventions_core.process_lock.exclusive(DATA):
         if test_cluster.needs_replacement(DATA, binaries):
             _resume_all_paused_backends()
             test_cluster.discard_old_cluster(DATA, binaries)
-        test_cluster.ensure_started(DATA, SOCKETS, binaries)
+        test_cluster.ensure_started(
+            DATA, SOCKETS, binaries, scheduler_reports_deadlocks=True
+        )
 
 
 @contextmanager

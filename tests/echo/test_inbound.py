@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+import postgresql_kit.connection
 import pytest
 from messaging_kit.outcome import Deferred, Failed, RunResult
 from postgresql_kit.connection import transaction
@@ -321,6 +322,7 @@ def test_the_fakes_are_never_mounted_in_prod(rng: random.Random) -> None:
             Fakes(fakes, NO_HTTP),
             lambda: NOW,
             lambda: rng,
+            postgresql_kit.connection.connect,
         )
 
 

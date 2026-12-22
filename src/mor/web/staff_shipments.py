@@ -18,7 +18,7 @@ from urllib.parse import urlencode
 
 import htpy
 from conventions_core.dates import nato_minute
-from postgresql_kit.connection import transaction
+from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
@@ -42,8 +42,10 @@ PERSON = Actor(ActorKind.STAFF, "staff-shipments-page")
 SHOWN = 100
 
 
-async def page(request: Request, database_url: str) -> Response:
-    async with await connect(database_url) as conn:
+async def page(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         shipments = await recent_shipments(conn, SHOWN)
     note = request.query_params.get("note")
     return HTMLResponse(render(shipments, note))
@@ -54,14 +56,21 @@ def _back(note: str) -> Response:
 
 
 async def book(
-    request: Request, database_url: str, now: datetime, rng: random.Random
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
     shipment_id = parse_shipment_id(request.path_params["shipment_id"])
     if shipment_id is None:
         return Response("no such shipment", status_code=404)
-    async with await connect(database_url) as conn, transaction(conn):
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         retried = await book_again(conn, shipment_id, PERSON, now, rng)
         match retried:
             case BookingRetried():

@@ -782,7 +782,7 @@ drop in reach alerts like a bug.
 whatever it finds first and starves the rest, and one label per milestone
 does no better. Structure reaches every milestone without it.
 
-**Layer 3: real concurrency.** Worker tasks and handlers on separate
+**Layer 3: overlapping steps.** Worker tasks and handlers on separate
 connections against the same rows. Two parts:
 
 - *Scenarios* (built, `tests/flow/test_concurrent_workers.py`): many
@@ -795,54 +795,39 @@ connections against the same rows. Two parts:
 - *Concurrent flow runs* (`tests/concurrent/`): one run per flow that
   has a layer 2 machine with money or a vendor in it. Shipments with
   tracking is built (`test_shipment_runs.py`); settlement with the bank,
-  then payment and order, come next (`README.md`). A run builds many
-  aggregates at once (sixteen quoted sessions over two carriers, each
-  account in its own guard and tracking mode, drawn from the seed),
-  starts eight workers, each its own connection running the real worker
-  loop (`drain_once`), and a driver task that does the vendors' and
-  people's actions meanwhile: a buyer paying, the PSP releasing, the
-  carrier releasing events pushed once, twice or badly signed,
-  redelivery, pages, faults, a refused connection, a worker dying at its
-  call (it is replaced), a local step crashing before its commit, a
-  handled fact met again beside the workers, book again, the clock
-  moving; the settlement run adds cuts and bank days. Pushes reach the
-  app over HTTP, so a webhook's transaction overlaps a worker's. A
-  monitor task runs layer 2's after-every-action checks
-  (`check_every_moment`, without the advisory lock rule, which a worker
-  mid-call breaks) inside one `REPEATABLE READ` transaction at a time,
-  so each sees one moment. After the driver stops: every buyer pays and
-  every payment is released, drain with faults off, then layer 2's
-  drained checks (`payment_checks.py`, the label and tracking checks per
-  carrier account, the settlement and bank checks), and also no delivery
-  `Failed` (a deadlock, a serialization failure or an unexpected unique
-  violation raises, and a raise is a bug), no advisory lock held, nothing
-  due left unhandled.
+  then payment and order, come next (`README.md`). A run starts with four
+  quoted sessions over two carriers, each account in its own guard and
+  tracking mode, some of them paid and waiting for their label to be
+  booked. Then up to eight workers, each its own connection running the
+  real `drain_once`, and a driver task that does the vendors' and people's
+  actions meanwhile: a buyer paying, the PSP releasing, the carrier
+  releasing events pushed once, twice or badly signed, redelivery, pages,
+  faults, a refused connection, a worker dying at its call (it is
+  replaced), a local step crashing before its commit, a handled fact met
+  again beside the workers, book again, the clock moving; the settlement
+  run adds cuts and bank days. Pushes reach the app over HTTP, so a
+  webhook's transaction overlaps a worker's. A monitor task runs layer 2's
+  after-every-action checks (`check_every_moment`, without the advisory
+  lock rule, which a worker mid-call breaks) inside one `REPEATABLE READ`
+  transaction at a time, so each sees one moment. After the driver stops:
+  every buyer pays and every payment is released, drain with faults off,
+  then layer 2's drained checks (`payment_checks.py`, the label and
+  tracking checks per carrier account, the settlement and bank checks), and
+  also no delivery `Failed` (a serialization failure or an unexpected
+  unique violation raises, and a raise is a bug), no deadlock, no advisory
+  lock held, nothing due left unhandled.
 
-  *Stretched writes.* Parallel connections alone rarely land a step's
-  read and its commit far enough apart for another step to finish in
-  between: the planted unmatched-event bug below went unseen in 40 runs.
-  So during a run a test-only trigger on every table of ours sleeps up to
-  10 ms before a third of the rows written, which stretches each
-  transaction as load would (`tests/concurrent/run.py`, installed for the
-  run and dropped after). With it, that bug is found within about 25
-  runs.
-
-  Not Hypothesis: the interleaving is not reproducible, so there is
-  nothing to replay or shrink. The driver's script comes from a seed
-  (`random.Random(seed)`, `CONCURRENT_SEED` replays one), printed and
-  attached to a failure, so the actions repeat even when the timing does
-  not; a failure found is then pinned as a two-connection test or a
-  layer 2 `@example` where it can be. The shared `one-random-source` rule
-  refuses that seed, so the driver is in its `ignores` until the scheduler
-  draws it. `uv run pytest` runs one seed; the soak target runs
-  `SOAK_EXAMPLES` seeds, its budget measured as for the others. Each run
-  records its reach like the fuzzers (`tests/flow/reach.py`).
+  One statement runs at a time, ours or a fake's, on the shared scheduler,
+  in an order Hypothesis draws: a finding shrinks, prints its blob and
+  replays (`plan-replay.md`, Parallel runs, says how a turn is chosen).
+  `uv run pytest` and the soak target run it as they do the serial
+  fuzzers, and each run records its reach like them (`tests/flow/reach.py`).
 
   Checked by planting bugs the serial fuzzers miss. For shipments:
   `carrier_event_unmatched` routed to nothing (the serial fuzzer passed
   300 examples with it; the concurrent run finds an event that never
-  reaches its kept label), and the effect's advisory lock dropped (found
-  in the first run: two workers make one PSP call). Two locks taken in
+  reaches its kept label, in few runs: `plan-replay.md`, Checks), and the
+  effect's advisory lock dropped (found in the first run). Two locks taken in
   the opposite order needs a step that locks two things, so it is
   planted with the settlement and bank run.
 

@@ -24,15 +24,14 @@ from datetime import datetime
 from typing import Literal
 
 import msgspec
-import psycopg
-from postgresql_kit.connection import connect, transaction
+from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import fetch_one, maybe_value
-from psycopg.rows import TupleRow
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from mor.fakes.connection import FakeConnection
 from mor.fakes.hang import Hang
 
 
@@ -71,13 +70,6 @@ class RateBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=
 
 class FaultBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     fault: Fault
-
-
-type FakeConnection = psycopg.AsyncConnection[TupleRow]
-
-
-async def _connect(database_url: str) -> FakeConnection:
-    return await connect(database_url, extra_options="-c search_path=fake_vendor")
 
 
 def _error(status: int, code: str) -> JSONResponse:
@@ -127,13 +119,17 @@ async def _formulas(
 
 
 async def handle_ask(
-    request: Request, database_url: str, clock: Callable[[], datetime], hang: Hang
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    clock: Callable[[], datetime],
+    hang: Hang,
 ) -> Response:
     try:
         body = msgspec.json.decode(await request.body(), type=AskBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn)
         if fault == "fail_500":
             return _error(500, "internal_error")
@@ -176,12 +172,14 @@ async def handle_ask(
     )
 
 
-async def handle_set_rate(request: Request, database_url: str) -> Response:
+async def handle_set_rate(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     try:
         body = msgspec.json.decode(await request.body(), type=RateBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
             INSERT INTO duty_rate
@@ -201,30 +199,37 @@ async def handle_set_rate(request: Request, database_url: str) -> Response:
     return Response(status_code=204)
 
 
-async def handle_script_fault(request: Request, database_url: str) -> Response:
+async def handle_script_fault(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     try:
         body = msgspec.json.decode(await request.body(), type=FaultBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             "INSERT INTO duty_fault (fault) VALUES (%(fault)s)", {"fault": body.fault}
         )
     return Response(status_code=204)
 
 
-def make_app(database_url: str, clock: Callable[[], datetime], hang: Hang) -> Starlette:
+def make_app(
+    database_url: str,
+    open_connection: Connect,
+    clock: Callable[[], datetime],
+    hang: Hang,
+) -> Starlette:
     """`clock` is the vendor's own time, shared with tests as the other
     fakes'."""
 
     async def ask(request: Request) -> Response:
-        return await handle_ask(request, database_url, clock, hang)
+        return await handle_ask(request, database_url, open_connection, clock, hang)
 
     async def set_rate(request: Request) -> Response:
-        return await handle_set_rate(request, database_url)
+        return await handle_set_rate(request, database_url, open_connection)
 
     async def script_fault(request: Request) -> Response:
-        return await handle_script_fault(request, database_url)
+        return await handle_script_fault(request, database_url, open_connection)
 
     return Starlette(
         routes=[

@@ -26,6 +26,7 @@ from mor.messaging.facts import ProbeStartedV1
 from mor.messaging.store import append_fact
 from mor.messaging.worker import drain_once
 from mor.probe.flow import start_probe
+from tests.concurrent.run import seeded
 from tests.flow import reach
 from tests.helpers import ENV, NO_HTTP, advisory_locks_held, count_rows, empty_tables
 from tests.run_clock import RUN_START, check_moments
@@ -40,11 +41,6 @@ MILESTONES = ("a delivery skipped as busy", "a worker paused at a lock")
 class ProbeRun:
     steps: list[str]
     results: list[RunResult]
-
-
-def seeded(seed: int, key: str) -> random.Random:
-    """A stream for each task, so a switch does not change another's ids."""
-    return random.Random(f"{seed}:{key}")
 
 
 async def _start_probes(url: str, facts: list[int], rng: random.Random) -> None:

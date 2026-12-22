@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 import htpy
 import msgspec
 from conventions_core.dates import nato_minute
-from postgresql_kit.connection import transaction
+from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
@@ -48,8 +48,10 @@ class ClassifyForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     hs_code: str
 
 
-async def page(request: Request, database_url: str) -> Response:
-    async with await connect(database_url) as conn:
+async def page(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    async with await connect(database_url, open_connection=open_connection) as conn:
         sellers = await merchants(conn)
         in_force: list[tuple[Merchant, dict[MerchantSku, SkuClassification]]] = []
         for seller in sellers:
@@ -63,7 +65,11 @@ def _back(note: str) -> Response:
 
 
 async def set_code(
-    request: Request, database_url: str, now: datetime, rng: random.Random
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
@@ -79,7 +85,10 @@ async def set_code(
     hs_code = parse_our_code(form.hs_code)
     if hs_code is None:
         return _back("not classified: an HS code is 6 to 10 digits")
-    async with await connect(database_url) as conn, transaction(conn):
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         if await read_merchant(conn, merchant_id) is None:
             return Response("no such merchant", status_code=404)
         await classify(conn, merchant_id, MerchantSku(sku), hs_code, PERSON, now, rng)

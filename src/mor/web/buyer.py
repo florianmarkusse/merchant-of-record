@@ -12,7 +12,7 @@ from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import msgspec
-from postgresql_kit.connection import transaction
+from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
@@ -178,11 +178,15 @@ async def _view(
     )
 
 
-async def buyer_page(request: Request, settings: Settings, now: datetime) -> Response:
+async def buyer_page(
+    request: Request, settings: Settings, open_connection: Connect, now: datetime
+) -> Response:
     session_id = _session_id(request)
     if session_id is None:
         return NOT_FOUND
-    async with await connect(settings.database_url) as conn:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         session = await session_by_id(conn, session_id)
         if session is None:
             return NOT_FOUND
@@ -238,7 +242,11 @@ async def _landing(
 
 
 async def post_address(
-    request: Request, settings: Settings, now: datetime, rng: random.Random
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
@@ -250,7 +258,9 @@ async def post_address(
         values = dict(parse_qsl(body.decode("utf-8")))
     except UnicodeDecodeError:
         return Response("bad form", status_code=400)
-    async with await connect(settings.database_url) as conn:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         session = await session_by_id(conn, session_id)
         if session is None:
             return NOT_FOUND
@@ -284,14 +294,21 @@ async def post_address(
 
 
 async def post_refresh(
-    request: Request, settings: Settings, now: datetime, rng: random.Random
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
     session_id = _session_id(request)
     if session_id is None:
         return NOT_FOUND
-    async with await connect(settings.database_url) as conn, transaction(conn):
+    async with (
+        await connect(settings.database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         result = await refresh_quote(conn, session_id, settings.environment, now, rng)
         if isinstance(result, NoSession):
             return NOT_FOUND
@@ -308,7 +325,11 @@ def _page_url(session_id: CheckoutSessionId) -> str:
 
 
 async def post_pay(
-    request: Request, settings: Settings, now: datetime, rng: random.Random
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
 ) -> Response:
     """Pay the shown option: an attempt is made and the page waits for the
     PSP. Every check is taken again under the session's lock."""
@@ -322,7 +343,10 @@ async def post_pay(
         return Response("bad form", status_code=400)
     page = _page_url(session_id)
     return_url = str(request.base_url).rstrip("/") + page
-    async with await connect(settings.database_url) as conn, transaction(conn):
+    async with (
+        await connect(settings.database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         result = await pay(
             conn, session_id, form.option, form.method, return_url, BUYER, now, rng
         )
@@ -349,25 +373,36 @@ async def post_pay(
 
 
 async def post_another_way(
-    request: Request, settings: Settings, now: datetime, rng: random.Random
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
     session_id = _session_id(request)
     if session_id is None:
         return NOT_FOUND
-    async with await connect(settings.database_url) as conn, transaction(conn):
+    async with (
+        await connect(settings.database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
         # Cancel asked, or nothing to cancel: the page shows it as it is.
         await pay_another_way(conn, session_id, BUYER, now, rng)
     return RedirectResponse(_page_url(session_id), status_code=303)
 
 
-async def get_status(request: Request, settings: Settings) -> Response:
+async def get_status(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
     """For the waiting script: the page's state as one string."""
     session_id = _session_id(request)
     if session_id is None:
         return NOT_FOUND
-    async with await connect(settings.database_url) as conn:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         session = await session_by_id(conn, session_id)
         if session is None:
             return NOT_FOUND

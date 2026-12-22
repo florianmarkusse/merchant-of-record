@@ -10,6 +10,7 @@ neither indexed nor cached. The address is personal data: never logged.
 
 import asyncio
 
+from postgresql_kit.connection import Connect
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
@@ -36,9 +37,13 @@ def _not_found() -> Response:
     return Response("This order link is not valid.", status_code=404, headers=PRIVATE)
 
 
-async def order_page(request: Request, settings: Settings) -> Response:
+async def order_page(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
     token = request.path_params["token"]
-    async with await connect(settings.database_url) as conn:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         order = await order_by_token(conn, token)
         if order is None:
             return _not_found()
@@ -66,9 +71,13 @@ async def order_page(request: Request, settings: Settings) -> Response:
     return HTMLResponse(render_order_page(view), headers=PRIVATE)
 
 
-async def order_status_route(request: Request, settings: Settings) -> Response:
+async def order_status_route(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
     """For the waiting script: whether the invoice is issued yet."""
-    async with await connect(settings.database_url) as conn:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         order = await order_by_token(conn, request.path_params["token"])
         if order is None:
             return _not_found()
@@ -77,8 +86,12 @@ async def order_status_route(request: Request, settings: Settings) -> Response:
     return JSONResponse({"status": order_status(number)}, headers=PRIVATE)
 
 
-async def invoice_page(request: Request, settings: Settings) -> Response:
-    async with await connect(settings.database_url) as conn:
+async def invoice_page(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         order = await order_by_token(conn, request.path_params["token"])
         if order is None:
             return _not_found()
@@ -88,8 +101,12 @@ async def invoice_page(request: Request, settings: Settings) -> Response:
     return HTMLResponse(invoice_document(tax_invoice, False), headers=PRIVATE)
 
 
-async def invoice_pdf_route(request: Request, settings: Settings) -> Response:
-    async with await connect(settings.database_url) as conn:
+async def invoice_pdf_route(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         order = await order_by_token(conn, request.path_params["token"])
         if order is None:
             return _not_found()

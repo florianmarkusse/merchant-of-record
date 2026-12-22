@@ -31,14 +31,15 @@ from typing import Literal
 
 import msgspec
 import psycopg
-from postgresql_kit.connection import connect, transaction
+from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import fetch_all, maybe_value, one_value
-from psycopg.rows import TupleRow, class_row
+from psycopg.rows import class_row
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from mor.fakes.connection import FakeConnection
 from mor.fakes.hang import Hang
 
 
@@ -74,8 +75,6 @@ UNANNOUNCED_MINOR = 420000
 DEBIT_MINOR = 2500
 PSP_NAME = "Fake PSP B.V."
 
-type FakeConnection = psycopg.AsyncConnection[TupleRow]
-
 
 class SetupBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     currency: str
@@ -104,10 +103,6 @@ class Page(msgspec.Struct, frozen=True, rename="camel"):
     transactions: list[Transaction]
     next_page_key: str | None
     has_more: bool
-
-
-async def _connect(database_url: str) -> FakeConnection:
-    return await connect(database_url, extra_options="-c search_path=fake_vendor")
 
 
 def _error(status: int, code: str) -> JSONResponse:
@@ -237,12 +232,14 @@ async def credit_payout(
         )
 
 
-async def handle_setup(request: Request, database_url: str) -> Response:
+async def handle_setup(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     try:
         body = msgspec.json.decode(await request.body(), type=SetupBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
             INSERT INTO bank_fake_account (name, currency)
@@ -268,13 +265,15 @@ class _Scripted:
     fault: str
 
 
-async def handle_destination(request: Request, database_url: str) -> Response:
+async def handle_destination(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     account = request.path_params["account"]
     try:
         body = msgspec.json.decode(await request.body(), type=DestinationBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         currency = await _account_currency(conn, account)
         if currency is None:
             return _error(404, "unknown_account")
@@ -310,12 +309,15 @@ class _PendingRow:
 
 
 async def handle_book(
-    request: Request, database_url: str, clock: Callable[[], datetime]
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    clock: Callable[[], datetime],
 ) -> Response:
     """The day's booking: every pending transaction, in the order it came."""
     account = request.path_params["account"]
     booked: list[str] = []
-    async with await _connect(database_url) as conn, transaction(conn):
+    async with await open_connection(database_url) as conn, transaction(conn):
         balance = await maybe_value(
             conn,
             "SELECT balance_minor FROM bank_fake_account"
@@ -405,10 +407,12 @@ class _BookedRow:
     balance_after_minor: int
 
 
-async def handle_list(request: Request, database_url: str, hang: Hang) -> Response:
+async def handle_list(
+    request: Request, database_url: str, open_connection: Connect, hang: Hang
+) -> Response:
     account = request.path_params["account"]
     after = request.query_params.get("pageKey", "0")
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         currency = await _account_currency(conn, account)
         if currency is None:
             return _error(404, "unknown_account")
@@ -461,12 +465,14 @@ async def handle_list(request: Request, database_url: str, hang: Hang) -> Respon
     return Response(msgspec.json.encode(page), media_type="application/json")
 
 
-async def handle_fault(request: Request, database_url: str) -> Response:
+async def handle_fault(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     try:
         body = msgspec.json.decode(await request.body(), type=FaultBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    async with await _connect(database_url) as conn:
+    async with await open_connection(database_url) as conn:
         try:
             async with transaction(conn):
                 await conn.execute(
@@ -482,23 +488,28 @@ async def handle_fault(request: Request, database_url: str) -> Response:
     return Response(status_code=204)
 
 
-def make_app(database_url: str, clock: Callable[[], datetime], hang: Hang) -> Starlette:
+def make_app(
+    database_url: str,
+    open_connection: Connect,
+    clock: Callable[[], datetime],
+    hang: Hang,
+) -> Starlette:
     """`clock` is the bank's own day; tests share theirs with it."""
 
     async def setup(request: Request) -> Response:
-        return await handle_setup(request, database_url)
+        return await handle_setup(request, database_url, open_connection)
 
     async def destination(request: Request) -> Response:
-        return await handle_destination(request, database_url)
+        return await handle_destination(request, database_url, open_connection)
 
     async def book(request: Request) -> Response:
-        return await handle_book(request, database_url, clock)
+        return await handle_book(request, database_url, open_connection, clock)
 
     async def transactions(request: Request) -> Response:
-        return await handle_list(request, database_url, hang)
+        return await handle_list(request, database_url, open_connection, hang)
 
     async def fault(request: Request) -> Response:
-        return await handle_fault(request, database_url)
+        return await handle_fault(request, database_url, open_connection)
 
     account_path = "/_fake/bank/{account}"
     return Starlette(

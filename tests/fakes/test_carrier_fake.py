@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import httpx2
 import msgspec
 
+import mor.fakes.connection
 from mor.dates import parse_instant
 from mor.fakes.carrier import (
     SIGNATURE_HEADER,
@@ -29,7 +30,13 @@ def _client(
 ) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(
         transport=httpx2.ASGITransport(
-            app=make_app(database_url, outgoing, lambda: NOW, hang_a_minute)
+            app=make_app(
+                database_url,
+                mor.fakes.connection.connect,
+                outgoing,
+                lambda: NOW,
+                hang_a_minute,
+            )
         ),
         base_url="http://fake",
     )

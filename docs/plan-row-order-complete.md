@@ -47,7 +47,7 @@ exempting a file:
    `postgresql.migration_refusals` replays each numbered migration file one
    statement at a time on an empty PostgreSQL database, proving every
    statement against `load_schema(conn)` just before it executes.
-2. **Dynamic DDL `EXECUTE` (`tests/helpers.py`, `tests/concurrent/run.py`):**
+2. **Dynamic DDL `EXECUTE` (`tests/helpers.py`):**
    In `row_order.functions`, resolve `PLpgSQL_stmt_dynexecute` only when its
    expression is built solely from safe identifier/literal formatting
    (`format('<literal>', ...)` with `%I`/`%L` placeholders, or a variable

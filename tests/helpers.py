@@ -1,17 +1,20 @@
 import asyncio
 import random
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, LiteralString
 
 import httpx2
+import postgresql_kit.connection
 import psycopg
+from postgresql_kit.connection import Connect
 from postgresql_kit.rows import one_value
 from postgresql_test_kit.reset import reset_async
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 import mor.fakes.app
+import mor.fakes.connection
 import mor.web.main
 import tests.cluster
 from mor.config import Environment, Settings
@@ -110,10 +113,16 @@ class RefusingTransport(httpx2.AsyncBaseTransport):
     """The network between us and the fakes: the fakes' app in-process,
     plus "connection refused" and a worker's crash on demand, which no app
     can produce. A fake of the network, not of our code. Inherits because
-    httpx2 transports must."""
+    httpx2 transports must. A concurrent run gives other tasks their turns in
+    `answered`, between a vendor's answer and our code."""
 
-    def __init__(self, inner: httpx2.AsyncBaseTransport) -> None:
+    def __init__(
+        self,
+        inner: httpx2.AsyncBaseTransport,
+        answered: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
         self.inner = inner
+        self.answered = answered
         self.refuse_next = 0
         self.crash_next: CrashPoint | None = None
 
@@ -125,6 +134,8 @@ class RefusingTransport(httpx2.AsyncBaseTransport):
             self.crash_next = None
             raise WorkerCrash
         response = await self.inner.handle_async_request(request)
+        if self.answered is not None:
+            await self.answered()
         if self.crash_next == "after_answer":
             self.crash_next = None
             raise WorkerCrash
@@ -143,8 +154,10 @@ async def time_out_at_once() -> None:
 # Every vendor account's timeout under `wire()`. No call ever needs it (a
 # hang ends at once there), so it only has to be longer than the slowest
 # answer: a stalled event loop once took 148 ms against 100 ms, a timeout
-# the replay did not see, and the soak failed as flaky (20-Nov-2026).
-VENDOR_TIMEOUT = timedelta(seconds=30)
+# the replay did not see, and the soak failed as flaky (20-Nov-2026). In a
+# concurrent run a call stands still while other tasks take their turns, so it
+# is longer than a whole run.
+VENDOR_TIMEOUT = timedelta(minutes=30)
 
 
 @dataclass(kw_only=True)
@@ -163,7 +176,13 @@ def wire(
     database_url: str,
     clock: Callable[[], datetime],
     make_rng: Callable[[], random.Random],
+    *,
+    open_connection: Connect = postgresql_kit.connection.connect,
+    open_at_fakes: Connect = mor.fakes.connection.connect,
+    answered: Callable[[], Awaitable[None]] | None = None,
 ) -> Wired:
+    """A concurrent run hands in its scheduler's connections, ours and the
+    fakes', and its turn at a vendor's answer (`tests/concurrent/run.py`)."""
     # Our app mounts the fakes and the fakes post webhooks to our app: the
     # fakes' client forwards to an app that exists only a line later.
     built: list[ASGIApp] = []
@@ -172,7 +191,9 @@ def wire(
         await built[0](scope, receive, send)
 
     outgoing = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=our_app))
-    fakes = mor.fakes.app.make_app(database_url, outgoing, clock, time_out_at_once)
+    fakes = mor.fakes.app.make_app(
+        database_url, open_at_fakes, outgoing, clock, time_out_at_once
+    )
     app = mor.web.main.make_app(
         Settings(
             environment=ENV,
@@ -183,9 +204,10 @@ def wire(
         mor.web.main.Fakes(fakes, outgoing),
         clock,
         make_rng,
+        open_connection,
     )
     built.append(app)
-    network = RefusingTransport(httpx2.ASGITransport(app=app))
+    network = RefusingTransport(httpx2.ASGITransport(app=app), answered)
     return Wired(
         app=app,
         http=httpx2.AsyncClient(transport=network),
@@ -200,7 +222,7 @@ async def crash(conn: psycopg.AsyncConnection[tuple[object, ...]]) -> None:
     locks as that process exits, a moment after the client closes; a check
     right after must not see that moment. Production needs no such wait:
     a worker that meets the lock in it gets "busy" and tries later."""
-    pid = await one_value(conn, "SELECT pg_backend_pid()", {}, int)
+    pid = conn.info.backend_pid
     await conn.close()
     async with await psycopg.AsyncConnection.connect(
         TEST_URL, autocommit=True

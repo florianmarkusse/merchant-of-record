@@ -14,7 +14,7 @@ request.
 import random
 from datetime import UTC, datetime, time, timedelta
 
-from postgresql_kit.connection import transaction
+from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -117,9 +117,15 @@ async def _authenticated(
 
 
 async def create_checkout_session(
-    request: Request, settings: Settings, now: datetime, rng: random.Random
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
 ) -> Response:
-    async with await connect(settings.database_url) as conn:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         auth = await _authenticated(conn, request, settings)
         if auth is None:
             return error_response(AUTH_FAILED)
@@ -174,7 +180,9 @@ async def create_checkout_session(
     return json_response(201, body)
 
 
-async def get_checkout_session(request: Request, settings: Settings) -> Response:
+async def get_checkout_session(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
     not_found = ApiError(
         status=404,
         type=ErrorType.NOT_FOUND,
@@ -182,7 +190,9 @@ async def get_checkout_session(request: Request, settings: Settings) -> Response
         message="no such checkout session",
         param="id",
     )
-    async with await connect(settings.database_url) as conn:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         auth = await _authenticated(conn, request, settings)
         if auth is None:
             return error_response(AUTH_FAILED)
@@ -207,7 +217,9 @@ async def get_checkout_session(request: Request, settings: Settings) -> Response
     )
 
 
-async def get_order(request: Request, settings: Settings) -> Response:
+async def get_order(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
     """The merchant's own order, with the full address for fulfilment
     (docs/plan-payments.md §6); another merchant's is a 404."""
     not_found = ApiError(
@@ -217,7 +229,9 @@ async def get_order(request: Request, settings: Settings) -> Response:
         message="no such order",
         param="id",
     )
-    async with await connect(settings.database_url) as conn:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         auth = await _authenticated(conn, request, settings)
         if auth is None:
             return error_response(AUTH_FAILED)
@@ -241,7 +255,9 @@ async def get_order(request: Request, settings: Settings) -> Response:
     )
 
 
-async def get_order_label(request: Request, settings: Settings) -> Response:
+async def get_order_label(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
     """The merchant's own order's shipping label, a PDF, once booked
     (docs/plan-shipments.md §6). Before that, or for another merchant's
     order, a 404."""
@@ -252,7 +268,9 @@ async def get_order_label(request: Request, settings: Settings) -> Response:
         message="no label for this order yet",
         param="id",
     )
-    async with await connect(settings.database_url) as conn:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         auth = await _authenticated(conn, request, settings)
         if auth is None:
             return error_response(AUTH_FAILED)
@@ -267,8 +285,12 @@ async def get_order_label(request: Request, settings: Settings) -> Response:
     return Response(label.body, media_type=label.content_type)
 
 
-async def get_merchant(request: Request, settings: Settings) -> Response:
-    async with await connect(settings.database_url) as conn:
+async def get_merchant(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         auth = await _authenticated(conn, request, settings)
     if auth is None:
         return error_response(AUTH_FAILED)
@@ -276,11 +298,13 @@ async def get_merchant(request: Request, settings: Settings) -> Response:
 
 
 async def post_merchant_settings(
-    request: Request, settings: Settings, now: datetime
+    request: Request, settings: Settings, open_connection: Connect, now: datetime
 ) -> Response:
     """The merchant's own settings (docs/plan-payments.md §6). No
     Idempotency-Key: setting the same values again changes nothing."""
-    async with await connect(settings.database_url) as conn:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         auth = await _authenticated(conn, request, settings)
         if auth is None:
             return error_response(AUTH_FAILED)
@@ -303,11 +327,17 @@ def _next_utc_midnight_s(now: datetime) -> int:
 
 
 async def create_estimate(
-    request: Request, settings: Settings, now: datetime, rng: random.Random
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
 ) -> Response:
     """No Idempotency-Key: an estimate stores nothing but asks, and asks are
     deduplicated by their own guards (answer 3 of 19-Nov-2026)."""
-    async with await connect(settings.database_url) as conn:
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
         auth = await _authenticated(conn, request, settings)
         if auth is None:
             return error_response(AUTH_FAILED)
