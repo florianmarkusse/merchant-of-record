@@ -13,9 +13,9 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 4 are done and on `main`, here and in the conventions.
+Steps 1 to 5a are done and on `main`, here and in the conventions.
 
-**Next: step 5a.** It waits on nothing. Steps 5a to 5c come before 6b step 3,
+**Next: step 5b.** It waits on nothing. Steps 5a to 5c come before 6b step 3,
 so that 6b is written under the rules; the rest runs beside the slices. One
 decision is open: D4 blocks step 16.
 
@@ -29,7 +29,7 @@ No soak has run on step 4 yet. In the first one that has, look at
 `settlement-flow`: its time, and its reach of "a link refused: the payout was
 linked", the rarest of the new milestones (1.8% of 1,865 runs over three
 seeds, but 2 of 602 on one of them, under the 0.5% floor). It does not block
-step 5a.
+step 5b.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -167,12 +167,14 @@ fuzzer.
 Done.
 
 ### 5a. One run on the shared scheduler
-Tier: standard — it uses a built package.
 
-Two of our tasks run on `fuzz_check.postgresql_scheduler`, on
-`tests/cluster.py`'s database (`plan-replay.md`, Parallel runs).
+`tests/concurrent/test_probe_runs.py`: two workers drain the probe flow on
+`fuzz_check.postgresql_scheduler`, on `tests/cluster.py`'s database, and a run
+replays the same steps twice. `mor.db.connect.connect` takes the scheduler's
+`open_connection`. The other concurrent runs still need PostgreSQL's own
+deadlock detector, so `scheduler_reports_deadlocks` waits for 5b.
 
-Done when: the run replays the same steps twice.
+Done.
 
 ### 5b. The shipment run on the scheduler
 Tier: heavy — the deadlock detector, a fake that holds a lock, fuzzer checks.

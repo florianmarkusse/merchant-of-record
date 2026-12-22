@@ -8,7 +8,8 @@ and `postgresql.md`, Parallel Runs; this is how they are met here.
 
 Status (22-Dec-2026): the serial part is built, its ids and tokens drawn
 too (the echo flow's are not), and so is its check. The scheduler is built
-in the conventions and not yet adopted here: step 5a of
+in the conventions, and one run is on it: two workers on the probe flow
+(`tests/concurrent/test_probe_runs.py`). The shipment run follows: step 5b of
 `plan-conventions.md`.
 
 ## Where replay falls short today
@@ -18,7 +19,7 @@ Serial fuzzers:
 - The payment fuzzer's double submit overlaps two connections, whose order
   is the timing's (`plan-conventions.md`, step 5).
 
-Concurrent runs (`tests/concurrent/`):
+The shipment run (`tests/concurrent/run.py`):
 
 - `CONCURRENT_SEED` replays the driver's actions, not the timing. Nothing
   shrinks.
@@ -86,7 +87,9 @@ deadlocks. What is particular here:
   `AsyncConnection.wait` (probed on our psycopg, 30-Nov-2026: a cursor
   subclass saw the `execute` only, `wait` saw it, the commit and both ends
   of `transaction()`). So a test-only subclass overrides `wait`.
-- **How a run gets it:** see the module's docstring.
+- **How a run gets it:** `mor.db.connect.connect` takes the scheduler's
+  `gated_connect` as `open_connection`, and adds our enums and numerics to it
+  as to any other.
 - **Tasks.** The eight workers, the driver and the monitor are the tasks.
   A web request or a fake runs inside the task that called it (in-process
   HTTP), with its own connection; a task whose own two connections block

@@ -30,10 +30,10 @@ The checks that run after every change (ruff, pyright strict, vulture,
 Slice 5 is done, 6a is built and 6b is being built.
 
 First, before 6b step 3: **the shared conventions**
-(`plan-conventions.md`), steps 5a to 5c: the scheduler for parallel runs
-(`plan-replay.md`), which is built in the conventions and not yet adopted
-here. 6b's remaining steps are then written under these rules. Its steps from
-6a on run beside the slices.
+(`plan-conventions.md`), steps 5b and 5c: the shipment run and the other
+races go onto the scheduler for parallel runs (`plan-replay.md`), which two
+workers on the probe flow run on. 6b's remaining steps are then written under
+these rules. The plan's steps from 6a on run beside the slices.
 
 With the scheduler, the **concurrent flow runs** go on
 (`plan-architecture.md` §10, layer 3, `tests/concurrent/`). They show what
