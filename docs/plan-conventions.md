@@ -13,7 +13,8 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-**Next: step 1.** Steps 1 to 5c come before 6b step 3, so that 6b is
+**Next: step 1.** It waits on nothing. Steps 1 and 2 change
+`~/Desktop/conventions` and run in sessions started there. Steps 1 to 5c come before 6b step 3, so that 6b is
 written under the rules; the rest runs beside the slices. Decision D1
 blocks step 7, D2 step 11, D3 steps 7 and 9a, D4 step 16, D5 step 14.
 
@@ -42,6 +43,9 @@ lasting rules are in `AGENTS.md`.
 - Every check is tried by planting what it must catch, in a copy of the
   tree outside the repo. The copy makes a test cluster of its own, to stop
   afterwards; a long run's copy goes on disk (`~/.cache`), not in `/tmp`.
+- The ledger shows five findings a rule. The rest come from `ast-grep scan
+  --config ~/Desktop/conventions/ast-grep/candidates/sgconfig.yml src tests
+  tests_browser scripts`, which leaves out no entry point and no `ignores`.
 - Reach is compared over three seeds or more (`--hypothesis-seed`), old tree
   beside new: one more draw shifts a seed's whole stream.
 - A change to the test setup, the cluster or a fuzzer is timed before it is
@@ -148,7 +152,7 @@ Tier: light — at most 7 sites a rule, each with a shared helper to call.
   `tests/test_typed_checks.py`, from
   `schema_check.postgresql.closed_columns_async` on the migrated database
   (recruitment's test is the example). It was measured on the `public`
-  schema.
+  schema, so plant a closed column read as `str` to see it work here.
 - `typed-codes` (3): a `DialCode` in `mor.ids` for `checkout/addresses.py`
   and `merchants/ship_from.py`.
 - `one-json-reader` (1): `tests/api/test_merchant_api.py:177`.
