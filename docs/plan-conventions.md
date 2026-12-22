@@ -13,16 +13,23 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 3 are done and on `main`, here and in the conventions.
+Steps 1 to 4 are done and on `main`, here and in the conventions.
 
-**Next: step 4.** It waits on nothing. Steps 4 to 5c come before 6b step 3,
+**Next: step 5a.** It waits on nothing. Steps 5a to 5c come before 6b step 3,
 so that 6b is written under the rules; the rest runs beside the slices. One
 decision is open: D4 blocks step 16.
 
 The last soak (22-Dec-2026, on `16e20e9`) passed every target and every
 replay target (logs: `~/.local/state/mor-soak/logs`). Closest to its guard:
-`settlement-flow`, 48 of 60 minutes; steps 4 and 5b add work to flows, so
-they time it again.
+`settlement-flow`, 48 of 60 minutes. Step 4 made it 5% slower (timed alone, two
+seeds of 150 examples), so about 50; step 5b adds work to flows and times it
+again.
+
+No soak has run on step 4 yet. In the first one that has, look at
+`settlement-flow`: its time, and its reach of "a link refused: the payout was
+linked", the rarest of the new milestones (1.8% of 1,865 runs over three
+seeds, but 2 of 602 on one of them, under the 0.5% floor). It does not block
+step 5a.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -53,6 +60,9 @@ lasting rules are in `AGENTS.md`.
   tests_browser scripts`, which leaves out no entry point and no `ignores`.
 - Reach is compared over three seeds or more (`--hypothesis-seed`), old tree
   beside new: one more draw shifts a seed's whole stream.
+- A fuzzer that misses a planted bug is first asked whether its runs reach the
+  state the bug needs: a double match needs two payouts open at once, which
+  the start of the run has to make.
 - A change to the test setup, the cluster or a fuzzer is timed before it is
   kept, the one part alone.
 - A change to `deploy/soak.toml` is tried on the commit, beside the real one:
@@ -147,25 +157,14 @@ Days and moments are written by `conventions_core.dates`, a prod dependency;
 Done.
 
 ### 4. A person's bank link is fuzzed
-Tier: heavy — a money flow, and a new action in a fuzzer near its guard.
 
-`staff_bank.link_entry` is excused from fuzzing as "staff/merchant CRUD
-action", but `bank.matching.link` books a journal entry (`_book_match` calls
-`record_entry`). Only `tests/bank/test_bank.py` covers it.
+`test_settlement_flow_fuzz.py` links credits to payouts as the staff page
+offers them: right or wrong, twice, one credit to two payouts, two credits to
+one payout, and after the rule's own match. `record_entry` is a flow call in
+`tests/test_coverage_ledger.py`, and each staff write says why it needs no
+fuzzer.
 
-- `test_settlement_flow_fuzz.py` gains the action: a person links a drawn
-  unmatched credit to a drawn unmatched payout, also twice, and beside the
-  rule's own match. The model says which pairs may be linked; after the
-  drain, no entry or payout is matched twice and suspense adds up. The page
-  offers the payouts of `bank.review.linkable_payouts`; the write is
-  `bank.matching.link`.
-- `FLOW_CALLS` in `tests/test_coverage_ledger.py` gains `record_entry`, so
-  every function that books is fuzzed or says why not.
-- Give the other five `STAFF_CRUD` entries a reason each: what they write
-  and which constraint makes a second one harmless.
-
-Done when: a planted double match is found within the nightly budget, and
-`settlement-flow` is timed again.
+Done.
 
 ### 5a. One run on the shared scheduler
 Tier: standard — it uses a built package.
