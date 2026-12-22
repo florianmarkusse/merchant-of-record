@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 import httpx2
+from conventions_core.json_utils import get_nested_safe, loads
 from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
@@ -174,7 +175,8 @@ def test_every_failed_authentication_gets_the_same_answer(
         assert len(set(answers)) == 1, answers
         status, content = answers[0]
         assert status == 401
-        assert json.loads(content)["error"]["code"] == "authentication_failed"
+        error_code = get_nested_safe(loads(content), ["error", "code"])
+        assert error_code == "authentication_failed"
 
     asyncio.run(body())
 

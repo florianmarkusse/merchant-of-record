@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Merchant of record for Southeast Asian sellers."
 requires-python = ">=3.14"
 dependencies = [
+    "conventions-core",
     "htpy>=26.5.1",
     "httpx2>=2.16.2",
     "messaging-kit[postgresql]",
@@ -67,7 +68,6 @@ pythonpath = ["."]
 [dependency-groups]
 dev = [
     "ast-grep-cli>=0.51.3",
-    "conventions-core",
     "fuzz-check[postgresql]",
     "hypothesis>=6.170.32",
     "module-state",
@@ -106,7 +106,17 @@ postgresql-kit = { path = "/home/florian/Desktop/conventions/postgresql-kit", ed
 postgresql-test-kit = { path = "/home/florian/Desktop/conventions/postgresql-test-kit", editable = true }
 
 [tool.conventions]
-candidates = ["dataclass-projections"]
+candidates = [
+    "dataclass-projections",
+    "fromisoformat-only-in-dates",
+    "isoformat-only-in-dates",
+    "no-any-annotation",
+    "one-database-connect",
+    "one-json-reader",
+    "rows-converted-in-persistence",
+    "subprocess-through-asyncio",
+    "typed-codes",
+]
 # Where a process step reads the clock and makes its random source, once,
 # and passes them down (the conventions' fuzzing.md, One Clock).
 entry-points = [
@@ -148,7 +158,6 @@ locked-row-made-by-its-lock = [
     "src/mor/payments/attempts.py::record_payment",
 ]
 inline-suppression = [
-    "tests/ledger/test_entry.py::test_naive_or_non_utc_timestamps_are_refused",
     "tests/money/test_amount.py::test_money_refuses_a_float_amount",
 ]
 
@@ -179,6 +188,9 @@ postgresql-connections-are-autocommit = [
 # scripts/ lies outside pyright's run, so its fallback is its only
 # exhaustiveness check: exempt for good.
 no-assert-never-fallback = ["scripts/markets.py"]
+isoformat-only-in-dates = [
+    "src/mor/fakes/echo.py", # goes with the echo flow (6c)
+]
 one-clock-in-python = [
     "src/mor/fakes/echo.py", # goes with the echo flow (6c)
 ]

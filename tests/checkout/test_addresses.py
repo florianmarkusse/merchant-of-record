@@ -5,7 +5,7 @@ from hypothesis import given, strategies
 
 from mor.checkout import addresses
 from mor.checkout.addresses import Address, parse_address
-from mor.ids import CountryCode
+from mor.ids import CountryCode, DialCode
 
 
 OFFERED = frozenset({CountryCode("SG"), CountryCode("TH")})
@@ -35,7 +35,7 @@ def test_an_address_is_tidied_and_its_phone_split_from_its_dial_code() -> None:
     assert parse_address(SG, OFFERED) == Address(
         name="Tan Mei Ling",
         email="mei@example.test",
-        phone_dial_code="+65",
+        phone_dial_code=DialCode("+65"),
         phone_number="91234567",
         line1="1 Example Road, #02-03",
         line2=None,

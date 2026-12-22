@@ -13,7 +13,6 @@ import argparse
 import asyncio
 import os
 import random
-import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,24 +32,35 @@ MARKETS_DIR = Path(__file__).resolve().parents[3] / "docs" / "markets"
 LOADER = Actor(ActorKind.SYSTEM, "markets.load")
 
 
-def git_version(directory: Path) -> str:
-    """The commit the files come from, or `unknown` outside a git checkout."""
+async def _git(directory: Path, *arguments: str) -> str | None:
+    """What git prints for the checkout around `directory`, or None if it
+    fails or is not installed."""
     try:
-        commit = subprocess.run(
-            ["git", "-C", str(directory), "rev-parse", "--short", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        dirty = subprocess.run(
-            ["git", "-C", str(directory), "status", "--porcelain", "--", "."],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except OSError, subprocess.CalledProcessError:
+        child = await asyncio.create_subprocess_exec(
+            "git",
+            "-C",
+            str(directory),
+            *arguments,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+    except OSError:
+        return None
+    output, _ = await child.communicate()
+    if child.returncode != 0:
+        return None
+    return output.decode().strip()
+
+
+async def git_version(directory: Path) -> str:
+    """The commit the files come from, or `unknown` outside a git checkout."""
+    commit = await _git(directory, "rev-parse", "--short", "HEAD")
+    if commit is None:
         return "unknown"
-    return f"{commit}+uncommitted" if dirty else commit
+    changes = await _git(directory, "status", "--porcelain", "--", ".")
+    if changes is None:
+        return "unknown"
+    return f"{commit}+uncommitted" if changes else commit
 
 
 async def _main(directory: Path, write: bool) -> int:
@@ -76,7 +86,7 @@ async def _main(directory: Path, write: bool) -> int:
             _print_changes(changes, previous is not None)
             print("dry run: run again with --write to load")
             return 0
-        version = git_version(directory)
+        version = await git_version(directory)
         async with transaction(conn):
             result = await load_market(
                 conn, market, version, LOADER, datetime.now(UTC), random.SystemRandom()

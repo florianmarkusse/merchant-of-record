@@ -30,6 +30,8 @@ from enum import StrEnum
 from fractions import Fraction
 from typing import Literal
 
+from conventions_core.dates import nato_minute
+
 from mor.carriers.records import (
     FinishedLookup,
     OwnPrice,
@@ -39,7 +41,6 @@ from mor.carriers.records import (
     PriceQuestion,
     PriceState,
 )
-from mor.dates import format_moment
 from mor.ids import CountryCode, GroupCode, ServiceCode, ShippingPriceLookupId
 from mor.markets.changes import decimal_text, percent_text
 from mor.markets.fx import FxMissing, convert_minor
@@ -537,7 +538,7 @@ def _from_carrier(
     code = route_key(route)
     assert latest.price is not None, "an answered lookup has its price"
     carrier_currency = latest.price.total.currency
-    asked = f"the carrier's price, asked {format_moment(latest.finished_at)}"
+    asked = f"the carrier's price, asked {nato_minute(latest.finished_at)}"
     parts: list[ShipPart] = []
     for part in latest.price.parts:
         exact = convert_minor(

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from conventions_core.dates import rfc3339_seconds
 from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
@@ -140,6 +141,7 @@ async def _fault(setup: Setup, fault: str) -> None:
 
 
 async def _carrier_rate(setup: Setup, valid_until: datetime | None) -> None:
+    until = None if valid_until is None else rfc3339_seconds(valid_until)
     response = await setup.wired.control.post(
         "http://mor/_fake/carrier/rates",
         json={
@@ -150,7 +152,7 @@ async def _carrier_rate(setup: Setup, valid_until: datetime | None) -> None:
             "per_kg_minor": 1000,
             "fuel_bp": 5000,
             "surcharge_minor": 0,
-            "valid_until": None if valid_until is None else valid_until.isoformat(),
+            "valid_until": until,
         },
     )
     assert response.status_code == 204

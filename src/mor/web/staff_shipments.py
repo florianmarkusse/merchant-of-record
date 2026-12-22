@@ -17,12 +17,12 @@ from datetime import datetime
 from urllib.parse import urlencode
 
 import htpy
+from conventions_core.dates import nato_minute
 from postgresql_kit.connection import transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
-from mor.dates import format_moment
 from mor.db.connect import connect
 from mor.public_ids import order_public_id, parse_shipment_id, shipment_public_id
 from mor.shipments.flow import (
@@ -120,7 +120,7 @@ def _table(shipments: list[ShipmentSummary]) -> htpy.Node:
                 htpy.td[shipment.tracking_number or ""],
                 htpy.td[shipment.tracking_status.value],
                 htpy.td(class_="num")[str(shipment.book_requests)],
-                htpy.td[format_moment(shipment.updated_at)],
+                htpy.td[nato_minute(shipment.updated_at)],
                 htpy.td[_action(shipment)],
             ]
         )

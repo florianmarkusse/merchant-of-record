@@ -704,6 +704,7 @@ name = "mor"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "conventions-core" },
     { name = "htpy" },
     { name = "httpx2" },
     { name = "messaging-kit", extra = ["postgresql"] },
@@ -720,7 +721,6 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "ast-grep-cli" },
-    { name = "conventions-core" },
     { name = "fuzz-check", extra = ["postgresql"] },
     { name = "hypothesis" },
     { name = "module-state" },
@@ -738,6 +738,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "conventions-core", editable = "/home/florian/Desktop/conventions/conventions-core" },
     { name = "htpy", specifier = ">=26.5.1" },
     { name = "httpx2", specifier = ">=2.16.2" },
     { name = "messaging-kit", extras = ["postgresql"], editable = "/home/florian/Desktop/conventions/messaging-kit" },
@@ -754,7 +755,6 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "ast-grep-cli", specifier = ">=0.51.3" },
-    { name = "conventions-core", editable = "/home/florian/Desktop/conventions/conventions-core" },
     { name = "fuzz-check", extras = ["postgresql"], editable = "/home/florian/Desktop/conventions/fuzz-check" },
     { name = "hypothesis", specifier = ">=6.170.32" },
     { name = "module-state", editable = "/home/florian/Desktop/conventions/module-state" },

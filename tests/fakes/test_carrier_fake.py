@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import httpx2
 import msgspec
 
+from mor.dates import parse_instant
 from mor.fakes.carrier import (
     SIGNATURE_HEADER,
     FatWebhook,
@@ -126,7 +127,9 @@ def test_a_label_plays_its_script_one_event_at_a_time(database_url: str) -> None
         occurred: list[datetime] = []
         for event in page.json()["events"]:
             codes.append(event["code"])
-            occurred.append(datetime.fromisoformat(event["occurred_at"]))
+            moment = parse_instant(event["occurred_at"])
+            assert moment is not None, event
+            occurred.append(moment)
         assert codes == [
             "picked_up",
             "in_transit",

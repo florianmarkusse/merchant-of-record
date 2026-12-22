@@ -14,9 +14,9 @@ from fractions import Fraction
 from urllib.parse import urlencode
 
 import htpy
+from conventions_core.dates import iso_day, nato_date, nato_minute
 
 from mor.carriers.records import PriceQuestion
-from mor.dates import format_day, format_moment
 from mor.ids import CarrierCode
 from mor.markets.records import Collector, Country, Standing
 from mor.markets.rules import (
@@ -573,7 +573,7 @@ def _option_href(view: QuoteView, key: str) -> str:
     for name, value in view.fields.items():
         if name != "option" and value:
             params[name] = value
-    params["on"] = view.on.isoformat()
+    params["on"] = iso_day(view.on)
     params["option"] = key
     return f"{PAGE}?{urlencode(params)}"
 
@@ -583,7 +583,7 @@ def _option_tags(option: ShippingOption) -> list[htpy.Node]:
     if option.fuel_stale_since is not None:
         tags.append(
             htpy.span(class_="tag warn")[
-                f"fuel rate ended {format_day(option.fuel_stale_since)}"
+                f"fuel rate ended {nato_date(option.fuel_stale_since)}"
             ]
         )
     if option.standing == Standing.PLACEHOLDER:
@@ -591,7 +591,7 @@ def _option_tags(option: ShippingOption) -> list[htpy.Node]:
     if option.live is not None:
         tags.append(
             htpy.span(class_="tag")[
-                f"carrier's price, used until {format_moment(option.live.usable_until)}"
+                f"carrier's price, used until {nato_minute(option.live.usable_until)}"
             ]
         )
         if option.live.own is not None:

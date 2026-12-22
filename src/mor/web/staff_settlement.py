@@ -26,13 +26,13 @@ from urllib.parse import urlencode
 
 import htpy
 import msgspec
+from conventions_core.dates import nato_date, nato_minute
 from postgresql_kit.connection import transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 import mor.bank.matching
 from mor.audit import Actor, ActorKind
-from mor.dates import format_day, format_moment
 from mor.db.connect import connect
 from mor.ids import PspAccountId, SettlementExceptionId, SettlementPayoutId
 from mor.money.amount import Money
@@ -146,7 +146,7 @@ def _in_bank(account_id: PspAccountId, payout: PayoutRow) -> htpy.Node:
     with its note form."""
     if payout.arrived_minor is None or payout.arrived_on is None:
         return htpy.span(class_="muted")["not yet"]
-    arrived = f"on {format_day(payout.arrived_on)}"
+    arrived = f"on {nato_date(payout.arrived_on)}"
     if payout.arrived_minor != payout.net_minor:
         arrived += (
             f", {_money(payout.arrived_minor, payout.currency)}: off by"
@@ -155,7 +155,7 @@ def _in_bank(account_id: PspAccountId, payout: PayoutRow) -> htpy.Node:
     if not payout_flagged(payout):
         return arrived
     if payout.note is not None:
-        when = "" if payout.noted_at is None else format_moment(payout.noted_at)
+        when = "" if payout.noted_at is None else nato_minute(payout.noted_at)
         return [arrived, htpy.div[f"{payout.note} ({payout.noted_by}, {when})"]]
     return [
         htpy.strong[f"flagged: {arrived}"],
@@ -179,7 +179,7 @@ def _payout_rows(
         return htpy.p(class_="muted")["No payouts read yet."]
     rows: list[htpy.Node] = []
     for payout in payouts:
-        booked = "—" if payout.booked_at is None else format_moment(payout.booked_at)
+        booked = "—" if payout.booked_at is None else nato_minute(payout.booked_at)
         match payout.reconciliation:
             case Reconciliation.BALANCED:
                 state: htpy.Node = "adds up"
@@ -192,7 +192,7 @@ def _payout_rows(
             htpy.tr[
                 htpy.td[payout.vendor_payout_id],
                 htpy.td(class_="num")[_money(payout.net_minor, payout.currency)],
-                htpy.td[format_moment(payout.paid_out_at)],
+                htpy.td[nato_minute(payout.paid_out_at)],
                 htpy.td(class_="num")[f"{payout.booked_lines} of {payout.lines}"],
                 htpy.td[state],
                 htpy.td[booked],
@@ -244,14 +244,14 @@ def _exception_rows(account_id: PspAccountId, found: list[ExceptionRow]) -> htpy
                 htpy.button(type="submit")["Resolve"],
             ]
         else:
-            when = "" if row.resolved_at is None else format_moment(row.resolved_at)
+            when = "" if row.resolved_at is None else nato_minute(row.resolved_at)
             outcome = htpy.span[f"{row.note} ({row.resolved_by}, {when})"]
         rows.append(
             htpy.tr[
                 htpy.td[row.kind],
                 htpy.td[row.vendor_ref],
                 htpy.td[row.detail],
-                htpy.td[format_moment(row.created_at)],
+                htpy.td[nato_minute(row.created_at)],
                 htpy.td[outcome],
             ]
         )
@@ -280,7 +280,7 @@ def _unmatched_rows(unmatched: list[UnmatchedEvent]) -> htpy.Node:
             htpy.tr[
                 htpy.td[event.vendor_event_id],
                 htpy.td[event.reference],
-                htpy.td[format_moment(event.recorded_at)],
+                htpy.td[nato_minute(event.recorded_at)],
             ]
         )
     return htpy.div(class_="scroll")[

@@ -19,13 +19,13 @@ from pathlib import Path
 import httpx2
 import messaging_kit.postgresql
 import watchfiles
+from conventions_core.dates import nato_minute
 from messaging_kit.outcome import Failed, Ran, RunResult, Skipped
 from messaging_kit.timing import idle_wait
 from postgresql_kit.connection import transaction
 from watchfiles import PythonFilter
 
 from mor.config import Environment, Settings, load_settings
-from mor.dates import format_moment
 from mor.db.connect import Connection, connect
 from mor.messaging import consumers
 from mor.messaging.delivery import Candidate
@@ -154,7 +154,7 @@ async def run_worker(settings: Settings) -> None:
             ran = False
             for result in results:
                 if isinstance(result, Failed):
-                    retry_at = format_moment(result.not_before)
+                    retry_at = nato_minute(result.not_before)
                     print(f"failed: {result.error}; retry at {retry_at}")
                 if isinstance(result, Ran):
                     ran = True

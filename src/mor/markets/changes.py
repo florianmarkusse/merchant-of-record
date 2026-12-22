@@ -11,7 +11,8 @@ from datetime import date
 from enum import StrEnum
 from fractions import Fraction
 
-from mor.dates import format_day
+from conventions_core.dates import nato_date
+
 from mor.ids import CountryCode, GroupCode
 from mor.markets.records import (
     Base,
@@ -170,7 +171,7 @@ def _fee_key(row: FeeRule) -> Hashable:
     place = "default"
     if row.scope is not None:
         place = row.scope.country or row.scope.group or ""
-    return f"{row.component.value} {place} from {format_day(row.effective_from)}"
+    return f"{row.component.value} {place} from {nato_date(row.effective_from)}"
 
 
 def _category_key(row: Category) -> Hashable:
@@ -199,7 +200,7 @@ def _hs_key(rate: HsRate) -> Hashable:
     agreement = rate.preference.agreement if rate.preference else "standard"
     started = ""
     if rate.effective_from is not None:
-        started = f" from {format_day(rate.effective_from)}"
+        started = f" from {nato_date(rate.effective_from)}"
     return (
         f"{place}, HS {rate.hs_prefix}, {rate.charge.value}, {origin},"
         f" {agreement}{started}"
@@ -215,7 +216,7 @@ def _landed_key(rate: LandedRate) -> Hashable:
     category = rate.category or "every category"
     started = ""
     if rate.effective_from is not None:
-        started = f" from {format_day(rate.effective_from)}"
+        started = f" from {nato_date(rate.effective_from)}"
     return (
         f"{place}, {category}, {rate.charge.value}, {rate.collector.value},"
         f" {rate.band.value}{started}"
@@ -486,7 +487,7 @@ def value_text(value: object) -> str:
         case Fraction():
             return decimal_text(value)
         case date():
-            return format_day(value)
+            return nato_date(value)
         case Limit(amount=amount, basis=basis):
             return f"{value_text(amount)} on {basis.value}"
         case Percent(rate=rate, base=base):

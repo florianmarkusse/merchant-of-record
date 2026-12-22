@@ -7,8 +7,8 @@ from datetime import date
 from pathlib import Path
 
 import htpy
+from conventions_core.dates import iso_day, nato_date
 
-from mor.dates import format_day
 from mor.money.amount import Money, format_major
 
 
@@ -94,6 +94,6 @@ def day_input(day: date, name: str = "on") -> htpy.Element:
     change, and sends ISO 8601. The day shown is rendered here, so pages
     that update live (`data-live`) swap it in with the rest."""
     return htpy.span(class_="day")[
-        htpy.input(type="date", name=name, value=day.isoformat()),
-        htpy.span(id=f"{name}-day", class_="day-text", data_live="")[format_day(day)],
+        htpy.input(type="date", name=name, value=iso_day(day)),
+        htpy.span(id=f"{name}-day", class_="day-text", data_live="")[nato_date(day)],
     ]

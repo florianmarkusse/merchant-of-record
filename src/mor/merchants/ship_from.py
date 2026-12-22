@@ -11,7 +11,7 @@ from psycopg.rows import class_row
 from mor.audit import Actor
 from mor.checkout.addresses import Address
 from mor.db.connect import Connection
-from mor.ids import CountryCode, MerchantId, MerchantShipFromId, new_uuid7
+from mor.ids import CountryCode, DialCode, MerchantId, MerchantShipFromId, new_uuid7
 from mor.markets.records import MarketSet
 from mor.merchants.store import lock_merchant
 
@@ -22,7 +22,7 @@ class ShipFrom:
     merchant_id: MerchantId
     name: str
     email: str
-    phone_dial_code: str
+    phone_dial_code: DialCode
     phone_number: str
     line1: str
     line2: str | None

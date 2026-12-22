@@ -7,11 +7,11 @@ and nothing here needs it."""
 from datetime import datetime
 
 import htpy
+from conventions_core.dates import nato_minute
 
 from mor.checkout.quotes import MadeQuote, RefusedQuote, StoredQuote
 from mor.checkout.records import CheckoutSession
 from mor.checkout.sessions import SessionSummary
-from mor.dates import format_moment
 from mor.ids import CountryCode
 from mor.money.amount import Money
 from mor.orders.store import Order
@@ -37,7 +37,7 @@ def render_sessions_page(rows: list[SessionSummary], now: datetime) -> str:
                 htpy.td[row.state],
                 htpy.td[row.country or ""],
                 htpy.td[str(row.open_waits) if row.open_waits else ""],
-                htpy.td[format_moment(row.created_at)],
+                htpy.td[nato_minute(row.created_at)],
             ]
         )
     table: htpy.Node = htpy.p(class_="muted")["No sessions yet."]
@@ -61,7 +61,7 @@ def render_sessions_page(rows: list[SessionSummary], now: datetime) -> str:
         ("table_filter.js",),
         htpy.h1["Checkout sessions"],
         htpy.p(class_="muted")[
-            f"The newest first, as of {format_moment(now)}. A session is"
+            f"The newest first, as of {nato_minute(now)}. A session is"
             " waiting on lookups while its quote's inputs are being fetched."
         ],
         table,
@@ -121,8 +121,8 @@ def _made(quote: MadeQuote) -> htpy.Node:
         notes.append(htpy.li[f"placeholder: {placeholder}"])
     return htpy.div[
         htpy.p[
-            f"Made {format_moment(quote.made_at)}, held until"
-            f" {format_moment(quote.valid_until)}; load {quote.load_id}; inputs:"
+            f"Made {nato_minute(quote.made_at)}, held until"
+            f" {nato_minute(quote.valid_until)}; load {quote.load_id}; inputs:"
             f" {len(quote.inputs.duty_lookups)} duty lookups,"
             f" {len(quote.inputs.price_lookups)} carrier prices."
         ],
@@ -133,7 +133,7 @@ def _made(quote: MadeQuote) -> htpy.Node:
 
 def _refused(quote: RefusedQuote) -> htpy.Node:
     return htpy.p[
-        f"Refused {format_moment(quote.made_at)}: {quote.code}, {quote.message}"
+        f"Refused {nato_minute(quote.made_at)}: {quote.code}, {quote.message}"
     ]
 
 
@@ -145,7 +145,7 @@ def _attempts(attempts: list[Attempt], account_names: dict[str, str]) -> htpy.No
     for attempt in reversed(attempts):
         rows.append(
             htpy.tr[
-                htpy.td[format_moment(attempt.created_at)],
+                htpy.td[nato_minute(attempt.created_at)],
                 htpy.td[attempt.method.value],
                 htpy.td(class_="num")[money_text(attempt.amount)],
                 htpy.td[attempt.state.value],
@@ -178,7 +178,7 @@ def _order(order: Order | None, invoice_number: str | None) -> htpy.Node:
         htpy.a(href=f"/o/{order.buyer_token}", rel="noreferrer")[
             order_public_id(order.id)
         ],
-        f", paid {format_moment(order.paid_at)}; invoice"
+        f", paid {nato_minute(order.paid_at)}; invoice"
         f" {invoice_number or 'not issued yet'}.",
     ]
 
@@ -223,8 +223,8 @@ def render_session_page(
         htpy.h1[f"Session {session_id}"],
         htpy.p[
             f"{merchant_name}; {session.state.value}; created"
-            f" {format_moment(session.created_at)}, expires"
-            f" {format_moment(session.expires_at)}."
+            f" {nato_minute(session.created_at)}, expires"
+            f" {nato_minute(session.expires_at)}."
         ],
         htpy.ul[lines],
         _order(order, invoice_number),

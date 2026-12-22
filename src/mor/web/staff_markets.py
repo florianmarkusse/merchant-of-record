@@ -30,6 +30,7 @@ from fractions import Fraction
 from urllib.parse import urlencode
 
 import msgspec
+from conventions_core.dates import parse_iso_day
 from postgresql_kit.connection import transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
@@ -123,10 +124,10 @@ FIELDS = (
 def _day(text: str | None, default: date) -> date:
     if text is None:
         return default
-    try:
-        return date.fromisoformat(text)
-    except ValueError:
+    day = parse_iso_day(text)
+    if day is None:
         return default
+    return day
 
 
 @dataclass(frozen=True)

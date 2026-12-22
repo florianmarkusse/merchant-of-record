@@ -8,10 +8,10 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 import htpy
+from conventions_core.dates import nato_date, nato_minute
 
 from mor.carriers.prices import LivePriceRow
 from mor.carriers.records import PriceState
-from mor.dates import format_day, format_moment
 from mor.duties.lookups import Agreement, AnswerRow
 from mor.markets.changes import percent_text, value_text
 from mor.markets.records import LandedRate, MarketSet, MarketStatus
@@ -96,7 +96,7 @@ def _answers_table(rows: list[AnswerRow]) -> htpy.Node:
                 htpy.td[f"{row.vendor}: {said}"],
                 htpy.td[ours],
                 htpy.td[COMPARISON_WORDS[row.comparison]],
-                htpy.td[format_moment(row.answered_at)],
+                htpy.td[nato_minute(row.answered_at)],
             ]
         )
     return [
@@ -162,7 +162,7 @@ def _prices_table(rows: list[LivePriceRow], now: datetime) -> htpy.Node:
             said = f"{said}: {row.detail}"
         until = ""
         if row.usable_until is not None:
-            until = format_moment(row.usable_until)
+            until = nato_minute(row.usable_until)
             if row.usable_until <= now:
                 until += " (expired)"
         lines.append(
@@ -183,7 +183,7 @@ def _prices_table(rows: list[LivePriceRow], now: datetime) -> htpy.Node:
                     "" if difference is None else money_text(difference)
                 ],
                 htpy.td[
-                    "" if row.finished_at is None else format_moment(row.finished_at)
+                    "" if row.finished_at is None else nato_minute(row.finished_at)
                 ],
                 htpy.td[until],
                 htpy.td(class_="num")[str(row.calls)],
@@ -260,7 +260,7 @@ def _rate_text(rate: LandedRate) -> str:
         band = f"{band} {value_text(rate.limit)}"
     started = ""
     if rate.effective_from is not None:
-        started = f", from {format_day(rate.effective_from)}"
+        started = f", from {nato_date(rate.effective_from)}"
     return (
         f"{rate.charge.value}: {value_text(rate.amount)}, {rate.collector.value},"
         f" {band} [{place}, {rate.status.value}{started}]"
@@ -274,7 +274,7 @@ def _loads_table(loads: list[LoadRow]) -> htpy.Node:
     for index, load in enumerate(loads):
         rows.append(
             htpy.tr[
-                htpy.td[format_moment(load.loaded_at)],
+                htpy.td[nato_minute(load.loaded_at)],
                 htpy.td[htpy.code[load.git_commit]],
                 htpy.td[htpy.code[str(load.id)]],
                 htpy.td[htpy.span(class_="tag good")["in force"] if index == 0 else ""],
@@ -362,7 +362,7 @@ def render_data_page(view: DataView) -> str:
         _loads_table(view.loads),
         htpy.h2["What the newest load changed"],
         _changes(view),
-        htpy.h2[f"Countries on {format_day(view.on)}"],
+        htpy.h2[f"Countries on {nato_date(view.on)}"],
         _filter_form(view),
         htpy.p(class_="muted")[
             "Researched countries only. Open means a quote may be made; the"

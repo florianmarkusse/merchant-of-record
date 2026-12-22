@@ -14,12 +14,12 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import htpy
+from conventions_core.dates import nato_minute, rfc3339_seconds
 
 from mor.checkout import addresses
 from mor.checkout.addresses import Address, AddressError, AddressErrors
 from mor.checkout.quotes import MadeQuote, RefusedQuote, StoredOption
 from mor.checkout.records import CheckoutSession, SessionState
-from mor.dates import format_moment
 from mor.entity import ENTITY
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -312,8 +312,8 @@ def _quote(view: BuyerView, quote: MadeQuote) -> htpy.Node:
     if held:
         until = htpy.p[
             "This price is held until ",
-            htpy.time(datetime=quote.valid_until.isoformat())[
-                format_moment(quote.valid_until)
+            htpy.time(datetime=rfc3339_seconds(quote.valid_until))[
+                nato_minute(quote.valid_until)
             ],
             ". Nothing more is due on delivery.",
         ]
@@ -404,8 +404,8 @@ def _paying(view: BuyerView, attempt: Attempt | None) -> htpy.Node:
     if action.expires_at is not None:
         expiry = htpy.p[
             "This code works until ",
-            htpy.time(datetime=action.expires_at.isoformat())[
-                format_moment(action.expires_at)
+            htpy.time(datetime=rfc3339_seconds(action.expires_at))[
+                nato_minute(action.expires_at)
             ],
             ".",
         ]
@@ -512,7 +512,7 @@ def address_values(address: Address) -> dict[str, str]:
     return {
         addresses.NAME: address.name,
         addresses.EMAIL: address.email,
-        addresses.DIAL_CODE: address.phone_dial_code,
+        addresses.DIAL_CODE: str(address.phone_dial_code),
         addresses.PHONE: address.phone_number,
         addresses.LINE1: address.line1,
         addresses.LINE2: address.line2 or "",

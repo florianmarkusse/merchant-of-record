@@ -16,13 +16,13 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from mor.ids import CountryCode
+from mor.ids import CountryCode, DialCode
 
 
 @dataclass(frozen=True, kw_only=True)
 class AddressRule:
     country: CountryCode
-    dial_code: str  # the default shown for the phone
+    dial_code: DialCode  # the default shown for the phone
     postcode: re.Pattern[str] | None  # None: the country has none we ask for
     postcode_required: bool
     region_required: bool  # a province or state on the label
@@ -35,42 +35,42 @@ class AddressRule:
 ADDRESS_RULES = (
     AddressRule(
         country=CountryCode("SG"),
-        dial_code="+65",
+        dial_code=DialCode("+65"),
         postcode=re.compile(r"^\d{6}$"),
         postcode_required=True,
         region_required=False,
     ),
     AddressRule(
         country=CountryCode("MY"),
-        dial_code="+60",
+        dial_code=DialCode("+60"),
         postcode=re.compile(r"^\d{5}$"),
         postcode_required=True,
         region_required=True,
     ),
     AddressRule(
         country=CountryCode("TH"),
-        dial_code="+66",
+        dial_code=DialCode("+66"),
         postcode=re.compile(r"^\d{5}$"),
         postcode_required=True,
         region_required=True,
     ),
     AddressRule(
         country=CountryCode("ID"),
-        dial_code="+62",
+        dial_code=DialCode("+62"),
         postcode=re.compile(r"^\d{5}$"),
         postcode_required=True,
         region_required=True,
     ),
     AddressRule(
         country=CountryCode("PH"),
-        dial_code="+63",
+        dial_code=DialCode("+63"),
         postcode=re.compile(r"^\d{4}$"),
         postcode_required=True,
         region_required=True,
     ),
     AddressRule(
         country=CountryCode("VN"),
-        dial_code="+84",
+        dial_code=DialCode("+84"),
         postcode=re.compile(r"^\d{6}$"),
         postcode_required=False,
         region_required=True,
@@ -89,7 +89,7 @@ def address_rule(country: CountryCode) -> AddressRule | None:
 class Address:
     name: str
     email: str
-    phone_dial_code: str  # "+66"
+    phone_dial_code: DialCode  # "+66"
     phone_number: str  # digits only, without the trunk 0
     line1: str
     line2: str | None
@@ -152,15 +152,15 @@ def parse_address(
     if email and EMAIL not in errors and (len(email) > 254 or not _EMAIL.match(email)):
         errors[EMAIL] = "email"
 
-    dial_code = texts[DIAL_CODE] or (rule.dial_code if rule is not None else "")
+    dial_text = texts[DIAL_CODE] or (str(rule.dial_code) if rule is not None else "")
     number = re.sub(r"[\s.()-]", "", texts[PHONE])
-    if number.startswith(dial_code) and dial_code:
-        number = number.removeprefix(dial_code)
+    if number.startswith(dial_text) and dial_text:
+        number = number.removeprefix(dial_text)
     number = number.removeprefix("0")  # the trunk prefix of a national number
     # Without a country there is no dial code to check against: the
     # country's own error says what to fix first.
-    if texts[PHONE] and PHONE not in errors and dial_code:
-        if not _DIAL_CODE.match(dial_code) or not _PHONE_DIGITS.match(number):
+    if texts[PHONE] and PHONE not in errors and dial_text:
+        if not _DIAL_CODE.match(dial_text) or not _PHONE_DIGITS.match(number):
             errors[PHONE] = "phone"
 
     postcode = texts[POSTCODE].replace(" ", "") or None
@@ -180,7 +180,7 @@ def parse_address(
     return Address(
         name=texts[NAME],
         email=email,
-        phone_dial_code=dial_code,
+        phone_dial_code=DialCode(dial_text),
         phone_number=number,
         line1=texts[LINE1],
         line2=texts[LINE2] or None,

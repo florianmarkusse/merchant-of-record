@@ -78,6 +78,7 @@ import htpy
 import httpx2
 import msgspec
 import psycopg
+from conventions_core.dates import rfc3339_seconds
 from postgresql_kit.connection import connect, transaction
 from postgresql_kit.rows import fetch_all, has_row, maybe_value, one_value
 from psycopg.rows import TupleRow, class_row
@@ -1581,7 +1582,7 @@ async def handle_get_file(request: Request, database_url: str, hang: Hang) -> Re
                 line.gross_minor,
                 line.fee_minor,
                 line.gross_minor - line.fee_minor,
-                batch.paid_out_at.isoformat(),
+                rfc3339_seconds(batch.paid_out_at),
             ]
         )
     # The payout last, as Adyen's MerchantPayout row.
@@ -1597,7 +1598,7 @@ async def handle_get_file(request: Request, database_url: str, hang: Hang) -> Re
             "",
             "",
             batch.net_minor,
-            batch.paid_out_at.isoformat(),
+            rfc3339_seconds(batch.paid_out_at),
         ]
     )
     if fault == "timeout_after_work":

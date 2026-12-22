@@ -596,7 +596,8 @@ merchant ourselves until the dashboard exists.
 - msgspec's decode errors map onto `invalid_request` and name the field
   (`param`).
 - Every machine-read time is RFC 3339 in UTC with the offset written, to
-  the second (`2026-11-18T09:30:00Z`), through `mor.dates.format_instant`.
+  the second (`2026-11-18T09:30:00Z`), through
+  `conventions_core.dates.rfc3339_seconds`.
 
 **Ids in the API.** The prefix plus the uuid7 in hex: `cs_…` for sessions
 and `mer_…` for merchants. The database keeps the uuid. The ids are

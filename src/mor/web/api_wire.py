@@ -14,6 +14,7 @@ from enum import StrEnum
 from typing import Annotated, Literal
 
 import msgspec
+from conventions_core.dates import rfc3339_seconds
 from msgspec import Meta
 from starlette.responses import Response
 
@@ -30,7 +31,6 @@ from mor.checkout.records import (
     SessionState,
     SoldLine,
 )
-from mor.dates import format_instant
 from mor.ids import (
     CarrierCode,
     CountryCode,
@@ -441,7 +441,7 @@ def quote_out(stored: StoredQuote) -> QuoteOut:
                 id=quote_id,
                 state=QuoteState.MADE,
                 currency=stored.currency,
-                valid_until=format_instant(stored.valid_until),
+                valid_until=rfc3339_seconds(stored.valid_until),
                 options=options,
                 refusal=None,
             )
@@ -482,7 +482,7 @@ def session_out(
     quote: StoredQuote | None,
     order_id: OrderId | None,
 ) -> bytes:
-    """A session as the API shows it; times through `format_instant`."""
+    """A session as the API shows it; times through `rfc3339_seconds`."""
     session_id = session_public_id(session.id)
     lines = _lines_out(session.lines)
     parcel = session.parcel
@@ -492,8 +492,8 @@ def session_out(
         merchant=merchant_public_id(session.merchant_id),
         state=session.state,
         url=f"{self_url}/c/{session_id}",
-        created_at=format_instant(session.created_at),
-        expires_at=format_instant(session.expires_at),
+        created_at=rfc3339_seconds(session.created_at),
+        expires_at=rfc3339_seconds(session.expires_at),
         merchant_reference=session.merchant_reference,
         return_url=session.return_url,
         cancel_url=session.cancel_url,
@@ -640,7 +640,7 @@ def order_out(
         checkout_session=session_public_id(order.session_id),
         merchant_reference=session.merchant_reference,
         state=OrderState.PAID,
-        paid_at=format_instant(order.paid_at),
+        paid_at=rfc3339_seconds(order.paid_at),
         total=money_out(Money(option.total_minor, quote.currency)),
         lines=_lines_out(session.lines),
         shipping=ShippingOut(

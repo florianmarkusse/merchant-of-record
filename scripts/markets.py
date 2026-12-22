@@ -1,6 +1,10 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["htpy==25.8.1", "openpyxl==3.1.5"]
+# dependencies = ["conventions-core", "htpy==25.8.1", "openpyxl==3.1.5"]
+#
+# [tool.uv.sources.conventions-core]
+# path = "/home/florian/Desktop/conventions/conventions-core"
+# editable = true
 # ///
 # pyright: strict
 """Check the markets research tables and build their views.
@@ -23,6 +27,7 @@ from pathlib import Path
 from typing import Literal, assert_never
 
 import htpy
+from conventions_core.dates import nato_date, parse_iso_day
 from openpyxl import Workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -855,9 +860,7 @@ def check_dates(table: str, i: int, row: Row, columns: Iterable[str]) -> list[st
         if not DATE.match(value):
             errors.append(f"{where(table, i)}: {column} {value!r} is not YYYY-MM-DD")
             continue
-        try:
-            date.fromisoformat(value)
-        except ValueError:
+        if parse_iso_day(value) is None:
             errors.append(f"{where(table, i)}: {column} {value!r} is not a real date")
     return errors
 
@@ -1900,34 +1903,24 @@ def discount_text(discount: Discount) -> str:
             assert_never(discount.kind)
 
 
-MONTHS = (
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-)
+def checked_day(iso: str) -> date:
+    """An ISO day the tables or this file hold; another text is a bug."""
+    day = parse_iso_day(iso)
+    assert day is not None, f"{iso!r} is not a day"
+    return day
 
 
 def date_text(iso: str) -> str:
     """An ISO date as people read it: 14-Nov-2026 ("" stays "")."""
     if not iso:
         return ""
-    day = date.fromisoformat(iso)
-    return f"{day.day:02d}-{MONTHS[day.month - 1]}-{day.year}"
+    return nato_date(checked_day(iso))
 
 
 def ended_on(card: Row, today: date) -> str | None:
     """The date a card stopped applying, when that is before today."""
     for column in ("valid_until", "effective_to"):
-        if card[column] and date.fromisoformat(card[column]) < today:
+        if card[column] and checked_day(card[column]) < today:
             return card[column]
     return None
 
@@ -2223,7 +2216,7 @@ def todo_items(data: Data, today: date) -> list[TodoItem]:
         if not is_open(question):
             continue
         due = question["due_on"]
-        overdue = bool(due) and date.fromisoformat(due) < today
+        overdue = bool(due) and checked_day(due) < today
         items.append(TodoItem(question, waiting.get(question["question"], 0), overdue))
     items.sort(key=lambda item: urgency(item.question))
     return items
@@ -3329,7 +3322,7 @@ def build_html(data: Data, today: date) -> str:
             htpy.main[
                 htpy.h1["Markets and logistics data"],
                 htpy.p(class_="muted")[
-                    f"Generated {date_text(today.isoformat())} from "
+                    f"Generated {nato_date(today)} from "
                     "docs/markets/*.csv by scripts/markets.py. "
                     "Do not edit this page; edit the CSVs. "
                     "Origin: Vietnam. Plan: docs/plan-markets-data.md."
@@ -3427,7 +3420,7 @@ def sheet_readme(book: Workbook, today: date) -> None:
     sheet.append(
         [
             (
-                f"Generated {date_text(today.isoformat())} from docs/markets/*.csv "
+                f"Generated {nato_date(today)} from docs/markets/*.csv "
                 "(scripts/markets.py). The CSVs in the repo are the source of truth."
             )
         ]

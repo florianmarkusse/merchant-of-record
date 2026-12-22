@@ -76,6 +76,7 @@ import htpy
 import httpx2
 import msgspec
 import psycopg
+from conventions_core.dates import rfc3339_seconds
 from postgresql_kit.connection import connect, transaction
 from postgresql_kit.rows import fetch_all, fetch_one, has_row, maybe_value, one_value
 from psycopg.rows import TupleRow, class_row
@@ -490,12 +491,13 @@ async def handle_ask(
     rendered: list[dict[str, str | int]] = []
     for kind, name, amount in parts:
         rendered.append({"kind": kind, "name": name, "amount_minor": amount})
+    until = None if valid_until is None else rfc3339_seconds(valid_until)
     return JSONResponse(
         {
             "currency": currency,
             "total_minor": total,
             "parts": rendered,
-            "valid_until": None if valid_until is None else valid_until.isoformat(),
+            "valid_until": until,
         }
     )
 

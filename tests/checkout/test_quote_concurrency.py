@@ -35,6 +35,7 @@ from mor.ids import (
     CarrierCode,
     CheckoutSessionId,
     CountryCode,
+    DialCode,
     HsCode,
     MerchantSku,
     ShippingPriceLookupId,
@@ -58,7 +59,7 @@ PARCEL = Parcel(weight_g=1000, length_mm=200, width_mm=150, height_mm=100)
 SG = Address(
     name="Tan Mei Ling",
     email="mei@example.test",
-    phone_dial_code="+65",
+    phone_dial_code=DialCode("+65"),
     phone_number="91234567",
     line1="1 Example Road",
     line2=None,

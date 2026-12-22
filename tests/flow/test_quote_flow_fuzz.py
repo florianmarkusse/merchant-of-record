@@ -56,6 +56,7 @@ from mor.ids import (
     CarrierCode,
     CheckoutSessionId,
     CountryCode,
+    DialCode,
     HsCode,
     MerchantSku,
 )
@@ -109,7 +110,7 @@ def _address(country: CountryCode, n: int) -> Address:
         return Address(
             name=f"Buyer {n}",
             email=f"b{n}@example.test",
-            phone_dial_code="+65",
+            phone_dial_code=DialCode("+65"),
             phone_number="91234567",
             line1="1 Example Road",
             line2=None,
@@ -121,7 +122,7 @@ def _address(country: CountryCode, n: int) -> Address:
     return Address(
         name=f"Buyer {n}",
         email=f"b{n}@example.test",
-        phone_dial_code="+66",
+        phone_dial_code=DialCode("+66"),
         phone_number="812345678",
         line1="99/1 Soi Example",
         line2=None,

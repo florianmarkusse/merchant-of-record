@@ -4,7 +4,7 @@ card in VND that is not duty-paid and includes fuel, both into SG and TH.
 Built by text, as the files are; every number is made up."""
 
 from mor.checkout.addresses import Address
-from mor.ids import CountryCode
+from mor.ids import CountryCode, DialCode
 from mor.markets.records import MarketSet
 from mor.markets.source import parse
 from tests.markets.fixtures import (
@@ -21,7 +21,7 @@ from tests.markets.fixtures import (
 WAREHOUSE = Address(
     name="Test Shop Warehouse",
     email="warehouse@shop.example",
-    phone_dial_code="+84",
+    phone_dial_code=DialCode("+84"),
     phone_number="281234567",
     line1="1 Example Street",
     line2=None,

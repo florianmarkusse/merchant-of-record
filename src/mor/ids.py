@@ -98,6 +98,7 @@ CarrierCode = NewType("CarrierCode", str)  # `dhl_express`
 ServiceCode = NewType("ServiceCode", str)  # a carrier's service
 HsCode = NewType("HsCode", str)  # digits only, 2 to 10: a code or a prefix
 MerchantSku = NewType("MerchantSku", str)  # the merchant's own product code
+DialCode = NewType("DialCode", str)  # a phone's country calling code: `+66`
 
 # The PSP's ids for what it reports
 PspPaymentId = NewType("PspPaymentId", str)

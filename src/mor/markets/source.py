@@ -17,6 +17,8 @@ from enum import StrEnum
 from fractions import Fraction
 from pathlib import Path
 
+from conventions_core.dates import parse_iso_day
+
 from mor.ids import CarrierCode, CountryCode, GroupCode, HsCode, ServiceCode
 from mor.markets.records import (
     Amount,
@@ -252,11 +254,11 @@ def _day(errors: list[SourceError], at: At, column: str) -> date | Unparsed:
     value = _required(errors, at, column)
     if isinstance(value, Unparsed):
         return value
-    try:
-        return date.fromisoformat(value)
-    except ValueError:
+    day = parse_iso_day(value)
+    if day is None:
         _fail(errors, at, f"{column} {value!r} is not a date (YYYY-MM-DD)")
         return Unparsed()
+    return day
 
 
 def _choice[E: StrEnum](

@@ -79,7 +79,7 @@ from mor.duties.port import DutyProvider
 from mor.echo.flow import create_echo_account
 from mor.echo.port import EchoProvider, EventMode
 from mor.echo.reports import start_report_schedule
-from mor.ids import CarrierCode, CountryCode, HsCode, MerchantId, MerchantSku
+from mor.ids import CarrierCode, CountryCode, DialCode, HsCode, MerchantId, MerchantSku
 from mor.markets.store import latest_load, read_market
 from mor.merchants.classifications import classifications_in_force, classify
 from mor.merchants.records import DEFAULT_DAILY_VENDOR_ASKS, KybState, NewKey
@@ -644,7 +644,7 @@ SANDBOX_MERCHANT = ("Sandbox Shop Co., Ltd.", "Sandbox Shop")
 SANDBOX_SHIP_FROM = Address(
     name="Sandbox Shop Warehouse",
     email="warehouse@sandbox-shop.example",
-    phone_dial_code="+84",
+    phone_dial_code=DialCode("+84"),
     phone_number="281234567",
     line1="1 Example Street",
     line2=None,

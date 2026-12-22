@@ -7,8 +7,8 @@ an adviser (§9): the fields are here, the wording is a placeholder.
 """
 
 import htpy
+from conventions_core.dates import nato_date
 
-from mor.dates import format_day
 from mor.invoices.records import Invoice, InvoiceLine, InvoiceSection
 from mor.money.amount import Money
 from mor.web.staff_layout import STATIC_DIR, money_text, static_url
@@ -70,9 +70,9 @@ def invoice_body(tax_invoice: Invoice) -> htpy.Node:
             htpy.dt["Invoice number"],
             htpy.dd[tax_invoice.number_text],
             htpy.dt["Date of issue"],
-            htpy.dd[format_day(tax_invoice.issued_at.date())],
+            htpy.dd[nato_date(tax_invoice.issued_at.date())],
             htpy.dt["Paid"],
-            htpy.dd[format_day(tax_invoice.paid_at.date())],
+            htpy.dd[nato_date(tax_invoice.paid_at.date())],
         ],
         htpy.section(class_="parties")[
             htpy.div[

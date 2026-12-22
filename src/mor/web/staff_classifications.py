@@ -16,12 +16,12 @@ from urllib.parse import urlencode
 
 import htpy
 import msgspec
+from conventions_core.dates import nato_minute
 from postgresql_kit.connection import transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
-from mor.dates import format_moment
 from mor.db.connect import connect
 from mor.ids import MerchantSku
 from mor.merchants.classifications import (
@@ -125,7 +125,7 @@ def _table(classifications: dict[MerchantSku, SkuClassification]) -> htpy.Node:
             htpy.tr[
                 htpy.td[sku],
                 htpy.td[classification.hs_code],
-                htpy.td[format_moment(classification.created_at)],
+                htpy.td[nato_minute(classification.created_at)],
                 htpy.td[classification.actor_id],
             ]
         )

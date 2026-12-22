@@ -20,6 +20,7 @@ from urllib.parse import urlencode
 
 import htpy
 import msgspec
+from conventions_core.dates import nato_date, nato_minute
 from postgresql_kit.connection import transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
@@ -45,7 +46,6 @@ from mor.bank.review import (
     entries_of,
     linkable_payouts,
 )
-from mor.dates import format_day, format_moment
 from mor.db.connect import connect
 from mor.ids import BankAccountId, BankEntryId, SettlementPayoutId
 from mor.money.amount import Money
@@ -132,7 +132,7 @@ def _explained(
     if entry.payout is not None:
         return f"payout {entry.payout} ({entry.matched_by})"
     if entry.note is not None:
-        when = "" if entry.noted_at is None else format_moment(entry.noted_at)
+        when = "" if entry.noted_at is None else nato_minute(entry.noted_at)
         return f"{entry.note} ({entry.noted_by}, {when})"
     forms: list[htpy.Node] = []
     action = f"{PAGE}/{account_id}/entries/{entry.id}"
@@ -143,7 +143,7 @@ def _explained(
                 htpy.option(value=str(payout.id))[
                     f"{payout.vendor_payout_id} ({payout.psp_account},"
                     f" {_money(payout.net_minor, entry.currency)},"
-                    f" {format_moment(payout.paid_out_at)})"
+                    f" {nato_minute(payout.paid_out_at)})"
                 ]
             )
         forms.append(
@@ -176,7 +176,7 @@ def render_account(
     for entry in entries:
         rows.append(
             htpy.tr[
-                htpy.td[format_day(entry.booked_on)],
+                htpy.td[nato_date(entry.booked_on)],
                 htpy.td[entry.vendor_entry_id],
                 htpy.td(class_="num")[_money(entry.amount_minor, entry.currency)],
                 htpy.td[entry.counterparty],
