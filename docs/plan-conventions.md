@@ -16,7 +16,8 @@ the row-order check are built. Nothing is deployed; there is no server.
 Step 1 is done and on the conventions' `main`.
 
 **Next: step 2.** It waits on nothing. It adds rules to
-`~/Desktop/conventions`, so it runs in a session started there. Steps 2 to 5c
+`~/Desktop/conventions`, so it runs in a session started there, which also
+puts D2 to the user. Steps 2 to 5c
 come before 6b step 3, so that 6b is written under the rules; the rest runs
 beside the slices. Two decisions are open: D2 blocks step 11, D4 step 16.
 
@@ -142,7 +143,16 @@ whether an exception's fields say enough (step 11), and an outside call made
 through a helper while a transaction is open (step 5b; the scheduler shows
 it as a turn taken while a lock is held).
 
-Done when: both candidates are on `main` there and the audit passes.
+Put D2 to the user in the same session: the shared `messaging_kit` has the
+same question (`open_delivery` raises a `ValueError` with text alone, in
+`postgresql.py` and `postgresql_sync.py`), so one answer serves both. The fix
+there changes a shared package: put it in `docs/backlog.md`, not in this step.
+
+A session there cannot edit this repo. Its commit message carries D2's answer;
+step 3's session reads it, writes it under Decisions and marks this step done.
+
+Done when: both candidates are on `main` there, the audit passes and D2 is
+answered or left open by the user.
 
 ### 3. Rules that pass, or nearly
 Tier: light — at most 7 sites a rule, each with a shared helper to call.
