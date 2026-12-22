@@ -682,7 +682,7 @@ not exist.
     exception;
   - any estimate a valid request returns sums: each option's parts equal
     its total.
-- The new property files join a target in `deploy/soak.sh`, as
+- The new property files join a target in `deploy/soak.toml`, as
   `tests/test_soak_targets.py` requires.
 
 **Decisions:**

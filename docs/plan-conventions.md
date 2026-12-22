@@ -58,11 +58,11 @@ gains little: the echo flow is 2,600 lines of source, but 6 of the 37
   The order fuzzer fails a reach floor at 600 examples under the soak
   profile, the same on both clusters; at the nightly 6,000 it passed
   (30-Nov-2026), so the small budget is the likely cause.
-- A change to `deploy/soak.sh` is tried on the commit, beside the real one:
-  `XDG_STATE_HOME=<scratch> SOAK_QUICK=1 SOAK_DRY_ALERT=1 deploy/soak.sh`
-  (15 minutes), then its worktree removed. One with a planted bug runs in a
-  clone, on the commit `git stash create` makes there. The 02:00 timer runs the working
-  tree's script on `main`, so the script is not left ahead of `main`.
+- A change to `deploy/soak.toml` is tried on the commit, beside the real one:
+  `XDG_STATE_HOME=<scratch> SOAK_QUICK=1 SOAK_DRY_ALERT=1 uv run soak run
+  --ref <commit>` (15 minutes), then its worktree removed. One with a planted
+  bug runs in a clone, on the commit `git stash create` makes there. The
+  02:00 timer tests `main`, with the targets of that commit's `soak.toml`.
 - A check goes on in the step that converts what it covers, never ahead
   of it. Files the step leaves failing go into that rule's `ignores` (a
   copied candidate: `sgconfig.yml`; a shared rule:

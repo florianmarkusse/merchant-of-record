@@ -6,9 +6,10 @@ from `uv run pytest` and from the nightly soak (`plan-architecture.md` §10,
 `plan-test-setup.md` §5). The rules are `~/Desktop/conventions/fuzzing.md`
 and `postgresql.md`, Parallel Runs; this is how they are met here.
 
-Status (01-Dec-2026): the serial part is built, its ids and tokens drawn
-too (the echo flow's are not), and so is its check. The scheduler is
-designed: step 5 of `plan-conventions.md`.
+Status (22-Dec-2026): the serial part is built, its ids and tokens drawn
+too (the echo flow's are not), and so is its check. The scheduler is built
+in the conventions and not yet adopted here: step 5a of
+`plan-conventions.md`, the next step.
 
 ## Where replay falls short today
 
@@ -28,27 +29,29 @@ Concurrent runs (`tests/concurrent/`):
 
 1. `addopts` has `--hypothesis-seed=0`; every profile `print_blob=True`,
    `deadline=None` and `HealthCheck.too_slow` suppressed.
-2. The soak draws one seed per run, passes it after the fixed one, and
-   writes it into every log and alert (`SOAK_SEED` reruns one). Each log
-   opens with the seed, the commit, the budget and the Python and
-   PostgreSQL server versions.
-3. The alert carries every error and its `@reproduce_failure` line, in the
-   log's order, or says there is none or that more did not fit
-   (`soak.sh what-failed`, `tests/test_soak_alert.py`). On a state machine
-   the line goes on the class.
+2. The soak (`uv run soak run`, the shared `fuzz_check.soak_runner`)
+   draws one seed per run, passes it after the fixed one, and writes it
+   into each target's log and alert (`--seed` or `SOAK_SEED` reruns one).
+   Each log opens with the seed, the commit, the budget and the Python
+   and PostgreSQL server versions.
+3. The alert for a failed test carries its errors and their
+   `@reproduce_failure` lines, in the log's order, and says when there is
+   none or that more did not fit (`uv run soak what-failed <log>`). On a
+   state machine the line goes on the class.
 4. Nothing is saved to or replayed from `.hypothesis/`: a forced seed turns
    Hypothesis's example database off. A failure comes back by its blob or
    its seed.
 
-Checked with a bug planted in the probe flow and one in `allocate`, through
-`soak.sh` with `SOAK_QUICK=1 SOAK_DRY_ALERT=1`: seed and blob in the alert,
+Checked with a bug planted in the probe flow and one in `allocate`, in a
+soak with `SOAK_QUICK=1 SOAK_DRY_ALERT=1`: seed and blob in the alert,
 the same failure and the same blob on a rerun of that seed, and the blob on
 the machine's class fails the same way in one run.
 
 ### The replay check
 
-`tests/replay.py`, and `REPLAY_TARGETS` in `deploy/soak.sh`: each flow fuzzer
-but echo's runs twice on the soak's seed, and the two traces must be equal.
+The shared `fuzz_check.replay` and `fuzz_check.replay_postgresql`, and the
+`replay_targets` in `deploy/soak.toml`: each flow fuzzer but echo's runs
+twice on the soak's seed, and the two traces must be equal.
 
 - **The trace** holds what Hypothesis prints at its debug verbosity (the
   draws, each step with its arguments, the invariants' names), so no rule
@@ -62,8 +65,8 @@ but echo's runs twice on the soak's seed, and the two traces must be equal.
   alike. Two runs with the same plans do not find a missing `ORDER BY` (with
   `find_candidates` planted without its own, 20 examples of the order fuzzer
   matched); that check refuses it.
-- **Two runs that wrote nothing compare equal**, so a target without a table
-  line in its trace is broken. `tests/test_soak_targets.py` fails for a
+- **Two runs that traced nothing compare equal**, so a target whose first
+  trace is empty is broken. `tests/test_soak_targets.py` fails for a
   machine that is in no replay target or does not trace its state.
 - Also planted and found: a random id, a wall-clock value in a text column, a
   set iterated unsorted.

@@ -66,10 +66,11 @@ it exists in prod.
 
 ## 5. Nightly soak
 
-`deploy/soak.sh`, run by a systemd user timer
+The shared runner `fuzz_check.soak_runner` (`uv run soak run`), its targets
+data in `deploy/soak.toml`, run by a systemd user timer
 (`deploy/mor-soak.timer`, 02:00, `Persistent=true`, so a night the laptop
 was off runs at the next start; niced and on idle I/O, since that start
-may be while it is in use):
+may be while it is in use; `uv run soak install` sets it up):
 
 - It tests the last commit on `main`, in a git worktree of its own under
   `~/.local/state/mor-soak/`, never the working tree, so a half-edited
@@ -78,14 +79,15 @@ may be while it is in use):
   by hand never drops a database under it. Two runs in one checkout take
   turns on the cluster's run lock (`tests/cluster.py`). When the unit ends,
   systemd stops the cluster with it, and the next run starts it.
-- Targets, as plain data in the script: one per flow fuzzer, and one for
-  the pure properties. Each gets an example budget (`SOAK_EXAMPLES`,
-  read by the soak profile) sized from a measured run (the script's
+- Targets, as plain data in `deploy/soak.toml`: one per flow fuzzer, one
+  for the concurrent shipment runs, one for the browser smoke suite and one
+  for the pure properties. Each gets an example budget (`SOAK_EXAMPLES`,
+  read by the soak profile) sized from a measured run (the file's
   comment has the figures), stops at its first failure, and has a time
   limit only as a guard against a hang. Ending a target by its time
   limit instead lost failures pytest had already found, and a Ctrl-C did
   not reliably stop the fuzzers.
-- The targets are read from the tested commit's copy of the script, not
+- The targets are read from the tested commit's copy of `soak.toml`, not
   from the working tree's, so a target for an uncommitted test file
   cannot break a run against `main`.
 - Every test file that uses Hypothesis is in a target, checked by
@@ -97,20 +99,24 @@ may be while it is in use):
   own database (`tests/test_helpers.py` pins it): the run holds its lock in
   another.
 - A target is judged by its log: a `FAILED` line is a failure, else exit 0
-  is a pass, else the run broke. A failed or broken target sends a
-  Telegram message to `TELEGRAM_CHAT_ID_ALERTS` as soon as it ends (token
-  and chat id from `.env`, never committed): the commit, the seed, the
-  failing test, every error in its log with its `@reproduce_failure` blob
-  (as far as one message holds them) and the log's path. Nothing is sent on a pass.
+  is a pass, else the run broke. A replay target whose traces differ did
+  not replay, whatever else its log says. A target that does not pass sends
+  a Telegram message to `TELEGRAM_CHAT_ID_ALERTS` as soon as it ends (token
+  and chat id from `.env`, never committed): the commit, the seed and the
+  log's path; for a failure also the failing test and the errors in its log
+  with their `@reproduce_failure` blobs (as far as one message holds them),
+  for a broken run the log's last line. Nothing is sent on a pass.
 - Each run draws one Hypothesis seed, and every log opens with it, the
   commit, the budget and the Python and PostgreSQL versions.
-  `SOAK_SEED=<seed> SOAK_REF=<commit> deploy/soak.sh` reruns it.
-- A run that ends any other way (stopped, killed, the script failing)
-  sends one message on its way out, naming the target it was in. The
+  `SOAK_SEED=<seed> SOAK_REF=<commit> uv run soak run` (or `--seed` and
+  `--ref`) reruns it.
+- A run that ends any other way (stopped by SIGTERM, SIGINT or SIGHUP, or
+  the runner failing once it has read `soak.toml`) sends one message on its
+  way out, naming what it was doing and the targets it finished. The
   systemd unit has no time limit of its own; the targets' guards bound
   the run, since a unit limit can go stale and cut a run short before
   its alerts; nothing waits for the end of the run to alert.
-- `deploy/soak.sh test-alert` sends one test message; `SOAK_QUICK=1`,
+- `uv run soak test-alert` sends one test message; `SOAK_QUICK=1`,
   `SOAK_DRY_ALERT=1` and `SOAK_REF=<commit>` are for checking the soak
   itself.
 
