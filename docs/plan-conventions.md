@@ -13,17 +13,16 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Step 1 is done and on the conventions' `main`.
+Steps 1 to 3 are done and on `main`, here and in the conventions.
 
-**Next: step 2.** It waits on nothing. It adds rules to
-`~/Desktop/conventions`, so it runs in a session started there, which also
-puts D2 to the user. Steps 2 to 5c
-come before 6b step 3, so that 6b is written under the rules; the rest runs
-beside the slices. Two decisions are open: D2 blocks step 11, D4 step 16.
+**Next: step 4.** It waits on nothing. Steps 4 to 5c come before 6b step 3,
+so that 6b is written under the rules; the rest runs beside the slices. One
+decision is open: D4 blocks step 16.
 
 The last soak (22-Dec-2026, on `16e20e9`) passed every target and every
-replay target. Closest to its guard: `settlement-flow`, 48 of 60 minutes;
-steps 4 and 5b add work to flows, so they time it again.
+replay target (logs: `~/.local/state/mor-soak/logs`). Closest to its guard:
+`settlement-flow`, 48 of 60 minutes; steps 4 and 5b add work to flows, so
+they time it again.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -45,7 +44,9 @@ lasting rules are in `AGENTS.md`.
   with it. It has to pass the suite throughout.
 - Every check is tried by planting what it must catch, in a copy of the
   tree outside the repo. The copy makes a test cluster of its own, to stop
-  afterwards; a long run's copy goes on disk (`~/.cache`), not in `/tmp`.
+  afterwards; a long run's copy goes on disk (`~/.cache`), not in `/tmp`. For
+  the typed checks copy `.pytest_cache/d/typed-checks` too: warm, their run
+  takes half a minute.
 - The ledger shows five findings a rule, in an order that changes from run to
   run, so compare counts and not the lines shown. The rest come from `ast-grep scan
   --config ~/Desktop/conventions/ast-grep/candidates/sgconfig.yml src tests
@@ -84,14 +85,10 @@ and the test setup as well as the tests. `src/mor/fakes/` becomes
 `src/mor/dev_vendors/`, each `fake_client.py` becomes `dev_client.py`, and
 `make_app` still refuses them in prod.
 
-D2. How does an undecodable inbox row fail? `UndecodableInbox` carries only
-text. The shared rule allows a raise to one net around an independent item if
-it is a typed record with a closed set of kinds. Recommendation: keep the
-raise, which also rolls back, and give it a kind (a `StrEnum`) and the inbox
-id. The alternative, returning the failure, needs each of the 9 places to
-decode before its first write. No other project has this case; the shared
-`messaging_kit.postgresql.open_delivery` raises on a fact it cannot decode, but
-with text alone, which the same rule refuses. Open.
+D2. Decided: an undecodable inbox row is a raise, typed. It reaches the
+worker's one net, which rolls back, and `UndecodableInbox` carries a kind (a
+`StrEnum`) and the inbox id. The shared `messaging_kit` takes the same answer
+for `open_delivery` (the conventions' `docs/backlog.md`).
 
 D3. Decided: no thread. The invoice PDF renders in a child process, as
 recruitment converts an upload (`src/recruitment/documents.py`, `_converted`),
@@ -129,57 +126,25 @@ shared findings here, 0 under `dataclass-projections`, 21 under
 Done.
 
 ### 2. Checks for what no tool caught
-Tier: standard — two ast-grep candidates with labelled examples.
 Repo: `~/Desktop/conventions`
 
-- `subprocess-through-asyncio`: no `subprocess.run`, `Popen` or `check_*` in
-  `src/`. `markets/load.py:39` and `:45` run git inside `async _main`. No
-  other project has one in `src/`.
-- `isoformat-only-in-dates` (`metadata: tightens: strftime-only-in-dates`):
-  8 sites here, 15 in profile-manager, none in the other three.
-
+The candidates `subprocess-through-asyncio` and `isoformat-only-in-dates`.
 Not checkable, and why: whether a "no fuzzer needed" reason is true (step 4),
 whether an exception's fields say enough (step 11), and an outside call made
 through a helper while a transaction is open (step 5b; the scheduler shows
 it as a turn taken while a lock is held).
 
-Put D2 to the user in the same session: the shared `messaging_kit` has the
-same question (`open_delivery` raises a `ValueError` with text alone, in
-`postgresql.py` and `postgresql_sync.py`), so one answer serves both. The fix
-there changes a shared package: put it in `docs/backlog.md`, not in this step.
-
-A session there cannot edit this repo. Its commit message carries D2's answer;
-step 3's session reads it, writes it under Decisions and marks this step done.
-
-Done when: both candidates are on `main` there, the audit passes and D2 is
-answered or left open by the user.
+Done.
 
 ### 3. Rules that pass, or nearly
-Tier: light — at most 7 sites a rule, each with a shared helper to call.
 
-- 0 findings: `no-any-annotation`, `one-database-connect`,
-  `rows-converted-in-persistence`. The last needs `schema=` in
-  `tests/test_typed_checks.py`, from
-  `schema_check.postgresql.closed_columns_async` on the migrated database
-  (recruitment's test is the example). It was measured on the `public`
-  schema, so plant a closed column read as `str` to see it work here.
-- `typed-codes` (3): a `DialCode` in `mor.ids` for `checkout/addresses.py`
-  and `merchants/ship_from.py`.
-- `one-json-reader` (1): `tests/api/test_merchant_api.py:177`.
-- `fromisoformat-only-in-dates` (7) and `isoformat-only-in-dates` (8, of
-  which 1 is echo's): `mor.dates` repeats `conventions_core.dates`
-  (`format_moment` is `nato_minute`, `format_day` `nato_date`,
-  `format_instant` `rfc3339_seconds`). Call the shared ones, and
-  `parse_iso_day` and `iso_day` for days. `parse_instant` stays: it refuses
-  a time without an offset, which the shared one reads as UTC.
-  `conventions-core` becomes a prod dependency.
-- `subprocess-through-asyncio` (2): `git_version` awaits
-  `asyncio.create_subprocess_exec`.
-- The `noqa: DTZ001` in `tests/ledger/test_entry.py` goes:
-  `NOW.replace(tzinfo=None)` is the same naive input.
+On: `fromisoformat-only-in-dates`, `isoformat-only-in-dates` (echo's fake in
+`ignores`), `no-any-annotation`, `one-database-connect`, `one-json-reader`,
+`rows-converted-in-persistence`, `subprocess-through-asyncio`, `typed-codes`.
+Days and moments are written by `conventions_core.dates`, a prod dependency;
+`mor.dates` keeps what reads a vendor's moment.
 
-Switch on: the eight rules above. Removes: that `inline-suppression` entry.
-Done when: full checks pass with them on.
+Done.
 
 ### 4. A person's bank link is fuzzed
 Tier: heavy — a money flow, and a new action in a fuzzer near its guard.
@@ -191,7 +156,9 @@ action", but `bank.matching.link` books a journal entry (`_book_match` calls
 - `test_settlement_flow_fuzz.py` gains the action: a person links a drawn
   unmatched credit to a drawn unmatched payout, also twice, and beside the
   rule's own match. The model says which pairs may be linked; after the
-  drain, no entry or payout is matched twice and suspense adds up.
+  drain, no entry or payout is matched twice and suspense adds up. The page
+  offers the payouts of `bank.review.linkable_payouts`; the write is
+  `bank.matching.link`.
 - `FLOW_CALLS` in `tests/test_coverage_ledger.py` gains `record_entry`, so
   every function that books is fuzzed or says why not.
 - Give the other five `STAFF_CRUD` entries a reason each: what they write
@@ -376,7 +343,8 @@ Done when: the local rule is on and full checks pass.
 ### 14. `scripts/markets.py` under the same checks
 Tier: standard — 3,800 lines meet strict pyright for the first time.
 
-As D5. Removes: the `no-assert-never-fallback` entry and `not_importable`
+As D5. The script already takes `conventions-core` by path in its own header.
+Removes: the `no-assert-never-fallback` entry and `not_importable`
 in `tests/test_module_state.py`.
 Done when: pyright's `include` has `scripts` and full checks pass.
 

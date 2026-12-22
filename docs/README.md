@@ -30,11 +30,11 @@ The checks that run after every change (ruff, pyright strict, vulture,
 Slice 5 is done, 6a is built and 6b is being built.
 
 First, before 6b step 3: **the shared conventions**
-(`plan-conventions.md`), steps 2 to 5c: the rules that nearly pass, a
-person's bank link in the settlement fuzzer, and the scheduler for parallel
-runs (`plan-replay.md`), which is built in the conventions and not yet
-adopted here. 6b's remaining steps are then written under these rules. Its
-steps from 6a on run beside the slices.
+(`plan-conventions.md`), steps 4 to 5c: a person's bank link in the
+settlement fuzzer, and the scheduler for parallel runs (`plan-replay.md`),
+which is built in the conventions and not yet adopted here. 6b's remaining
+steps are then written under these rules. Its steps from 6a on run beside the
+slices.
 
 With the scheduler, the **concurrent flow runs** go on
 (`plan-architecture.md` §10, layer 3, `tests/concurrent/`). They show what
