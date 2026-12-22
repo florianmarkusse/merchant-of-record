@@ -1,8 +1,8 @@
 # AGENTS.md
 
-Shared conventions for all projects live in `~/Desktop/conventions/AGENTS.md`
-(loaded in every session). This file holds what is particular to merchant-of-record,
-and wins where the two differ.
+Shared conventions for all projects live in
+`~/Desktop/conventions/house-rules.md` (loaded in every session). This file
+holds what is particular to merchant-of-record, and wins where the two differ.
 `docs/plan-conventions.md` lists what does not follow them yet, and the
 order it is converted in; new code follows the conventions where its step
 is done.

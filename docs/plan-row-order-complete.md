@@ -30,10 +30,10 @@ The source scan has no unreadable files.
   `~/Desktop/conventions/row_order/` with labelled test cases in
   `~/Desktop/conventions/tests/`, and `~/Desktop/conventions/hooks/audit.py`
   runs across all projects after each prover change.
-- **Shared `AGENTS.md` ("Storage"):** applied migrations are never edited,
+- **Shared `house-rules.md` ("Storage"):** applied migrations are never edited,
   but may be squashed into one baseline file once every database in use is
   at that number, shown equal to the old chain on an empty database.
-- **Shared `AGENTS.md` ("Agent Workflow"):** one plan step per session,
+- **Shared `house-rules.md` ("Agent Workflow"):** one plan step per session,
   each ending with `/handoff`.
 
 ## Design principles (no parser bandaids)

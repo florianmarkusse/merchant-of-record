@@ -26,7 +26,7 @@ target-version = "py314"
 line-length = 88
 
 [tool.ruff.lint]
-# The shared baseline (~/Desktop/conventions/AGENTS.md).
+# The shared baseline (~/Desktop/conventions/house-rules.md).
 # All of DTZ: timestamps are aware UTC. A: no shadowing of builtins (AGENTS.md,
 # Code Style). TID251: this project's own banned APIs below, each with its
 # rule; the shared bans are the conventions' ast-grep rules.
@@ -122,8 +122,8 @@ entry-points = [
 ]
 # Where a transaction opens around what belongs together: the handlers, the
 # fakes' handlers, the command-line mains, the worker and `run_steps`, the
-# fakes' migration. Persistence functions never open one (AGENTS.md,
-# Storage).
+# fakes' migration. Persistence functions never open one
+# (storage.md).
 transaction-callers = [
     "src/mor/**/__main__.py",
     "src/mor/fakes/**",
@@ -214,7 +214,7 @@ one-task-at-a-time = [
     "tests/payments/test_payment_flow.py",
 ]
 # Rows fetched off a plain cursor, not through postgresql_kit's typed fetch
-# helpers or a class_row cursor (the conventions' AGENTS.md, Storage),
+# helpers or a class_row cursor (the conventions' storage.md),
 # converted as each file is touched.
 rows-through-one-place = [
     "tests/bank/test_bank.py",
