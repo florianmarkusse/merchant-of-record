@@ -30,7 +30,7 @@ The checks that run after every change (ruff, pyright strict, vulture,
 Slice 5 is done, 6a is built and 6b is being built.
 
 First, before 6b step 3: **the shared conventions**
-(`plan-conventions.md`), steps 1 to 5c: the rules that nearly pass, a
+(`plan-conventions.md`), steps 2 to 5c: the rules that nearly pass, a
 person's bank link in the settlement fuzzer, and the scheduler for parallel
 runs (`plan-replay.md`), which is built in the conventions and not yet
 adopted here. 6b's remaining steps are then written under these rules. Its

@@ -13,9 +13,12 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-**Next: step 1.** It waits on nothing. Steps 1 and 2 change
-`~/Desktop/conventions` and run in sessions started there. Steps 1 to 5c come before 6b step 3, so that 6b is
-written under the rules; the rest runs beside the slices. Decision D1
+Step 1 is done and on the conventions' `main`.
+
+**Next: step 2.** It waits on nothing. It adds rules to
+`~/Desktop/conventions`, so it runs in a session started there. Steps 2 to 5c
+come before 6b step 3, so that 6b is written under the rules; the rest runs
+beside the slices. Decision D1
 blocks step 7, D2 step 11, D3 steps 7 and 9a, D4 step 16, D5 step 14.
 
 The last soak (22-Dec-2026, on `16e20e9`) passed every target and every
@@ -43,7 +46,8 @@ lasting rules are in `AGENTS.md`.
 - Every check is tried by planting what it must catch, in a copy of the
   tree outside the repo. The copy makes a test cluster of its own, to stop
   afterwards; a long run's copy goes on disk (`~/.cache`), not in `/tmp`.
-- The ledger shows five findings a rule. The rest come from `ast-grep scan
+- The ledger shows five findings a rule, in an order that changes from run to
+  run, so compare counts and not the lines shown. The rest come from `ast-grep scan
   --config ~/Desktop/conventions/ast-grep/candidates/sgconfig.yml src tests
   tests_browser scripts`, which leaves out no entry point and no `ignores`.
 - Reach is compared over three seeds or more (`--hypothesis-seed`), old tree
@@ -112,20 +116,14 @@ exemption. Open.
 ## Steps
 
 ### 1. The ledger reports what the checks report
-Tier: standard — two known faults in one script, each with a test.
 Repo: `~/Desktop/conventions`
 
-Two faults in `hooks/ledger.py` make an audit misread this project:
+`hooks/ledger.py` skips the composed SQL the prover accepts, as the shared
+scan does, and gives each typed check its own findings and `ignores`: 0 live
+shared findings here, 0 under `dataclass-projections`, 21 under
+`no-wildcard-over-closed-set`.
 
-- It lists 56 `no-sql-composition` findings as ones "the full checks fail
-  on", while the checks pass. `agent_hook.py` skips the spans that
-  `row_order/source.py` proved (`verified_sql`); the ledger does not.
-- Under `dataclass-projections`, which is on and passes, it prints the 21
-  findings of `no-wildcard-over-closed-set`. `ledger_typed_checks.py` runs
-  only the wildcard check, and its output is shown for both.
-
-Done when: the ledger shows 0 live shared findings here and each typed check
-its own findings; the conventions' checks and audit pass.
+Done.
 
 ### 2. Checks for what no tool caught
 Tier: standard — two ast-grep candidates with labelled examples.
