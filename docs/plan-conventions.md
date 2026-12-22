@@ -18,8 +18,7 @@ Step 1 is done and on the conventions' `main`.
 **Next: step 2.** It waits on nothing. It adds rules to
 `~/Desktop/conventions`, so it runs in a session started there. Steps 2 to 5c
 come before 6b step 3, so that 6b is written under the rules; the rest runs
-beside the slices. Decision D1
-blocks step 7, D2 step 11, D3 steps 7 and 9a, D4 step 16, D5 step 14.
+beside the slices. Two decisions are open: D2 blocks step 11, D4 step 16.
 
 The last soak (22-Dec-2026, on `16e20e9`) passed every target and every
 replay target. Closest to its guard: `settlement-flow`, 48 of 60 minutes;
@@ -72,46 +71,49 @@ lasting rules are in `AGENTS.md`.
 | `typed-ids`: the fakes and `fake_client.py` | They speak the vendor's plain strings (`AGENTS.md`) |
 | `KEPT`: `mor.db.numeric.WholeNumericLoader` | psycopg's loader API requires a subclass |
 | `allowed_blobs`, `allowed_floats`, the run clock's `ahead` and `given` lists | Each carries its reason, or names a deadline or a researched date |
-| `no-thread-start`: `web/order_pages.py::invoice_pdf_route` | Only if D3 is decided so |
 
 Everything else on a list is debt, and a step below removes it, or it goes
 with 6c.
 
 ## Decisions
 
-D1. Where do the fakes live? `testing.md` keeps test fakes in `tests/`;
-`vendors.md` allows a `dev_*` stand-in wired at the entry point. These serve
-the dev server and the test setup as well as the tests, so they cannot move
-to `tests/`. Recommendation: they are dev stand-ins and are named so:
-`src/mor/fakes/` becomes `src/mor/dev_vendors/`, each `fake_client.py`
-becomes `dev_client.py`, and `make_app` still refuses them in prod. Open.
+D1. Decided: the fakes are dev stand-ins and stay in `src/`, as recruitment's
+do (its `AGENTS.md`), named as `vendors.md` says. They serve the dev server
+and the test setup as well as the tests. `src/mor/fakes/` becomes
+`src/mor/dev_vendors/`, each `fake_client.py` becomes `dev_client.py`, and
+`make_app` still refuses them in prod.
 
 D2. How does an undecodable inbox row fail? `UndecodableInbox` carries only
 text. The shared rule allows a raise to one net around an independent item if
 it is a typed record with a closed set of kinds. Recommendation: keep the
 raise, which also rolls back, and give it a kind (a `StrEnum`) and the inbox
 id. The alternative, returning the failure, needs each of the 9 places to
-decode before its first write. Open.
+decode before its first write. No other project has this case; the shared
+`messaging_kit.postgresql.open_delivery` raises on a fact it cannot decode, but
+with text alone, which the same rule refuses. Open.
 
-D3. Does the invoice PDF keep its thread? Rendering takes 16 ms at 5 lines
-and 159 ms at 100, the most a session may have (measured on a plain table,
-22-Dec-2026), and on the event loop that stops every other request.
-Recommendation: keep the thread in this one route, which no fuzzer covers and
-which touches no database while it renders. The fake carrier renders small
-labels (13 ms) inside fuzzed code, so it renders inline. Open.
+D3. Decided: no thread. The invoice PDF renders in a child process, as
+recruitment converts an upload (`src/recruitment/documents.py`, `_converted`),
+so `no-thread-start` runs here without an exemption, as in the other projects.
+Inline it would stop every other request for 16 ms at 5 lines and 159 ms at
+100, the most a session may have. A child takes about 260 ms at 5 lines, 195
+of them to import WeasyPrint (plain tables, 22-Dec-2026). The fake carrier's
+small labels (13 ms) render inline.
 
 D4. What are the nine design documents called? `plan-steps-name-tier`
 wants `## Steps` in every `docs/plan-*.md`, and nine of ours describe a design
 and have no steps to do. Recommendation: rename them `docs/design-*.md`, with
 the 199 references in `src` and 73 in `tests` by codemod. Applied migrations
-are not edited; `docs/README.md` already explains their old names. Open.
+are not edited; `docs/README.md` already explains their old names. Against it:
+no other project has a `design-*.md`. Fruggals and recruitment delete a plan
+once it is built, its lasting rules moved, and give the rest `## Steps`; ours
+still guide slices being built. Open.
 
-D5. Does pyright check `scripts/markets.py`? It is outside the run because
-its dependencies are its own, so `assert_never` is its only exhaustiveness
-check. `htpy` and `openpyxl` are both on the shared allowed list.
-Recommendation: put `openpyxl` (with its type stubs, if the shared list takes
-them) in the `dev` group and `scripts` in pyright's `include`, and drop the
-exemption. Open.
+D5. Decided: pyright checks `scripts/markets.py`, as profile-manager checks its
+`scripts` and fruggals its `dev` tools. `openpyxl` joins the `dev` group, with
+stubs in `typings/` for the calls made, as fruggals has for its untyped
+libraries. `scripts` joins pyright's `include`, and the `assert_never`
+exemption goes.
 
 ## Steps
 
@@ -260,11 +262,11 @@ allowed list once no other project uses it.
 Done when: no file imports `htpy` and the invoice PDF looks the same.
 
 ### 7. The fakes are dev stand-ins
-Tier: standard — renames D1 decides, and their `ignores` with them.
+Tier: standard — the renames of D1, and their `ignores` with them.
 
 As D1. `web/webhooks.py:24` imports its signature header from echo's fake
 client, in code prod runs; that goes with 6c. The fake carrier renders its
-PDFs inline (D3).
+PDFs inline (D3), which clears 2 of the 3 `no-thread-start` sites.
 
 Switch on: `no-fake-in-src` (5, echo's in `ignores`).
 Done when: full checks pass and the browser suite passes.
@@ -284,7 +286,12 @@ Switch on: both, echo in `ignores`. Done when: full checks pass.
 ### 9a. Threads, sleeps, the environment, reads before writes
 Tier: standard — four rules, each a local fix over a few sites.
 
-- `no-thread-start` (3) and `thread-audit-loaded` (1): as D3.
+- `no-thread-start` (1 after step 7) and `thread-audit-loaded` (1): as D3.
+  `invoice_pdf_route` awaits `asyncio.create_subprocess_exec` on a module that
+  reads the invoice's HTML from stdin and writes the PDF to stdout. The URL
+  fetcher that allows no protocol stays, with a test that it still holds in
+  the child, and a child that fails raises. `plan-payments.md` §6 names the
+  thread and changes with it.
   `thread_audit_allowed` names `mypy` (`typed_checks/scan.py`).
 - `sleep-only-at-entry-points` (11): `fakes/hang.py` takes its sleeper from
   `serve.py`; the tests wait on a condition. What 5b and 5c left is here.
