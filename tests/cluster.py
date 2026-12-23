@@ -55,6 +55,15 @@ def url(database: DatabaseName) -> str:
 
 ADMIN_URL = f"postgresql:///postgres?host={SOCKETS}"
 
+
+def connect_sync(database_url: str) -> psycopg.Connection[TupleRow]:
+    """A blocking connection to the test cluster, for its setup and the checks
+    that read the schema: autocommit, and it may write. An async test takes
+    `mor.db.connect.connect`, or `postgresql_kit.connection.connect` where a
+    database has none of our enums."""
+    return psycopg.connect(database_url, autocommit=True)
+
+
 # The databases a run drops and recreates: two runs in one checkout would
 # empty each other's tables, so each suite's run holds its key on the
 # cluster's `postgres` database.
@@ -182,7 +191,7 @@ def only_run(
     so on the terminal (a print would be captured). Once held, resume any
     backend a crashed run left paused on `databases`. A session lock: a run
     that dies frees it with its connection."""
-    with psycopg.connect(ADMIN_URL, autocommit=True) as conn:
+    with connect_sync(ADMIN_URL) as conn:
         if not test_cluster.try_run_lock(conn, key):
             capture = config.pluginmanager.get_plugin("capturemanager")
             assert isinstance(capture, CaptureManager)
@@ -198,5 +207,5 @@ def only_run(
 
 if __name__ == "__main__":
     ensure_cluster()
-    with psycopg.connect(ADMIN_URL, autocommit=True) as server:
+    with connect_sync(ADMIN_URL) as server:
         print(server.info.parameter_status("server_version"))

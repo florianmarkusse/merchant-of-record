@@ -13,9 +13,9 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 7 are done and on `main`. All HTML is on `html-builder`.
+Steps 1 to 8 are done and on `main`. All HTML is on `html-builder`.
 
-**Next: step 8.** It waits on nothing. What 6b step 3 needed from this plan is
+**Next: step 9a.** It waits on nothing. What 6b step 3 needed from this plan is
 done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
@@ -33,7 +33,7 @@ rarest there (0.8% of 500 runs before, floor 0.5%).
 No soak has run `payment-flow` with its double submit on the scheduler either.
 Over three seeds of 150 examples (23-Dec-2026) it took 5% longer, and
 `payment_captured` was reached by 6% of runs, 10% before; look at that and at
-`payment_needs_person`. Neither soak blocks step 8.
+`payment_needs_person`. Neither soak blocks step 9a.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -93,7 +93,7 @@ lasting rules are in `AGENTS.md`.
 
 | Entry | Reason (checked against) |
 |---|---|
-| `msgspec-structs-are-frozen-and-closed`: the fakes and their client files (`dev_client.py`, echo's `fake_client.py`) | Wire records whose schema is the vendor's, which may add a field at any time. All 55 are frozen; only `forbid_unknown_fields` is missing (read) |
+| `msgspec-structs-are-frozen-and-closed`: the fakes and their client files (`dev_client.py`, echo's `fake_client.py`) | Wire records whose schema is the vendor's, which may add a field at any time. All 73 are frozen; only `forbid_unknown_fields` is missing (read) |
 | `routes-in-route-table`: `src/mor/dev_vendors/*.py` | Each fake is a vendor's own server, joined to the app only outside prod (`main.py`) |
 | `locked-row-made-by-its-lock`: three `lock_*` functions and `record_payment` | They are the functions the rule names; `record_payment` returns the row it was handed locked (read) |
 | `nets`: `messaging/worker.py::run_one` | The worker's one net: it records the failure on its own delivery |
@@ -239,16 +239,12 @@ imports its signature header from that client, in code prod runs; that goes with
 Done.
 
 ### 8. One JSON writer, one PostgreSQL connect
-Tier: standard — the shared rules name both ways; no design is left.
-
-- `one-json-writer`: 12 sites without echo's 8. Our own two
-  (`buyer.get_status`, `order_pages.order_status_route`) and the fakes' ten
-  answer with a `Struct` through `msgspec.json.encode`.
-- `one-postgresql-connect`: 13 sites, all tests. One helper in
-  `tests/cluster.py` opens the raw connections, as recruitment's does.
-  `connect-modules = ["src/mor/db/connect.py", "tests/cluster.py"]`.
-
-Switch on: both, echo in `ignores`. Done when: full checks pass.
+A fake answers through `mor.dev_vendors.answers.json_answer`, which takes only a
+`Struct`: `one-json-writer` cannot see a dict handed to
+`msgspec.json.encode`, the helper's type refuses it. The two status routes
+answer through `mor.web.status_wire`. Tests connect with
+`tests.cluster.connect_sync`, or async with the kit's `connect`.
+Done.
 
 ### 9a. Threads, sleeps, the environment, reads before writes
 Tier: standard — four rules, each a local fix over a few sites.

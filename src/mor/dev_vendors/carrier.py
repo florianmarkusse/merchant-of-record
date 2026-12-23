@@ -94,11 +94,12 @@ from postgresql_kit.rows import fetch_all, fetch_one, has_row, maybe_value, one_
 from psycopg.rows import class_row
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import Response
 from starlette.routing import Route
 from weasyprint import HTML
 from weasyprint.urls import URLFetcher
 
+from mor.dev_vendors.answers import json_answer
 from mor.dev_vendors.connection import FakeConnection
 from mor.dev_vendors.hang import Hang
 
@@ -287,6 +288,19 @@ class BookBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=
     items: list[ItemBody]
 
 
+class PriceLine(msgspec.Struct, frozen=True):
+    kind: str
+    name: str
+    amount_minor: int
+
+
+class PriceAnswer(msgspec.Struct, frozen=True, kw_only=True):
+    currency: str
+    total_minor: int
+    parts: list[PriceLine]
+    valid_until: str | None
+
+
 class LabelAnswer(msgspec.Struct, frozen=True, kw_only=True):
     tracking_number: str
     export_declaration_no: str
@@ -304,6 +318,10 @@ class FoundAnswer(msgspec.Struct, frozen=True, kw_only=True):
 
 class FindAnswer(msgspec.Struct, frozen=True):
     shipments: list[FoundAnswer]
+
+
+class CancelAnswer(msgspec.Struct, frozen=True):
+    state: Literal["cancelled"]
 
 
 class WebhookBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -356,6 +374,15 @@ class TrackingAnswer(msgspec.Struct, frozen=True):
     events: list[TrackEvent]
 
 
+class RedeliverAnswer(msgspec.Struct, frozen=True):
+    redelivered: int
+
+
+class ErrorAnswer(msgspec.Struct, frozen=True):
+    error: str
+    detail: str
+
+
 def sign(secret: str, payload: bytes) -> str:
     """The signature the fake sends, HMAC-SHA256 over the raw body, hex."""
     return hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
@@ -368,8 +395,8 @@ def script_of(receiver_line1: str) -> Script:
     return "delivered"
 
 
-def _error(status: int, code: str, detail: str = "") -> JSONResponse:
-    return JSONResponse({"error": code, "detail": detail}, status_code=status)
+def _error(status: int, code: str, detail: str = "") -> Response:
+    return json_answer(ErrorAnswer(code, detail), status)
 
 
 def _flavour(request: Request) -> Flavour | None:
@@ -498,17 +525,14 @@ async def handle_ask(
         total += amount
     if fault == "parts_mismatch":
         total += 1
-    rendered: list[dict[str, str | int]] = []
+    lines: list[PriceLine] = []
     for kind, name, amount in parts:
-        rendered.append({"kind": kind, "name": name, "amount_minor": amount})
+        lines.append(PriceLine(kind, name, amount))
     until = None if valid_until is None else rfc3339_seconds(valid_until)
-    return JSONResponse(
-        {
-            "currency": currency,
-            "total_minor": total,
-            "parts": rendered,
-            "valid_until": until,
-        }
+    return json_answer(
+        PriceAnswer(
+            currency=currency, total_minor=total, parts=lines, valid_until=until
+        )
     )
 
 
@@ -642,19 +666,13 @@ async def _new_id(conn: FakeConnection, prefix: str) -> str:
     return f"{prefix}{number:012d}"
 
 
-def _refusal(booking: BookBody) -> JSONResponse | None:
+def _refusal(booking: BookBody) -> Response | None:
     if booking.receiver.line1.startswith(REFUSE):
         return _error(422, "address_refused", "the receiver's address is unknown")
     for item in booking.items:
         if item.description.startswith(REFUSE):
             return _error(422, "customs_refused", f"{item.description!r} is vague")
     return None
-
-
-def _label_json(answer: LabelAnswer, status: int) -> Response:
-    return Response(
-        msgspec.json.encode(answer), status_code=status, media_type="application/json"
-    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -723,7 +741,7 @@ async def handle_book(
         if flavour == "keyed" and key is not None:
             earlier = await _keyed_label(conn, account, key)
             if earlier is not None:
-                return _label_json(earlier, 201)
+                return json_answer(earlier, 201)
         refused = _refusal(booking)
         if refused is not None:
             return refused
@@ -789,7 +807,7 @@ async def handle_book(
             | None
         ):
             pass
-    return _label_json(answer, 201)
+    return json_answer(answer, 201)
 
 
 async def handle_find(
@@ -836,9 +854,7 @@ async def handle_find(
                 commercial_invoice_pdf=row.commercial_invoice,
             )
         )
-    return Response(
-        msgspec.json.encode(FindAnswer(found)), media_type="application/json"
-    )
+    return json_answer(FindAnswer(found))
 
 
 async def handle_cancel(
@@ -883,7 +899,7 @@ async def handle_cancel(
             | None
         ):
             pass
-    return JSONResponse({"state": "cancelled"})
+    return json_answer(CancelAnswer("cancelled"))
 
 
 # --- tracking -------------------------------------------------------------
@@ -1011,7 +1027,7 @@ def _event(row: _EventRow) -> TrackEvent:
 
 def _steps_to_release(
     asked: ReleaseBody, script: Script, released: list[int]
-) -> list[int] | JSONResponse:
+) -> list[int] | Response:
     """The script steps this release plays, in order, or why none."""
     unreleased: list[int] = []
     for step in range(len(SCRIPTS[script])):
@@ -1078,7 +1094,7 @@ async def handle_release(
                 return _error(409, "label_cancelled")
             script = _script(label.script)
             steps = _steps_to_release(asked, script, label.released)
-            if isinstance(steps, JSONResponse):
+            if isinstance(steps, Response):
                 return steps
             webhook = await _webhook(conn, flavour, account)
             events: list[TrackEvent] = []
@@ -1123,9 +1139,7 @@ async def handle_release(
                         {"push": push, "event_id": event.id},
                     )
             released.append(Released(event, push))
-    return Response(
-        msgspec.json.encode(ReleaseAnswer(released)), media_type="application/json"
-    )
+    return json_answer(ReleaseAnswer(released))
 
 
 async def handle_redeliver(
@@ -1172,7 +1186,7 @@ async def handle_redeliver(
                 )
             if push == "delivered":
                 delivered += 1
-    return JSONResponse({"redelivered": delivered})
+    return json_answer(RedeliverAnswer(delivered))
 
 
 async def handle_tracking(
@@ -1223,10 +1237,7 @@ async def handle_tracking(
         events.append(_event(row))
     if fault == "timeout_after_work":
         await hang()
-    return Response(
-        msgspec.json.encode(TrackingAnswer(tracking_number, events)),
-        media_type="application/json",
-    )
+    return json_answer(TrackingAnswer(tracking_number, events))
 
 
 def make_app(

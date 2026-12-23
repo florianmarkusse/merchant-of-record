@@ -28,9 +28,10 @@ from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import fetch_one, maybe_value
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import Response
 from starlette.routing import Route
 
+from mor.dev_vendors.answers import json_answer
 from mor.dev_vendors.connection import FakeConnection
 from mor.dev_vendors.hang import Hang
 
@@ -72,8 +73,25 @@ class FaultBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     fault: Fault
 
 
-def _error(status: int, code: str) -> JSONResponse:
-    return JSONResponse({"error": code}, status_code=status)
+class RateLine(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, omit_defaults=True
+):
+    formula: str
+    note: str | None = None
+
+
+class RatesAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    hs_code_used: str
+    duties: list[RateLine]
+    taxes: list[RateLine]
+
+
+class ErrorAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    error: str
+
+
+def _error(status: int, code: str) -> Response:
+    return json_answer(ErrorAnswer(code), status)
 
 
 async def _take_fault(conn: FakeConnection) -> Fault | None:
@@ -160,15 +178,13 @@ async def handle_ask(
             duty = "2.00 USD/kg"
         case "preference_note" | None:
             pass
-    duty_line: dict[str, str] = {"formula": duty}
-    if fault == "preference_note":
-        duty_line["note"] = "ATIGA preferential rate applied"
-    return JSONResponse(
-        {
-            "hs_code_used": body.hs_code,
-            "duties": [duty_line],
-            "taxes": [{"formula": tax}],
-        }
+    note = "ATIGA preferential rate applied" if fault == "preference_note" else None
+    return json_answer(
+        RatesAnswer(
+            hs_code_used=body.hs_code,
+            duties=[RateLine(duty, note)],
+            taxes=[RateLine(tax)],
+        )
     )
 
 

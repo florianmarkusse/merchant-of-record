@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import msgspec
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.checkout.addresses import ADDRESS_RULES, AddressErrors, parse_address
@@ -52,6 +52,7 @@ from mor.psp.port import CardFields, PaymentMethod
 from mor.public_ids import parse_session_id, session_public_id
 from mor.web.buyer_html import BuyerView, address_values, render_buyer_page
 from mor.web.forms import read_form, same_origin
+from mor.web.status_wire import status_response
 
 
 NOT_FOUND = Response("This checkout link is not valid.", status_code=404)
@@ -407,7 +408,4 @@ async def get_status(
         if session is None:
             return NOT_FOUND
         attempt = await _latest_attempt(conn, session_id)
-    return JSONResponse(
-        {"status": status_text(session, attempt)},
-        headers={"Cache-Control": "no-store"},
-    )
+    return status_response(status_text(session, attempt), {"Cache-Control": "no-store"})

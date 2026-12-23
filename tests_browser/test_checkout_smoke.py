@@ -9,7 +9,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 import httpx2
-import psycopg
 import pytest
 from playwright.sync_api import (
     Browser,
@@ -20,6 +19,7 @@ from playwright.sync_api import (
     sync_playwright,
 )
 
+from tests.cluster import connect_sync
 from tests_browser.conftest import DATABASE_URL, Smoke
 
 
@@ -189,7 +189,7 @@ def test_a_qr_payment_ends_on_the_order_page(smoke: Smoke, browser: Browser) -> 
     _pay(watched.page, "QR")
     expect(watched.page.get_by_text("Scan this code")).to_be_visible()
     # The buyer's phone scans the code: the fake's page for that payment.
-    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
+    with connect_sync(DATABASE_URL) as conn:
         row = conn.execute(
             "SELECT id FROM fake_vendor.psp_fake_payment"
             " WHERE method = 'qr' AND status = 'requires_action'"

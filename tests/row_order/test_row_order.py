@@ -6,7 +6,6 @@ in the migrated schema's functions and triggers. The check is the conventions'
 from pathlib import Path
 
 import postgresql_test_kit.reset
-import psycopg
 import pytest
 from row_order.code import (
     Code,
@@ -17,6 +16,8 @@ from row_order.code import (
 )
 from row_order.postgresql import database_refusals, load_schema, migration_refusals
 from row_order.schema import Schema
+
+from tests.cluster import connect_sync
 
 
 REPO = Path(__file__).resolve().parent.parent.parent
@@ -38,7 +39,7 @@ SCHEMAS = ("public", "fake_vendor")
 
 @pytest.fixture
 def schema(migrated_test_database: str) -> Schema:
-    with psycopg.connect(migrated_test_database, autocommit=True) as conn:
+    with connect_sync(migrated_test_database) as conn:
         return load_schema(conn)
 
 
@@ -91,7 +92,7 @@ def test_the_shared_reset_gives_and_touches_its_rows_in_one_order(
 def test_the_schema_holds_no_sql_with_another_order(
     migrated_test_database: str, schema: Schema
 ) -> None:
-    with psycopg.connect(migrated_test_database, autocommit=True) as conn:
+    with connect_sync(migrated_test_database) as conn:
         outcome = database_refusals(conn, schema, SCHEMAS)
     assert outcome.refusals == [], "\n".join(outcome.refusals)
     assert outcome.proven > 60, "the check reads nothing"
@@ -100,7 +101,7 @@ def test_the_schema_holds_no_sql_with_another_order(
 def test_the_migrations_hold_no_sql_with_another_order(
     scratch_database_url: str,
 ) -> None:
-    with psycopg.connect(scratch_database_url, autocommit=True) as conn:
+    with connect_sync(scratch_database_url) as conn:
         outcome = migration_refusals(conn, REPO / "migrations", search_path=("public",))
         assert outcome.refusals == [], "\n".join(outcome.refusals)
         assert outcome.proven > 400, "the check reads nothing"

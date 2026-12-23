@@ -8,7 +8,7 @@ from typing import Literal, LiteralString
 import httpx2
 import postgresql_kit.connection
 import psycopg
-from postgresql_kit.connection import Connect
+from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import one_value
 from postgresql_test_kit.reset import reset_async
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -42,10 +42,9 @@ SCRATCH_URL = tests.cluster.url(tests.cluster.SCRATCH_DB)
 
 async def empty_tables(database_url: str) -> None:
     """Reset application and fake-vendor tables before the next test or replay."""
-    async with await psycopg.AsyncConnection.connect(
-        database_url, autocommit=True
-    ) as conn:
-        await reset_async(conn, scope="public_and_fake_vendor")
+    async with await postgresql_kit.connection.connect(database_url) as conn:
+        async with transaction(conn):
+            await reset_async(conn, scope="public_and_fake_vendor")
         # Every TRUNCATE rewrites the catalog's rows, which the cluster's
         # autovacuum=off leaves: without this, 2,400 examples left 114 MB
         # and slowed each emptying from 55 to 77 ms.
@@ -224,9 +223,7 @@ async def crash(conn: psycopg.AsyncConnection[tuple[object, ...]]) -> None:
     a worker that meets the lock in it gets "busy" and tries later."""
     pid = conn.info.backend_pid
     await conn.close()
-    async with await psycopg.AsyncConnection.connect(
-        TEST_URL, autocommit=True
-    ) as probe:
+    async with await postgresql_kit.connection.connect(TEST_URL) as probe:
         for _ in range(500):
             cur = await probe.execute(
                 "SELECT 1 FROM pg_stat_activity WHERE pid = %s", (pid,)

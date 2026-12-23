@@ -6,8 +6,8 @@ import os
 import signal
 from pathlib import Path
 
+import postgresql_kit.connection
 import postgresql_kit.rows_sync
-import psycopg
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
@@ -18,6 +18,7 @@ from tests.cluster import (
     SUITE_LOCK,
     SUITE_LOCK_BASE,
     TEST_DB,
+    connect_sync,
     resume_paused_backends,
     worker_db,
     worker_lock,
@@ -60,14 +61,10 @@ def test_a_lock_held_in_another_database_is_not_counted(database_url: str) -> No
     """Such as the run's own (`tests.cluster.only_run`)."""
 
     async def body() -> None:
-        async with await psycopg.AsyncConnection.connect(
-            ADMIN_URL, autocommit=True
-        ) as other:
+        async with await postgresql_kit.connection.connect(ADMIN_URL) as other:
             await other.execute("SELECT pg_advisory_lock(42)")
             assert await advisory_locks_held(database_url) == 0
-        async with await psycopg.AsyncConnection.connect(
-            database_url, autocommit=True
-        ) as same:
+        async with await connect(database_url) as same:
             await same.execute("SELECT pg_advisory_lock(42)")
             assert await advisory_locks_held(database_url) == 1
 
@@ -125,9 +122,9 @@ def test_resume_paused_backends_only_resumes_target_database(
     """Crashed-backend cleanup after acquiring the run lock resumes paused
     backends on this worker's database and leaves other databases paused."""
     with (
-        psycopg.connect(ADMIN_URL, autocommit=True) as admin,
-        psycopg.connect(database_url, autocommit=True) as target,
-        psycopg.connect(scratch_database_url, autocommit=True) as other,
+        connect_sync(ADMIN_URL) as admin,
+        connect_sync(database_url) as target,
+        connect_sync(scratch_database_url) as other,
     ):
         target_pid = postgresql_kit.rows_sync.one_value(
             target, "SELECT pg_backend_pid()", {}, int

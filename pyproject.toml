@@ -116,6 +116,8 @@ candidates = [
     "no-fake-in-src",
     "one-database-connect",
     "one-json-reader",
+    "one-json-writer",
+    "one-postgresql-connect",
     "rows-converted-in-persistence",
     "subprocess-through-asyncio",
     "typed-codes",
@@ -149,6 +151,9 @@ transaction-callers = [
 ]
 # Where the Starlette route table lives (web.md).
 route-tables = ["src/mor/web/main.py"]
+# Where PostgreSQL connections are made (the conventions' postgresql.md): ours,
+# and the test cluster's setup.
+connect-modules = ["src/mor/db/connect.py", "tests/cluster.py"]
 # Catch-all net in the outbox worker (shared nets-are-listed).
 nets = ["src/mor/messaging/worker.py::run_one"]
 
@@ -202,6 +207,12 @@ one-clock-in-python = [
     "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
 ]
 one-random-source = [
+    "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
+]
+one-json-writer = [
+    "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
+]
+one-postgresql-connect = [
     "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
 ]
 only-transaction-begins-or-commits = [

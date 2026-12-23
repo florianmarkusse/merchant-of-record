@@ -100,13 +100,13 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import (
     HTMLResponse,
-    JSONResponse,
     PlainTextResponse,
     RedirectResponse,
     Response,
 )
 from starlette.routing import Route
 
+from mor.dev_vendors.answers import json_answer
 from mor.dev_vendors.bank import BankFault, credit_payout
 from mor.dev_vendors.connection import FakeConnection
 from mor.dev_vendors.hang import Hang
@@ -122,6 +122,7 @@ type Fault = Literal["fail_500", "fail_500_after_work", "timeout_after_work", "d
 type Outcome = Literal["paid", "declined", "expired"]
 type PushHow = Literal["once", "twice", "bad_signature"]
 type Push = Literal["not_subscribed", "delivered", "failed"]
+type Reconciliation = Literal["in_progress", "completed"]
 
 # What a cut can be scripted to get wrong, each once, in its first batch:
 # a line for a payment nobody made, a gross that is not what was captured,
@@ -258,22 +259,73 @@ class ThinWebhook(msgspec.Struct, frozen=True):
     reference: str
 
 
+class PaymentAnswer(msgspec.Struct, frozen=True):
+    payment: Payment
+
+
+class PaymentsAnswer(msgspec.Struct, frozen=True):
+    payments: list[Payment]
+
+
+class PollAnswer(msgspec.Struct, frozen=True):
+    payment: Payment
+    events: list[Event]
+
+
+class RedeliverAnswer(msgspec.Struct, frozen=True):
+    redelivered: int
+
+
+class CutAnswer(msgspec.Struct, frozen=True):
+    batches: list[str]
+
+
+class FilesAnswer(msgspec.Struct, frozen=True):
+    files: list[str]
+
+
+class PayoutsAnswer(msgspec.Struct, frozen=True):
+    payouts: list[str]
+
+
+class PayoutAnswer(msgspec.Struct, frozen=True, kw_only=True):
+    id: str
+    amount_minor: int
+    currency: str
+    arrival_date: datetime
+    reconciliation_status: Reconciliation
+
+
+class PayoutLine(msgspec.Struct, frozen=True, kw_only=True):
+    id: str
+    type: str
+    payment_id: str
+    reference: str
+    currency: str
+    gross_minor: int
+    fee_minor: int
+    created: datetime
+
+
+class PayoutLinesAnswer(msgspec.Struct, frozen=True):
+    data: list[PayoutLine]
+    has_more: bool
+
+
+class ErrorAnswer(msgspec.Struct, frozen=True, omit_defaults=True):
+    """A refusal, with the payment it is about where the payment decided it."""
+
+    error: str
+    payment: Payment | None = None
+
+
 def sign(secret: str, payload: bytes) -> str:
     """HMAC-SHA256 over the raw body, hex."""
     return hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
 
 
-def _error(status: int, code: str, psp_payment: Payment | None = None) -> JSONResponse:
-    answer: dict[str, object] = {"error": code}
-    if psp_payment is not None:
-        answer["payment"] = msgspec.to_builtins(psp_payment)
-    return JSONResponse(answer, status_code=status)
-
-
-def _json(answer: object, status: int = 200) -> Response:
-    return Response(
-        msgspec.json.encode(answer), status_code=status, media_type="application/json"
-    )
+def _error(status: int, code: str, psp_payment: Payment | None = None) -> Response:
+    return json_answer(ErrorAnswer(code, psp_payment), status)
 
 
 async def _new_id(conn: FakeConnection, prefix: str) -> str:
@@ -781,7 +833,7 @@ async def handle_create(
         await hang()
     if psp_payment.status == "declined":
         return _error(402, "declined", psp_payment)
-    return _json({"payment": psp_payment}, status)
+    return json_answer(PaymentAnswer(psp_payment), status)
 
 
 async def handle_find(
@@ -812,7 +864,7 @@ async def handle_find(
     payments: list[Payment] = []
     for row in rows:
         payments.append(_payment(row, base))
-    return _json({"payments": payments})
+    return json_answer(PaymentsAnswer(payments))
 
 
 async def handle_get(
@@ -832,7 +884,7 @@ async def handle_get(
         events = await _events(conn, psp_payment.id)
     if fault == "timeout_after_work":
         await hang()
-    return _json({"payment": psp_payment, "events": events})
+    return json_answer(PollAnswer(psp_payment, events))
 
 
 async def handle_capture(
@@ -895,7 +947,7 @@ async def handle_capture(
         return _error(500, "internal_error")
     if fault == "timeout_after_work":
         await hang()
-    return _json({"payment": psp_payment})
+    return json_answer(PaymentAnswer(psp_payment))
 
 
 async def handle_cancel(
@@ -927,7 +979,7 @@ async def handle_cancel(
         return _error(500, "internal_error")
     if fault == "timeout_after_work":
         await hang()
-    return _json({"payment": psp_payment})
+    return json_answer(PaymentAnswer(psp_payment))
 
 
 async def _release(
@@ -990,7 +1042,7 @@ async def handle_release(
         if event is None:
             return _error(409, "not_waiting", psp_payment)
         await _push_event(conn, account, event, asked.push, outgoing)
-    return _json(event)
+    return json_answer(event)
 
 
 async def handle_redeliver(
@@ -1024,7 +1076,7 @@ async def handle_redeliver(
             push = await _push_event(conn, account, event, "once", outgoing)
             if push == "delivered":
                 delivered += 1
-    return JSONResponse({"redelivered": delivered})
+    return json_answer(RedeliverAnswer(delivered))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1564,7 +1616,7 @@ async def handle_cut_settlement(
                 bank_faults = frozenset(asked.bank_faults)
             await credit_payout(conn, account, currency, batch_id, net, bank_faults)
             made.append(batch_id)
-    return _json({"batches": made})
+    return json_answer(CutAnswer(made))
 
 
 async def _batches_after(conn: FakeConnection, account: str, after: str) -> list[str]:
@@ -1656,7 +1708,7 @@ async def handle_list_files(
             names.append(f"{batch_id}.csv")
     if fault == "timeout_after_work":
         await hang()
-    return _json({"files": names})
+    return json_answer(FilesAnswer(names))
 
 
 async def handle_get_file(
@@ -1725,10 +1777,10 @@ async def handle_list_payouts(
         )
     if fault == "timeout_after_work":
         await hang()
-    return _json({"payouts": found})
+    return json_answer(PayoutsAnswer(found))
 
 
-def _reconciliation(batch: _BatchRow, now: datetime) -> str:
+def _reconciliation(batch: _BatchRow, now: datetime) -> Reconciliation:
     return "completed" if now >= batch.reconciled_at else "in_progress"
 
 
@@ -1751,14 +1803,14 @@ async def handle_get_payout(
         return _error(404, "unknown_payout")
     if fault == "timeout_after_work":
         await hang()
-    return _json(
-        {
-            "id": payout_id,
-            "amount_minor": batch.net_minor,
-            "currency": batch.currency,
-            "arrival_date": batch.paid_out_at,
-            "reconciliation_status": _reconciliation(batch, clock()),
-        }
+    return json_answer(
+        PayoutAnswer(
+            id=payout_id,
+            amount_minor=batch.net_minor,
+            currency=batch.currency,
+            arrival_date=batch.paid_out_at,
+            reconciliation_status=_reconciliation(batch, clock()),
+        )
     )
 
 
@@ -1795,23 +1847,25 @@ async def handle_payout_lines(
             return _error(400, "unknown_cursor")
         newest_first = newest_first[start:]
     shown = newest_first[:SETTLEMENT_PAGE_SIZE]
-    data: list[dict[str, object]] = []
+    data: list[PayoutLine] = []
     for line in shown:
         data.append(
-            {
-                "id": line.id,
-                "type": line.type,
-                "payment_id": line.payment_id,
-                "reference": line.reference,
-                "currency": batch.currency,
-                "gross_minor": line.gross_minor,
-                "fee_minor": line.fee_minor,
-                "created": batch.paid_out_at,
-            }
+            PayoutLine(
+                id=line.id,
+                type=line.type,
+                payment_id=line.payment_id,
+                reference=line.reference,
+                currency=batch.currency,
+                gross_minor=line.gross_minor,
+                fee_minor=line.fee_minor,
+                created=batch.paid_out_at,
+            )
         )
     if fault == "timeout_after_work":
         await hang()
-    return _json({"data": data, "has_more": len(newest_first) > SETTLEMENT_PAGE_SIZE})
+    return json_answer(
+        PayoutLinesAnswer(data, has_more=len(newest_first) > SETTLEMENT_PAGE_SIZE)
+    )
 
 
 async def handle_script_fault(

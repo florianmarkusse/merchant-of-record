@@ -36,9 +36,10 @@ from postgresql_kit.rows import fetch_all, maybe_value, one_value
 from psycopg.rows import class_row
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import Response
 from starlette.routing import Route
 
+from mor.dev_vendors.answers import json_answer
 from mor.dev_vendors.connection import FakeConnection
 from mor.dev_vendors.hang import Hang
 
@@ -105,8 +106,16 @@ class Page(msgspec.Struct, frozen=True, rename="camel"):
     has_more: bool
 
 
-def _error(status: int, code: str) -> JSONResponse:
-    return JSONResponse({"error": code}, status_code=status)
+class BookedAnswer(msgspec.Struct, frozen=True):
+    booked: list[str]
+
+
+class ErrorAnswer(msgspec.Struct, frozen=True):
+    error: str
+
+
+def _error(status: int, code: str) -> Response:
+    return json_answer(ErrorAnswer(code), status)
 
 
 # The fake's own table: ISO 4217's, where IDR has 2 (ours has 0).
@@ -393,7 +402,7 @@ async def handle_book(
             "WHERE name = %(account)s",
             {"balance_minor": balance, "account": account},
         )
-    return JSONResponse({"booked": booked})
+    return json_answer(BookedAnswer(booked))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -461,8 +470,7 @@ async def handle_list(
                 book_date=booked.booked_on,
             )
         )
-    page = Page(shown, next_key, len(found) > PAGE_SIZE)
-    return Response(msgspec.json.encode(page), media_type="application/json")
+    return json_answer(Page(shown, next_key, len(found) > PAGE_SIZE))
 
 
 async def handle_fault(

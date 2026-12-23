@@ -12,7 +12,7 @@ import asyncio
 
 from postgresql_kit.connection import Connect
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 from mor.checkout.quotes import read_made_quote
 from mor.checkout.sessions import read_address, session_by_id
@@ -24,6 +24,7 @@ from mor.orders.store import order_by_token
 from mor.web.invoice_html import invoice_document
 from mor.web.invoice_pdf import invoice_pdf
 from mor.web.order_html import OrderView, order_status, render_order_page
+from mor.web.status_wire import status_response
 
 
 PRIVATE = {
@@ -83,7 +84,7 @@ async def order_status_route(
             return _not_found()
         tax_invoice = await invoice_for_order(conn, order.id)
     number = None if tax_invoice is None else tax_invoice.number_text
-    return JSONResponse({"status": order_status(number)}, headers=PRIVATE)
+    return status_response(order_status(number), PRIVATE)
 
 
 async def invoice_page(
