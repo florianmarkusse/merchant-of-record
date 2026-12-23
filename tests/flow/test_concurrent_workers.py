@@ -5,6 +5,7 @@ probes are in `tests/concurrent/test_probe_runs.py`."""
 
 import asyncio
 import random
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import conventions_core.tasks
@@ -17,6 +18,7 @@ from messaging_kit.postgresql import (
     unlock_aggregate,
 )
 from postgresql_kit.connection import transaction
+from postgresql_kit.rows import fetch_all, one_value
 
 import mor.payments.flow
 from mor.audit import Actor, ActorKind
@@ -53,6 +55,16 @@ from tests.races import (
     waited_at_a_lock,
     work_until_idle,
 )
+
+
+@dataclass(frozen=True)
+class _Invoice:
+    number: int
+
+
+@dataclass(frozen=True)
+class _DueDelivery:
+    consumer: ConsumerName
 
 
 NOW = datetime(2026, 11, 16, 9, 30, tzinfo=UTC)
@@ -164,12 +176,15 @@ def test_many_workers_number_invoices_without_a_gap(database_url: str) -> None:
         for result in results:
             assert not isinstance(result, Failed), result
         async with await connect(setup.url) as conn:
-            cur = await conn.execute("SELECT number FROM invoice ORDER BY number")
-            numbers = [row[0] for row in await cur.fetchall()]
-            cur = await conn.execute("SELECT next_number FROM invoice_series")
-            counters = await cur.fetchall()
+            invoices = await fetch_all(
+                conn, "SELECT number FROM invoice ORDER BY number", {}, _Invoice
+            )
+            next_number = await one_value(
+                conn, "SELECT next_number FROM invoice_series", {}, int
+            )
+        numbers = [issued.number for issued in invoices]
         assert numbers == list(range(1, INVOICED_ORDERS + 1))
-        assert counters == [(INVOICED_ORDERS + 1,)]
+        assert next_number == INVOICED_ORDERS + 1
         assert await advisory_locks_held(setup.url) == 0
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
@@ -262,12 +277,14 @@ def test_a_webhook_is_applied_while_the_capture_call_is_out(
         assert await count_rows(setup.url, "SELECT count(*) FROM journal_entry") == 1
         # Nothing due is left open (the session's expiry is due tomorrow).
         async with await connect(setup.url) as conn:
-            cur = await conn.execute(
+            due = await fetch_all(
+                conn,
                 "SELECT consumer FROM outbox_delivery"
                 " WHERE handled_at IS NULL AND not_before <= %(now)s",
                 {"now": setup.clock[0]},
+                _DueDelivery,
             )
-            assert await cur.fetchall() == []
+            assert due == []
         assert await advisory_locks_held(setup.url) == 0
 
     asyncio.run(with_setup(database_url, wiring, body))

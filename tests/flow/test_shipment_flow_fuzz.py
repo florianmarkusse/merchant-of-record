@@ -55,7 +55,7 @@ from hypothesis.stateful import (
 )
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import fetch_all, one_value
 from psycopg.rows import class_row
 
 from mor.carriers.accounts import create_carrier_account
@@ -208,6 +208,11 @@ def _unreleased(label: _FakeLabel) -> list[int]:
 @dataclass(frozen=True)
 class _Tracked:
     tracking_number: str
+
+
+@dataclass(frozen=True)
+class _StuckShipment:
+    id: ShipmentId
 
 
 class ShipmentFlow(RuleBasedStateMachine):
@@ -610,13 +615,16 @@ class ShipmentFlow(RuleBasedStateMachine):
         )
 
     async def _stuck(self) -> list[ShipmentId]:
-        cur = await self.worker.execute(
+        shipments = await fetch_all(
+            self.worker,
             "SELECT id FROM shipment"
             " WHERE booking_state IN ('label_failed', 'needs_person')"
             " ORDER BY (SELECT min(o.seq) FROM outbox o"
-            "           WHERE o.aggregate_id = shipment.id), id"
+            "           WHERE o.aggregate_id = shipment.id), id",
+            {},
+            _StuckShipment,
         )
-        return [ShipmentId(row[0]) for row in await cur.fetchall()]
+        return [shipment.id for shipment in shipments]
 
     async def _book_again(self, shipment_id: ShipmentId) -> None:
         async with await connect(TEST_URL) as conn, transaction(conn):
@@ -806,10 +814,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         return numbers
 
     async def _reached(self) -> set[str]:
-        cur = await self.worker.execute(
-            "SELECT DISTINCT message_type::text FROM outbox ORDER BY message_type"
-        )
-        reached = {row[0] for row in await cur.fetchall()} & set(MILESTONES)
+        reached = await reach.facts_sent(self.worker) & set(MILESTONES)
         labelled = await one_value(
             self.worker,
             "SELECT count(*)::int FROM shipment WHERE booking_state = 'labelled'",

@@ -21,6 +21,7 @@ session is still quoting, and no delivery is open.
 import asyncio
 import random
 from collections.abc import Coroutine
+from dataclasses import dataclass
 from datetime import timedelta
 
 from fuzz_check import replay, replay_postgresql
@@ -34,7 +35,7 @@ from hypothesis.stateful import (
 )
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import fetch_all, one_value
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
@@ -53,11 +54,13 @@ from mor.checkout.sessions import create_session, session_by_id
 from mor.db.connect import Connection, connect
 from mor.ids import (
     CarrierCode,
+    CheckoutAddressId,
     CheckoutSessionId,
     CountryCode,
     DialCode,
     HsCode,
     MerchantSku,
+    QuoteId,
 )
 from mor.markets.store import load_market
 from mor.merchants.classifications import classify
@@ -86,6 +89,33 @@ from tests.helpers import (
 )
 from tests.quote.fixtures import WAREHOUSE, live_market
 from tests.run_clock import RUN_START, check_moments
+
+
+@dataclass(frozen=True, kw_only=True)
+class _SessionQuote:
+    state: str
+    address_id: CheckoutAddressId | None
+    quote_id: QuoteId | None
+    quote_state: str | None
+    quote_address_id: CheckoutAddressId | None
+
+
+@dataclass(frozen=True)
+class _SessionFound:
+    id: CheckoutSessionId
+
+
+@dataclass(frozen=True, kw_only=True)
+class _OptionSum:
+    quote_id: QuoteId
+    option_no: int
+    total_minor: int
+    parts_minor: int
+
+
+@dataclass(frozen=True)
+class _AddressCount:
+    addresses: int
 
 
 T0 = RUN_START
@@ -311,52 +341,61 @@ class QuoteFlow(RuleBasedStateMachine):
 
     @invariant()
     def each_state_matches_its_address_and_quote(self) -> None:
-        cur = self.run(
-            self.worker.execute(
-                "SELECT s.state::text, s.address_id, s.quote_id, q.state::text,"
-                " q.address_id"
+        sessions = self.run(
+            fetch_all(
+                self.worker,
+                "SELECT s.state::text AS state, s.address_id, s.quote_id,"
+                " q.state::text AS quote_state, q.address_id AS quote_address_id"
                 " FROM checkout_session s LEFT JOIN quote q ON q.id = s.quote_id"
-                " ORDER BY s.id"
+                " ORDER BY s.id",
+                {},
+                _SessionQuote,
             )
         )
-        for state, address_id, quote_id, quote_state, quote_address in self.run(
-            cur.fetchall()
-        ):
-            match state:
+        for session in sessions:
+            address_id = session.address_id
+            match session.state:
                 case "open":
-                    assert address_id is None and quote_id is None
+                    assert address_id is None and session.quote_id is None
                 case "quoting":
-                    assert address_id is not None and quote_id is None
-                case "quoted" | "refused":
-                    assert quote_address == address_id
-                    assert quote_state == ("made" if state == "quoted" else "refused")
+                    assert address_id is not None and session.quote_id is None
+                case "quoted":
+                    assert session.quote_address_id == address_id
+                    assert session.quote_state == "made"
+                case "refused":
+                    assert session.quote_address_id == address_id
+                    assert session.quote_state == "refused"
                 case "expired":
                     pass
                 case _:
-                    raise AssertionError(state)
+                    raise AssertionError(session.state)
 
     @invariant()
     def a_session_points_at_its_newest_address(self) -> None:
         """A late rebuild for an address the buyer has since replaced must
         not bring the old one back. `_address` numbers the buyers' names in
         the order the addresses were given."""
-        cur = self.run(
-            self.worker.execute(
+        behind = self.run(
+            fetch_all(
+                self.worker,
                 "SELECT s.id FROM checkout_session s"
                 " WHERE s.address_id IS DISTINCT FROM"
                 " (SELECT a.id FROM checkout_address a"
                 "  WHERE a.session_id = s.id"
                 "  ORDER BY substring(a.name FROM '[0-9]+')::int DESC, a.id LIMIT 1)"
-                " ORDER BY s.id"
+                " ORDER BY s.id",
+                {},
+                _SessionFound,
             )
         )
-        assert self.run(cur.fetchall()) == []
+        assert behind == []
 
     @invariant()
     def a_session_quoting_is_always_moved_on(self) -> None:
         """A missed notification would leave a buyer waiting for ever."""
-        cur = self.run(
-            self.worker.execute(
+        left_waiting = self.run(
+            fetch_all(
+                self.worker,
                 """
                 SELECT s.id FROM checkout_session s
                 WHERE s.state = 'quoting' AND s.expires_at > %(now)s
@@ -380,49 +419,58 @@ class QuoteFlow(RuleBasedStateMachine):
                 ORDER BY s.id
                 """,
                 {"now": self.now},
+                _SessionFound,
             )
         )
-        assert self.run(cur.fetchall()) == []
+        assert left_waiting == []
 
     @invariant()
     def every_option_is_its_parts_summed(self) -> None:
-        cur = self.run(
-            self.worker.execute(
+        options = self.run(
+            fetch_all(
+                self.worker,
                 """
                 SELECT o.quote_id, o.option_no, o.total_minor,
                   (SELECT coalesce(sum(p.amount_minor), 0) FROM quote_part p
                     WHERE p.quote_id = o.quote_id
                       AND (p.option_no IS NULL OR p.option_no = o.option_no))
+                    AS parts_minor
                 FROM quote_option o
                 ORDER BY o.quote_id, o.option_no
-                """
+                """,
+                {},
+                _OptionSum,
             )
         )
-        for quote_id, option_no, total, summed in self.run(cur.fetchall()):
-            assert total == summed, (quote_id, option_no, total, summed)
+        for option in options:
+            assert option.total_minor == option.parts_minor, option
 
     @invariant()
     def no_session_has_more_addresses_than_allowed(self) -> None:
-        cur = self.run(
-            self.worker.execute(
-                "SELECT count(*) FROM checkout_address GROUP BY session_id"
+        over = self.run(
+            fetch_all(
+                self.worker,
+                "SELECT count(*) AS addresses FROM checkout_address GROUP BY session_id"
                 " HAVING count(*) > %(max_addresses)s ORDER BY session_id",
                 {"max_addresses": MAX_ADDRESSES},
+                _AddressCount,
             )
         )
-        assert self.run(cur.fetchall()) == []
+        assert over == []
 
     @invariant()
     def no_advisory_lock_is_left_held(self) -> None:
-        cur = self.run(
-            self.worker.execute(
+        held = self.run(
+            one_value(
+                self.worker,
                 "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
                 " AND database = (SELECT oid FROM pg_database"
-                " WHERE datname = current_database())"
+                " WHERE datname = current_database())",
+                {},
+                int,
             )
         )
-        row = self.run(cur.fetchone())
-        assert row is not None and row[0] == 0
+        assert held == 0
 
     # --- helpers ---------------------------------------------------------
 
@@ -524,25 +572,30 @@ class QuoteFlow(RuleBasedStateMachine):
         for _ in range(30):
             self.now += timedelta(minutes=5)
             await self._catch_up()
-        cur = await self.worker.execute(
+        quoting = await one_value(
+            self.worker,
             "SELECT count(*) FROM checkout_session"
             " WHERE state = 'quoting' AND expires_at > %(now)s",
             {"now": self.now},
+            int,
         )
-        row = await cur.fetchone()
-        assert row == (0,), "a session is still quoting after the drain"
+        assert quoting == 0, "a session is still quoting after the drain"
         self.now = T0 + SESSION_LIFETIME * 3
         await self._catch_up()
-        cur = await self.worker.execute(
-            "SELECT count(*) FROM outbox_delivery WHERE handled_at IS NULL"
+        open_deliveries = await one_value(
+            self.worker,
+            "SELECT count(*) FROM outbox_delivery WHERE handled_at IS NULL",
+            {},
+            int,
         )
-        row = await cur.fetchone()
-        assert row == (0,), "a delivery is still open after the drain"
-        cur = await self.worker.execute(
-            "SELECT count(*) FROM checkout_session WHERE state <> 'expired'"
+        assert open_deliveries == 0, "a delivery is still open after the drain"
+        alive = await one_value(
+            self.worker,
+            "SELECT count(*) FROM checkout_session WHERE state <> 'expired'",
+            {},
+            int,
         )
-        row = await cur.fetchone()
-        assert row == (0,), "a session outlived its life"
+        assert alive == 0, "a session outlived its life"
         await check_moments(self.worker, T0, self.now)
         await replay_postgresql.trace_state_async(self.worker)
 

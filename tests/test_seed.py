@@ -139,11 +139,13 @@ def test_a_seeded_push_account_receives_the_vendors_events(
             for _ in range(5):
                 await drain_once(worker, wired.http, ENV, NOW, rng)
             async with await connect(database_url) as conn:
-                cur = await conn.execute(
+                vendor_status = await one_value(
+                    conn,
                     "SELECT vendor_status::text FROM echo_job WHERE id = %(job_id)s",
                     {"job_id": job_id},
+                    str,
                 )
-                assert await cur.fetchone() == ("confirmed",)
+                assert vendor_status == "confirmed"
 
     asyncio.run(body())
 
@@ -232,11 +234,14 @@ def test_psp_accounts_are_seeded_once_per_wiring_with_one_default_route(
                 names = {account.name for account in accounts}
             assert len(names) == 12
             async with await connect(database_url) as conn:
-                cur = await conn.execute(
+                routed = await one_value(
+                    conn,
                     "SELECT a.name FROM psp_route r"
-                    " JOIN psp_account a ON a.id = r.psp_account_id"
+                    " JOIN psp_account a ON a.id = r.psp_account_id",
+                    {},
+                    str,
                 )
-                assert await cur.fetchall() == [(DEFAULT_PSP,)]
+                assert routed == DEFAULT_PSP
             cur_count = await wired.control.get(
                 f"{SELF_URL}/_fake/psp/{DEFAULT_PSP}/payments?reference=none"
             )

@@ -1,12 +1,13 @@
 """The fake PSP keeps the promises the fuzzers rely on."""
 
 import asyncio
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import LiteralString
 
 import httpx2
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import fetch_all, one_value
 
 import mor.dev_vendors.connection
 from mor.db.connect import connect
@@ -30,6 +31,11 @@ def _client(database_url: str) -> httpx2.AsyncClient:
         ),
         base_url="http://fake",
     )
+
+
+@dataclass(frozen=True)
+class _SettledLine:
+    reference: str
 
 
 def test_a_cut_lists_payments_made_at_one_moment_in_the_order_they_were_made(
@@ -66,11 +72,14 @@ def test_a_cut_lists_payments_made_at_one_moment_in_the_order_they_were_made(
             cut = await http.post("/_fake/psp/acct/settlements", json={})
             assert cut.status_code == 200, cut.text
         async with await connect(database_url) as conn:
-            cur = await conn.execute(
+            lines = await fetch_all(
+                conn,
                 "SELECT reference FROM fake_vendor.psp_fake_settlement_line"
-                " ORDER BY seq"
+                " ORDER BY seq",
+                {},
+                _SettledLine,
             )
-            return [str(row[0]) for row in await cur.fetchall()]
+            return [line.reference for line in lines]
 
     assert asyncio.run(scenario()) == references
 

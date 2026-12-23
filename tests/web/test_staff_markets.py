@@ -26,7 +26,7 @@ from mor.markets.store import load_market
 from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
 from mor.web.main import make_app
-from tests.helpers import ENV, wire
+from tests.helpers import ENV, count_rows, wire
 from tests.markets.fixtures import SG_GST, TH_BORDER, market_texts
 from tests.quote.fixtures import live_market, quote_market
 
@@ -246,10 +246,8 @@ def test_asking_a_vendor_from_another_site_is_refused(
             headers={"origin": "http://evil.example"},
         )
         assert refused.status_code == 403
-        async with await connect(database_url) as conn:
-            cur = await conn.execute("SELECT count(*) FROM duty_lookup")
-            row = await cur.fetchone()
-        assert row == (0,)
+        lookups = await count_rows(database_url, "SELECT count(*) FROM duty_lookup")
+        assert lookups == 0
 
     asyncio.run(body())
 
@@ -453,10 +451,10 @@ def test_asking_a_carrier_from_another_site_is_refused(
             headers={"origin": "http://evil.example"},
         )
         assert refused.status_code == 403
-        async with await connect(database_url) as conn:
-            cur = await conn.execute("SELECT count(*) FROM shipping_price_lookup")
-            row = await cur.fetchone()
-        assert row == (0,)
+        lookups = await count_rows(
+            database_url, "SELECT count(*) FROM shipping_price_lookup"
+        )
+        assert lookups == 0
 
     asyncio.run(body())
 

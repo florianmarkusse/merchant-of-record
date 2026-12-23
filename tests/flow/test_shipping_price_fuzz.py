@@ -35,7 +35,7 @@ from hypothesis.stateful import (
 )
 from messaging_kit.outcome import Failed, Skipped
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import fetch_all, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -84,6 +84,31 @@ class _FaultCount:
 class _HandledRow:
     message_id: uuid.UUID
     aggregate_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class _OpenRequests:
+    requests: int
+
+
+@dataclass(frozen=True)
+class _LookupNeeds:
+    id: ShippingPriceLookupId
+    needed: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class _LookupParts:
+    state: str
+    total_minor: int | None
+    parts: int
+    parts_minor: int
+
+
+@dataclass(frozen=True)
+class _CallCount:
+    counted: int
+    made: int
 
 
 T0 = RUN_START
@@ -268,101 +293,120 @@ class ShippingPriceFlow(RuleBasedStateMachine):
 
     @invariant()
     def at_most_one_request_is_open_per_combination(self) -> None:
-        cur = self.run(
-            self.worker.execute(
-                "SELECT count(*) FROM shipping_price_lookup"
+        repeated = self.run(
+            fetch_all(
+                self.worker,
+                "SELECT count(*) AS requests FROM shipping_price_lookup"
                 " WHERE state = 'requested'"
                 " GROUP BY carrier, service, origin, destination, weight_g,"
                 " length_mm, width_mm, height_mm HAVING count(*) > 1"
                 " ORDER BY carrier, service, origin, destination, weight_g,"
-                " length_mm, width_mm, height_mm"
+                " length_mm, width_mm, height_mm",
+                {},
+                _OpenRequests,
             )
         )
-        assert self.run(cur.fetchall()) == []
+        assert repeated == []
 
     @invariant()
     def each_lookup_was_needed_once(self) -> None:
-        cur = self.run(
-            self.worker.execute(
-                "SELECT l.id, count(o.id) FROM shipping_price_lookup l"
+        lookups = self.run(
+            fetch_all(
+                self.worker,
+                "SELECT l.id, count(o.id) AS needed FROM shipping_price_lookup l"
                 " LEFT JOIN outbox o ON o.aggregate_id = l.id"
                 " AND o.message_type = 'shipping_price_needed'"
-                " GROUP BY l.id ORDER BY l.id"
+                " GROUP BY l.id ORDER BY l.id",
+                {},
+                _LookupNeeds,
             )
         )
-        for lookup_id, needed in self.run(cur.fetchall()):
-            assert needed == 1, lookup_id
+        for lookup in lookups:
+            assert lookup.needed == 1, lookup
 
     @invariant()
     def parts_exist_only_for_prices_and_sum_to_them(self) -> None:
-        cur = self.run(
-            self.worker.execute(
-                "SELECT l.state::text, l.total_minor, count(p.line_no),"
-                " coalesce(sum(p.amount_minor), 0)"
+        lookups = self.run(
+            fetch_all(
+                self.worker,
+                "SELECT l.state::text AS state, l.total_minor,"
+                " count(p.line_no) AS parts,"
+                " coalesce(sum(p.amount_minor), 0) AS parts_minor"
                 " FROM shipping_price_lookup l"
                 " LEFT JOIN shipping_price_part p ON p.lookup_id = l.id GROUP BY l.id"
-                " ORDER BY l.id"
+                " ORDER BY l.id",
+                {},
+                _LookupParts,
             )
         )
-        for state, total, parts, summed in self.run(cur.fetchall()):
-            if PriceState(state) == PriceState.ANSWERED:
-                assert parts > 0 and summed == total, (total, summed)
+        for lookup in lookups:
+            if PriceState(lookup.state) == PriceState.ANSWERED:
+                assert lookup.parts > 0, lookup
+                assert lookup.parts_minor == lookup.total_minor, lookup
             else:
-                assert parts == 0, state
+                assert lookup.parts == 0, lookup
 
     @invariant()
     def the_carrier_is_never_called_more_than_we_counted(self) -> None:
-        cur = self.run(
-            self.worker.execute(
+        calls = self.run(
+            fetch_all(
+                self.worker,
                 "SELECT (SELECT coalesce(sum(l.calls), 0) FROM shipping_price_lookup l"
                 "   WHERE l.service = c.service AND l.destination = c.destination"
                 "   AND l.weight_g = c.weight_g AND l.length_mm = c.length_mm"
-                "   AND l.width_mm = c.width_mm AND l.height_mm = c.height_mm),"
-                " count(*)"
+                "   AND l.width_mm = c.width_mm AND l.height_mm = c.height_mm)"
+                " AS counted, count(*) AS made"
                 " FROM fake_vendor.carrier_call c"
                 " GROUP BY c.service, c.destination, c.weight_g, c.length_mm,"
                 " c.width_mm, c.height_mm"
                 " ORDER BY c.service, c.destination, c.weight_g, c.length_mm,"
-                " c.width_mm, c.height_mm"
+                " c.width_mm, c.height_mm",
+                {},
+                _CallCount,
             )
         )
-        for counted, made in self.run(cur.fetchall()):
-            assert made <= counted, (made, counted)
-        cur = self.run(
-            self.worker.execute(
+        for call in calls:
+            assert call.made <= call.counted, call
+        extra = self.run(
+            one_value(
+                self.worker,
                 "SELECT coalesce(sum(greatest(calls - 1, 0)), 0)"
-                " FROM shipping_price_lookup"
+                " FROM shipping_price_lookup",
+                {},
+                int,
             )
         )
-        row = self.run(cur.fetchone())
-        assert row is not None
         causes = self.run(self._used(LOSING)) + self.counted_crashes
         causes += self.refusals_scripted - self.network.refuse_next
-        assert row[0] <= causes, (row[0], causes)
+        assert extra <= causes, (extra, causes)
 
     @invariant()
     def a_lookup_ends_without_a_price_only_after_such_a_fault(self) -> None:
-        cur = self.run(
-            self.worker.execute(
+        ended = self.run(
+            one_value(
+                self.worker,
                 "SELECT count(*) FROM shipping_price_lookup"
-                " WHERE state IN ('not_served', 'needs_person')"
+                " WHERE state IN ('not_served', 'needs_person')",
+                {},
+                int,
             )
         )
-        row = self.run(cur.fetchone())
         ending = self.run(self._used(ENDING))
-        assert row is not None and row[0] <= ending, (row, ending)
+        assert ended <= ending, (ended, ending)
 
     @invariant()
     def no_advisory_lock_is_left_held(self) -> None:
-        cur = self.run(
-            self.worker.execute(
+        held = self.run(
+            one_value(
+                self.worker,
                 "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
                 " AND database = (SELECT oid FROM pg_database"
-                " WHERE datname = current_database())"
+                " WHERE datname = current_database())",
+                {},
+                int,
             )
         )
-        row = self.run(cur.fetchone())
-        assert row is not None and row[0] == 0
+        assert held == 0
 
     # --- helpers ---------------------------------------------------------
 
@@ -454,16 +498,20 @@ class ShippingPriceFlow(RuleBasedStateMachine):
         for _ in range(20):
             self.now += timedelta(hours=2)
             await self._catch_up()
-        cur = await self.worker.execute(
-            "SELECT count(*) FROM shipping_price_lookup WHERE state = 'requested'"
+        waiting = await one_value(
+            self.worker,
+            "SELECT count(*) FROM shipping_price_lookup WHERE state = 'requested'",
+            {},
+            int,
         )
-        row = await cur.fetchone()
-        assert row == (0,), "a request is still open after the drain"
-        cur = await self.worker.execute(
-            "SELECT count(*) FROM outbox_delivery WHERE handled_at IS NULL"
+        assert waiting == 0, "a request is still open after the drain"
+        open_deliveries = await one_value(
+            self.worker,
+            "SELECT count(*) FROM outbox_delivery WHERE handled_at IS NULL",
+            {},
+            int,
         )
-        row = await cur.fetchone()
-        assert row == (0,), "a delivery is still open after the drain"
+        assert open_deliveries == 0, "a delivery is still open after the drain"
         await check_moments(self.worker, T0, self.now)
         await replay_postgresql.trace_state_async(self.worker)
 

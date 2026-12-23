@@ -40,7 +40,7 @@ from fuzz_check import postgresql_scheduler
 from hypothesis import Phase, given, settings, strategies
 from messaging_kit.outcome import Ran
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import fetch_all, one_value
 from psycopg.rows import class_row
 
 from mor.carriers.accounts import create_carrier_account
@@ -52,6 +52,7 @@ from mor.ids import (
     CarrierAccountId,
     CarrierCode,
     CheckoutSessionId,
+    PspPaymentId,
     ServiceCode,
     ShipmentId,
 )
@@ -298,15 +299,20 @@ async def _pay(state: _Shipments, session: _Session) -> None:
         )
 
 
+@dataclass(frozen=True)
+class _WaitingPayment:
+    id: PspPaymentId
+
+
 async def _waiting_payments(conn: Connection) -> list[str]:
-    cur = await conn.execute(
+    payments = await fetch_all(
+        conn,
         "SELECT id FROM fake_vendor.psp_fake_payment"
-        " WHERE status = 'requires_action' ORDER BY id"
+        " WHERE status = 'requires_action' ORDER BY id",
+        {},
+        _WaitingPayment,
     )
-    found: list[str] = []
-    for row in await cur.fetchall():
-        found.append(str(row[0]))
-    return found
+    return [waiting.id for waiting in payments]
 
 
 async def _release_payment(state: _Shipments, payment_id: str, push: str) -> None:
@@ -530,18 +536,25 @@ async def _a_fact_is_met_again(state: _Shipments) -> None:
         )
 
 
+@dataclass(frozen=True)
+class _StuckShipment:
+    id: ShipmentId
+
+
 async def _stuck(state: _Shipments) -> list[ShipmentId]:
     async with await open_ours(state.run) as conn:
-        cur = await conn.execute(
+        shipments = await fetch_all(
+            conn,
             "SELECT id FROM shipment"
             " WHERE booking_state IN ('label_failed', 'needs_person')"
             " ORDER BY (SELECT min(o.seq) FROM outbox o"
-            "           WHERE o.aggregate_id = shipment.id), id"
+            "           WHERE o.aggregate_id = shipment.id), id",
+            {},
+            _StuckShipment,
         )
-        rows = await cur.fetchall()
     found: list[ShipmentId] = []
-    for row in rows:
-        found.append(ShipmentId(row[0]))
+    for shipment in shipments:
+        found.append(shipment.id)
     return found
 
 
@@ -624,6 +637,12 @@ async def _every_moment(state: _Shipments, conn: Connection) -> None:
     await check_events_routed(conn)
 
 
+@dataclass(frozen=True)
+class _AttemptCount:
+    state: str
+    attempts: int
+
+
 async def _all_paid(state: _Shipments) -> None:
     """Every buyer pays and every payment is released, until no attempt is
     open; each round the clock passes the retries. A buyer whose quote
@@ -647,11 +666,14 @@ async def _all_paid(state: _Shipments) -> None:
             await _release_payment(state, payment_id, "once")
         await drain(state.run, 1)
     async with await open_ours(state.run) as conn:
-        cur = await conn.execute(
-            "SELECT state::text, count(*) FROM payment_attempt GROUP BY 1 ORDER BY 1"
+        attempts = await fetch_all(
+            conn,
+            "SELECT state::text AS state, count(*) AS attempts FROM payment_attempt"
+            " GROUP BY 1 ORDER BY 1",
+            {},
+            _AttemptCount,
         )
-        attempts = await cur.fetchall()
-    raise AssertionError(f"attempts still open (state, count): {attempts}")
+    raise AssertionError(f"attempts still open: {attempts}")
 
 
 async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
@@ -678,6 +700,11 @@ async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
     await drain(state.run, 3)
 
 
+@dataclass(frozen=True)
+class _Order:
+    session_id: CheckoutSessionId
+
+
 async def _check_drained(state: _Shipments) -> None:
     async with await connect(TEST_URL) as conn:
         await check_every_action(conn)
@@ -699,10 +726,12 @@ async def _check_drained(state: _Shipments) -> None:
                         raise AssertionError(
                             f"left {shipment.booking_state}: {shipment}"
                         )
-        cur = await conn.execute("SELECT session_id FROM order_ ORDER BY session_id")
+        orders = await fetch_all(
+            conn, "SELECT session_id FROM order_ ORDER BY session_id", {}, _Order
+        )
         ordered: set[CheckoutSessionId] = set()
-        for row in await cur.fetchall():
-            ordered.add(CheckoutSessionId(row[0]))
+        for order in orders:
+            ordered.add(order.session_id)
         refused = 0
         for session in state.sessions:
             if session.id in ordered and session.refused:
@@ -723,10 +752,7 @@ async def _check_drained(state: _Shipments) -> None:
 
 async def _reached(state: _Shipments) -> set[str]:
     async with await connect(TEST_URL) as conn:
-        cur = await conn.execute(
-            "SELECT DISTINCT message_type::text FROM outbox ORDER BY message_type"
-        )
-        reached = {row[0] for row in await cur.fetchall()} & set(MILESTONES)
+        reached = await reach.facts_sent(conn) & set(MILESTONES)
         reached |= await tracking_reached(conn, state.accounts[0].mode)
     if paused_at_a_lock(state.run):
         reached.add("a task paused at a lock")

@@ -15,12 +15,20 @@ import postgresql_kit.connection
 from messaging_kit.codec import UndecodableFact
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import Connect, transaction
-from postgresql_kit.rows import one_row
+from postgresql_kit.rows import fetch_all, one_row, one_value
 from psycopg.rows import class_row
 
 from mor.audit import ActorKind
 from mor.db.connect import Connection, connect
-from mor.ids import BankEntryId, CheckoutSessionId, SettlementPayoutId
+from mor.ids import (
+    BankEntryId,
+    BankTransactionId,
+    CheckoutSessionId,
+    OrderId,
+    PaymentAttemptId,
+    PspLineId,
+    SettlementPayoutId,
+)
 from mor.messaging import consumers
 from mor.messaging.delivery import (
     Candidate,
@@ -86,31 +94,42 @@ async def check_sessions_match_their_attempts(conn: Connection) -> None:
                 raise AssertionError(state)
 
 
+@dataclass(frozen=True)
+class _CaptureSums:
+    booked: int
+    ordered: int
+
+
 async def check_orders_are_booked(conn: Connection) -> None:
     """Each order has its one capture entry, and the captures put exactly
     the captured amounts into `psp_clearing` (settlement takes them out:
     check_settlement)."""
-    cur = await conn.execute(
+    unbooked = await one_value(
+        conn,
         """
         SELECT count(*) FROM order_ o
         WHERE NOT EXISTS (SELECT 1 FROM journal_entry e
           WHERE e.idempotency_key = 'capture:' || o.attempt_id::text)
-        """
+        """,
+        {},
+        int,
     )
-    assert await cur.fetchone() == (0,)
-    cur = await conn.execute(
+    assert unbooked == 0, f"{unbooked} orders without their capture entry"
+    sums = await one_row(
+        conn,
         """
         SELECT
           (SELECT coalesce(sum(l.amount_minor), 0) FROM journal_line l
             JOIN journal_entry e ON e.id = l.entry_id
             WHERE l.account_kind = 'psp_clearing'
-              AND e.idempotency_key LIKE 'capture:%'),
+              AND e.idempotency_key LIKE 'capture:%%') AS booked,
           (SELECT coalesce(sum(a.amount_minor), 0) FROM order_ o
-            JOIN payment_attempt a ON a.id = o.attempt_id)
-        """
+            JOIN payment_attempt a ON a.id = o.attempt_id) AS ordered
+        """,
+        {},
+        _CaptureSums,
     )
-    booked, ordered = await cur.fetchone() or (None, None)
-    assert booked == ordered
+    assert sums.booked == sums.ordered, sums
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -154,15 +173,23 @@ async def check_the_psp_charged_nothing_twice_or_unseen(conn: Connection) -> Non
         ), (reference, state)
 
 
+@dataclass(frozen=True)
+class _Reference:
+    reference: str
+
+
 async def check_one_psp_payment_per_attempt(conn: Connection) -> None:
     """A keyed account replays a resent create; on an unkeyed one we never
     resend. Either way one payment per reference, so a buyer can never be
     shown, or pay, a second one."""
-    cur = await conn.execute(
+    repeated = await fetch_all(
+        conn,
         "SELECT reference FROM fake_vendor.psp_fake_payment"
-        " GROUP BY reference HAVING count(*) > 1 ORDER BY reference"
+        " GROUP BY reference HAVING count(*) > 1 ORDER BY reference",
+        {},
+        _Reference,
     )
-    assert await cur.fetchall() == []
+    assert repeated == [], repeated
 
 
 @dataclass(frozen=True)
@@ -170,6 +197,11 @@ class _SeriesRow:
     code: str
     next_number: int
     numbers: list[int]
+
+
+@dataclass(frozen=True)
+class _InvoiceNumber:
+    number_text: str
 
 
 async def check_invoice_numbers(conn: Connection) -> None:
@@ -190,7 +222,8 @@ async def check_invoice_numbers(conn: Connection) -> None:
         numbers = series.numbers
         assert numbers == list(range(1, len(numbers) + 1)), (series.code, numbers)
         assert series.next_number == len(numbers) + 1, series
-    cur = await conn.execute(
+    wrong = await fetch_all(
+        conn,
         """
         SELECT i.number_text FROM invoice i
         JOIN order_ o ON o.id = i.order_id
@@ -200,9 +233,11 @@ async def check_invoice_numbers(conn: Connection) -> None:
            OR i.total_minor <> (SELECT sum(l.amount_minor)
                                 FROM invoice_line l WHERE l.invoice_id = i.id)
         ORDER BY i.number_text
-        """
+        """,
+        {},
+        _InvoiceNumber,
     )
-    assert await cur.fetchall() == []
+    assert wrong == [], wrong
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -216,6 +251,11 @@ class _SettlementSumsRow:
     open_with_rounding: int
 
 
+@dataclass(frozen=True)
+class _SettledLine:
+    vendor_line_id: PspLineId
+
+
 async def check_settlement_is_booked_once(conn: Connection) -> None:
     """Settlement's rows and the ledger agree (docs/plan-payments.md §7,
     plan-payments.md §7): a booked line has its order and its
@@ -225,7 +265,8 @@ async def check_settlement_is_booked_once(conn: Connection) -> None:
     any; what is in transit is the booked nets less the credits matched to
     them in the bank. A line booked twice, a payout booked without its
     row, or a rounding change lost or doubled breaks one of the sums."""
-    cur = await conn.execute(
+    unbooked = await fetch_all(
+        conn,
         """
         SELECT l.vendor_line_id FROM settlement_line l
         WHERE l.state = 'booked' AND (
@@ -234,9 +275,11 @@ async def check_settlement_is_booked_once(conn: Connection) -> None:
             SELECT 1 FROM journal_entry e WHERE e.idempotency_key =
               'settlement:' || l.account_id::text || ':' || l.vendor_line_id))
         ORDER BY l.vendor_line_id
-        """
+        """,
+        {},
+        _SettledLine,
     )
-    assert await cur.fetchall() == []
+    assert unbooked == [], unbooked
     sums = await one_row(
         conn,
         """
@@ -368,6 +411,18 @@ class _BankCreditRow:
     matched_entry_id: BankEntryId | None
 
 
+@dataclass(frozen=True)
+class _BankTransaction:
+    transaction_id: BankTransactionId
+    amount_minor: int
+    description: str
+
+
+@dataclass(frozen=True)
+class _BankAccountName:
+    name: str
+
+
 async def check_bank_drained(
     conn: Connection, links: Mapping[BankEntryId, SettlementPayoutId]
 ) -> None:
@@ -378,18 +433,21 @@ async def check_bank_drained(
     that never arrived never stored. What a person linked first (`links`)
     stands: that payout keeps the credit they gave it, and a payout whose
     own credit they gave to another stays unmatched."""
-    cur = await conn.execute(
+    unread = await fetch_all(
+        conn,
         """
         SELECT t.transaction_id, t.amount_minor, t.description
         FROM fake_vendor.bank_fake_transaction t
         WHERE t.state = 'booked' AND NOT EXISTS (
           SELECT 1 FROM bank_entry e WHERE e.vendor_entry_id = t.transaction_id)
         ORDER BY t.seq
-        """
+        """,
+        {},
+        _BankTransaction,
     )
-    unread = await cur.fetchall()
     assert unread == [], f"bank transactions never stored: {unread}"
-    cur = await conn.execute(
+    off = await fetch_all(
+        conn,
         """
         SELECT f.name FROM fake_vendor.bank_fake_account f
         JOIN bank_account a ON a.name = f.name
@@ -397,9 +455,11 @@ async def check_bank_drained(
           SELECT coalesce(sum(l.amount_minor), 0) FROM journal_line l
           WHERE l.account_kind = 'bank' AND l.account_scope = a.id::text)
         ORDER BY f.name
-        """
+        """,
+        {},
+        _BankAccountName,
     )
-    assert await cur.fetchall() == []
+    assert off == [], f"accounts whose balance is not our `bank`: {off}"
     async with conn.cursor(row_factory=class_row(_BankCreditRow)) as credits_cur:
         await credits_cur.execute(
             """
@@ -433,12 +493,15 @@ async def check_bank_drained(
 
 
 async def check_no_advisory_lock_is_held(conn: Connection) -> None:
-    cur = await conn.execute(
+    held = await one_value(
+        conn,
         "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
         " AND database = (SELECT oid FROM pg_database"
-        " WHERE datname = current_database())"
+        " WHERE datname = current_database())",
+        {},
+        int,
     )
-    assert await cur.fetchone() == (0,)
+    assert held == 0, f"{held} advisory locks held"
 
 
 async def check_every_moment(conn: Connection) -> None:
@@ -463,31 +526,48 @@ async def check_every_action(conn: Connection) -> None:
 # --- after draining with faults off ---------------------------------------------
 
 
+@dataclass(frozen=True)
+class _StuckAttempt:
+    id: PaymentAttemptId
+    state: str
+
+
+@dataclass(frozen=True)
+class _UninvoicedOrder:
+    id: OrderId
+
+
 async def check_drained(conn: Connection) -> None:
     """No attempt stuck; every charge the PSP made is booked or waits on a
     person; every order has its invoice."""
-    cur = await conn.execute(
-        "SELECT id, state::text FROM payment_attempt"
-        " WHERE state IN ('requested', 'authorised', 'cancelling') ORDER BY id"
+    stuck = await fetch_all(
+        conn,
+        "SELECT id, state::text AS state FROM payment_attempt"
+        " WHERE state IN ('requested', 'authorised', 'cancelling') ORDER BY id",
+        {},
+        _StuckAttempt,
     )
-    stuck = await cur.fetchall()
     assert stuck == [], f"attempts stuck after the drain: {stuck}"
-    cur = await conn.execute(
+    unbooked = await fetch_all(
+        conn,
         """
         SELECT c.reference FROM fake_vendor.psp_fake_charge c
         JOIN payment_attempt a ON a.id::text = c.reference
         WHERE a.state NOT IN ('captured', 'needs_person')
         ORDER BY c.reference
-        """
+        """,
+        {},
+        _Reference,
     )
-    unbooked = await cur.fetchall()
     assert unbooked == [], f"charges neither booked nor with a person: {unbooked}"
-    cur = await conn.execute(
+    uninvoiced = await fetch_all(
+        conn,
         "SELECT o.id FROM order_ o"
         " WHERE NOT EXISTS (SELECT 1 FROM invoice i WHERE i.order_id = o.id)"
-        " ORDER BY o.id"
+        " ORDER BY o.id",
+        {},
+        _UninvoicedOrder,
     )
-    uninvoiced = await cur.fetchall()
     assert uninvoiced == [], f"orders without an invoice after the drain: {uninvoiced}"
 
 
@@ -608,10 +688,13 @@ async def check_settlement_drained(conn: Connection) -> None:
             assert difference == ("open", -100, 1), batch
         else:
             assert batch.reconciliation == "balanced", batch
-    cur = await conn.execute(
-        "SELECT count(*) FROM settlement_line WHERE state IN ('received', 'waiting')"
+    unsettled = await one_value(
+        conn,
+        "SELECT count(*) FROM settlement_line WHERE state IN ('received', 'waiting')",
+        {},
+        int,
     )
-    assert await cur.fetchone() == (0,)
+    assert unsettled == 0, f"{unsettled} settlement lines left unsettled"
     clearing = await one_row(
         conn,
         """

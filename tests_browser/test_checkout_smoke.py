@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 import httpx2
+import postgresql_kit.rows_sync
 import pytest
 from playwright.sync_api import (
     Browser,
@@ -190,14 +191,16 @@ def test_a_qr_payment_ends_on_the_order_page(smoke: Smoke, browser: Browser) -> 
     expect(watched.page.get_by_text("Scan this code")).to_be_visible()
     # The buyer's phone scans the code: the fake's page for that payment.
     with connect_sync(DATABASE_URL) as conn:
-        row = conn.execute(
+        payment_id = postgresql_kit.rows_sync.one_value(
+            conn,
             "SELECT id FROM fake_vendor.psp_fake_payment"
             " WHERE method = 'qr' AND status = 'requires_action'"
-            " ORDER BY created_at DESC LIMIT 1"
-        ).fetchone()
-    assert row is not None
+            " ORDER BY created_at DESC LIMIT 1",
+            {},
+            str,
+        )
     phone = watched.page.context.new_page()
-    phone.goto(f"{smoke.self_url}/_fake/psp/pay/{row[0]}")
+    phone.goto(f"{smoke.self_url}/_fake/psp/pay/{payment_id}")
     phone.get_by_role("button", name="Pay from the app").click()
     phone.close()
     _ends_on_the_order_page(watched)

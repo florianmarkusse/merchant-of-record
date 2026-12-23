@@ -33,7 +33,7 @@ from hypothesis.stateful import (
 )
 from messaging_kit.outcome import Failed, Skipped
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import fetch_all, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -76,6 +76,24 @@ class _FaultCount:
 class _HandledRow:
     message_id: uuid.UUID
     aggregate_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class _LookupNeeds:
+    id: DutyLookupId
+    needed: int
+
+
+@dataclass(frozen=True)
+class _LookupAnswers:
+    state: str
+    answers: int
+
+
+@dataclass(frozen=True)
+class _LookupCalls:
+    calls: int
+    made: int
 
 
 T0 = RUN_START
@@ -229,71 +247,85 @@ class DutyLookupFlow(RuleBasedStateMachine):
 
     @invariant()
     def each_lookup_was_needed_once(self) -> None:
-        cur = self.run(
-            self.worker.execute(
-                "SELECT l.id, count(o.id) FROM duty_lookup l"
+        lookups = self.run(
+            fetch_all(
+                self.worker,
+                "SELECT l.id, count(o.id) AS needed FROM duty_lookup l"
                 " LEFT JOIN outbox o ON o.aggregate_id = l.id"
-                " AND o.message_type = 'duty_rate_needed' GROUP BY l.id ORDER BY l.id"
+                " AND o.message_type = 'duty_rate_needed' GROUP BY l.id ORDER BY l.id",
+                {},
+                _LookupNeeds,
             )
         )
-        rows = self.run(cur.fetchall())
-        assert len(rows) == len(self.lookups)
-        for lookup_id, needed in rows:
-            assert needed == 1, lookup_id
+        assert len(lookups) == len(self.lookups)
+        for lookup in lookups:
+            assert lookup.needed == 1, lookup
 
     @invariant()
     def answers_exist_exactly_for_answered_lookups(self) -> None:
-        cur = self.run(
-            self.worker.execute(
-                "SELECT l.state::text, count(a.charge) FROM duty_lookup l"
+        lookups = self.run(
+            fetch_all(
+                self.worker,
+                "SELECT l.state::text AS state, count(a.charge) AS answers"
+                " FROM duty_lookup l"
                 " LEFT JOIN duty_answer a ON a.lookup_id = l.id GROUP BY l.id"
-                " ORDER BY l.id"
+                " ORDER BY l.id",
+                {},
+                _LookupAnswers,
             )
         )
-        for state, answers in self.run(cur.fetchall()):
-            assert answers == (2 if state == "answered" else 0), (state, answers)
+        for lookup in lookups:
+            expected = 2 if lookup.state == "answered" else 0
+            assert lookup.answers == expected, lookup
 
     @invariant()
     def the_vendor_is_never_called_more_than_we_counted(self) -> None:
-        cur = self.run(
-            self.worker.execute(
+        lookups = self.run(
+            fetch_all(
+                self.worker,
                 "SELECT l.calls, (SELECT count(*) FROM fake_vendor.duty_call c"
                 "   WHERE c.destination = l.destination AND c.origin = l.origin"
-                "   AND c.hs_code = l.hs_code)"
-                " FROM duty_lookup l ORDER BY l.id"
+                "   AND c.hs_code = l.hs_code) AS made"
+                " FROM duty_lookup l ORDER BY l.id",
+                {},
+                _LookupCalls,
             )
         )
         extra = 0
-        for counted, made in self.run(cur.fetchall()):
-            assert made <= counted, (made, counted)
-            extra += max(counted - 1, 0)
+        for lookup in lookups:
+            assert lookup.made <= lookup.calls, lookup
+            extra += max(lookup.calls - 1, 0)
         causes = self.run(self._used(LOSING)) + self.counted_crashes
         causes += self.refusals_scripted - self.network.refuse_next
         assert extra <= causes, (extra, causes)
 
     @invariant()
     def a_lookup_ends_unanswered_only_after_such_a_fault(self) -> None:
-        cur = self.run(
-            self.worker.execute(
+        ended = self.run(
+            one_value(
+                self.worker,
                 "SELECT count(*) FROM duty_lookup"
-                " WHERE state IN ('unknown_code', 'needs_person')"
+                " WHERE state IN ('unknown_code', 'needs_person')",
+                {},
+                int,
             )
         )
-        row = self.run(cur.fetchone())
         ending = self.run(self._used(ENDING))
-        assert row is not None and row[0] <= ending, (row, ending)
+        assert ended <= ending, (ended, ending)
 
     @invariant()
     def no_advisory_lock_is_left_held(self) -> None:
-        cur = self.run(
-            self.worker.execute(
+        held = self.run(
+            one_value(
+                self.worker,
                 "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
                 " AND database = (SELECT oid FROM pg_database"
-                " WHERE datname = current_database())"
+                " WHERE datname = current_database())",
+                {},
+                int,
             )
         )
-        row = self.run(cur.fetchone())
-        assert row is not None and row[0] == 0
+        assert held == 0
 
     # --- helpers ---------------------------------------------------------
 
@@ -385,16 +417,20 @@ class DutyLookupFlow(RuleBasedStateMachine):
         for _ in range(20):
             self.now += timedelta(hours=2)
             await self._catch_up()
-        cur = await self.worker.execute(
-            "SELECT count(*) FROM duty_lookup WHERE state = 'requested'"
+        waiting = await one_value(
+            self.worker,
+            "SELECT count(*) FROM duty_lookup WHERE state = 'requested'",
+            {},
+            int,
         )
-        row = await cur.fetchone()
-        assert row == (0,), "a lookup is still waiting after the drain"
-        cur = await self.worker.execute(
-            "SELECT count(*) FROM outbox_delivery WHERE handled_at IS NULL"
+        assert waiting == 0, "a lookup is still waiting after the drain"
+        open_deliveries = await one_value(
+            self.worker,
+            "SELECT count(*) FROM outbox_delivery WHERE handled_at IS NULL",
+            {},
+            int,
         )
-        row = await cur.fetchone()
-        assert row == (0,), "a delivery is still open after the drain"
+        assert open_deliveries == 0, "a delivery is still open after the drain"
         await check_moments(self.worker, T0, self.now)
         await replay_postgresql.trace_state_async(self.worker)
 

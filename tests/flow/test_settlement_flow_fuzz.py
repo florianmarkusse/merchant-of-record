@@ -55,7 +55,7 @@ from hypothesis.stateful import (
 )
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_row, one_value
+from postgresql_kit.rows import fetch_all, has_row, one_row, one_value
 
 from mor.audit import Actor, ActorKind
 from mor.bank.accounts import create_bank_account, set_payout_destination
@@ -142,6 +142,17 @@ class _BankPage:
 
     entries: list[BankEntryId]
     payouts: list[SettlementPayoutId]
+
+
+@dataclass(frozen=True)
+class _ExceptionKind:
+    kind: str
+
+
+@dataclass(frozen=True)
+class _SessionCount:
+    state: str
+    sessions: int
 
 
 T0 = RUN_START
@@ -781,7 +792,8 @@ class SettlementFlow(RuleBasedStateMachine):
     async def _credit_before_payout(self) -> bool:
         """A stored credit whose payout the fake made but our books have
         not read yet."""
-        cur = await self.worker.execute(
+        return await has_row(
+            self.worker,
             """
             SELECT 1 FROM bank_entry e
             JOIN fake_vendor.bank_fake_transaction t
@@ -790,9 +802,9 @@ class SettlementFlow(RuleBasedStateMachine):
               AND NOT EXISTS (SELECT 1 FROM settlement_payout p
                               WHERE p.vendor_payout_id = t.payout_id)
             LIMIT 1
-            """
+            """,
+            {},
         )
-        return await cur.fetchone() is not None
 
     async def _faults_waiting(self) -> int:
         return await one_value(
@@ -803,10 +815,11 @@ class SettlementFlow(RuleBasedStateMachine):
         )
 
     async def _lines_waiting(self) -> bool:
-        cur = await self.worker.execute(
-            "SELECT 1 FROM settlement_line WHERE state = 'waiting' LIMIT 1"
+        return await has_row(
+            self.worker,
+            "SELECT 1 FROM settlement_line WHERE state = 'waiting' LIMIT 1",
+            {},
         )
-        return await cur.fetchone() is not None
 
     async def _arrival_orders(self) -> set[str]:
         seen: set[str] = set()
@@ -902,11 +915,15 @@ class SettlementFlow(RuleBasedStateMachine):
             reached.add("a credit matched to its payout")
         if found.credit_unmatched:
             reached.add("a credit left for a person")
-        cur = await self.worker.execute(
-            "SELECT DISTINCT kind::text FROM settlement_exception ORDER BY kind"
+        exceptions = await fetch_all(
+            self.worker,
+            "SELECT DISTINCT kind::text AS kind FROM settlement_exception"
+            " ORDER BY kind",
+            {},
+            _ExceptionKind,
         )
-        for (kind,) in await cur.fetchall():
-            reached.add(f"exception: {kind}")
+        for exception in exceptions:
+            reached.add(f"exception: {exception.kind}")
         return reached & set(MILESTONES)
 
     async def _drain_and_check(self) -> None:
@@ -950,11 +967,15 @@ class SettlementFlow(RuleBasedStateMachine):
         await check_settlement_drained(self.worker)
         await check_bank_matches(self.worker, self.links)
         await check_bank_drained(self.worker, self.links)
-        cur = await self.worker.execute(
-            "SELECT s.state::text, count(*) FROM checkout_session s"
-            " GROUP BY s.state ORDER BY s.state"
+        counts = await fetch_all(
+            self.worker,
+            "SELECT s.state::text AS state, count(*) AS sessions"
+            " FROM checkout_session s"
+            " GROUP BY s.state ORDER BY s.state",
+            {},
+            _SessionCount,
         )
-        states = dict(await cur.fetchall())
+        states = {count.state: count.sessions for count in counts}
         assert sum(states.values()) == len(self.sessions)
         if self.guard == DuplicateGuard.VENDOR_CONSTRAINT:
             assert states == {"completed": len(self.sessions)}, states

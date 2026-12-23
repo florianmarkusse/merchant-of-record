@@ -5,9 +5,11 @@ buyer and address here is made up."""
 
 import asyncio
 import json
+import uuid
 
 import pytest
 from postgresql_kit.connection import transaction
+from postgresql_kit.rows import one_value
 
 from mor.bank.inbound import store_inbox
 from mor.bank.matching import (
@@ -52,10 +54,7 @@ def _wiring(mode: SettlementMode) -> Wiring:
 
 async def _net(setup: Setup) -> int:
     async with await connect(setup.url) as conn:
-        cur = await conn.execute("SELECT net_minor FROM settlement_payout")
-        rows = await cur.fetchall()
-    assert len(rows) == 1
-    return int(rows[0][0])
+        return await one_value(conn, "SELECT net_minor FROM settlement_payout", {}, int)
 
 
 async def _matches(setup: Setup) -> int:
@@ -136,10 +135,12 @@ def test_a_credit_without_its_reference_stays_in_suspense_for_a_person(
 
         # A person links it: booked as a rule's match would be.
         async with await connect(setup.url) as conn, transaction(conn):
-            cur = await conn.execute("SELECT id FROM bank_entry")
-            entry_id = BankEntryId((await cur.fetchall())[0][0])
-            cur = await conn.execute("SELECT id FROM settlement_payout")
-            payout_id = SettlementPayoutId((await cur.fetchall())[0][0])
+            entry_id = BankEntryId(
+                await one_value(conn, "SELECT id FROM bank_entry", {}, uuid.UUID)
+            )
+            payout_id = SettlementPayoutId(
+                await one_value(conn, "SELECT id FROM settlement_payout", {}, uuid.UUID)
+            )
             account = await lock_bank_account(conn, bank.id)
             assert (
                 await link(

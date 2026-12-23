@@ -40,8 +40,7 @@ def test_a_numeric_beyond_bigint_reads_as_a_whole_int(database_url: str) -> None
 def test_a_fractional_numeric_is_refused_on_reading(database_url: str) -> None:
     async def body() -> None:
         async with await connect(database_url) as conn:
-            cur = await conn.execute("SELECT 1.5::numeric")
             with pytest.raises(ValueError, match="not a whole number"):
-                await cur.fetchone()
+                await one_value(conn, "SELECT 1.5::numeric", {}, int)
 
     asyncio.run(body())

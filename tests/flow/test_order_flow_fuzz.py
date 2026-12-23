@@ -22,6 +22,7 @@ import asyncio
 import random
 from collections import Counter
 from collections.abc import Coroutine
+from dataclasses import dataclass
 from datetime import timedelta
 
 from fuzz_check import replay, replay_postgresql
@@ -35,7 +36,7 @@ from hypothesis.stateful import (
 )
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import fetch_all, one_value
 
 from mor.checkout.records import SESSION_LIFETIME
 from mor.db.connect import Connection, connect
@@ -68,6 +69,19 @@ from tests.payments.support import (
     quoted_session,
 )
 from tests.run_clock import RUN_START, check_moments
+
+
+@dataclass(frozen=True, kw_only=True)
+class _SessionEnd:
+    state: str
+    orders: int
+    invoices: int
+    attempts: str | None
+
+
+@dataclass(frozen=True)
+class _Invoice:
+    number: int
 
 
 T0 = RUN_START
@@ -308,10 +322,7 @@ class OrderFlow(RuleBasedStateMachine):
         return await one_value(self.worker, "SELECT count(*) FROM order_", {}, int)
 
     async def _reached(self) -> set[str]:
-        cur = await self.worker.execute(
-            "SELECT DISTINCT message_type::text FROM outbox ORDER BY message_type"
-        )
-        reached = {row[0] for row in await cur.fetchall()} & set(MILESTONES)
+        reached = await reach.facts_sent(self.worker) & set(MILESTONES)
         if await self._orders() >= 2:
             reached.add("several orders")
         return reached | (self.met & set(MILESTONES))
@@ -325,33 +336,39 @@ class OrderFlow(RuleBasedStateMachine):
             await catch_up(self.worker, self.http, self.now, self.rng)
         await check_every_action(self.worker)
         await check_drained(self.worker)
-        cur = await self.worker.execute(
+        ends = await fetch_all(
+            self.worker,
             """
-            SELECT s.state::text,
-              (SELECT count(*) FROM order_ o WHERE o.session_id = s.id),
+            SELECT s.state::text AS state,
+              (SELECT count(*) FROM order_ o WHERE o.session_id = s.id) AS orders,
               (SELECT count(*) FROM order_ o JOIN invoice i ON i.order_id = o.id
-                WHERE o.session_id = s.id),
+                WHERE o.session_id = s.id) AS invoices,
               (SELECT string_agg(a.state::text, ',' ORDER BY a.number)
-                FROM payment_attempt a WHERE a.session_id = s.id)
+                FROM payment_attempt a WHERE a.session_id = s.id) AS attempts
             FROM checkout_session s
             ORDER BY s.id
-            """
+            """,
+            {},
+            _SessionEnd,
         )
-        rows = await cur.fetchall()
-        assert len(rows) == len(self.sessions)
+        assert len(ends) == len(self.sessions)
         invoiced = 0
-        for state, orders, invoices, attempts in rows:
+        for end in ends:
             # Every approved payment ends in its order and invoice, or, on
             # an account with no duplicate guard whose call may or may not
             # have gone out, with a person (plan-architecture §5).
-            if state == "completed":
-                assert (orders, invoices, attempts) == (1, 1, "captured"), rows
+            if end.state == "completed":
+                assert end.orders == 1 and end.invoices == 1, ends
+                assert end.attempts == "captured", ends
                 invoiced += 1
             else:
-                assert (state, orders, attempts) == ("paying", 0, "needs_person")
-                assert self.guard == DuplicateGuard.NONE, rows
-        cur = await self.worker.execute("SELECT number FROM invoice ORDER BY number")
-        numbers = [row[0] for row in await cur.fetchall()]
+                assert end.state == "paying" and end.orders == 0, ends
+                assert end.attempts == "needs_person", ends
+                assert self.guard == DuplicateGuard.NONE, ends
+        invoices = await fetch_all(
+            self.worker, "SELECT number FROM invoice ORDER BY number", {}, _Invoice
+        )
+        numbers = [issued.number for issued in invoices]
         assert numbers == list(range(1, invoiced + 1)), numbers
         await check_moments(self.worker, T0, self.now)
         await replay_postgresql.trace_state_async(self.worker)

@@ -14,7 +14,7 @@ from fractions import Fraction
 import pytest
 from messaging_kit.outcome import Failed, Stale
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import fetch_all, one_value
 from psycopg.rows import class_row
 
 from mor.db.connect import connect
@@ -117,20 +117,37 @@ async def _balance(
     return found.amount_minor
 
 
+@dataclass(frozen=True)
+class _ExceptionKind:
+    kind: str
+
+
 async def _exceptions(setup: Setup) -> list[str]:
     async with await connect(setup.url) as conn:
-        cur = await conn.execute(
-            "SELECT kind::text FROM settlement_exception ORDER BY kind"
+        exceptions = await fetch_all(
+            conn,
+            "SELECT kind::text AS kind FROM settlement_exception ORDER BY kind",
+            {},
+            _ExceptionKind,
         )
-        return [row[0] for row in await cur.fetchall()]
+        return [exception.kind for exception in exceptions]
+
+
+@dataclass(frozen=True)
+class _PayoutState:
+    reconciliation: str
 
 
 async def _reconciliations(setup: Setup) -> list[str]:
     async with await connect(setup.url) as conn:
-        cur = await conn.execute(
-            "SELECT reconciliation::text FROM settlement_payout ORDER BY recorded_at"
+        payouts = await fetch_all(
+            conn,
+            "SELECT reconciliation::text AS reconciliation FROM settlement_payout"
+            " ORDER BY recorded_at",
+            {},
+            _PayoutState,
         )
-        return [row[0] for row in await cur.fetchall()]
+        return [payout.reconciliation for payout in payouts]
 
 
 async def _differences(setup: Setup) -> list[Fraction]:
@@ -147,13 +164,21 @@ async def _differences(setup: Setup) -> list[Fraction]:
         return differences
 
 
+@dataclass(frozen=True)
+class _LineState:
+    state: str
+
+
 async def _line_states(setup: Setup) -> list[str]:
     async with await connect(setup.url) as conn:
-        cur = await conn.execute(
-            "SELECT state::text FROM settlement_line"
-            " ORDER BY settled_at, vendor_line_id"
+        lines = await fetch_all(
+            conn,
+            "SELECT state::text AS state FROM settlement_line"
+            " ORDER BY settled_at, vendor_line_id",
+            {},
+            _LineState,
         )
-        return [row[0] for row in await cur.fetchall()]
+        return [line.state for line in lines]
 
 
 @dataclasses.dataclass(frozen=True)

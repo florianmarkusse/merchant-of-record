@@ -12,14 +12,14 @@ from datetime import UTC, datetime
 import httpx2
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import one_row, one_value
 
 from mor.config import Settings
 from mor.db.connect import connect
 from mor.echo.port import EchoProvider, EventMode
 from mor.messaging.worker import drain_once
 from mor.seed import SeedInProd, base_url, seed_accounts, subscribe_webhooks
-from tests.helpers import ENV, Wired, wire
+from tests.helpers import ENV, Wired, count_rows, wire
 
 
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
@@ -73,10 +73,12 @@ class _Job:
 
 async def _job(url: str) -> _Job:
     async with await connect(url) as conn:
-        cur = await conn.execute("SELECT id, vendor_status::text FROM echo_job")
-        rows = await cur.fetchall()
-    assert len(rows) == 1
-    return _Job(rows[0][0], rows[0][1])
+        return await one_row(
+            conn,
+            "SELECT id, vendor_status::text AS vendor_status FROM echo_job",
+            {},
+            _Job,
+        )
 
 
 def test_the_page_lists_every_seeded_account(database_url: str) -> None:
@@ -167,9 +169,7 @@ def test_a_cross_site_post_is_refused_and_changes_nothing(database_url: str) -> 
                 f"{SELF_URL}/_fake/sandbox/jobs", data=form, headers=headers
             )
             assert response.status_code == 403
-        async with await connect(database_url) as conn:
-            cur = await conn.execute("SELECT count(*) FROM echo_job")
-            assert await cur.fetchone() == (0,)
+        assert await count_rows(database_url, "SELECT count(*) FROM echo_job") == 0
 
     asyncio.run(_with_seed(database_url, body))
 

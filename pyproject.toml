@@ -252,35 +252,12 @@ no-uuid7-from-the-wall-clock = [
     "tests/echo/test_inbound.py",
 ]
 # Rows fetched off a plain cursor, not through postgresql_kit's typed fetch
-# helpers or a class_row cursor (the conventions' storage.md),
-# converted as each file is touched.
+# helpers or a class_row cursor (the conventions' storage.md); what is left
+# goes with the echo flow (6c).
 rows-through-one-place = [
-    "tests/bank/test_bank.py",
-    "tests/carriers/test_shipping_price_lookups.py",
-    "tests/concurrent/test_shipment_runs.py",
-    "tests/db/test_connect.py",
-    "tests/db/test_enums.py",
-    "tests/duties/test_duty_lookups.py",
     "tests/echo/test_echo_flow.py",
     "tests/echo/test_inbound.py",
-    "tests/dev_vendors/test_psp_fake.py",
-    "tests/flow/payment_checks.py",
-    "tests/flow/test_concurrent_workers.py",
-    "tests/flow/test_duty_lookup_fuzz.py",
     "tests/flow/test_echo_flow_fuzz.py",
-    "tests/flow/test_order_flow_fuzz.py",
-    "tests/flow/test_payment_flow_fuzz.py",
-    "tests/flow/test_quote_flow_fuzz.py",
-    "tests/flow/test_settlement_flow_fuzz.py",
-    "tests/flow/test_shipment_flow_fuzz.py",
-    "tests/flow/test_shipping_price_fuzz.py",
-    "tests/helpers.py",
-    "tests/payments/test_orders_and_invoices.py",
-    "tests/settlement/test_settlement.py",
-    "tests/test_seed.py",
-    "tests/web/test_sandbox.py",
-    "tests/web/test_staff_markets.py",
-    "tests_browser/test_checkout_smoke.py",
 ]
 # The ids module, raw public_id parser, generic messaging, fake vendor wire
 # types, transitional echo flow, and remaining bare string ids.

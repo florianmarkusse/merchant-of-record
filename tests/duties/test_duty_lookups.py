@@ -12,6 +12,7 @@ from fractions import Fraction
 import httpx2
 import pytest
 from postgresql_kit.connection import transaction
+from postgresql_kit.rows import fetch_all
 
 import mor.dev_vendors.connection
 from mor.audit import Actor, ActorKind
@@ -107,17 +108,24 @@ async def _vendor_calls(setup: Setup) -> int:
     return await count_rows(setup.url, "SELECT count(*) FROM fake_vendor.duty_call")
 
 
+@dataclass(frozen=True)
+class _Fact:
+    message_type: str
+
+
 async def _facts(setup: Setup, lookup_id: DutyLookupId) -> list[str]:
     async with await connect(setup.url) as conn:
-        cur = await conn.execute(
-            "SELECT message_type::text FROM outbox WHERE aggregate_id = %(lookup_id)s"
+        facts = await fetch_all(
+            conn,
+            "SELECT message_type::text AS message_type FROM outbox"
+            " WHERE aggregate_id = %(lookup_id)s"
             " ORDER BY seq",
             {"lookup_id": lookup_id},
+            _Fact,
         )
-        rows = await cur.fetchall()
     types: list[str] = []
-    for (message_type,) in rows:
-        types.append(message_type)
+    for fact in facts:
+        types.append(fact.message_type)
     return types
 
 

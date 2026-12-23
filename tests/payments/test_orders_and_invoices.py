@@ -6,10 +6,12 @@ up."""
 
 import asyncio
 import uuid
+from dataclasses import dataclass
 from datetime import timedelta
 
 from messaging_kit.outcome import Stale
 from postgresql_kit.connection import transaction
+from postgresql_kit.rows import fetch_all, one_row, one_value
 
 from mor.audit import ActorKind
 from mor.checkout.records import SESSION_LIFETIME, AfterPayment
@@ -42,6 +44,22 @@ from tests.payments.support import (
     with_setup,
     words,
 )
+
+
+@dataclass(frozen=True)
+class _InvoiceTotals:
+    total_minor: int
+    lines_minor: int
+
+
+@dataclass(frozen=True)
+class _InvoiceNumber:
+    number_text: str
+
+
+@dataclass(frozen=True)
+class _KybChange:
+    state: str
 
 
 async def _order_page_url(setup: Setup) -> str:
@@ -108,12 +126,16 @@ def test_a_paid_order_gets_one_numbered_invoice_as_a_page_and_a_pdf(
         assert 'filename="INV-2043-000001.pdf"' in pdf.headers["content-disposition"]
 
         async with await connect(setup.url) as conn:
-            cur = await conn.execute(
-                "SELECT i.total_minor, sum(l.amount_minor)::bigint FROM invoice i"
-                " JOIN invoice_line l ON l.invoice_id = i.id GROUP BY i.id"
+            totals = await one_row(
+                conn,
+                "SELECT i.total_minor, sum(l.amount_minor)::bigint AS lines_minor"
+                " FROM invoice i"
+                " JOIN invoice_line l ON l.invoice_id = i.id GROUP BY i.id",
+                {},
+                _InvoiceTotals,
             )
-            rows = await cur.fetchall()
-        assert rows == [(attempt.amount.amount_minor, attempt.amount.amount_minor)]
+        paid_minor = attempt.amount.amount_minor
+        assert totals == _InvoiceTotals(total_minor=paid_minor, lines_minor=paid_minor)
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
@@ -157,14 +179,21 @@ def test_invoice_numbers_run_on_across_orders_and_a_redelivery_takes_none(
                     setup.rng,
                 )
             assert isinstance(again, Stale)
-            cur = await conn.execute("SELECT number_text FROM invoice ORDER BY number")
-            numbers = [row[0] for row in await cur.fetchall()]
-            cur = await conn.execute(
-                "SELECT next_number FROM invoice_series WHERE code = 'INV'"
+            invoices = await fetch_all(
+                conn,
+                "SELECT number_text FROM invoice ORDER BY number",
+                {},
+                _InvoiceNumber,
             )
-            next_number = await cur.fetchone()
+            next_number = await one_value(
+                conn,
+                "SELECT next_number FROM invoice_series WHERE code = 'INV'",
+                {},
+                int,
+            )
+        numbers = [issued.number_text for issued in invoices]
         assert numbers == ["INV-2043-000001", "INV-2043-000002"]
-        assert next_number == (3,)
+        assert next_number == 3
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
@@ -246,12 +275,16 @@ def test_a_merchant_without_approved_kyb_takes_no_payment(database_url: str) -> 
                 == 0
             )
         async with await connect(setup.url) as conn:
-            cur = await conn.execute(
-                "SELECT state::text FROM merchant_kyb_change ORDER BY changed_at"
+            changes = await fetch_all(
+                conn,
+                "SELECT state::text AS state FROM merchant_kyb_change"
+                " ORDER BY changed_at",
+                {},
+                _KybChange,
             )
-            changes = [row[0] for row in await cur.fetchall()]
         # The shop's approval, then the two changes here, each recorded.
-        assert changes == ["approved", "pending", "suspended"]
+        states = [change.state for change in changes]
+        assert states == ["approved", "pending", "suspended"]
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
@@ -357,12 +390,14 @@ def test_the_merchant_sets_its_support_email_and_its_buyers_see_it(
         page = await api.get(await _order_page_url(setup))
         assert "mailto:" not in page.text
         async with await connect(setup.url) as conn:
-            cur = await conn.execute(
+            actor_kind = await one_value(
+                conn,
                 "SELECT settings_actor_kind::text FROM merchant"
                 " WHERE id = %(merchant_id)s",
                 {"merchant_id": setup.shop.merchant_id},
+                str,
             )
-            assert await cur.fetchone() == (ActorKind.MERCHANT_API_KEY.value,)
+            assert actor_kind == ActorKind.MERCHANT_API_KEY.value
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
@@ -411,7 +446,9 @@ def test_a_crash_while_issuing_gives_the_invoice_number_back(
             await crash(crashing)
         await drain(setup)
         async with await connect(setup.url) as conn:
-            cur = await conn.execute("SELECT number_text FROM invoice")
-            assert await cur.fetchall() == [("INV-2043-000001",)]
+            number_text = await one_value(
+                conn, "SELECT number_text FROM invoice", {}, str
+            )
+            assert number_text == "INV-2043-000001"
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))

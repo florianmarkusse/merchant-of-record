@@ -30,6 +30,7 @@ import asyncio
 import random
 from collections import Counter
 from collections.abc import Coroutine
+from dataclasses import dataclass
 from datetime import timedelta
 
 from fuzz_check import replay, replay_postgresql
@@ -43,13 +44,13 @@ from hypothesis.stateful import (
 )
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import fetch_all, maybe_value, one_value
 
 from mor.checkout.flow import QUOTE_VALID_FOR, refresh_quote
 from mor.checkout.records import SESSION_LIFETIME
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.psp import QR_LIFETIME
-from mor.ids import CheckoutSessionId
+from mor.ids import CheckoutSessionId, PspPaymentId
 from mor.messaging.delivery import (
     Candidate,
 )
@@ -78,6 +79,11 @@ from tests.payments.support import (
 )
 from tests.races import new_race, run_race, waited_at_a_lock
 from tests.run_clock import RUN_START, check_moments
+
+
+@dataclass(frozen=True)
+class _WaitingPayment:
+    id: PspPaymentId
 
 
 T0 = RUN_START
@@ -276,17 +282,18 @@ class PaymentFlow(RuleBasedStateMachine):
                 async with await connect(TEST_URL) as conn, transaction(conn):
                     await pay_another_way(conn, session_id, ACTOR, self.now, self.rng)
                 return
-            cur = await self.worker.execute(
+            payment_id = await maybe_value(
+                self.worker,
                 "SELECT id FROM fake_vendor.psp_fake_payment"
                 " WHERE reference = %(reference)s AND status = 'requires_action'"
                 " ORDER BY id",
                 {"reference": str(paid.attempt_id)},
+                str,
             )
-            row = await cur.fetchone()
-            if row is None:  # a fault ended it, or it is still being made
+            if payment_id is None:  # a fault ended it, or it is still being made
                 return
             response = await self.control.post(
-                f"http://mor/_fake/psp/acct/payments/{row[0]}/release",
+                f"http://mor/_fake/psp/acct/payments/{payment_id}/release",
                 json={"outcome": answer, "push": "once"},
             )
             assert response.status_code == 200, response.text
@@ -324,13 +331,16 @@ class PaymentFlow(RuleBasedStateMachine):
         # By the fake's id, which numbers its payments as they are made: a
         # replay of the same example must draw the same payment, or
         # Hypothesis reports FlakyStrategyDefinition.
-        cur = self.run(
-            self.worker.execute(
+        payments = self.run(
+            fetch_all(
+                self.worker,
                 "SELECT id FROM fake_vendor.psp_fake_payment"
-                " WHERE status = 'requires_action' ORDER BY id"
+                " WHERE status = 'requires_action' ORDER BY id",
+                {},
+                _WaitingPayment,
             )
         )
-        waiting = [row[0] for row in self.run(cur.fetchall())]
+        waiting = [found.id for found in payments]
         if not waiting:
             return
         payment_id = data.draw(strategies.sampled_from(waiting))
@@ -473,10 +483,7 @@ class PaymentFlow(RuleBasedStateMachine):
         return data.draw(strategies.sampled_from(candidates))
 
     async def _reached(self) -> set[str]:
-        cur = await self.worker.execute(
-            "SELECT DISTINCT message_type::text FROM outbox ORDER BY message_type"
-        )
-        reached = {row[0] for row in await cur.fetchall()} & set(MILESTONES)
+        reached = await reach.facts_sent(self.worker) & set(MILESTONES)
         if self.double_pay_waited:
             reached.add(DOUBLE_PAY_WAITED)
         return reached
