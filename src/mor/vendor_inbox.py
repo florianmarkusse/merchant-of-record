@@ -14,6 +14,7 @@ check are here.
 import hashlib
 import hmac
 from dataclasses import dataclass
+from enum import StrEnum
 
 
 @dataclass(frozen=True)
@@ -28,11 +29,28 @@ class AlreadyStored:
     """The same bytes arrived before: nothing new was written."""
 
 
-@dataclass(eq=False)
-class UndecodableInbox(Exception):
-    """Stored bytes the decoder cannot read. The raw row stays; the delivery
-    fails visibly and is retried, so a fixed decoder handles it later."""
+class UndecodableKind(StrEnum):
+    """Whose inbox the bytes are in, and what they should have held."""
 
+    PSP_SETTLEMENT = "psp_settlement"  # a report, a payout or a page of lines
+    PSP_NOTICE = "psp_notice"
+    PSP_EVENTS = "psp_events"
+    CARRIER_NOTICE = "carrier_notice"
+    CARRIER_EVENTS = "carrier_events"
+    BANK_TRANSACTIONS = "bank_transactions"
+    ECHO_NOTICE = "echo_notice"  # echo's two go with the echo flow
+    ECHO_EVENTS = "echo_events"
+
+
+@dataclass(eq=False)
+class UndecodableInbox[InboxId](Exception):
+    """Stored bytes the decoder cannot read. The raw row stays; the delivery
+    fails visibly and is retried, so a fixed decoder handles it later.
+    Raised, not returned, so that the worker's net rolls back what the step
+    wrote before it; `detail` is the decoder's own words, for a person."""
+
+    kind: UndecodableKind
+    inbox_id: InboxId
     detail: str
 
 

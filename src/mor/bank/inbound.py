@@ -27,7 +27,13 @@ from mor.ledger.store import record_entry
 from mor.messaging.facts import BankEntryReceivedV1, BankInboxStoredV1
 from mor.messaging.store import append_fact
 from mor.vendor_failures import UndecodableBody
-from mor.vendor_inbox import AlreadyStored, Stored, UndecodableInbox, body_sha256
+from mor.vendor_inbox import (
+    AlreadyStored,
+    Stored,
+    UndecodableInbox,
+    UndecodableKind,
+    body_sha256,
+)
 
 
 RECEIVER = Actor(ActorKind.SYSTEM, "bank_inbox")
@@ -87,7 +93,9 @@ async def decode_inbox(
     assert account is not None, f"no bank account {account_id}"
     transactions = registry.decode_transactions(account, body)
     if isinstance(transactions, UndecodableBody):
-        raise UndecodableInbox(f"bank inbox {inbox_id}: {transactions.detail}")
+        raise UndecodableInbox(
+            UndecodableKind.BANK_TRANSACTIONS, inbox_id, transactions.detail
+        )
     if transactions:
         # The bank's balance after this page's last transaction, if this is
         # the newest page decoded yet.

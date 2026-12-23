@@ -11,6 +11,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 
+import pytest
 from messaging_kit.codec import UndecodableFact
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
@@ -22,7 +23,7 @@ from mor.carriers.dev_client import SIGNATURE_HEADER
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.db.connect import connect
-from mor.ids import CarrierAccountId, TrackingNumber
+from mor.ids import CarrierAccountId, CarrierInboxId, TrackingNumber
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import (
     CarrierEventReceivedV1,
@@ -38,7 +39,7 @@ from mor.provider_accounts import ProviderAccountKind
 from mor.seed import carrier_flavour
 from mor.shipments.inbound import decode_inbox, store_inbox
 from mor.shipments.records import BookingState, Shipment
-from mor.vendor_inbox import Stored
+from mor.vendor_inbox import Stored, UndecodableKind
 from tests.helpers import ENV, VENDOR_TIMEOUT, count_rows
 from tests.payments.support import (
     FAT_SALE_KEYED,
@@ -49,6 +50,7 @@ from tests.payments.support import (
     with_setup,
 )
 from tests.shipments.support import CARRIER, fault, shipment_of_session
+from tests.undecodable import assert_failed_undecodable, rows_written
 
 
 CARRIER_SECRET = "whsec-carrier-test"
@@ -491,22 +493,88 @@ def test_webhooks_for_no_pushing_account_or_badly_signed_are_refused(
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
 
+@pytest.mark.parametrize(
+    ("mode", "kind"),
+    [
+        (CarrierTrackingMode.PUSH_THIN, UndecodableKind.CARRIER_NOTICE),
+        (CarrierTrackingMode.PUSH_FAT, UndecodableKind.CARRIER_EVENTS),
+    ],
+)
 def test_an_undecodable_body_is_kept_and_its_delivery_fails_visibly(
-    database_url: str,
+    database_url: str, mode: CarrierTrackingMode, kind: UndecodableKind
 ) -> None:
     async def body(setup: Setup) -> None:
-        carrier = await _carrier(setup, CarrierTrackingMode.PUSH_FAT)
+        carrier = await _carrier(setup, mode)
         assert await _post_carrier(setup, carrier, b'{"not": "events"}') == 200
         await drain(setup)
-        assert await count_rows(setup.url, "SELECT count(*) FROM carrier_inbox") == 1
-        assert (
-            await count_rows(
-                setup.url,
-                "SELECT count(*) FROM outbox_delivery"
-                " WHERE consumer = 'carrier_inbox_decode'"
-                " AND handled_at IS NULL AND last_error LIKE '%%UndecodableInbox%%'",
+        async with await connect(setup.url) as conn:
+            kept = await one_value(conn, "SELECT id FROM carrier_inbox", {}, uuid.UUID)
+        decoder = ConsumerName.CARRIER_INBOX_DECODE
+        await assert_failed_undecodable(setup.url, decoder, kind, CarrierInboxId(kept))
+        assert await rows_written(setup.url, decoder) == 0
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+def test_a_match_that_meets_an_undecodable_body_sends_none_of_its_events(
+    database_url: str,
+) -> None:
+    """Two events wait for their label, and the decoder no longer reads the
+    second one's bytes: the first, already sent on by then, rolls back."""
+
+    async def body(setup: Setup) -> None:
+        carrier = await _carrier(setup, CarrierTrackingMode.PUSH_FAT)
+        await fault(setup, "timeout_after_work")
+        await approve_at_the_psp(setup)
+        await drain_all_but_invoices(setup)
+        booking = await shipment_of_session(setup)
+        async with await connect(setup.url) as conn:
+            tracking_number = await one_value(
+                conn,
+                "SELECT tracking_number FROM fake_vendor.carrier_shipment"
+                " WHERE reference = %(reference)s",
+                {"reference": str(booking.id)},
+                str,
             )
-            == 1
+        good = _fat("TE-1", tracking_number)
+        assert await _post_carrier(setup, carrier, good) == 200
+        await drain_all_but_invoices(setup)
+        later = setup.clock[0] + timedelta(seconds=1)
+        async with await connect(setup.url) as conn, transaction(conn):
+            stored = await store_inbox(
+                conn,
+                carrier.id,
+                CarrierTrackingMode.PUSH_FAT,
+                b'{"not": "events"}',
+                later,
+                setup.rng,
+            )
+            assert isinstance(stored, Stored)
+            await conn.execute(
+                """
+                INSERT INTO carrier_event_unmatched
+                  (account_id, carrier_event_id, tracking_number, inbox_id,
+                   recorded_at)
+                VALUES (%(account)s, 'TE-2', %(tracking_number)s, %(inbox)s, %(now)s)
+                """,
+                {
+                    "account": carrier.id,
+                    "tracking_number": tracking_number,
+                    "inbox": stored.inbox_id,
+                    "now": later,
+                },
+            )
+
+        # The booking is sent again: the label is ours, and its match runs.
+        await drain(setup)
+        labelled = await shipment_of_session(setup)
+        assert labelled.tracking_number == tracking_number
+        await assert_failed_undecodable(
+            setup.url,
+            ConsumerName.CARRIER_EVENT_MATCH,
+            UndecodableKind.CARRIER_EVENTS,
+            stored.inbox_id,
         )
+        assert await _matched_by_the_match(setup) == 0
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))

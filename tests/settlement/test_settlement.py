@@ -37,6 +37,7 @@ from mor.money.currency import Currency
 from mor.payments.inbound import store_inbox
 from mor.psp.port import CaptureMode, InboundMode, SettlementMode, StatusMode
 from mor.settlement.fetch import start_settlement_reading
+from mor.vendor_inbox import Stored, UndecodableKind
 from tests.helpers import ENV, count_rows
 from tests.payments.support import (
     ACTOR,
@@ -53,6 +54,7 @@ from tests.payments.support import (
     session_state,
     with_setup,
 )
+from tests.undecodable import assert_failed_undecodable, rows_written
 
 
 @dataclass(frozen=True)
@@ -704,5 +706,38 @@ def test_reading_starts_once_per_account(database_url: str) -> None:
             )
             == 1
         )
+
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        InboundMode.SETTLEMENT_FILE,
+        InboundMode.SETTLEMENT_PAYOUT,
+        InboundMode.SETTLEMENT_PAGE,
+    ],
+)
+def test_an_undecodable_settlement_fails_its_delivery_and_writes_nothing(
+    database_url: str, mode: InboundMode
+) -> None:
+    async def body(setup: Setup) -> None:
+        async with await connect(setup.url) as conn, transaction(conn):
+            stored = await store_inbox(
+                conn,
+                setup.shop.account.id,
+                mode,
+                b'{"not": "a settlement"}',
+                "po-1",
+                NOW,
+                setup.rng,
+            )
+        assert isinstance(stored, Stored)
+        await drain(setup)
+        decoder = ConsumerName.PSP_INBOX_DECODE
+        await assert_failed_undecodable(
+            setup.url, decoder, UndecodableKind.PSP_SETTLEMENT, stored.inbox_id
+        )
+        assert await rows_written(setup.url, decoder) == 0
 
     asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))

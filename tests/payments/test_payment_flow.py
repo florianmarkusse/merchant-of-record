@@ -24,11 +24,14 @@ from mor.ledger.account import FxPosition, MerchantPayable, PspClearing
 from mor.ledger.store import balance
 from mor.messaging.facts import PaymentDeclinedV1
 from mor.messaging.guard import DuplicateGuard
+from mor.messaging.routing import ConsumerName
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.payments.inbound import store_inbox
 from mor.payments.transitions import AttemptState
-from mor.psp.port import CaptureMode, StatusMode
+from mor.psp.port import CaptureMode, InboundMode, StatusMode
+from mor.vendor_inbox import Stored, UndecodableKind
 from mor.web.staff_layout import money_text
 from tests.helpers import count_rows, wire
 from tests.payments.support import (
@@ -49,6 +52,7 @@ from tests.payments.support import (
     words,
 )
 from tests.races import new_race, run_race, turns_from, waited_at_a_lock
+from tests.undecodable import assert_failed_undecodable, rows_written
 
 
 # How many orders of a double press are tried.
@@ -717,5 +721,57 @@ def test_a_psp_event_naming_no_payment_is_kept_once_for_a_person(
             f"http://mor/staff/settlement/{account.id}"
         )
         assert "EV-STRAY" in page.text
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+# A good event, then one whose currency we do not know.
+_HALF_READABLE = json.dumps(
+    {
+        "events": [
+            {
+                "id": "EV-1",
+                "payment_id": "PAY-1",
+                "reference": "not-ours",
+                "kind": "captured",
+                "amount_minor": 5000,
+                "currency": "SGD",
+                "occurred_at": "2043-11-18T12:00:00Z",
+            },
+            {
+                "id": "EV-2",
+                "payment_id": "PAY-2",
+                "reference": "not-ours",
+                "kind": "captured",
+                "amount_minor": 5000,
+                "currency": "XXX",
+                "occurred_at": "2043-11-18T12:00:00Z",
+            },
+        ]
+    }
+).encode()
+
+
+@pytest.mark.parametrize(
+    ("mode", "stored_body", "kind"),
+    [
+        (InboundMode.PUSH_THIN, b'{"not": "a notice"}', UndecodableKind.PSP_NOTICE),
+        (InboundMode.PUSH_FAT, _HALF_READABLE, UndecodableKind.PSP_EVENTS),
+        (InboundMode.POLL, _HALF_READABLE, UndecodableKind.PSP_EVENTS),
+    ],
+)
+def test_an_undecodable_psp_body_fails_its_delivery_and_writes_nothing(
+    database_url: str, mode: InboundMode, stored_body: bytes, kind: UndecodableKind
+) -> None:
+    async def body(setup: Setup) -> None:
+        async with await connect(setup.url) as conn, transaction(conn):
+            stored = await store_inbox(
+                conn, setup.shop.account.id, mode, stored_body, None, NOW, setup.rng
+            )
+        assert isinstance(stored, Stored)
+        await drain(setup)
+        decoder = ConsumerName.PSP_INBOX_DECODE
+        await assert_failed_undecodable(setup.url, decoder, kind, stored.inbox_id)
+        assert await rows_written(setup.url, decoder) == 0
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))

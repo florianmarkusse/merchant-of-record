@@ -4,10 +4,12 @@ worker reads both, and the rows and the ledger come out. Every merchant,
 buyer and address here is made up."""
 
 import asyncio
+import json
 
 import pytest
 from postgresql_kit.connection import transaction
 
+from mor.bank.inbound import store_inbox
 from mor.bank.matching import (
     Linked,
     NotLinkable,
@@ -17,10 +19,12 @@ from mor.bank.matching import (
 from mor.bank.port import BankAccount
 from mor.db.connect import connect
 from mor.dev_vendors.bank import CHARGE_MINOR, DEBIT_MINOR, UNANNOUNCED_MINOR
-from mor.ids import BankEntryId, SettlementPayoutId
+from mor.ids import BankEntryId, BankTransactionId, SettlementPayoutId
 from mor.ledger.account import Bank, BankSuspense, PayoutInTransit
 from mor.messaging.guard import DuplicateGuard
+from mor.messaging.routing import ConsumerName
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
+from mor.vendor_inbox import Stored, UndecodableKind
 from tests.bank.support import (
     amount_in,
     bank_says,
@@ -33,7 +37,8 @@ from tests.bank.support import (
     start_settlement,
 )
 from tests.helpers import count_rows
-from tests.payments.support import ACTOR, Setup, Wiring, with_setup
+from tests.payments.support import ACTOR, NOW, Setup, Wiring, drain, with_setup
+from tests.undecodable import assert_failed_undecodable, rows_written
 
 
 def _wiring(mode: SettlementMode) -> Wiring:
@@ -246,5 +251,47 @@ def test_a_bank_that_fails_a_read_is_read_again_later(database_url: str) -> None
 
         assert await _matches(setup) == 1
         assert await amount_in(setup, Bank(bank.id)) == await bank_says(setup, bank)
+
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+
+
+def _transaction(transaction_id: BankTransactionId, amount: str) -> dict[str, object]:
+    return {
+        "transactionId": transaction_id,
+        "amount": amount,
+        "currency": "SGD",
+        "balanceAfterMutation": "10.00",
+        "descriptionLines": ["made up"],
+        "counterPartyName": "Example Co.",
+        "bookDate": "2043-11-18",
+    }
+
+
+def test_an_undecodable_bank_page_fails_its_delivery_and_books_nothing(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        bank = await open_bank(setup)
+        # A good transaction, then one of a part of a cent.
+        page = json.dumps(
+            {
+                "transactions": [
+                    _transaction(BankTransactionId("BT-1"), "10.00"),
+                    _transaction(BankTransactionId("BT-2"), "0.001"),
+                ],
+                "nextPageKey": None,
+                "hasMore": False,
+            }
+        ).encode()
+        async with await connect(setup.url) as conn, transaction(conn):
+            stored = await store_inbox(conn, bank.id, page, NOW, setup.rng)
+        assert isinstance(stored, Stored)
+        await drain(setup)
+        decoder = ConsumerName.BANK_INBOX_DECODE
+        await assert_failed_undecodable(
+            setup.url, decoder, UndecodableKind.BANK_TRANSACTIONS, stored.inbox_id
+        )
+        assert await rows_written(setup.url, decoder) == 0
+        assert await amount_in(setup, Bank(bank.id)) == 0
 
     asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))

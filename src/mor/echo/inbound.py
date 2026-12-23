@@ -42,7 +42,13 @@ from mor.messaging.facts import (
 from mor.messaging.store import append_fact
 from mor.provider_accounts import ProviderAccountKind
 from mor.vendor_failures import UndecodableBody
-from mor.vendor_inbox import AlreadyStored, Stored, UndecodableInbox, body_sha256
+from mor.vendor_inbox import (
+    AlreadyStored,
+    Stored,
+    UndecodableInbox,
+    UndecodableKind,
+    body_sha256,
+)
 
 
 DECODER = Actor(ActorKind.SYSTEM, "echo_inbox_decode")
@@ -189,7 +195,9 @@ async def decode_inbox(
         # Only "this job has news": fetching what the news is, is a poll.
         reference = registry.decode_thin_webhook(inbound.account, body)
         if isinstance(reference, UndecodableBody):
-            raise UndecodableInbox(f"inbox {inbox_id}: {reference.detail}")
+            raise UndecodableInbox(
+                UndecodableKind.ECHO_NOTICE, inbox_id, reference.detail
+            )
         job_id = await _job_of_account(conn, account_id, reference)
         if job_id is None:
             raise UnknownReference(f"inbox {inbox_id}: no job {reference!r}")
@@ -200,7 +208,7 @@ async def decode_inbox(
 
     events = registry.decode_events(inbound.account, mode, body)
     if isinstance(events, UndecodableBody):
-        raise UndecodableInbox(f"inbox {inbox_id}: {events.detail}")
+        raise UndecodableInbox(UndecodableKind.ECHO_EVENTS, inbox_id, events.detail)
     for event in events:
         job_id = await _job_of_account(conn, account_id, event.reference)
         if job_id is None:

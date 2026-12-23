@@ -57,7 +57,13 @@ from mor.messaging.facts import (
 )
 from mor.messaging.store import append_fact
 from mor.vendor_failures import UndecodableBody
-from mor.vendor_inbox import AlreadyStored, Stored, UndecodableInbox, body_sha256
+from mor.vendor_inbox import (
+    AlreadyStored,
+    Stored,
+    UndecodableInbox,
+    UndecodableKind,
+    body_sha256,
+)
 
 
 RECEIVER = Actor(ActorKind.SYSTEM, "carrier_inbox")
@@ -223,7 +229,9 @@ async def decode_inbox(
         case CarrierTrackingMode.PUSH_THIN:
             notice = registry.decode_thin_webhook(account, stored.body)
             if isinstance(notice, UndecodableBody):
-                raise UndecodableInbox(f"carrier inbox {inbox_id}: {notice.detail}")
+                raise UndecodableInbox(
+                    UndecodableKind.CARRIER_NOTICE, inbox_id, notice.detail
+                )
             shipment_id = await _shipment_of_label(
                 conn, account_id, notice.tracking_number
             )
@@ -247,7 +255,7 @@ async def decode_inbox(
 
     events = registry.decode_events(account, stored.body)
     if isinstance(events, UndecodableBody):
-        raise UndecodableInbox(f"carrier inbox {inbox_id}: {events.detail}")
+        raise UndecodableInbox(UndecodableKind.CARRIER_EVENTS, inbox_id, events.detail)
     for event in events:
         shipment_id = await _shipment_of_label(conn, account_id, event.tracking_number)
         if shipment_id is None:
@@ -318,7 +326,9 @@ async def match_unmatched(
                 pass
         events = registry.decode_events(account, stored.body)
         if isinstance(events, UndecodableBody):
-            raise UndecodableInbox(f"carrier inbox {inbox_id}: {events.detail}")
+            raise UndecodableInbox(
+                UndecodableKind.CARRIER_EVENTS, inbox_id, events.detail
+            )
         for event in events:
             if event.carrier_event_id not in wanted:
                 continue

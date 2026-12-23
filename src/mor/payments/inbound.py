@@ -45,7 +45,13 @@ from mor.psp.port import (
 )
 from mor.settlement.store import record_document
 from mor.vendor_failures import UndecodableBody
-from mor.vendor_inbox import AlreadyStored, Stored, UndecodableInbox, body_sha256
+from mor.vendor_inbox import (
+    AlreadyStored,
+    Stored,
+    UndecodableInbox,
+    UndecodableKind,
+    body_sha256,
+)
 
 
 RECEIVER = Actor(ActorKind.SYSTEM, "psp_inbox")
@@ -138,7 +144,9 @@ async def decode_inbox(
                 conn, account, inbox_id, mode, body, stored.request_ref, now, rng
             )
             if failed is not None:
-                raise UndecodableInbox(f"inbox {inbox_id}: {failed.detail}")
+                raise UndecodableInbox(
+                    UndecodableKind.PSP_SETTLEMENT, inbox_id, failed.detail
+                )
             return Applied()
         case InboundMode.PUSH_FAT | InboundMode.PUSH_THIN | InboundMode.POLL:
             pass
@@ -146,7 +154,7 @@ async def decode_inbox(
     if mode == InboundMode.PUSH_THIN:
         notice = registry.decode_thin_webhook(account, body)
         if isinstance(notice, UndecodableBody):
-            raise UndecodableInbox(f"inbox {inbox_id}: {notice.detail}")
+            raise UndecodableInbox(UndecodableKind.PSP_NOTICE, inbox_id, notice.detail)
         attempt_id = await attempt_of_account(conn, account_id, notice.reference)
         if attempt_id is None:
             await _unmatched(
@@ -169,7 +177,7 @@ async def decode_inbox(
 
     events = registry.decode_events(account, body)
     if isinstance(events, UndecodableBody):
-        raise UndecodableInbox(f"inbox {inbox_id}: {events.detail}")
+        raise UndecodableInbox(UndecodableKind.PSP_EVENTS, inbox_id, events.detail)
     for event in events:
         attempt_id = await attempt_of_account(conn, account_id, event.reference)
         if attempt_id is None:

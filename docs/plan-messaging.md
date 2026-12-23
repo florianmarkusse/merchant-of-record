@@ -303,8 +303,9 @@ file            ─▶ effect consumer: fetch the file   ┘    + fact <port>_in
   sees both, as for a bank credit and its payout. An event matched by
   both sides is sent on twice and recorded once by its id.
 - **One shape for every inbox.** The tables, facts and decoding differ
-  per port; the results of storing, the undecodable failure and the
-  HMAC-SHA256 check are shared, in `mor.vendor_inbox`.
+  per port; the results of storing, the undecodable failure (its kind and
+  the inbox row) and the HMAC-SHA256 check are shared, in
+  `mor.vendor_inbox`.
 - **Status is a pure function of the set of events**
   (`derive_status(frozenset[event])`), not of their order: duplicates and
   out-of-order arrival cannot corrupt it, and a late earlier event emits
