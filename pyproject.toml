@@ -6,7 +6,6 @@ requires-python = ">=3.14"
 dependencies = [
     "conventions-core",
     "html-builder",
-    "htpy>=26.5.1",
     "httpx2>=2.16.2",
     "messaging-kit[postgresql]",
     "msgspec>=0.22.0",

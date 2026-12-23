@@ -1,9 +1,13 @@
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["conventions-core", "htpy==25.8.1", "openpyxl==3.1.5"]
+# dependencies = ["conventions-core", "html-builder", "openpyxl==3.1.5"]
 #
 # [tool.uv.sources.conventions-core]
 # path = "/home/florian/Desktop/conventions/conventions-core"
+# editable = true
+#
+# [tool.uv.sources.html-builder]
+# path = "/home/florian/Desktop/conventions/html-builder"
 # editable = true
 # ///
 # pyright: strict
@@ -26,8 +30,39 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Literal, assert_never
 
-import htpy
+import html_builder
 from conventions_core.dates import nato_date, parse_iso_day
+from html_builder import (
+    Child,
+    Html,
+    a,
+    body,
+    details,
+    div,
+    document,
+    h1,
+    h2,
+    h3,
+    head,
+    html,
+    li,
+    meta,
+    nav,
+    p,
+    section,
+    span,
+    strong,
+    style,
+    summary,
+    table,
+    tbody,
+    td,
+    th,
+    thead,
+    title,
+    tr,
+    ul,
+)
 from openpyxl import Workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -483,12 +518,12 @@ class Known:
     cards: frozenset[str]
 
 
-def where(table: str, index: int) -> str:
-    return f"{table}.csv line {index + 2}"
+def where(table_name: str, index: int) -> str:
+    return f"{table_name}.csv line {index + 2}"
 
 
-def ids(data: Data, table: str, column: str) -> frozenset[str]:
-    return frozenset(row[column] for row in table_rows(data, table))
+def ids(data: Data, table_name: str, column: str) -> frozenset[str]:
+    return frozenset(row[column] for row in table_rows(data, table_name))
 
 
 def known_ids(data: Data) -> Known:
@@ -529,41 +564,43 @@ def check(data: Data) -> list[str]:
 
 
 def one_of(
-    table: str, i: int, row: Row, column: str, allowed: Iterable[str]
+    table_name: str, i: int, row: Row, column: str, allowed: Iterable[str]
 ) -> list[str]:
     values = tuple(allowed)
     if row[column] in values:
         return []
-    return [f"{where(table, i)}: {column} {row[column]!r} not in {values}"]
+    return [f"{where(table_name, i)}: {column} {row[column]!r} not in {values}"]
 
 
 def known_ref(
-    table: str, i: int, row: Row, column: str, ok: frozenset[str]
+    table_name: str, i: int, row: Row, column: str, ok: frozenset[str]
 ) -> list[str]:
     if row[column] in ok:
         return []
-    return [f"{where(table, i)}: unknown {column} {row[column]!r}"]
+    return [f"{where(table_name, i)}: unknown {column} {row[column]!r}"]
 
 
 def pattern(
-    table: str, i: int, row: Row, columns: Iterable[str], regex: re.Pattern[str]
+    table_name: str, i: int, row: Row, columns: Iterable[str], regex: re.Pattern[str]
 ) -> list[str]:
     errors: list[str] = []
     for column in columns:
         if row[column] and not regex.match(row[column]):
-            errors.append(f"{where(table, i)}: {column} {row[column]!r} is malformed")
+            errors.append(
+                f"{where(table_name, i)}: {column} {row[column]!r} is malformed"
+            )
     return errors
 
 
-def check_status_row(table: str, i: int, row: Row, known: Known) -> list[str]:
+def check_status_row(table_name: str, i: int, row: Row, known: Known) -> list[str]:
     """Status, question link and checked_on, shared by every sourced table."""
-    errors = one_of(table, i, row, "status", STATUSES)
+    errors = one_of(table_name, i, row, "status", STATUSES)
     question = row.get("question", "")
     if question and question not in known.questions:
-        errors.append(f"{where(table, i)}: unknown question {question}")
+        errors.append(f"{where(table_name, i)}: unknown question {question}")
     if row["status"] == "awaiting_answer" and "question" in row and not question:
-        errors.append(f"{where(table, i)}: awaiting_answer needs a question")
-    errors.extend(check_dates(table, i, row, ("checked_on",)))
+        errors.append(f"{where(table_name, i)}: awaiting_answer needs a question")
+    errors.extend(check_dates(table_name, i, row, ("checked_on",)))
     return errors
 
 
@@ -841,27 +878,31 @@ def check_transit(data: Data, known: Known) -> list[str]:
 
 
 def check_restrictions(data: Data, known: Known) -> list[str]:
-    table = "service_restrictions"
+    table_name = "service_restrictions"
     errors: list[str] = []
-    for i, row in enumerate(table_rows(data, table)):
-        errors.extend(check_status_row(table, i, row, known))
-        errors.extend(known_ref(table, i, row, "service", known.services))
-        errors.extend(known_ref(table, i, row, "category", known.categories))
-        errors.extend(one_of(table, i, row, "rule", RULES))
+    for i, row in enumerate(table_rows(data, table_name)):
+        errors.extend(check_status_row(table_name, i, row, known))
+        errors.extend(known_ref(table_name, i, row, "service", known.services))
+        errors.extend(known_ref(table_name, i, row, "category", known.categories))
+        errors.extend(one_of(table_name, i, row, "rule", RULES))
     return errors
 
 
-def check_dates(table: str, i: int, row: Row, columns: Iterable[str]) -> list[str]:
+def check_dates(table_name: str, i: int, row: Row, columns: Iterable[str]) -> list[str]:
     errors: list[str] = []
     for column in columns:
         value = row[column]
         if not value:
             continue
         if not DATE.match(value):
-            errors.append(f"{where(table, i)}: {column} {value!r} is not YYYY-MM-DD")
+            errors.append(
+                f"{where(table_name, i)}: {column} {value!r} is not YYYY-MM-DD"
+            )
             continue
         if parse_iso_day(value) is None:
-            errors.append(f"{where(table, i)}: {column} {value!r} is not a real date")
+            errors.append(
+                f"{where(table_name, i)}: {column} {value!r} is not a real date"
+            )
     return errors
 
 
@@ -885,21 +926,21 @@ def check_scenarios(data: Data, known: Known) -> list[str]:
 
 
 def check_border_charges(data: Data, known: Known) -> list[str]:
-    table = "border_charges"
+    table_name = "border_charges"
     errors: list[str] = []
     seen: set[tuple[str, str]] = set()
-    for i, row in enumerate(table_rows(data, table)):
-        here = where(table, i)
-        errors.extend(check_status_row(table, i, row, known))
-        errors.extend(known_ref(table, i, row, "country", known.places))
+    for i, row in enumerate(table_rows(data, table_name)):
+        here = where(table_name, i)
+        errors.extend(check_status_row(table_name, i, row, known))
+        errors.extend(known_ref(table_name, i, row, "country", known.places))
         if row["category"]:
-            errors.extend(known_ref(table, i, row, "category", known.categories))
-        errors.extend(one_of(table, i, row, "rule", BORDER_RULES))
-        errors.extend(one_of(table, i, row, "basis", BORDER_BASES))
+            errors.extend(known_ref(table_name, i, row, "category", known.categories))
+        errors.extend(one_of(table_name, i, row, "rule", BORDER_RULES))
+        errors.extend(one_of(table_name, i, row, "basis", BORDER_BASES))
         if row["rule"] == "above":
             if not INTEGER.match(row["above_minor"]):
                 errors.append(f"{here}: rule above needs an integer above_minor")
-            errors.extend(one_of(table, i, row, "currency", USD_PER_UNIT))
+            errors.extend(one_of(table_name, i, row, "currency", USD_PER_UNIT))
         elif row["above_minor"]:
             errors.append(f"{here}: above_minor is only for rule above")
         key = (row["country"], row["category"])
@@ -1072,9 +1113,9 @@ def zones_of(data: Data, card: str) -> list[str]:
     return found
 
 
-def by_key(table: Table, key: str) -> dict[str, Row]:
+def by_key(rows: Table, key: str) -> dict[str, Row]:
     result: dict[str, Row] = {}
-    for row in table:
+    for row in rows:
         result[row[key]] = row
     return result
 
@@ -2019,17 +2060,18 @@ def status_class(status: str) -> str:
     return "st-na" if status == "n/a" else f"st-{status}"
 
 
-def chip(status: Status, text: str | None = None) -> htpy.Element:
-    return htpy.span(class_=f"chip {status_class(status)}")[
-        text if text is not None else STATUS_LABEL[status]
-    ]
+def chip(status: Status, text: str | None = None) -> Html:
+    return span(
+        {"class": f"chip {status_class(status)}"},
+        text if text is not None else STATUS_LABEL[status],
+    )
 
 
-def source_link(row: Row) -> htpy.Node:
+def source_link(row: Row) -> Html | str:
     label = row.get("source", "") or "source"
     url = row.get("source_url", "")
     if url:
-        return htpy.a(href=url)[label]
+        return a({"href": url}, label)
     return label
 
 
@@ -2049,126 +2091,142 @@ def fact_title(resolved: Resolved) -> str:
     return "\n".join(parts)
 
 
-def section_legend(data: Data) -> htpy.Element:
+def section_legend(data: Data) -> Html:
     counts = status_counts(data)
-    chips: list[htpy.Node] = []
+    chips: list[Child] = []
     for status in STATUSES:
         chips.append(chip(status, f"{STATUS_LABEL[status]}: {counts[status]}"))
-    return htpy.p[chips]
+    return p({}, chips)
 
 
-def section_overview(data: Data) -> htpy.Element:
+def section_overview(data: Data) -> Html:
     topics = by_key(table_rows(data, "topics"), "topic")
-    head = htpy.tr[
-        htpy.th["Code"],
-        htpy.th["Country"],
-        htpy.th["Market status"],
-        [htpy.th[topics[t]["label"]] for t in OVERVIEW_TOPICS],
-    ]
-    body: list[htpy.Node] = []
+    head_row = tr(
+        {},
+        th({}, "Code"),
+        th({}, "Country"),
+        th({}, "Market status"),
+        [th({}, topics[t]["label"]) for t in OVERVIEW_TOPICS],
+    )
+    body_rows: list[Child] = []
     for country in researched_countries(data):
         code = country["iso2"]
         facts = resolve_facts(data, code)
-        cells: list[htpy.Node] = []
+        cells: list[Child] = []
         for topic in OVERVIEW_TOPICS:
             resolved = overview_fact(facts, topic)
             if resolved is None:
-                cells.append(htpy.td(class_="cell")[""])
+                cells.append(td({"class": "cell"}, ""))
                 continue
             row = resolved.fact
             cells.append(
-                htpy.td(
-                    class_=f"cell {status_class(row['status'])}",
-                    title=fact_title(resolved),
-                )[
+                td(
+                    {
+                        "class": f"cell {status_class(row['status'])}",
+                        "title": fact_title(resolved),
+                    },
                     row["value"] or STATUS_LABEL[as_status(row["status"])],
-                    htpy.div(class_="via")[f"via {resolved.via}"]
+                    div({"class": "via"}, f"via {resolved.via}")
                     if resolved.via
                     else None,
-                ]
+                )
             )
-        body.append(
-            htpy.tr[
-                htpy.td[htpy.a(href=f"#c-{code}")[code]],
-                htpy.td[country["name"]],
-                htpy.td[
+        body_rows.append(
+            tr(
+                {},
+                td({}, a({"href": f"#c-{code}"}, code)),
+                td({}, country["name"]),
+                td(
+                    {},
                     country["market_status"],
-                    htpy.div(class_="via")[country["status_note"]],
-                ],
+                    div({"class": "via"}, country["status_note"]),
+                ),
                 cells,
-            ]
+            )
         )
-    return htpy.section[
-        htpy.h2(id="overview")["Researched countries"],
-        htpy.p(class_="muted")[
+    return section(
+        {},
+        h2({"id": "overview"}, "Researched countries"),
+        p(
+            {"class": "muted"},
             "General facts per country (no product category). Hover a cell for its "
             "source; the code links to all facts. "
-            "Facts set on a group (EU, ASEAN, GCC) show where they come from."
-        ],
-        htpy.div(class_="scroll")[htpy.table[htpy.thead[head], htpy.tbody[body]]],
-    ]
+            "Facts set on a group (EU, ASEAN, GCC) show where they come from.",
+        ),
+        div({"class": "scroll"}, table({}, thead({}, head_row), tbody({}, body_rows))),
+    )
 
 
-def section_details(data: Data) -> htpy.Element:
+def section_details(data: Data) -> Html:
     topics = by_key(table_rows(data, "topics"), "topic")
     order = {row["topic"]: i for i, row in enumerate(table_rows(data, "topics"))}
-    blocks: list[htpy.Node] = []
+    blocks: list[Child] = []
     for country in researched_countries(data):
         code = country["iso2"]
         facts = resolve_facts(data, code)
         keys = sorted(facts, key=lambda k: (order.get(k[0], 99), k[1], k[2]))
-        rows: list[htpy.Node] = []
+        rows: list[Child] = []
         for key in keys:
             resolved = facts[key]
             row = resolved.fact
             topic, category, origin = key
             rows.append(
-                htpy.tr[
-                    htpy.td[topics[topic]["label"]],
-                    htpy.td[category or "all", f" · from {origin}" if origin else ""],
-                    htpy.td(class_=status_class(row["status"]))[
-                        row["value"] or STATUS_LABEL[as_status(row["status"])]
-                    ],
-                    htpy.td[
+                tr(
+                    {},
+                    td({}, topics[topic]["label"]),
+                    td({}, category or "all", f" · from {origin}" if origin else ""),
+                    td(
+                        {"class": status_class(row["status"])},
+                        row["value"] or STATUS_LABEL[as_status(row["status"])],
+                    ),
+                    td(
+                        {},
                         STATUS_LABEL[as_status(row["status"])],
-                        htpy.div(class_="via")[f"via {resolved.via}"]
+                        div({"class": "via"}, f"via {resolved.via}")
                         if resolved.via
                         else None,
-                    ],
-                    htpy.td[
-                        source_link(row), htpy.div(class_="via")[row["research_ref"]]
-                    ],
-                    htpy.td[row["question"]],
-                    htpy.td[row["notes"]],
-                ]
+                    ),
+                    td(
+                        {}, source_link(row), div({"class": "via"}, row["research_ref"])
+                    ),
+                    td({}, row["question"]),
+                    td({}, row["notes"]),
+                )
             )
         blocks.append(
-            htpy.details(id=f"c-{code}")[
-                htpy.summary[
+            details(
+                {"id": f"c-{code}"},
+                summary(
+                    {},
                     f"{code} · {country['name']} ",
-                    htpy.span(class_="ms")[
-                        f"{country['market_status']} · {len(keys)} facts"
-                    ],
-                ],
-                htpy.div(class_="scroll")[
-                    htpy.table[
-                        htpy.thead[
-                            htpy.tr[
-                                htpy.th["Topic"],
-                                htpy.th["Category"],
-                                htpy.th["Value"],
-                                htpy.th["Status"],
-                                htpy.th["Source"],
-                                htpy.th["Question"],
-                                htpy.th["Notes"],
-                            ]
-                        ],
-                        htpy.tbody[rows],
-                    ]
-                ],
-            ]
+                    span(
+                        {"class": "ms"},
+                        f"{country['market_status']} · {len(keys)} facts",
+                    ),
+                ),
+                div(
+                    {"class": "scroll"},
+                    table(
+                        {},
+                        thead(
+                            {},
+                            tr(
+                                {},
+                                th({}, "Topic"),
+                                th({}, "Category"),
+                                th({}, "Value"),
+                                th({}, "Status"),
+                                th({}, "Source"),
+                                th({}, "Question"),
+                                th({}, "Notes"),
+                            ),
+                        ),
+                        tbody({}, rows),
+                    ),
+                ),
+            )
         )
-    return htpy.section[htpy.h2(id="details")["All facts per country"], blocks]
+    return section({}, h2({"id": "details"}, "All facts per country"), blocks)
 
 
 QUESTION_LINKED_TABLES = (
@@ -2183,8 +2241,8 @@ QUESTION_LINKED_TABLES = (
 def rows_waiting(data: Data) -> dict[str, int]:
     """How many data rows point to each question."""
     waiting: dict[str, int] = {}
-    for table in QUESTION_LINKED_TABLES:
-        for row in table_rows(data, table):
+    for table_name in QUESTION_LINKED_TABLES:
+        for row in table_rows(data, table_name):
             question = row.get("question", "")
             if question:
                 waiting[question] = waiting.get(question, 0) + 1
@@ -2295,195 +2353,224 @@ def question_trail(questions: list[Row]) -> list[str]:
     return lines
 
 
-def section_todo(data: Data, today: date) -> htpy.Element:
-    rows: list[htpy.Node] = []
+def section_todo(data: Data, today: date) -> Html:
+    rows: list[Child] = []
     for item in todo_items(data, today):
         q = item.question
-        due: htpy.Node = date_text(q["due_on"])
+        due: Child = date_text(q["due_on"])
         if item.overdue:
-            due = [date_text(q["due_on"]), htpy.div[chip("unverified", "overdue")]]
-        status: htpy.Node = q["status"]
+            due = [date_text(q["due_on"]), div({}, chip("unverified", "overdue"))]
+        status: Child = q["status"]
         if q["sent_on"]:
-            status = [q["status"], htpy.div(class_="via")[date_text(q["sent_on"])]]
+            status = [q["status"], div({"class": "via"}, date_text(q["sent_on"]))]
         rows.append(
-            htpy.tr[
-                htpy.td[PRIORITY_LABEL[q["priority"]]],
-                htpy.td(class_="num")[due],
-                htpy.td[q["question"]],
-                htpy.td[q["to"]],
-                htpy.td[htpy.strong[q["subject"]], htpy.div(class_="via")[q["text"]]],
-                htpy.td[status],
-                htpy.td[q["blocked_by"]],
-                htpy.td(class_="num")[str(item.waiting)],
-            ]
+            tr(
+                {},
+                td({}, PRIORITY_LABEL[q["priority"]]),
+                td({"class": "num"}, due),
+                td({}, q["question"]),
+                td({}, q["to"]),
+                td({}, strong({}, q["subject"]), div({"class": "via"}, q["text"])),
+                td({}, status),
+                td({}, q["blocked_by"]),
+                td({"class": "num"}, str(item.waiting)),
+            )
         )
-    return htpy.section[
-        htpy.h2(id="todo")["To do"],
-        htpy.p(class_="muted")[
+    return section(
+        {},
+        h2({"id": "todo"}, "To do"),
+        p(
+            {"class": "muted"},
             "Open questions (draft or sent), most urgent first: priority, then due "
             "date. 'Now' is needed for the next decisions, 'Before launch' before "
             "the first live order, 'Later' for later markets. 'Rows' counts the "
             "data rows the answer would settle. Set priority, due_on and "
-            "blocked_by in questions.csv."
-        ],
-        htpy.div(class_="scroll")[
-            htpy.table[
-                htpy.thead[
-                    htpy.tr[
-                        htpy.th["Priority"],
-                        htpy.th(class_="num")["Due"],
-                        htpy.th["Id"],
-                        htpy.th["To"],
-                        htpy.th["Question"],
-                        htpy.th["Status"],
-                        htpy.th["Blocked by"],
-                        htpy.th(class_="num")["Rows"],
-                    ]
-                ],
-                htpy.tbody[rows],
-            ]
-        ],
-    ]
+            "blocked_by in questions.csv.",
+        ),
+        div(
+            {"class": "scroll"},
+            table(
+                {},
+                thead(
+                    {},
+                    tr(
+                        {},
+                        th({}, "Priority"),
+                        th({"class": "num"}, "Due"),
+                        th({}, "Id"),
+                        th({}, "To"),
+                        th({}, "Question"),
+                        th({}, "Status"),
+                        th({}, "Blocked by"),
+                        th({"class": "num"}, "Rows"),
+                    ),
+                ),
+                tbody({}, rows),
+            ),
+        ),
+    )
 
 
-def section_contacts(data: Data) -> htpy.Element:
-    rows: list[htpy.Node] = []
+def section_contacts(data: Data) -> Html:
+    rows: list[Child] = []
     for contact in contacts(data):
-        p = contact.provider
-        name: htpy.Node = (
-            htpy.a(href=p["website"])[p["name"]] if p["website"] else p["name"]
+        provider = contact.provider
+        name: Child = (
+            a({"href": provider["website"]}, provider["name"])
+            if provider["website"]
+            else provider["name"]
         )
-        trail: list[htpy.Node] = []
+        trail: list[Child] = []
         for line in question_trail(contact.questions):
-            trail.append(htpy.div[line])
+            trail.append(div({}, line))
         rows.append(
-            htpy.tr[
-                htpy.td[name, htpy.div(class_="via")[p["provider"]]],
-                htpy.td[p["kind"]],
-                htpy.td[p["relationship"]],
-                htpy.td(class_="num")[date_text(contact.last_sent)],
-                htpy.td[trail],
-                htpy.td[contact.next_step],
-            ]
+            tr(
+                {},
+                td({}, name, div({"class": "via"}, provider["provider"])),
+                td({}, provider["kind"]),
+                td({}, provider["relationship"]),
+                td({"class": "num"}, date_text(contact.last_sent)),
+                td({}, trail),
+                td({}, contact.next_step),
+            )
         )
-    return htpy.section[
-        htpy.h2(id="contacts")["Contacts"],
-        htpy.p(class_="muted")[
+    return section(
+        {},
+        h2({"id": "contacts"}, "Contacts"),
+        p(
+            {"class": "muted"},
             "One row per provider: our relationship (providers.csv), the questions "
             "that name it (questions.csv, column providers) and the next step, "
-            "taken from its most urgent open question."
-        ],
-        htpy.div(class_="scroll")[
-            htpy.table[
-                htpy.thead[
-                    htpy.tr[
-                        htpy.th["Provider"],
-                        htpy.th["Kind"],
-                        htpy.th["Relationship"],
-                        htpy.th(class_="num")["Last sent"],
-                        htpy.th["Questions"],
-                        htpy.th["Next step"],
-                    ]
-                ],
-                htpy.tbody[rows],
-            ]
-        ],
-    ]
+            "taken from its most urgent open question.",
+        ),
+        div(
+            {"class": "scroll"},
+            table(
+                {},
+                thead(
+                    {},
+                    tr(
+                        {},
+                        th({}, "Provider"),
+                        th({}, "Kind"),
+                        th({}, "Relationship"),
+                        th({"class": "num"}, "Last sent"),
+                        th({}, "Questions"),
+                        th({}, "Next step"),
+                    ),
+                ),
+                tbody({}, rows),
+            ),
+        ),
+    )
 
 
-def section_questions(data: Data) -> htpy.Element:
+def section_questions(data: Data) -> Html:
     waiting = rows_waiting(data)
-    rows: list[htpy.Node] = []
+    rows: list[Child] = []
     for row in table_rows(data, "questions"):
         rows.append(
-            htpy.tr[
-                htpy.td[row["question"]],
-                htpy.td[row["kind"]],
-                htpy.td[
-                    row["status"], htpy.div(class_="via")[date_text(row["sent_on"])]
-                ],
-                htpy.td[row["to"]],
-                htpy.td[htpy.strong[row["subject"]], htpy.div[row["text"]]],
-                htpy.td(class_="num")[str(waiting.get(row["question"], 0))],
-                htpy.td[row["answer"]],
-            ]
+            tr(
+                {},
+                td({}, row["question"]),
+                td({}, row["kind"]),
+                td({}, row["status"], div({"class": "via"}, date_text(row["sent_on"]))),
+                td({}, row["to"]),
+                td({}, strong({}, row["subject"]), div({}, row["text"])),
+                td({"class": "num"}, str(waiting.get(row["question"], 0))),
+                td({}, row["answer"]),
+            )
         )
-    return htpy.section[
-        htpy.h2(id="questions")["Open questions"],
-        htpy.p(class_="muted")[
+    return section(
+        {},
+        h2({"id": "questions"}, "Open questions"),
+        p(
+            {"class": "muted"},
             "Emails to send, adviser questions and pages to look up again. 'Rows' "
-            "counts the table rows that point to the question."
-        ],
-        htpy.div(class_="scroll")[
-            htpy.table[
-                htpy.thead[
-                    htpy.tr[
-                        htpy.th["Id"],
-                        htpy.th["Kind"],
-                        htpy.th["Status"],
-                        htpy.th["To"],
-                        htpy.th["Question"],
-                        htpy.th(class_="num")["Rows"],
-                        htpy.th["Answer"],
-                    ]
-                ],
-                htpy.tbody[rows],
-            ]
-        ],
-    ]
+            "counts the table rows that point to the question.",
+        ),
+        div(
+            {"class": "scroll"},
+            table(
+                {},
+                thead(
+                    {},
+                    tr(
+                        {},
+                        th({}, "Id"),
+                        th({}, "Kind"),
+                        th({}, "Status"),
+                        th({}, "To"),
+                        th({}, "Question"),
+                        th({"class": "num"}, "Rows"),
+                        th({}, "Answer"),
+                    ),
+                ),
+                tbody({}, rows),
+            ),
+        ),
+    )
 
 
-def section_compare(data: Data, today: date) -> htpy.Element:
+def section_compare(data: Data, today: date) -> Html:
     cards = current_cards(data, today)
-    blocks: list[htpy.Node] = []
+    blocks: list[Child] = []
     for weight in COMPARE_WEIGHTS:
-        head = htpy.tr[
-            htpy.th["Country"], [htpy.th(class_="num")[c["rate_card"]] for c in cards]
-        ]
-        rows: list[htpy.Node] = []
+        head_row = tr(
+            {}, th({}, "Country"), [th({"class": "num"}, c["rate_card"]) for c in cards]
+        )
+        rows: list[Child] = []
         for country in compare_countries(data):
-            cells: list[htpy.Node] = []
+            cells: list[Child] = []
             for card in cards:
                 mapping = current_zone(data, card, country["iso2"], today)
                 if mapping is None:
-                    cells.append(htpy.td(class_="num")[""])
+                    cells.append(td({"class": "num"}, ""))
                     continue
                 zone = mapping["zone"]
                 rate = rate_for(data, card["rate_card"], zone, weight)
                 if rate is None:
-                    cells.append(htpy.td(class_="num")[""])
+                    cells.append(td({"class": "num"}, ""))
                     continue
                 status = worst(
                     (as_status(card["status"]), as_status(mapping["status"]))
                 )
                 cells.append(
-                    htpy.td(
-                        class_=f"num {status_class(status)}",
-                        title=f"zone {zone}: {price_text(rate, card['currency'])}",
-                    )[usd_text(rate, card["currency"])]
+                    td(
+                        {
+                            "class": f"num {status_class(status)}",
+                            "title": (
+                                f"zone {zone}: {price_text(rate, card['currency'])}"
+                            ),
+                        },
+                        usd_text(rate, card["currency"]),
+                    )
                 )
-            rows.append(htpy.tr[htpy.td[f"{country['iso2']} {country['name']}"], cells])
+            rows.append(tr({}, td({}, f"{country['iso2']} {country['name']}"), cells))
         blocks.append(
-            htpy.details[
-                htpy.summary[f"{weight} kg"],
-                htpy.div(class_="scroll")[
-                    htpy.table[htpy.thead[head], htpy.tbody[rows]]
-                ],
-            ]
+            details(
+                {},
+                summary({}, f"{weight} kg"),
+                div(
+                    {"class": "scroll"}, table({}, thead({}, head_row), tbody({}, rows))
+                ),
+            )
         )
-    return htpy.section[
-        htpy.h2(id="compare")["Price per country and weight"],
-        htpy.p(class_="muted")[
+    return section(
+        {},
+        h2({"id": "compare"}, "Price per country and weight"),
+        p(
+            {"class": "muted"},
             "Freight only, before fuel, duty-paid fee, other surcharges and any "
             "discount. "
             f"{usd_rate_note()}. A blank cell means the card has no price at that "
             "exact weight or no zone for that country, or a newer card replaces it "
             "there (see Older offers). Only current cards are shown. "
             "Cell colour is the worse of the rate card's and the zone mapping's "
-            "status; hover for the original amount."
-        ],
+            "status; hover for the original amount.",
+        ),
         blocks,
-    ]
+    )
 
 
 def country_label(data: Data, code: str) -> str:
@@ -2521,16 +2608,17 @@ def coverage_gaps(data: Data, cards: list[Row], today: date) -> list[tuple[Row, 
     return gaps
 
 
-def section_older(data: Data, today: date) -> htpy.Element:
-    rows: list[htpy.Node] = []
+def section_older(data: Data, today: date) -> Html:
+    rows: list[Child] = []
     for card in table_rows(data, "rate_cards"):
         ended = ended_on(card, today)
         if ended is not None:
             rows.append(
-                htpy.tr[
-                    htpy.td[card["rate_card"]],
-                    htpy.td[f"ended {date_text(ended)}; left out of every comparison"],
-                ]
+                tr(
+                    {},
+                    td({}, card["rate_card"]),
+                    td({}, f"ended {date_text(ended)}; left out of every comparison"),
+                )
             )
             continue
         for newer in current_cards(data, today):
@@ -2544,114 +2632,133 @@ def section_older(data: Data, today: date) -> htpy.Element:
                 }
             )
             rows.append(
-                htpy.tr[
-                    htpy.td[card["rate_card"]],
-                    htpy.td[
+                tr(
+                    {},
+                    td({}, card["rate_card"]),
+                    td(
+                        {},
                         f"replaced by {newer['rate_card']} where that card has a "
-                        f"price ({' '.join(places)}); still compared elsewhere"
-                    ],
-                ]
+                        f"price ({' '.join(places)}); still compared elsewhere",
+                    ),
+                )
             )
-    return htpy.section[
-        htpy.h2(id="older")["Older offers"],
-        htpy.p(class_="muted")[
+    return section(
+        {},
+        h2({"id": "older"}, "Older offers"),
+        p(
+            {"class": "muted"},
             "Cards past their valid_until or effective_to date, and cards a newer "
             "card supersedes. The comparisons show only current offers; the rate "
-            "cards section below still lists every card."
-        ],
-        htpy.div(class_="scroll")[
-            htpy.table[
-                htpy.thead[
-                    htpy.tr[htpy.th["Rate card"], htpy.th["Why it is not compared"]]
-                ],
-                htpy.tbody[rows or htpy.tr[htpy.td(colspan="2")["none"]]],
-            ]
-        ],
-    ]
+            "cards section below still lists every card.",
+        ),
+        div(
+            {"class": "scroll"},
+            table(
+                {},
+                thead(
+                    {}, tr({}, th({}, "Rate card"), th({}, "Why it is not compared"))
+                ),
+                tbody({}, rows or tr({}, td({"colspan": "2"}, "none"))),
+            ),
+        ),
+    )
 
 
-def section_all_in(data: Data, today: date) -> htpy.Element:
+def section_all_in(data: Data, today: date) -> Html:
     cards = all_in_cards(data, today)
     express = [c for c in cards if c["rate_card"] in BREAK_EVEN_CARDS]
-    blocks: list[htpy.Node] = []
+    blocks: list[Child] = []
     for scenario in table_rows(data, "scenarios"):
         grid = all_in_grid(data, scenario, cards, today)
-        head = htpy.tr[
-            htpy.th["Destination"],
-            [htpy.th(class_="num")[c["rate_card"]] for c in cards],
-        ]
-        rows: list[htpy.Node] = []
-        even_rows: list[htpy.Node] = []
+        head_row = tr(
+            {},
+            th({}, "Destination"),
+            [th({"class": "num"}, c["rate_card"]) for c in cards],
+        )
+        rows: list[Child] = []
+        even_rows: list[Child] = []
         for code, results in zip(ALL_IN_DESTINATIONS, grid, strict=True):
-            cells: list[htpy.Node] = []
+            cells: list[Child] = []
             for result in results:
                 if result is None:
-                    cells.append(htpy.td(class_="num")[""])
+                    cells.append(td({"class": "num"}, ""))
                     continue
                 cells.append(
-                    htpy.td(
-                        class_=f"num {status_class(result.status)}",
-                        title=all_in_title(result),
-                    )[all_in_text(result)]
+                    td(
+                        {
+                            "class": f"num {status_class(result.status)}",
+                            "title": all_in_title(result),
+                        },
+                        all_in_text(result),
+                    )
                 )
-            rows.append(htpy.tr[htpy.td[country_label(data, code)], cells])
+            rows.append(tr({}, td({}, country_label(data, code)), cells))
 
             best = cheapest_benchmark(results, data)
-            even_cells: list[htpy.Node] = []
+            even_cells: list[Child] = []
             for card in express:
                 result = results[cards.index(card)]
                 if result is None or best is None:
-                    even_cells.append(htpy.td(class_="num")[""])
+                    even_cells.append(td({"class": "num"}, ""))
                     continue
                 even_cells.append(
-                    htpy.td(class_="num", title=all_in_title(result))[
-                        discount_text(break_even(result, best))
-                    ]
+                    td(
+                        {"class": "num", "title": all_in_title(result)},
+                        discount_text(break_even(result, best)),
+                    )
                 )
             even_rows.append(
-                htpy.tr[
-                    htpy.td[country_label(data, code)],
-                    htpy.td(title=all_in_title(best) if best else "")[
+                tr(
+                    {},
+                    td({}, country_label(data, code)),
+                    td(
+                        {"title": all_in_title(best) if best else ""},
                         f"{best.card['rate_card']} {all_in_text(best)}"
                         if best
-                        else "none usable"
-                    ],
+                        else "none usable",
+                    ),
                     even_cells,
-                ]
+                )
             )
         goods = money(int(scenario["goods_value_minor"]), scenario["currency"])
         blocks.append(
-            htpy.details[
-                htpy.summary[
-                    f"{scenario['label']}: {scenario['weight_kg']} kg, goods {goods}"
-                ],
-                htpy.div(class_="scroll")[
-                    htpy.table[htpy.thead[head], htpy.tbody[rows]]
-                ],
-                htpy.div(style="padding:8px 10px")[
-                    htpy.strong["Freight discount the express list cards need"],
+            details(
+                {},
+                summary(
+                    {},
+                    f"{scenario['label']}: {scenario['weight_kg']} kg, goods {goods}",
+                ),
+                div(
+                    {"class": "scroll"}, table({}, thead({}, head_row), tbody({}, rows))
+                ),
+                div(
+                    {"style": "padding:8px 10px"},
+                    strong({}, "Freight discount the express list cards need"),
                     " to match the cheapest usable economy line (hover for parts)",
-                ],
-                htpy.div(class_="scroll")[
-                    htpy.table[
-                        htpy.thead[
-                            htpy.tr[
-                                htpy.th["Destination"],
-                                htpy.th["Cheapest usable economy line"],
-                                [
-                                    htpy.th(class_="num")[c["rate_card"]]
-                                    for c in express
-                                ],
-                            ]
-                        ],
-                        htpy.tbody[even_rows],
-                    ]
-                ],
-            ]
+                ),
+                div(
+                    {"class": "scroll"},
+                    table(
+                        {},
+                        thead(
+                            {},
+                            tr(
+                                {},
+                                th({}, "Destination"),
+                                th({}, "Cheapest usable economy line"),
+                                [th({"class": "num"}, c["rate_card"]) for c in express],
+                            ),
+                        ),
+                        tbody({}, even_rows),
+                    ),
+                ),
+            )
         )
-    return htpy.section[
-        htpy.h2(id="all-in")["All-in cost per parcel"],
-        htpy.p(class_="muted")[
+    return section(
+        {},
+        h2({"id": "all-in"}, "All-in cost per parcel"),
+        p(
+            {"class": "muted"},
             "List price per parcel for a B2C delivery to a home address, duty-paid "
             "where the service can do it: freight at the card's next weight break, "
             "fuel (also on the fees it applies to), the fees charged on every "
@@ -2664,52 +2771,60 @@ def section_all_in(data: Data, today: date) -> htpy.Element:
             "a border limit includes shipping (MY, KR, CH), the carrier's freight "
             "and fuel stand in for the shipping the buyer pays. Each "
             "part is converted to US$ and then summed, display only. "
-            f"{usd_rate_note()}."
-        ],
-        htpy.ul(class_="muted")[
-            htpy.li[
+            f"{usd_rate_note()}.",
+        ),
+        ul(
+            {"class": "muted"},
+            li(
+                {},
                 "≥: a part is missing (e.g. fuel or a duty-paid fee not known), "
-                "so the total is a lower bound."
-            ],
-            htpy.li[
+                "so the total is a lower bound.",
+            ),
+            li(
+                {},
                 "DAP: duty or tax is due at the border and the service does not "
                 "pay it, so the buyer would pay at the door. Not usable for us "
-                "as merchant of record."
-            ],
-            htpy.li[
+                "as merchant of record.",
+            ),
+            li(
+                {},
                 "DDP?: duty or tax may be due and the service's duty-paid terms "
-                "are unknown."
-            ],
-            htpy.li[
+                "are unknown.",
+            ),
+            li(
+                {},
                 "incl. VAT: the card's prices include Vietnamese VAT, unlike most "
                 "others; shown as quoted, not adjusted. Where a card's prices "
-                "include fuel, the fuel part is zero."
-            ],
-            htpy.li[
+                "include fuel, the fuel part is zero.",
+            ),
+            li(
+                {},
                 "Cell colour is the worst status among the parts and the border "
                 "rule. The billed weight is the greater of the actual and the "
-                "volumetric weight of the reference box."
-            ],
-            htpy.li[
+                "volumetric weight of the reference box.",
+            ),
+            li(
+                {},
                 "Discount: the share off freight (fuel follows net freight, fees "
                 "stay) at which the express list price equals the cheapest "
                 "economy line that is published (verified or secondary), "
                 "complete and duty-paid on that lane. 'Fees alone exceed it': "
-                "no freight discount is enough."
-            ],
-        ],
+                "no freight discount is enough.",
+            ),
+        ),
         blocks,
-        htpy.h3["Reference destinations without a price"],
-        htpy.ul(class_="muted")[
+        h3({}, "Reference destinations without a price"),
+        ul(
+            {"class": "muted"},
             [
-                htpy.li[f"{card['rate_card']}: {missing}"]
+                li({}, f"{card['rate_card']}: {missing}")
                 for card, missing in coverage_gaps(data, cards, today)
             ]
-            or htpy.li["none"]
-        ],
-        htpy.h3["Border rules used"],
+            or li({}, "none"),
+        ),
+        h3({}, "Border rules used"),
         section_border_rules(data),
-    ]
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -2765,9 +2880,9 @@ def payers_of(result: AllIn, charges: tuple[Charge, ...]) -> list[Payer]:
     return payers
 
 
-def sum_cell(items: list[Item], suffix: str = "") -> htpy.Element:
+def sum_cell(items: list[Item], suffix: str = "") -> Html:
     if not items:
-        return htpy.td(class_="num")["–"]
+        return td({"class": "num"}, "–")
     total = Fraction(0)
     complete = True
     for item in items:
@@ -2779,9 +2894,10 @@ def sum_cell(items: list[Item], suffix: str = "") -> htpy.Element:
     if all(item.cents is None for item in items):
         text = "?"
     status = worst(item.status for item in items)
-    return htpy.td(
-        class_=f"num {status_class(status)}", title="\n".join(item_lines(items))
-    )[f"{text} {suffix}".strip()]
+    return td(
+        {"class": f"num {status_class(status)}", "title": "\n".join(item_lines(items))},
+        f"{text} {suffix}".strip(),
+    )
 
 
 def landed_total_text(result: AllIn) -> str:
@@ -2805,12 +2921,12 @@ LANDED_COLUMNS: tuple[str, ...] = (
 )
 
 
-def section_landed(data: Data, today: date) -> htpy.Element:
+def section_landed(data: Data, today: date) -> Html:
     cards = all_in_cards(data, today)
-    blocks: list[htpy.Node] = []
+    blocks: list[Child] = []
     for scenario in table_rows(data, "scenarios"):
         grid = all_in_grid(data, scenario, cards, today)
-        rows: list[htpy.Node] = []
+        rows: list[Child] = []
         for code, results in zip(ALL_IN_DESTINATIONS, grid, strict=True):
             first = True
             for result in results:
@@ -2819,29 +2935,34 @@ def section_landed(data: Data, today: date) -> htpy.Element:
                 duty_payers = payers_of(result, DUTY_CHARGES)
                 tax_payers = payers_of(result, TAX_CHARGES)
                 rows.append(
-                    htpy.tr(class_="group-start" if first else None)[
-                        htpy.td[country_label(data, code) if first else ""],
-                        htpy.td[result.card["rate_card"]],
+                    tr(
+                        {"class": "group-start" if first else None},
+                        td({}, country_label(data, code) if first else ""),
+                        td({}, result.card["rate_card"]),
                         sum_cell(part_items(result, ("freight",))),
                         sum_cell(part_items(result, ("fuel",))),
                         sum_cell(part_items(result, ("fee",))),
                         sum_cell(part_items(result, ("duty_fee",))),
                         sum_cell(
                             landed_items(result, DUTY_CHARGES),
-                            " ".join(PAYER_SHORT[p] for p in duty_payers),
+                            " ".join(PAYER_SHORT[payer] for payer in duty_payers),
                         ),
                         sum_cell(
                             landed_items(result, TAX_CHARGES),
-                            " ".join(PAYER_SHORT[p] for p in tax_payers),
+                            " ".join(PAYER_SHORT[payer] for payer in tax_payers),
                         ),
-                        htpy.td(
-                            class_=f"num {status_class(result.status)}",
-                            title=all_in_title(result),
-                        )[all_in_text(result)],
-                        htpy.td(class_=f"num {status_class(landed_status(result))}")[
-                            htpy.strong[landed_total_text(result)]
-                        ],
-                    ]
+                        td(
+                            {
+                                "class": f"num {status_class(result.status)}",
+                                "title": all_in_title(result),
+                            },
+                            all_in_text(result),
+                        ),
+                        td(
+                            {"class": f"num {status_class(landed_status(result))}"},
+                            strong({}, landed_total_text(result)),
+                        ),
+                    )
                 )
                 first = False
         goods = money(int(scenario["goods_value_minor"]), scenario["currency"])
@@ -2849,62 +2970,74 @@ def section_landed(data: Data, today: date) -> htpy.Element:
             f"{scenario['length_cm']}×{scenario['width_cm']}×{scenario['height_cm']} cm"
         )
         blocks.append(
-            htpy.details[
-                htpy.summary[
+            details(
+                {},
+                summary(
+                    {},
                     f"{scenario['label']}: {scenario['weight_kg']} kg, {size}, "
-                    f"{scenario['category'] or 'any category'}, goods {goods}"
-                ],
-                htpy.div(class_="scroll")[
-                    htpy.table[
-                        htpy.thead[
-                            htpy.tr[
-                                htpy.th["Destination"],
-                                htpy.th["Rate card"],
-                                [htpy.th(class_="num")[c] for c in LANDED_COLUMNS],
-                            ]
-                        ],
-                        htpy.tbody[rows],
-                    ]
-                ],
-            ]
+                    f"{scenario['category'] or 'any category'}, goods {goods}",
+                ),
+                div(
+                    {"class": "scroll"},
+                    table(
+                        {},
+                        thead(
+                            {},
+                            tr(
+                                {},
+                                th({}, "Destination"),
+                                th({}, "Rate card"),
+                                [th({"class": "num"}, c) for c in LANDED_COLUMNS],
+                            ),
+                        ),
+                        tbody({}, rows),
+                    ),
+                ),
+            )
         )
-    return htpy.section[
-        htpy.h2(id="landed")["Landed cost per parcel"],
-        htpy.p(class_="muted")[
+    return section(
+        {},
+        h2({"id": "landed"}, "Landed cost per parcel"),
+        p(
+            {"class": "muted"},
             "The all-in carrier price split into its parts, plus the duties, "
             "customs fees and taxes on the parcel from landed_rates.csv, for the "
             "reference parcels' product category. Amounts in US$, exact until "
             "rounded for display. Hover a cell for its parts, notes and status. "
-            f"{usd_rate_note()}."
-        ],
-        htpy.ul(class_="muted")[
-            htpy.li[
+            f"{usd_rate_note()}.",
+        ),
+        ul(
+            {"class": "muted"},
+            li(
+                {},
                 "Who pays: checkout = we collect it from the buyer at checkout "
                 "through the country's seller scheme and pay it ourselves; "
                 "carrier = collected at the border and billed to us by a "
                 "duty-paid service; buyer = collected from the buyer at the door "
                 "by a duties-unpaid service (not usable for us as merchant of "
-                "record); ? = the service's duty-paid terms are unknown."
-            ],
-            htpy.li[
+                "record); ? = the service's duty-paid terms are unknown.",
+            ),
+            li(
+                {},
                 "Duties and taxes use one figure per destination and category "
                 "(see each row's note for the end of a range taken). Free-trade "
                 "preferences (ATIGA, EVFTA, ...) are not assumed. Taxes are "
                 "charged on goods, freight and the duties and fees before them; "
                 "the carrier's freight and fuel stand in for the shipping the "
-                "buyer pays."
-            ],
-            htpy.li[
+                "buyer pays.",
+            ),
+            li(
+                {},
                 "Landed total: carrier total plus every duty, fee and tax, "
-                "whoever pays it. ≥: a part is missing, so it is a lower bound."
-            ],
-        ],
+                "whoever pays it. ≥: a part is missing, so it is a lower bound.",
+            ),
+        ),
         blocks,
-    ]
+    )
 
 
-def section_border_rules(data: Data) -> htpy.Element:
-    rows: list[htpy.Node] = []
+def section_border_rules(data: Data) -> Html:
+    rows: list[Child] = []
     for row in table_rows(data, "border_charges"):
         limit = (
             money(int(row["above_minor"]), row["currency"])
@@ -2912,111 +3045,132 @@ def section_border_rules(data: Data) -> htpy.Element:
             else ""
         )
         rows.append(
-            htpy.tr[
-                htpy.td[row["country"]],
-                htpy.td[row["category"]],
-                htpy.td[row["rule"]],
-                htpy.td(class_="num")[limit],
-                htpy.td[row["basis"]],
-                htpy.td(class_=status_class(row["status"]))[
-                    STATUS_LABEL[as_status(row["status"])]
-                ],
-                htpy.td[source_link(row)],
-                htpy.td[row["question"]],
-                htpy.td[row["notes"]],
-            ]
+            tr(
+                {},
+                td({}, row["country"]),
+                td({}, row["category"]),
+                td({}, row["rule"]),
+                td({"class": "num"}, limit),
+                td({}, row["basis"]),
+                td(
+                    {"class": status_class(row["status"])},
+                    STATUS_LABEL[as_status(row["status"])],
+                ),
+                td({}, source_link(row)),
+                td({}, row["question"]),
+                td({}, row["notes"]),
+            )
         )
-    return htpy.div(class_="scroll")[
-        htpy.table[
-            htpy.thead[
-                htpy.tr[
-                    htpy.th["Place"],
-                    htpy.th["Category"],
-                    htpy.th["Duty or tax at the border"],
-                    htpy.th(class_="num")["Above"],
-                    htpy.th["Value tested"],
-                    htpy.th["Status"],
-                    htpy.th["Source"],
-                    htpy.th["Question"],
-                    htpy.th["Notes"],
-                ]
-            ],
-            htpy.tbody[rows],
-        ]
-    ]
+    return div(
+        {"class": "scroll"},
+        table(
+            {},
+            thead(
+                {},
+                tr(
+                    {},
+                    th({}, "Place"),
+                    th({}, "Category"),
+                    th({}, "Duty or tax at the border"),
+                    th({"class": "num"}, "Above"),
+                    th({}, "Value tested"),
+                    th({}, "Status"),
+                    th({}, "Source"),
+                    th({}, "Question"),
+                    th({}, "Notes"),
+                ),
+            ),
+            tbody({}, rows),
+        ),
+    )
 
 
-def section_carriers(data: Data) -> htpy.Element:
+def section_carriers(data: Data) -> Html:
     providers = table_rows(data, "providers")
     services = table_rows(data, "services")
     provider_rows = [
-        htpy.tr[
-            htpy.td[p["provider"]],
-            htpy.td[
-                htpy.a(href=p["website"])[p["name"]] if p["website"] else p["name"]
-            ],
-            htpy.td[p["kind"]],
-            htpy.td[p["relationship"]],
-            htpy.td[p["notes"]],
-        ]
-        for p in providers
+        tr(
+            {},
+            td({}, provider["provider"]),
+            td(
+                {},
+                a({"href": provider["website"]}, provider["name"])
+                if provider["website"]
+                else provider["name"],
+            ),
+            td({}, provider["kind"]),
+            td({}, provider["relationship"]),
+            td({}, provider["notes"]),
+        )
+        for provider in providers
     ]
     service_rows = [
-        htpy.tr[
-            htpy.td[s["service"]],
-            htpy.td[s["name"]],
-            htpy.td[s["origin"]],
-            htpy.td[s["tier"]],
-            htpy.td[s["ddp"]],
-            htpy.td(class_="num")[s["volumetric_divisor"]],
-            htpy.td(class_="num")[s["weight_step_kg"]],
-            htpy.td(class_=status_class(s["status"]))[
-                STATUS_LABEL[as_status(s["status"])]
-            ],
-            htpy.td[source_link(s), htpy.div(class_="via")[s["research_ref"]]],
-            htpy.td[s["question"]],
-            htpy.td[s["notes"]],
-        ]
+        tr(
+            {},
+            td({}, s["service"]),
+            td({}, s["name"]),
+            td({}, s["origin"]),
+            td({}, s["tier"]),
+            td({}, s["ddp"]),
+            td({"class": "num"}, s["volumetric_divisor"]),
+            td({"class": "num"}, s["weight_step_kg"]),
+            td(
+                {"class": status_class(s["status"])},
+                STATUS_LABEL[as_status(s["status"])],
+            ),
+            td({}, source_link(s), div({"class": "via"}, s["research_ref"])),
+            td({}, s["question"]),
+            td({}, s["notes"]),
+        )
         for s in services
     ]
-    return htpy.section[
-        htpy.h2(id="carriers")["Providers and services"],
-        htpy.div(class_="scroll")[
-            htpy.table[
-                htpy.thead[
-                    htpy.tr[
-                        htpy.th["Id"],
-                        htpy.th["Provider"],
-                        htpy.th["Kind"],
-                        htpy.th["Our contact"],
-                        htpy.th["Notes"],
-                    ]
-                ],
-                htpy.tbody[provider_rows],
-            ]
-        ],
-        htpy.h3["Services"],
-        htpy.div(class_="scroll")[
-            htpy.table[
-                htpy.thead[
-                    htpy.tr[
-                        htpy.th["Id"],
-                        htpy.th["Service"],
-                        htpy.th["Origin"],
-                        htpy.th["Tier"],
-                        htpy.th["DDP"],
-                        htpy.th(class_="num")["Divisor"],
-                        htpy.th(class_="num")["Step kg"],
-                        htpy.th["Status"],
-                        htpy.th["Source"],
-                        htpy.th["Question"],
-                        htpy.th["Notes"],
-                    ]
-                ],
-                htpy.tbody[service_rows],
-            ]
-        ],
-    ]
+    return section(
+        {},
+        h2({"id": "carriers"}, "Providers and services"),
+        div(
+            {"class": "scroll"},
+            table(
+                {},
+                thead(
+                    {},
+                    tr(
+                        {},
+                        th({}, "Id"),
+                        th({}, "Provider"),
+                        th({}, "Kind"),
+                        th({}, "Our contact"),
+                        th({}, "Notes"),
+                    ),
+                ),
+                tbody({}, provider_rows),
+            ),
+        ),
+        h3({}, "Services"),
+        div(
+            {"class": "scroll"},
+            table(
+                {},
+                thead(
+                    {},
+                    tr(
+                        {},
+                        th({}, "Id"),
+                        th({}, "Service"),
+                        th({}, "Origin"),
+                        th({}, "Tier"),
+                        th({}, "DDP"),
+                        th({"class": "num"}, "Divisor"),
+                        th({"class": "num"}, "Step kg"),
+                        th({}, "Status"),
+                        th({}, "Source"),
+                        th({}, "Question"),
+                        th({}, "Notes"),
+                    ),
+                ),
+                tbody({}, service_rows),
+            ),
+        ),
+    )
 
 
 def offer_text(card: Row) -> str:
@@ -3040,8 +3194,8 @@ def offer_text(card: Row) -> str:
     return "; ".join(parts) + "." if parts else ""
 
 
-def section_rate_cards(data: Data) -> htpy.Element:
-    blocks: list[htpy.Node] = []
+def section_rate_cards(data: Data) -> Html:
+    blocks: list[Child] = []
     for card in table_rows(data, "rate_cards"):
         name = card["rate_card"]
         currency = card["currency"]
@@ -3053,35 +3207,41 @@ def section_rate_cards(data: Data) -> htpy.Element:
                 members.setdefault(row["zone"], []).append(row["destination"])
                 if row["status"] != "verified":
                     assumed.append(row)
-        rows: list[htpy.Node] = []
+        rows: list[Child] = []
         for weight in weights_of(data, name):
-            cells: list[htpy.Node] = []
+            cells: list[Child] = []
             for zone in zones:
                 rate = rate_for(data, name, zone, weight)
                 if rate is None:
-                    cells.append(htpy.td(class_="num")[""])
+                    cells.append(td({"class": "num"}, ""))
                     continue
                 cells.append(
-                    htpy.td(class_="num", title=usd_text(rate, currency))[
-                        price_text(rate, currency).split(" ", 1)[1]
-                    ]
+                    td(
+                        {"class": "num", "title": usd_text(rate, currency)},
+                        price_text(rate, currency).split(" ", 1)[1],
+                    )
                 )
-            rows.append(htpy.tr[htpy.th(class_="num")[f"{weight} kg"], cells])
+            rows.append(tr({}, th({"class": "num"}, f"{weight} kg"), cells))
         zone_rows = [
-            htpy.tr[htpy.td[zone], htpy.td[" ".join(members.get(zone, []))]]
+            tr({}, td({}, zone), td({}, " ".join(members.get(zone, []))))
             for zone in members
         ]
         blocks.append(
-            htpy.details[
-                htpy.summary[
+            details(
+                {},
+                summary(
+                    {},
                     f"{name} ",
-                    htpy.span(class_="ms")[
+                    span(
+                        {"class": "ms"},
                         f"{card['kind']} · {currency} · "
-                        f"{STATUS_LABEL[as_status(card['status'])]}"
-                    ],
-                ],
-                htpy.div(style="padding:8px 10px")[
-                    htpy.p[
+                        f"{STATUS_LABEL[as_status(card['status'])]}",
+                    ),
+                ),
+                div(
+                    {"style": "padding:8px 10px"},
+                    p(
+                        {},
                         chip(as_status(card["status"])),
                         (
                             f" Valid {date_text(card['effective_from']) or '?'} to "
@@ -3093,51 +3253,61 @@ def section_rate_cards(data: Data) -> htpy.Element:
                         source_link(card),
                         f" · {card['research_ref']}",
                         f" · question {card['question']}" if card["question"] else "",
-                    ],
-                    htpy.p(class_="muted")[card["notes"]] if card["notes"] else None,
-                ],
-                htpy.div(class_="scroll")[
-                    htpy.table[
-                        htpy.thead[
-                            htpy.tr[
-                                htpy.th(class_="num")[currency],
-                                [htpy.th(class_="num")[f"zone {z}"] for z in zones],
-                            ]
-                        ],
-                        htpy.tbody[rows],
-                    ]
-                ],
-                htpy.div(class_="scroll")[
-                    htpy.table[
-                        htpy.thead[htpy.tr[htpy.th["Zone"], htpy.th["Destinations"]]],
-                        htpy.tbody[zone_rows],
-                    ]
-                ],
-                htpy.ul(class_="muted")[
+                    ),
+                    p({"class": "muted"}, card["notes"]) if card["notes"] else None,
+                ),
+                div(
+                    {"class": "scroll"},
+                    table(
+                        {},
+                        thead(
+                            {},
+                            tr(
+                                {},
+                                th({"class": "num"}, currency),
+                                [th({"class": "num"}, f"zone {z}") for z in zones],
+                            ),
+                        ),
+                        tbody({}, rows),
+                    ),
+                ),
+                div(
+                    {"class": "scroll"},
+                    table(
+                        {},
+                        thead({}, tr({}, th({}, "Zone"), th({}, "Destinations"))),
+                        tbody({}, zone_rows),
+                    ),
+                ),
+                ul(
+                    {"class": "muted"},
                     [
-                        htpy.li[
+                        li(
+                            {},
                             chip(as_status(row["status"])),
                             f" {row['destination']} → zone {row['zone']}",
                             f": {row['notes']}" if row["notes"] else "",
-                        ]
+                        )
                         for row in assumed
-                    ]
-                ]
+                    ],
+                )
                 if assumed
                 else None,
-            ]
+            )
         )
-    return htpy.section[
-        htpy.h2(id="rates")["Rate cards"],
-        htpy.p(class_="muted")[
-            "Amounts in the card's currency; hover for the US$ equivalent."
-        ],
+    return section(
+        {},
+        h2({"id": "rates"}, "Rate cards"),
+        p(
+            {"class": "muted"},
+            "Amounts in the card's currency; hover for the US$ equivalent.",
+        ),
         blocks,
-    ]
+    )
 
 
-def section_surcharges(data: Data) -> htpy.Element:
-    rows: list[htpy.Node] = []
+def section_surcharges(data: Data) -> Html:
+    rows: list[Child] = []
     for s in table_rows(data, "surcharges"):
         amount = ""
         if s["rate_percent"]:
@@ -3154,52 +3324,59 @@ def section_surcharges(data: Data) -> htpy.Element:
         if s["min_amount_minor"]:
             amount = f"{amount}, min {money(int(s['min_amount_minor']), s['currency'])}"
         rows.append(
-            htpy.tr[
-                htpy.td[s["service"]],
-                htpy.td[s["rate_card"] or "all"],
-                htpy.td[s["surcharge"]],
-                htpy.td[s["basis"]],
-                htpy.td(class_="num")[amount or "?"],
-                htpy.td[s["trigger"]],
-                htpy.td[s["destinations"]],
-                htpy.td[s["fuel_applies"]],
-                htpy.td[s["applies_when"]],
-                htpy.td(class_=status_class(s["status"]))[
-                    STATUS_LABEL[as_status(s["status"])]
-                ],
-                htpy.td[source_link(s)],
-                htpy.td[s["question"]],
-                htpy.td[s["notes"]],
-            ]
+            tr(
+                {},
+                td({}, s["service"]),
+                td({}, s["rate_card"] or "all"),
+                td({}, s["surcharge"]),
+                td({}, s["basis"]),
+                td({"class": "num"}, amount or "?"),
+                td({}, s["trigger"]),
+                td({}, s["destinations"]),
+                td({}, s["fuel_applies"]),
+                td({}, s["applies_when"]),
+                td(
+                    {"class": status_class(s["status"])},
+                    STATUS_LABEL[as_status(s["status"])],
+                ),
+                td({}, source_link(s)),
+                td({}, s["question"]),
+                td({}, s["notes"]),
+            )
         )
-    return htpy.section[
-        htpy.h2(id="surcharges")["Surcharges"],
-        htpy.div(class_="scroll")[
-            htpy.table[
-                htpy.thead[
-                    htpy.tr[
-                        htpy.th["Service"],
-                        htpy.th["Rate card"],
-                        htpy.th["Surcharge"],
-                        htpy.th["Basis"],
-                        htpy.th(class_="num")["Amount"],
-                        htpy.th["Charged"],
-                        htpy.th["Destinations"],
-                        htpy.th["Fuel on it"],
-                        htpy.th["When"],
-                        htpy.th["Status"],
-                        htpy.th["Source"],
-                        htpy.th["Question"],
-                        htpy.th["Notes"],
-                    ]
-                ],
-                htpy.tbody[rows],
-            ]
-        ],
-    ]
+    return section(
+        {},
+        h2({"id": "surcharges"}, "Surcharges"),
+        div(
+            {"class": "scroll"},
+            table(
+                {},
+                thead(
+                    {},
+                    tr(
+                        {},
+                        th({}, "Service"),
+                        th({}, "Rate card"),
+                        th({}, "Surcharge"),
+                        th({}, "Basis"),
+                        th({"class": "num"}, "Amount"),
+                        th({}, "Charged"),
+                        th({}, "Destinations"),
+                        th({}, "Fuel on it"),
+                        th({}, "When"),
+                        th({}, "Status"),
+                        th({}, "Source"),
+                        th({}, "Question"),
+                        th({}, "Notes"),
+                    ),
+                ),
+                tbody({}, rows),
+            ),
+        ),
+    )
 
 
-def section_transit(data: Data) -> htpy.Element:
+def section_transit(data: Data) -> Html:
     services: list[str] = []
     destinations: list[str] = []
     cell: dict[tuple[str, str], Row] = {}
@@ -3209,141 +3386,169 @@ def section_transit(data: Data) -> htpy.Element:
         if row["destination"] not in destinations:
             destinations.append(row["destination"])
         cell[(row["destination"], row["service"])] = row
-    rows: list[htpy.Node] = []
+    rows: list[Child] = []
     for dest in destinations:
-        cells: list[htpy.Node] = []
+        cells: list[Child] = []
         for service in services:
             row = cell.get((dest, service))
             if row is None:
-                cells.append(htpy.td(class_="num")[""])
+                cells.append(td({"class": "num"}, ""))
                 continue
             label = STATUS_LABEL[as_status(row["status"])]
-            title = f"{label}. {row['source']}. {row['notes']}".strip()
+            hover = f"{label}. {row['source']}. {row['notes']}".strip()
             cells.append(
-                htpy.td(class_=f"num {status_class(row['status'])}", title=title)[
-                    f"{row['days_min']}–{row['days_max']}"
-                ]
+                td(
+                    {"class": f"num {status_class(row['status'])}", "title": hover},
+                    f"{row['days_min']}–{row['days_max']}",
+                )
             )
-        rows.append(htpy.tr[htpy.td[dest], cells])
+        rows.append(tr({}, td({}, dest), cells))
     restriction_rows = [
-        htpy.tr[
-            htpy.td[r["service"]],
-            htpy.td[r["category"]],
-            htpy.td[r["rule"]],
-            htpy.td(class_=status_class(r["status"]))[
-                STATUS_LABEL[as_status(r["status"])]
-            ],
-            htpy.td[r["notes"]],
-            htpy.td[r["research_ref"]],
-        ]
+        tr(
+            {},
+            td({}, r["service"]),
+            td({}, r["category"]),
+            td({}, r["rule"]),
+            td(
+                {"class": status_class(r["status"])},
+                STATUS_LABEL[as_status(r["status"])],
+            ),
+            td({}, r["notes"]),
+            td({}, r["research_ref"]),
+        )
         for r in table_rows(data, "service_restrictions")
     ]
-    return htpy.section[
-        htpy.h2(id="transit")["Transit days"],
-        htpy.p(class_="muted")[
+    return section(
+        {},
+        h2({"id": "transit"}, "Transit days"),
+        p(
+            {"class": "muted"},
             "Business days door to door from HCMC or Hanoi. Destinations are "
-            "countries or research regions (see groups.csv)."
-        ],
-        htpy.div(class_="scroll")[
-            htpy.table[
-                htpy.thead[
-                    htpy.tr[
-                        htpy.th["Destination"],
-                        [htpy.th(class_="num")[s] for s in services],
-                    ]
-                ],
-                htpy.tbody[rows],
-            ]
-        ],
-        htpy.h3["Restrictions per product category"],
-        htpy.div(class_="scroll")[
-            htpy.table[
-                htpy.thead[
-                    htpy.tr[
-                        htpy.th["Service"],
-                        htpy.th["Category"],
-                        htpy.th["Rule"],
-                        htpy.th["Status"],
-                        htpy.th["Notes"],
-                        htpy.th["Source"],
-                    ]
-                ],
-                htpy.tbody[restriction_rows],
-            ]
-        ],
-    ]
+            "countries or research regions (see groups.csv).",
+        ),
+        div(
+            {"class": "scroll"},
+            table(
+                {},
+                thead(
+                    {},
+                    tr(
+                        {},
+                        th({}, "Destination"),
+                        [th({"class": "num"}, s) for s in services],
+                    ),
+                ),
+                tbody({}, rows),
+            ),
+        ),
+        h3({}, "Restrictions per product category"),
+        div(
+            {"class": "scroll"},
+            table(
+                {},
+                thead(
+                    {},
+                    tr(
+                        {},
+                        th({}, "Service"),
+                        th({}, "Category"),
+                        th({}, "Rule"),
+                        th({}, "Status"),
+                        th({}, "Notes"),
+                        th({}, "Source"),
+                    ),
+                ),
+                tbody({}, restriction_rows),
+            ),
+        ),
+    )
 
 
-def section_all_countries(data: Data) -> htpy.Element:
+def section_all_countries(data: Data) -> Html:
     rows = [
-        htpy.tr[
-            htpy.td[c["iso2"]],
-            htpy.td[c["iso3"]],
-            htpy.td[c["name"]],
-            htpy.td[c["subregion"] or c["region"]],
-            htpy.td[c["currency"]],
-            htpy.td[c["market_status"]],
-            htpy.td[c["status_note"]],
-        ]
+        tr(
+            {},
+            td({}, c["iso2"]),
+            td({}, c["iso3"]),
+            td({}, c["name"]),
+            td({}, c["subregion"] or c["region"]),
+            td({}, c["currency"]),
+            td({}, c["market_status"]),
+            td({}, c["status_note"]),
+        )
         for c in table_rows(data, "countries")
     ]
-    return htpy.section[
-        htpy.details(id="countries")[
-            htpy.summary[f"All {len(rows)} countries (ISO 3166-1)"],
-            htpy.div(class_="scroll")[
-                htpy.table[
-                    htpy.thead[
-                        htpy.tr[
-                            htpy.th["ISO2"],
-                            htpy.th["ISO3"],
-                            htpy.th["Name"],
-                            htpy.th["Region"],
-                            htpy.th["Currency"],
-                            htpy.th["Status"],
-                            htpy.th["Note"],
-                        ]
-                    ],
-                    htpy.tbody[rows],
-                ]
-            ],
-        ]
-    ]
+    return section(
+        {},
+        details(
+            {"id": "countries"},
+            summary({}, f"All {len(rows)} countries (ISO 3166-1)"),
+            div(
+                {"class": "scroll"},
+                table(
+                    {},
+                    thead(
+                        {},
+                        tr(
+                            {},
+                            th({}, "ISO2"),
+                            th({}, "ISO3"),
+                            th({}, "Name"),
+                            th({}, "Region"),
+                            th({}, "Currency"),
+                            th({}, "Status"),
+                            th({}, "Note"),
+                        ),
+                    ),
+                    tbody({}, rows),
+                ),
+            ),
+        ),
+    )
 
 
 def build_html(data: Data, today: date) -> str:
-    page = htpy.html(lang="en")[
-        htpy.head[
-            htpy.meta(charset="utf-8"),
-            htpy.meta(name="viewport", content="width=device-width, initial-scale=1"),
-            htpy.title["Markets Data"],
-            htpy.style[CSS],
-        ],
-        htpy.body[
-            htpy.main[
-                htpy.h1["Markets and logistics data"],
-                htpy.p(class_="muted")[
+    page = html(
+        {"lang": "en"},
+        head(
+            {},
+            meta({"charset": "utf-8"}),
+            meta(
+                {"name": "viewport", "content": "width=device-width, initial-scale=1"}
+            ),
+            title({}, "Markets Data"),
+            style({}, CSS),
+        ),
+        body(
+            {},
+            html_builder.main(
+                {},
+                h1({}, "Markets and logistics data"),
+                p(
+                    {"class": "muted"},
                     f"Generated {nato_date(today)} from "
                     "docs/markets/*.csv by scripts/markets.py. "
                     "Do not edit this page; edit the CSVs. "
-                    "Origin: Vietnam. Plan: docs/plan-markets-data.md."
-                ],
+                    "Origin: Vietnam. Plan: docs/plan-markets-data.md.",
+                ),
                 section_legend(data),
-                htpy.nav[
-                    htpy.a(href="#overview")["Overview"],
-                    htpy.a(href="#todo")["To do"],
-                    htpy.a(href="#contacts")["Contacts"],
-                    htpy.a(href="#details")["Facts per country"],
-                    htpy.a(href="#questions")["Open questions"],
-                    htpy.a(href="#compare")["Price comparison"],
-                    htpy.a(href="#all-in")["All-in cost"],
-                    htpy.a(href="#landed")["Landed cost"],
-                    htpy.a(href="#older")["Older offers"],
-                    htpy.a(href="#carriers")["Providers"],
-                    htpy.a(href="#rates")["Rate cards"],
-                    htpy.a(href="#surcharges")["Surcharges"],
-                    htpy.a(href="#transit")["Transit"],
-                    htpy.a(href="#countries")["All countries"],
-                ],
+                nav(
+                    {},
+                    a({"href": "#overview"}, "Overview"),
+                    a({"href": "#todo"}, "To do"),
+                    a({"href": "#contacts"}, "Contacts"),
+                    a({"href": "#details"}, "Facts per country"),
+                    a({"href": "#questions"}, "Open questions"),
+                    a({"href": "#compare"}, "Price comparison"),
+                    a({"href": "#all-in"}, "All-in cost"),
+                    a({"href": "#landed"}, "Landed cost"),
+                    a({"href": "#older"}, "Older offers"),
+                    a({"href": "#carriers"}, "Providers"),
+                    a({"href": "#rates"}, "Rate cards"),
+                    a({"href": "#surcharges"}, "Surcharges"),
+                    a({"href": "#transit"}, "Transit"),
+                    a({"href": "#countries"}, "All countries"),
+                ),
                 section_overview(data),
                 section_todo(data, today),
                 section_contacts(data),
@@ -3358,10 +3563,10 @@ def build_html(data: Data, today: date) -> str:
                 section_surcharges(data),
                 section_transit(data),
                 section_all_countries(data),
-            ]
-        ],
-    ]
-    return str(page) + "\n"
+            ),
+        ),
+    )
+    return document(page).markup + "\n"
 
 
 # ---------------------------------------------------------------- workbook
@@ -3544,12 +3749,12 @@ def sheet_contacts(book: Workbook, data: Data) -> None:
     )
     bold_row(sheet, 1)
     for contact in contacts(data):
-        p = contact.provider
+        provider = contact.provider
         sheet.append(
             [
-                f"{p['name']} ({p['provider']})",
-                p["kind"],
-                p["relationship"],
+                f"{provider['name']} ({provider['provider']})",
+                provider["kind"],
+                provider["relationship"],
                 date_text(contact.last_sent),
                 "\n".join(question_trail(contact.questions)),
                 contact.next_step,
@@ -3668,7 +3873,7 @@ def sheet_landed(book: Workbook, data: Data, today: date) -> None:
             for result in results:
                 if result is None:
                     continue
-                head = [
+                lead_cells = [
                     scenario["scenario"],
                     scenario["category"],
                     code,
@@ -3678,7 +3883,7 @@ def sheet_landed(book: Workbook, data: Data, today: date) -> None:
                     amount = "" if part.cents is None else round_half_up(part.cents)
                     sheet.append(
                         [
-                            *head,
+                            *lead_cells,
                             part.label,
                             part.kind,
                             amount,
@@ -3692,7 +3897,7 @@ def sheet_landed(book: Workbook, data: Data, today: date) -> None:
                     amount = "" if line.cents is None else round_half_up(line.cents)
                     sheet.append(
                         [
-                            *head,
+                            *lead_cells,
                             line.charge,
                             "duty" if line.charge in DUTY_CHARGES else "tax",
                             amount,
@@ -3753,10 +3958,10 @@ def main(argv: Sequence[str]) -> int:
         print(f"{len(errors)} error(s)", file=sys.stderr)
         return 1
     counts = status_counts(data)
-    summary = ", ".join(f"{status} {n}" for status, n in counts.items())
+    counts_text = ", ".join(f"{status} {n}" for status, n in counts.items())
     print(
         f"ok: {len(table_rows(data, 'countries'))} countries, "
-        f"{len(table_rows(data, 'facts'))} facts ({summary}), "
+        f"{len(table_rows(data, 'facts'))} facts ({counts_text}), "
         f"{len(table_rows(data, 'rates'))} rates"
     )
     match command:
