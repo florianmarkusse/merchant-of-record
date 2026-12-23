@@ -256,7 +256,9 @@ def move_clock(run: Run, by: timedelta) -> None:
     run.turns.news += 1
 
 
-async def _idle(run: Run) -> None:
+async def idle(run: Run) -> None:
+    """The calling task goes on once there is something new to look at, or when
+    no task has anything to do."""
     name = scheduler.task_name(run.schedule["core"])
     run.turns.seen[name] = run.turns.commits if name == MONITOR else run.turns.news
     await postgresql_scheduler.gate(run.schedule, IDLE)
@@ -278,7 +280,7 @@ async def _worker(run: Run, http: httpx2.AsyncClient) -> None:
                     if isinstance(result, Ran):
                         ran = True
                 if not ran:
-                    await _idle(run)
+                    await idle(run)
         except WorkerCrash:
             run.crashes += 1
             await crash(conn)
@@ -297,7 +299,7 @@ async def _monitor(run: Run, checks: Callable[[Connection], Awaitable[None]]) ->
                 )
                 await checks(conn)
             run.snapshots += 1
-            await _idle(run)
+            await idle(run)
 
 
 async def run_concurrently(
@@ -350,7 +352,7 @@ async def until_quiet(run: Run) -> None:
         for _ in range(LOOKS):
             if await _due(conn, run.clock[0]) == 0:
                 return
-            await _idle(run)
+            await idle(run)
     raise AssertionError("the workers never went quiet")
 
 

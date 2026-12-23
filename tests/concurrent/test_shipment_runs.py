@@ -38,7 +38,6 @@ import httpx2
 import psycopg
 from fuzz_check import postgresql_scheduler
 from hypothesis import Phase, given, settings, strategies
-from messaging_kit.outcome import Ran
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
 from psycopg.rows import class_row
@@ -52,21 +51,28 @@ from mor.ids import (
     CarrierAccountId,
     CarrierCode,
     CheckoutSessionId,
-    PspPaymentId,
     ServiceCode,
     ShipmentId,
 )
-from mor.messaging.delivery import Candidate
 from mor.messaging.guard import DuplicateGuard
-from mor.messaging.routing import ConsumerName, Local, consumer_kind
-from mor.messaging.worker import drain_once, find_candidates, run_one
-from mor.payments.flow import pay
+from mor.messaging.routing import ConsumerName
+from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, StatusMode
 from mor.seed import carrier_flavour
 from mor.shipments.flow import book_again
 from mor.shipments.inbound import store_inbox
 from tests.budget import Profile, examples
+from tests.concurrent.actions import (
+    a_fact_is_met_again,
+    a_local_step_crashes,
+    all_paid,
+    press_pay,
+    release_payment,
+    run_all_but,
+    the_psp_releases_a_payment,
+    waiting_payments,
+)
 from tests.concurrent.run import (
     Run,
     answered,
@@ -86,9 +92,6 @@ from tests.flow.payment_checks import (
     check_drained,
     check_every_action,
     check_every_moment,
-    crash_in_a_local_step,
-    handled_locally,
-    meet_again,
 )
 from tests.flow.tracking_checks import (
     check_events_routed,
@@ -108,6 +111,7 @@ from tests.payments.support import (
     ACTOR,
     SG_ADDRESS,
     SGD_PRICE,
+    QuotedSession,
     Wiring,
     make_shop,
     quoted_session,
@@ -157,6 +161,7 @@ TRACKING_MODES = (
 )
 PUSHES = ("once", "once", "twice", "bad_signature")
 EARLY_PUSHES = ("once", "twice")
+CONSUMERS = tuple(ConsumerName)
 # What the driver does, the likelier the more often it is listed.
 ACTIONS = (
     "a buyer pays",
@@ -215,8 +220,7 @@ class _Account:
 
 @dataclass(frozen=True, kw_only=True)
 class _Session:
-    id: CheckoutSessionId
-    option: str
+    quoted: QuotedSession
     refused: bool  # the buyer's address is one the carrier refuses
 
 
@@ -280,57 +284,6 @@ async def _make_accounts(
 
 
 # --- the driver's actions -------------------------------------------------------
-
-
-async def _pay(state: _Shipments, session: _Session) -> None:
-    """A buyer presses pay. On a session paying already, or whose quote
-    lapsed, it is refused as a value, and nothing is committed but what
-    `pay` made."""
-    async with await open_ours(state.run) as conn, transaction(conn):
-        await pay(
-            conn,
-            session.id,
-            session.option,
-            "card",
-            "http://mor/c/back",
-            ACTOR,
-            state.run.clock[0],
-            stream(state.run),
-        )
-
-
-@dataclass(frozen=True)
-class _WaitingPayment:
-    id: PspPaymentId
-
-
-async def _waiting_payments(conn: Connection) -> list[PspPaymentId]:
-    payments = await fetch_all(
-        conn,
-        "SELECT id FROM fake_vendor.psp_fake_payment"
-        " WHERE status = 'requires_action' ORDER BY id",
-        {},
-        _WaitingPayment,
-    )
-    return [waiting.id for waiting in payments]
-
-
-async def _release_payment(
-    state: _Shipments, payment_id: PspPaymentId, push: str
-) -> None:
-    response = await state.control.post(
-        f"http://mor/_fake/psp/acct/payments/{payment_id}/release",
-        json={"outcome": "paid", "push": push},
-    )
-    assert response.status_code == 200, response.text
-
-
-async def _the_psp_releases_a_payment(state: _Shipments) -> None:
-    async with await open_ours(state.run) as conn:
-        waiting = await _waiting_payments(conn)
-    if waiting:
-        push = state.rng.choice(("once", "once", "twice"))
-        await _release_payment(state, state.rng.choice(waiting), push)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -510,34 +463,6 @@ async def _a_fault_is_scripted(state: _Shipments) -> None:
         assert response.status_code == 204, response.text
 
 
-async def _a_local_step_crashes(state: _Shipments) -> None:
-    async with await open_ours(state.run) as conn:
-        due = await find_candidates(conn, state.run.clock[0], 50)
-    local: list[Candidate] = []
-    for candidate in due:
-        if isinstance(consumer_kind(candidate.consumer), Local):
-            local.append(candidate)
-    if local:
-        await crash_in_a_local_step(
-            state.rng.choice(local),
-            state.run.clock[0],
-            stream(state.run),
-            open_connection=state.run.open_connection,
-        )
-
-
-async def _a_fact_is_met_again(state: _Shipments) -> None:
-    async with await open_ours(state.run) as conn:
-        handled = await handled_locally(conn)
-    if handled:
-        await meet_again(
-            state.rng.choice(handled),
-            state.run.clock[0],
-            stream(state.run),
-            open_connection=state.run.open_connection,
-        )
-
-
 @dataclass(frozen=True)
 class _StuckShipment:
     id: ShipmentId
@@ -571,9 +496,9 @@ async def _act(state: _Shipments, action: str) -> None:
     rng = state.rng
     match action:
         case "a buyer pays":
-            await _pay(state, rng.choice(state.sessions))
+            await press_pay(state.run, rng.choice(state.sessions).quoted)
         case "the psp releases a payment":
-            await _the_psp_releases_a_payment(state)
+            await the_psp_releases_a_payment(state.run, state.control, rng)
         case "the carrier releases events":
             await _the_carrier_releases_events(state)
         case "failed pushes redelivered":
@@ -589,9 +514,9 @@ async def _act(state: _Shipments, action: str) -> None:
         case "a worker dies at its call":
             state.network.crash_next = rng.choice(("before_send", "after_answer"))
         case "a local step crashes":
-            await _a_local_step_crashes(state)
+            await a_local_step_crashes(state.run, rng, CONSUMERS)
         case "a fact met again":
-            await _a_fact_is_met_again(state)
+            await a_fact_is_met_again(state.run, rng, CONSUMERS)
         case "a person books again":
             stuck = await _stuck(state)
             if stuck:
@@ -609,24 +534,14 @@ async def _start_with_orders(state: _Shipments, http: httpx2.AsyncClient) -> Non
     paid = 1 + state.rng.randrange(SESSIONS)
     now = state.run.clock[0]
     for session in state.sessions[:paid]:
-        await _pay(state, session)
+        await press_pay(state.run, session.quoted)
     async with await open_ours(state.run) as conn:
         await drain_once(conn, http, ENV, now, stream(state.run))
-        waiting = await _waiting_payments(conn)
+        waiting = await waiting_payments(conn)
         assert len(waiting) == paid
         for payment_id in waiting:
-            await _release_payment(state, payment_id, "once")
-        ran = True
-        while ran:
-            ran = False
-            for candidate in await find_candidates(conn, now, 100):
-                if candidate.consumer == ConsumerName.CARRIER_BOOK:
-                    continue
-                result = await run_one(
-                    conn, http, ENV, candidate, now, stream(state.run)
-                )
-                assert isinstance(result, Ran), result
-                ran = True
+            await release_payment(state.control, payment_id, "once")
+        await run_all_but(state.run, conn, http, (ConsumerName.CARRIER_BOOK,))
 
 
 # --- the run --------------------------------------------------------------------
@@ -639,45 +554,6 @@ async def _every_moment(state: _Shipments, conn: Connection) -> None:
     await check_events_routed(conn)
 
 
-@dataclass(frozen=True)
-class _AttemptCount:
-    state: str
-    attempts: int
-
-
-async def _all_paid(state: _Shipments) -> None:
-    """Every buyer pays and every payment is released, until no attempt is
-    open; each round the clock passes the retries. A buyer whose quote
-    lapsed meanwhile is refused and has no order."""
-    for _ in range(20):
-        for session in state.sessions:
-            await _pay(state, session)
-        await drain(state.run, 1)
-        async with await open_ours(state.run) as conn:
-            waiting = await _waiting_payments(conn)
-            open_attempts = await one_value(
-                conn,
-                "SELECT count(*)::int FROM payment_attempt WHERE state IN"
-                " ('requested', 'action_required', 'authorised', 'cancelling')",
-                {},
-                int,
-            )
-        if not waiting and open_attempts == 0:
-            return
-        for payment_id in waiting:
-            await _release_payment(state, payment_id, "once")
-        await drain(state.run, 1)
-    async with await open_ours(state.run) as conn:
-        attempts = await fetch_all(
-            conn,
-            "SELECT state::text AS state, count(*) AS attempts FROM payment_attempt"
-            " GROUP BY 1 ORDER BY 1",
-            {},
-            _AttemptCount,
-        )
-    raise AssertionError(f"attempts still open: {attempts}")
-
-
 async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
     for action in actions:
         await postgresql_scheduler.gate(state.run.schedule, f"turn: {action}")
@@ -687,7 +563,9 @@ async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
         await carrier_faults_off(conn)
     state.network.refuse_next = 0
     state.network.crash_next = None
-    await _all_paid(state)
+    await all_paid(
+        state.run, state.control, [session.quoted for session in state.sessions]
+    )
     await drain(state.run, 10)
     # Not one shipment left booking; a person books the stuck ones again
     # (on a carrier without keys, after checking it holds no label).
@@ -736,7 +614,7 @@ async def _check_drained(state: _Shipments) -> None:
             ordered.add(order.session_id)
         refused = 0
         for session in state.sessions:
-            if session.id in ordered and session.refused:
+            if session.quoted.session_id in ordered and session.refused:
                 refused += 1
         assert shipments == len(ordered)
         # Only a refused address fails for good.
@@ -806,9 +684,7 @@ async def _one_run(seed: int) -> ShipmentRun:
                 buyer=REFUSED_ADDRESS if refuse else SG_ADDRESS,
                 service=service,
             )
-            sessions.append(
-                _Session(id=quoted.session_id, option=quoted.option, refused=refuse)
-            )
+            sessions.append(_Session(quoted=quoted, refused=refuse))
         state = _Shipments(
             run=run,
             network=wired.network,

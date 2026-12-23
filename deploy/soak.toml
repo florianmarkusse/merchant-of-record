@@ -8,6 +8,8 @@
 # - settlement-flow (23-Dec-2026): ~0.43 s/example (~43m, guard 60m)
 # - shipment-flow (26-Nov-2026): ~0.3 s/example (~20m)
 # - shipment-runs (23-Dec-2026): ~2 s/run (~17m)
+# - settlement-runs (23-Dec-2026): ~2.6 s/run (~22m), estimated: 1.27 times a
+#   shipment run beside it on a busy machine
 # - probe-runs (22-Dec-2026): ~0.14 s/example (~7m)
 # - browser-smoke (25-Nov-2026): ~15 s (no Hypothesis; budget unused)
 # - properties (27-Nov-2026, 01-Dec-2026): ~30m beside other soaks (guard 45m)
@@ -80,6 +82,12 @@ name = "shipment-runs"
 examples = 500
 guard_minutes = 40
 paths = ["tests/concurrent/test_shipment_runs.py"]
+
+[[targets]]
+name = "settlement-runs"
+examples = 500
+guard_minutes = 60
+paths = ["tests/concurrent/test_settlement_runs.py"]
 
 [[targets]]
 name = "probe-runs"

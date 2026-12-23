@@ -55,7 +55,7 @@ from hypothesis.stateful import (
 )
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, has_row, one_row, one_value
+from postgresql_kit.rows import fetch_all, one_row, one_value
 
 from mor.audit import Actor, ActorKind
 from mor.bank.accounts import create_bank_account, set_payout_destination
@@ -100,6 +100,13 @@ from tests.flow.payment_checks import (
     meet_again,
 )
 from tests.flow.run_rng import run_rngs
+from tests.flow.settlement_checks import (
+    SETTLEMENT_STEPS,
+    credit_before_payout,
+    lines_waiting,
+    read_faults_off,
+    settlement_reached,
+)
 from tests.helpers import (
     ENV,
     TEST_URL,
@@ -125,17 +132,6 @@ class _ArrivalOrders:
     open_while_arriving: bool
 
 
-@dataclass(frozen=True, kw_only=True)
-class _Reached:
-    booked_lines: int
-    payout_booked: bool
-    balanced: bool
-    net_off: bool
-    counted: bool
-    credit_matched: bool
-    credit_unmatched: bool
-
-
 @dataclass(frozen=True)
 class _BankPage:
     """What the staff page offers a person: the credits nothing explains
@@ -143,11 +139,6 @@ class _BankPage:
 
     entries: list[BankEntryId]
     payouts: list[SettlementPayoutId]
-
-
-@dataclass(frozen=True)
-class _ExceptionKind:
-    kind: str
 
 
 @dataclass(frozen=True)
@@ -162,14 +153,6 @@ BANK_READ_FAULTS: tuple[ListFault, ...] = ("fail_500", "timeout")
 BANK = "bank-sgd"
 PERSON = Actor(ActorKind.STAFF, ActorId("settlement-fuzzer"))
 ENTRIES_SHOWN = 100
-SETTLEMENT_STEPS = (
-    ConsumerName.SETTLEMENT_LINE_BOOK,
-    ConsumerName.SETTLEMENT_PAYOUT_BOOK,
-    ConsumerName.SETTLEMENT_PAYOUT_RECONCILE,
-    ConsumerName.BANK_INBOX_DECODE,
-    ConsumerName.BANK_ENTRY_MATCH,
-)
-
 MILESTONES = (
     "a settled line booked",
     "a payout booked",
@@ -388,7 +371,7 @@ class SettlementFlow(RuleBasedStateMachine):
                 await self._fetch_only(ConsumerName.BANK_STATEMENT_FETCH)
                 await self._run_only(ConsumerName.BANK_INBOX_DECODE)
                 await self._run_only(ConsumerName.BANK_ENTRY_MATCH)
-                if await self._credit_before_payout():
+                if await credit_before_payout(self.worker):
                     self.met.add("a credit in suspense before its payout")
             await self._fetch_only(ConsumerName.PSP_SETTLEMENT_FETCH)
             await self._decode_in_order(decode_order, book_first_cut)
@@ -598,13 +581,13 @@ class SettlementFlow(RuleBasedStateMachine):
     @invariant()
     def note_lines_waiting(self) -> None:
         """Not a rule: a waiting line is a moment, seen only while it lasts."""
-        if self.run(self._lines_waiting()):
+        if self.run(lines_waiting(self.worker)):
             self.met.add("a line waited for its order")
 
     @invariant()
     def note_a_credit_waiting_for_its_payout(self) -> None:
         """Not a rule: a credit read before its payout report is a moment."""
-        if self.run(self._credit_before_payout()):
+        if self.run(credit_before_payout(self.worker)):
             self.met.add("a credit in suspense before its payout")
 
     @invariant()
@@ -754,7 +737,7 @@ class SettlementFlow(RuleBasedStateMachine):
                 self.worker, self.http, ENV, candidate, self.now, self.rng
             )
             assert not isinstance(result, Failed), result
-        if await self._lines_waiting():
+        if await lines_waiting(self.worker):
             self.met.add("a line waited for its order")
 
     async def _settlement_steps_due(self) -> list[Candidate]:
@@ -790,36 +773,12 @@ class SettlementFlow(RuleBasedStateMachine):
             int,
         )
 
-    async def _credit_before_payout(self) -> bool:
-        """A stored credit whose payout the fake made but our books have
-        not read yet."""
-        return await has_row(
-            self.worker,
-            """
-            SELECT 1 FROM bank_entry e
-            JOIN fake_vendor.bank_fake_transaction t
-              ON t.transaction_id = e.vendor_entry_id
-            WHERE t.payout_id IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM settlement_payout p
-                              WHERE p.vendor_payout_id = t.payout_id)
-            LIMIT 1
-            """,
-            {},
-        )
-
     async def _faults_waiting(self) -> int:
         return await one_value(
             self.worker,
             "SELECT count(*) FROM fake_vendor.psp_fake_fault_next",
             {},
             int,
-        )
-
-    async def _lines_waiting(self) -> bool:
-        return await has_row(
-            self.worker,
-            "SELECT 1 FROM settlement_line WHERE state = 'waiting' LIMIT 1",
-            {},
         )
 
     async def _arrival_orders(self) -> set[str]:
@@ -869,87 +828,13 @@ class SettlementFlow(RuleBasedStateMachine):
 
     async def _reached(self) -> set[str]:
         reached = set(self.met & set(MILESTONES))
-        found = await one_row(
-            self.worker,
-            """
-            SELECT
-              (SELECT count(*) FROM settlement_line WHERE state = 'booked')
-                AS booked_lines,
-              EXISTS (SELECT 1 FROM settlement_payout WHERE booked_at IS NOT NULL)
-                AS payout_booked,
-              EXISTS (SELECT 1 FROM settlement_payout
-                      WHERE reconciliation = 'balanced') AS balanced,
-              EXISTS (SELECT 1 FROM settlement_payout p
-                      JOIN fake_vendor.psp_fake_settlement_batch f
-                        ON f.id = p.vendor_payout_id
-                      WHERE p.reconciliation = 'open' AND f.fault = 'net_differs')
-                AS net_off,
-              EXISTS (SELECT 1 FROM settlement_line WHERE state = 'counted')
-                AS counted,
-              EXISTS (SELECT 1 FROM bank_match) AS credit_matched,
-              EXISTS (SELECT 1 FROM bank_entry e WHERE e.amount_minor > 0
-                      AND NOT EXISTS (SELECT 1 FROM bank_match m
-                                      WHERE m.entry_id = e.id))
-                AS credit_unmatched
-            """,
-            {},
-            _Reached,
-        )
-        booked_lines = found.booked_lines
-        payout_booked = found.payout_booked
-        balanced = found.balanced
-        net_off = found.net_off
-        counted = found.counted
-        if booked_lines >= 1:
-            reached.add("a settled line booked")
-        if booked_lines >= 2:
-            reached.add("several lines booked")
-        if payout_booked:
-            reached.add("a payout booked")
-        if balanced:
-            reached.add("a payout balanced")
-        if net_off:
-            reached.add("a payout open: its net is off")
-        if counted:
-            reached.add("a balance transfer counted")
-        if found.credit_matched:
-            reached.add("a credit matched to its payout")
-        if found.credit_unmatched:
-            reached.add("a credit left for a person")
-        exceptions = await fetch_all(
-            self.worker,
-            "SELECT DISTINCT kind::text AS kind FROM settlement_exception"
-            " ORDER BY kind",
-            {},
-            _ExceptionKind,
-        )
-        for exception in exceptions:
-            reached.add(f"exception: {exception.kind}")
+        reached |= await settlement_reached(self.worker)
         return reached & set(MILESTONES)
 
     async def _drain_and_check(self) -> None:
         # Faults off: a read scripted to fail and not yet tried goes.
         async with transaction(self.worker):
-            await self.worker.execute(
-                """
-                WITH faults AS (
-                  SELECT seq FROM fake_vendor.psp_fake_fault_next
-                  ORDER BY seq FOR UPDATE
-                )
-                DELETE FROM fake_vendor.psp_fake_fault_next f
-                USING faults WHERE f.seq = faults.seq
-                """
-            )
-            await self.worker.execute(
-                """
-                WITH scripted AS (
-                  SELECT account FROM fake_vendor.bank_fake_scripted
-                  ORDER BY account FOR UPDATE
-                )
-                DELETE FROM fake_vendor.bank_fake_scripted s
-                USING scripted WHERE s.account = scripted.account
-                """
-            )
+            await read_faults_off(self.worker)
         await self.control.post(
             "http://mor/_fake/psp/acct/events/redeliver", json={"all": False}
         )
