@@ -13,9 +13,9 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 13 are done and on `main`. All HTML is on `html-builder`.
+Steps 1 to 14 are done and on `main`. All HTML is on `html-builder`.
 
-**Next: step 14.** It waits on nothing. What 6b step 3 needed from this plan is
+**Next: step 15.** It waits on nothing. What 6b step 3 needed from this plan is
 done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
@@ -39,7 +39,7 @@ Nor has a soak run on step 9a: there the budgets come through
 `tests.budget.examples` (tried with 3 and 5 examples under the `replay` and
 `soak` profiles), and waits for a lock or a crashed backend look again without
 a pause. In the first that does, check that each target ran its full number of
-examples and that no guard came closer. No soak blocks step 14.
+examples and that no guard came closer. No soak blocks step 15.
 
 No soak has run on step 10 either: there the payment fuzzer draws a scripted
 fault as one record instead of two arguments. Compare its reach with the soak
@@ -188,10 +188,9 @@ once it is built, its lasting rules moved, and give the rest `## Steps`; ours
 still guide slices being built. Open.
 
 D5. Decided: pyright checks `scripts/markets.py`, as profile-manager checks its
-`scripts` and fruggals its `dev` tools. `openpyxl` joins the `dev` group, with
-stubs in `typings/` for the calls made, as fruggals has for its untyped
-libraries. `scripts` joins pyright's `include`, and the `assert_never`
-exemption goes.
+`scripts` and fruggals its `dev` tools. The script runs in the project's own
+environment, without a PEP 723 header, so the `openpyxl` that runs is the one in
+the `dev` group that the stubs in `typings/` stand for.
 
 ## Steps
 
@@ -373,23 +372,20 @@ merchant's category is a `str` until it is found among ours (`LineIn`). In
 Done.
 
 ### 14. `scripts/markets.py` under the same checks
-Tier: standard — stubs for `openpyxl`, by hand.
 
-As D5. The script takes `conventions-core` and `html-builder` by path in its own
-header, and passes strict pyright by hand (`uv run --with openpyxl==3.1.5 --with
-pyright pyright scripts/markets.py`, on `c54e6b6`): what is left is five
-warnings, for `openpyxl` imports without a source.
-Its three `assert_never` fallbacks (`payer_for`, `discount_text`, `main`) go once
-pyright reads the script: until then they are its only exhaustiveness check.
-Removes: the `no-assert-never-fallback` entry and `not_importable`
-in `tests/test_module_state.py`.
-Done when: pyright's `include` has `scripts` and full checks pass.
+As D5. pyright's `include` has `scripts`, so no `assert_never` fallback is left,
+and the module-state check imports the script (`not_importable` is empty). The
+exchange rates are read by `load` and carried in `Data`, not kept by the module.
+
+Done.
 
 ### 15. Module containers and CSS
 Tier: standard — the accessibility test is new; the rest is mechanical.
 
 - The 37 names in `KEPT` (`tests/test_module_state.py`) become `Final` with a
   read-only type, `MappingProxyType` for a dict. Echo's goes with 6c.
+  Ten are in `scripts/markets.py`, whose page and workbook are compared as
+  above.
 - The accessibility test of `web.md` (contrast, one `h1`, heading order, ids,
   names on controls); there is none.
 - 48 `margin` lines in `static/css` become `gap`, save alignment.
