@@ -13,9 +13,9 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 9b are done and on `main`. All HTML is on `html-builder`.
+Steps 1 to 10 are done and on `main`. All HTML is on `html-builder`.
 
-**Next: step 10.** It waits on nothing. What 6b step 3 needed from this plan is
+**Next: step 11.** It waits on nothing. What 6b step 3 needed from this plan is
 done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
@@ -39,7 +39,11 @@ Nor has a soak run on step 9a: there the budgets come through
 `tests.budget.examples` (tried with 3 and 5 examples under the `replay` and
 `soak` profiles), and waits for a lock or a crashed backend look again without
 a pause. In the first that does, check that each target ran its full number of
-examples and that no guard came closer. No soak blocks step 10.
+examples and that no guard came closer. No soak blocks step 11.
+
+No soak has run on step 10 either: there the payment fuzzer draws a scripted
+fault as one record instead of two arguments. Compare its reach with the soak
+before.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -74,11 +78,16 @@ lasting rules are in `AGENTS.md`.
   the typed checks copy `.pytest_cache/d/typed-checks` too: warm, their run
   takes half a minute. For an ast-grep rule the copied files are enough, with no
   cluster and no `git init`: `agent_hook.py scan src tests` run in the copy
-  applies this project's `ignores` and lists (seconds).
+  applies this project's `ignores` and lists (seconds). It needs `pyproject.toml`,
+  `ast-grep/` and `sgconfig.yml` beside them.
 - The typed checks run by hand in seconds, without the suite: call
   `typed_checks.scan.findings` as `tests/test_typed_checks.py` does, on
   `tests.cluster.url(TEST_DB)`, once a test run has migrated that database. The
   test itself shows only its first finding.
+- `scripts/markets.py` has no tests. A change to it is checked against the old
+  one: `build` before and after on one UTC day, the page compared with `cmp` and
+  the workbook cell by cell, then `check` of both on CSVs with a planted error
+  of each kind the change touches.
 - The commit hook takes the whole tree or nothing: two changes that need two
   commits are made one after the other.
 - `uv run` rewrites `uv.lock` when the conventions raise their own minimums, and
@@ -291,22 +300,29 @@ A consumer that gets several facts narrows with `isinstance` and raises
 Done.
 
 ### 10. Structured tuples
-Tier: light — 91 sites to records, by module; a codemod for the repeats.
 
-The audit's count (23-Dec-2026), echo's 6 in the tests included. The most are in
-`scripts/markets.py` (about 16), `web/staff_quote_html.py` and
-`checkout/quotes.py`.
-Several name a thing the design lacks a name for: `(Series, int)` from
-`_take_number`, `transit: tuple[int, int]`, `not_offered`'s pairs.
+On: `no-structured-tuple`, echo's two test files in `ignores`. The check reads
+annotations only: a tuple whose type is inferred (`key = (a, b)`) passes. A
+numeric tuple keeps its shape under a `type` alias (`_Rank`, `Place`). A fuzzer
+draws a record with `strategies.builds` where it drew `strategies.tuples`.
 
-Switch on: `no-structured-tuple`, echo in `ignores`.
-Done when: full checks pass with it on.
+Done.
 
 ### 11. Typed inbox failures
 Tier: standard — D2 settles the shape; 7 places besides echo's 2.
 
-As D2: payments 3, shipments 3, bank 1. A test per kind shows the delivery
-fails with it, and that nothing was written.
+As D2, in `mor.vendor_inbox`: the exception holds only `detail` now. The places
+are `payments/inbound.py` (3: a settlement document, a thin notice, events),
+`shipments/inbound.py` (3: a thin notice, events, and events read again for a
+label that became ours) and `bank/inbound.py` (1: a page of transactions). The
+inbox ids are three `NewType`s, and echo's a fourth kind of row; echo raises the
+same exception, so its two calls change with the signature.
+
+A test per kind shows the delivery fails with it, and that nothing was written.
+Only the carrier's events have one
+(`test_an_undecodable_body_is_kept_and_its_delivery_fails_visibly`), and it
+matches the exception's name in `last_error`, as echo's test does: the text a
+kind gives there must keep that name.
 
 Done when: no `UndecodableInbox` is raised with text alone.
 
