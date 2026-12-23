@@ -8,7 +8,7 @@ import pytest
 from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import connect
+from mor.db.connect import Connection, connect
 from mor.ids import (
     CarrierCode,
     CountryCode,
@@ -36,6 +36,7 @@ from mor.ledger.store import (
 )
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from tests.races import second_waits
 
 
 NOW = datetime(2026, 11, 16, 9, 30, tzinfo=UTC)
@@ -155,18 +156,22 @@ def test_same_key_from_two_connections_at_once_records_once(
 ) -> None:
     # The second insert waits on the unique key until the first commits, then
     # finds it: no check-then-insert window.
-    async def both() -> list[object]:
-        return list(
-            await asyncio.gather(
-                _record_and_commit(database_url, _capture("capture-1", rng)),
-                _record_and_commit(database_url, _capture("capture-1", rng)),
-            )
+    first = _capture("capture-1", rng)
+    second = _capture("capture-1", rng)
+    results: list[object] = []
+
+    async def record(conn: Connection, entry: JournalEntry) -> None:
+        results.append(await record_entry(conn, entry))
+
+    asyncio.run(
+        second_waits(
+            database_url,
+            lambda one: record(one, first),
+            lambda two: record(two, second),
         )
+    )
 
-    results = asyncio.run(both())
-
-    kinds = sorted(type(r).__name__ for r in results)
-    assert kinds == ["AlreadyRecorded", "Recorded"]
+    assert results == [Recorded(first.id), AlreadyRecorded(first.id)]
     assert asyncio.run(_balance(database_url, CLEARING)) == _sgd(13_386)
 
 

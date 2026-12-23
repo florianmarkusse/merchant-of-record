@@ -1,14 +1,16 @@
 """Layer 3 (plan-architecture.md §10): real workers on their own connections
-against the same rows, at once (probes, echo jobs, invoice numbers, a
-webhook racing a capture). Not shrunk; it checks that the locks do what the
-serial fuzzer assumes."""
+against the same rows, at once (echo jobs, invoice numbers, a webhook racing
+a capture). It checks that the locks do what the serial fuzzer assumes; the
+probes are in `tests/concurrent/test_probe_runs.py`."""
 
 import asyncio
 import random
 from datetime import UTC, datetime, timedelta
 
+import conventions_core.tasks
 import httpx2
-from messaging_kit.outcome import Done, Failed, Ran, RunResult, Skipped
+from conventions_core.tasks import Handle
+from messaging_kit.outcome import Done, Failed, Ran, RunResult
 from messaging_kit.postgresql import (
     finish_delivery,
     try_lock_aggregate,
@@ -26,10 +28,9 @@ from mor.fakes.hang import hang_a_minute
 from mor.ids import PaymentAttemptId
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import drain_once, find_candidates, run_one
+from mor.messaging.worker import find_candidates, run_one
 from mor.payments.flow import CaptureCall
 from mor.payments.transitions import AttemptState
-from mor.probe.flow import start_probe
 from mor.psp.port import CaptureMode, StatusMode
 from tests.helpers import ENV, NO_HTTP, advisory_locks_held, count_rows
 from tests.payments.support import (
@@ -46,85 +47,18 @@ from tests.payments.support import (
     release,
     with_setup,
 )
+from tests.races import (
+    new_race,
+    run_race,
+    turns_from,
+    waited_at_a_lock,
+    work_until_idle,
+)
 
 
 NOW = datetime(2026, 11, 16, 9, 30, tzinfo=UTC)
-PROBES = 200
 WORKERS = 6
-
-
-async def _worker(url: str, results: list[RunResult], rng: random.Random) -> None:
-    async with await connect(url) as conn:
-        idle_rounds = 0
-        while idle_rounds < 3:
-            round_results = await drain_once(conn, NO_HTTP, ENV, NOW, rng, limit=20)
-            results.extend(round_results)
-            ran = False
-            for result in round_results:
-                if isinstance(result, Ran):
-                    ran = True
-            idle_rounds = 0 if ran else idle_rounds + 1
-            await asyncio.sleep(0)
-
-
-def test_many_workers_finish_every_probe_once(
-    database_url: str, rng: random.Random
-) -> None:
-    async def scenario() -> list[RunResult]:
-        async with await connect(database_url) as conn, transaction(conn):
-            for _ in range(PROBES):
-                await start_probe(conn, Actor(ActorKind.SYSTEM, "test"), NOW, rng)
-        results: list[RunResult] = []
-        await asyncio.gather(
-            *[_worker(database_url, results, rng) for _ in range(WORKERS)]
-        )
-        return results
-
-    results = asyncio.run(scenario())
-
-    ran = 0
-    for result in results:
-        assert not isinstance(result, Failed), result
-        if isinstance(result, Ran):
-            ran += 1
-        else:
-            assert isinstance(result, Skipped)
-    # Each probe: one echo and one finish ran, whatever the interleaving.
-    assert ran == 2 * PROBES
-
-    async def checks() -> None:
-        finished = "SELECT count(*) FROM probe WHERE state = 'finished'"
-        assert await count_rows(database_url, finished) == PROBES
-        echoed = "SELECT count(*) FROM outbox WHERE message_type = 'probe_echoed'"
-        assert await count_rows(database_url, echoed) == PROBES
-        inbox = "SELECT count(*) FROM inbox"
-        assert await count_rows(database_url, inbox) == 2 * PROBES
-        open_deliveries = (
-            "SELECT count(*) FROM outbox_delivery WHERE handled_at IS NULL"
-        )
-        assert await count_rows(database_url, open_deliveries) == 0
-        assert await advisory_locks_held(database_url) == 0
-
-    asyncio.run(checks())
-
-
 ECHO_JOBS_PER_PROVIDER = 30
-
-
-async def _echo_worker(
-    url: str, http: httpx2.AsyncClient, results: list[RunResult], rng: random.Random
-) -> None:
-    async with await connect(url) as conn:
-        idle_rounds = 0
-        while idle_rounds < 3:
-            round_results = await drain_once(conn, http, ENV, NOW, rng, limit=20)
-            results.extend(round_results)
-            ran = False
-            for result in round_results:
-                if isinstance(result, Ran):
-                    ran = True
-            idle_rounds = 0 if ran else idle_rounds + 1
-            await asyncio.sleep(0)
 
 
 def test_many_workers_send_every_echo_once_across_the_call(
@@ -133,6 +67,8 @@ def test_many_workers_send_every_echo_once_across_the_call(
     # The advisory lock is held across the vendor call, between two commits.
     # Without it a second worker sees a `sent` request with no answer and,
     # on `plain`, hands a job that is being sent to a person.
+    # Off the scheduler until the echo flow goes (6c): its fake opens its own
+    # connections, so asyncio decides the order here.
     async def scenario() -> list[RunResult]:
         async with await connect(database_url) as conn, transaction(conn):
             for provider in EchoProvider:
@@ -153,16 +89,22 @@ def test_many_workers_send_every_echo_once_across_the_call(
                         rng,
                     )
         results: list[RunResult] = []
+
+        async def work(http: httpx2.AsyncClient) -> None:
+            async with await connect(database_url) as conn:
+                await work_until_idle(conn, http, NOW, rng, results, limit=20)
+
+        tasks = conventions_core.tasks.plain()
         transport = httpx2.ASGITransport(
             app=make_app(database_url, NO_HTTP, hang_a_minute)
         )
         async with httpx2.AsyncClient(transport=transport) as http:
-            await asyncio.gather(
-                *[
-                    _echo_worker(database_url, http, results, rng)
-                    for _ in range(WORKERS)
-                ]
-            )
+            workers: list[Handle[None]] = []
+            for number in range(1, WORKERS + 1):
+                workers.append(tasks["spawn"](f"worker {number}", work(http)))
+            for worker in workers:
+                await tasks["wait_any"]("a worker's end", [worker])
+                tasks["result"](worker)
         return results
 
     results = asyncio.run(scenario())
@@ -182,22 +124,6 @@ def test_many_workers_send_every_echo_once_across_the_call(
 
 
 INVOICED_ORDERS = 24
-
-
-async def _invoice_worker(
-    url: str, now: datetime, rng: random.Random, results: list[RunResult]
-) -> None:
-    async with await connect(url) as conn:
-        idle_rounds = 0
-        while idle_rounds < 3:
-            round_results = await drain_once(conn, NO_HTTP, ENV, now, rng, limit=5)
-            results.extend(round_results)
-            ran = False
-            for result in round_results:
-                if isinstance(result, Ran):
-                    ran = True
-            idle_rounds = 0 if ran else idle_rounds + 1
-            await asyncio.sleep(0)
 
 
 def test_many_workers_number_invoices_without_a_gap(database_url: str) -> None:
@@ -224,12 +150,18 @@ def test_many_workers_number_invoices_without_a_gap(database_url: str) -> None:
             await drain_all_but_invoices(paid)
         assert await count_rows(setup.url, "SELECT count(*) FROM invoice") == 0
         results: list[RunResult] = []
-        await asyncio.gather(
-            *[
-                _invoice_worker(setup.url, setup.clock[0], setup.rng, results)
-                for _ in range(WORKERS)
-            ]
-        )
+        race = new_race(turns_from(setup.rng))
+
+        async def work() -> None:
+            async with await connect(
+                setup.url, open_connection=race.open_connection
+            ) as conn:
+                await work_until_idle(
+                    conn, NO_HTTP, setup.clock[0], setup.rng, results, limit=5
+                )
+
+        await run_race(setup.url, race, [work() for _ in range(WORKERS)])
+        assert waited_at_a_lock(race), "no worker waited for another"
         for result in results:
             assert not isinstance(result, Failed), result
         async with await connect(setup.url) as conn:

@@ -9,6 +9,7 @@ import hmac
 import html
 import json
 import uuid
+from dataclasses import replace
 from datetime import timedelta
 
 import psycopg
@@ -29,22 +30,29 @@ from mor.money.currency import Currency
 from mor.payments.transitions import AttemptState
 from mor.psp.port import CaptureMode, StatusMode
 from mor.web.staff_layout import money_text
-from tests.helpers import count_rows
+from tests.helpers import count_rows, wire
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
     NOW,
     SECRET,
+    SGD_PRICE,
     Setup,
     Wiring,
     attempts_of,
     drain,
     pay_on_page,
+    quoted_session,
     release,
     session_state,
     with_setup,
     words,
 )
+from tests.races import new_race, run_race, turns_from, waited_at_a_lock
+
+
+# How many orders of a double press are tried.
+DOUBLE_PAYS = 10
 
 
 def test_card_payment_completes_the_session_with_one_order_and_its_entry(
@@ -277,9 +285,35 @@ def test_an_earlier_attempts_end_met_again_leaves_the_open_one_paying(
 
 def test_a_double_pay_makes_one_attempt(database_url: str) -> None:
     async def body(setup: Setup) -> None:
-        first, second = await asyncio.gather(pay_on_page(setup), pay_on_page(setup))
-        assert first.status_code == 303 and second.status_code == 303
-        assert len(await attempts_of(setup)) == 1
+        waited = 0
+        for _ in range(DOUBLE_PAYS):
+            session_id, option = await quoted_session(
+                setup.url, setup.shop.merchant_id, SGD_PRICE, setup.rng
+            )
+            race = new_race(turns_from(setup.rng))
+            racing = replace(
+                setup,
+                wired=wire(
+                    setup.url,
+                    lambda: NOW,
+                    lambda: setup.rng,
+                    open_connection=race.open_connection,
+                    open_at_fakes=race.open_at_fakes,
+                ),
+                session_id=session_id,
+                option=option,
+            )
+
+            async def press_pay(pressed: Setup = racing) -> None:
+                assert (await pay_on_page(pressed)).status_code == 303
+
+            await run_race(setup.url, race, [press_pay(), press_pay()])
+            await racing.wired.http.aclose()
+            await racing.wired.control.aclose()
+            assert len(await attempts_of(racing)) == 1
+            if waited_at_a_lock(race):
+                waited += 1
+        assert waited > 0, "no press waited for the other"
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 

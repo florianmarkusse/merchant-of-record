@@ -6,17 +6,18 @@ from `uv run pytest` and from the nightly soak (`plan-architecture.md` §10,
 `plan-test-setup.md` §5). The rules are `~/Desktop/conventions/fuzzing.md`
 and `postgresql.md`, Parallel Runs; this is how they are met here.
 
-Status (22-Dec-2026): the serial part is built, its ids and tokens drawn
+Status (23-Dec-2026): the serial part is built, its ids and tokens drawn
 too (the echo flow's are not), and so is its check. The scheduler is built
 in the conventions, and two runs are on it: two workers on the probe flow
 (`tests/concurrent/test_probe_runs.py`) and shipments with tracking
-(`tests/concurrent/test_shipment_runs.py`).
+(`tests/concurrent/test_shipment_runs.py`). So are the payment fuzzer's double
+submit and the short races beside their flow's tests (`tests/races.py`).
 
 ## Where replay falls short today
 
-- The payment fuzzer's double submit overlaps two connections, whose order
-  is the timing's, as do the races written as tests of their own
-  (`plan-conventions.md`, step 5c).
+- The echo workers of `tests/flow/test_concurrent_workers.py` overlap in an
+  order asyncio decides, until the echo flow goes (6c): its fake opens its own
+  connections.
 
 ## Serial fuzzers
 

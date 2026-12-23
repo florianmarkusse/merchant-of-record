@@ -21,14 +21,14 @@ from messaging_kit.outcome import Failed, Ran, RunResult, Skipped
 from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
-from mor.db.connect import Connection, connect
+from mor.db.connect import connect
 from mor.messaging.facts import ProbeStartedV1
 from mor.messaging.store import append_fact
-from mor.messaging.worker import drain_once
 from mor.probe.flow import start_probe
 from tests.concurrent.run import seeded
 from tests.flow import reach
-from tests.helpers import ENV, NO_HTTP, advisory_locks_held, count_rows, empty_tables
+from tests.helpers import NO_HTTP, advisory_locks_held, count_rows, empty_tables
+from tests.races import work_until_idle
 from tests.run_clock import RUN_START, check_moments
 
 
@@ -52,18 +52,6 @@ async def _start_probes(url: str, facts: list[int], rng: random.Random) -> None:
                 await append_fact(
                     conn, ProbeStartedV1(probe_id=probe_id), ACTOR, RUN_START, rng
                 )
-
-
-async def _work(conn: Connection, rng: random.Random, results: list[RunResult]) -> None:
-    """Drains until a round runs nothing. What it left then, the other worker
-    held, and that one looks again after it."""
-    ran = True
-    while ran:
-        ran = False
-        for result in await drain_once(conn, NO_HTTP, ENV, RUN_START, rng):
-            results.append(result)
-            if isinstance(result, Ran):
-                ran = True
 
 
 async def _check(url: str, facts: list[int], results: list[RunResult]) -> None:
@@ -97,7 +85,12 @@ async def _run(url: str, facts: list[int], seed: int, pick: scheduler.Pick) -> P
     for name in WORKERS:
         conn = await connect(url, open_connection=gated)
         work.append(
-            {"name": name, "coroutine": _work(conn, seeded(seed, name), results)}
+            {
+                "name": name,
+                "coroutine": work_until_idle(
+                    conn, NO_HTTP, RUN_START, seeded(seed, name), results
+                ),
+            }
         )
     steps = schedule["core"]["steps"]
     try:

@@ -75,6 +75,7 @@ from tests.payments.support import (
     make_shop,
     quoted_session,
 )
+from tests.races import new_race, run_race, waited_at_a_lock
 from tests.run_clock import RUN_START, check_moments
 
 
@@ -83,7 +84,9 @@ FAULTS = ("fail_500", "fail_500_after_work", "timeout_after_work", "decline")
 OPERATIONS = ("create", "capture", "cancel", "get")
 
 # The fact types a run should reach, read from its outbox before the final
-# drain. Several orders at once are the order machine's.
+# drain, and what its actions met. Several orders at once are the order
+# machine's.
+DOUBLE_PAY_WAITED = "one press of a double pay waited while the other paid"
 MILESTONES = (
     "payment_attempt_created",
     "payment_action_required",
@@ -95,6 +98,7 @@ MILESTONES = (
     "order_paid",
     "invoice_issued",
     "checkout_session_expired",
+    DOUBLE_PAY_WAITED,
 )
 TALLY: Counter[str] = Counter()
 
@@ -117,6 +121,7 @@ class PaymentFlow(RuleBasedStateMachine):
         # for a first attempt: early, they leave nothing to pay for the
         # rest of the run (docs/plan-architecture.md §10).
         self.attempted = False
+        self.double_pay_waited = False
 
     def run[T](self, step: Coroutine[object, object, T]) -> T:
         return self.loop.run_until_complete(step)
@@ -185,12 +190,17 @@ class PaymentFlow(RuleBasedStateMachine):
         session=strategies.integers(0, 1),
         method=strategies.sampled_from(("card", "qr")),
         twice=strategies.booleans(),
+        data=strategies.data(),
     )
-    def the_buyer_pays(self, session: int, method: str, twice: bool) -> None:
+    def the_buyer_pays(
+        self, session: int, method: str, twice: bool, data: strategies.DataObject
+    ) -> None:
+        """Twice: at once, each turn drawn."""
         session_id = self.sessions[session]
+        started: list[Paying] = []
 
-        async def one() -> None:
-            async with await connect(TEST_URL) as conn, transaction(conn):
+        async def one(conn: Connection) -> None:
+            async with conn, transaction(conn):
                 paid = await pay(
                     conn,
                     session_id,
@@ -203,12 +213,24 @@ class PaymentFlow(RuleBasedStateMachine):
                 )
             if isinstance(paid, Paying):
                 self.attempted = True
+                started.append(paid)
 
         async def step() -> None:
-            if twice:
-                await asyncio.gather(one(), one())
-            else:
-                await one()
+            if not twice:
+                await one(await connect(TEST_URL))
+                return
+
+            def pick(count: int, _locks: bool) -> int:
+                return data.draw(strategies.integers(0, count - 1))
+
+            race = new_race(pick)
+            steps: list[Coroutine[object, object, None]] = []
+            for _ in range(2):
+                conn = await connect(TEST_URL, open_connection=race.open_connection)
+                steps.append(one(conn))
+            await run_race(TEST_URL, race, steps)
+            if started and waited_at_a_lock(race):
+                self.double_pay_waited = True
 
         self.run(step())
 
@@ -444,7 +466,10 @@ class PaymentFlow(RuleBasedStateMachine):
         cur = await self.worker.execute(
             "SELECT DISTINCT message_type::text FROM outbox ORDER BY message_type"
         )
-        return {row[0] for row in await cur.fetchall()} & set(MILESTONES)
+        reached = {row[0] for row in await cur.fetchall()} & set(MILESTONES)
+        if self.double_pay_waited:
+            reached.add(DOUBLE_PAY_WAITED)
+        return reached
 
     async def _drain_and_check(self) -> None:
         async with transaction(self.worker):

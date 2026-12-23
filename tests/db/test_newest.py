@@ -5,12 +5,10 @@ once the second waits for the first to commit."""
 import asyncio
 import random
 import uuid
-from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
@@ -51,6 +49,7 @@ from tests.payments.support import (
     with_setup,
 )
 from tests.quote.fixtures import WAREHOUSE, quote_market
+from tests.races import second_waits
 
 
 NOW = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
@@ -305,45 +304,6 @@ def test_a_session_ends_its_payment_by_the_last_attempt_whatever_its_id(
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
 
-async def _until_blocked(observer: Connection, waiting: Connection) -> None:
-    """Until `waiting`'s statement waits on a lock. The count only ends a
-    test whose statement never waits."""
-    for _ in range(1000):
-        blocked = await one_value(
-            observer,
-            "SELECT cardinality(pg_blocking_pids(%(pid)s)) > 0",
-            {"pid": waiting.info.backend_pid},
-            bool,
-        )
-        if blocked:
-            return
-        await asyncio.sleep(0.01)
-    raise AssertionError("the second writer never waited for the first")
-
-
-async def _second_waits(
-    url: str,
-    first: Callable[[Connection], Awaitable[object]],
-    second: Callable[[Connection], Awaitable[object]],
-) -> None:
-    """Both steps at once: the second waits until the first commits."""
-    async with (
-        await connect(url) as one,
-        await connect(url) as two,
-        await connect(url) as observer,
-    ):
-
-        async def second_step() -> None:
-            async with transaction(two):
-                await second(two)
-
-        async with transaction(one):
-            await first(one)
-            waiting = asyncio.create_task(second_step())
-            await _until_blocked(observer, two)
-        await waiting
-
-
 def test_of_two_codes_set_at_once_the_second_is_in_force(
     database_url: str, rng: random.Random
 ) -> None:
@@ -351,7 +311,7 @@ def test_of_two_codes_set_at_once_the_second_is_in_force(
         async with await connect(database_url) as conn:
             async with transaction(conn):
                 seller = await _merchant(conn, rng)
-            await _second_waits(
+            await second_waits(
                 database_url,
                 lambda one: classify(one, seller.id, SKU, OLD_CODE, ACTOR, NOW, rng),
                 lambda two: classify(two, seller.id, SKU, NEW_CODE, ACTOR, NOW, rng),
@@ -372,7 +332,7 @@ def test_of_two_ship_froms_set_at_once_the_second_is_in_force(
         async with await connect(database_url) as conn:
             async with transaction(conn):
                 seller = await _merchant(conn, rng)
-            await _second_waits(
+            await second_waits(
                 database_url,
                 lambda one: set_ship_from(one, seller.id, WAREHOUSE, ACTOR, NOW, rng),
                 lambda two: set_ship_from(two, seller.id, moved, ACTOR, NOW, rng),
@@ -394,7 +354,7 @@ def test_of_two_routes_added_at_once_the_second_takes_the_payment(
                 seller = await _merchant(conn, rng)
                 old = await _psp(conn, "old", rng)
                 new = await _psp(conn, "new", rng)
-            await _second_waits(
+            await second_waits(
                 database_url,
                 lambda one: add_route(one, old.id, None, None, NOW, ACTOR, NOW, rng),
                 lambda two: add_route(two, new.id, None, None, NOW, ACTOR, NOW, rng),
@@ -431,7 +391,7 @@ def test_a_price_asked_and_finished_meanwhile_is_the_second_askers_answer(
                     await request_shipping_price(two, QUESTION, ACTOR, NOW, rng)
                 )
 
-            await _second_waits(database_url, ask_and_finish, ask)
+            await second_waits(database_url, ask_and_finish, ask)
             held = await read_price(conn, QUESTION)
         assert held.open_id is None
         assert not isinstance(answers[0], NoCarrierAccount)

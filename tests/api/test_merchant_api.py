@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 import httpx2
 import postgresql_kit.connection
 from conventions_core.json_utils import get_nested_safe, loads
-from postgresql_kit.connection import transaction
+from postgresql_kit.connection import Connect, transaction
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
@@ -33,6 +33,7 @@ from mor.public_ids import merchant_public_id
 from mor.web.main import make_app
 from tests.helpers import ENV, VENDOR_TIMEOUT, count_rows, wire
 from tests.quote.fixtures import WAREHOUSE, live_market, quote_market
+from tests.races import new_race, run_race, turns_from, waited_at_a_lock
 
 
 NOW = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
@@ -59,6 +60,10 @@ SESSION = {
     "cancel_url": "https://shop.example/cart",
     "merchant_reference": "order-1042",
 }
+
+
+# How many orders of five requests at once are tried.
+RACES = 5
 
 
 @dataclass(frozen=True)
@@ -109,6 +114,7 @@ async def _call(
     idempotency_key: str | None = None,
     environment: Environment = Environment.TEST,
     now: datetime = NOW,
+    open_connection: Connect = postgresql_kit.connection.connect,
 ) -> httpx2.Response:
     app = make_app(
         Settings(
@@ -120,7 +126,7 @@ async def _call(
         None,
         lambda: now,
         lambda: rng,
-        postgresql_kit.connection.connect,
+        open_connection,
     )
     headers: dict[str, str] = {}
     if key is not None:
@@ -405,31 +411,43 @@ def test_bad_requests_name_what_is_wrong(database_url: str, rng: random.Random) 
     asyncio.run(body())
 
 
-def test_two_requests_at_once_with_one_key_make_one_session(
+def test_requests_at_once_with_one_key_make_one_session(
     database_url: str,
     rng: random.Random,
 ) -> None:
     async def body() -> None:
         shop = await _shop(database_url, rng, quote_market())
-        responses = await asyncio.gather(
-            *(
-                _call(
-                    database_url,
-                    "POST",
-                    "/v1/checkout_sessions",
-                    shop.key,
-                    rng,
-                    SESSION,
-                    "k-1",
+        waited = 0
+        for number in range(1, RACES + 1):
+            race = new_race(turns_from(rng))
+            responses: list[httpx2.Response] = []
+
+            async def ask(
+                key: str = f"k-{number}",
+                open_connection: Connect = race.open_connection,
+                answers: list[httpx2.Response] = responses,
+            ) -> None:
+                answers.append(
+                    await _call(
+                        database_url,
+                        "POST",
+                        "/v1/checkout_sessions",
+                        shop.key,
+                        rng,
+                        SESSION,
+                        key,
+                        open_connection=open_connection,
+                    )
                 )
-                for _ in range(5)
-            )
-        )
-        assert {response.status_code for response in responses} == {201}
-        assert len({response.content for response in responses}) == 1
-        assert (
-            await count_rows(database_url, "SELECT count(*) FROM checkout_session") == 1
-        )
+
+            await run_race(database_url, race, [ask() for _ in range(5)])
+            assert [response.status_code for response in responses] == [201] * 5
+            assert len({response.content for response in responses}) == 1
+            made = "SELECT count(*) FROM checkout_session"
+            assert await count_rows(database_url, made) == number
+            if waited_at_a_lock(race):
+                waited += 1
+        assert waited > 0, "no request waited for another"
 
     asyncio.run(body())
 

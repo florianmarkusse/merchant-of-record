@@ -786,8 +786,8 @@ does no better. Structure reaches every milestone without it.
 connections against the same rows. Two parts:
 
 - *Scenarios* (built, `tests/flow/test_concurrent_workers.py`): many
-  workers finish every probe and echo job once, number invoices without
-  a gap, and apply a webhook while a capture call is out; two workers
+  workers finish every echo job once, number invoices without a gap, and
+  apply a webhook while a capture call is out; two workers
   never hold one aggregate, and a killed connection frees its lock at
   once. Pinned interleavings that matter, held open on a second
   connection, sit beside their flow's tests

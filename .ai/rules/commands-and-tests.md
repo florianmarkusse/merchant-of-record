@@ -56,6 +56,9 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   `tests/concurrent/run.py` holds what they share. Whatever opens a
   connection takes the kit's `Connect` beside the clock, so that a run can
   hand in its scheduler's.
+- Two steps at once in a test of their own go through `tests/races.py`:
+  `run_race` (the scheduler) for steps that open connections, `second_waits`
+  for steps that take one.
 - The test cluster reports no deadlock of its own: a test that is not on the
   scheduler and deadlocks hangs.
 - A fuzzer's clock starts at `tests.run_clock.RUN_START` and

@@ -14,6 +14,7 @@ import asyncio
 import random
 from datetime import UTC, datetime, timedelta
 
+import conventions_core.tasks
 from messaging_kit.postgresql import (
     finish_delivery,
     try_lock_aggregate,
@@ -51,6 +52,7 @@ from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
 from tests.helpers import ENV, wire
 from tests.quote.fixtures import WAREHOUSE, live_market
+from tests.races import until_blocked
 
 
 NOW = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
@@ -68,9 +70,6 @@ SG = Address(
     postcode="123456",
     country=CountryCode("SG"),
 )
-# Long enough for the second buyer's step to reach the lookup it waits on
-# and block there.
-SETTLE_S = 0.3
 
 
 def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
@@ -149,6 +148,8 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
         worker = await connect(database_url)
         completer = await connect(database_url)
         buyer = await connect(database_url)
+        observer = await connect(database_url)
+        tasks = conventions_core.tasks.plain()
         try:
             # The worker asks the carrier and stores its answer, holding the
             # lookup's row lock: not committed yet.
@@ -175,12 +176,14 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                     # The second buyer's step builds while the price still
                     # reads as open, then commits only after the price's
                     # completion has been announced: the worst order for it.
-                    stepping = asyncio.create_task(
-                        submit_address(buyer, sessions[1], SG, ENV, NOW, rng)
+                    stepping = tasks["spawn"](
+                        "second buyer",
+                        submit_address(buyer, sessions[1], SG, ENV, NOW, rng),
                     )
-                    await asyncio.sleep(SETTLE_S)
+                    await until_blocked(observer, buyer, stepping)
                 await unlock_aggregate(worker, candidate)
-                await stepping
+                await tasks["wait_any"]("the second buyer", [stepping])
+                tasks["result"](stepping)
                 for _ in range(5):
                     await drain_once(worker, wired.http, ENV, NOW, rng)
             for _ in range(5):
@@ -192,6 +195,7 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                     assert session is not None
                     assert session.state.value == "quoted", session_id
         finally:
+            await observer.close()
             await buyer.close()
             await completer.close()
             await worker.close()

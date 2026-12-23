@@ -116,6 +116,7 @@ candidates = [
     "rows-converted-in-persistence",
     "subprocess-through-asyncio",
     "typed-codes",
+    "waits-through-tasks",
 ]
 # Where a process step reads the clock and makes its random source, once,
 # and passes them down (the conventions' fuzzing.md, One Clock).
@@ -207,18 +208,6 @@ no-uuid7-from-the-wall-clock = [
     "src/mor/echo/inbound.py",
     "src/mor/fakes/echo.py",
     "tests/echo/test_inbound.py",
-]
-# Races run side by side, until each goes onto the scheduler or is pinned as
-# a two-connection test (step 5c).
-one-task-at-a-time = [
-    "tests/api/test_merchant_api.py",
-    "tests/checkout/test_quote_concurrency.py",
-    "tests/db/test_newest.py",
-    "tests/flow/test_concurrent_workers.py",
-    "tests/flow/test_payment_flow_fuzz.py",
-    "tests/ledger/test_store.py",
-    "tests/messaging/test_wake.py",
-    "tests/payments/test_payment_flow.py",
 ]
 # Rows fetched off a plain cursor, not through postgresql_kit's typed fetch
 # helpers or a class_row cursor (the conventions' storage.md),
