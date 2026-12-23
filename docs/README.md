@@ -30,7 +30,7 @@ The checks that run after every change (ruff, pyright strict, vulture,
 Slice 5 is done, 6a is built and 6b is being built.
 
 Beside the slices: **the shared conventions** (`plan-conventions.md`), from
-step 6e on. What had to come before 6b step 3 is done: every race but echo's
+step 7 on. What had to come before 6b step 3 is done: every race but echo's
 is on the scheduler for parallel runs (`plan-replay.md`) or pinned.
 
 With the scheduler, the **concurrent flow runs** go on
