@@ -126,6 +126,9 @@ seeds twice each. Planted in a copy of the tree (23-Dec-2026):
   another database: the same steps and the same failure each time. The race
   itself is pinned in `tests/shipments/test_carrier_inbox.py`.
 - 300 runs of the code as it is found nothing.
+- The session's lock dropped: the payment fuzzer finds it on seeds 1 to 6 at 30
+  examples each, but not on seed 0, the one `uv run pytest` uses. There
+  `test_a_double_pay_makes_one_attempt` finds it.
 - Two locks in opposite order comes with the settlement run and must be the
   scheduler's finding.
 
