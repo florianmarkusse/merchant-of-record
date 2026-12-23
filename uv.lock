@@ -325,6 +325,7 @@ source = { editable = "/home/florian/Desktop/conventions/fuzz-check" }
 dependencies = [
     { name = "conventions-core" },
     { name = "httpx2" },
+    { name = "msgspec" },
 ]
 
 [package.optional-dependencies]
@@ -339,6 +340,7 @@ requires-dist = [
     { name = "aiosqlite", marker = "extra == 'sqlite'", specifier = ">=0.22.1" },
     { name = "conventions-core", editable = "../conventions/conventions-core" },
     { name = "httpx2", specifier = ">=2.16.2" },
+    { name = "msgspec", specifier = ">=0.23.0" },
     { name = "postgresql-kit", marker = "extra == 'postgresql'", editable = "../conventions/postgresql-kit" },
     { name = "psycopg", marker = "extra == 'postgresql'", specifier = ">=3.3.9" },
     { name = "psycopg-pool", marker = "extra == 'postgresql'", specifier = ">=3.3.3" },
