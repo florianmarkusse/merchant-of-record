@@ -1,4 +1,4 @@
-"""Two workers on the probe flow, scheduled (docs/plan-replay.md, Parallel
+"""Two workers on the probe flow, scheduled (docs/design-replay.md, Parallel
 runs): one statement at a time, in an order Hypothesis draws, so a finding
 shrinks and replays.
 

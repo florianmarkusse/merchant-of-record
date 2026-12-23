@@ -35,7 +35,7 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   fails until it does.
 - A state machine runs through `fuzz_check.replay.run_machine`, calls
   `fuzz_check.replay_postgresql.trace_state_async` after each step and after
-  its drain, and is in a replay target of `deploy/soak.toml` (`docs/plan-replay.md`).
+  its drain, and is in a replay target of `deploy/soak.toml` (`docs/design-replay.md`).
 - Every query of `src/mor`, of the tests a fuzzer runs and of the
   migrations' functions is proven to give its rows in one order, or
   refused: the conventions' `row_order` package, wired in by

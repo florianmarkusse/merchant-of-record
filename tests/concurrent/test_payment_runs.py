@@ -74,8 +74,8 @@ from tests.concurrent.run import (
 )
 from tests.flow import reach
 from tests.flow.payment_checks import (
-    Handled,
     PlannedFault,
+    StoredDelivery,
     check_drained,
     check_every_action,
     check_every_moment,
@@ -464,7 +464,7 @@ async def _an_earlier_end_is_met_again(state: _Payments) -> None:
     async with await open_ours(state.run) as conn:
         earlier = await _earlier_attempts(conn)
         handled = await handled_locally(conn)
-    ends: list[Handled] = []
+    ends: list[StoredDelivery] = []
     for delivery in handled:
         if (
             delivery.consumer == ConsumerName.SESSION_PAYMENT_ENDED

@@ -6,31 +6,6 @@ from `uv run pytest` and from the nightly soak (`design-architecture.md` §10,
 `design-test-setup.md` §5). The rules are `~/Desktop/conventions/fuzzing.md`
 and `postgresql.md`, Parallel Runs; this is how they are met here.
 
-## Where this stands
-
-The serial part is built, its ids and tokens drawn too (the echo flow's are
-not), and so is its check. The scheduler is built
-in the conventions, and four runs are on it: two workers on the probe flow
-(`tests/concurrent/test_probe_runs.py`), shipments with tracking
-(`tests/concurrent/test_shipment_runs.py`), settlement with the bank
-(`tests/concurrent/test_settlement_runs.py`) and payments
-(`tests/concurrent/test_payment_runs.py`). So are the payment fuzzer's double
-submit and the short races beside their flow's tests (`tests/races.py`).
-Nothing is deployed; there is no server.
-
-**Next: step 3, the order run.** It waits on nothing, and no decision is
-open. Before starting, read the last soak (`~/.local/state/mor-soak/logs`): what
-to look for in the first one on the current `main`, `shipment-runs` above all,
-is in `plan-conventions.md`, Where this stands. No full soak has
-run `settlement-runs` yet: 50 runs took 1.6 s each (23-Dec-2026), so its 500
-should take about 14 of its 60 minutes, less than the estimate in
-`deploy/soak.toml`. Look at its reach too, which has its floor from 500 runs on.
-Nor has one run `payment-runs`: its rarest milestones, "a buyer answered a payment
-that was over" and "the psp's news beat the create's answer", were reached by 3%
-and 4% of 150 runs (23-Dec-2026). The serial fuzzers check since then that each
-attempt moves once (`check_each_attempt_moves_once`): a failure of it in
-`payment-flow`, `order-flow` or `settlement-flow` is a finding about the flow.
-
 ## Where replay falls short today
 
 - The echo workers of `tests/flow/test_concurrent_workers.py` overlap in an
@@ -114,7 +89,8 @@ step, pause, pick and deadlocks. What is particular here:
   as a worker that a NOTIFY wakes. When no task has anything to do, the one
   that waited longest looks.
 - **Pick.** A task goes on for a drawn number of turns, then another is
-  drawn. One that gives way inside a transaction, or at the turn between a
+  drawn; the number is drawn anew when its transaction begins or ends, else one
+  drawn not to give way works off everything due alone. One that gives way inside a transaction, or at the turn between a
   vendor's answer and our code reading it, stands aside for a drawn number of
   steps, so that others commit between its read and its write. Each run draws
   its pace first (workers, and the longest of each: `Pace`), so runs differ in
@@ -148,6 +124,16 @@ seeds twice each. Planted in a copy of the tree (23-Dec-2026):
   examples each, but not on seed 0, the one `uv run pytest` uses. There
   `test_a_double_pay_makes_one_attempt` finds it.
 
+The counts of the shipment, settlement and payment runs, above and below, are
+from before the turns were drawn anew at a transaction's end. Old and new pick on
+the same seeds (23-Dec-2026):
+
+- `carrier_event_unmatched` routed to nothing: 13 of 400, now 23.
+- The bank account's lock dropped: 14 of 40, now 24.
+- The payment session's lock dropped: 27 of 40, now 29.
+- The payment attempt's lock dropped: 21 of 40, now 14.
+- 60 runs of each as the code is found nothing.
+
 For the settlement run (planted 23-Dec-2026, each finding from the scheduler or
 a raise in a worker):
 
@@ -174,6 +160,19 @@ For the payment run (planted 23-Dec-2026, 40 seeds each):
   same failure each time.
 - 190 runs of the code as it is found nothing.
 
+For the order run (planted 23-Dec-2026, 40 seeds each):
+
+- The invoice series' lock dropped: 12, two invoices with one number. With the old
+  pick 7 of 60, as one worker often issued every invoice alone.
+- The order's lock dropped (`lock_order`): 8, two invoices for one order. Only a
+  fact met beside the worker that runs it finds this: an order has one
+  `invoice_issue` delivery.
+- The order and the series locked in opposite orders by two consumers: a deadlock
+  in 33.
+- The session's lock dropped: not found. The order's unique key hides it here; the
+  payment run finds it.
+- 190 runs of the code as it is found nothing.
+
 ## Costs
 
 - A run is slower: statements no longer overlap. One at a time with real
@@ -188,43 +187,16 @@ gated class but a protocol implementation and a look into the event loop's
 ready queue to know when the process is idle; and rerunning a seed until
 it fails again, which neither replays nor shrinks.
 
-## Steps
+## Writing a concurrent run
 
-What is left: the flow runs that are not on the scheduler yet, in the order of
-`README.md`.
-
-### 1. Settlement with the bank
-Tier: heavy — a concurrent run with a planted bug the scheduler must find.
-
-Built in `tests/concurrent/test_settlement_runs.py`.
-
-Done.
-
-### 2. Payment
-Tier: standard — the settlement run's pattern; escalate if a run finds a bug
-the pattern did not expect.
-
-Built in `tests/concurrent/test_payment_runs.py`.
-
-Done.
-
-### 3. Order
-Tier: standard — as step 2.
-
-With a soak target of its own. The payment run already takes payments up to the
-invoice, with the same consumers crashed and met again, so first say what this run
-adds: start as the serial machine does (`tests/flow/test_order_flow_fuzz.py`),
-every payment approved, and make many orders and invoices due at once, over one
-invoice series. Its drained check (each session completed with one order and one
-invoice, or its attempt with a person) is that machine's own. Locks to plant
-against: the invoice series' and the order's (`lock_order`).
-
-What the settlement and payment runs taught:
+What the four flow runs taught:
 
 - The actions drivers share are in `tests/concurrent/actions.py`.
 - First print what each driver action sees. A flow whose work is one chain of
   calls stands aside at each answer, and a driver that never waits is through
   its actions before anything happened: it waits for news (`idle`) in between.
+  An action that needs something due looks again at news
+  (`a_due_fact_is_met_twice`).
 - A race of two deliveries needs both due at once. `run_all_but` holds back
   their consumers at the start; without it the line and attempt plant was not
   found in 160 seeds.
@@ -233,11 +205,14 @@ What the settlement and payment runs taught:
   being sent.
 - Plant a dropped lock before trusting a green run. If it is not found, ask first
   whether a rule would see the damage (a unique key or `ON CONFLICT` may hide it),
-  then whether two tasks ever want that lock at once.
+  then whether two tasks ever want that lock at once, then whether one worker
+  does all the work.
 - Two requests of people at once are tasks of their own, spawned through
   `scheduler.tasks` (`_press_in_two_tabs`).
 - What must happen while a vendor's answer is on its way waits with `idle`, and the
   run counts that answer as news (`_told`): looking every turn missed it.
 - A sweep of seeds beside each other: `pytest -n` with at most six workers on one
   cluster, whose 100 connections ten used up; a planted bug in a copy of the tree,
-  which has a cluster of its own.
+  which has a cluster of its own (leave `.env` out of the copy).
+- A change to the pick (`tests/concurrent/run.py`) is measured on the planted bugs
+  of every run, old and new on the same seeds.

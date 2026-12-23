@@ -795,8 +795,8 @@ connections against the same rows. Two parts:
 - *Concurrent flow runs* (`tests/concurrent/`): one run per flow that
   has a layer 2 machine with money or a vendor in it. Shipments with
   tracking (`test_shipment_runs.py`), settlement with the bank
-  (`test_settlement_runs.py`) and payment (`test_payment_runs.py`) are built;
-  order comes next (`README.md`). A shipment run starts with four
+  (`test_settlement_runs.py`), payment (`test_payment_runs.py`) and the order
+  with its invoice (`test_order_runs.py`). A shipment run starts with four
   quoted sessions over two carriers, each account in its own guard and
   tracking mode, some of them paid and waiting for their label to be
   booked. Then up to eight workers, each its own connection running the
@@ -812,7 +812,10 @@ connections against the same rows. Two parts:
   four attempts, each to be made at the PSP, waiting or answered, and adds
   buyers' requests to our pages (two tabs at once among them), an answer at the
   PSP before our books know the payment, another way chosen, and an earlier
-  attempt's end met again while a later one is open. Pushes reach the app over HTTP, so a
+  attempt's end met again while a later one is open; the order run starts with
+  six to ten payments approved, one step up to the invoice held back for all of
+  them, and adds a fact not handled yet met beside the worker that runs it, and
+  the order's pages. Pushes reach the app over HTTP, so a
   webhook's transaction overlaps a worker's. A monitor task runs layer 2's
   after-every-action checks (`check_every_moment`, without the advisory
   lock rule, which a worker mid-call breaks) inside one `REPEATABLE READ`
@@ -826,7 +829,7 @@ connections against the same rows. Two parts:
 
   One statement runs at a time, ours or a fake's, on the shared scheduler,
   in an order drawn from the run's seed: a finding prints its seed and
-  replays (`plan-replay.md`, Parallel runs, says how a turn is chosen).
+  replays (`design-replay.md`, Parallel runs, says how a turn is chosen).
   `uv run pytest` and the soak target run it as they do the serial
   fuzzers, and each run records its reach like them (`tests/flow/reach.py`).
 
@@ -837,12 +840,13 @@ connections against the same rows. Two parts:
   effect's advisory lock dropped (found in the first run). For settlement: two
   locks taken in the opposite order, which the scheduler reports as a
   deadlock, and the bank account's lock dropped. For payment: the attempt's lock
-  dropped, and the session's (`plan-replay.md`, Checks).
+  dropped, and the session's. For the order: the invoice series' lock dropped,
+  and the order's (`design-replay.md`, Checks).
 
 **Running it.**
 
 - `uv run pytest` (the normal check): each property with a small budget on
-  a fixed seed (`plan-replay.md`), so the same commit draws the same
+  a fixed seed (`design-replay.md`), so the same commit draws the same
   examples. Fast and repeatable.
 - `HYPOTHESIS_PROFILE=soak uv run pytest`: the same tests with a large
   budget, nightly on the test setup (`design-test-setup.md` §5), each night

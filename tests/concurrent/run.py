@@ -1,5 +1,5 @@
 """What every concurrent flow run shares (docs/design-architecture.md §10,
-layer 3; docs/plan-replay.md, Parallel runs): the workers, the monitor,
+layer 3; docs/design-replay.md, Parallel runs): the workers, the monitor,
 waiting for the outbox to go quiet, and which task goes next.
 
 A run's tasks on the shared scheduler: up to eight workers, each its own
@@ -115,7 +115,8 @@ def seeded(seed: int, key: str) -> random.Random:
 
 
 def _turns_drawn(rng: random.Random, most: int) -> int | None:
-    """0 is a task that does not give way."""
+    """0 is a task that does not give way until its transaction begins or
+    ends."""
     drawn = rng.randint(0, most)
     return None if drawn == 0 else drawn
 
@@ -143,6 +144,11 @@ def _goes_on(turns: Turns, state: scheduler.TaskState, locks: bool) -> bool:
     if locks and not turns.holding:
         turns.holding = True
         turns.left = _turns_drawn(turns.rng, turns.pace.holding)
+    if turns.holding and not locks:
+        # Its transaction ended. Else a task drawn not to give way would work
+        # off everything due alone, and no two would meet.
+        turns.holding = False
+        turns.left = _turns_drawn(turns.rng, turns.pace.staying)
     if turns.left is None:
         return True
     if turns.left > 0:

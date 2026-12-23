@@ -18,15 +18,20 @@ from mor.messaging.delivery import Candidate
 from mor.messaging.routing import ConsumerName, Local, consumer_kind
 from mor.messaging.worker import find_candidates, run_one
 from mor.payments.flow import pay
-from tests.concurrent.run import Run, drain, open_ours, stream
+from tests.concurrent.run import Run, drain, idle, open_ours, stream
 from tests.flow.payment_checks import (
-    Handled,
+    StoredDelivery,
     crash_in_a_local_step,
+    due_locally,
     handled_locally,
     meet_again,
 )
 from tests.helpers import ENV
 from tests.payments.support import ACTOR, QuotedSession
+
+
+# How often the driver looks for a fact that is due before giving up.
+DUE_LOOKS = 10
 
 
 async def press_pay(run: Run, session: QuotedSession) -> None:
@@ -125,7 +130,8 @@ async def all_paid(
 
 async def a_local_step_crashes(
     run: Run, rng: random.Random, among: Container[ConsumerName]
-) -> None:
+) -> ConsumerName | None:
+    """Which step crashed; none if none was due."""
     async with await open_ours(run) as conn:
         due = await find_candidates(conn, run.clock[0], 50)
     local: list[Candidate] = []
@@ -134,31 +140,58 @@ async def a_local_step_crashes(
             consumer_kind(candidate.consumer), Local
         ):
             local.append(candidate)
-    if local:
-        await crash_in_a_local_step(
-            rng.choice(local),
-            run.clock[0],
-            stream(run),
-            open_connection=run.open_connection,
-        )
+    if not local:
+        return None
+    chosen = rng.choice(local)
+    await crash_in_a_local_step(
+        chosen, run.clock[0], stream(run), open_connection=run.open_connection
+    )
+    return chosen.consumer
+
+
+async def _met_again(
+    run: Run,
+    rng: random.Random,
+    among: Container[ConsumerName],
+    found: Sequence[StoredDelivery],
+) -> ConsumerName | None:
+    meetable: list[StoredDelivery] = []
+    for delivery in found:
+        if ConsumerName(delivery.consumer) in among:
+            meetable.append(delivery)
+    if not meetable:
+        return None
+    chosen = rng.choice(meetable)
+    await meet_again(
+        chosen, run.clock[0], stream(run), open_connection=run.open_connection
+    )
+    return ConsumerName(chosen.consumer)
 
 
 async def a_fact_is_met_again(
     run: Run, rng: random.Random, among: Container[ConsumerName]
-) -> None:
+) -> ConsumerName | None:
+    """Which step met its handled fact again; none if none was handled."""
     async with await open_ours(run) as conn:
-        found = await handled_locally(conn)
-    handled: list[Handled] = []
-    for delivery in found:
-        if ConsumerName(delivery.consumer) in among:
-            handled.append(delivery)
-    if handled:
-        await meet_again(
-            rng.choice(handled),
-            run.clock[0],
-            stream(run),
-            open_connection=run.open_connection,
-        )
+        handled = await handled_locally(conn)
+    return await _met_again(run, rng, among, handled)
+
+
+async def a_due_fact_is_met_twice(
+    run: Run, rng: random.Random, consumer: ConsumerName
+) -> bool:
+    """A fact not handled yet handed to its consumer beside the worker that
+    runs its delivery, before or after it: only the lock the step takes on its
+    row keeps the two apart. Looked for again whenever there is news, as it is
+    due only until a worker commits; false if none came."""
+    for _ in range(DUE_LOOKS):
+        async with await open_ours(run) as conn:
+            due = await due_locally(conn, run.clock[0])
+        met = await _met_again(run, rng, (consumer,), due)
+        if met is not None:
+            return True
+        await idle(run)
+    return False
 
 
 async def run_all_but(

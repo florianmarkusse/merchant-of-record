@@ -22,7 +22,6 @@ import asyncio
 import random
 from collections import Counter
 from collections.abc import Coroutine
-from dataclasses import dataclass
 from datetime import timedelta
 
 from fuzz_check import replay, replay_postgresql
@@ -36,7 +35,7 @@ from hypothesis.stateful import (
 )
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import one_value
 
 from mor.checkout.records import SESSION_LIFETIME
 from mor.db.connect import Connection, connect
@@ -54,6 +53,7 @@ from tests.flow import reach
 from tests.flow.payment_checks import (
     catch_up,
     check_drained,
+    check_each_approval_ended,
     check_every_action,
     crash_in_a_local_step,
     handled_locally,
@@ -69,19 +69,6 @@ from tests.payments.support import (
     quoted_session,
 )
 from tests.run_clock import RUN_START, check_moments
-
-
-@dataclass(frozen=True, kw_only=True)
-class _SessionEnd:
-    state: str
-    orders: int
-    invoices: int
-    attempts: str | None
-
-
-@dataclass(frozen=True)
-class _Invoice:
-    number: int
 
 
 T0 = RUN_START
@@ -336,40 +323,7 @@ class OrderFlow(RuleBasedStateMachine):
             await catch_up(self.worker, self.http, self.now, self.rng)
         await check_every_action(self.worker)
         await check_drained(self.worker)
-        ends = await fetch_all(
-            self.worker,
-            """
-            SELECT s.state::text AS state,
-              (SELECT count(*) FROM order_ o WHERE o.session_id = s.id) AS orders,
-              (SELECT count(*) FROM order_ o JOIN invoice i ON i.order_id = o.id
-                WHERE o.session_id = s.id) AS invoices,
-              (SELECT string_agg(a.state::text, ',' ORDER BY a.number)
-                FROM payment_attempt a WHERE a.session_id = s.id) AS attempts
-            FROM checkout_session s
-            ORDER BY s.id
-            """,
-            {},
-            _SessionEnd,
-        )
-        assert len(ends) == len(self.sessions)
-        invoiced = 0
-        for end in ends:
-            # Every approved payment ends in its order and invoice, or, on
-            # an account with no duplicate guard whose call may or may not
-            # have gone out, with a person (design-architecture §5).
-            if end.state == "completed":
-                assert end.orders == 1 and end.invoices == 1, ends
-                assert end.attempts == "captured", ends
-                invoiced += 1
-            else:
-                assert end.state == "paying" and end.orders == 0, ends
-                assert end.attempts == "needs_person", ends
-                assert self.guard == DuplicateGuard.NONE, ends
-        invoices = await fetch_all(
-            self.worker, "SELECT number FROM invoice ORDER BY number", {}, _Invoice
-        )
-        numbers = [issued.number for issued in invoices]
-        assert numbers == list(range(1, invoiced + 1)), numbers
+        await check_each_approval_ended(self.worker, len(self.sessions), self.guard)
         await check_moments(self.worker, T0, self.now)
         await replay_postgresql.trace_state_async(self.worker)
 

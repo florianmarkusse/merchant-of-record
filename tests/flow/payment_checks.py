@@ -6,7 +6,7 @@ database's worker connection."""
 
 import random
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -35,6 +35,7 @@ from mor.messaging.delivery import (
     Candidate,
 )
 from mor.messaging.facts import AggregateType, MessageType, decode
+from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName, Local, consumer_kind
 from mor.messaging.worker import find_candidates, handle_delivery, run_one
 from tests.helpers import ENV, TEST_URL, crash, local_consumer
@@ -612,6 +613,59 @@ async def check_drained(conn: Connection) -> None:
     assert uninvoiced == [], f"orders without an invoice after the drain: {uninvoiced}"
 
 
+@dataclass(frozen=True, kw_only=True)
+class _SessionEnd:
+    state: str
+    orders: int
+    invoices: int
+    attempts: str | None
+
+
+@dataclass(frozen=True)
+class _IssuedNumber:
+    number: int
+
+
+async def check_each_approval_ended(
+    conn: Connection, sessions: int, guard: DuplicateGuard
+) -> None:
+    """After a drain, where each of the run's sessions had one payment, which
+    its buyer approved: each ends in its order and invoice, the invoices
+    numbered 1…n, or, on an account with no duplicate guard whose call may or
+    may not have gone out, with a person (design-architecture §5)."""
+    ends = await fetch_all(
+        conn,
+        """
+        SELECT s.state::text AS state,
+          (SELECT count(*) FROM order_ o WHERE o.session_id = s.id) AS orders,
+          (SELECT count(*) FROM order_ o JOIN invoice i ON i.order_id = o.id
+            WHERE o.session_id = s.id) AS invoices,
+          (SELECT string_agg(a.state::text, ',' ORDER BY a.number)
+            FROM payment_attempt a WHERE a.session_id = s.id) AS attempts
+        FROM checkout_session s
+        ORDER BY s.id
+        """,
+        {},
+        _SessionEnd,
+    )
+    assert len(ends) == sessions, ends
+    invoiced = 0
+    for end in ends:
+        if end.state == "completed":
+            assert end.orders == 1 and end.invoices == 1, ends
+            assert end.attempts == "captured", ends
+            invoiced += 1
+        else:
+            assert end.state == "paying" and end.orders == 0, ends
+            assert end.attempts == "needs_person", ends
+            assert guard == DuplicateGuard.NONE, ends
+    issued = await fetch_all(
+        conn, "SELECT number FROM invoice ORDER BY number", {}, _IssuedNumber
+    )
+    numbers = [one.number for one in issued]
+    assert numbers == list(range(1, invoiced + 1)), numbers
+
+
 # The exception each fault the fake cut a line with must give.
 EXCEPTION_OF_FAULT = {
     "unknown_reference": "unknown_reference",
@@ -824,8 +878,8 @@ async def crash_in_a_local_step(
 
 
 @dataclass(frozen=True, kw_only=True)
-class Handled:
-    """A handled delivery and its fact, as stored."""
+class StoredDelivery:
+    """A delivery and its fact, as stored."""
 
     message_id: uuid.UUID
     consumer: str
@@ -836,9 +890,17 @@ class Handled:
     payload: str
 
 
-async def handled_locally(worker: Connection) -> list[Handled]:
+def _local_ones(deliveries: Sequence[StoredDelivery]) -> list[StoredDelivery]:
+    found: list[StoredDelivery] = []
+    for delivery in deliveries:
+        if isinstance(consumer_kind(ConsumerName(delivery.consumer)), Local):
+            found.append(delivery)
+    return found
+
+
+async def handled_locally(worker: Connection) -> list[StoredDelivery]:
     """Every handled delivery of a local consumer, oldest first."""
-    async with worker.cursor(row_factory=class_row(Handled)) as cur:
+    async with worker.cursor(row_factory=class_row(StoredDelivery)) as cur:
         await cur.execute(
             """
             SELECT d.message_id, d.consumer::text AS consumer,
@@ -849,23 +911,38 @@ async def handled_locally(worker: Connection) -> list[Handled]:
             WHERE d.handled_at IS NOT NULL ORDER BY o.seq, d.consumer
             """
         )
-        rows = await cur.fetchall()
-    found: list[Handled] = []
-    for row in rows:
-        if isinstance(consumer_kind(ConsumerName(row.consumer)), Local):
-            found.append(row)
-    return found
+        return _local_ones(await cur.fetchall())
+
+
+async def due_locally(conn: Connection, now: datetime) -> list[StoredDelivery]:
+    """Every delivery of a local consumer that is due and not handled yet,
+    oldest first: also one a worker is at."""
+    async with conn.cursor(row_factory=class_row(StoredDelivery)) as cur:
+        await cur.execute(
+            """
+            SELECT d.message_id, d.consumer::text AS consumer,
+                   o.aggregate_type::text AS aggregate_type, o.aggregate_id,
+                   o.message_type::text AS message_type, o.schema_version,
+                   o.payload::text AS payload
+            FROM outbox_delivery d JOIN outbox o ON o.id = d.message_id
+            WHERE d.handled_at IS NULL AND d.not_before <= %(now)s
+            ORDER BY o.seq, d.consumer
+            """,
+            {"now": now},
+        )
+        return _local_ones(await cur.fetchall())
 
 
 async def meet_again(
-    chosen: Handled,
+    chosen: StoredDelivery,
     now: datetime,
     rng: random.Random,
     *,
     open_connection: Connect = postgresql_kit.connection.connect,
 ) -> None:
-    """A handled fact handed to its local consumer once more, past the
-    inbox, and committed, as a broker's redelivery could. A consumer may
+    """A fact handed to its local consumer once more, past the inbox, and
+    committed, as a broker's redelivery could: one handled already, or one a
+    worker may be at. A consumer may
     emit its facts again (decoding a stored webhook does, by design); the
     guard downstream must hold, which the rules and the drain check."""
     fact = decode(

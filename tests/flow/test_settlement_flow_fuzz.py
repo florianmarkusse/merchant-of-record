@@ -88,7 +88,7 @@ from mor.settlement.fetch import start_settlement_reading
 from tests.budget import Profile, examples
 from tests.flow import reach
 from tests.flow.payment_checks import (
-    Handled,
+    StoredDelivery,
     catch_up,
     check_bank_drained,
     check_bank_matches,
@@ -747,8 +747,8 @@ class SettlementFlow(RuleBasedStateMachine):
                 found.append(candidate)
         return found
 
-    async def _settlement_steps_handled(self) -> list[Handled]:
-        found: list[Handled] = []
+    async def _settlement_steps_handled(self) -> list[StoredDelivery]:
+        found: list[StoredDelivery] = []
         for handled in await handled_locally(self.worker):
             if ConsumerName(handled.consumer) in SETTLEMENT_STEPS:
                 found.append(handled)

@@ -4,7 +4,7 @@
   transaction open until PostgreSQL says the second waits on it.
 - `new_race` and `run_race`, for steps that open connections of their own (a
   web request, a worker): on the shared scheduler, one statement at a time, in
-  the order the pick gives (docs/plan-replay.md, Parallel runs).
+  the order the pick gives (docs/design-replay.md, Parallel runs).
 
 The runs of whole flows are in `tests/concurrent/`.
 """
