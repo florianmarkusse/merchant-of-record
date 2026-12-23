@@ -101,7 +101,7 @@ may be while it is in use; `uv run soak install` sets it up):
 - A target is judged by its log: a `FAILED` line is a failure, else exit 0
   is a pass, else the run broke. A replay target whose traces differ did
   not replay, whatever else its log says. A target that does not pass sends
-  a Telegram message to `TELEGRAM_CHAT_ID_ALERTS` as soon as it ends (token
+  a Telegram message to `TELEGRAM_CHAT_ID_SENSITIVE` as soon as it ends (token
   and chat id from `.env`, never committed): the commit, the seed and the
   log's path; for a failure also the failing test and the errors in its log
   with their `@reproduce_failure` blobs (as far as one message holds them),
