@@ -13,9 +13,9 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 12b are done and on `main`. All HTML is on `html-builder`.
+Steps 1 to 13 are done and on `main`. All HTML is on `html-builder`.
 
-**Next: step 13.** It waits on nothing. What 6b step 3 needed from this plan is
+**Next: step 14.** It waits on nothing. What 6b step 3 needed from this plan is
 done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
@@ -39,7 +39,7 @@ Nor has a soak run on step 9a: there the budgets come through
 `tests.budget.examples` (tried with 3 and 5 examples under the `replay` and
 `soak` profiles), and waits for a lock or a crashed backend look again without
 a pause. In the first that does, check that each target ran its full number of
-examples and that no guard came closer. No soak blocks step 13.
+examples and that no guard came closer. No soak blocks step 14.
 
 No soak has run on step 10 either: there the payment fuzzer draws a scripted
 fault as one record instead of two arguments. Compare its reach with the soak
@@ -96,6 +96,11 @@ lasting rules are in `AGENTS.md`.
 - A codemod works out every file before it writes one, refuses a site it cannot
   convert, and is checked by a second script that compares each call with
   `git show HEAD:<file>`.
+- A new `NewType` is given to literals by a codemod that reads the places from
+  `pyright --outputjson`. pyright does not see an id widened to `str`: run the
+  typed checks by hand before the suite. What else changed shows when both
+  versions of a file are compared with `ast`, annotations and type calls taken
+  out.
 - Aliases and longer names push SQL lines past 88 characters, which
   `ruff format` does not split: `ruff check` lists them.
 - `no-domain-name-local` refuses `for payment in …` but does not see the variable
@@ -355,28 +360,17 @@ come from `tests.flow.reach.facts_sent`.
 Done.
 
 ### 13. Codes and ids with a type
-Tier: standard — new `NewType`s in `mor.ids`, then what pyright shows.
 
-- From the `typed-ids` list, 29 sites: `ApiKeyId` and an actor id
-  (`audit.py`, `merchants/`), the public ids in `api_wire.py` and
-  `buyer_html.py`, the sandbox's PSP and bank account forms, the seller's
-  tax number, and the tests' plain ids.
-  `psp/port.py:263` is a `PspLineId` already declared. The rule itself shows 45
-  in these files (on `6cbeea1`): the rest are echo's, in `web/sandbox.py`,
-  `seed.py` and `tests/web/test_sandbox.py`, and go with 6c.
-- In `tests/concurrent/test_shipment_runs.py`, `_WaitingPayment.id` is a
-  `PspPaymentId` already; `_waiting_payments` and `_release_payment` still
-  hand it on as `str`.
-- Never listed, since no check knows them: the duty vendor's name
-  (`duties/`, `quote/build.py`, `tax/`), a rate card's code and zone
-  (`markets/`), an invoice series (`invoices/`), a goods category.
-- A field of a fact changes only with that fact's next version
-  (`messaging.md`): `PspEventReceivedV1.currency`, `QuoteRefusedV1.code`.
-- A local ast-grep rule refuses `str` for the names above. The shared
-  `typed-codes` knows only dialling codes, and these names are ours.
+On: the local rule `typed-domain-codes` (`ast-grep/rules/`), which refuses `str`
+for the names it lists, and only for those: a new code adds its name there. It
+does not see a code under another name (`code`, `card`) or a dict keyed by one;
+pyright and the typed checks follow those from the slots that are typed. The
+merchant's category is a `str` until it is found among ours (`LineIn`). In
+`typed-ids`, only the kept entries and echo's are left. Two fact fields keep
+`str` until that fact's next version (`messaging.md`):
+`PspEventReceivedV1.currency` and `QuoteRefusedV1.code`.
 
-Removes: every `typed-ids` entry but the kept ones and echo's.
-Done when: the local rule is on and full checks pass.
+Done.
 
 ### 14. `scripts/markets.py` under the same checks
 Tier: standard — stubs for `openpyxl`, by hand.
