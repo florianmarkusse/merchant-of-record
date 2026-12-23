@@ -632,7 +632,8 @@ def order_out(
     low: int | None = None
     high: int | None = None
     if option.transit is not None:
-        low, high = option.transit
+        low = option.transit.low
+        high = option.transit.high
     out = OrderOut(
         id=order_public_id(order.id),
         object="order",

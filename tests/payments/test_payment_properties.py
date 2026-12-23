@@ -6,6 +6,7 @@ invoice's lines sum to what was paid, as the buyer saw it."""
 
 import random
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from fractions import Fraction
 
@@ -112,8 +113,14 @@ TAX_KINDS = (
 )
 
 
+@dataclass(frozen=True)
+class _Paid:
+    quote: MadeQuote
+    lines: tuple[SoldLine, ...]
+
+
 @strategies.composite
-def _paid_quotes(draw: strategies.DrawFn) -> tuple[MadeQuote, tuple[SoldLine, ...]]:
+def _paid_quotes(draw: strategies.DrawFn) -> _Paid:
     """A quote option in SGD whose parts sum to its total, for lines priced
     in SGD or in other currencies."""
     count = draw(strategies.integers(1, 4))
@@ -191,14 +198,15 @@ def _paid_quotes(draw: strategies.DrawFn) -> tuple[MadeQuote, tuple[SoldLine, ..
         not_offered=(),
         inputs=QuoteInputs((), ()),
     )
-    return quote, tuple(lines)
+    return _Paid(quote, tuple(lines))
 
 
 @given(_paid_quotes())
 def test_the_capture_entry_balances_and_pays_the_merchant_exactly(
-    paid: tuple[MadeQuote, tuple[SoldLine, ...]],
+    paid: _Paid,
 ) -> None:
-    quote, lines = paid
+    quote = paid.quote
+    lines = paid.lines
     merchant_id = MerchantId(uuid.UUID(int=6))
     entry = capture_entry(
         PaymentAttemptId(uuid.UUID(int=7)),
@@ -234,9 +242,10 @@ def test_the_capture_entry_balances_and_pays_the_merchant_exactly(
 
 @given(_paid_quotes())
 def test_invoice_lines_sum_to_the_total_and_its_goods_lines_to_the_items(
-    paid: tuple[MadeQuote, tuple[SoldLine, ...]],
+    paid: _Paid,
 ) -> None:
-    quote, lines = paid
+    quote = paid.quote
+    lines = paid.lines
     option = quote.options[0]
     billed = invoice_lines(quote, 0, lines)
     assert sum(line.amount_minor for line in billed) == option.total_minor

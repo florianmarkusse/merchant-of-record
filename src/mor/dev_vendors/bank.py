@@ -317,6 +317,12 @@ class _PendingRow:
     faults: list[str]
 
 
+@dataclass(frozen=True)
+class _ListedTwice:
+    transaction_id: str
+    booked: _PendingRow
+
+
 async def handle_book(
     request: Request,
     database_url: str,
@@ -349,7 +355,7 @@ async def handle_book(
             )
             pending = await rows.fetchall()
         today = clock().date()
-        twice: list[tuple[str, _PendingRow]] = []
+        twice: list[_ListedTwice] = []
         for found in pending:
             transaction_id = await _new_id(conn, "txn")
             balance += found.amount_minor
@@ -370,10 +376,11 @@ async def handle_book(
             )
             booked.append(transaction_id)
             if "listed_twice" in found.faults:
-                twice.append((transaction_id, found))
+                twice.append(_ListedTwice(transaction_id, found))
         # The same transactions again, after the day's last, with the
         # balance as it then stands: no money moved.
-        for transaction_id, found in twice:
+        for listed in twice:
+            found = listed.booked
             await conn.execute(
                 """
                 INSERT INTO bank_fake_transaction
@@ -387,7 +394,7 @@ async def handle_book(
                 """,
                 {
                     "account": account,
-                    "transaction_id": transaction_id,
+                    "transaction_id": listed.transaction_id,
                     "amount_minor": found.amount_minor,
                     "description": found.description,
                     "counterparty": found.counterparty,

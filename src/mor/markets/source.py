@@ -1022,16 +1022,13 @@ def _check_references(market: MarketSet, errors: list[SourceError]) -> None:
         if rate.category is not None and rate.category not in categories:
             problem = f"unknown category {rate.category}"
             errors.append(SourceError("landed_rates", rate.line_no, problem))
-    registered: set[tuple[CountryCode, str]] = set()
+    registered: set[str] = set()
     for registration in market.registrations:
         if registration.country not in countries:
             problem = f"unknown country {registration.country}"
             errors.append(SourceError("registrations", 0, problem))
-        key = (registration.country, registration.scheme)
-        if key in registered:
-            problem = f"{registration.country} {registration.scheme} twice"
-            errors.append(SourceError("registrations", 0, problem))
-        registered.add(key)
+        scheme = f"{registration.country} {registration.scheme}"
+        _once(errors, "registrations", registered, scheme)
     groups_and_countries = groups | countries
     for hs in market.hs_rates:
         place = hs.scope.country or hs.scope.group or ""
@@ -1050,11 +1047,9 @@ def _check_references(market: MarketSet, errors: list[SourceError]) -> None:
             problem = f"{duty_source.country} twice"
             errors.append(SourceError("duty_sources", 0, problem))
         sourced.add(duty_source.country)
-    pairs: set[tuple[Currency, Currency]] = set()
+    pairs: set[str] = set()
     for fx in market.fx_rates:
-        if (fx.base, fx.quote) in pairs:
-            errors.append(SourceError("fx_rates", 0, f"{fx.base}/{fx.quote} twice"))
-        pairs.add((fx.base, fx.quote))
+        _once(errors, "fx_rates", pairs, f"{fx.base}/{fx.quote}")
     _check_shipping(market, countries, groups, categories, errors)
 
 

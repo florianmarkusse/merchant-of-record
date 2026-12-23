@@ -6,6 +6,7 @@ import asyncio
 import random
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import httpx2
@@ -64,12 +65,18 @@ async def _drain(url: str, wired: Wired, rng: random.Random) -> None:
                 assert not isinstance(result, Failed), result
 
 
-async def _job(url: str) -> tuple[uuid.UUID, str]:
+@dataclass(frozen=True)
+class _Job:
+    id: uuid.UUID
+    vendor_status: str
+
+
+async def _job(url: str) -> _Job:
     async with await connect(url) as conn:
         cur = await conn.execute("SELECT id, vendor_status::text FROM echo_job")
         rows = await cur.fetchall()
     assert len(rows) == 1
-    return rows[0][0], rows[0][1]
+    return _Job(rows[0][0], rows[0][1])
 
 
 def test_the_page_lists_every_seeded_account(database_url: str) -> None:
@@ -96,14 +103,14 @@ def test_a_job_created_and_released_on_the_page_reaches_its_status(
         )
         assert created.status_code == 303
         await _drain(database_url, wired, rng)
-        job_id, _ = await _job(database_url)
+        job_id = (await _job(database_url)).id
 
         released = await _post(
             wired, "/_fake/sandbox/release", {"job_id": str(job_id), "push": "once"}
         )
         assert released.status_code == 303
         await _drain(database_url, wired, rng)
-        assert await _job(database_url) == (job_id, "confirmed")
+        assert await _job(database_url) == _Job(job_id, "confirmed")
 
         page = await wired.control.get(f"{SELF_URL}{released.headers['location']}")
         assert "vendor answered 200" in page.text
@@ -121,13 +128,13 @@ def test_an_event_recorded_by_hand_on_the_page_moves_the_status(
             database_url, EchoProvider.FAKE_PLAIN, EventMode.NONE
         )
         await _post(wired, "/_fake/sandbox/jobs", {"account_id": str(account_id)})
-        job_id, _ = await _job(database_url)
+        job_id = (await _job(database_url)).id
         recorded = await _post(
             wired, "/_fake/sandbox/manual", {"job_id": str(job_id), "kind": "archived"}
         )
         assert recorded.status_code == 303
         await _drain(database_url, wired, rng)
-        assert await _job(database_url) == (job_id, "archived")
+        assert await _job(database_url) == _Job(job_id, "archived")
 
     asyncio.run(_with_seed(database_url, body))
 

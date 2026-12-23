@@ -62,6 +62,7 @@ from mor.checkout.addresses import Address, AddressError, AddressErrors
 from mor.checkout.quotes import MadeQuote, RefusedQuote, StoredOption
 from mor.checkout.records import CheckoutSession, SessionState
 from mor.entity import ENTITY
+from mor.markets.records import Country
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payments.attempts import Attempt
@@ -120,7 +121,7 @@ class BuyerView:
     session: CheckoutSession
     public_id: str
     merchant_name: str
-    countries: tuple[tuple[str, str], ...]  # (iso2, name), sorted by name
+    countries: tuple[Country, ...]  # sorted by name
     values: dict[str, str]  # the address form, as given or stored
     errors: AddressErrors
     notice: str | None  # a message above the form (too many addresses)
@@ -249,8 +250,13 @@ def _field(view: BuyerView, name: str, label_text: str, autocomplete: str) -> Ht
 def _address_form(view: BuyerView, action: str) -> Html:
     chosen = view.values.get(addresses.COUNTRY, "")
     options: list[Child] = [option({"value": ""}, "Choose a country")]
-    for iso2, name in view.countries:
-        options.append(option({"value": iso2, "selected": iso2 == chosen}, name))
+    for country in view.countries:
+        options.append(
+            option(
+                {"value": str(country.iso2), "selected": country.iso2 == chosen},
+                country.name,
+            )
+        )
     country_error = view.errors.get(addresses.COUNTRY)
     phone_error = view.errors.get(addresses.PHONE)
     rows: list[Child] = [
@@ -323,10 +329,10 @@ def _chosen(quote: MadeQuote, key: str) -> StoredOption:
 def _days(choice: StoredOption) -> str:
     if choice.transit is None:
         return ""
-    low, high = choice.transit
-    if low == high:
-        return f"{low} days"
-    return f"{low}–{high} days"
+    days = choice.transit
+    if days.low == days.high:
+        return f"{days.low} days"
+    return f"{days.low}–{days.high} days"
 
 
 def _quote(view: BuyerView, quote: MadeQuote) -> Html:

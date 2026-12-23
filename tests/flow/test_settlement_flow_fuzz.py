@@ -333,14 +333,14 @@ class SettlementFlow(RuleBasedStateMachine):
             )
             assert pointed.status_code == 204, pointed.text
             for caught_up in booked:
-                session_id, option = await quoted_session(
+                quoted = await quoted_session(
                     TEST_URL, shop.merchant_id, SGD_PRICE, self.rng, self.now
                 )
                 async with await connect(TEST_URL) as conn, transaction(conn):
                     paid = await pay(
                         conn,
-                        session_id,
-                        option,
+                        quoted.session_id,
+                        quoted.option,
                         "card",
                         "http://mor/c/back",
                         ACTOR,
@@ -365,7 +365,7 @@ class SettlementFlow(RuleBasedStateMachine):
                 assert response.status_code == 200, response.text
                 if caught_up:
                     await self._books_catch_up()
-                self.sessions.append(session_id)
+                self.sessions.append(quoted.session_id)
                 if cut_apart and len(self.sessions) < len(booked):
                     await self._cut([], [])
             await self._cut(first_cut, first_bank_faults)

@@ -470,8 +470,8 @@ async def _store_price(
         )
         if own is not None:
             own_load_id = load.id
-            own_card, exact = own
-            own_total = round_fraction(exact, RoundingMode.CEILING)
+            own_card = own.rate_card
+            own_total = round_fraction(own.exact, RoundingMode.CEILING)
     await conn.execute(
         """
         UPDATE shipping_price_lookup

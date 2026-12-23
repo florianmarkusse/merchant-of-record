@@ -78,6 +78,7 @@ from tests.budget import Profile, examples
 from tests.flow import reach
 from tests.flow.label_checks import check_labels, label_counts
 from tests.flow.payment_checks import (
+    PlannedFault,
     check_drained,
     check_every_action,
     crash_in_a_local_step,
@@ -113,14 +114,14 @@ from tests.run_clock import RUN_START, check_moments
 T0 = RUN_START
 # What each carrier operation can be scripted to do (mor.dev_vendors.carrier).
 FAULTS = (
-    ("book", "fail_500"),
-    ("book", "fail_500_after_work"),
-    ("book", "timeout_after_work"),
-    ("find", "fail_500"),
-    ("find", "timeout_after_work"),
-    ("cancel", "fail_500"),
-    ("cancel", "fail_500_after_work"),
-    ("cancel", "timeout_after_work"),
+    PlannedFault("book", "fail_500"),
+    PlannedFault("book", "fail_500_after_work"),
+    PlannedFault("book", "timeout_after_work"),
+    PlannedFault("find", "fail_500"),
+    PlannedFault("find", "timeout_after_work"),
+    PlannedFault("cancel", "fail_500"),
+    PlannedFault("cancel", "fail_500_after_work"),
+    PlannedFault("cancel", "timeout_after_work"),
 )
 REFUSED_ADDRESS = SG_ADDRESS | {addresses.LINE1: "REFUSE 1 Example Road"}
 TRACKING_MODES = (
@@ -271,7 +272,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         rng: random.Random,
         guard: DuplicateGuard,
         refused: list[bool],
-        planned: list[tuple[str, str]],
+        planned: list[PlannedFault],
         mode: CarrierTrackingMode,
         pushes_first: bool,
         then: Then,
@@ -336,7 +337,7 @@ class ShipmentFlow(RuleBasedStateMachine):
                     pass
             for refuse in refused:
                 buyer = REFUSED_ADDRESS if refuse else SG_ADDRESS
-                session_id, option = await quoted_session(
+                quoted = await quoted_session(
                     TEST_URL,
                     shop.merchant_id,
                     SGD_PRICE,
@@ -347,8 +348,8 @@ class ShipmentFlow(RuleBasedStateMachine):
                 async with await connect(TEST_URL) as conn, transaction(conn):
                     paid = await pay(
                         conn,
-                        session_id,
-                        option,
+                        quoted.session_id,
+                        quoted.option,
                         "card",
                         "http://mor/c/back",
                         ACTOR,
@@ -378,8 +379,8 @@ class ShipmentFlow(RuleBasedStateMachine):
                 labelled = await self._bookings_the_carrier_labels()
                 if labelled:
                     await self._answer_lost_then_pushed(labelled[0], then)
-            for operation, fault in planned:
-                await self._script_fault(operation, fault)
+            for waiting in planned:
+                await self._script_fault(waiting)
 
         self.run(step())
 
@@ -442,7 +443,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         the resend, and on a `compensable` carrier the extra label and its
         cancel, all within the run where the other actions can meet them."""
         self.met.add("a booking answer lost")
-        self.run(self._script_fault("book", "timeout_after_work"))
+        self.run(self._script_fault(PlannedFault("book", "timeout_after_work")))
         self.run(self._catch_up())
 
     @precondition(lambda self: self.run(self._bookings_the_carrier_labels()) != [])
@@ -525,9 +526,8 @@ class ShipmentFlow(RuleBasedStateMachine):
 
     @precondition(lambda self: self.run(self._faults_waiting()) < 2)
     @rule(planned=strategies.sampled_from(FAULTS))
-    def script_a_fault(self, planned: tuple[str, str]) -> None:
-        operation, fault = planned
-        self.run(self._script_fault(operation, fault))
+    def script_a_fault(self, planned: PlannedFault) -> None:
+        self.run(self._script_fault(planned))
 
     @precondition(lambda self: self.network.refuse_next < 2)
     @rule()
@@ -594,10 +594,10 @@ class ShipmentFlow(RuleBasedStateMachine):
                 assert not isinstance(result, Failed), result
         raise AssertionError("the worker never caught up")
 
-    async def _script_fault(self, operation: str, fault: str) -> None:
+    async def _script_fault(self, planned: PlannedFault) -> None:
         response = await self.control.post(
             "http://mor/_fake/carrier/faults",
-            json={"operation": operation, "fault": fault},
+            json={"operation": planned.operation, "fault": planned.fault},
         )
         assert response.status_code == 204, response.text
 
@@ -676,7 +676,7 @@ class ShipmentFlow(RuleBasedStateMachine):
     async def _answer_lost_then_pushed(self, candidate: Candidate, then: Then) -> None:
         """See a_booking_answer_is_lost_and_the_carrier_pushes_first."""
         self.met.add("a booking answer lost")
-        await self._script_fault("book", "timeout_after_work")
+        await self._script_fault(PlannedFault("book", "timeout_after_work"))
         result = await run_one(
             self.worker, self.http, ENV, candidate, self.now, self.rng
         )

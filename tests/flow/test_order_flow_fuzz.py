@@ -152,14 +152,14 @@ class OrderFlow(RuleBasedStateMachine):
                 self.rng,
             )
             for _ in range(count):
-                session_id, option = await quoted_session(
+                quoted = await quoted_session(
                     TEST_URL, shop.merchant_id, SGD_PRICE, self.rng, self.now
                 )
                 async with await connect(TEST_URL) as conn, transaction(conn):
                     paid = await pay(
                         conn,
-                        session_id,
-                        option,
+                        quoted.session_id,
+                        quoted.option,
                         "card",
                         "http://mor/c/back",
                         ACTOR,
@@ -182,7 +182,7 @@ class OrderFlow(RuleBasedStateMachine):
                     json={"outcome": "paid", "push": "once"},
                 )
                 assert response.status_code == 200, response.text
-                self.sessions.append(session_id)
+                self.sessions.append(quoted.session_id)
 
         self.run(step())
 

@@ -11,7 +11,7 @@ order and takes the first whose band holds the value, as
 from dataclasses import dataclass
 from datetime import date
 
-from mor.ids import CountryCode, GroupCode
+from mor.ids import CountryCode
 from mor.markets.records import (
     USABLE_STATUSES,
     Charge,
@@ -19,6 +19,7 @@ from mor.markets.records import (
     LandedRate,
     MarketSet,
     MarketStatus,
+    Scope,
 )
 
 
@@ -92,18 +93,17 @@ def candidate_rates(
     """The rates for a charge in force on `on`, most specific first: the
     country before its groups, and within each the category's own rows
     before rows for every category."""
-    places: list[tuple[CountryCode | None, GroupCode | None]] = [(iso2, None)]
+    places: list[Scope] = [Scope(iso2, None)]
     for group in market.groups:
         if iso2 in group.members:
-            places.append((None, group.code))
+            places.append(Scope(None, group.code))
     ordered: list[LandedRate] = []
-    for country_code, group_code in places:
+    for place in places:
         for wanted in (category, None):
             matching: list[LandedRate] = []
             for rate in market.landed_rates:
                 if (
-                    rate.scope.country == country_code
-                    and rate.scope.group == group_code
+                    rate.scope == place
                     and rate.category == wanted
                     and rate.charge == charge
                 ):

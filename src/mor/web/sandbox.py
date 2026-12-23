@@ -514,10 +514,15 @@ class _JobAtVendorRow:
     vendor_echo_id: str | None
 
 
+@dataclass(frozen=True)
+class _JobAtVendor:
+    base_url: str  # its account's, at the fake
+    vendor_echo_id: str
+
+
 async def _job_at_vendor(
     database_url: str, open_connection: Connect, job_id: uuid.UUID
-) -> tuple[str, str] | None:
-    """The job's account URL at the fake and its echo id there."""
+) -> _JobAtVendor | None:
     async with await connect(database_url, open_connection=open_connection) as conn:
         row = await fetch_one(
             conn,
@@ -528,7 +533,7 @@ async def _job_at_vendor(
         )
     if row is None or row.vendor_echo_id is None:
         return None
-    return row.base_url, row.vendor_echo_id
+    return _JobAtVendor(row.base_url, row.vendor_echo_id)
 
 
 async def _account_url(
@@ -565,8 +570,7 @@ async def release(
     at_vendor = await _job_at_vendor(database_url, open_connection, sent.job_id)
     if at_vendor is None:
         return _back(f"job {sent.job_id} has no echo at the vendor yet")
-    base_url, echo_id = at_vendor
-    url = f"{base_url}/echoes/{echo_id}/events/release"
+    url = f"{at_vendor.base_url}/echoes/{at_vendor.vendor_echo_id}/events/release"
     return _back(await _vendor_call(http, url, {"push": sent.push}))
 
 

@@ -61,6 +61,7 @@ from mor.psp.port import CaptureMode, StatusMode
 from tests.budget import Profile, examples
 from tests.flow import reach
 from tests.flow.payment_checks import (
+    PlannedFault,
     catch_up,
     check_drained,
     check_every_action,
@@ -147,8 +148,10 @@ class PaymentFlow(RuleBasedStateMachine):
             (DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE)
         ),
         planned=strategies.lists(
-            strategies.tuples(
-                strategies.sampled_from(OPERATIONS), strategies.sampled_from(FAULTS)
+            strategies.builds(
+                PlannedFault,
+                strategies.sampled_from(OPERATIONS),
+                strategies.sampled_from(FAULTS),
             ),
             max_size=2,
         ),
@@ -159,7 +162,7 @@ class PaymentFlow(RuleBasedStateMachine):
         status_mode: StatusMode,
         capture_mode: CaptureMode,
         guard: DuplicateGuard,
-        planned: list[tuple[str, str]],
+        planned: list[PlannedFault],
     ) -> None:
         """`planned`: faults decided for the whole run, each waiting at the
         PSP for its operation's first call (as FoundationDB's BUGGIFY sites
@@ -176,13 +179,13 @@ class PaymentFlow(RuleBasedStateMachine):
                 self.rng,
             )
             for _ in range(2):
-                session_id, option = await quoted_session(
+                quoted = await quoted_session(
                     TEST_URL, shop.merchant_id, SGD_PRICE, self.rng, self.now
                 )
-                self.sessions.append(session_id)
-                self.options[session_id] = option
-            for operation, fault in planned:
-                await self._script_fault(operation, fault)
+                self.sessions.append(quoted.session_id)
+                self.options[quoted.session_id] = quoted.option
+            for waiting in planned:
+                await self._script_fault(waiting)
 
         self.run(step())
 
@@ -396,11 +399,14 @@ class PaymentFlow(RuleBasedStateMachine):
 
     @precondition(lambda self: self.run(self._faults_waiting()) < 2)
     @rule(
-        operation=strategies.sampled_from(OPERATIONS),
-        fault=strategies.sampled_from(FAULTS),
+        planned=strategies.builds(
+            PlannedFault,
+            strategies.sampled_from(OPERATIONS),
+            strategies.sampled_from(FAULTS),
+        )
     )
-    def script_a_fault(self, operation: str, fault: str) -> None:
-        self.run(self._script_fault(operation, fault))
+    def script_a_fault(self, planned: PlannedFault) -> None:
+        self.run(self._script_fault(planned))
 
     @precondition(lambda self: self.network.refuse_next < 2)
     @rule()
@@ -441,10 +447,14 @@ class PaymentFlow(RuleBasedStateMachine):
 
     # --- helpers ---------------------------------------------------------
 
-    async def _script_fault(self, operation: str, fault: str) -> None:
+    async def _script_fault(self, planned: PlannedFault) -> None:
         response = await self.control.post(
             "http://mor/_fake/psp/faults",
-            json={"account": "acct", "operation": operation, "fault": fault},
+            json={
+                "account": "acct",
+                "operation": planned.operation,
+                "fault": planned.fault,
+            },
         )
         assert response.status_code == 204
 

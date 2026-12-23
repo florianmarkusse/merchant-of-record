@@ -133,7 +133,7 @@ def test_many_workers_number_invoices_without_a_gap(database_url: str) -> None:
         await approve_at_the_psp(setup)
         await drain_all_but_invoices(setup)
         for _ in range(INVOICED_ORDERS - 1):
-            session_id, option = await quoted_session(
+            quoted = await quoted_session(
                 setup.url, setup.shop.merchant_id, SGD_PRICE, setup.rng, setup.clock[0]
             )
             paid = Setup(
@@ -142,8 +142,8 @@ def test_many_workers_number_invoices_without_a_gap(database_url: str) -> None:
                 clock=setup.clock,
                 rng=setup.rng,
                 shop=setup.shop,
-                session_id=session_id,
-                option=option,
+                session_id=quoted.session_id,
+                option=quoted.option,
             )
             await approve_at_the_psp(paid)
             await drain_all_but_invoices(paid)

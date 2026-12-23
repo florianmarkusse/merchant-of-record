@@ -77,10 +77,12 @@ async def start_settlement(setup: Setup) -> None:
 
 async def pay_again(setup: Setup) -> Setup:
     """Another session of the same shop, paid by card and drained."""
-    session_id, option = await quoted_session(
+    quoted = await quoted_session(
         setup.url, setup.shop.merchant_id, SGD_PRICE, setup.rng, setup.clock[0]
     )
-    other = dataclasses.replace(setup, session_id=session_id, option=option)
+    other = dataclasses.replace(
+        setup, session_id=quoted.session_id, option=quoted.option
+    )
     await approve_at_the_psp(other)
     await drain(other)
     assert await session_state(other) == "completed"

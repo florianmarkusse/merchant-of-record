@@ -233,7 +233,7 @@ def test_a_subscribed_account_gets_signed_fat_and_thin_pushes(
 ) -> None:
     received: list[httpx2.Request] = []
 
-    async def scenario() -> tuple[str, str]:
+    async def scenario() -> ThinWebhook:
         async with _client(database_url, _receiving(received, [])) as http:
             await http.post(
                 f"{A}/webhooks",
@@ -246,17 +246,16 @@ def test_a_subscribed_account_gets_signed_fat_and_thin_pushes(
                 json={"url": "http://us/hook", "secret": SECRET, "payload": "thin"},
             )
             released = await _release(http, tracking_number)
-        return tracking_number, released.json()["released"][0]["event"]["id"]
+        second_id = released.json()["released"][0]["event"]["id"]
+        return ThinWebhook(second_id, tracking_number)
 
-    tracking_number, second_id = asyncio.run(scenario())
+    notice = asyncio.run(scenario())
     fat, thin = received
     for push in received:
         assert push.headers[SIGNATURE_HEADER] == sign(SECRET, push.content)
     fat_body = msgspec.json.decode(fat.content, type=FatWebhook)
     assert [event.code for event in fat_body.events] == ["picked_up"]
-    assert msgspec.json.decode(thin.content, type=ThinWebhook) == ThinWebhook(
-        second_id, tracking_number
-    )
+    assert msgspec.json.decode(thin.content, type=ThinWebhook) == notice
 
 
 def test_a_push_twice_or_badly_signed_is_sent_as_asked(database_url: str) -> None:
@@ -281,7 +280,7 @@ def test_a_push_twice_or_badly_signed_is_sent_as_asked(database_url: str) -> Non
 def test_a_failed_push_is_pushed_again_on_redelivery(database_url: str) -> None:
     received: list[httpx2.Request] = []
 
-    async def scenario() -> tuple[str, int, int]:
+    async def scenario() -> None:
         async with _client(database_url, _receiving(received, [500])) as http:
             await http.post(
                 f"{A}/webhooks",
@@ -295,19 +294,15 @@ def test_a_failed_push_is_pushed_again_on_redelivery(database_url: str) -> None:
         for entry in released.json()["released"]:
             pushes.append(entry["push"])
         assert pushes == ["failed"] + ["delivered"] * 5
-        return (
-            tracking_number,
-            first.json()["redelivered"],
-            second.json()["redelivered"],
-        )
+        assert first.json()["redelivered"] == 1
+        assert second.json()["redelivered"] == 0
 
-    _, first, second = asyncio.run(scenario())
-    assert (first, second) == (1, 0)
+    asyncio.run(scenario())
     assert received[0].content == received[-1].content
 
 
 def test_tracking_faults_apply_to_the_next_fetches(database_url: str) -> None:
-    async def scenario() -> tuple[int, bool, int]:
+    async def scenario() -> None:
         async with _client(database_url) as http:
             tracking_number = await _book(http)
             await _release(http, tracking_number)
@@ -325,6 +320,8 @@ def test_tracking_faults_apply_to_the_next_fetches(database_url: str) -> None:
             except TimeoutError:
                 timed_out = True
             fine = await http.get(url)
-        return failed.status_code, timed_out, fine.status_code
+        assert failed.status_code == 500
+        assert timed_out
+        assert fine.status_code == 200
 
-    assert asyncio.run(scenario()) == (500, True, 200)
+    asyncio.run(scenario())

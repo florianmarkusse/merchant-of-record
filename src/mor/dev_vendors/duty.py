@@ -118,9 +118,7 @@ class _Formulas:
     tax_formula: str
 
 
-async def _formulas(
-    conn: FakeConnection, destination: str, hs_code: str
-) -> tuple[str, str]:
+async def _formulas(conn: FakeConnection, destination: str, hs_code: str) -> _Formulas:
     row = await fetch_one(
         conn,
         """
@@ -132,8 +130,8 @@ async def _formulas(
         _Formulas,
     )
     if row is None:
-        return DEFAULT_DUTY, DEFAULT_TAX
-    return row.duty_formula, row.tax_formula
+        return _Formulas(DEFAULT_DUTY, DEFAULT_TAX)
+    return row
 
 
 async def handle_ask(
@@ -166,7 +164,8 @@ async def handle_ask(
                 "called_at": clock(),
             },
         )
-        duty, tax = await _formulas(conn, body.destination, body.hs_code)
+        formulas = await _formulas(conn, body.destination, body.hs_code)
+    duty = formulas.duty_formula
     match fault:
         case "timeout_after_work":
             await hang()
@@ -183,7 +182,7 @@ async def handle_ask(
         RatesAnswer(
             hs_code_used=body.hs_code,
             duties=[RateLine(duty, note)],
-            taxes=[RateLine(tax)],
+            taxes=[RateLine(formulas.tax_formula)],
         )
     )
 

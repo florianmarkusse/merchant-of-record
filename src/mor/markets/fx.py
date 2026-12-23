@@ -37,10 +37,11 @@ def rate(market: MarketSet, base: Currency, quote: Currency) -> Fraction | FxMis
     while frontier:
         following: list[Currency] = []
         for currency in frontier:
-            for neighbour, factor in edges.get(currency, []):
+            for edge in edges.get(currency, []):
+                neighbour = edge.to
                 if neighbour in reached:
                     continue
-                reached[neighbour] = reached[currency] * factor
+                reached[neighbour] = reached[currency] * edge.factor
                 if neighbour == quote:
                     return reached[neighbour]
                 following.append(neighbour)
@@ -48,17 +49,23 @@ def rate(market: MarketSet, base: Currency, quote: Currency) -> Fraction | FxMis
     return FxMissing(base, quote)
 
 
-def _edges(market: MarketSet) -> dict[Currency, list[tuple[Currency, Fraction]]]:
+@dataclass(frozen=True)
+class _Edge:
+    to: Currency
+    factor: Fraction  # units of `to` per unit of the edge's start
+
+
+def _edges(market: MarketSet) -> dict[Currency, list[_Edge]]:
     """Each confirmed rate as two edges, sorted by currency for a stable
     search order."""
-    edges: dict[Currency, list[tuple[Currency, Fraction]]] = {}
+    edges: dict[Currency, list[_Edge]] = {}
     for fx in market.fx_rates:
         if fx.status not in USABLE_STATUSES:
             continue
-        edges.setdefault(fx.base, []).append((fx.quote, fx.rate))
-        edges.setdefault(fx.quote, []).append((fx.base, 1 / fx.rate))
+        edges.setdefault(fx.base, []).append(_Edge(fx.quote, fx.rate))
+        edges.setdefault(fx.quote, []).append(_Edge(fx.base, 1 / fx.rate))
     for neighbours in edges.values():
-        neighbours.sort(key=lambda edge: edge[0].value)
+        neighbours.sort(key=lambda edge: edge.to.value)
     return edges
 
 

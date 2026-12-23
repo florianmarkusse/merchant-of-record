@@ -11,6 +11,7 @@ pages; until then the actor is this page, not a person.
 """
 
 import random
+from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import urlencode
 
@@ -69,14 +70,23 @@ class ClassifyForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     hs_code: str
 
 
+@dataclass(frozen=True)
+class SellerCodes:
+    """A merchant and its codes in force."""
+
+    seller: Merchant
+    classifications: dict[MerchantSku, SkuClassification]
+
+
 async def page(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
     async with await connect(database_url, open_connection=open_connection) as conn:
         sellers = await merchants(conn)
-        in_force: list[tuple[Merchant, dict[MerchantSku, SkuClassification]]] = []
+        in_force: list[SellerCodes] = []
         for seller in sellers:
-            in_force.append((seller, await classifications_in_force(conn, seller.id)))
+            codes = await classifications_in_force(conn, seller.id)
+            in_force.append(SellerCodes(seller, codes))
     note = request.query_params.get("note")
     return HTMLResponse(render(in_force, note).markup)
 
@@ -186,19 +196,17 @@ def _table(classifications: dict[MerchantSku, SkuClassification]) -> Html:
     )
 
 
-def render(
-    in_force: list[tuple[Merchant, dict[MerchantSku, SkuClassification]]],
-    note: str | None,
-) -> Html:
+def render(in_force: list[SellerCodes], note: str | None) -> Html:
     sellers: list[Merchant] = []
     sections: list[Child] = []
-    for seller, classifications in in_force:
+    for codes in in_force:
+        seller = codes.seller
         sellers.append(seller)
         sections.append(
             section(
                 {},
                 h2({}, f"{seller.display_name} ({merchant_public_id(seller.id)})"),
-                _table(classifications),
+                _table(codes.classifications),
             )
         )
     return staff_page(

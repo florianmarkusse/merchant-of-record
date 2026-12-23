@@ -67,10 +67,10 @@ def order_status(invoice_number: str | None) -> str:
 def _days(option: StoredOption) -> str:
     if option.transit is None:
         return ""
-    low, high = option.transit
-    if low == high:
-        return f", {low} days"
-    return f", {low}–{high} days"
+    days = option.transit
+    if days.low == days.high:
+        return f", {days.low} days"
+    return f", {days.low}–{days.high} days"
 
 
 def _address(ship_to: Address) -> Html:

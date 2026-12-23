@@ -10,6 +10,7 @@ on. Issued invoices keep the number text they were issued with, so a new
 format never rewrites one.
 """
 
+from dataclasses import dataclass
 from datetime import datetime
 
 from mor.entity import SellingEntity
@@ -26,15 +27,22 @@ SERIES: dict[str, Series] = {
 # Each entity's default series, by `SellingEntity.code`.
 DEFAULT_SERIES: dict[str, str] = {"placeholder": "INV"}
 
-# (entity code, buyer country) -> series, where a country needs its own.
+
+@dataclass(frozen=True)
+class SoldTo:
+    entity: str  # `SellingEntity.code`
+    buyer_country: CountryCode
+
+
+# Where an entity needs a series of its own for a country.
 # None yet (answered 19-Nov-2026: one series per entity until an adviser
 # says otherwise).
-SERIES_BY_COUNTRY: dict[tuple[str, CountryCode], str] = {}
+SERIES_BY_COUNTRY: dict[SoldTo, str] = {}
 
 
 def series_for(entity: SellingEntity, buyer_country: CountryCode) -> str:
     """The one place a series is picked."""
-    country_series = SERIES_BY_COUNTRY.get((entity.code, buyer_country))
+    country_series = SERIES_BY_COUNTRY.get(SoldTo(entity.code, buyer_country))
     if country_series is not None:
         return country_series
     return DEFAULT_SERIES[entity.code]

@@ -118,6 +118,7 @@ candidates = [
     "isoformat-only-in-dates",
     "no-any-annotation",
     "no-fake-in-src",
+    "no-structured-tuple",
     "no-thread-start",
     "no-wildcard-over-closed-set",
     "one-database-connect",
@@ -219,6 +220,10 @@ no-fake-in-src = [
 ]
 isoformat-only-in-dates = [
     "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
+]
+no-structured-tuple = [
+    "tests/echo/test_inbound.py", # goes with the echo flow (6c)
+    "tests/flow/test_echo_flow_fuzz.py", # goes with the echo flow (6c)
 ]
 no-wildcard-over-closed-set = [
     "src/mor/echo/flow.py", # goes with the echo flow (6c)

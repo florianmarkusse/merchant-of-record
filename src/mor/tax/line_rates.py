@@ -27,7 +27,7 @@ from fractions import Fraction
 from typing import Literal
 
 from mor.duties.records import LookupState, StoredAnswer, VendorLookup
-from mor.ids import CountryCode, DutyLookupId, GroupCode, HsCode
+from mor.ids import CountryCode, DutyLookupId, HsCode
 from mor.markets.records import (
     USABLE_STATUSES,
     Charge,
@@ -38,6 +38,7 @@ from mor.markets.records import (
     MarketSet,
     Percent,
     PreferenceCondition,
+    Scope,
 )
 
 
@@ -247,16 +248,15 @@ def _matching_rows(
     is the line's or any, in force on `on`; the destination's own rows, or
     else its groups'."""
     assert line.hs_code is not None
-    places: list[tuple[CountryCode | None, GroupCode | None]] = [(destination, None)]
+    places: list[Scope] = [Scope(destination, None)]
     for group in market.groups:
         if destination in group.members:
-            places.append((None, group.code))
-    for country_code, group_code in places:
+            places.append(Scope(None, group.code))
+    for place in places:
         found: list[HsRate] = []
         for row in market.hs_rates:
             if (
-                row.scope.country == country_code
-                and row.scope.group == group_code
+                row.scope == place
                 and row.charge == charge
                 and line.hs_code.startswith(row.hs_prefix)
                 and row.origin in (None, line.origin)
@@ -299,5 +299,9 @@ def _standard(rows: list[HsRate], line: Line) -> HsRate | None:
     return best
 
 
-def _rank(row: HsRate, line: Line) -> tuple[int, int]:
+# The prefix's length, then 1 for the line's own origin.
+type _Rank = tuple[int, int]
+
+
+def _rank(row: HsRate, line: Line) -> _Rank:
     return (len(row.hs_prefix), 1 if row.origin == line.origin else 0)

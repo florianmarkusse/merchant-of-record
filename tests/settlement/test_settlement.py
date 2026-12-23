@@ -72,10 +72,12 @@ def _wiring(mode: SettlementMode, status: StatusMode = StatusMode.PUSH_FAT) -> W
 
 async def _pay(setup: Setup) -> Setup:
     """Another session of the same shop, paid by card and drained."""
-    session_id, option = await quoted_session(
+    quoted = await quoted_session(
         setup.url, setup.shop.merchant_id, SGD_PRICE, setup.rng, setup.clock[0]
     )
-    other = dataclasses.replace(setup, session_id=session_id, option=option)
+    other = dataclasses.replace(
+        setup, session_id=quoted.session_id, option=quoted.option
+    )
     await approve_at_the_psp(other)
     await drain(other)
     assert await session_state(other) == "completed"
@@ -152,8 +154,13 @@ async def _line_states(setup: Setup) -> list[str]:
         return [row[0] for row in await cur.fetchall()]
 
 
-async def _fees(setup: Setup) -> tuple[int, int]:
-    """The fees the fake kept and the estimates the captures booked."""
+@dataclasses.dataclass(frozen=True)
+class _Fees:
+    kept: int  # by the fake
+    estimated: int  # booked by the captures
+
+
+async def _fees(setup: Setup) -> _Fees:
     async with await connect(setup.url) as conn:
         kept = await one_value(
             conn,
@@ -172,7 +179,7 @@ async def _fees(setup: Setup) -> tuple[int, int]:
             {},
             int,
         )
-    return kept, estimated
+    return _Fees(kept, estimated)
 
 
 @pytest.mark.parametrize("mode", list(SettlementMode))
@@ -199,11 +206,11 @@ def test_a_cut_settles_every_payment_once_and_clears_psp_clearing(
         assert await _exceptions(setup) == []
         assert await _reconciliations(setup) == ["balanced"]
         captured = 3 * (await attempts_of(setup))[0].amount.amount_minor
-        fees, estimates = await _fees(setup)
+        fees = await _fees(setup)
         assert await _balance(setup, PspClearing) == 0
-        assert await _balance(setup, PayoutInTransit) == captured - fees
+        assert await _balance(setup, PayoutInTransit) == captured - fees.kept
         # The estimate cleared, the difference is ours.
-        assert await _balance(setup, PspFeeVariance) == fees - estimates
+        assert await _balance(setup, PspFeeVariance) == fees.kept - fees.estimated
         async with await connect(setup.url) as conn:
             collected = await balance(conn, PspFeeCollected(), Currency.SGD)
         assert collected == Money(0, Currency.SGD)

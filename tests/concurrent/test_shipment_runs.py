@@ -441,7 +441,13 @@ class _Tracked:
     carrier_account_id: CarrierAccountId
 
 
-async def _fetchable(state: _Shipments) -> list[tuple[_Tracked, _Account]]:
+@dataclass(frozen=True)
+class _Fetchable:
+    label: _Tracked
+    account: _Account
+
+
+async def _fetchable(state: _Shipments) -> list[_Fetchable]:
     """Our kept labels on accounts that fetch pages (thin and poll)."""
     async with await open_ours(state.run) as conn:
         async with conn.cursor(row_factory=class_row(_Tracked)) as cur:
@@ -451,22 +457,24 @@ async def _fetchable(state: _Shipments) -> list[tuple[_Tracked, _Account]]:
                 " ORDER BY tracking_number, carrier_account_id"
             )
             tracked = await cur.fetchall()
-    found: list[tuple[_Tracked, _Account]] = []
+    found: list[_Fetchable] = []
     for label in tracked:
         for account in state.accounts:
             if (
                 account.id == label.carrier_account_id
                 and account.mode != CarrierTrackingMode.PUSH_FAT
             ):
-                found.append((label, account))
+                found.append(_Fetchable(label, account))
     return found
 
 
-async def _fetch_page(state: _Shipments, label: _Tracked, account: _Account) -> None:
+async def _fetch_page(state: _Shipments, chosen: _Fetchable) -> None:
     """A kept label's events fetched by its tracking number, as
     `carrier_poll` will (6b step 5) on a poll and on a thin notice."""
+    account = chosen.account
     page = await state.control.get(
-        f"{account.base}/tracking", params={"tracking_number": label.tracking_number}
+        f"{account.base}/tracking",
+        params={"tracking_number": chosen.label.tracking_number},
     )
     assert page.status_code == 200, page.text
     async with await open_ours(state.run) as conn, transaction(conn):
@@ -558,8 +566,7 @@ async def _act(state: _Shipments, action: str) -> None:
         case "a page fetched":
             fetchable = await _fetchable(state)
             if fetchable:
-                label, account = rng.choice(fetchable)
-                await _fetch_page(state, label, account)
+                await _fetch_page(state, rng.choice(fetchable))
         case "a fault scripted":
             await _a_fault_is_scripted(state)
         case "a connection refused":
@@ -666,8 +673,8 @@ async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
     # What the carrier said reaches us: pushes that failed are sent again,
     # and every kept label's page is fetched.
     await _redeliver(state)
-    for label, account in await _fetchable(state):
-        await _fetch_page(state, label, account)
+    for fetchable in await _fetchable(state):
+        await _fetch_page(state, fetchable)
     await drain(state.run, 3)
 
 
@@ -762,7 +769,7 @@ async def _one_run(seed: int) -> ShipmentRun:
         for _ in range(SESSIONS):
             refuse = rng.randrange(4) == 3
             _, service = rng.choice(CARRIERS)
-            session_id, option = await quoted_session(
+            quoted = await quoted_session(
                 TEST_URL,
                 shop.merchant_id,
                 SGD_PRICE,
@@ -771,7 +778,9 @@ async def _one_run(seed: int) -> ShipmentRun:
                 buyer=REFUSED_ADDRESS if refuse else SG_ADDRESS,
                 service=service,
             )
-            sessions.append(_Session(id=session_id, option=option, refused=refuse))
+            sessions.append(
+                _Session(id=quoted.session_id, option=quoted.option, refused=refuse)
+            )
         state = _Shipments(
             run=run,
             network=wired.network,

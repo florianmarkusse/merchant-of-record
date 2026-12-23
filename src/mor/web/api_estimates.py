@@ -95,7 +95,7 @@ def estimate_out(quote: Quote) -> bytes:
             parts.append(_part(part))
         transit: TransitOut | None = None
         if option.transit_days is not None:
-            transit = TransitOut(option.transit_days[0], option.transit_days[1])
+            transit = TransitOut(option.transit_days.low, option.transit_days.high)
         options.append(
             OptionOut(
                 key=option.key,

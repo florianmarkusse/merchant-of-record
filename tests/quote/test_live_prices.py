@@ -164,11 +164,11 @@ def test_a_carrier_price_in_another_currency_is_converted_and_rounded_up() -> No
 
 
 def test_not_served_or_an_unread_answer_leaves_the_option_out() -> None:
-    cases: tuple[tuple[PriceState, NotOfferedReason], ...] = (
-        (PriceState.NOT_SERVED, NotOfferedReason.CARRIER_NOT_SERVED),
-        (PriceState.NEEDS_PERSON, NotOfferedReason.CARRIER_NEEDS_PERSON),
-    )
-    for state, reason in cases:
+    reasons = {
+        PriceState.NOT_SERVED: NotOfferedReason.CARRIER_NOT_SERVED,
+        PriceState.NEEDS_PERSON: NotOfferedReason.CARRIER_NEEDS_PERSON,
+    }
+    for state, reason in reasons.items():
         held = _held(state=state, price=None)
         result = build_quote(live_market(), _request(10000), {}, {TO_SG: held})
         assert isinstance(result, Quote), result

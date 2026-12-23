@@ -287,7 +287,7 @@ def test_a_double_pay_makes_one_attempt(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         waited = 0
         for _ in range(DOUBLE_PAYS):
-            session_id, option = await quoted_session(
+            quoted = await quoted_session(
                 setup.url, setup.shop.merchant_id, SGD_PRICE, setup.rng
             )
             race = new_race(turns_from(setup.rng))
@@ -300,8 +300,8 @@ def test_a_double_pay_makes_one_attempt(database_url: str) -> None:
                     open_connection=race.open_connection,
                     open_at_fakes=race.open_at_fakes,
                 ),
-                session_id=session_id,
-                option=option,
+                session_id=quoted.session_id,
+                option=quoted.option,
             )
 
             async def press_pay(pressed: Setup = racing) -> None:

@@ -124,7 +124,7 @@ def test_invoice_numbers_run_on_across_orders_and_a_redelivery_takes_none(
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain(setup)
-        second_id, option = await quoted_session(
+        quoted = await quoted_session(
             setup.url, setup.shop.merchant_id, SGD_PRICE, setup.rng, setup.clock[0]
         )
         second = Setup(
@@ -133,8 +133,8 @@ def test_invoice_numbers_run_on_across_orders_and_a_redelivery_takes_none(
             clock=setup.clock,
             rng=setup.rng,
             shop=setup.shop,
-            session_id=second_id,
-            option=option,
+            session_id=quoted.session_id,
+            option=quoted.option,
         )
         await approve_at_the_psp(second)
         await drain(second)

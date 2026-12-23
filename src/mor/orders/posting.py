@@ -22,6 +22,7 @@ conversion's rounding sits in `fx_position`.
 """
 
 import random
+from dataclasses import dataclass
 from datetime import datetime
 
 from mor.audit import Actor
@@ -96,6 +97,12 @@ def _account_of(
                     raise AssertionError(f"{part.kind} part without a collector")
 
 
+@dataclass(frozen=True)
+class _Balance:
+    account: Account
+    currency: Currency
+
+
 def capture_entry(
     attempt_id: PaymentAttemptId,
     quote: MadeQuote,
@@ -114,10 +121,10 @@ def capture_entry(
     zero sums are left out (the ledger refuses a zero line)."""
     option = quote.options[option_no]
     currency = quote.currency
-    sums: dict[tuple[Account, Currency], int] = {}
+    sums: dict[_Balance, int] = {}
 
     def post(account: Account, amount: Money) -> None:
-        key = (account, amount.currency)
+        key = _Balance(account, amount.currency)
         sums[key] = sums.get(key, 0) + amount.amount_minor
 
     post(
@@ -141,9 +148,9 @@ def capture_entry(
             Money(-exact.amount_minor, exact.currency),
         )
     entry_lines: list[Line] = []
-    for (account, line_currency), amount in sums.items():
+    for balance, amount in sums.items():
         if amount != 0:
-            entry_lines.append(Line(account, Money(amount, line_currency)))
+            entry_lines.append(Line(balance.account, Money(amount, balance.currency)))
     return build_entry(
         capture_key(attempt_id),
         f"capture of payment attempt {attempt_id}",

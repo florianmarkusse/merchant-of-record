@@ -99,7 +99,7 @@ def smoke(
     _run("python", "-m", "mor.markets.load", "--write")
     # The pages' scripts and the fake PSP's, from ts/.
     subprocess.run(["npx", "tsc"], cwd=REPO, check=True)
-    started: list[tuple[subprocess.Popen[bytes], Path]] = []
+    started: list[subprocess.Popen[bytes]] = []
     try:
         for name, module, ready in (
             ("server", "mor.web.serve", "Application startup complete"),
@@ -114,14 +114,14 @@ def smoke(
                     stdout=out,
                     stderr=subprocess.STDOUT,
                 )
-            started.append((process, log))
+            started.append(process)
             _wait_for(log, ready, process)
         seeded = _run("python", "-m", "mor.seed")
         found = re.search(r"API key \(shown once\): (\S+)", seeded)
         assert found is not None, seeded
         yield Smoke(SELF_URL, found.group(1))
     finally:
-        for process, _ in started:
+        for process in started:
             process.terminate()
-        for process, _ in started:
+        for process in started:
             process.wait(timeout=10)

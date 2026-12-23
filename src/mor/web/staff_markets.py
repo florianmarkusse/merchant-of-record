@@ -26,7 +26,6 @@ vendor or a carrier (through the outbox, never from the handler).
 import random
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from fractions import Fraction
 from urllib.parse import urlencode
 
 import msgspec
@@ -103,6 +102,7 @@ from mor.web.staff_quote_html import (
     PAGE,
     Ask,
     QuoteView,
+    ReferenceRate,
     chosen_option,
     render_quote_page,
 )
@@ -251,7 +251,7 @@ async def quote_page(
     if isinstance(order, dict):
         errors = order
     quote: QuoteResult | None = None
-    references: tuple[tuple[Currency, Fraction], ...] = ()
+    references: tuple[ReferenceRate, ...] = ()
     why: Explained | None = None
     ask: Ask | None = None
     no_account: set[CarrierCode] = set()
@@ -282,10 +282,6 @@ async def quote_page(
     if "go" in request.query_params:
         # Quote was pressed: also mark what a quote still needs.
         errors = _missing(fields, quote) | errors
-    categories: list[tuple[str, str]] = []
-    if market is not None:
-        for category in market.categories:
-            categories.append((category.category, category.label))
     back = PAGE
     if request.url.query:
         back = f"{PAGE}?{request.url.query}"
@@ -295,7 +291,7 @@ async def quote_page(
     view = QuoteView(
         countries=_researched(market),
         origins=origins,
-        categories=categories,
+        categories=() if market is None else market.categories,
         fields=fields,
         errors=errors,
         on=on,
@@ -345,18 +341,16 @@ async def data_page(
 REFERENCE_CURRENCIES = (Currency.USD, Currency.EUR)
 
 
-def _references(
-    market: MarketSet, currency: Currency
-) -> tuple[tuple[Currency, Fraction], ...]:
+def _references(market: MarketSet, currency: Currency) -> tuple[ReferenceRate, ...]:
     """Units of each reference currency per unit of the quote's, where the
     load has a confirmed rate; none for the quote's own currency."""
-    found: list[tuple[Currency, Fraction]] = []
+    found: list[ReferenceRate] = []
     for reference in REFERENCE_CURRENCIES:
         if reference == currency:
             continue
         per_unit = mor.markets.fx.rate(market, currency, reference)
         if not isinstance(per_unit, FxMissing):
-            found.append((reference, per_unit))
+            found.append(ReferenceRate(reference, per_unit))
     return tuple(found)
 
 

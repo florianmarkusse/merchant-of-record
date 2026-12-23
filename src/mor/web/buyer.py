@@ -35,7 +35,7 @@ from mor.checkout.sessions import read_address, session_by_id
 from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.ids import CheckoutSessionId, CountryCode
-from mor.markets.records import MarketSet, MarketStatus
+from mor.markets.records import Country, MarketSet, MarketStatus
 from mor.markets.rules import Open, country_rules
 from mor.markets.store import market_in_force
 from mor.merchants.records import KybState
@@ -110,14 +110,15 @@ def countries_for(
     return frozenset(found)
 
 
-def _country_names(
+def _open_countries(
     market: MarketSet, countries: frozenset[CountryCode]
-) -> tuple[tuple[str, str], ...]:
-    named: list[tuple[str, str]] = []
+) -> tuple[Country, ...]:
+    """The open ones of `countries`, by name."""
+    named: list[Country] = []
     for country in market.countries:
         if country.iso2 in countries and country.status == MarketStatus.OPEN:
-            named.append((str(country.iso2), country.name))
-    named.sort(key=lambda pair: pair[1])
+            named.append(country)
+    named.sort(key=lambda country: country.name)
     return tuple(named)
 
 
@@ -166,7 +167,7 @@ async def _view(
         session=session,
         public_id=session_public_id(session.id),
         merchant_name=seller.display_name,
-        countries=_country_names(market, countries_for(market, session, now)),
+        countries=_open_countries(market, countries_for(market, session, now)),
         values=values,
         errors=errors or {},
         notice=notice,
@@ -218,12 +219,12 @@ def with_session_id(url: str, session_id: CheckoutSessionId) -> str:
     """The merchant's return URL with our `session_id` set in its query; any
     other query and the fragment are kept."""
     parts = urlsplit(url)
-    query: list[tuple[str, str]] = []
+    query: list[str] = []
     for name, value in parse_qsl(parts.query, keep_blank_values=True):
         if name != "session_id":
-            query.append((name, value))
-    query.append(("session_id", session_public_id(session_id)))
-    return urlunsplit(parts._replace(query=urlencode(query)))
+            query.append(urlencode({name: value}))
+    query.append(urlencode({"session_id": session_public_id(session_id)}))
+    return urlunsplit(parts._replace(query="&".join(query)))
 
 
 async def _landing(

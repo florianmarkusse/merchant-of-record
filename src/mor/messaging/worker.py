@@ -24,6 +24,7 @@ from messaging_kit.outcome import Failed, Ran, RunResult, Skipped
 from messaging_kit.timing import idle_wait
 from postgresql_kit.connection import transaction
 from watchfiles import PythonFilter
+from watchfiles.main import FileChange
 
 from mor.config import Environment, Settings, load_settings
 from mor.db.connect import Connection, connect
@@ -178,7 +179,7 @@ def _run(settings: Settings) -> None:
         pass
 
 
-def _reloading(changes: set[tuple[watchfiles.Change, str]]) -> None:
+def _reloading(changes: set[FileChange]) -> None:
     paths: list[str] = []
     for _change, path in changes:
         paths.append(Path(path).relative_to(SOURCE).as_posix())

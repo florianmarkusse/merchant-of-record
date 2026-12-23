@@ -36,8 +36,8 @@ ALLOWED_FLOATS: Final = MappingProxyType[str, str](
 
 def test_migrated_schema_holds_storage_rules(database_url: str) -> None:
     expected_enums: list[ExpectedEnum] = []
-    for name, enum in DATABASE_ENUMS:
-        expected_enums.append(ExpectedEnum(name=name, values=enum))
+    for enum in DATABASE_ENUMS:
+        expected_enums.append(ExpectedEnum(name=enum.name, values=enum.members))
 
     async def body() -> None:
         async with await connect(database_url) as conn:

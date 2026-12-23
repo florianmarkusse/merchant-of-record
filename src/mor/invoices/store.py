@@ -43,29 +43,28 @@ from mor.orders.store import LockedOrder
 ACTOR = Actor(ActorKind.SYSTEM, "invoice_issue")
 
 
-async def _take_number(conn: Connection, code: str) -> tuple[Series, int]:
+async def _take_number(conn: Connection, series: Series) -> int:
     """The series' next number, under its counter row's lock until the
     caller's transaction ends: a rollback gives the number back. The row is
     made on the series' first use; a conflict means it exists already."""
-    series = SERIES[code]
     await conn.execute(
         """
         INSERT INTO invoice_series (code, next_number) VALUES (%(code)s, 1)
         ON CONFLICT (code) DO NOTHING
         """,
-        {"code": code},
+        {"code": series.code},
     )
     number = await one_value(
         conn,
         "SELECT next_number FROM invoice_series WHERE code = %(code)s FOR UPDATE",
-        {"code": code},
+        {"code": series.code},
         int,
     )
     await conn.execute(
         "UPDATE invoice_series SET next_number = next_number + 1 WHERE code = %(code)s",
-        {"code": code},
+        {"code": series.code},
     )
-    return series, number
+    return number
 
 
 async def issue_invoice(
@@ -90,7 +89,8 @@ async def issue_invoice(
         total += line.amount_minor
     option = quote.options[order.option_no]
     assert total == option.total_minor, (total, option.total_minor)
-    series, number = await _take_number(conn, series_for(ENTITY, address.country))
+    series = SERIES[series_for(ENTITY, address.country)]
+    number = await _take_number(conn, series)
     registration = registration_for(ENTITY, address.country)
     invoice_id = InvoiceId(new_uuid7(now, rng))
     await conn.execute(

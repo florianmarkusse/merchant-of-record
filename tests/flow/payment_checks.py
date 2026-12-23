@@ -653,6 +653,14 @@ class _CrashBeforeCommit(Exception):
     """Ends a local step's transaction the way a crash would: unfinished."""
 
 
+@dataclass(frozen=True)
+class PlannedFault:
+    """A fault waiting at a fake for its operation's next call."""
+
+    operation: str
+    fault: str
+
+
 async def crash_in_a_local_step(
     candidate: Candidate,
     now: datetime,

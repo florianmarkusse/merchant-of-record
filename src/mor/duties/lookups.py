@@ -397,13 +397,17 @@ async def _set_state(
     )
 
 
-async def _market_in_force(
-    conn: Connection,
-) -> tuple[MarketLoadId, MarketSet] | None:
+@dataclass(frozen=True)
+class _MarketInForce:
+    load_id: MarketLoadId
+    market: MarketSet
+
+
+async def _market_in_force(conn: Connection) -> _MarketInForce | None:
     load = await latest_load(conn)
     if load is None:
         return None
-    return load.id, await read_market(conn, load.id)
+    return _MarketInForce(load.id, await read_market(conn, load.id))
 
 
 async def _store_answers(
@@ -422,9 +426,9 @@ async def _store_answers(
         own_rate: Fraction | None = None
         own_line_no: int | None = None
         if in_force is not None:
-            load_id, market = in_force
+            load_id = in_force.load_id
             own = own_standard_row(
-                market, lookup.destination, rate.charge, line, now.date()
+                in_force.market, lookup.destination, rate.charge, line, now.date()
             )
             if own is not None:
                 own_rate = own.rate

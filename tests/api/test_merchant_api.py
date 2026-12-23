@@ -153,6 +153,12 @@ def _error(response: httpx2.Response) -> dict[str, str | None]:
     return error
 
 
+@dataclass(frozen=True)
+class _Answer:
+    status: int
+    content: bytes
+
+
 def test_every_failed_authentication_gets_the_same_answer(
     database_url: str, rng: random.Random
 ) -> None:
@@ -167,7 +173,7 @@ def test_every_failed_authentication_gets_the_same_answer(
         parts = shop.key.split("_")
         wrong_secret = "_".join(parts[:3] + ["a" * len(parts[3])])
         unknown_id = "_".join(parts[:2] + ["aaaaaaaaaaaaa", parts[3]])
-        answers: list[tuple[int, bytes]] = []
+        answers: list[_Answer] = []
         for key in (
             None,
             "nonsense",
@@ -179,11 +185,10 @@ def test_every_failed_authentication_gets_the_same_answer(
             response = await _call(
                 database_url, "GET", f"/v1/checkout_sessions/cs_{'0' * 32}", key, rng
             )
-            answers.append((response.status_code, response.content))
+            answers.append(_Answer(response.status_code, response.content))
         assert len(set(answers)) == 1, answers
-        status, content = answers[0]
-        assert status == 401
-        error_code = get_nested_safe(loads(content), ["error", "code"])
+        assert answers[0].status == 401
+        error_code = get_nested_safe(loads(answers[0].content), ["error", "code"])
         assert error_code == "authentication_failed"
 
     asyncio.run(body())
@@ -356,51 +361,66 @@ def test_a_request_we_were_not_ready_for_leaves_its_key_free(
     asyncio.run(body())
 
 
+@dataclass(frozen=True, kw_only=True)
+class _BadRequest:
+    sent: object
+    key: str | None
+    code: str
+    param: str | None
+
+
 def test_bad_requests_name_what_is_wrong(database_url: str, rng: random.Random) -> None:
     async def body() -> None:
         shop = await _shop(database_url, rng, quote_market())
-        cases: list[tuple[object, str | None, str, str | None]] = [
-            (SESSION, None, "idempotency_key_missing", None),
-            (b"{not json", "k", "invalid_body", None),
-            (
-                SESSION | {"lines": [LINE | {"quantity": 0}]},
-                "k",
-                "invalid_field",
-                "lines[0].quantity",
+        cases = [
+            _BadRequest(
+                sent=SESSION, key=None, code="idempotency_key_missing", param=None
             ),
-            (
-                SESSION | {"lines": [LINE | {"tax_behavior": "inclusive"}]},
-                "k",
-                "invalid_field",
-                "lines[0]",
+            _BadRequest(sent=b"{not json", key="k", code="invalid_body", param=None),
+            _BadRequest(
+                sent=SESSION | {"lines": [LINE | {"quantity": 0}]},
+                key="k",
+                code="invalid_field",
+                param="lines[0].quantity",
             ),
-            (
-                SESSION
+            _BadRequest(
+                sent=SESSION | {"lines": [LINE | {"tax_behavior": "inclusive"}]},
+                key="k",
+                code="invalid_field",
+                param="lines[0]",
+            ),
+            _BadRequest(
+                sent=SESSION
                 | {
                     "lines": [
                         LINE | {"unit_price": {"amount_minor": 1, "currency": "XYZ"}}
                     ]
                 },
-                "k",
-                "currency_not_supported",
-                "lines[0].unit_price",
+                key="k",
+                code="currency_not_supported",
+                param="lines[0].unit_price",
             ),
-            (SESSION | {"lines": []}, "k", "invalid_field", "lines"),
+            _BadRequest(
+                sent=SESSION | {"lines": []},
+                key="k",
+                code="invalid_field",
+                param="lines",
+            ),
         ]
-        for request, key, code, param in cases:
+        for case in cases:
             response = await _call(
                 database_url,
                 "POST",
                 "/v1/checkout_sessions",
                 shop.key,
                 rng,
-                request,
-                key,
+                case.sent,
+                case.key,
             )
-            assert response.status_code == 400, (code, response.text)
+            assert response.status_code == 400, (case.code, response.text)
             error = _error(response)
             assert error["type"] == "invalid_request"
-            assert (error["code"], error["param"]) == (code, param), error
+            assert (error["code"], error["param"]) == (case.code, case.param), error
         assert (
             await count_rows(database_url, "SELECT count(*) FROM checkout_session") == 0
         )

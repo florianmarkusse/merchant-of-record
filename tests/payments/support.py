@@ -166,6 +166,12 @@ async def make_shop(
     return Shop(seller.id, account)
 
 
+@dataclass(frozen=True)
+class QuotedSession:
+    session_id: CheckoutSessionId
+    option: str  # an option's key
+
+
 async def quoted_session(
     url: str,
     merchant_id: MerchantId,
@@ -175,7 +181,7 @@ async def quoted_session(
     after_payment: AfterPayment = AfterPayment.OUR_PAGE,
     buyer: dict[str, str] = SG_ADDRESS,
     service: ServiceCode | None = None,
-) -> tuple[CheckoutSessionId, str]:
+) -> QuotedSession:
     """A session quoted for a Singapore address (`buyer`'s form fields):
     its id and the key of `service`'s option, or of the cheapest."""
     async with await connect(url) as conn:
@@ -206,10 +212,10 @@ async def quoted_session(
         quote = await read_quote(conn, quoted.quote_id)
     assert isinstance(quote, MadeQuote), quote
     if service is None:
-        return session.id, quote.options[0].key
+        return QuotedSession(session.id, quote.options[0].key)
     for option in quote.options:
         if option.service == service:
-            return session.id, option.key
+            return QuotedSession(session.id, option.key)
     raise AssertionError(f"no option for {service}: {quote.options}")
 
 
@@ -251,7 +257,7 @@ async def with_setup(
     wired = wire(url, lambda: clock[0], lambda: rng)
     try:
         shop = await make_shop(url, wired.control, wiring, rng)
-        session_id, option = await quoted_session(
+        quoted = await quoted_session(
             url, shop.merchant_id, price, rng, NOW, after_payment, buyer
         )
         await body(
@@ -261,8 +267,8 @@ async def with_setup(
                 clock=clock,
                 rng=rng,
                 shop=shop,
-                session_id=session_id,
-                option=option,
+                session_id=quoted.session_id,
+                option=quoted.option,
             )
         )
     finally:

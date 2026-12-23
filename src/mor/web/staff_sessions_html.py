@@ -144,8 +144,8 @@ def _made(quote: MadeQuote) -> Html:
             )
         )
     notes: list[Child] = []
-    for key, reason in quote.not_offered:
-        notes.append(li({}, f"{key}: not offered ({reason})"))
+    for left_out in quote.not_offered:
+        notes.append(li({}, f"{left_out.key}: not offered ({left_out.reason})"))
     for placeholder in quote.placeholders:
         notes.append(li({}, f"placeholder: {placeholder}"))
     return div(

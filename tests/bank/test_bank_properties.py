@@ -6,6 +6,7 @@ reading the bank's decimals exactly."""
 
 import random
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
 import msgspec
@@ -116,10 +117,14 @@ _texts = strategies.text(
 )
 
 
+@dataclass(frozen=True)
+class _Books:
+    unmatched_credits: list[UnmatchedCredit]
+    payouts: list[UnmatchedPayout]
+
+
 @strategies.composite
-def _books(
-    draw: strategies.DrawFn,
-) -> tuple[list[UnmatchedCredit], list[UnmatchedPayout]]:
+def _books(draw: strategies.DrawFn) -> _Books:
     """Payouts with distinct ids; credits whose texts name some of them, or
     parts of them, or nothing."""
     payout_ids = draw(strategies.lists(_ids, max_size=5, unique=True))
@@ -141,14 +146,15 @@ def _books(
         credits_drawn.append(
             UnmatchedCredit(BankEntryId(uuid.UUID(int=100 + number)), " ".join(words))
         )
-    return credits_drawn, payouts
+    return _Books(credits_drawn, payouts)
 
 
 @given(books=_books())
 def test_a_pair_is_a_whole_reference_with_one_candidate_on_each_side(
-    books: tuple[list[UnmatchedCredit], list[UnmatchedPayout]],
+    books: _Books,
 ) -> None:
-    unmatched_credits, payouts = books
+    unmatched_credits = books.unmatched_credits
+    payouts = books.payouts
     found = pairs(unmatched_credits, payouts)
     names: dict[BankEntryId, frozenset[str]] = {}
     for unmatched in unmatched_credits:

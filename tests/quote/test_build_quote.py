@@ -25,6 +25,7 @@ from mor.quote.build import (
     QuoteLine,
     QuoteRequest,
     QuoteResult,
+    TransitDays,
     VendorAsk,
     build_quote,
 )
@@ -108,7 +109,7 @@ def test_an_order_above_the_border_limit_adds_tax_and_the_duty_paid_fee() -> Non
         "eco_card", NotOfferedReason.NOT_DUTY_PAID, "something is due at the border"
     ) in (quote.not_offered)
     [option] = quote.options
-    assert option.transit_days == (1, 3)
+    assert option.transit_days == TransitDays(1, 3)
     assert option.fuel_stale_since == date(2026, 11, 15)
 
 

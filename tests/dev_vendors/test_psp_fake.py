@@ -107,7 +107,7 @@ def test_a_push_goes_out_once_its_news_is_committed(database_url: str) -> None:
         # Refused the first time, so the redelivery has one to send.
         return httpx2.Response(500 if len(seen) == 2 else 200)
 
-    async def scenario() -> tuple[str, int]:
+    async def scenario() -> None:
         outgoing = httpx2.AsyncClient(transport=httpx2.MockTransport(receive))
         app = make_app(
             database_url,
@@ -154,7 +154,8 @@ def test_a_push_goes_out_once_its_news_is_committed(database_url: str) -> None:
         push = await _committed(
             database_url, "SELECT push::text FROM fake_vendor.psp_fake_event"
         )
-        return push, again.json()["redelivered"]
+        assert push == "delivered"
+        assert again.json()["redelivered"] == 1
 
-    assert asyncio.run(scenario()) == ("delivered", 1)
+    asyncio.run(scenario())
     assert seen == ["captured", "failed", "captured", "failed"]

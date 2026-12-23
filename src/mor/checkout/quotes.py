@@ -27,7 +27,7 @@ from mor.markets.records import Collector, ServiceTier, Standing
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.money.rounding import RoundingMode
-from mor.quote.build import Part, Quote
+from mor.quote.build import Part, Quote, TransitDays
 from mor.quote.groups import PartKind
 from mor.quote.refusals import RefusalCode
 from mor.quote.shipping import NotOfferedReason
@@ -39,10 +39,18 @@ class StoredOption:
     service: ServiceCode
     service_name: str
     tier: ServiceTier
-    transit: tuple[int, int] | None
+    transit: TransitDays | None
     total_minor: int
     standing: Standing
     parts: tuple[Part, ...]  # shipping, then duties and taxes
+
+
+@dataclass(frozen=True)
+class StoredNotOffered:
+    """A route left out of the quote."""
+
+    key: str  # the route's: its card, or `live:<service>`
+    reason: NotOfferedReason
 
 
 @dataclass(frozen=True)
@@ -65,7 +73,7 @@ class MadeQuote:
     goods: tuple[Part, ...]  # each line's price, then the fees
     options: tuple[StoredOption, ...]  # cheapest first
     placeholders: tuple[str, ...]
-    not_offered: tuple[tuple[str, NotOfferedReason], ...]  # (key, reason)
+    not_offered: tuple[StoredNotOffered, ...]
     inputs: QuoteInputs
 
 
@@ -120,9 +128,9 @@ def stored_from(
                 parts=tuple(parts),
             )
         )
-    not_offered: list[tuple[str, NotOfferedReason]] = []
+    not_offered: list[StoredNotOffered] = []
     for refused in quote.not_offered:
-        not_offered.append((refused.key, refused.reason))
+        not_offered.append(StoredNotOffered(refused.key, refused.reason))
     return MadeQuote(
         id=quote_id,
         session_id=session_id,
@@ -197,7 +205,8 @@ async def store_made(conn: Connection, made: MadeQuote) -> None:
         transit_min: int | None = None
         transit_max: int | None = None
         if option.transit is not None:
-            transit_min, transit_max = option.transit
+            transit_min = option.transit.low
+            transit_max = option.transit.high
         await conn.execute(
             """
             INSERT INTO quote_option
@@ -228,13 +237,13 @@ async def store_made(conn: Connection, made: MadeQuote) -> None:
             """,
             (made.id, placeholder_no, placeholder),
         )
-    for not_offered_no, (key, reason) in enumerate(made.not_offered):
+    for not_offered_no, left_out in enumerate(made.not_offered):
         await conn.execute(
             """
             INSERT INTO quote_not_offered (quote_id, not_offered_no, key, reason)
             VALUES (%s, %s, %s, %s)
             """,
-            (made.id, not_offered_no, key, reason),
+            (made.id, not_offered_no, left_out.key, left_out.reason),
         )
     for lookup_id in made.inputs.duty_lookups:
         await conn.execute(
@@ -293,12 +302,6 @@ class _QuoteRow:
     valid_until: datetime | None
     refusal_code: str | None
     refusal_message: str | None
-
-
-@dataclass(frozen=True)
-class _NotOfferedRow:
-    key: str
-    reason: NotOfferedReason
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -422,9 +425,9 @@ async def read_quote(conn: Connection, quote_id: QuoteId) -> StoredQuote | None:
             )
     options: list[StoredOption] = []
     for option_row in option_rows:
-        transit: tuple[int, int] | None = None
+        transit: TransitDays | None = None
         if option_row.transit_min is not None and option_row.transit_max is not None:
-            transit = (option_row.transit_min, option_row.transit_max)
+            transit = TransitDays(option_row.transit_min, option_row.transit_max)
         options.append(
             StoredOption(
                 key=option_row.key,
@@ -447,7 +450,7 @@ async def read_quote(conn: Connection, quote_id: QuoteId) -> StoredQuote | None:
     placeholders: list[str] = []
     for placeholder in placeholder_rows:
         placeholders.append(placeholder.key)
-    async with conn.cursor(row_factory=class_row(_NotOfferedRow)) as cur:
+    async with conn.cursor(row_factory=class_row(StoredNotOffered)) as cur:
         await cur.execute(
             """
             SELECT key, reason FROM quote_not_offered
@@ -455,10 +458,7 @@ async def read_quote(conn: Connection, quote_id: QuoteId) -> StoredQuote | None:
             """,
             (quote_id,),
         )
-        not_offered_rows = await cur.fetchall()
-    not_offered: list[tuple[str, NotOfferedReason]] = []
-    for not_offered_row in not_offered_rows:
-        not_offered.append((not_offered_row.key, not_offered_row.reason))
+        not_offered = await cur.fetchall()
     async with conn.cursor(row_factory=class_row(_QuoteInputRow)) as cur:
         await cur.execute(
             """

@@ -137,6 +137,14 @@ class Part:
     source: str  # where the number came from, for a person
 
 
+@dataclass(frozen=True)
+class TransitDays:
+    """Business days door to door."""
+
+    low: int
+    high: int
+
+
 @dataclass(frozen=True, kw_only=True)
 class ShippingOption:
     key: str  # the route's: its card, or `live:<service>`
@@ -145,7 +153,7 @@ class ShippingOption:
     service: ServiceCode
     service_name: str
     tier: ServiceTier
-    transit_days: tuple[int, int] | None
+    transit_days: TransitDays | None
     parts: tuple[Part, ...]  # shipping, then duties and taxes
     total: Money  # the quote's goods parts plus these
     fuel_stale_since: date | None
@@ -448,7 +456,7 @@ def _option(
     total = sum(_rounded(goods_parts)) + sum(_rounded(parts))
     transit = None
     if offer.transit is not None:
-        transit = (offer.transit.days_min, offer.transit.days_max)
+        transit = TransitDays(offer.transit.days_min, offer.transit.days_max)
     return ShippingOption(
         key=key,
         rate_card=offer.route.rate_card,
@@ -491,22 +499,23 @@ def _charges(
             question = RateQuestion(request.destination, line.origin, line.hs_code)
         lookup = lookups.get(question) if question is not None else None
 
-        due: list[tuple[Charge, LandedRate]] = []
+        due: list[LandedRate] = []
         if isinstance(line_paths.duty, BorderPaid):
-            due.append((Charge.DUTY, line_paths.duty.rate))
+            due.append(line_paths.duty.rate)
         for row in line_paths.other_border:
             if row.charge in (Charge.ADDITIONAL_DUTY, Charge.FEE):
-                due.append((row.charge, row))
+                due.append(row)
         match line_paths.indirect_tax:
             case BorderPaid(rate=row) | SellerCollected(rate=row):
-                due.append((Charge.IMPORT_TAX, row))
+                due.append(row)
             case NotDue():
                 pass
         for row in line_paths.other_border:
             if row.charge == Charge.OTHER_TAX:
-                due.append((row.charge, row))
+                due.append(row)
 
-        for charge, row in due:
+        for row in due:
+            charge = row.charge
             if isinstance(row.amount, PerParcel) and row.line_no in parcel_rows:
                 continue
             priced = _charge(

@@ -52,7 +52,7 @@ from html_builder import (
 from mor.carriers.records import PriceQuestion
 from mor.ids import CarrierCode
 from mor.markets.fx import FxMissing
-from mor.markets.records import Collector, Country, Standing
+from mor.markets.records import Category, Collector, Country, Standing
 from mor.markets.rules import (
     Closed,
     NotListed,
@@ -100,11 +100,19 @@ class Ask:
     has_account: bool
 
 
+@dataclass(frozen=True)
+class ReferenceRate:
+    """Units of a reference currency per unit of the quote's currency."""
+
+    currency: Currency
+    per_unit: Fraction
+
+
 @dataclass(frozen=True, kw_only=True)
 class QuoteView:
     countries: list[Country]  # researched ones, for the country list
     origins: list[Country]  # every country in the file, for "Made in"
-    categories: list[tuple[str, str]]  # (category, label)
+    categories: tuple[Category, ...]
     fields: dict[str, str]  # the form as entered
     errors: dict[str, str]  # per field: what is wrong with it
     on: date
@@ -114,10 +122,9 @@ class QuoteView:
     ask: Ask | None
     asked: bool  # the vendor or a carrier was just asked from this page
     back: str  # this page's URL, to come back to after a POST
-    # Units of each reference currency per unit of the quote's currency,
-    # from the load's exchange rates: amounts shown beside the quote's own,
+    # From the load's exchange rates: amounts shown beside the quote's own,
     # for reading only.
-    references: tuple[tuple[Currency, Fraction], ...]
+    references: tuple[ReferenceRate, ...]
     # Carriers a live route needs a price from but this environment has no
     # account for: nothing can be asked.
     carriers_without_account: frozenset[CarrierCode] = frozenset()
@@ -173,16 +180,24 @@ NOT_OFFERED_WORDS: dict[NotOfferedReason, str] = {
     NotOfferedReason.PLACEHOLDER: "a placeholder, not offered in prod",
 }
 
-# The groups a price is built from, in order: label, colour class, kinds.
-# The carrier's fee for paying duties is the carrier's, so it is shipping.
-GROUPS: tuple[tuple[str, str, frozenset[PartKind]], ...] = (
-    ("Merchant's price", "s-goods", frozenset({PartKind.GOODS})),
-    (
+
+@dataclass(frozen=True)
+class PartGroup:
+    label: str
+    css_class: str  # its colour
+    kinds: frozenset[PartKind]
+
+
+# The groups a price is built from, in order. The carrier's fee for paying
+# duties is the carrier's, so it is shipping.
+GROUPS: tuple[PartGroup, ...] = (
+    PartGroup("Merchant's price", "s-goods", frozenset({PartKind.GOODS})),
+    PartGroup(
         "Our fees",
         "s-fees",
         frozenset({PartKind.PSP_FEE, PartKind.FX, PartKind.MOR_MARGIN}),
     ),
-    (
+    PartGroup(
         "Shipping",
         "s-ship",
         frozenset(
@@ -194,7 +209,7 @@ GROUPS: tuple[tuple[str, str, frozenset[PartKind]], ...] = (
             }
         ),
     ),
-    (
+    PartGroup(
         "Duties and taxes",
         "s-tax",
         frozenset(
@@ -286,11 +301,14 @@ def _form(view: QuoteView) -> Html:
         )
     categories: list[Child] = []
     chosen_category = view.fields.get("category", "apparel")
-    for category, category_name in view.categories:
+    for listed in view.categories:
         categories.append(
             option(
-                {"value": category, "selected": category == chosen_category},
-                category_name,
+                {
+                    "value": listed.category,
+                    "selected": listed.category == chosen_category,
+                },
+                listed.label,
             )
         )
     origins: list[Child] = []
@@ -598,18 +616,18 @@ def _not_offered_rows(items: tuple[NotOffered, ...], columns: int) -> list[Child
     return rows
 
 
-def _converted(money: Money, currency: Currency, rate: Fraction) -> Money:
+def _converted(money: Money, reference: ReferenceRate) -> Money:
     """`money` in a reference currency, rounded half to even: for reading."""
     major = Fraction(money.amount_minor, 10 ** exponent(money.currency))
-    minor = major * rate * 10 ** exponent(currency)
-    return Money(round_fraction(minor, RoundingMode.HALF_EVEN), currency)
+    minor = major * reference.per_unit * 10 ** exponent(reference.currency)
+    return Money(round_fraction(minor, RoundingMode.HALF_EVEN), reference.currency)
 
 
 def approx_text(view: QuoteView, money: Money) -> str:
     """ "≈ 221.47 USD · 198.36 EUR", or "" with no reference currency."""
     said: list[str] = []
-    for currency, rate in view.references:
-        said.append(money_text(_converted(money, currency, rate)))
+    for reference in view.references:
+        said.append(money_text(_converted(money, reference)))
     if not said:
         return ""
     return "≈ " + " · ".join(said)
@@ -617,14 +635,14 @@ def approx_text(view: QuoteView, money: Money) -> str:
 
 def _first_reference(view: QuoteView, money: Money) -> str:
     """The amount in the first reference currency, for a table column."""
-    for currency, rate in view.references:
-        return money_text(_converted(money, currency, rate))
+    for reference in view.references:
+        return money_text(_converted(money, reference))
     return ""
 
 
 def _reference_heading(view: QuoteView) -> str:
-    for currency, _rate in view.references:
-        return f"≈ {currency.value}"
+    for reference in view.references:
+        return f"≈ {reference.currency.value}"
     return ""
 
 
@@ -687,8 +705,7 @@ def _option_tags(offer: ShippingOption) -> list[Child]:
 def _days_text(offer: ShippingOption) -> str:
     if offer.transit_days is None:
         return "unknown"
-    low, high = offer.transit_days
-    return f"{low}–{high} days"
+    return f"{offer.transit_days.low}–{offer.transit_days.high} days"
 
 
 def _options_table(view: QuoteView, quote: Quote, chosen: ShippingOption) -> Html:
@@ -739,30 +756,35 @@ def _options_table(view: QuoteView, quote: Quote, chosen: ShippingOption) -> Htm
     )
 
 
-def _grouped(quote: Quote, offer: ShippingOption) -> list[tuple[str, str, list[Part]]]:
-    """The chosen option's parts in the order the price is built, by group:
-    (label, css class, parts); empty groups left out."""
-    found: list[tuple[str, str, list[Part]]] = []
-    for group_name, css, kinds in GROUPS:
+@dataclass(frozen=True)
+class _Grouped:
+    group: PartGroup
+    parts: list[Part]
+
+
+def _grouped(quote: Quote, offer: ShippingOption) -> list[_Grouped]:
+    """The chosen option's parts in the order the price is built, by group;
+    empty groups left out."""
+    found: list[_Grouped] = []
+    for group in GROUPS:
         parts: list[Part] = []
         for part in quote.goods + offer.parts:
-            if part.kind in kinds:
+            if part.kind in group.kinds:
                 parts.append(part)
         if parts:
-            found.append((group_name, css, parts))
+            found.append(_Grouped(group, parts))
     return found
 
 
-def _share_bar(
-    groups: list[tuple[str, str, list[Part]]], quote: Quote, total: Money
-) -> Html:
+def _share_bar(groups: list[_Grouped], quote: Quote, total: Money) -> Html:
     """One bar, each group's share of what the buyer pays. Drawn as SVG,
     whose widths are attributes: the CSP refuses `style` attributes."""
     pieces: list[Child] = []
     swatches: list[Child] = []
     start = Fraction(0)
-    for group_name, css, parts in groups:
-        amount = _sum(parts, quote.currency)
+    for grouped in groups:
+        group = grouped.group
+        amount = _sum(grouped.parts, quote.currency)
         if total.amount_minor <= 0 or amount.amount_minor <= 0:
             continue
         share = Fraction(amount.amount_minor * 100, total.amount_minor)
@@ -770,18 +792,22 @@ def _share_bar(
         pieces.append(
             rect(
                 {
-                    "class": css,
+                    "class": group.css_class,
                     "x": f"{float(start):.2f}",
                     "y": "0",
                     "width": f"{float(share):.2f}",
                     "height": "1",
                 },
-                title({}, group_name),
+                title({}, group.label),
             )
         )
         start += share
         swatches.append(
-            li({}, span({"class": f"swatch {css}"}), f"{group_name} {percent}%")
+            li(
+                {},
+                span({"class": f"swatch {group.css_class}"}),
+                f"{group.label} {percent}%",
+            )
         )
     return div(
         {"class": "shares"},
@@ -828,12 +854,14 @@ def _buildup(view: QuoteView, quote: Quote, offer: ShippingOption) -> Html:
         if part.kind == PartKind.GOODS:
             lines += 1
     body: list[Child] = []
-    for number, (group_name, css, parts) in enumerate(groups):
+    for number, grouped in enumerate(groups):
+        group = grouped.group
+        parts = grouped.parts
         subtotal = _sum(parts, quote.currency)
         sign = "" if number == 0 else "+ "
         heading: list[Child] = [
-            span({"class": f"swatch {css}"}),
-            span({"class": "what"}, f"{sign}{group_name}"),
+            span({"class": f"swatch {group.css_class}"}),
+            span({"class": "what"}, f"{sign}{group.label}"),
         ]
         if len(parts) == 1:
             # One part: its group's line says how it was reached.
@@ -862,7 +890,7 @@ def _buildup(view: QuoteView, quote: Quote, offer: ShippingOption) -> Html:
                 )
             )
         body.append(tbody({}, rows))
-    if not groups or groups[-1][1] != "s-tax":
+    if not groups or groups[-1].group.css_class != "s-tax":
         # Said, not left out: none due is an answer too.
         none = Money(0, quote.currency)
         body.append(

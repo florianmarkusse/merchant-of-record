@@ -257,6 +257,12 @@ def price_question(
     )
 
 
+@dataclass(frozen=True)
+class OwnCardPrice:
+    rate_card: str
+    exact: Fraction  # minor units of the currency asked for
+
+
 def own_card_price(
     market: MarketSet,
     service_code: ServiceCode,
@@ -264,7 +270,7 @@ def own_card_price(
     parcel: Parcel,
     currency: Currency,
     on: date,
-) -> tuple[str, Fraction] | None:
+) -> OwnCardPrice | None:
     """Our own price for a service, lane and parcel, from the first of its
     cards in force that can price it (by code), whether routed or not: for
     comparing a carrier's price with. Freight, the surcharges that always
@@ -297,7 +303,7 @@ def own_card_price(
             total = Fraction(0)
             for part in offer.parts:
                 total += part.exact
-            return code, total
+            return OwnCardPrice(code, total)
     return None
 
 
@@ -430,18 +436,17 @@ def _offer(
         if priced is None:
             detail = f"{row.name} has no amount (surcharges.csv line {row.line_no})"
             return NotOffered(code, NotOfferedReason.SURCHARGE_NOT_CONFIRMED, detail)
-        exact, taken = priced
         parts.append(
             ShipPart(
                 kind=PartKind.SURCHARGE,
                 name=row.name,
-                exact=exact,
-                how=taken,
+                exact=priced.exact,
+                how=priced.how,
                 line_no=row.line_no,
             )
         )
         if row.fuel_applies == FuelApplies.YES:
-            fuel_base += exact
+            fuel_base += priced.exact
             fuel_names.append(row.name)
     fuel = _fuel_rate(card, fuel_row)
     if isinstance(fuel, NotOffered):
@@ -638,13 +643,12 @@ def duty_paid_parts(
         if priced is None:
             detail = f"{row.name} has no amount (surcharges.csv line {row.line_no})"
             return NotOffered(code, NotOfferedReason.SURCHARGE_NOT_CONFIRMED, detail)
-        exact, taken = priced
         parts.append(
             ShipPart(
                 kind=PartKind.DUTY_PAID_FEE,
                 name=row.name,
-                exact=exact,
-                how=taken,
+                exact=priced.exact,
+                how=priced.how,
                 line_no=row.line_no,
             )
         )
@@ -656,7 +660,7 @@ def duty_paid_parts(
                 ShipPart(
                     kind=PartKind.FUEL,
                     name=f"{FUEL} on {row.name}",
-                    exact=exact * offer.fuel_rate,
+                    exact=priced.exact * offer.fuel_rate,
                     how=f"{percent_text(offer.fuel_rate)} of {row.name}",
                     line_no=row.line_no,
                 )
@@ -725,6 +729,14 @@ def _unusable(row: Surcharge) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class _Taken:
+    """A surcharge in the quote currency's minor units."""
+
+    exact: Fraction
+    how: str  # for a person
+
+
 def _surcharge_exact(
     market: MarketSet,
     row: Surcharge,
@@ -734,7 +746,7 @@ def _surcharge_exact(
     goods: Fraction,
     currency: Currency,
     at_border: Fraction,
-) -> tuple[Fraction, str] | None | FxMissing:
+) -> _Taken | None | FxMissing:
     """A surcharge in the quote currency's minor units, with how it was
     taken; None when the row lacks the number its basis needs."""
     amount: Fraction | None = None
@@ -757,7 +769,7 @@ def _surcharge_exact(
         case SurchargeBasis.PER_SHIPMENT | SurchargeBasis.PER_PIECE:
             if amount is None:
                 return None
-            return amount, row.basis.value.replace("_", " ")
+            return _Taken(amount, row.basis.value.replace("_", " "))
         case SurchargeBasis.PER_KG:
             if amount is None:
                 return None
@@ -765,7 +777,7 @@ def _surcharge_exact(
         case SurchargeBasis.PER_LINE:
             if amount is None:
                 return None
-            return amount * line_count, f"{line_count} line(s)"
+            return _Taken(amount * line_count, f"{line_count} line(s)")
         case SurchargeBasis.PERCENT_OF_FREIGHT:
             if row.rate is None:
                 return None
@@ -785,12 +797,10 @@ def _surcharge_exact(
             return _at_least(at_border * row.rate, minimum, taken)
 
 
-def _at_least(
-    value: Fraction, minimum: Fraction | None, how: str
-) -> tuple[Fraction, str]:
+def _at_least(value: Fraction, minimum: Fraction | None, how: str) -> _Taken:
     if minimum is not None and value < minimum:
-        return minimum, f"the minimum ({how} is less)"
-    return value, how
+        return _Taken(minimum, f"the minimum ({how} is less)")
+    return _Taken(value, how)
 
 
 def _restriction(market: MarketSet, service: ServiceCode, category: str) -> str | None:

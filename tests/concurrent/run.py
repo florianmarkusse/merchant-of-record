@@ -155,13 +155,17 @@ def _goes_on(turns: Turns, state: scheduler.TaskState, locks: bool) -> bool:
     return False
 
 
+# When a task last had a turn, then its index: the smallest waited longest.
+type Place = tuple[int, int]
+
+
 def _choose(schedule: postgresql_scheduler.Schedule, turns: Turns, locks: bool) -> int:
     """The current task goes on for the turns drawn for it. Then another is
     drawn among those with something to do. When none has anything to do,
     whoever waited longest looks again."""
     able = postgresql_scheduler.candidates(schedule)
-    waited: list[tuple[int, int]] = []
-    ready: list[tuple[int, int]] = []
+    waited: list[Place] = []
+    ready: list[Place] = []
     for index, state in enumerate(able):
         place = (turns.last.get(state["name"], 0), index)
         waited.append(place)
@@ -176,7 +180,7 @@ def _choose(schedule: postgresql_scheduler.Schedule, turns: Turns, locks: bool) 
     )
     if here and _goes_on(turns, current, locks):
         return 0
-    others: list[tuple[int, int]] = []
+    others: list[Place] = []
     for place in ready:
         if turns.aside.get(able[place[1]]["name"], 0) <= turns.steps:
             others.append(place)

@@ -187,11 +187,20 @@ SCRIPTS: dict[Script, tuple[EventCode, ...]] = {
         "delivered",
     ),
 }
-# The address line prefix that picks a script other than `delivered`.
-SCRIPT_PREFIXES: tuple[tuple[str, Script], ...] = (
-    ("LOST", "lost"),
-    ("RETURN", "return"),
-    ("WITHDRAW", "withdrawn"),
+
+
+@dataclass(frozen=True)
+class ScriptPrefix:
+    """The address line prefix that picks a script other than `delivered`."""
+
+    prefix: str
+    script: Script
+
+
+SCRIPT_PREFIXES: tuple[ScriptPrefix, ...] = (
+    ScriptPrefix("LOST", "lost"),
+    ScriptPrefix("RETURN", "return"),
+    ScriptPrefix("WITHDRAW", "withdrawn"),
 )
 # Step i of a script occurred (i + 1) gaps after the label was booked.
 STEP_GAP = timedelta(hours=2)
@@ -389,9 +398,9 @@ def sign(secret: str, payload: bytes) -> str:
 
 
 def script_of(receiver_line1: str) -> Script:
-    for prefix, script in SCRIPT_PREFIXES:
-        if receiver_line1.startswith(prefix):
-            return script
+    for picked in SCRIPT_PREFIXES:
+        if receiver_line1.startswith(picked.prefix):
+            return picked.script
     return "delivered"
 
 
@@ -452,12 +461,12 @@ def billed_half_kilos(asked: AskBody) -> int:
     return -(-billed_g // 500)
 
 
-def _parts(rate: FakeRate, half_kilos: int) -> list[tuple[str, str, int]]:
+def _parts(rate: FakeRate, half_kilos: int) -> list[PriceLine]:
     freight = rate.base_minor + rate.per_kg_minor * half_kilos // 2
-    parts = [("freight", "freight", freight)]
-    parts.append(("fuel", "fuel surcharge", freight * rate.fuel_bp // 10_000))
+    parts = [PriceLine("freight", "freight", freight)]
+    parts.append(PriceLine("fuel", "fuel surcharge", freight * rate.fuel_bp // 10_000))
     if rate.surcharge_minor:
-        parts.append(("surcharge", "demand surcharge", rate.surcharge_minor))
+        parts.append(PriceLine("surcharge", "demand surcharge", rate.surcharge_minor))
     return parts
 
 
@@ -512,26 +521,24 @@ async def handle_ask(
             return Response(b"<html>maintenance</html>", status_code=200)
         case "other_currency":
             currency = "USD"
-            converted: list[tuple[str, str, int]] = []
-            for kind, name, amount in parts:
-                converted.append((kind, name, amount // VND_PER_US_CENT))
+            converted: list[PriceLine] = []
+            for part in parts:
+                cents = part.amount_minor // VND_PER_US_CENT
+                converted.append(PriceLine(part.kind, part.name, cents))
             parts = converted
         case "already_expired":
             valid_until = LONG_PAST
         case "parts_mismatch" | "fail_500_after_work" | None:
             pass
     total = 0
-    for _kind, _name, amount in parts:
-        total += amount
+    for part in parts:
+        total += part.amount_minor
     if fault == "parts_mismatch":
         total += 1
-    lines: list[PriceLine] = []
-    for kind, name, amount in parts:
-        lines.append(PriceLine(kind, name, amount))
     until = None if valid_until is None else rfc3339_seconds(valid_until)
     return json_answer(
         PriceAnswer(
-            currency=currency, total_minor=total, parts=lines, valid_until=until
+            currency=currency, total_minor=total, parts=parts, valid_until=until
         )
     )
 
