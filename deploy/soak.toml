@@ -4,9 +4,8 @@
 # - echo-flow, probe-flow (17-Nov-2026): ~30m, ~10m
 # - duty-flow, shipping-price-flow (19-Nov-2026): ~0.11 s/example (~18m each)
 # - quote-flow (19-Nov-2026): ~0.17 s/example (~17m)
-# - payment-flow, order-flow (20-Nov-2026): ~0.12 s, ~0.19 s/example (~12m, ~19m)
-# - settlement-flow (22-Dec-2026): ~0.45 s/example, 5% over the soak's 48m
-#   before a person's links were in it (~50m, guard 60m)
+# - payment-flow, order-flow (23-Dec-2026): ~0.26 s, ~0.36 s/example (~26m, ~36m)
+# - settlement-flow (23-Dec-2026): ~0.43 s/example (~43m, guard 60m)
 # - shipment-flow (26-Nov-2026): ~0.3 s/example (~20m)
 # - shipment-runs (23-Dec-2026): ~2 s/run (~17m)
 # - probe-runs (22-Dec-2026): ~0.14 s/example (~7m)

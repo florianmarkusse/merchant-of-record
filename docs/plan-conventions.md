@@ -19,19 +19,17 @@ Steps 1 to 5b are done and on `main`, here and in the conventions.
 that 6b is written under the rules; the rest runs beside the slices. One
 decision is open: D4 blocks step 16.
 
-The last soak (22-Dec-2026, on `16e20e9`) passed every target and every
-replay target (logs: `~/.local/state/mor-soak/logs`). Closest to its guard:
-`settlement-flow`, 48 of 60 minutes. Step 4 made it 5% slower (timed alone, two
-seeds of 150 examples), so about 50; 5b did not slow it (one seed).
+The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
+replay target (logs: `~/.local/state/mor-soak/logs`), and every milestone is
+over its floor. Closest to its guard: `order-flow`, 36 of 45 minutes, up from
+33 on 20-Dec-2026; at the next rise it needs fewer examples or a longer guard.
+`settlement-flow` took 43 of 60.
 
-Only a quick soak has run on steps 4, 5a and 5b (22-Dec-2026, `8c8d0ca`: every
-target and replay target passed). The timer runs a full one on `main` each night at 02:00 CET. In
-the first that has them, `probe-runs` should take about 7 of its 30 minutes and
-`shipment-runs` about 17 of its 40; look at
-`settlement-flow`: its time, and its reach of "a link refused: the payout was
-linked", the rarest of the new milestones (1.8% of 1,865 runs over three
-seeds, but 2 of 602 on one of them, under the 0.5% floor). It does not block
-step 5c.
+That soak ran `shipment-runs` with every turn drawn. No soak has run it with
+the seed as its only draw (`41a10b2`). In the first that does (the timer runs
+one on `main` each night at 02:00 CET) it should take about 17 of its 40
+minutes; look at its reach of "an extra label's event kept unmatched", the
+rarest there (0.8% of 500 runs before, floor 0.5%). It does not block step 5c.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -68,8 +66,12 @@ lasting rules are in `AGENTS.md`.
   state the bug needs: a double match needs two payouts open at once, which
   the start of the run has to make.
 - How often a fuzzer finds a planted bug is measured through the test itself,
-  counting distinct seeds: Hypothesis repeats some. Runs side by side in one checkout share its cluster's 100
-  connections, and a run of eight workers takes over ten.
+  counting distinct seeds: Hypothesis repeats some. A long run whose finds are
+  rare is checked for that first: its seed is its only draw (`fuzzing.md`,
+  Pick).
+- Runs side by side in one checkout share its cluster's 100 connections, and a
+  run of eight workers takes over ten. Each gets a database of its own with
+  `PYTEST_XDIST_WORKER=<name>`.
 - A change to the test setup, the cluster or a fuzzer is timed before it is
   kept, the one part alone.
 - A change to `deploy/soak.toml` is tried on the commit, beside the real one:
@@ -196,8 +198,13 @@ Done.
 ### 5c. The other races
 Tier: standard — 5b's pattern; escalate if one needs the scheduler changed.
 
-11 places in 8 test files (`one-task-at-a-time`), the payment fuzzer's double
-submit among them. The cluster reports no deadlock any more, so until a race is
+11 places in 8 test files (`one-task-at-a-time`): three in
+`tests/flow/test_concurrent_workers.py`, two in `tests/messaging/test_wake.py`,
+one in each other, the payment fuzzer's double submit among them. A race of two
+web requests takes the scheduler's connections through `tests.helpers.wire`
+(`open_connection`, `open_at_fakes`), as `tests/concurrent/run.py` does; a
+short one draws each turn, as `tests/concurrent/test_probe_runs.py` does. The
+cluster reports no deadlock any more, so until a race is
 converted one that deadlocks hangs. Each goes onto the scheduler or
 becomes a two-connection test that waits on `pg_blocking_pids`, as
 `tests/db/test_newest.py` does. `test_many_workers_finish_every_probe_once`
