@@ -323,10 +323,14 @@ sent on rolls back.
 Done.
 
 ### 12a. Named placeholders
-Tier: light — a codemod over 63 sites, the same change in each.
+Tier: light — a codemod over 62 sites, the same change in each.
 
-44 in `src`, 19 in the tests. Removes: every `named-placeholders` entry but
-echo's. Done when: full checks pass.
+44 in `src`, 18 in the tests, on `0156a39`, besides echo's 21, which stay. The
+`tests/helpers.py` entry covers nothing any more: only delete it. The `%s` in
+`tests/payments/test_payment_properties.py` and
+`tests/settlement/test_settlement_properties.py` fills in a JSON body, not SQL.
+Removes: every `named-placeholders` entry but echo's. Done when: full checks
+pass.
 
 ### 12b. Rows through one place
 Tier: light — a codemod over 82 sites, all in tests.
