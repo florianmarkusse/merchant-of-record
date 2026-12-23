@@ -16,7 +16,8 @@ thin one an event's id and tracking number.
 """
 
 import asyncio
-from typing import Literal
+from types import MappingProxyType
+from typing import Final, Literal
 
 import httpx2
 import msgspec
@@ -333,18 +334,20 @@ SIGNATURE_HEADER = "Carrier-Signature"
 
 # The fake's event codes in our words (`SCRIPTS` in mor.dev_vendors.carrier). Out
 # for delivery is still in transit; a corrected delivery withdraws one.
-EVENT_KINDS: dict[str, ShipmentEventKind] = {
-    "picked_up": ShipmentEventKind.PICKED_UP,
-    "in_transit": ShipmentEventKind.IN_TRANSIT,
-    "customs_hold": ShipmentEventKind.HELD_AT_CUSTOMS,
-    "customs_released": ShipmentEventKind.CUSTOMS_RELEASED,
-    "out_for_delivery": ShipmentEventKind.IN_TRANSIT,
-    "delivered": ShipmentEventKind.DELIVERED,
-    "delivery_corrected": ShipmentEventKind.DELIVERY_WITHDRAWN,
-    "lost": ShipmentEventKind.LOST,
-    "return_started": ShipmentEventKind.RETURNING,
-    "returned": ShipmentEventKind.RETURNED,
-}
+EVENT_KINDS: Final = MappingProxyType[str, ShipmentEventKind](
+    {
+        "picked_up": ShipmentEventKind.PICKED_UP,
+        "in_transit": ShipmentEventKind.IN_TRANSIT,
+        "customs_hold": ShipmentEventKind.HELD_AT_CUSTOMS,
+        "customs_released": ShipmentEventKind.CUSTOMS_RELEASED,
+        "out_for_delivery": ShipmentEventKind.IN_TRANSIT,
+        "delivered": ShipmentEventKind.DELIVERED,
+        "delivery_corrected": ShipmentEventKind.DELIVERY_WITHDRAWN,
+        "lost": ShipmentEventKind.LOST,
+        "return_started": ShipmentEventKind.RETURNING,
+        "returned": ShipmentEventKind.RETURNED,
+    }
+)
 
 
 class _TrackEvent(msgspec.Struct, frozen=True, kw_only=True):

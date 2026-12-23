@@ -8,7 +8,8 @@ words."""
 from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
-from typing import Literal
+from types import MappingProxyType
+from typing import Final, Literal
 
 from mor.duties.records import VendorLookup
 from mor.ids import CountryCode, DutyVendorName, GoodsCategory, HsCode
@@ -72,23 +73,27 @@ class OrderCheck:
     origin: CountryCode
 
 
-CHARGE_WORDS = {
-    Charge.DUTY: "Duty",
-    Charge.ADDITIONAL_DUTY: "Additional duty",
-    Charge.FEE: "Customs fee",
-    Charge.IMPORT_TAX: "VAT / GST",
-    Charge.OTHER_TAX: "Other tax",
-}
+CHARGE_WORDS: Final = MappingProxyType[Charge, str](
+    {
+        Charge.DUTY: "Duty",
+        Charge.ADDITIONAL_DUTY: "Additional duty",
+        Charge.FEE: "Customs fee",
+        Charge.IMPORT_TAX: "VAT / GST",
+        Charge.OTHER_TAX: "Other tax",
+    }
+)
 
 
 # The same, inside a sentence.
-CHARGE_IN_TEXT = {
-    Charge.DUTY: "duty",
-    Charge.ADDITIONAL_DUTY: "additional duty",
-    Charge.FEE: "a customs fee",
-    Charge.IMPORT_TAX: "VAT/GST",
-    Charge.OTHER_TAX: "another tax",
-}
+CHARGE_IN_TEXT: Final = MappingProxyType[Charge, str](
+    {
+        Charge.DUTY: "duty",
+        Charge.ADDITIONAL_DUTY: "additional duty",
+        Charge.FEE: "a customs fee",
+        Charge.IMPORT_TAX: "VAT/GST",
+        Charge.OTHER_TAX: "another tax",
+    }
+)
 
 
 @dataclass(frozen=True)

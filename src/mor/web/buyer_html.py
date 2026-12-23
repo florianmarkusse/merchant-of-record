@@ -12,6 +12,8 @@ taxes, and the total.
 
 from dataclasses import dataclass
 from datetime import datetime
+from types import MappingProxyType
+from typing import Final
 
 from conventions_core.dates import nato_minute, rfc3339_seconds
 from html_builder import (
@@ -81,30 +83,34 @@ from mor.web.staff_layout import money_text, static_url
 OUR_NAME = ENTITY.legal_name
 REFRESH_SECONDS = 2
 
-REFUSAL_WORDS: dict[RefusalCode, str] = {
-    "country_not_supported": "We can't deliver this order to that country.",
-    "country_closed": "We can't deliver this order to that country yet.",
-    "classification_needed": (
-        "This order can't be priced for that country yet. The shop has been told."
-    ),
-    "duty_rate_unavailable": (
-        "We can't work out the duties for that country right now. Please try"
-        " again later."
-    ),
-    "no_service_for_lane": "No delivery service carries this order there.",
-    "pricing_unavailable": (
-        "We can't price delivery to that country right now. Please try again later."
-    ),
-}
+REFUSAL_WORDS: Final = MappingProxyType[RefusalCode, str](
+    {
+        "country_not_supported": "We can't deliver this order to that country.",
+        "country_closed": "We can't deliver this order to that country yet.",
+        "classification_needed": (
+            "This order can't be priced for that country yet. The shop has been told."
+        ),
+        "duty_rate_unavailable": (
+            "We can't work out the duties for that country right now. Please try"
+            " again later."
+        ),
+        "no_service_for_lane": "No delivery service carries this order there.",
+        "pricing_unavailable": (
+            "We can't price delivery to that country right now. Please try again later."
+        ),
+    }
+)
 
-ERROR_WORDS: dict[AddressError, str] = {
-    "required": "Please fill this in.",
-    "too_long": "This is too long.",
-    "email": "This doesn't look like an email address.",
-    "phone": "Please give a phone number with digits only.",
-    "postcode": "This isn't a postcode for that country.",
-    "country": "Please pick a country we deliver to.",
-}
+ERROR_WORDS: Final = MappingProxyType[AddressError, str](
+    {
+        "required": "Please fill this in.",
+        "too_long": "This is too long.",
+        "email": "This doesn't look like an email address.",
+        "phone": "Please give a phone number with digits only.",
+        "postcode": "This isn't a postcode for that country.",
+        "country": "Please pick a country we deliver to.",
+    }
+)
 
 LABELS = (
     (addresses.NAME, "Full name", "name"),
@@ -139,16 +145,20 @@ class BuyerView:
     card_fields: CardFields | None
 
 
-METHOD_WORDS: dict[PaymentMethod, str] = {
-    PaymentMethod.CARD: "Card",
-    PaymentMethod.QR: "QR code, with your banking app",
-}
+METHOD_WORDS: Final = MappingProxyType[PaymentMethod, str](
+    {
+        PaymentMethod.CARD: "Card",
+        PaymentMethod.QR: "QR code, with your banking app",
+    }
+)
 
-ENDED_WORDS: dict[AttemptState, str] = {
-    AttemptState.DECLINED: "Your payment was declined. You can try again.",
-    AttemptState.EXPIRED: "Your payment ran out of time. You can try again.",
-    AttemptState.CANCELLED: "You can choose another way to pay.",
-}
+ENDED_WORDS: Final = MappingProxyType[AttemptState, str](
+    {
+        AttemptState.DECLINED: "Your payment was declined. You can try again.",
+        AttemptState.EXPIRED: "Your payment ran out of time. You can try again.",
+        AttemptState.CANCELLED: "You can choose another way to pay.",
+    }
+)
 
 
 def waiting(view: BuyerView) -> bool:

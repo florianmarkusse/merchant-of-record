@@ -6,6 +6,7 @@
   --text: #1c2026;
   --muted: #5c6470;
   --line: #dde1e7;
+  --edge: #7d8590; /* a control's border: 3:1 on both backgrounds */
   --accent: #1d5fd1;
   --accent-soft: #e6eefc;
   --on-accent: #ffffff;
@@ -18,7 +19,7 @@
   /* the price groups, in the bar and the build-up */
   --s-goods: #5b7db8;
   --s-fees: #9a6fc2;
-  --s-ship: #d08a2e;
+  --s-ship: #c27d22;
   --s-tax: #3f9b8a;
   --radius: 8px;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -32,6 +33,7 @@
     --text: #e6e8eb;
     --muted: #9aa3ae;
     --line: #2e343d;
+    --edge: #727b87;
     --accent: #7aa7ff;
     --accent-soft: #1f2b44;
     --on-accent: #0b1220;
@@ -49,10 +51,11 @@
   }
 }
 
-* { box-sizing: border-box; }
+/* Every element starts with no margin: a container spaces its children with
+   `gap`, and a margin only aligns. */
+* { box-sizing: border-box; margin: 0; }
 
 body {
-  margin: 0;
   background: var(--bg);
   color: var(--text);
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -60,10 +63,9 @@ body {
 
 a { color: var(--accent); }
 code { font-family: var(--mono); font-size: 0.9em; }
-h1 { font-size: 1.5rem; margin: 0 0 0.25rem; }
-h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; }
-h3 { font-size: 1rem; margin: 1.25rem 0 0.5rem; }
-p { margin: 0.4rem 0; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.15rem; }
+h3 { font-size: 1rem; }
 .muted { color: var(--muted); }
 
 /* --- frame ------------------------------------------------------------ */
@@ -91,14 +93,23 @@ p { margin: 0.4rem 0; }
 .top nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 
 main { max-width: 1200px; margin: 0 auto; padding: 1.25rem 16px 4rem; }
+main, section, section > div:not([class]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+main { gap: 0.75rem; }
+/* A part of the page stands off further than what opens it. */
+main > section { padding-top: 0.75rem; }
+#result { gap: 1rem; }
 
 .panel {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 1rem;
-  margin: 1rem 0;
 }
+section.panel { gap: 0.75rem; }
 
 /* --- forms ------------------------------------------------------------ */
 
@@ -108,8 +119,8 @@ form.order { display: grid; gap: 1rem; }
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 0.75rem 1rem;
 }
-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-legend { font-weight: 600; margin-bottom: 0.4rem; padding: 0; }
+fieldset { border: 0; padding: 0; min-width: 0; }
+legend { font-weight: 600; padding: 0 0 0.4rem; }
 .field { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
 .field .label { font-size: 0.85rem; color: var(--muted); }
 .field.wide { grid-column: span 2; }
@@ -124,7 +135,7 @@ input, select {
   width: 100%;
   padding: 0.4rem 0.5rem;
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: 6px;
 }
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0; }
@@ -151,11 +162,11 @@ button.quiet { background: transparent; color: var(--accent); }
 
 /* --- notices and tags ------------------------------------------------- */
 
-.notice { border-radius: var(--radius); padding: 0.75rem 1rem; margin: 1rem 0; border: 1px solid; }
+.notice { border-radius: var(--radius); padding: 0.75rem 1rem; border: 1px solid; }
 .notice.info { background: var(--accent-soft); border-color: var(--accent); }
 .notice.warn { background: var(--warn-soft); border-color: var(--warn); }
 .notice.bad { background: var(--bad-soft); border-color: var(--bad); }
-.notice form { margin-top: 0.5rem; }
+.notice form { padding-top: 0.5rem; }
 
 .tag {
   display: inline-block;
@@ -169,28 +180,23 @@ button.quiet { background: transparent; color: var(--accent); }
 .tag.good { background: var(--good-soft); color: var(--good); }
 .tag.warn { background: var(--warn-soft); color: var(--warn); }
 .tag.bad { background: var(--bad-soft); color: var(--bad); }
-.tags { display: flex; gap: 0.35rem; flex-wrap: wrap; margin: 0.4rem 0; }
 
 /* --- quote: the options and how one price is built ------------------- */
 
-.result-head { margin: 2rem 0 0.5rem; }
 .options-table td { vertical-align: middle; }
 .options-table td:first-child { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .options-table tr.chosen td { background: var(--accent-soft); }
 .options-table a[aria-current] { font-weight: 650; text-decoration: none; }
 .options-table a[aria-current]::before { content: "▸ "; }
 tr.not-offered td { color: var(--muted); font-size: 0.9rem; }
-.duties-panel h2 { margin-top: 0; }
 table.sources td { font-size: 0.88rem; }
 table.sources td:first-child { white-space: nowrap; }
 
-.buildup h2 { margin-top: 0; }
-.shares { margin: 0.75rem 0 1rem; }
+.shares { display: grid; gap: 0.5rem; }
 .bar { display: block; width: 100%; height: 14px; border-radius: 7px; overflow: hidden; background: var(--line); }
-.legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; list-style: none; padding: 0; margin: 0.5rem 0 0; font-size: 0.85rem; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; list-style: none; padding: 0; font-size: 0.85rem; color: var(--muted); }
 .legend li { display: flex; align-items: center; gap: 0.4rem; }
-.swatch { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px; margin-right: 0.4rem; vertical-align: baseline; }
-.legend .swatch { margin-right: 0; }
+.swatch { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px; vertical-align: baseline; }
 .s-goods { background: var(--s-goods); fill: var(--s-goods); }
 .s-fees { background: var(--s-fees); fill: var(--s-fees); }
 .s-ship { background: var(--s-ship); fill: var(--s-ship); }
@@ -203,7 +209,7 @@ table.build .num { text-align: right; font-variant-numeric: tabular-nums; white-
 table.build tr.group th, table.build tr.group td { padding-top: 0.9rem; font-weight: 650; border-bottom: 1px solid var(--line); }
 table.build tr.part td:first-child { padding-left: 1.7rem; }
 table.build tr.part td { border-bottom: 1px dashed var(--line); }
-table.build .what { font-weight: 550; margin-right: 0.5rem; }
+table.build .what { font-weight: 550; }
 table.build .how { color: var(--text); }
 table.build tr.group .how { font-weight: 400; }
 table.build tr.group .note { font-weight: 400; }
@@ -211,9 +217,8 @@ table.build tr > :first-child { overflow-wrap: anywhere; }
 table.build .note { display: block; font-size: 0.8rem; color: var(--muted); }
 table.build tfoot th, table.build tfoot td { font-size: 1.25rem; font-weight: 700; padding-top: 0.9rem; border-top: 2px solid var(--text); }
 
-details { margin: 0.5rem 0; }
 details > summary { cursor: pointer; color: var(--accent); }
-details[open] > summary { margin-bottom: 0.5rem; }
+details[open]::details-content { padding-top: 0.5rem; }
 
 /* --- tables ------------------------------------------------------------- */
 
@@ -228,15 +233,17 @@ table.grid th, table.grid td {
 table.grid th { font-size: 0.82rem; color: var(--muted); font-weight: 600; background: var(--bg); position: sticky; top: 0; }
 table.grid td.num, table.grid th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 table.grid td.source { color: var(--muted); font-size: 0.85rem; }
-table.grid ul { margin: 0; padding-left: 1.1rem; }
+table.grid ul { padding-left: 1.1rem; }
 table.grid tr.differs td { background: var(--warn-soft); }
 
-.filters { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
+.filters { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
+/* Hidden until its script shows it, whatever `display` says above. */
+.filters[hidden] { display: none; }
 .filters input[type="search"] { max-width: 18rem; }
 .filters label { display: flex; align-items: center; gap: 0.35rem; }
 .filters label input { width: auto; }
 
-.duties-summary p { margin: 0.3rem 0 0.6rem; max-width: 70ch; }
+.duties-summary { display: grid; gap: 0.6rem; max-width: 70ch; }
 table.duties .note { display: block; font-size: 0.82rem; color: var(--muted); }
 table.duties .note.bad { color: var(--bad); }
 

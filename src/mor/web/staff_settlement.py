@@ -38,6 +38,7 @@ from html_builder import (
     input_,
     label,
     p,
+    section,
     span,
     strong,
     table,
@@ -372,18 +373,19 @@ def render_account(
             " their way. Once its credit is in our bank, a payout still open,"
             " or whose credit is not its net, is flagged.",
         ),
-        h2({}, "Exceptions"),
-        _exception_rows(summary.id, found),
-        h2({}, "Payouts"),
-        _payout_rows(summary.id, payouts, now),
-        h2({}, "Events naming no payment"),
-        p(
-            {"class": "muted"},
-            "Our payment exists before the PSP hears of it, so an event"
-            " naming none is the PSP's mistake: ask the PSP. Nothing was"
-            " booked for it.",
+        section({}, h2({}, "Exceptions"), _exception_rows(summary.id, found)),
+        section({}, h2({}, "Payouts"), _payout_rows(summary.id, payouts, now)),
+        section(
+            {},
+            h2({}, "Events naming no payment"),
+            p(
+                {"class": "muted"},
+                "Our payment exists before the PSP hears of it, so an event"
+                " naming none is the PSP's mistake: ask the PSP. Nothing was"
+                " booked for it.",
+            ),
+            _unmatched_rows(unmatched),
         ),
-        _unmatched_rows(unmatched),
     )
 
 

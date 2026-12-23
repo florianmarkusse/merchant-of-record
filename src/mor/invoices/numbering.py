@@ -12,6 +12,8 @@ format never rewrites one.
 
 from dataclasses import dataclass
 from datetime import datetime
+from types import MappingProxyType
+from typing import Final
 
 from mor.entity import SellingEntity
 from mor.ids import CountryCode, EntityCode, InvoiceSeriesCode
@@ -20,18 +22,22 @@ from mor.invoices.records import Series
 
 _INV = InvoiceSeriesCode("INV")
 
-SERIES: dict[InvoiceSeriesCode, Series] = {
-    _INV: Series(
-        code=_INV,
-        entity=EntityCode("placeholder"),
-        prefix="INV",
-        with_year=True,
-        pad_width=6,
-    ),
-}
+SERIES: Final = MappingProxyType[InvoiceSeriesCode, Series](
+    {
+        _INV: Series(
+            code=_INV,
+            entity=EntityCode("placeholder"),
+            prefix="INV",
+            with_year=True,
+            pad_width=6,
+        ),
+    }
+)
 
 # Each entity's default series, by `SellingEntity.code`.
-DEFAULT_SERIES: dict[EntityCode, InvoiceSeriesCode] = {EntityCode("placeholder"): _INV}
+DEFAULT_SERIES: Final = MappingProxyType[EntityCode, InvoiceSeriesCode](
+    {EntityCode("placeholder"): _INV}
+)
 
 
 @dataclass(frozen=True)
@@ -43,7 +49,7 @@ class SoldTo:
 # Where an entity needs a series of its own for a country.
 # None yet (answered 19-Nov-2026: one series per entity until an adviser
 # says otherwise).
-SERIES_BY_COUNTRY: dict[SoldTo, InvoiceSeriesCode] = {}
+SERIES_BY_COUNTRY: Final = MappingProxyType[SoldTo, InvoiceSeriesCode]({})
 
 
 def series_for(entity: SellingEntity, buyer_country: CountryCode) -> InvoiceSeriesCode:

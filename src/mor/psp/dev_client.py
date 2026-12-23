@@ -544,7 +544,7 @@ def _line_type(vendor_type: str) -> LineType:
             return LineType.UNKNOWN
 
 
-CSV_HEADER = [
+CSV_HEADER = (
     "record",
     "batch",
     "id",
@@ -556,7 +556,7 @@ CSV_HEADER = [
     "fee_minor",
     "net_minor",
     "date",
-]
+)
 
 
 def decode_settlement_file(body: bytes) -> SettlementDocument | UndecodableBody:
@@ -570,7 +570,7 @@ def decode_settlement_file(body: bytes) -> SettlementDocument | UndecodableBody:
         rows = list(csv.reader(io.StringIO(text)))
     except csv.Error as error:
         return UndecodableBody(str(error))
-    if not rows or rows[0] != CSV_HEADER:
+    if not rows or tuple(rows[0]) != CSV_HEADER:
         return UndecodableBody("no header row")
     payout: SettlementPayout | None = None
     batch_id: str | None = None

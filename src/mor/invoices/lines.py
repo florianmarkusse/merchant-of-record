@@ -11,6 +11,9 @@ whole minor units that sum to the option's total:
   it, with how the quote reached it (its rate inside that text).
 """
 
+from types import MappingProxyType
+from typing import Final
+
 from mor.checkout.quotes import MadeQuote
 from mor.checkout.records import SoldLine
 from mor.invoices.records import InvoiceLine, InvoiceSection
@@ -20,13 +23,15 @@ from mor.money.rounding import allocate
 from mor.quote.groups import PartKind, group_of
 
 
-CHARGE_WORDS: dict[PartKind, str] = {
-    PartKind.DUTY: "Import duty",
-    PartKind.ADDITIONAL_DUTY: "Additional import duty",
-    PartKind.CUSTOMS_FEE: "Customs fee",
-    PartKind.IMPORT_TAX: "Import tax",
-    PartKind.OTHER_TAX: "Tax",
-}
+CHARGE_WORDS: Final = MappingProxyType[PartKind, str](
+    {
+        PartKind.DUTY: "Import duty",
+        PartKind.ADDITIONAL_DUTY: "Additional import duty",
+        PartKind.CUSTOMS_FEE: "Customs fee",
+        PartKind.IMPORT_TAX: "Import tax",
+        PartKind.OTHER_TAX: "Tax",
+    }
+)
 
 
 def _section(collector: Collector | None) -> InvoiceSection:

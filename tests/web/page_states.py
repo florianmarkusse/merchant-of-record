@@ -1,0 +1,369 @@
+"""Every page of ours in the states a person meets it, for the checks that
+hold on all of them (tests/web/test_accessibility.py): one shop's sessions
+from the empty address form to the invoice, then the staff pages over what
+they left behind. Every merchant, buyer and address here is made up."""
+
+from dataclasses import dataclass, replace
+from datetime import timedelta
+
+import httpx2
+from postgresql_kit.connection import transaction
+
+from mor.carriers.accounts import create_carrier_account
+from mor.carriers.records import CarrierProvider, PriceExpiry
+from mor.checkout import addresses
+from mor.checkout.flow import QUOTE_VALID_FOR
+from mor.checkout.records import SESSION_LIFETIME, AfterPayment, SessionDraft
+from mor.checkout.sessions import create_session
+from mor.db.connect import connect
+from mor.ids import HsCode
+from mor.markets.store import load_market
+from mor.merchants.classifications import classify
+from mor.messaging.guard import DuplicateGuard
+from mor.orders.store import order_by_session
+from mor.provider_accounts import ProviderAccountKind
+from mor.psp.port import CaptureMode, SettlementMode, StatusMode
+from tests.bank.support import book_at_bank, look_again, open_bank
+from tests.helpers import VENDOR_TIMEOUT
+from tests.payments.support import (
+    ACTOR,
+    PARCEL,
+    SG_ADDRESS,
+    SGD_PRICE,
+    SKU,
+    Setup,
+    Wiring,
+    approve_at_the_psp,
+    attempts_of,
+    drain,
+    drain_all_but_invoices,
+    line,
+    pay_on_page,
+    quoted_session,
+    release,
+)
+from tests.quote.fixtures import live_market
+from tests.shipments.support import CARRIER
+
+
+WIRING = Wiring(
+    status_mode=StatusMode.PUSH_FAT,
+    capture_mode=CaptureMode.SALE,
+    guard=DuplicateGuard.VENDOR_CONSTRAINT,
+    settlement_mode=SettlementMode.FILE,
+)
+SAME_SITE = {"origin": "http://mor"}
+TH_ADDRESS = {
+    addresses.NAME: "Somchai Example",
+    addresses.EMAIL: "somchai@example.test",
+    addresses.PHONE: "081 234 5678",
+    addresses.LINE1: "99/1 Soi Example",
+    addresses.CITY: "Khlong Toei",
+    addresses.REGION: "Bangkok",
+    addresses.POSTCODE: "10110",
+    addresses.COUNTRY: "TH",
+}
+# The quote set has a Thai duty rate for chapter 61 only: a woven shirt has
+# none, so its quote there is refused.
+WOVEN_SHIRT = HsCode("620520")
+ORDER = "country=SG&goods=500.00&currency=SGD&hs=610910&origin=VN"
+BOX = "weight=1000&length=200&width=150&height=100"
+
+
+@dataclass(frozen=True, kw_only=True)
+class PageState:
+    route: str  # as the route table writes it (src/mor/web/main.py)
+    state: str
+    said: str  # words only this state shows, so a page in another one fails
+    html: str
+
+
+def _state(route: str, state: str, said: str, answer: httpx2.Response) -> PageState:
+    assert answer.headers["content-type"].startswith("text/html"), (route, state)
+    assert said in answer.text, f"{route}: not the page in the state {state!r}"
+    return PageState(route=route, state=state, said=said, html=answer.text)
+
+
+async def _open(setup: Setup, route: str, state: str, said: str, url: str) -> PageState:
+    answer = await setup.wired.control.get(f"http://mor{url}")
+    assert answer.status_code == 200, (url, answer.status_code)
+    return _state(route, state, said, answer)
+
+
+async def _new_session(setup: Setup, hs_code: HsCode) -> Setup:
+    """The same shop with a session that has no address yet."""
+    now = setup.clock[0]
+    async with await connect(setup.url) as conn, transaction(conn):
+        classification_id = await classify(
+            conn, setup.shop.merchant_id, SKU, hs_code, ACTOR, now, setup.rng
+        )
+        sold = line(SGD_PRICE, classification_id)
+        session = await create_session(
+            conn,
+            setup.shop.merchant_id,
+            SessionDraft(
+                lines=(replace(sold, customs=replace(sold.customs, hs_code=hs_code)),),
+                parcel=PARCEL,
+                merchant_reference="order-2",
+                return_url="https://shop.example/thanks",
+                cancel_url="https://shop.example/cart",
+                after_payment=AfterPayment.OUR_PAGE,
+            ),
+            ACTOR,
+            now,
+            setup.rng,
+        )
+    return replace(setup, session_id=session.id, option="")
+
+
+async def _quoted(setup: Setup) -> Setup:
+    """The same shop with another session, quoted now."""
+    quoted = await quoted_session(
+        setup.url, setup.shop.merchant_id, SGD_PRICE, setup.rng, setup.clock[0]
+    )
+    return replace(setup, session_id=quoted.session_id, option=quoted.option)
+
+
+async def _send_address(setup: Setup, form: dict[str, str]) -> httpx2.Response:
+    return await setup.wired.control.post(
+        f"{setup.page}/address", data=form, headers=SAME_SITE
+    )
+
+
+CHECKOUT = "/c/{session_id}"
+
+
+async def _checkout(setup: Setup, state: str, said: str) -> PageState:
+    return await _open(
+        setup, CHECKOUT, state, said, setup.page.removeprefix("http://mor")
+    )
+
+
+async def _checkout_pages(setup: Setup) -> list[PageState]:
+    pages: list[PageState] = []
+    fresh = await _new_session(setup, WOVEN_SHIRT)
+    pages.append(await _checkout(fresh, "no address yet", "Where should we send it?"))
+    empty = await _send_address(fresh, {})
+    assert empty.status_code == 400
+    pages.append(
+        _state(CHECKOUT, "an address with errors", "Please fill this in.", empty)
+    )
+    assert (await _send_address(fresh, TH_ADDRESS)).status_code == 303
+    pages.append(await _checkout(fresh, "refused", "You can try another address."))
+
+    lapsing = await _quoted(setup)
+    pages.append(await _checkout(lapsing, "quoted", "This price is held until"))
+    setup.clock[0] += QUOTE_VALID_FOR
+    pages.append(await _checkout(lapsing, "lapsed", "This price is no longer held."))
+
+    scanning = await _quoted(setup)
+    await pay_on_page(scanning, "qr")
+    pages.append(await _checkout(scanning, "confirming", "Confirming your payment…"))
+    await drain(scanning)
+    pages.append(await _checkout(scanning, "QR code", "Scan this code"))
+
+    paying = await _quoted(setup)
+    await pay_on_page(paying)
+    await drain(paying)
+    pages.append(await _checkout(paying, "card form", 'id="card-fields"'))
+    await release(paying, (await attempts_of(paying))[-1], "declined")
+    await drain(paying)
+    pages.append(await _checkout(paying, "declined", "Your payment was declined."))
+    return pages
+
+
+async def _order_pages(setup: Setup) -> list[PageState]:
+    pages: list[PageState] = []
+    await approve_at_the_psp(setup)
+    await drain_all_but_invoices(setup)
+    async with await connect(setup.url) as conn:
+        order = await order_by_session(conn, setup.session_id)
+    assert order is not None
+    url = f"/o/{order.buyer_token}"
+    pages.append(
+        await _open(setup, "/o/{token}", "no invoice yet", "is being prepared", url)
+    )
+    await drain(setup)
+    pages.append(await _open(setup, "/o/{token}", "invoiced", "View invoice", url))
+    pages.append(
+        await _open(
+            setup, "/o/{token}/invoice", "issued", "Total paid", f"{url}/invoice"
+        )
+    )
+    return pages
+
+
+async def _money_pages(setup: Setup) -> list[PageState]:
+    """A settlement with a line of an unknown type, paid out in a credit
+    that does not name it: an exception, and an entry to link by hand."""
+    pages: list[PageState] = []
+    bank = await open_bank(setup)
+    cut = await setup.wired.control.post(
+        f"http://mor/_fake/psp/{setup.shop.account.name}/settlements",
+        json={"faults": ["unknown_type"], "bank_faults": ["no_reference"]},
+    )
+    assert cut.status_code == 200, cut.text
+    await look_again(setup)
+    await book_at_bank(setup, bank)
+    await look_again(setup)
+    pages.append(
+        await _open(
+            setup,
+            "/staff/settlement",
+            "an account",
+            "Payouts not adding up",
+            "/staff/settlement",
+        )
+    )
+    pages.append(
+        await _open(
+            setup,
+            "/staff/settlement/{account_id}",
+            "an open exception, after a note",
+            "Resolve</button>",
+            f"/staff/settlement/{setup.shop.account.id}?note=resolved",
+        )
+    )
+    pages.append(
+        await _open(setup, "/staff/bank", "an account", "In suspense", "/staff/bank")
+    )
+    pages.append(
+        await _open(
+            setup,
+            "/staff/bank/{account_id}",
+            "an unexplained credit, after a note",
+            "Link</button>",
+            f"/staff/bank/{bank.id}?note=noted",
+        )
+    )
+    return pages
+
+
+async def _shop_pages(setup: Setup) -> list[PageState]:
+    return [
+        await _open(
+            setup,
+            "/staff/classifications",
+            "a SKU",
+            "Classify</button>",
+            "/staff/classifications?note=done",
+        ),
+        await _open(
+            setup,
+            "/staff/shipments",
+            "a shipment",
+            "Tracking number",
+            "/staff/shipments?note=done",
+        ),
+        await _open(
+            setup,
+            "/staff/markets/sessions",
+            "several sessions",
+            "completed",
+            "/staff/markets/sessions",
+        ),
+        await _open(
+            setup,
+            "/staff/markets/sessions/{session_id}",
+            "paid",
+            "PSP payment",
+            f"/staff/markets/sessions/cs_{setup.session_id.hex}",
+        ),
+        await _open(
+            setup, "/_fake/", "a PSP and a bank account", "cut a settlement", "/_fake/"
+        ),
+    ]
+
+
+async def _quote_pages(setup: Setup) -> list[PageState]:
+    route = "/staff/markets"
+    pages = [
+        await _open(setup, route, "empty", "Choose a country and enter a price", route),
+        await _open(
+            setup,
+            route,
+            "fields to fix",
+            "Fix the fields marked above",
+            f"{route}?country=SG&goods=lots&currency=SGD&go=1",
+        ),
+        await _open(
+            setup,
+            route,
+            "no parcel yet",
+            "Add a parcel weight to see",
+            f"{route}?{ORDER}",
+        ),
+        await _open(
+            setup, route, "a quote", "= Buyer pays", f"{route}?{ORDER}&{BOX}&go=1"
+        ),
+        await _open(
+            setup,
+            "/staff/markets/data",
+            "one load",
+            "in force",
+            "/staff/markets/data",
+        ),
+    ]
+    now = setup.clock[0]
+    async with await connect(setup.url) as conn, transaction(conn):
+        await load_market(conn, live_market(), "live", ACTOR, now, setup.rng)
+        await create_carrier_account(
+            conn,
+            CARRIER,
+            CarrierProvider.FAKE,
+            ProviderAccountKind.FAKE,
+            "http://mor/_fake/carrier/keyed/acct",
+            VENDOR_TIMEOUT,
+            timedelta(hours=24),
+            PriceExpiry.CARRIER_FIRST,
+            now,
+            setup.rng,
+        )
+    pages.append(
+        await _open(
+            setup,
+            route,
+            "a carrier to ask",
+            "No usable carrier price for this parcel.",
+            f"{route}?{ORDER}&{BOX}",
+        )
+    )
+    # A buyer's own question to the carrier: the checkout page waits for it.
+    asking = await _new_session(setup, HsCode("610910"))
+    assert (await _send_address(asking, SG_ADDRESS)).status_code == 303
+    pages.append(
+        await _checkout(asking, "being quoted", "Working out shipping, duties")
+    )
+    await drain(asking)
+    pages.append(
+        await _open(
+            setup,
+            "/staff/markets/answers",
+            "a carrier's price",
+            'id="prices"',
+            "/staff/markets/answers",
+        )
+    )
+    pages.append(
+        await _open(
+            setup,
+            "/staff/markets/data",
+            "two loads",
+            "changes against the load before",
+            "/staff/markets/data",
+        )
+    )
+    return pages
+
+
+async def page_states(setup: Setup) -> list[PageState]:
+    pages = await _checkout_pages(setup)
+    paid = await _quoted(setup)
+    pages.extend(await _order_pages(paid))
+    pages.extend(await _money_pages(paid))
+    pages.extend(await _shop_pages(paid))
+    pages.extend(await _quote_pages(paid))
+    # Once the session would have ended, its link no longer leads to the order.
+    paid.clock[0] += SESSION_LIFETIME
+    pages.append(await _checkout(paid, "paid", "Thank you, your order is paid"))
+    return pages

@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from fractions import Fraction
 from pathlib import Path
-from typing import Literal
+from types import MappingProxyType
+from typing import Final, Literal
 
 import html_builder
 from conventions_core.dates import nato_date, parse_iso_day
@@ -65,196 +66,198 @@ XLSX_OUT = DATA / "out" / "markets.xlsx"
 type Row = dict[str, str]
 type Table = list[Row]
 
-SCHEMA: dict[str, tuple[str, ...]] = {
-    "countries": (
-        "iso2",
-        "iso3",
-        "name",
-        "official_name",
-        "region",
-        "subregion",
-        "currency",
-        "market_status",
-        "status_note",
-    ),
-    "groups": ("group", "label", "kind", "members"),
-    "categories": ("category", "label", "hs_hint", "notes"),
-    "topics": ("topic", "group", "label", "description"),
-    "facts": (
-        "country",
-        "topic",
-        "category",
-        "origin",
-        "value",
-        "status",
-        "source",
-        "source_url",
-        "research_ref",
-        "checked_on",
-        "question",
-        "notes",
-    ),
-    "questions": (
-        "question",
-        "kind",
-        "providers",
-        "to",
-        "subject",
-        "text",
-        "priority",
-        "due_on",
-        "blocked_by",
-        "status",
-        "sent_on",
-        "answered_on",
-        "answer",
-        "research_ref",
-    ),
-    "providers": ("provider", "name", "kind", "website", "relationship", "notes"),
-    "services": (
-        "service",
-        "carrier",
-        "name",
-        "origin",
-        "tier",
-        "ddp",
-        "volumetric_divisor",
-        "weight_step_kg",
-        "max_weight_kg",
-        "status",
-        "source",
-        "source_url",
-        "research_ref",
-        "checked_on",
-        "question",
-        "notes",
-    ),
-    "rate_cards": (
-        "rate_card",
-        "service",
-        "kind",
-        "currency",
-        "effective_from",
-        "effective_to",
-        "received_on",
-        "valid_until",
-        "supersedes",
-        "volume_per_month",
-        "account_required",
-        "fuel",
-        "vat",
-        "status",
-        "source",
-        "source_url",
-        "research_ref",
-        "checked_on",
-        "question",
-        "notes",
-    ),
-    "zones": ("rate_card", "destination", "zone", "status", "notes"),
-    "rates": (
-        "rate_card",
-        "zone",
-        "weight_kg",
-        "amount_minor",
-        "amount_max_minor",
-        "ack",
-        "notes",
-    ),
-    "surcharges": (
-        "service",
-        "rate_card",
-        "surcharge",
-        "basis",
-        "rate_percent",
-        "amount_minor",
-        "min_amount_minor",
-        "currency",
-        "trigger",
-        "destinations",
-        "fuel_applies",
-        "applies_when",
-        "valid_until",
-        "status",
-        "source",
-        "source_url",
-        "research_ref",
-        "checked_on",
-        "question",
-        "notes",
-    ),
-    "transit": (
-        "service",
-        "destination",
-        "days_min",
-        "days_max",
-        "status",
-        "source",
-        "research_ref",
-        "checked_on",
-        "notes",
-    ),
-    "service_restrictions": (
-        "service",
-        "category",
-        "rule",
-        "status",
-        "research_ref",
-        "checked_on",
-        "notes",
-    ),
-    "scenarios": (
-        "scenario",
-        "label",
-        "weight_kg",
-        "length_cm",
-        "width_cm",
-        "height_cm",
-        "goods_value_minor",
-        "currency",
-        "category",
-        "hs_lines",
-        "notes",
-    ),
-    "landed_rates": (
-        "country",
-        "category",
-        "charge",
-        "collected",
-        "applies",
-        "limit_minor",
-        "limit_currency",
-        "limit_basis",
-        "basis",
-        "rate_percent",
-        "amount_minor",
-        "currency",
-        "base",
-        "effective_from",
-        "status",
-        "source",
-        "source_url",
-        "research_ref",
-        "checked_on",
-        "question",
-        "notes",
-    ),
-    "border_charges": (
-        "country",
-        "category",
-        "rule",
-        "above_minor",
-        "currency",
-        "basis",
-        "status",
-        "source",
-        "source_url",
-        "research_ref",
-        "checked_on",
-        "question",
-        "notes",
-    ),
-}
+SCHEMA: Final = MappingProxyType[str, tuple[str, ...]](
+    {
+        "countries": (
+            "iso2",
+            "iso3",
+            "name",
+            "official_name",
+            "region",
+            "subregion",
+            "currency",
+            "market_status",
+            "status_note",
+        ),
+        "groups": ("group", "label", "kind", "members"),
+        "categories": ("category", "label", "hs_hint", "notes"),
+        "topics": ("topic", "group", "label", "description"),
+        "facts": (
+            "country",
+            "topic",
+            "category",
+            "origin",
+            "value",
+            "status",
+            "source",
+            "source_url",
+            "research_ref",
+            "checked_on",
+            "question",
+            "notes",
+        ),
+        "questions": (
+            "question",
+            "kind",
+            "providers",
+            "to",
+            "subject",
+            "text",
+            "priority",
+            "due_on",
+            "blocked_by",
+            "status",
+            "sent_on",
+            "answered_on",
+            "answer",
+            "research_ref",
+        ),
+        "providers": ("provider", "name", "kind", "website", "relationship", "notes"),
+        "services": (
+            "service",
+            "carrier",
+            "name",
+            "origin",
+            "tier",
+            "ddp",
+            "volumetric_divisor",
+            "weight_step_kg",
+            "max_weight_kg",
+            "status",
+            "source",
+            "source_url",
+            "research_ref",
+            "checked_on",
+            "question",
+            "notes",
+        ),
+        "rate_cards": (
+            "rate_card",
+            "service",
+            "kind",
+            "currency",
+            "effective_from",
+            "effective_to",
+            "received_on",
+            "valid_until",
+            "supersedes",
+            "volume_per_month",
+            "account_required",
+            "fuel",
+            "vat",
+            "status",
+            "source",
+            "source_url",
+            "research_ref",
+            "checked_on",
+            "question",
+            "notes",
+        ),
+        "zones": ("rate_card", "destination", "zone", "status", "notes"),
+        "rates": (
+            "rate_card",
+            "zone",
+            "weight_kg",
+            "amount_minor",
+            "amount_max_minor",
+            "ack",
+            "notes",
+        ),
+        "surcharges": (
+            "service",
+            "rate_card",
+            "surcharge",
+            "basis",
+            "rate_percent",
+            "amount_minor",
+            "min_amount_minor",
+            "currency",
+            "trigger",
+            "destinations",
+            "fuel_applies",
+            "applies_when",
+            "valid_until",
+            "status",
+            "source",
+            "source_url",
+            "research_ref",
+            "checked_on",
+            "question",
+            "notes",
+        ),
+        "transit": (
+            "service",
+            "destination",
+            "days_min",
+            "days_max",
+            "status",
+            "source",
+            "research_ref",
+            "checked_on",
+            "notes",
+        ),
+        "service_restrictions": (
+            "service",
+            "category",
+            "rule",
+            "status",
+            "research_ref",
+            "checked_on",
+            "notes",
+        ),
+        "scenarios": (
+            "scenario",
+            "label",
+            "weight_kg",
+            "length_cm",
+            "width_cm",
+            "height_cm",
+            "goods_value_minor",
+            "currency",
+            "category",
+            "hs_lines",
+            "notes",
+        ),
+        "landed_rates": (
+            "country",
+            "category",
+            "charge",
+            "collected",
+            "applies",
+            "limit_minor",
+            "limit_currency",
+            "limit_basis",
+            "basis",
+            "rate_percent",
+            "amount_minor",
+            "currency",
+            "base",
+            "effective_from",
+            "status",
+            "source",
+            "source_url",
+            "research_ref",
+            "checked_on",
+            "question",
+            "notes",
+        ),
+        "border_charges": (
+            "country",
+            "category",
+            "rule",
+            "above_minor",
+            "currency",
+            "basis",
+            "status",
+            "source",
+            "source_url",
+            "research_ref",
+            "checked_on",
+            "question",
+            "notes",
+        ),
+    }
+)
 
 type Status = Literal[
     "verified",
@@ -274,25 +277,29 @@ STATUSES: tuple[Status, ...] = (
     "awaiting_answer",
     "n/a",
 )
-STATUS_LABEL: dict[Status, str] = {
-    "verified": "Verified (primary source)",
-    "secondary": "Secondary source",
-    "estimate": "Estimate or rating",
-    "unverified": "Unverified or conflicting",
-    "to_fetch": "To look up",
-    "awaiting_answer": "Waiting on a question",
-    "n/a": "Does not apply",
-}
+STATUS_LABEL: Final = MappingProxyType[Status, str](
+    {
+        "verified": "Verified (primary source)",
+        "secondary": "Secondary source",
+        "estimate": "Estimate or rating",
+        "unverified": "Unverified or conflicting",
+        "to_fetch": "To look up",
+        "awaiting_answer": "Waiting on a question",
+        "n/a": "Does not apply",
+    }
+)
 # Fill colours for the workbook (light theme only; Sheets has no dark mode for fills).
-STATUS_FILL: dict[Status, str] = {
-    "verified": "C8E6C9",
-    "secondary": "E3F2D9",
-    "estimate": "FFF3C4",
-    "unverified": "FFD8A8",
-    "to_fetch": "D6E4FF",
-    "awaiting_answer": "E5D4FF",
-    "n/a": "EEEEEE",
-}
+STATUS_FILL: Final = MappingProxyType[Status, str](
+    {
+        "verified": "C8E6C9",
+        "secondary": "E3F2D9",
+        "estimate": "FFF3C4",
+        "unverified": "FFD8A8",
+        "to_fetch": "D6E4FF",
+        "awaiting_answer": "E5D4FF",
+        "n/a": "EEEEEE",
+    }
+)
 
 MARKET_STATUSES = ("open", "conditional", "closed", "undecided", "not_assessed")
 QUESTION_KINDS = ("email", "adviser", "fetch")
@@ -300,11 +307,13 @@ QUESTION_STATUSES = ("draft", "sent", "answered", "dropped")
 OPEN_QUESTION_STATUSES = ("draft", "sent")
 # How soon an open question must be settled, most urgent first.
 PRIORITIES = ("now", "before_launch", "later")
-PRIORITY_LABEL: dict[str, str] = {
-    "now": "Now",
-    "before_launch": "Before launch",
-    "later": "Later",
-}
+PRIORITY_LABEL: Final = MappingProxyType[str, str](
+    {
+        "now": "Now",
+        "before_launch": "Before launch",
+        "later": "Later",
+    }
+)
 RELATIONSHIPS = (
     "none",
     "rfq_planned",
@@ -354,23 +363,25 @@ VALUE_BASES = ("goods", "goods_plus_freight", "goods_freight_duty")
 
 # Minor-unit exponents for the currencies the tables use
 # (AGENTS.md: one table, never "divide by 100"; IDR 0 as decided there).
-EXPONENT: dict[str, int] = {
-    "USD": 2,
-    "VND": 0,
-    "EUR": 2,
-    "SGD": 2,
-    "MYR": 2,
-    "THB": 2,
-    "PHP": 2,
-    "IDR": 0,
-    "JPY": 0,
-    "KRW": 0,
-    "AUD": 2,
-    "NZD": 2,
-    "CAD": 2,
-    "GBP": 2,
-    "CHF": 2,
-}
+EXPONENT: Final = MappingProxyType[str, int](
+    {
+        "USD": 2,
+        "VND": 0,
+        "EUR": 2,
+        "SGD": 2,
+        "MYR": 2,
+        "THB": 2,
+        "PHP": 2,
+        "IDR": 0,
+        "JPY": 0,
+        "KRW": 0,
+        "AUD": 2,
+        "NZD": 2,
+        "CAD": 2,
+        "GBP": 2,
+        "CHF": 2,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -1205,15 +1216,17 @@ ALL_IN_DESTINATIONS: tuple[str, ...] = (
     "GB",
 )
 # Worst last: a total takes the worst status of its parts.
-STATUS_RANK: dict[Status, int] = {
-    "n/a": 0,
-    "verified": 1,
-    "secondary": 2,
-    "estimate": 3,
-    "unverified": 4,
-    "to_fetch": 5,
-    "awaiting_answer": 6,
-}
+STATUS_RANK: Final = MappingProxyType[Status, int](
+    {
+        "n/a": 0,
+        "verified": 1,
+        "secondary": 2,
+        "estimate": 3,
+        "unverified": 4,
+        "to_fetch": 5,
+        "awaiting_answer": 6,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -1287,18 +1300,22 @@ type BorderOutcome = Literal["charged", "free", "unknown"]
 type DutyPaid = Literal["yes", "no", "unknown"]
 type PartKind = Literal["freight", "fuel", "fee", "duty_fee"]
 type Payer = Literal["us_at_checkout", "us_via_carrier", "buyer_at_door", "unknown"]
-PAYER_TEXT: dict[Payer, str] = {
-    "us_at_checkout": "we collect at checkout",
-    "us_via_carrier": "we pay via the carrier",
-    "buyer_at_door": "buyer pays at the door",
-    "unknown": "payer unknown",
-}
-PAYER_SHORT: dict[Payer, str] = {
-    "us_at_checkout": "checkout",
-    "us_via_carrier": "carrier",
-    "buyer_at_door": "buyer",
-    "unknown": "?",
-}
+PAYER_TEXT: Final = MappingProxyType[Payer, str](
+    {
+        "us_at_checkout": "we collect at checkout",
+        "us_via_carrier": "we pay via the carrier",
+        "buyer_at_door": "buyer pays at the door",
+        "unknown": "payer unknown",
+    }
+)
+PAYER_SHORT: Final = MappingProxyType[Payer, str](
+    {
+        "us_at_checkout": "checkout",
+        "us_via_carrier": "carrier",
+        "buyer_at_door": "buyer",
+        "unknown": "?",
+    }
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1896,16 +1913,20 @@ def all_in_text(result: AllIn) -> str:
     return text
 
 
-FUEL_TEXT: dict[CardFuel, str] = {
-    "included": "included",
-    "extra": "charged on top",
-    "unknown": "not stated",
-}
-VAT_TEXT: dict[CardVat, str] = {
-    "included": "included",
-    "excluded": "charged on top where due",
-    "unknown": "not stated",
-}
+FUEL_TEXT: Final = MappingProxyType[CardFuel, str](
+    {
+        "included": "included",
+        "extra": "charged on top",
+        "unknown": "not stated",
+    }
+)
+VAT_TEXT: Final = MappingProxyType[CardVat, str](
+    {
+        "included": "included",
+        "excluded": "charged on top where due",
+        "unknown": "not stated",
+    }
+)
 
 
 def fuel_of(card: Row) -> CardFuel:

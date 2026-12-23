@@ -58,8 +58,11 @@ from mor.web.forms import read_form, same_origin
 from mor.web.status_wire import status_response
 
 
-NOT_FOUND = Response("This checkout link is not valid.", status_code=404)
 TOO_MANY = "This checkout has had too many addresses. Please start again from the shop."
+
+
+def _not_found() -> Response:
+    return Response("This checkout link is not valid.", status_code=404)
 
 
 def _session_id(request: Request) -> CheckoutSessionId | None:
@@ -188,13 +191,13 @@ async def buyer_page(
 ) -> Response:
     session_id = _session_id(request)
     if session_id is None:
-        return NOT_FOUND
+        return _not_found()
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
         session = await session_by_id(conn, session_id)
         if session is None:
-            return NOT_FOUND
+            return _not_found()
         if _over(session, now):
             return RedirectResponse(session.cancel_url, status_code=303)
         if session.state == SessionState.COMPLETED:
@@ -257,7 +260,7 @@ async def post_address(
         return Response("cross-site POST refused", status_code=403)
     session_id = _session_id(request)
     if session_id is None:
-        return NOT_FOUND
+        return _not_found()
     body = await request.body()
     try:
         values = dict(parse_qsl(body.decode("utf-8")))
@@ -269,7 +272,7 @@ async def post_address(
         async with transaction(conn):
             session = await session_by_id(conn, session_id)
             if session is None:
-                return NOT_FOUND
+                return _not_found()
             if _over(session, now):
                 return RedirectResponse(session.cancel_url, status_code=303)
             market = await market_in_force(conn)
@@ -287,7 +290,7 @@ async def post_address(
             )
         match result:
             case NoSession():
-                return NOT_FOUND
+                return _not_found()
             case SessionOver():
                 return RedirectResponse(session.cancel_url, status_code=303)
             case TooManyAddresses():
@@ -311,14 +314,14 @@ async def post_refresh(
         return Response("cross-site POST refused", status_code=403)
     session_id = _session_id(request)
     if session_id is None:
-        return NOT_FOUND
+        return _not_found()
     async with (
         await connect(settings.database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
         result = await refresh_quote(conn, session_id, settings.environment, now, rng)
         if isinstance(result, NoSession):
-            return NOT_FOUND
+            return _not_found()
     return RedirectResponse(f"/c/{session_public_id(session_id)}", status_code=303)
 
 
@@ -344,7 +347,7 @@ async def post_pay(
         return Response("cross-site POST refused", status_code=403)
     session_id = _session_id(request)
     if session_id is None:
-        return NOT_FOUND
+        return _not_found()
     form = await read_form(request, PayForm)
     if form is None:
         return Response("bad form", status_code=400)
@@ -365,7 +368,7 @@ async def post_pay(
         case NotPayable(reason=reason):
             match reason:
                 case "no_session":
-                    return NOT_FOUND
+                    return _not_found()
                 case "unknown_option" | "unknown_method":
                     return Response("bad form", status_code=400)
                 case (
@@ -390,7 +393,7 @@ async def post_another_way(
         return Response("cross-site POST refused", status_code=403)
     session_id = _session_id(request)
     if session_id is None:
-        return NOT_FOUND
+        return _not_found()
     async with (
         await connect(settings.database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -406,12 +409,12 @@ async def get_status(
     """For the waiting script: the page's state as one string."""
     session_id = _session_id(request)
     if session_id is None:
-        return NOT_FOUND
+        return _not_found()
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
         session = await session_by_id(conn, session_id)
         if session is None:
-            return NOT_FOUND
+            return _not_found()
         attempt = await _latest_attempt(conn, session_id)
     return status_response(status_text(session, attempt), {"Cache-Control": "no-store"})

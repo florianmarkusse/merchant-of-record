@@ -29,6 +29,8 @@ difference is the rounding remainder, booked when the order is paid
 from dataclasses import dataclass
 from datetime import date, datetime
 from fractions import Fraction
+from types import MappingProxyType
+from typing import Final
 
 from mor.carriers.records import Parcel, PriceHeld, PriceQuestion
 from mor.duties.port import RateQuestion
@@ -567,13 +569,15 @@ def _charges(
     return parts
 
 
-_CHARGE_KINDS = {
-    Charge.DUTY: PartKind.DUTY,
-    Charge.ADDITIONAL_DUTY: PartKind.ADDITIONAL_DUTY,
-    Charge.FEE: PartKind.CUSTOMS_FEE,
-    Charge.IMPORT_TAX: PartKind.IMPORT_TAX,
-    Charge.OTHER_TAX: PartKind.OTHER_TAX,
-}
+_CHARGE_KINDS: Final = MappingProxyType[Charge, PartKind](
+    {
+        Charge.DUTY: PartKind.DUTY,
+        Charge.ADDITIONAL_DUTY: PartKind.ADDITIONAL_DUTY,
+        Charge.FEE: PartKind.CUSTOMS_FEE,
+        Charge.IMPORT_TAX: PartKind.IMPORT_TAX,
+        Charge.OTHER_TAX: PartKind.OTHER_TAX,
+    }
+)
 
 
 @dataclass(frozen=True)

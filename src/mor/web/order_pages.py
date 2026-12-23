@@ -8,6 +8,9 @@ no-referrer` (no link out may hand it to another site), and pages are
 neither indexed nor cached. The address is personal data: never logged.
 """
 
+from types import MappingProxyType
+from typing import Final
+
 from postgresql_kit.connection import Connect
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
@@ -25,11 +28,13 @@ from mor.web.order_html import OrderView, order_status, render_order_page
 from mor.web.status_wire import status_response
 
 
-PRIVATE = {
-    "Referrer-Policy": "no-referrer",
-    "X-Robots-Tag": "noindex",
-    "Cache-Control": "no-store",
-}
+PRIVATE: Final = MappingProxyType[str, str](
+    {
+        "Referrer-Policy": "no-referrer",
+        "X-Robots-Tag": "noindex",
+        "Cache-Control": "no-store",
+    }
+)
 
 
 def _not_found() -> Response:

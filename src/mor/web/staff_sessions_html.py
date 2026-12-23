@@ -62,21 +62,24 @@ def render_sessions_page(rows: list[SessionSummary], now: datetime) -> Html:
         )
     listing: Child = p({"class": "muted"}, "No sessions yet.")
     if body:
-        listing = table(
-            {"class": "data"},
-            thead(
-                {},
-                tr(
+        listing = div(
+            {"class": "scroll"},
+            table(
+                {"class": "data"},
+                thead(
                     {},
-                    th({}, "Session"),
-                    th({}, "Merchant"),
-                    th({}, "State"),
-                    th({}, "Country"),
-                    th({}, "Waiting on"),
-                    th({}, "Created"),
+                    tr(
+                        {},
+                        th({}, "Session"),
+                        th({}, "Merchant"),
+                        th({}, "State"),
+                        th({}, "Country"),
+                        th({}, "Waiting on"),
+                        th({}, "Created"),
+                    ),
                 ),
+                tbody({}, body),
             ),
-            tbody({}, body),
         )
     return staff_page(
         "Sessions",
@@ -124,23 +127,26 @@ def _made(quote: MadeQuote) -> Html:
             )
         )
         options.append(
-            table(
-                {"class": "data"},
-                thead(
-                    {},
-                    tr(
+            div(
+                {"class": "scroll"},
+                table(
+                    {"class": "data"},
+                    thead(
                         {},
-                        th({}, "Group"),
-                        th({}, "Kind"),
-                        th({}, "Line"),
-                        th({}, "Amount"),
-                        th({}, "Rounding"),
-                        th({}, "Collected by"),
-                        th({}, "How"),
-                        th({}, "Source"),
+                        tr(
+                            {},
+                            th({}, "Group"),
+                            th({}, "Kind"),
+                            th({}, "Line"),
+                            th({}, "Amount"),
+                            th({}, "Rounding"),
+                            th({}, "Collected by"),
+                            th({}, "How"),
+                            th({}, "Source"),
+                        ),
                     ),
+                    tbody({}, _parts_rows(quote.goods + option.parts)),
                 ),
-                tbody({}, _parts_rows(quote.goods + option.parts)),
             )
         )
     notes: list[Child] = []
@@ -184,22 +190,25 @@ def _attempts(attempts: list[Attempt], account_names: dict[str, str]) -> Html:
                 td({}, attempt.provider_payment_id or ""),
             )
         )
-    return table(
-        {"class": "data"},
-        thead(
-            {},
-            tr(
+    return div(
+        {"class": "scroll"},
+        table(
+            {"class": "data"},
+            thead(
                 {},
-                th({}, "Made"),
-                th({}, "Method"),
-                th({}, "Amount"),
-                th({}, "State"),
-                th({}, "Why"),
-                th({}, "PSP account"),
-                th({}, "PSP payment"),
+                tr(
+                    {},
+                    th({}, "Made"),
+                    th({}, "Method"),
+                    th({}, "Amount"),
+                    th({}, "State"),
+                    th({}, "Why"),
+                    th({}, "PSP account"),
+                    th({}, "PSP payment"),
+                ),
             ),
+            tbody({}, rows),
         ),
-        tbody({}, rows),
     )
 
 
@@ -265,8 +274,14 @@ def render_session_page(
         ),
         ul({}, lines),
         _order(order, invoice_number),
-        h2({}, "Payment attempts, newest first"),
-        _attempts(attempts, account_names),
-        h2({}, "Quotes, newest first"),
-        sections or p({"class": "muted"}, "None yet."),
+        section(
+            {},
+            h2({}, "Payment attempts, newest first"),
+            _attempts(attempts, account_names),
+        ),
+        section(
+            {},
+            h2({}, "Quotes, newest first"),
+            sections or p({"class": "muted"}, "None yet."),
+        ),
     )

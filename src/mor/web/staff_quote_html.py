@@ -11,6 +11,8 @@ and an option's name is a plain link to the page showing it."""
 from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
+from types import MappingProxyType
+from typing import Final
 from urllib.parse import urlencode
 
 from conventions_core.dates import iso_day, nato_date, nato_minute
@@ -132,53 +134,61 @@ class QuoteView:
 
 # --- words for people --------------------------------------------------------
 
-PART_WORDS = {
-    PartKind.GOODS: "Merchant's price",
-    PartKind.PSP_FEE: "Payment fee (estimate)",
-    PartKind.FX: "FX margin",
-    PartKind.MOR_MARGIN: "Our margin",
-    PartKind.FREIGHT: "Freight",
-    PartKind.SURCHARGE: "Surcharge",
-    PartKind.FUEL: "Fuel",
-    PartKind.DUTY_PAID_FEE: "Carrier's fee for paying duties",
-    PartKind.DUTY: "Duty",
-    PartKind.ADDITIONAL_DUTY: "Additional duty",
-    PartKind.CUSTOMS_FEE: "Customs fee",
-    PartKind.IMPORT_TAX: "VAT / GST",
-    PartKind.OTHER_TAX: "Other tax",
-}
+PART_WORDS: Final = MappingProxyType[PartKind, str](
+    {
+        PartKind.GOODS: "Merchant's price",
+        PartKind.PSP_FEE: "Payment fee (estimate)",
+        PartKind.FX: "FX margin",
+        PartKind.MOR_MARGIN: "Our margin",
+        PartKind.FREIGHT: "Freight",
+        PartKind.SURCHARGE: "Surcharge",
+        PartKind.FUEL: "Fuel",
+        PartKind.DUTY_PAID_FEE: "Carrier's fee for paying duties",
+        PartKind.DUTY: "Duty",
+        PartKind.ADDITIONAL_DUTY: "Additional duty",
+        PartKind.CUSTOMS_FEE: "Customs fee",
+        PartKind.IMPORT_TAX: "VAT / GST",
+        PartKind.OTHER_TAX: "Other tax",
+    }
+)
 
-ROUNDING_WORDS = {
-    RoundingMode.CEILING: "up",
-    RoundingMode.FLOOR: "down",
-    RoundingMode.HALF_EVEN: "half to even",
-    RoundingMode.HALF_AWAY_FROM_ZERO: "half up",
-    RoundingMode.TOWARD_ZERO: "toward zero",
-    RoundingMode.AWAY_FROM_ZERO: "away from zero",
-}
+ROUNDING_WORDS: Final = MappingProxyType[RoundingMode, str](
+    {
+        RoundingMode.CEILING: "up",
+        RoundingMode.FLOOR: "down",
+        RoundingMode.HALF_EVEN: "half to even",
+        RoundingMode.HALF_AWAY_FROM_ZERO: "half up",
+        RoundingMode.TOWARD_ZERO: "toward zero",
+        RoundingMode.AWAY_FROM_ZERO: "away from zero",
+    }
+)
 
-COLLECTOR_WORDS = {
-    Collector.BORDER: "at the border",
-    Collector.SELLER: "by us",
-}
+COLLECTOR_WORDS: Final = MappingProxyType[Collector, str](
+    {
+        Collector.BORDER: "at the border",
+        Collector.SELLER: "by us",
+    }
+)
 
-NOT_OFFERED_WORDS: dict[NotOfferedReason, str] = {
-    NotOfferedReason.SERVICE_NOT_CONFIRMED: "service not confirmed",
-    NotOfferedReason.CARD_NOT_IN_FORCE: "rate card not in force",
-    NotOfferedReason.CARD_NOT_CONFIRMED: "rate card not confirmed",
-    NotOfferedReason.NO_ZONE: "no zone for the country",
-    NotOfferedReason.ZONE_NOT_CONFIRMED: "zone not confirmed",
-    NotOfferedReason.OVER_WEIGHT: "too heavy",
-    NotOfferedReason.PRICE_RANGE: "price is a range",
-    NotOfferedReason.CATEGORY_RESTRICTED: "category restricted",
-    NotOfferedReason.SURCHARGE_NOT_CONFIRMED: "a surcharge is not confirmed",
-    NotOfferedReason.FUEL_UNKNOWN: "fuel rate unknown",
-    NotOfferedReason.NOT_DUTY_PAID: "not duty-paid",
-    NotOfferedReason.FX_MISSING: "no exchange rate",
-    NotOfferedReason.CARRIER_NOT_SERVED: "the carrier does not serve it",
-    NotOfferedReason.CARRIER_NEEDS_PERSON: "the carrier's answer needs a person",
-    NotOfferedReason.PLACEHOLDER: "a placeholder, not offered in prod",
-}
+NOT_OFFERED_WORDS: Final = MappingProxyType[NotOfferedReason, str](
+    {
+        NotOfferedReason.SERVICE_NOT_CONFIRMED: "service not confirmed",
+        NotOfferedReason.CARD_NOT_IN_FORCE: "rate card not in force",
+        NotOfferedReason.CARD_NOT_CONFIRMED: "rate card not confirmed",
+        NotOfferedReason.NO_ZONE: "no zone for the country",
+        NotOfferedReason.ZONE_NOT_CONFIRMED: "zone not confirmed",
+        NotOfferedReason.OVER_WEIGHT: "too heavy",
+        NotOfferedReason.PRICE_RANGE: "price is a range",
+        NotOfferedReason.CATEGORY_RESTRICTED: "category restricted",
+        NotOfferedReason.SURCHARGE_NOT_CONFIRMED: "a surcharge is not confirmed",
+        NotOfferedReason.FUEL_UNKNOWN: "fuel rate unknown",
+        NotOfferedReason.NOT_DUTY_PAID: "not duty-paid",
+        NotOfferedReason.FX_MISSING: "no exchange rate",
+        NotOfferedReason.CARRIER_NOT_SERVED: "the carrier does not serve it",
+        NotOfferedReason.CARRIER_NEEDS_PERSON: "the carrier's answer needs a person",
+        NotOfferedReason.PLACEHOLDER: "a placeholder, not offered in prod",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -861,7 +871,9 @@ def _buildup(view: QuoteView, quote: Quote, offer: ShippingOption) -> Html:
         sign = "" if number == 0 else "+ "
         heading: list[Child] = [
             span({"class": f"swatch {group.css_class}"}),
+            " ",
             span({"class": "what"}, f"{sign}{group.label}"),
+            " ",
         ]
         if len(parts) == 1:
             # One part: its group's line says how it was reached.
@@ -883,6 +895,7 @@ def _buildup(view: QuoteView, quote: Quote, offer: ShippingOption) -> Html:
                     td(
                         {},
                         span({"class": "what"}, PART_WORDS[part.kind]),
+                        " ",
                         _how(part, lines),
                     ),
                     td({"class": "num"}, money_text(part.amount)),
@@ -901,7 +914,9 @@ def _buildup(view: QuoteView, quote: Quote, offer: ShippingOption) -> Html:
                     th(
                         {"scope": "rowgroup"},
                         span({"class": "swatch s-tax"}),
+                        " ",
                         span({"class": "what"}, "+ Duties and taxes"),
+                        " ",
                         span({"class": "how"}, "none due on this order"),
                         span({"class": "note"}, "why: see Duties and taxes below"),
                     ),
@@ -947,7 +962,7 @@ def _quote_block(view: QuoteView, quote: Quote) -> list[Child]:
     plural = "s" if count != 1 else ""
     blocks: list[Child] = [
         h2(
-            {"class": "result-head"},
+            {},
             f"{count} shipping option{plural}, paid in {quote.currency.value}",
         )
     ]
@@ -1032,7 +1047,8 @@ def _duties_panel(why: Explained, ask: Child) -> Html:
                     td({}, row.research or ""),
                 )
             )
-        sources = [
+        sources = section(
+            {},
             h3({}, "The data rows used"),
             div(
                 {"class": "scroll"},
@@ -1047,7 +1063,7 @@ def _duties_panel(why: Explained, ask: Child) -> Html:
                     lines,
                 ),
             ),
-        ]
+        )
     return section(
         {"class": "panel duties-panel"},
         h2({}, "Duties and taxes: who collects them, and at what rate"),

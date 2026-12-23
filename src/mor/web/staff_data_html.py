@@ -6,6 +6,8 @@ row shows."""
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from types import MappingProxyType
+from typing import Final
 
 from conventions_core.dates import nato_date, nato_minute
 from html_builder import (
@@ -23,6 +25,7 @@ from html_builder import (
     li,
     option,
     p,
+    section,
     select,
     span,
     summary,
@@ -35,7 +38,7 @@ from html_builder import (
 
 from mor.carriers.prices import LivePriceRow
 from mor.carriers.records import PriceState
-from mor.duties.lookups import Agreement, AnswerRow
+from mor.duties.lookups import Agreement, AnswerRow, Comparison
 from mor.ids import GoodsCategory
 from mor.markets.changes import percent_text, value_text
 from mor.markets.records import LandedRate, MarketSet, MarketStatus
@@ -49,12 +52,14 @@ from mor.web.staff_quote_html import closed_text
 ANSWERS_PAGE = "/staff/markets/answers"
 DATA_PAGE = "/staff/markets/data"
 
-COMPARISON_WORDS = {
-    "differs": "differs",
-    "not_a_rate": "not a plain rate",
-    "own_none": "we had no row",
-    "agrees": "agrees",
-}
+COMPARISON_WORDS: Final = MappingProxyType[Comparison, str](
+    {
+        "differs": "differs",
+        "not_a_rate": "not a plain rate",
+        "own_none": "we had no row",
+        "agrees": "agrees",
+    }
+)
 
 
 def _filters(filtered: str, only_class: str, only_label: str) -> Html:
@@ -159,12 +164,14 @@ def _answers_table(rows: list[AnswerRow]) -> list[Html] | None:
     ]
 
 
-PRICE_STATE_WORDS = {
-    PriceState.REQUESTED: "asking",
-    PriceState.ANSWERED: "priced",
-    PriceState.NOT_SERVED: "not served",
-    PriceState.NEEDS_PERSON: "needs a person",
-}
+PRICE_STATE_WORDS: Final = MappingProxyType[PriceState, str](
+    {
+        PriceState.REQUESTED: "asking",
+        PriceState.ANSWERED: "priced",
+        PriceState.NOT_SERVED: "not served",
+        PriceState.NEEDS_PERSON: "needs a person",
+    }
+)
 
 
 def _difference(row: LivePriceRow) -> Money | None:
@@ -271,19 +278,24 @@ def render_answers_page(
             " it came. A country moves from vendor to own_first when its rows"
             " hold up here.",
         ),
-        h2({}, "Per country and charge"),
-        _agreement_table(agreement),
-        h2({}, "Each answer, differences first"),
-        _answers_table(answers) or p({"class": "muted"}, "None yet."),
-        h2({}, "Live carrier prices against our cards, differences first"),
-        p(
-            {"class": "muted"},
-            "Each price a carrier gave, beside what our own card for the same"
-            " service charged for that parcel when it came (freight, the"
-            " surcharges that always apply, and fuel). How long a price is"
-            " used is a setting on the carrier's account.",
+        section({}, h2({}, "Per country and charge"), _agreement_table(agreement)),
+        section(
+            {},
+            h2({}, "Each answer, differences first"),
+            _answers_table(answers) or p({"class": "muted"}, "None yet."),
         ),
-        _prices_table(prices, now) or p({"class": "muted"}, "None yet."),
+        section(
+            {},
+            h2({}, "Live carrier prices against our cards, differences first"),
+            p(
+                {"class": "muted"},
+                "Each price a carrier gave, beside what our own card for the same"
+                " service charged for that parcel when it came (freight, the"
+                " surcharges that always apply, and fuel). How long a price is"
+                " used is a setting on the carrier's account.",
+            ),
+            _prices_table(prices, now) or p({"class": "muted"}, "None yet."),
+        ),
     )
 
 
@@ -412,30 +424,31 @@ def render_data_page(view: DataView) -> Html:
             "Edit docs/markets/ and run `python -m mor.markets.load --write`"
             " to change it.",
         ),
-        h2({}, "Loads"),
-        _loads_table(view.loads),
-        h2({}, "What the newest load changed"),
-        _changes(view),
-        h2({}, f"Countries on {nato_date(view.on)}"),
-        _filter_form(view),
-        p(
-            {"class": "muted"},
-            "Researched countries only. Open means a quote may be made; the"
-            " rates are those in force, most specific first.",
-        ),
-        _filters("countries", "open", "open only"),
-        div(
-            {"class": "scroll"},
-            table(
-                {"id": "countries", "class": "grid"},
-                tr(
-                    {},
-                    th({}, "Code"),
-                    th({}, "Country"),
-                    th({}, "Answer"),
-                    th({}, "Rates in force"),
+        section({}, h2({}, "Loads"), _loads_table(view.loads)),
+        section({}, h2({}, "What the newest load changed"), _changes(view)),
+        section(
+            {},
+            h2({}, f"Countries on {nato_date(view.on)}"),
+            _filter_form(view),
+            p(
+                {"class": "muted"},
+                "Researched countries only. Open means a quote may be made; the"
+                " rates are those in force, most specific first.",
+            ),
+            _filters("countries", "open", "open only"),
+            div(
+                {"class": "scroll"},
+                table(
+                    {"id": "countries", "class": "grid"},
+                    tr(
+                        {},
+                        th({}, "Code"),
+                        th({}, "Country"),
+                        th({}, "Answer"),
+                        th({}, "Rates in force"),
+                    ),
+                    _country_rows(view),
                 ),
-                _country_rows(view),
             ),
         ),
     )

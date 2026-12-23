@@ -326,7 +326,7 @@ def _fault_form() -> Html:
         options: list[Html] = []
         for value in values:
             options.append(option({"value": value}, value))
-        return select({"name": name}, options)
+        return select({"name": name, "aria-label": name}, options)
 
     return form(
         {"method": "post", "action": "/_fake/sandbox/fault"},
@@ -367,9 +367,11 @@ def _settlement_section(view: View) -> Html | None:
                         }
                     ),
                     f"{account.name} (settles by {account.settlement_mode}) ",
-                    select({"name": "fault"}, options),
+                    select({"name": "fault", "aria-label": "fault"}, options),
                     " ",
-                    select({"name": "bank_fault"}, bank_options),
+                    select(
+                        {"name": "bank_fault", "aria-label": "bank fault"}, bank_options
+                    ),
                     " ",
                     button({"type": "submit"}, "cut a settlement"),
                 ),

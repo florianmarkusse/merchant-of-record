@@ -14,10 +14,11 @@
   --line: #dde1e7;
 }
 
-* { box-sizing: border-box; }
+/* No element starts with a margin. The parts of the invoice stand apart by
+   their padding, not by `gap`: a PDF's page can only break in block flow. */
+* { box-sizing: border-box; margin: 0; }
 
 body {
-  margin: 0;
   background: var(--bg);
   color: var(--ink);
   font: 11pt/1.45 "DejaVu Sans", system-ui, sans-serif;
@@ -33,26 +34,26 @@ body {
   .invoice { padding: 0; }
 }
 
-h1 { font-size: 1.5em; margin: 0 0 0.75rem; }
-h2 { font-size: 1em; margin: 0 0 0.25rem; }
+h1 { font-size: 1.5em; padding-bottom: 0.75rem; }
+h2 { font-size: 1em; }
 
 .facts {
   display: grid;
   grid-template-columns: max-content 1fr;
   gap: 0.15rem 1rem;
-  margin: 0 0 1.25rem;
+  padding-bottom: 1.25rem;
 }
 .facts dt { color: var(--muted); }
-.facts dd { margin: 0; }
 
 .parties {
   display: flex;
   flex-wrap: wrap;
   gap: 1rem 3rem;
-  margin-bottom: 1.25rem;
+  padding-bottom: 1.25rem;
 }
 .parties > div { flex: 1 1 14rem; }
-.parties p { margin: 0.25rem 0 0; }
+.parties h2 { padding-bottom: 0.25rem; }
+.parties p { padding-top: 0.25rem; }
 
 address { font-style: normal; }
 address span { display: block; }
@@ -77,4 +78,4 @@ address span { display: block; }
   border-top: 2px solid var(--ink);
 }
 
-.note { margin-top: 1rem; color: var(--muted); font-size: 0.9em; }
+.note { padding-top: 1rem; color: var(--muted); font-size: 0.9em; }

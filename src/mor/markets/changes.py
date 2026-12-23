@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 from fractions import Fraction
+from types import MappingProxyType
+from typing import Final
 
 from conventions_core.dates import nato_date
 
@@ -515,11 +517,13 @@ def value_text(value: object) -> str:
 
 # What a percentage is of, for a person. "The price" is the merchant's
 # price with its share of our fees: what customs values.
-BASE_WORDS = {
-    Base.GOODS: "the price with fees",
-    Base.GOODS_PLUS_FREIGHT: "the price with fees + freight",
-    Base.GOODS_FREIGHT_DUTY: "the price with fees + freight + duty",
-}
+BASE_WORDS: Final = MappingProxyType[Base, str](
+    {
+        Base.GOODS: "the price with fees",
+        Base.GOODS_PLUS_FREIGHT: "the price with fees + freight",
+        Base.GOODS_FREIGHT_DUTY: "the price with fees + freight + duty",
+    }
+)
 
 
 def percent_text(rate: Fraction) -> str:

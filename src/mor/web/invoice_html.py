@@ -6,6 +6,9 @@ What a tax invoice must show per country, and in which words, waits for
 an adviser (§9): the fields are here, the wording is a placeholder.
 """
 
+from types import MappingProxyType
+from typing import Final
+
 from conventions_core.dates import nato_date
 from html_builder import (
     Child,
@@ -44,12 +47,14 @@ from mor.web.staff_layout import STATIC_DIR, money_text, static_url
 
 INVOICE_CSS = STATIC_DIR / "css" / "invoice.css"
 
-SECTION_HEADINGS: dict[InvoiceSection, str | None] = {
-    InvoiceSection.GOODS: None,
-    InvoiceSection.SHIPPING: None,
-    InvoiceSection.TAX: "Tax",
-    InvoiceSection.BORDER: "Duties and taxes paid at the border on your behalf",
-}
+SECTION_HEADINGS: Final = MappingProxyType[InvoiceSection, str | None](
+    {
+        InvoiceSection.GOODS: None,
+        InvoiceSection.SHIPPING: None,
+        InvoiceSection.TAX: "Tax",
+        InvoiceSection.BORDER: "Duties and taxes paid at the border on your behalf",
+    }
+)
 
 
 def _row(tax_invoice: Invoice, line: InvoiceLine) -> Html:

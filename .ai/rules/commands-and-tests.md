@@ -72,6 +72,10 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   1 run in 200. Depth comes from structure (machines split by stage, a deep
   start, per-run fault plans, preconditioned rules), not from
   `hypothesis.target` (`docs/plan-architecture.md` §10).
+- A new page, or a new state of one, joins `tests/web/page_states.py`: the
+  accessibility test reads each, and fails on a page route it did not open.
+  A color a stylesheet newly pairs is listed in `pairs_of`
+  (`tests/web/test_accessibility.py`), with the contrast it needs.
 - Async tests: pytest functions are synchronous and run their async body
   with `asyncio.run`, one event loop per call; no pytest async plugin.
 - The ledger refuses `UPDATE` and `DELETE` by trigger but not `TRUNCATE`

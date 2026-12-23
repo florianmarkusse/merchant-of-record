@@ -69,7 +69,8 @@ import hmac
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from types import MappingProxyType
+from typing import Final, Literal
 
 import httpx2
 import msgspec
@@ -129,21 +130,23 @@ FAULTS: tuple[Fault, ...] = (
 )
 # What each operation can be scripted to do; a rate call's answer can
 # also be wrong in the ways its client must refuse.
-OPERATION_FAULTS: dict[Operation, tuple[Fault, ...]] = {
-    "rate": (
-        "fail_500",
-        "timeout_after_work",
-        "not_served",
-        "undecodable",
-        "parts_mismatch",
-        "other_currency",
-        "already_expired",
-    ),
-    "book": ("fail_500", "fail_500_after_work", "timeout_after_work"),
-    "find": ("fail_500", "timeout_after_work"),
-    "cancel": ("fail_500", "fail_500_after_work", "timeout_after_work"),
-    "track": ("fail_500", "timeout_after_work"),
-}
+OPERATION_FAULTS: Final = MappingProxyType[Operation, tuple[Fault, ...]](
+    {
+        "rate": (
+            "fail_500",
+            "timeout_after_work",
+            "not_served",
+            "undecodable",
+            "parts_mismatch",
+            "other_currency",
+            "already_expired",
+        ),
+        "book": ("fail_500", "fail_500_after_work", "timeout_after_work"),
+        "find": ("fail_500", "timeout_after_work"),
+        "cancel": ("fail_500", "fail_500_after_work", "timeout_after_work"),
+        "track": ("fail_500", "timeout_after_work"),
+    }
+)
 REFUSE = "REFUSE"
 
 type Script = Literal["delivered", "lost", "return", "withdrawn"]
@@ -161,32 +164,34 @@ type EventCode = Literal[
     "return_started",
     "returned",
 ]
-SCRIPTS: dict[Script, tuple[EventCode, ...]] = {
-    "delivered": (
-        "picked_up",
-        "in_transit",
-        "customs_hold",
-        "customs_released",
-        "out_for_delivery",
-        "delivered",
-    ),
-    "lost": ("picked_up", "in_transit", "lost"),
-    "return": (
-        "picked_up",
-        "in_transit",
-        "customs_hold",
-        "return_started",
-        "returned",
-    ),
-    "withdrawn": (
-        "picked_up",
-        "in_transit",
-        "delivered",
-        "delivery_corrected",
-        "out_for_delivery",
-        "delivered",
-    ),
-}
+SCRIPTS: Final = MappingProxyType[Script, tuple[EventCode, ...]](
+    {
+        "delivered": (
+            "picked_up",
+            "in_transit",
+            "customs_hold",
+            "customs_released",
+            "out_for_delivery",
+            "delivered",
+        ),
+        "lost": ("picked_up", "in_transit", "lost"),
+        "return": (
+            "picked_up",
+            "in_transit",
+            "customs_hold",
+            "return_started",
+            "returned",
+        ),
+        "withdrawn": (
+            "picked_up",
+            "in_transit",
+            "delivered",
+            "delivery_corrected",
+            "out_for_delivery",
+            "delivered",
+        ),
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -602,14 +607,12 @@ async def handle_script_fault(
 # --- booking --------------------------------------------------------------
 
 
-_NO_FETCHING = URLFetcher(allowed_protocols=())
-
-
 def _render(page: Html) -> bytes:
     """One page as a PDF. Nothing in it may make WeasyPrint fetch a URL or
     read a file. Both pages are small (13 ms), so they render on the event
     loop."""
-    return HTML(string=document(page).markup, url_fetcher=_NO_FETCHING).write_pdf(
+    no_fetching = URLFetcher(allowed_protocols=())
+    return HTML(string=document(page).markup, url_fetcher=no_fetching).write_pdf(
         stylesheets=[]
     )
 
