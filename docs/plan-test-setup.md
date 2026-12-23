@@ -49,7 +49,7 @@ conflict means it was done.
 
 ## 4. The page
 
-One HTML page under `/_fake/`, built with htpy, working without
+One HTML page under `/_fake/`, built with html-builder, working without
 JavaScript. Per echo account (provider, mode) its jobs, each job's state,
 vendor status and recorded events, and per PSP account a settlement cut,
 with form buttons:

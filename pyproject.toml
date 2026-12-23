@@ -172,8 +172,6 @@ routes-in-route-table = ["src/mor/fakes/*.py"]
 # pytest exports no public type for its capture manager, which the run lock
 # narrows to so its waiting message reaches the terminal.
 allowed-imports = ["tests/cluster.py"]
-# Pages still built with htpy (docs/plan-conventions.md, step 6d).
-html-response-takes-html-markup = ["src/mor/fakes/psp.py"]
 # Records that set no `forbid_unknown_fields`: the API's output, and the
 # vendor fakes' wire records, whose schemas are the vendors'.
 msgspec-structs-are-frozen-and-closed = [

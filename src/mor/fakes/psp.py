@@ -74,16 +74,37 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qsl
 
-import htpy
 import httpx2
 import msgspec
 from conventions_core.dates import rfc3339_seconds
+from html_builder import (
+    Child,
+    body,
+    button,
+    document,
+    form,
+    h1,
+    head,
+    html,
+    input_,
+    label,
+    link,
+    meta,
+    p,
+    title,
+)
 from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import fetch_all, has_row, maybe_value, one_value
 from psycopg.rows import class_row
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from starlette.routing import Route
 
 from mor.fakes.bank import BankFault, credit_payout
@@ -237,21 +258,21 @@ class ThinWebhook(msgspec.Struct, frozen=True):
     reference: str
 
 
-def sign(secret: str, body: bytes) -> str:
+def sign(secret: str, payload: bytes) -> str:
     """HMAC-SHA256 over the raw body, hex."""
-    return hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    return hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
 
 
 def _error(status: int, code: str, psp_payment: Payment | None = None) -> JSONResponse:
-    body: dict[str, object] = {"error": code}
+    answer: dict[str, object] = {"error": code}
     if psp_payment is not None:
-        body["payment"] = msgspec.to_builtins(psp_payment)
-    return JSONResponse(body, status_code=status)
+        answer["payment"] = msgspec.to_builtins(psp_payment)
+    return JSONResponse(answer, status_code=status)
 
 
-def _json(body: object, status: int = 200) -> Response:
+def _json(answer: object, status: int = 200) -> Response:
     return Response(
-        msgspec.json.encode(body), status_code=status, media_type="application/json"
+        msgspec.json.encode(answer), status_code=status, media_type="application/json"
     )
 
 
@@ -531,20 +552,20 @@ async def _push(
     webhook: _Webhook, event: Event, how: PushHow, outgoing: httpx2.AsyncClient
 ) -> Push:
     if webhook.thin:
-        body = msgspec.json.encode(
+        payload = msgspec.json.encode(
             ThinWebhook(event.id, event.payment_id, event.reference)
         )
     else:
-        body = msgspec.json.encode(FullWebhook([event]))
-    signature = sign(webhook.secret, body)
+        payload = msgspec.json.encode(FullWebhook([event]))
+    signature = sign(webhook.secret, payload)
     if how == "bad_signature":
-        signature = sign(webhook.secret + "-wrong", body)
+        signature = sign(webhook.secret + "-wrong", payload)
     delivered = True
     for _ in range(2 if how == "twice" else 1):
         try:
             response = await outgoing.post(
                 webhook.url,
-                content=body,
+                content=payload,
                 headers={
                     SIGNATURE_HEADER: signature,
                     "Content-Type": "application/json",
@@ -654,7 +675,7 @@ async def handle_setup(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
     try:
-        body = msgspec.json.decode(await request.body(), type=SetupBody)
+        asked = msgspec.json.decode(await request.body(), type=SetupBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
@@ -673,11 +694,11 @@ async def handle_setup(
             """,
             {
                 "account": request.path_params["account"],
-                "capture": body.capture,
-                "keyed": body.keyed,
-                "webhook_url": body.webhook_url,
-                "webhook_secret": body.webhook_secret,
-                "webhook_payload": body.webhook_payload,
+                "capture": asked.capture,
+                "keyed": asked.keyed,
+                "webhook_url": asked.webhook_url,
+                "webhook_secret": asked.webhook_secret,
+                "webhook_payload": asked.webhook_payload,
             },
         )
     return Response(status_code=204)
@@ -692,7 +713,7 @@ async def handle_create(
 ) -> Response:
     account = request.path_params["account"]
     try:
-        body = msgspec.json.decode(await request.body(), type=PaymentBody)
+        asked = msgspec.json.decode(await request.body(), type=PaymentBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     key = request.headers.get("idempotency-key")
@@ -706,7 +727,7 @@ async def handle_create(
         if fault == "fail_500":
             return _error(500, "internal_error")
         declined = fault == "decline"
-        expires = clock() + QR_LIFETIME if body.method == "qr" else None
+        expires = clock() + QR_LIFETIME if asked.method == "qr" else None
         # Insert first; on a keyed account a conflict on the key means
         # it was seen before, and the first payment is the answer.
         rows = await fetch_all(
@@ -725,13 +746,13 @@ async def handle_create(
             {
                 "payment_id": await _new_id(conn, "pay"),
                 "account": account,
-                "reference": body.reference,
+                "reference": asked.reference,
                 "key": key if keyed else None,
-                "amount_minor": body.amount_minor,
-                "currency": body.currency,
-                "method": body.method,
+                "amount_minor": asked.amount_minor,
+                "currency": asked.currency,
+                "method": asked.method,
                 "status": "declined" if declined else "requires_action",
-                "return_url": body.return_url,
+                "return_url": asked.return_url,
                 "expires": expires,
                 "created_at": clock(),
             },
@@ -824,7 +845,7 @@ async def handle_capture(
 ) -> Response:
     account = request.path_params["account"]
     try:
-        body = msgspec.json.decode(await request.body(), type=CaptureBody)
+        asked = msgspec.json.decode(await request.body(), type=CaptureBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     key = request.headers.get("idempotency-key")
@@ -858,7 +879,7 @@ async def handle_capture(
                 )
             if replay:
                 pass  # the first answer stands: the payment as it is now
-            elif psp_payment.status != "authorised" or body.amount_minor != (
+            elif psp_payment.status != "authorised" or asked.amount_minor != (
                 psp_payment.amount_minor
             ):
                 return _error(409, "not_capturable", psp_payment)
@@ -952,7 +973,7 @@ async def handle_release(
     account = request.path_params["account"]
     raw = await request.body()
     try:
-        body = msgspec.json.decode(raw, type=ReleaseBody)
+        asked = msgspec.json.decode(raw, type=ReleaseBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     base = _base(request)
@@ -964,11 +985,11 @@ async def handle_release(
             if psp_payment is None:
                 return _error(404, "unknown_payment")
             event = await _release(
-                conn, account, psp_payment, body.outcome, base, clock
+                conn, account, psp_payment, asked.outcome, base, clock
             )
         if event is None:
             return _error(409, "not_waiting", psp_payment)
-        await _push_event(conn, account, event, body.push, outgoing)
+        await _push_event(conn, account, event, asked.push, outgoing)
     return _json(event)
 
 
@@ -981,7 +1002,7 @@ async def handle_redeliver(
     account = request.path_params["account"]
     raw = await request.body()
     try:
-        body = msgspec.json.decode(raw or b"{}", type=RedeliverBody)
+        asked = msgspec.json.decode(raw or b"{}", type=RedeliverBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn:
@@ -993,7 +1014,7 @@ async def handle_redeliver(
             WHERE p.account = %(account)s AND (%(all_events)s OR v.push = 'failed')
             ORDER BY v.seq DESC
             """,
-            {"account": account, "all_events": body.all},
+            {"account": account, "all_events": asked.all},
             _EventRow,
         )
         delivered = 0
@@ -1029,38 +1050,48 @@ async def handle_hosted_page(
         )
         hosted = await cur.fetchone()
     if hosted is None:
-        return HTMLResponse("No such payment.", status_code=404)
+        return PlainTextResponse("No such payment.", status_code=404)
     amount = hosted.amount_minor
     currency = hosted.currency
     method = hosted.method
     status = hosted.status
-    choices: htpy.Node = htpy.p[f"This payment is {status}."]
+    choices: Child = p({}, f"This payment is {status}.")
     if status == "requires_action":
-        choices = htpy.form(method="post")[
-            htpy.button(type="submit", name="outcome", value="paid")[
-                "Approve" if method == "card" else "Pay from the app"
-            ],
+        choices = form(
+            {"method": "post"},
+            button(
+                {"type": "submit", "name": "outcome", "value": "paid"},
+                "Approve" if method == "card" else "Pay from the app",
+            ),
             " ",
-            htpy.button(type="submit", name="outcome", value="declined")["Decline"],
+            button(
+                {"type": "submit", "name": "outcome", "value": "declined"}, "Decline"
+            ),
             " ",
-            htpy.button(type="submit", name="outcome", value="expired")[
-                "Let it expire"
-            ],
-        ]
-    page = htpy.html(lang="en")[
-        htpy.head[
-            htpy.meta(charset="utf-8"),
-            htpy.meta(name="viewport", content="width=device-width, initial-scale=1"),
-            htpy.link(rel="icon", href="data:,"),
-            htpy.title["Fake PSP"],
-        ],
-        htpy.body[
-            htpy.h1["Fake PSP"],
-            htpy.p[f"Pay {amount} {currency} (minor units) by {method}."],
+            button(
+                {"type": "submit", "name": "outcome", "value": "expired"},
+                "Let it expire",
+            ),
+        )
+    page = html(
+        {"lang": "en"},
+        head(
+            {},
+            meta({"charset": "utf-8"}),
+            meta(
+                {"name": "viewport", "content": "width=device-width, initial-scale=1"}
+            ),
+            link({"rel": "icon", "href": "data:,"}),
+            title({}, "Fake PSP"),
+        ),
+        body(
+            {},
+            h1({}, "Fake PSP"),
+            p({}, f"Pay {amount} {currency} (minor units) by {method}."),
             choices,
-        ],
-    ]
-    return HTMLResponse(str(page))
+        ),
+    )
+    return HTMLResponse(document(page).markup)
 
 
 @dataclass(frozen=True)
@@ -1076,16 +1107,20 @@ CARD_ASKS_3DS = "4000000000003220"
 FIELDS_SCRIPT = Path(__file__).resolve().parents[3] / "static/js/fake_psp_fields.js"
 
 
-def _fake_page(title: str, *content: htpy.Node) -> HTMLResponse:
-    page = htpy.html(lang="en")[
-        htpy.head[
-            htpy.meta(charset="utf-8"),
-            htpy.meta(name="viewport", content="width=device-width, initial-scale=1"),
-            htpy.title[title],
-        ],
-        htpy.body[content],
-    ]
-    return HTMLResponse(str(page))
+def _fake_page(page_title: str, *content: Child) -> HTMLResponse:
+    page = html(
+        {"lang": "en"},
+        head(
+            {},
+            meta({"charset": "utf-8"}),
+            meta(
+                {"name": "viewport", "content": "width=device-width, initial-scale=1"}
+            ),
+            title({}, page_title),
+        ),
+        body({}, content),
+    )
+    return HTMLResponse(document(page).markup)
 
 
 async def handle_fields_script() -> Response:
@@ -1107,7 +1142,7 @@ async def handle_fields_form(
     page: the merchant's page never sees the card."""
     payment_id = _payment_of_secret(request.path_params["secret"])
     if payment_id is None:
-        return HTMLResponse("No such payment.", status_code=404)
+        return PlainTextResponse("No such payment.", status_code=404)
     async with await open_connection(database_url) as conn:
         card_payment = await has_row(
             conn,
@@ -1115,36 +1150,47 @@ async def handle_fields_form(
             {"payment": payment_id},
         )
         if not card_payment:
-            return HTMLResponse("No such payment.", status_code=404)
+            return PlainTextResponse("No such payment.", status_code=404)
     return _fake_page(
         "Card details",
-        htpy.form(method="post", target="_top")[
-            htpy.p[
-                htpy.label[
+        form(
+            {"method": "post", "target": "_top"},
+            p(
+                {},
+                label(
+                    {},
                     "Card number ",
-                    htpy.input(
-                        type="text",
-                        name="number",
-                        inputmode="numeric",
-                        autocomplete="cc-number",
-                        required=True,
+                    input_(
+                        {
+                            "type": "text",
+                            "name": "number",
+                            "inputmode": "numeric",
+                            "autocomplete": "cc-number",
+                            "required": True,
+                        }
                     ),
-                ]
-            ],
-            htpy.p[
-                htpy.label[
+                ),
+            ),
+            p(
+                {},
+                label(
+                    {},
                     "Expiry (MM/YY) ",
-                    htpy.input(type="text", name="expiry", autocomplete="cc-exp"),
-                ]
-            ],
-            htpy.p[
-                htpy.label[
+                    input_(
+                        {"type": "text", "name": "expiry", "autocomplete": "cc-exp"}
+                    ),
+                ),
+            ),
+            p(
+                {},
+                label(
+                    {},
                     "CVC ",
-                    htpy.input(type="text", name="cvc", autocomplete="cc-csc"),
-                ]
-            ],
-            htpy.button(type="submit")["Pay"],
-        ],
+                    input_({"type": "text", "name": "cvc", "autocomplete": "cc-csc"}),
+                ),
+            ),
+            button({"type": "submit"}, "Pay"),
+        ),
     )
 
 
@@ -1159,12 +1205,12 @@ async def handle_fields_answer(
     Secure challenge first, whose answer the hosted page takes."""
     payment_id = _payment_of_secret(request.path_params["secret"])
     if payment_id is None:
-        return HTMLResponse("No such payment.", status_code=404)
+        return PlainTextResponse("No such payment.", status_code=404)
     try:
-        form = dict(parse_qsl((await request.body()).decode("utf-8")))
+        fields = dict(parse_qsl((await request.body()).decode("utf-8")))
     except UnicodeDecodeError:
-        form = {}
-    number = "".join(form.get("number", "").split())
+        fields = {}
+    number = "".join(fields.get("number", "").split())
     outcome: Outcome
     if number == CARD_APPROVES:
         outcome = "paid"
@@ -1173,19 +1219,22 @@ async def handle_fields_answer(
     elif number == CARD_ASKS_3DS:
         return _fake_page(
             "3-D Secure",
-            htpy.h1["Your bank checks it's you"],
-            htpy.form(method="post", action=f"/_fake/psp/pay/{payment_id}")[
-                htpy.button(type="submit", name="outcome", value="paid")[
-                    "Complete authentication"
-                ],
+            h1({}, "Your bank checks it's you"),
+            form(
+                {"method": "post", "action": f"/_fake/psp/pay/{payment_id}"},
+                button(
+                    {"type": "submit", "name": "outcome", "value": "paid"},
+                    "Complete authentication",
+                ),
                 " ",
-                htpy.button(type="submit", name="outcome", value="declined")[
-                    "Fail authentication"
-                ],
-            ],
+                button(
+                    {"type": "submit", "name": "outcome", "value": "declined"},
+                    "Fail authentication",
+                ),
+            ),
         )
     else:
-        return HTMLResponse(
+        return PlainTextResponse(
             "Use a test card: 4242 4242 4242 4242, 4000 0000 0000 0002 or"
             " 4000 0000 0000 3220.",
             status_code=400,
@@ -1210,15 +1259,15 @@ async def handle_hosted_answer(
 ) -> Response:
     payment_id = request.path_params["payment_id"]
     try:
-        form = dict(parse_qsl((await request.body()).decode("utf-8")))
+        fields = dict(parse_qsl((await request.body()).decode("utf-8")))
     except UnicodeDecodeError:
-        form = {}
+        fields = {}
     outcome: Outcome | None = None
     for candidate in ("paid", "declined", "expired"):
-        if form.get("outcome") == candidate:
+        if fields.get("outcome") == candidate:
             outcome = candidate
     if outcome is None:
-        return HTMLResponse("Pick an outcome.", status_code=400)
+        return PlainTextResponse("Pick an outcome.", status_code=400)
     return await _answer(
         database_url,
         open_connection,
@@ -1251,7 +1300,7 @@ async def _answer(
                 )
                 hosted = await cur.fetchone()
             if hosted is None:
-                return HTMLResponse("No such payment.", status_code=404)
+                return PlainTextResponse("No such payment.", status_code=404)
             account = hosted.account
             return_url = hosted.return_url
             psp_payment = await _lock_payment(conn, account, payment_id, base)
@@ -1288,10 +1337,10 @@ async def handle_cut_settlement(
 ) -> Response:
     account = request.path_params["account"]
     try:
-        body = msgspec.json.decode(await request.body() or b"{}", type=CutBody)
+        asked = msgspec.json.decode(await request.body() or b"{}", type=CutBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    faults = set(body.faults)
+    faults = set(asked.faults)
     async with await open_connection(database_url) as conn, transaction(conn):
         known = await has_row(
             conn,
@@ -1512,7 +1561,7 @@ async def handle_cut_settlement(
                     )
             bank_faults: frozenset[BankFault] = frozenset()
             if first:
-                bank_faults = frozenset(body.bank_faults)
+                bank_faults = frozenset(asked.bank_faults)
             await credit_payout(conn, account, currency, batch_id, net, bank_faults)
             made.append(batch_id)
     return _json({"batches": made})
@@ -1769,14 +1818,18 @@ async def handle_script_fault(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
     try:
-        body = msgspec.json.decode(await request.body(), type=FaultBody)
+        asked = msgspec.json.decode(await request.body(), type=FaultBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             "INSERT INTO psp_fake_fault_next (account, operation, fault)"
             " VALUES (%(account)s, %(operation)s, %(fault)s)",
-            {"account": body.account, "operation": body.operation, "fault": body.fault},
+            {
+                "account": asked.account,
+                "operation": asked.operation,
+                "fault": asked.fault,
+            },
         )
     return Response(status_code=204)
 

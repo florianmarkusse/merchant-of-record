@@ -75,8 +75,8 @@ this project.
 - Libraries:
   - Web: Starlette with plain handlers; the request is an argument, never
     hidden global state. HTML: the conventions' shared `html-builder`
-    (web.md). The fakes and the markets script are still on htpy
-    (`docs/plan-conventions.md`, steps 6d and 6e); no new code uses it.
+    (web.md). The markets script is still on htpy
+    (`docs/plan-conventions.md`, step 6e); no new code uses it.
   - Database: psycopg 3 (async) with hand-written SQL, rows read into
     frozen dataclasses; migrations run by the shared
     `postgresql_kit.migration_runner`.

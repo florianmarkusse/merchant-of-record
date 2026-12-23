@@ -72,10 +72,24 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-import htpy
 import httpx2
 import msgspec
 from conventions_core.dates import rfc3339_seconds
+from html_builder import (
+    Child,
+    Html,
+    body,
+    br,
+    document,
+    h1,
+    h2,
+    html,
+    p,
+    strong,
+    table,
+    td,
+    tr,
+)
 from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import fetch_all, fetch_one, has_row, maybe_value, one_value
 from psycopg.rows import class_row
@@ -343,9 +357,9 @@ class TrackingAnswer(msgspec.Struct, frozen=True):
     events: list[TrackEvent]
 
 
-def sign(secret: str, body: bytes) -> str:
+def sign(secret: str, payload: bytes) -> str:
     """The signature the fake sends, HMAC-SHA256 over the raw body, hex."""
-    return hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    return hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
 
 
 def script_of(receiver_line1: str) -> Script:
@@ -403,12 +417,12 @@ async def _rate(conn: FakeConnection, service: str, destination: str) -> FakeRat
     return rate
 
 
-def billed_half_kilos(body: AskBody) -> int:
+def billed_half_kilos(asked: AskBody) -> int:
     """The billed weight in half kilos, rounded up."""
     volumetric_g = -(
-        -body.length_mm * body.width_mm * body.height_mm // VOLUMETRIC_DIVISOR
+        -asked.length_mm * asked.width_mm * asked.height_mm // VOLUMETRIC_DIVISOR
     )
-    billed_g = max(body.weight_g, volumetric_g)
+    billed_g = max(asked.weight_g, volumetric_g)
     return -(-billed_g // 500)
 
 
@@ -431,7 +445,7 @@ async def handle_ask(
     if _flavour(request) is None:
         return _error(404, "unknown_flavour")
     try:
-        body = msgspec.json.decode(await request.body(), type=AskBody)
+        asked = msgspec.json.decode(await request.body(), type=AskBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
@@ -449,25 +463,25 @@ async def handle_ask(
             """,
             {
                 "account": request.path_params["account"],
-                "service": body.service,
-                "origin": body.origin,
-                "destination": body.destination,
-                "weight_g": body.weight_g,
-                "length_mm": body.length_mm,
-                "width_mm": body.width_mm,
-                "height_mm": body.height_mm,
+                "service": asked.service,
+                "origin": asked.origin,
+                "destination": asked.destination,
+                "weight_g": asked.weight_g,
+                "length_mm": asked.length_mm,
+                "width_mm": asked.width_mm,
+                "height_mm": asked.height_mm,
                 "called_at": clock(),
             },
         )
-        rate = await _rate(conn, body.service, body.destination)
+        rate = await _rate(conn, asked.service, asked.destination)
     currency = rate.currency
-    parts = _parts(rate, billed_half_kilos(body))
+    parts = _parts(rate, billed_half_kilos(asked))
     valid_until = rate.valid_until
     match fault:
         case "timeout_after_work":
             await hang()
         case "not_served":
-            return _error(404, "not_served", f"no {body.service} to here")
+            return _error(404, "not_served", f"no {asked.service} to here")
         case "undecodable":
             return Response(b"<html>maintenance</html>", status_code=200)
         case "other_currency":
@@ -503,7 +517,7 @@ async def handle_set_rate(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
     try:
-        body = msgspec.json.decode(await request.body(), type=RateBody)
+        asked = msgspec.json.decode(await request.body(), type=RateBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
@@ -524,14 +538,14 @@ async def handle_set_rate(
                           valid_until = excluded.valid_until
             """,
             {
-                "service": body.service,
-                "destination": body.destination,
-                "currency": body.currency,
-                "base_minor": body.base_minor,
-                "per_kg_minor": body.per_kg_minor,
-                "fuel_bp": body.fuel_bp,
-                "surcharge_minor": body.surcharge_minor,
-                "valid_until": body.valid_until,
+                "service": asked.service,
+                "destination": asked.destination,
+                "currency": asked.currency,
+                "base_minor": asked.base_minor,
+                "per_kg_minor": asked.per_kg_minor,
+                "fuel_bp": asked.fuel_bp,
+                "surcharge_minor": asked.surcharge_minor,
+                "valid_until": asked.valid_until,
             },
         )
     return Response(status_code=204)
@@ -541,16 +555,16 @@ async def handle_script_fault(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
     try:
-        body = msgspec.json.decode(await request.body(), type=FaultBody)
+        asked = msgspec.json.decode(await request.body(), type=FaultBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    if body.fault not in OPERATION_FAULTS[body.operation]:
+    if asked.fault not in OPERATION_FAULTS[asked.operation]:
         return _error(400, "fault_not_for_operation")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             "INSERT INTO carrier_fault (fault, operation) VALUES (%(fault)s, "
             "%(operation)s)",
-            {"fault": body.fault, "operation": body.operation},
+            {"fault": asked.fault, "operation": asked.operation},
         )
     return Response(status_code=204)
 
@@ -561,56 +575,63 @@ async def handle_script_fault(
 _NO_FETCHING = URLFetcher(allowed_protocols=())
 
 
-def _render(page: htpy.Element) -> bytes:
+def _render(page: Html) -> bytes:
     """One page as a PDF. Nothing in it may make WeasyPrint fetch a URL or
     read a file."""
-    return HTML(string=str(page), url_fetcher=_NO_FETCHING).write_pdf(stylesheets=[])
+    return HTML(string=document(page).markup, url_fetcher=_NO_FETCHING).write_pdf(
+        stylesheets=[]
+    )
 
 
-def _party(title: str, party: PartyBody) -> htpy.Element:
-    lines: list[htpy.Node] = [htpy.strong[title], htpy.br, party.name, htpy.br]
-    lines.extend([party.line1, htpy.br])
+def _party(title: str, party: PartyBody) -> Html:
+    lines: list[Child] = [strong({}, title), br({}), party.name, br({})]
+    lines.extend([party.line1, br({})])
     if party.line2:
-        lines.extend([party.line2, htpy.br])
-    lines.extend([party.postcode or "", " ", party.city, htpy.br])
+        lines.extend([party.line2, br({})])
+    lines.extend([party.postcode or "", " ", party.city, br({})])
     lines.extend([party.region or "", " ", party.country])
-    return htpy.p[lines]
+    return p({}, lines)
 
 
-def label_page(body: BookBody, tracking_number: str) -> htpy.Element:
-    return htpy.html[
-        htpy.body[
-            htpy.h1["FAKE CARRIER"],
-            htpy.p[f"{body.service} · {body.incoterm.upper()}"],
-            htpy.h2[tracking_number],
-            _party("From", body.shipper),
-            _party("To", body.receiver),
-            htpy.p[f"Ref {body.reference} · {body.parcel.weight_g} g"],
-        ]
-    ]
+def label_page(booking: BookBody, tracking_number: str) -> Html:
+    return html(
+        {},
+        body(
+            {},
+            h1({}, "FAKE CARRIER"),
+            p({}, f"{booking.service} · {booking.incoterm.upper()}"),
+            h2({}, tracking_number),
+            _party("From", booking.shipper),
+            _party("To", booking.receiver),
+            p({}, f"Ref {booking.reference} · {booking.parcel.weight_g} g"),
+        ),
+    )
 
 
-def invoice_page(body: BookBody, export_declaration_no: str) -> htpy.Element:
-    rows: list[htpy.Node] = []
-    for item in body.items:
+def invoice_page(booking: BookBody, export_declaration_no: str) -> Html:
+    rows: list[Child] = []
+    for item in booking.items:
         rows.append(
-            htpy.tr[
-                htpy.td[item.description],
-                htpy.td[item.hs_code],
-                htpy.td[item.origin],
-                htpy.td[str(item.quantity)],
-                htpy.td[f"{item.value_minor} {item.currency}"],
-            ]
+            tr(
+                {},
+                td({}, item.description),
+                td({}, item.hs_code),
+                td({}, item.origin),
+                td({}, str(item.quantity)),
+                td({}, f"{item.value_minor} {item.currency}"),
+            )
         )
-    return htpy.html[
-        htpy.body[
-            htpy.h1["Commercial invoice"],
-            htpy.p[f"Export declaration {export_declaration_no}"],
-            _party("Exporter", body.shipper),
-            _party("Consignee", body.receiver),
-            htpy.table[rows],
-        ]
-    ]
+    return html(
+        {},
+        body(
+            {},
+            h1({}, "Commercial invoice"),
+            p({}, f"Export declaration {export_declaration_no}"),
+            _party("Exporter", booking.shipper),
+            _party("Consignee", booking.receiver),
+            table({}, rows),
+        ),
+    )
 
 
 async def _new_id(conn: FakeConnection, prefix: str) -> str:
@@ -621,10 +642,10 @@ async def _new_id(conn: FakeConnection, prefix: str) -> str:
     return f"{prefix}{number:012d}"
 
 
-def _refusal(body: BookBody) -> JSONResponse | None:
-    if body.receiver.line1.startswith(REFUSE):
+def _refusal(booking: BookBody) -> JSONResponse | None:
+    if booking.receiver.line1.startswith(REFUSE):
         return _error(422, "address_refused", "the receiver's address is unknown")
-    for item in body.items:
+    for item in booking.items:
         if item.description.startswith(REFUSE):
             return _error(422, "customs_refused", f"{item.description!r} is vague")
     return None
@@ -689,7 +710,7 @@ async def handle_book(
         return _error(404, "unknown_flavour")
     account = request.path_params["account"]
     try:
-        body = msgspec.json.decode(await request.body(), type=BookBody)
+        booking = msgspec.json.decode(await request.body(), type=BookBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     key = request.headers.get("idempotency-key")
@@ -703,14 +724,16 @@ async def handle_book(
             earlier = await _keyed_label(conn, account, key)
             if earlier is not None:
                 return _label_json(earlier, 201)
-        refused = _refusal(body)
+        refused = _refusal(booking)
         if refused is not None:
             return refused
         tracking_number = await _new_id(conn, "FK")
         export_declaration_no = await _new_id(conn, "EX")
-        label_pdf = await asyncio.to_thread(_render, label_page(body, tracking_number))
+        label_pdf = await asyncio.to_thread(
+            _render, label_page(booking, tracking_number)
+        )
         invoice_pdf = await asyncio.to_thread(
-            _render, invoice_page(body, export_declaration_no)
+            _render, invoice_page(booking, export_declaration_no)
         )
         booked = await has_row(
             conn,
@@ -731,13 +754,13 @@ async def handle_book(
                 "tracking_number": tracking_number,
                 "flavour": flavour,
                 "account": account,
-                "reference": body.reference,
+                "reference": booking.reference,
                 "key": key if flavour == "keyed" else None,
-                "service": body.service,
-                "origin": body.shipper.country,
-                "destination": body.receiver.country,
+                "service": booking.service,
+                "origin": booking.shipper.country,
+                "destination": booking.receiver.country,
                 "export_declaration_no": export_declaration_no,
-                "script": script_of(body.receiver.line1),
+                "script": script_of(booking.receiver.line1),
                 "label": label_pdf,
                 "commercial_invoice": invoice_pdf,
                 "now": clock(),
@@ -877,7 +900,7 @@ async def handle_subscribe(
     if flavour is None:
         return _error(404, "unknown_flavour")
     try:
-        body = msgspec.json.decode(await request.body(), type=WebhookBody)
+        asked = msgspec.json.decode(await request.body(), type=WebhookBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
@@ -892,9 +915,9 @@ async def handle_subscribe(
             {
                 "flavour": flavour,
                 "account": request.path_params["account"],
-                "url": body.url,
-                "secret": body.secret,
-                "payload": body.payload,
+                "url": asked.url,
+                "secret": asked.secret,
+                "payload": asked.payload,
             },
         )
     return Response(status_code=204)
@@ -928,18 +951,18 @@ async def _push(
     outgoing: httpx2.AsyncClient,
 ) -> Push:
     if webhook.payload == "thin":
-        body = msgspec.json.encode(ThinWebhook(event.id, event.tracking_number))
+        payload = msgspec.json.encode(ThinWebhook(event.id, event.tracking_number))
     else:
-        body = msgspec.json.encode(FatWebhook([event]))
-    signature = sign(webhook.secret, body)
+        payload = msgspec.json.encode(FatWebhook([event]))
+    signature = sign(webhook.secret, payload)
     if how == "bad_signature":
-        signature = sign(webhook.secret + "-wrong", body)
+        signature = sign(webhook.secret + "-wrong", payload)
     delivered = True
     for _ in range(2 if how == "twice" else 1):
         try:
             response = await outgoing.post(
                 webhook.url,
-                content=body,
+                content=payload,
                 headers={
                     SIGNATURE_HEADER: signature,
                     "Content-Type": "application/json",
@@ -991,22 +1014,22 @@ def _event(row: _EventRow) -> TrackEvent:
 
 
 def _steps_to_release(
-    body: ReleaseBody, script: Script, released: list[int]
+    asked: ReleaseBody, script: Script, released: list[int]
 ) -> list[int] | JSONResponse:
     """The script steps this release plays, in order, or why none."""
     unreleased: list[int] = []
     for step in range(len(SCRIPTS[script])):
         if step not in released:
             unreleased.append(step)
-    if body.step is not None:
-        if body.step < 0 or body.step >= len(SCRIPTS[script]):
+    if asked.step is not None:
+        if asked.step < 0 or asked.step >= len(SCRIPTS[script]):
             return _error(400, "no_such_step")
-        if body.step in released:
+        if asked.step in released:
             return _error(409, "already_released")
-        return [body.step]
+        return [asked.step]
     if not unreleased:
         return _error(409, "script_done")
-    if body.all:
+    if asked.all:
         return unreleased
     return [unreleased[0]]
 
@@ -1025,10 +1048,10 @@ async def handle_release(
         return _error(404, "unknown_flavour")
     account = request.path_params["account"]
     try:
-        body = msgspec.json.decode(await request.body(), type=ReleaseBody)
+        asked = msgspec.json.decode(await request.body(), type=ReleaseBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
-    if body.all and body.step is not None:
+    if asked.all and asked.step is not None:
         return _error(400, "step_or_all")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
@@ -1049,7 +1072,7 @@ async def handle_release(
                     {
                         "flavour": flavour,
                         "account": account,
-                        "tracking_number": body.tracking_number,
+                        "tracking_number": asked.tracking_number,
                     },
                 )
                 label = await cur.fetchone()
@@ -1058,7 +1081,7 @@ async def handle_release(
             if label.state == "cancelled":
                 return _error(409, "label_cancelled")
             script = _script(label.script)
-            steps = _steps_to_release(body, script, label.released)
+            steps = _steps_to_release(asked, script, label.released)
             if isinstance(steps, JSONResponse):
                 return steps
             webhook = await _webhook(conn, flavour, account)
@@ -1066,7 +1089,7 @@ async def handle_release(
             for step in steps:
                 event = TrackEvent(
                     id=await _new_id(conn, "TE"),
-                    tracking_number=body.tracking_number,
+                    tracking_number=asked.tracking_number,
                     reference=label.reference,
                     code=SCRIPTS[script][step],
                     occurred_at=label.created_at + STEP_GAP * (step + 1),
@@ -1096,7 +1119,7 @@ async def handle_release(
         for event in events:
             push: Push = "not_subscribed"
             if webhook is not None:
-                push = await _push(webhook, event, body.push, outgoing)
+                push = await _push(webhook, event, asked.push, outgoing)
                 async with transaction(conn):
                     await conn.execute(
                         "UPDATE carrier_track_event SET push = %(push)s "
@@ -1121,7 +1144,7 @@ async def handle_redeliver(
     account = request.path_params["account"]
     raw = await request.body()
     try:
-        body = msgspec.json.decode(raw or b"{}", type=RedeliverBody)
+        asked = msgspec.json.decode(raw or b"{}", type=RedeliverBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn:
@@ -1138,7 +1161,7 @@ async def handle_redeliver(
                   AND (%(all_events)s OR e.push = 'failed')
                 ORDER BY e.seq DESC
                 """,
-                {"flavour": flavour, "account": account, "all_events": body.all},
+                {"flavour": flavour, "account": account, "all_events": asked.all},
             )
             rows = await cur.fetchall()
         delivered = 0
