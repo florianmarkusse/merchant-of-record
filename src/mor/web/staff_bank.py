@@ -18,9 +18,30 @@ import uuid
 from datetime import datetime
 from urllib.parse import urlencode
 
-import htpy
 import msgspec
 from conventions_core.dates import nato_date, nato_minute
+from html_builder import (
+    Child,
+    Html,
+    a,
+    button,
+    div,
+    form,
+    h1,
+    input_,
+    label,
+    option,
+    p,
+    select,
+    span,
+    strong,
+    table,
+    tbody,
+    td,
+    th,
+    thead,
+    tr,
+)
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
@@ -71,97 +92,107 @@ def _money(amount_minor: int, currency: Currency) -> str:
     return money_text(Money(amount_minor, currency))
 
 
-def _agreement(summary: BankSummary) -> htpy.Node:
+def _agreement(summary: BankSummary) -> Child:
     if summary.bank_balance_minor is None:
-        return htpy.span(class_="muted")["no transactions yet"]
+        return span({"class": "muted"}, "no transactions yet")
     shown = _money(summary.bank_balance_minor, summary.currency)
     if summary.bank_balance_minor == summary.ledger_minor:
         return f"{shown}, agrees"
     off = summary.ledger_minor - summary.bank_balance_minor
-    return htpy.strong[f"{shown}, ours off by {_money(off, summary.currency)}"]
+    return strong({}, f"{shown}, ours off by {_money(off, summary.currency)}")
 
 
-def render_accounts(summaries: list[BankSummary]) -> str:
-    rows: list[htpy.Node] = []
+def render_accounts(summaries: list[BankSummary]) -> Html:
+    rows: list[Child] = []
     for summary in summaries:
         rows.append(
-            htpy.tr[
-                htpy.td[htpy.a(href=f"{PAGE}/{summary.id}")[summary.name]],
-                htpy.td[summary.external_ref],
-                htpy.td(class_="num")[_money(summary.ledger_minor, summary.currency)],
-                htpy.td[_agreement(summary)],
-                htpy.td(class_="num")[_money(summary.suspense_minor, summary.currency)],
-                htpy.td(class_="num")[str(summary.unexplained)],
-            ]
+            tr(
+                {},
+                td({}, a({"href": f"{PAGE}/{summary.id}"}, summary.name)),
+                td({}, summary.external_ref),
+                td({"class": "num"}, _money(summary.ledger_minor, summary.currency)),
+                td({}, _agreement(summary)),
+                td({"class": "num"}, _money(summary.suspense_minor, summary.currency)),
+                td({"class": "num"}, str(summary.unexplained)),
+            )
         )
-    table: htpy.Node = htpy.p(class_="muted")["No bank accounts yet."]
+    listing: Child = p({"class": "muted"}, "No bank accounts yet.")
     if rows:
-        table = htpy.div(class_="scroll")[
-            htpy.table(class_="data")[
-                htpy.thead[
-                    htpy.tr[
-                        htpy.th["Account"],
-                        htpy.th["Bank's reference"],
-                        htpy.th["Our books"],
-                        htpy.th["The bank says"],
-                        htpy.th["In suspense"],
-                        htpy.th["Unexplained entries"],
-                    ]
-                ],
-                htpy.tbody[rows],
-            ]
-        ]
+        listing = div(
+            {"class": "scroll"},
+            table(
+                {"class": "data"},
+                thead(
+                    {},
+                    tr(
+                        {},
+                        th({}, "Account"),
+                        th({}, "Bank's reference"),
+                        th({}, "Our books"),
+                        th({}, "The bank says"),
+                        th({}, "In suspense"),
+                        th({}, "Unexplained entries"),
+                    ),
+                ),
+                tbody({}, rows),
+            ),
+        )
     return staff_page(
         "Bank",
         PAGE,
         ("table_filter.js",),
-        htpy.h1["Bank"],
-        htpy.p(class_="muted")[
+        h1({}, "Bank"),
+        p(
+            {"class": "muted"},
             "Per bank account, one currency each: our books (bank) beside the"
             " bank's own balance after the last transaction read, and what"
             " sits in suspense because nothing explains it yet. Each PSP payout"
-            " leaves suspense once its credit is matched."
-        ],
-        table,
+            " leaves suspense once its credit is matched.",
+        ),
+        listing,
     )
 
 
 def _explained(
     account_id: BankAccountId, entry: EntryRow, payouts: list[LinkablePayout]
-) -> htpy.Node:
+) -> Child:
     if entry.payout is not None:
         return f"payout {entry.payout} ({entry.matched_by})"
     if entry.note is not None:
         when = "" if entry.noted_at is None else nato_minute(entry.noted_at)
         return f"{entry.note} ({entry.noted_by}, {when})"
-    forms: list[htpy.Node] = []
+    forms: list[Child] = []
     action = f"{PAGE}/{account_id}/entries/{entry.id}"
     if entry.amount_minor > 0 and payouts:
-        options: list[htpy.Node] = []
+        options: list[Child] = []
         for payout in payouts:
             options.append(
-                htpy.option(value=str(payout.id))[
+                option(
+                    {"value": str(payout.id)},
                     f"{payout.vendor_payout_id} ({payout.psp_account},"
                     f" {_money(payout.net_minor, entry.currency)},"
-                    f" {nato_minute(payout.paid_out_at)})"
-                ]
+                    f" {nato_minute(payout.paid_out_at)})",
+                )
             )
         forms.append(
-            htpy.form(method="post", action=f"{action}/link")[
-                htpy.label["Is payout ", htpy.select(name="payout")[options]],
+            form(
+                {"method": "post", "action": f"{action}/link"},
+                label({}, "Is payout ", select({"name": "payout"}, options)),
                 " ",
-                htpy.button(type="submit")["Link"],
-            ]
+                button({"type": "submit"}, "Link"),
+            )
         )
     forms.append(
-        htpy.form(method="post", action=f"{action}/note")[
-            htpy.label[
+        form(
+            {"method": "post", "action": f"{action}/note"},
+            label(
+                {},
                 "Or what it is ",
-                htpy.input(type="text", name="note", required=True),
-            ],
+                input_({"type": "text", "name": "note", "required": True}),
+            ),
             " ",
-            htpy.button(type="submit")["Note"],
-        ]
+            button({"type": "submit"}, "Note"),
+        )
     )
     return forms
 
@@ -171,56 +202,63 @@ def render_account(
     entries: list[EntryRow],
     payouts: list[LinkablePayout],
     note: str | None,
-) -> str:
-    rows: list[htpy.Node] = []
+) -> Html:
+    rows: list[Child] = []
     for entry in entries:
         rows.append(
-            htpy.tr[
-                htpy.td[nato_date(entry.booked_on)],
-                htpy.td[entry.vendor_entry_id],
-                htpy.td(class_="num")[_money(entry.amount_minor, entry.currency)],
-                htpy.td[entry.counterparty],
-                htpy.td[entry.remittance],
-                htpy.td[_explained(summary.id, entry, payouts)],
-            ]
+            tr(
+                {},
+                td({}, nato_date(entry.booked_on)),
+                td({}, entry.vendor_entry_id),
+                td({"class": "num"}, _money(entry.amount_minor, entry.currency)),
+                td({}, entry.counterparty),
+                td({}, entry.remittance),
+                td({}, _explained(summary.id, entry, payouts)),
+            )
         )
-    table: htpy.Node = htpy.p(class_="muted")["No entries read yet."]
+    listing: Child = p({"class": "muted"}, "No entries read yet.")
     if rows:
-        table = htpy.div(class_="scroll")[
-            htpy.table(class_="data")[
-                htpy.thead[
-                    htpy.tr[
-                        htpy.th["Booked"],
-                        htpy.th["Bank's id"],
-                        htpy.th["Amount"],
-                        htpy.th["From or to"],
-                        htpy.th["Text"],
-                        htpy.th["Explained by"],
-                    ]
-                ],
-                htpy.tbody[rows],
-            ]
-        ]
+        listing = div(
+            {"class": "scroll"},
+            table(
+                {"class": "data"},
+                thead(
+                    {},
+                    tr(
+                        {},
+                        th({}, "Booked"),
+                        th({}, "Bank's id"),
+                        th({}, "Amount"),
+                        th({}, "From or to"),
+                        th({}, "Text"),
+                        th({}, "Explained by"),
+                    ),
+                ),
+                tbody({}, rows),
+            ),
+        )
     return staff_page(
         summary.name,
         PAGE,
         ("table_filter.js",),
-        htpy.p[htpy.a(href=PAGE)["All bank accounts"]],
-        htpy.h1[f"Bank: {summary.name}"],
-        htpy.p(role="status")[htpy.strong[note]] if note else None,
-        htpy.p[
+        p({}, a({"href": PAGE}, "All bank accounts")),
+        h1({}, f"Bank: {summary.name}"),
+        p({"role": "status"}, strong({}, note)) if note else None,
+        p(
+            {},
             f"Our books {_money(summary.ledger_minor, summary.currency)}; the"
             " bank says ",
             _agreement(summary),
             f"; in suspense {_money(summary.suspense_minor, summary.currency)}.",
-        ],
-        htpy.p(class_="muted")[
+        ),
+        p(
+            {"class": "muted"},
             f"{summary.external_ref}. A credit is matched to a PSP payout when"
             " the payout's id is in its text and nothing else claims either."
             " Linking one by hand books the same match; a note books nothing"
-            " and leaves the entry in suspense."
-        ],
-        table,
+            " and leaves the entry in suspense.",
+        ),
+        listing,
     )
 
 
@@ -241,7 +279,7 @@ def _entry_id(request: Request) -> BankEntryId | None:
 async def accounts_page(database_url: str, open_connection: Connect) -> Response:
     async with await connect(database_url, open_connection=open_connection) as conn:
         summaries = await bank_summaries(conn)
-    return HTMLResponse(render_accounts(summaries))
+    return HTMLResponse(render_accounts(summaries).markup)
 
 
 async def account_page(
@@ -257,7 +295,7 @@ async def account_page(
         entries = await entries_of(conn, account_id, ENTRIES_SHOWN)
         payouts = await linkable_payouts(conn, account_id)
     note = request.query_params.get("note")
-    return HTMLResponse(render_account(summary, entries, payouts, note))
+    return HTMLResponse(render_account(summary, entries, payouts, note).markup)
 
 
 def _back(account_id: BankAccountId, note: str) -> Response:
@@ -279,11 +317,11 @@ async def link_entry(
     entry_id = _entry_id(request)
     if account_id is None or entry_id is None:
         return Response("no such entry", status_code=404)
-    form = await read_form(request, LinkForm)
-    if form is None:
+    sent = await read_form(request, LinkForm)
+    if sent is None:
         return Response("bad form", status_code=400)
     try:
-        payout_id = SettlementPayoutId(uuid.UUID(form.payout))
+        payout_id = SettlementPayoutId(uuid.UUID(sent.payout))
     except ValueError:
         return Response("bad form", status_code=400)
     async with (
@@ -310,14 +348,14 @@ async def note_on_entry(
     entry_id = _entry_id(request)
     if account_id is None or entry_id is None:
         return Response("no such entry", status_code=404)
-    form = await read_form(request, NoteForm)
-    if form is None:
+    sent = await read_form(request, NoteForm)
+    if sent is None:
         return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        result = await note_entry(conn, account_id, entry_id, form.note, PERSON, now)
+        result = await note_entry(conn, account_id, entry_id, sent.note, PERSON, now)
     match result:
         case Noted():
             return _back(account_id, "noted")

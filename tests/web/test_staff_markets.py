@@ -422,7 +422,7 @@ def test_a_live_route_is_priced_by_asking_the_carrier_from_the_page(
             await drain_once(worker, wired.http, ENV, NOW, rng)
         after = (await wired.control.get(f"http://mor{LIVE_QUOTE}")).text
         assert 'data-option="live:exp"' in after
-        assert "carrier&#39;s price, used until 18-Nov-2026 09:30 UTC" in after
+        assert "carrier's price, used until 18-Nov-2026 09:30 UTC" in after
         # Our exp_card for the same parcel, in the carrier's currency.
         assert "our card" in after and "carrier rate call" in after
         answers = (await wired.control.get("http://mor/staff/markets/answers")).text

@@ -6,8 +6,25 @@ without them."""
 from datetime import date
 from pathlib import Path
 
-import htpy
 from conventions_core.dates import iso_day, nato_date
+from html_builder import (
+    Child,
+    Html,
+    a,
+    body,
+    document,
+    head,
+    header,
+    html,
+    input_,
+    link,
+    main,
+    meta,
+    nav,
+    script,
+    span,
+    title,
+)
 
 from mor.money.amount import Money, format_major
 
@@ -39,37 +56,49 @@ def static_url(path: str) -> str:
 
 
 def staff_page(
-    title: str, current: str, scripts: tuple[str, ...], *content: htpy.Node
-) -> str:
+    heading: str, current: str, scripts: tuple[str, ...], *content: Child
+) -> Html:
     """A complete page. `current` is the menu address of this page;
     `scripts` are paths under static/js/."""
-    links: list[htpy.Node] = []
+    links: list[Child] = []
     for href, label in MENU:
         if href == current:
-            links.append(htpy.a(href=href, aria_current="page")[label])
+            links.append(a({"href": href, "aria-current": "page"}, label))
         else:
-            links.append(htpy.a(href=href)[label])
-    tags: list[htpy.Node] = []
-    for script in scripts:
-        tags.append(htpy.script(src=static_url(f"js/{script}"), type="module"))
-    page = htpy.html(lang="en")[
-        htpy.head[
-            htpy.meta(charset="utf-8"),
-            htpy.meta(name="viewport", content="width=device-width, initial-scale=1"),
-            htpy.title[f"{title} · Staff"],
-            htpy.link(rel="stylesheet", href=static_url("css/staff.css")),
-            htpy.link(rel="icon", href=static_url("staff.svg"), type="image/svg+xml"),
+            links.append(a({"href": href}, label))
+    tags: list[Child] = []
+    for name in scripts:
+        tags.append(script({"src": static_url(f"js/{name}"), "type": "module"}))
+    page = html(
+        {"lang": "en"},
+        head(
+            {},
+            meta({"charset": "utf-8"}),
+            meta(
+                {"name": "viewport", "content": "width=device-width, initial-scale=1"}
+            ),
+            title({}, f"{heading} · Staff"),
+            link({"rel": "stylesheet", "href": static_url("css/staff.css")}),
+            link(
+                {
+                    "rel": "icon",
+                    "href": static_url("staff.svg"),
+                    "type": "image/svg+xml",
+                }
+            ),
             tags,
-        ],
-        htpy.body[
-            htpy.header(class_="top")[
-                htpy.span(class_="brand")["MoR staff"],
-                htpy.nav[links],
-            ],
-            htpy.main[content],
-        ],
-    ]
-    return str(page)
+        ),
+        body(
+            {},
+            header(
+                {"class": "top"},
+                span({"class": "brand"}, "MoR staff"),
+                nav({}, links),
+            ),
+            main({}, content),
+        ),
+    )
+    return document(page)
 
 
 def money_text(money: Money) -> str:
@@ -88,12 +117,15 @@ def money_text(money: Money) -> str:
     return f"{sign}{','.join(groups)}{dot}{fraction} {money.currency.value}"
 
 
-def day_input(day: date, name: str = "on") -> htpy.Element:
+def day_input(day: date, name: str = "on") -> Html:
     """A date picker with the day beside it as people read it (18-Nov-2026).
     The picker itself is drawn in the browser's locale, which a page cannot
     change, and sends ISO 8601. The day shown is rendered here, so pages
     that update live (`data-live`) swap it in with the rest."""
-    return htpy.span(class_="day")[
-        htpy.input(type="date", name=name, value=iso_day(day)),
-        htpy.span(id=f"{name}-day", class_="day-text", data_live="")[nato_date(day)],
-    ]
+    return span(
+        {"class": "day"},
+        input_({"type": "date", "name": name, "value": iso_day(day)}),
+        span(
+            {"id": f"{name}-day", "class": "day-text", "data-live": ""}, nato_date(day)
+        ),
+    )

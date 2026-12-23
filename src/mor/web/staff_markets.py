@@ -297,7 +297,7 @@ async def quote_page(
         references=references,
         carriers_without_account=frozenset(no_account),
     )
-    return HTMLResponse(render_quote_page(view))
+    return HTMLResponse(render_quote_page(view).markup)
 
 
 async def answers_page(
@@ -307,7 +307,7 @@ async def answers_page(
         rows = await agreement(conn)
         answers = await vendor_answers(conn, ANSWERS_SHOWN)
         prices = await live_prices(conn, ANSWERS_SHOWN)
-    return HTMLResponse(render_answers_page(rows, answers, prices, now))
+    return HTMLResponse(render_answers_page(rows, answers, prices, now).markup)
 
 
 async def data_page(
@@ -327,7 +327,7 @@ async def data_page(
     view = DataView(
         loads=loads, market=market, changes=changes, category=category, on=on
     )
-    return HTMLResponse(render_data_page(view))
+    return HTMLResponse(render_data_page(view).markup)
 
 
 # Shown beside a quote's own currency, for reading (asked 18-Nov-2026).
@@ -521,7 +521,7 @@ async def sessions_page(
 ) -> Response:
     async with await connect(database_url, open_connection=open_connection) as conn:
         rows = await recent_sessions(conn, SESSIONS_SHOWN)
-    return HTMLResponse(render_sessions_page(rows, now))
+    return HTMLResponse(render_sessions_page(rows, now).markup)
 
 
 async def session_page(
@@ -556,5 +556,5 @@ async def session_page(
             account_names,
             order,
             None if tax_invoice is None else tax_invoice.number_text,
-        )
+        ).markup
     )

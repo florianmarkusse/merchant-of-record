@@ -13,8 +13,41 @@ from datetime import date
 from fractions import Fraction
 from urllib.parse import urlencode
 
-import htpy
 from conventions_core.dates import iso_day, nato_date, nato_minute
+from html_builder import (
+    Child,
+    Html,
+    a,
+    button,
+    code,
+    div,
+    fieldset,
+    form,
+    h1,
+    h2,
+    h3,
+    input_,
+    label,
+    legend,
+    li,
+    option,
+    p,
+    rect,
+    section,
+    select,
+    span,
+    strong,
+    svg,
+    table,
+    tbody,
+    td,
+    tfoot,
+    th,
+    thead,
+    title,
+    tr,
+    ul,
+)
 
 from mor.carriers.records import PriceQuestion
 from mor.ids import CarrierCode
@@ -205,95 +238,112 @@ FIELD_LABELS = (
 def _field(
     view: QuoteView,
     name: str,
-    label: str,
-    control: htpy.Node,
+    label_text: str,
+    control: Child,
     wide: bool = False,
     hint: str | None = None,
-) -> htpy.Element:
+) -> Html:
     classes = "field"
     if wide:
         classes += " wide"
     # The error slot is always there, so the live update can fill or empty
     # it (`data-live`); the stylesheet marks a field whose slot has text.
-    return htpy.label(class_=classes)[
-        htpy.span(class_="label")[label],
+    return label(
+        {"class": classes},
+        span({"class": "label"}, label_text),
         control,
-        htpy.span(class_="hint")[hint] if hint is not None else None,
-        htpy.span(id=f"error-{name}", class_="error", data_live="")[
-            view.errors.get(name, "")
-        ],
-    ]
-
-
-def _input(
-    view: QuoteView, name: str, placeholder: str, mode: str = "text"
-) -> htpy.VoidElement:
-    return htpy.input(
-        name=name,
-        value=view.fields.get(name, ""),
-        # "e.g.", so an example is not read as a value already entered.
-        placeholder=f"e.g. {placeholder}",
-        inputmode=mode,
-        autocomplete="off",
+        span({"class": "hint"}, hint) if hint is not None else None,
+        span(
+            {"id": f"error-{name}", "class": "error", "data-live": ""},
+            view.errors.get(name, ""),
+        ),
     )
 
 
-def _form(view: QuoteView) -> htpy.Element:
-    countries: list[htpy.Node] = [htpy.option(value="")["Choose a country"]]
+def _input(view: QuoteView, name: str, placeholder: str, mode: str = "text") -> Html:
+    return input_(
+        {
+            "name": name,
+            "value": view.fields.get(name, ""),
+            # "e.g.", so an example is not read as a value already entered.
+            "placeholder": f"e.g. {placeholder}",
+            "inputmode": mode,
+            "autocomplete": "off",
+        }
+    )
+
+
+def _form(view: QuoteView) -> Html:
+    countries: list[Child] = [option({"value": ""}, "Choose a country")]
     chosen = view.fields.get("country", "")
     for country in view.countries:
         countries.append(
-            htpy.option(value=country.iso2, selected=country.iso2 == chosen)[
-                f"{country.name} ({country.iso2}) · {country.status.value}"
-            ]
+            option(
+                {"value": str(country.iso2), "selected": country.iso2 == chosen},
+                f"{country.name} ({country.iso2}) · {country.status.value}",
+            )
         )
-    categories: list[htpy.Node] = []
+    categories: list[Child] = []
     chosen_category = view.fields.get("category", "apparel")
-    for category, label in view.categories:
+    for category, category_name in view.categories:
         categories.append(
-            htpy.option(value=category, selected=category == chosen_category)[label]
+            option(
+                {"value": category, "selected": category == chosen_category},
+                category_name,
+            )
         )
-    origins: list[htpy.Node] = []
+    origins: list[Child] = []
     chosen_origin = view.fields.get("origin", "VN").strip().upper() or "VN"
     for country in view.origins:
         origins.append(
-            htpy.option(value=country.iso2, selected=country.iso2 == chosen_origin)[
-                f"{country.name} ({country.iso2})"
-            ]
+            option(
+                {"value": str(country.iso2), "selected": country.iso2 == chosen_origin},
+                f"{country.name} ({country.iso2})",
+            )
         )
-    currencies: list[htpy.Node] = []
+    currencies: list[Child] = []
     chosen_currency = view.fields.get("currency", "USD")
     for currency in Currency:
         currencies.append(
-            htpy.option(
-                value=currency.value, selected=currency.value == chosen_currency
-            )[currency.value]
+            option(
+                {
+                    "value": currency.value,
+                    "selected": currency.value == chosen_currency,
+                },
+                currency.value,
+            )
         )
-    return htpy.form(id="order", class_="order panel", method="get", action=PAGE)[
-        htpy.fieldset[
-            htpy.legend["Order"],
-            htpy.div(class_="fields")[
+    return form(
+        {"id": "order", "class": "order panel", "method": "get", "action": PAGE},
+        fieldset(
+            {},
+            legend({}, "Order"),
+            div(
+                {"class": "fields"},
                 _field(
                     view,
                     "country",
                     "Ship to",
-                    htpy.select(name="country")[countries],
+                    select({"name": "country"}, countries),
                     True,
                 ),
                 _field(
                     view,
                     "category",
                     "Category",
-                    htpy.select(name="category")[categories],
+                    select({"name": "category"}, categories),
                 ),
                 _field(
                     view,
                     "goods",
                     "Merchant's price",
-                    htpy.span(class_="pair")[
+                    span(
+                        {"class": "pair"},
                         _input(view, "goods", "50.00", "decimal"),
-                        htpy.select(name="currency", aria_label="currency")[currencies],
-                    ],
+                        select(
+                            {"name": "currency", "aria-label": "currency"}, currencies
+                        ),
+                    ),
                     True,
                 ),
                 _field(view, "hs", "HS code", _input(view, "hs", "610910", "numeric")),
@@ -301,7 +351,7 @@ def _form(view: QuoteView) -> htpy.Element:
                     view,
                     "origin",
                     "Made in (country of origin)",
-                    htpy.select(name="origin")[origins],
+                    select({"name": "origin"}, origins),
                     hint="Decides trade-agreement rates.",
                 ),
                 _field(
@@ -313,11 +363,13 @@ def _form(view: QuoteView) -> htpy.Element:
                     hint="The market data in force that day; a later day shows"
                     " a change entered ahead.",
                 ),
-            ],
-        ],
-        htpy.fieldset[
-            htpy.legend["Parcel"],
-            htpy.div(class_="fields")[
+            ),
+        ),
+        fieldset(
+            {},
+            legend({}, "Parcel"),
+            div(
+                {"class": "fields"},
                 _field(
                     view,
                     "weight",
@@ -328,81 +380,102 @@ def _form(view: QuoteView) -> htpy.Element:
                     view,
                     "length",
                     "Box (mm): length x width x height",
-                    htpy.span(class_="box")[
+                    span(
+                        {"class": "box"},
                         _input(view, "length", "300", "numeric"),
                         "x",
-                        htpy.input(
-                            name="width",
-                            value=view.fields.get("width", ""),
-                            placeholder="e.g. 250",
-                            inputmode="numeric",
-                            aria_label="width (mm)",
+                        input_(
+                            {
+                                "name": "width",
+                                "value": view.fields.get("width", ""),
+                                "placeholder": "e.g. 250",
+                                "inputmode": "numeric",
+                                "aria-label": "width (mm)",
+                            }
                         ),
                         "x",
-                        htpy.input(
-                            name="height",
-                            value=view.fields.get("height", ""),
-                            placeholder="e.g. 50",
-                            inputmode="numeric",
-                            aria_label="height (mm)",
+                        input_(
+                            {
+                                "name": "height",
+                                "value": view.fields.get("height", ""),
+                                "placeholder": "e.g. 50",
+                                "inputmode": "numeric",
+                                "aria-label": "height (mm)",
+                            }
                         ),
-                    ],
+                    ),
                     True,
                 ),
-            ],
-        ],
+            ),
+        ),
         # The option shown below; a name in the options table sets it.
-        htpy.input(type="hidden", name="option", value=view.fields.get("option", "")),
-        htpy.div(class_="actions")[
+        input_(
+            {"type": "hidden", "name": "option", "value": view.fields.get("option", "")}
+        ),
+        div(
+            {"class": "actions"},
             # Pressed, the page also marks what is still missing (`go`).
-            htpy.button(type="submit", name="go", value="1")["Quote"],
-            htpy.span(id="live-status", class_="live-status", aria_live="polite"),
-        ],
-    ]
+            button({"type": "submit", "name": "go", "value": "1"}, "Quote"),
+            span({"id": "live-status", "class": "live-status", "aria-live": "polite"}),
+        ),
+    )
 
 
 # --- the result --------------------------------------------------------------------
 
 
-def _ask_form(view: QuoteView) -> htpy.Node:
+def _ask_form(view: QuoteView) -> Html | None:
     if view.ask is None:
         return None
     if not view.ask.has_account:
-        return htpy.p[
+        return p(
+            {},
             f"There is no {view.ask.vendor} account in this environment, so it"
-            " cannot be asked."
-        ]
-    return htpy.form(method="post", action=f"{PAGE}/duty_lookups")[
-        htpy.input(type="hidden", name="country", value=view.fields.get("country", "")),
-        htpy.input(type="hidden", name="origin", value=view.fields.get("origin", "")),
-        htpy.input(type="hidden", name="hs", value=view.fields.get("hs", "")),
-        htpy.input(type="hidden", name="back", value=view.back),
-        htpy.button(type="submit")[f"Ask {view.ask.vendor}"],
-    ]
+            " cannot be asked.",
+        )
+    return form(
+        {"method": "post", "action": f"{PAGE}/duty_lookups"},
+        input_(
+            {
+                "type": "hidden",
+                "name": "country",
+                "value": view.fields.get("country", ""),
+            }
+        ),
+        input_(
+            {"type": "hidden", "name": "origin", "value": view.fields.get("origin", "")}
+        ),
+        input_({"type": "hidden", "name": "hs", "value": view.fields.get("hs", "")}),
+        input_({"type": "hidden", "name": "back", "value": view.back}),
+        button({"type": "submit"}, f"Ask {view.ask.vendor}"),
+    )
 
 
-def _price_form(view: QuoteView, question: PriceQuestion) -> htpy.Element:
+def _price_form(view: QuoteView, question: PriceQuestion) -> Html:
     parcel = question.parcel
-    return htpy.form(method="post", action=f"{PAGE}/shipping_prices")[
-        htpy.input(type="hidden", name="country", value=question.destination),
-        htpy.input(type="hidden", name="service", value=question.service),
-        htpy.input(type="hidden", name="weight", value=str(parcel.weight_g)),
-        htpy.input(type="hidden", name="length", value=str(parcel.length_mm)),
-        htpy.input(type="hidden", name="width", value=str(parcel.width_mm)),
-        htpy.input(type="hidden", name="height", value=str(parcel.height_mm)),
-        htpy.input(type="hidden", name="back", value=view.back),
-        htpy.button(type="submit")[f"Ask {question.carrier} for {question.service}"],
-    ]
+    return form(
+        {"method": "post", "action": f"{PAGE}/shipping_prices"},
+        input_(
+            {"type": "hidden", "name": "country", "value": str(question.destination)}
+        ),
+        input_({"type": "hidden", "name": "service", "value": str(question.service)}),
+        input_({"type": "hidden", "name": "weight", "value": str(parcel.weight_g)}),
+        input_({"type": "hidden", "name": "length", "value": str(parcel.length_mm)}),
+        input_({"type": "hidden", "name": "width", "value": str(parcel.width_mm)}),
+        input_({"type": "hidden", "name": "height", "value": str(parcel.height_mm)}),
+        input_({"type": "hidden", "name": "back", "value": view.back}),
+        button({"type": "submit"}, f"Ask {question.carrier} for {question.service}"),
+    )
 
 
-def _missing_notices(view: QuoteView, missing: InputsMissing) -> list[htpy.Node]:
+def _missing_notices(view: QuoteView, missing: InputsMissing) -> list[Child]:
     """What the quote waits for: the duty vendor, the carriers, or both."""
-    notices: list[htpy.Node] = []
+    notices: list[Child] = []
     if missing.asks:
         notices.append(
             _notice(
                 "info",
-                htpy.strong["The vendor has not been asked about this product yet."],
+                strong({}, "The vendor has not been asked about this product yet."),
                 " Its duty and tax rates decide here.",
                 _ask_form(view),
             )
@@ -411,27 +484,28 @@ def _missing_notices(view: QuoteView, missing: InputsMissing) -> list[htpy.Node]
         notices.append(
             _notice(
                 "info",
-                htpy.strong["Waiting for the vendor."],
+                strong({}, "Waiting for the vendor."),
                 " It was asked about this product; the worker records its"
                 " answer, then this page quotes.",
             )
         )
     if missing.price_asks:
-        forms: list[htpy.Node] = []
+        forms: list[Child] = []
         for question in missing.price_asks:
             if question.carrier in view.carriers_without_account:
                 forms.append(
-                    htpy.p[
+                    p(
+                        {},
                         f"There is no {question.carrier} account in this"
-                        " environment, so it cannot be asked."
-                    ]
+                        " environment, so it cannot be asked.",
+                    )
                 )
             else:
                 forms.append(_price_form(view, question))
         notices.append(
             _notice(
                 "info",
-                htpy.strong["No usable carrier price for this parcel."],
+                strong({}, "No usable carrier price for this parcel."),
                 " A live route is priced by the carrier: it is asked for this"
                 " parcel, and its price is used until the account's period"
                 " ends.",
@@ -442,7 +516,7 @@ def _missing_notices(view: QuoteView, missing: InputsMissing) -> list[htpy.Node]
         notices.append(
             _notice(
                 "info",
-                htpy.strong["Waiting for the carrier."],
+                strong({}, "Waiting for the carrier."),
                 " It was asked for this parcel's price; the worker records its"
                 " answer, then this page quotes.",
             )
@@ -450,11 +524,11 @@ def _missing_notices(view: QuoteView, missing: InputsMissing) -> list[htpy.Node]
     return notices
 
 
-def _notice(kind: str, *content: htpy.Node) -> htpy.Element:
-    return htpy.div(class_=f"notice {kind}")[content]
+def _notice(kind: str, *content: Child) -> Html:
+    return div({"class": f"notice {kind}"}, content)
 
 
-def _refusal(view: QuoteView, quote: QuoteResult) -> htpy.Node:
+def _refusal(view: QuoteView, quote: QuoteResult) -> Child:
     match quote:
         case Quote():
             return None
@@ -463,7 +537,7 @@ def _refusal(view: QuoteView, quote: QuoteResult) -> htpy.Node:
         case CountryClosed(category=category, closed=closed):
             return _notice(
                 "bad",
-                htpy.strong["Not sold there"],
+                strong({}, "Not sold there"),
                 f" for {category}: {closed_text(closed)}.",
             )
         case NoCurrency(currency=currency):
@@ -473,15 +547,15 @@ def _refusal(view: QuoteView, quote: QuoteResult) -> htpy.Node:
         case LineRateRefused(charge=charge, problem=problem):
             return _notice(
                 "bad",
-                htpy.strong[f"No usable {charge.value} rate: "],
+                strong({}, f"No usable {charge.value} rate: "),
                 _rate_problem_text(problem),
                 " See why below.",
             )
         case NoServiceForLane(not_offered=not_offered):
             return _notice(
                 "bad",
-                htpy.strong["No shipping option can carry it."],
-                htpy.table(class_="grid")[_not_offered_rows(not_offered, 1)],
+                strong({}, "No shipping option can carry it."),
+                table({"class": "grid"}, _not_offered_rows(not_offered, 1)),
             )
         case _:
             return _notice(
@@ -505,19 +579,21 @@ def _rate_problem_text(problem: LineRateProblem) -> str:
             return f"the vendor's answer needs a person ({detail})."
 
 
-def _not_offered_rows(items: tuple[NotOffered, ...], span: int) -> list[htpy.Node]:
+def _not_offered_rows(items: tuple[NotOffered, ...], columns: int) -> list[Child]:
     """A table row per route that cannot carry the order: its card or live
     service, then why across `span` columns."""
-    rows: list[htpy.Node] = []
+    rows: list[Child] = []
     for item in items:
         rows.append(
-            htpy.tr(class_="not-offered")[
-                htpy.td[htpy.code[item.key]],
-                htpy.td(colspan=str(span))[
+            tr(
+                {"class": "not-offered"},
+                td({}, code({}, item.key)),
+                td(
+                    {"colspan": str(columns)},
                     f"Not offered: {NOT_OFFERED_WORDS[item.reason]} ",
-                    htpy.span(class_="muted")[f"({item.detail})"],
-                ],
-            ]
+                    span({"class": "muted"}, f"({item.detail})"),
+                ),
+            )
         )
     return rows
 
@@ -561,9 +637,9 @@ def _sum(parts: list[Part], currency: Currency) -> Money:
 
 def chosen_option(quote: Quote, key: str) -> ShippingOption:
     """The option asked for by its key, else the cheapest."""
-    for option in quote.options:
-        if option.key == key:
-            return option
+    for offer in quote.options:
+        if offer.key == key:
+            return offer
     return quote.options[0]
 
 
@@ -578,131 +654,148 @@ def _option_href(view: QuoteView, key: str) -> str:
     return f"{PAGE}?{urlencode(params)}"
 
 
-def _option_tags(option: ShippingOption) -> list[htpy.Node]:
-    tags: list[htpy.Node] = []
-    if option.fuel_stale_since is not None:
+def _option_tags(offer: ShippingOption) -> list[Child]:
+    tags: list[Child] = []
+    if offer.fuel_stale_since is not None:
         tags.append(
-            htpy.span(class_="tag warn")[
-                f"fuel rate ended {nato_date(option.fuel_stale_since)}"
-            ]
+            span(
+                {"class": "tag warn"},
+                f"fuel rate ended {nato_date(offer.fuel_stale_since)}",
+            )
         )
-    if option.standing == Standing.PLACEHOLDER:
-        tags.append(htpy.span(class_="tag warn")["placeholder route"])
-    if option.live is not None:
+    if offer.standing == Standing.PLACEHOLDER:
+        tags.append(span({"class": "tag warn"}, "placeholder route"))
+    if offer.live is not None:
         tags.append(
-            htpy.span(class_="tag")[
-                f"carrier's price, used until {nato_minute(option.live.usable_until)}"
-            ]
+            span(
+                {"class": "tag"},
+                f"carrier's price, used until {nato_minute(offer.live.usable_until)}",
+            )
         )
-        if option.live.own is not None:
-            carrier = option.live.carrier_total
-            ours = option.live.own.total
+        if offer.live.own is not None:
+            carrier = offer.live.carrier_total
+            ours = offer.live.own.total
             tags.append(
-                htpy.span(class_="tag")[
-                    f"carrier {money_text(carrier)}, our card {money_text(ours)}"
-                ]
+                span(
+                    {"class": "tag"},
+                    f"carrier {money_text(carrier)}, our card {money_text(ours)}",
+                )
             )
     return tags
 
 
-def _days_text(option: ShippingOption) -> str:
-    if option.transit_days is None:
+def _days_text(offer: ShippingOption) -> str:
+    if offer.transit_days is None:
         return "unknown"
-    low, high = option.transit_days
+    low, high = offer.transit_days
     return f"{low}–{high} days"
 
 
-def _options_table(
-    view: QuoteView, quote: Quote, chosen: ShippingOption
-) -> htpy.Element:
+def _options_table(view: QuoteView, quote: Quote, chosen: ShippingOption) -> Html:
     """Every option on one line each, cheapest first; the chosen one is
     explained below, and each name shows another."""
-    rows: list[htpy.Node] = []
-    for index, option in enumerate(quote.options):
-        name: list[htpy.Node] = [
-            htpy.a(
-                href=_option_href(view, option.key),
-                data_option=option.key,
-                aria_current="true" if option is chosen else None,
-            )[option.service_name]
+    rows: list[Child] = []
+    for index, offer in enumerate(quote.options):
+        name: list[Child] = [
+            a(
+                {
+                    "href": _option_href(view, offer.key),
+                    "data-option": offer.key,
+                    "aria-current": "true" if offer is chosen else None,
+                },
+                offer.service_name,
+            )
         ]
         if index == 0 and len(quote.options) > 1:
-            name.append(htpy.span(class_="tag good")["cheapest"])
+            name.append(span({"class": "tag good"}, "cheapest"))
         rows.append(
-            htpy.tr(class_="chosen" if option is chosen else None)[
-                htpy.td[name],
-                htpy.td[option.tier.value.replace("_", " ")],
-                htpy.td[_days_text(option)],
-                htpy.td[_option_tags(option)],
-                htpy.td(class_="num")[htpy.strong[money_text(option.total)]],
-                htpy.td(class_="num muted")[approx_text(view, option.total)],
-            ]
+            tr(
+                {"class": "chosen" if offer is chosen else None},
+                td({}, name),
+                td({}, offer.tier.value.replace("_", " ")),
+                td({}, _days_text(offer)),
+                td({}, _option_tags(offer)),
+                td({"class": "num"}, strong({}, money_text(offer.total))),
+                td({"class": "num muted"}, approx_text(view, offer.total)),
+            )
         )
-    return htpy.div(class_="scroll")[
-        htpy.table(class_="grid options-table")[
-            htpy.tr[
-                htpy.th["Service"],
-                htpy.th["Type"],
-                htpy.th["Delivery"],
-                htpy.th["Notes"],
-                htpy.th(class_="num")["Buyer pays"],
-                htpy.th(class_="num")[""],
-            ],
+    return div(
+        {"class": "scroll"},
+        table(
+            {"class": "grid options-table"},
+            tr(
+                {},
+                th({}, "Service"),
+                th({}, "Type"),
+                th({}, "Delivery"),
+                th({}, "Notes"),
+                th({"class": "num"}, "Buyer pays"),
+                th({"class": "num"}, ""),
+            ),
             rows,
             # Cards that cannot carry it, greyed, with why.
             _not_offered_rows(quote.not_offered, 5),
-        ]
-    ]
+        ),
+    )
 
 
-def _grouped(quote: Quote, option: ShippingOption) -> list[tuple[str, str, list[Part]]]:
+def _grouped(quote: Quote, offer: ShippingOption) -> list[tuple[str, str, list[Part]]]:
     """The chosen option's parts in the order the price is built, by group:
     (label, css class, parts); empty groups left out."""
     found: list[tuple[str, str, list[Part]]] = []
-    for label, css, kinds in GROUPS:
+    for group_name, css, kinds in GROUPS:
         parts: list[Part] = []
-        for part in quote.goods + option.parts:
+        for part in quote.goods + offer.parts:
             if part.kind in kinds:
                 parts.append(part)
         if parts:
-            found.append((label, css, parts))
+            found.append((group_name, css, parts))
     return found
 
 
 def _share_bar(
     groups: list[tuple[str, str, list[Part]]], quote: Quote, total: Money
-) -> htpy.Element:
+) -> Html:
     """One bar, each group's share of what the buyer pays. Drawn as SVG,
     whose widths are attributes: the CSP refuses `style` attributes."""
-    pieces: list[htpy.Node] = []
-    legend: list[htpy.Node] = []
+    pieces: list[Child] = []
+    swatches: list[Child] = []
     start = Fraction(0)
-    for label, css, parts in groups:
+    for group_name, css, parts in groups:
         amount = _sum(parts, quote.currency)
         if total.amount_minor <= 0 or amount.amount_minor <= 0:
             continue
         share = Fraction(amount.amount_minor * 100, total.amount_minor)
         percent = round_fraction(share, RoundingMode.HALF_EVEN)
         pieces.append(
-            htpy.rect(
-                class_=css,
-                x=f"{float(start):.2f}",
-                y="0",
-                width=f"{float(share):.2f}",
-                height="1",
-            )[htpy.title[label]]
+            rect(
+                {
+                    "class": css,
+                    "x": f"{float(start):.2f}",
+                    "y": "0",
+                    "width": f"{float(share):.2f}",
+                    "height": "1",
+                },
+                title({}, group_name),
+            )
         )
         start += share
-        legend.append(htpy.li[htpy.span(class_=f"swatch {css}"), f"{label} {percent}%"])
-    return htpy.div(class_="shares")[
-        htpy.svg(
-            class_="bar",
-            viewBox="0 0 100 1",
-            preserveAspectRatio="none",
-            aria_hidden="true",
-        )[pieces],
-        htpy.ul(class_="legend")[legend],
-    ]
+        swatches.append(
+            li({}, span({"class": f"swatch {css}"}), f"{group_name} {percent}%")
+        )
+    return div(
+        {"class": "shares"},
+        svg(
+            {
+                "class": "bar",
+                "viewBox": "0 0 100 1",
+                "preserveAspectRatio": "none",
+                "aria-hidden": "true",
+            },
+            pieces,
+        ),
+        ul({"class": "legend"}, swatches),
+    )
 
 
 def _part_note(part: Part) -> str:
@@ -713,123 +806,136 @@ def _part_note(part: Part) -> str:
     return " · ".join(said)
 
 
-def _how(part: Part, lines: int) -> list[htpy.Node]:
+def _how(part: Part, lines: int) -> list[Child]:
     """How a part was reached, and where from; its order line named only
     when the order has more than one."""
     how = part.label
     if part.line is not None and lines > 1:
         how = f"line {part.line + 1}: {how}"
     return [
-        htpy.span(class_="how")[how],
-        htpy.span(class_="note")[_part_note(part)],
+        span({"class": "how"}, how),
+        span({"class": "note"}, _part_note(part)),
     ]
 
 
-def _buildup(view: QuoteView, quote: Quote, option: ShippingOption) -> htpy.Element:
+def _buildup(view: QuoteView, quote: Quote, offer: ShippingOption) -> Html:
     """How the chosen option's price comes to be: each group with its
     subtotal, each part with what it is a share of and where it came from,
     then what the buyer pays."""
-    groups = _grouped(quote, option)
+    groups = _grouped(quote, offer)
     lines = 0
     for part in quote.goods:
         if part.kind == PartKind.GOODS:
             lines += 1
-    body: list[htpy.Node] = []
-    for number, (label, css, parts) in enumerate(groups):
+    body: list[Child] = []
+    for number, (group_name, css, parts) in enumerate(groups):
         subtotal = _sum(parts, quote.currency)
         sign = "" if number == 0 else "+ "
-        heading: list[htpy.Node] = [
-            htpy.span(class_=f"swatch {css}"),
-            htpy.span(class_="what")[f"{sign}{label}"],
+        heading: list[Child] = [
+            span({"class": f"swatch {css}"}),
+            span({"class": "what"}, f"{sign}{group_name}"),
         ]
         if len(parts) == 1:
             # One part: its group's line says how it was reached.
             heading.extend(_how(parts[0], lines))
-        rows: list[htpy.Node] = [
-            htpy.tr(class_="group")[
-                htpy.th(scope="rowgroup")[heading],
-                htpy.td(class_="num")[money_text(subtotal)],
-                htpy.td(class_="num muted")[_first_reference(view, subtotal)],
-            ]
+        rows: list[Child] = [
+            tr(
+                {"class": "group"},
+                th({"scope": "rowgroup"}, heading),
+                td({"class": "num"}, money_text(subtotal)),
+                td({"class": "num muted"}, _first_reference(view, subtotal)),
+            )
         ]
         for part in parts:
             if len(parts) == 1:
                 break  # said on the group's line
             rows.append(
-                htpy.tr(class_="part")[
-                    htpy.td[
-                        htpy.span(class_="what")[PART_WORDS[part.kind]],
+                tr(
+                    {"class": "part"},
+                    td(
+                        {},
+                        span({"class": "what"}, PART_WORDS[part.kind]),
                         _how(part, lines),
-                    ],
-                    htpy.td(class_="num")[money_text(part.amount)],
-                    htpy.td(class_="num muted")[_first_reference(view, part.amount)],
-                ]
+                    ),
+                    td({"class": "num"}, money_text(part.amount)),
+                    td({"class": "num muted"}, _first_reference(view, part.amount)),
+                )
             )
-        body.append(htpy.tbody[rows])
+        body.append(tbody({}, rows))
     if not groups or groups[-1][1] != "s-tax":
         # Said, not left out: none due is an answer too.
         none = Money(0, quote.currency)
         body.append(
-            htpy.tbody[
-                htpy.tr(class_="group")[
-                    htpy.th(scope="rowgroup")[
-                        htpy.span(class_="swatch s-tax"),
-                        htpy.span(class_="what")["+ Duties and taxes"],
-                        htpy.span(class_="how")["none due on this order"],
-                        htpy.span(class_="note")["why: see Duties and taxes below"],
-                    ],
-                    htpy.td(class_="num")[money_text(none)],
-                    htpy.td(class_="num muted")[_first_reference(view, none)],
-                ]
-            ]
+            tbody(
+                {},
+                tr(
+                    {"class": "group"},
+                    th(
+                        {"scope": "rowgroup"},
+                        span({"class": "swatch s-tax"}),
+                        span({"class": "what"}, "+ Duties and taxes"),
+                        span({"class": "how"}, "none due on this order"),
+                        span({"class": "note"}, "why: see Duties and taxes below"),
+                    ),
+                    td({"class": "num"}, money_text(none)),
+                    td({"class": "num muted"}, _first_reference(view, none)),
+                ),
+            )
         )
-    return htpy.section(class_="panel buildup")[
-        htpy.h2[f"How {option.service_name} comes to {money_text(option.total)}"],
-        _share_bar(groups, quote, option.total),
-        htpy.div(class_="scroll")[
-            htpy.table(class_="build")[
-                htpy.thead[
-                    htpy.tr[
-                        htpy.th["Part"],
-                        htpy.th(class_="num")[quote.currency.value],
-                        htpy.th(class_="num")[_reference_heading(view)],
-                    ]
-                ],
+    return section(
+        {"class": "panel buildup"},
+        h2({}, f"How {offer.service_name} comes to {money_text(offer.total)}"),
+        _share_bar(groups, quote, offer.total),
+        div(
+            {"class": "scroll"},
+            table(
+                {"class": "build"},
+                thead(
+                    {},
+                    tr(
+                        {},
+                        th({}, "Part"),
+                        th({"class": "num"}, quote.currency.value),
+                        th({"class": "num"}, _reference_heading(view)),
+                    ),
+                ),
                 body,
-                htpy.tfoot[
-                    htpy.tr(class_="total")[
-                        htpy.th["= Buyer pays"],
-                        htpy.td(class_="num")[money_text(option.total)],
-                        htpy.td(class_="num muted")[
-                            _first_reference(view, option.total)
-                        ],
-                    ]
-                ],
-            ]
-        ],
-    ]
+                tfoot(
+                    {},
+                    tr(
+                        {"class": "total"},
+                        th({}, "= Buyer pays"),
+                        td({"class": "num"}, money_text(offer.total)),
+                        td({"class": "num muted"}, _first_reference(view, offer.total)),
+                    ),
+                ),
+            ),
+        ),
+    )
 
 
-def _quote_block(view: QuoteView, quote: Quote) -> htpy.Node:
+def _quote_block(view: QuoteView, quote: Quote) -> list[Child]:
     count = len(quote.options)
     plural = "s" if count != 1 else ""
-    blocks: list[htpy.Node] = [
-        htpy.h2(class_="result-head")[
-            f"{count} shipping option{plural}, paid in {quote.currency.value}"
-        ]
+    blocks: list[Child] = [
+        h2(
+            {"class": "result-head"},
+            f"{count} shipping option{plural}, paid in {quote.currency.value}",
+        )
     ]
     if view.references:
         blocks.append(
-            htpy.p(class_="muted")[
+            p(
+                {"class": "muted"},
                 f"The buyer pays in {quote.currency.value}. Amounts after ≈ are"
-                " converted at the market data's exchange rates, for reading only."
-            ]
+                " converted at the market data's exchange rates, for reading only.",
+            )
         )
     if quote.placeholders:
         blocks.append(
             _notice(
                 "warn",
-                htpy.strong["Placeholder numbers in this quote: "],
+                strong({}, "Placeholder numbers in this quote: "),
                 ", ".join(quote.placeholders),
                 ". Prod refuses to quote on a placeholder.",
             )
@@ -840,83 +946,92 @@ def _quote_block(view: QuoteView, quote: Quote) -> htpy.Node:
     return blocks
 
 
-def _duties_panel(why: Explained, ask: htpy.Node) -> htpy.Element:
+def _duties_panel(why: Explained, ask: Child) -> Html:
     """Who collects each duty and tax and at what rate: a summary, one row
     per charge, then the data rows that decided it, folded."""
-    summary: list[htpy.Node] = []
+    summary: list[Child] = []
     for sentence in why.summary:
-        summary.append(htpy.p[sentence])
-    rows: list[htpy.Node] = []
+        summary.append(p({}, sentence))
+    rows: list[Child] = []
     for charge in why.charges:
-        rate: list[htpy.Node] = [charge.rate or "none"]
+        rate: list[Child] = [charge.rate or "none"]
         if charge.problem is not None:
-            rate.append(htpy.span(class_="note bad")[charge.problem])
+            rate.append(span({"class": "note bad"}, charge.problem))
         for missed in charge.missed:
-            rate.append(htpy.span(class_="note")[missed])
-        own: htpy.Node = ""
+            rate.append(span({"class": "note"}, missed))
+        own: Child = ""
         if charge.own is not None:
             if charge.own.differs:
-                own = htpy.span(class_="tag warn")[charge.own.text]
+                own = span({"class": "tag warn"}, charge.own.text)
             else:
                 own = charge.own.text
         rows.append(
-            htpy.tr[
-                htpy.td[htpy.strong[CHARGE_WORDS[charge.charge]]],
-                htpy.td[charge.collected],
-                htpy.td[rate],
-                htpy.td[charge.says or ""],
-                htpy.td[own],
-            ]
+            tr(
+                {},
+                td({}, strong({}, CHARGE_WORDS[charge.charge])),
+                td({}, charge.collected),
+                td({}, rate),
+                td({}, charge.says or ""),
+                td({}, own),
+            )
         )
-    table: htpy.Node = None
+    listing: Child = None
     if rows:
-        table = htpy.div(class_="scroll")[
-            htpy.table(class_="grid duties")[
-                htpy.tr[
-                    htpy.th["Charge"],
-                    htpy.th["Collected"],
-                    htpy.th["Rate"],
-                    htpy.th["Who says so"],
-                    htpy.th["Our own data"],
-                ],
+        listing = div(
+            {"class": "scroll"},
+            table(
+                {"class": "grid duties"},
+                tr(
+                    {},
+                    th({}, "Charge"),
+                    th({}, "Collected"),
+                    th({}, "Rate"),
+                    th({}, "Who says so"),
+                    th({}, "Our own data"),
+                ),
                 rows,
-            ]
-        ]
-    sources: htpy.Node = None
+            ),
+        )
+    sources: Child = None
     if why.rows:
-        lines: list[htpy.Node] = []
+        lines: list[Child] = []
         for row in why.rows:
             lines.append(
-                htpy.tr[
-                    htpy.td[row.where],
-                    htpy.td[row.says],
-                    htpy.td[row.research or ""],
-                ]
+                tr(
+                    {},
+                    td({}, row.where),
+                    td({}, row.says),
+                    td({}, row.research or ""),
+                )
             )
         sources = [
-            htpy.h3["The data rows used"],
-            htpy.div(class_="scroll")[
-                htpy.table(class_="grid sources")[
-                    htpy.tr[
-                        htpy.th["Where"],
-                        htpy.th["What it says"],
-                        htpy.th["Research"],
-                    ],
+            h3({}, "The data rows used"),
+            div(
+                {"class": "scroll"},
+                table(
+                    {"class": "grid sources"},
+                    tr(
+                        {},
+                        th({}, "Where"),
+                        th({}, "What it says"),
+                        th({}, "Research"),
+                    ),
                     lines,
-                ]
-            ],
+                ),
+            ),
         ]
-    return htpy.section(class_="panel duties-panel")[
-        htpy.h2["Duties and taxes: who collects them, and at what rate"],
-        htpy.div(class_="duties-summary")[summary],
-        table,
+    return section(
+        {"class": "panel duties-panel"},
+        h2({}, "Duties and taxes: who collects them, and at what rate"),
+        div({"class": "duties-summary"}, summary),
+        listing,
         ask,
         sources,
-    ]
+    )
 
 
-def _result(view: QuoteView) -> htpy.Element:
-    blocks: list[htpy.Node] = []
+def _result(view: QuoteView) -> Html:
+    blocks: list[Child] = []
     if not view.loaded:
         blocks.append(
             _notice(
@@ -926,18 +1041,19 @@ def _result(view: QuoteView) -> htpy.Element:
         )
     elif view.errors:
         names: list[str] = []
-        for name, label in FIELD_LABELS:
+        for name, field_name in FIELD_LABELS:
             if name in view.errors:
-                names.append(label)
+                names.append(field_name)
         blocks.append(
             _notice("bad", f"Fix the fields marked above: {', '.join(names)}.")
         )
     elif view.why is None:
         blocks.append(
-            htpy.p(class_="muted")[
+            p(
+                {"class": "muted"},
                 "Choose a country and enter a price; add a parcel weight to see"
-                " the shipping options and the full price."
-            ]
+                " the shipping options and the full price.",
+            )
         )
     if view.asked:
         blocks.append(
@@ -950,24 +1066,25 @@ def _result(view: QuoteView) -> htpy.Element:
             blocks.append(_refusal(view, view.quote))
     elif view.why is not None:
         blocks.append(
-            htpy.p(class_="muted")["Add a parcel weight to see the shipping options."]
+            p({"class": "muted"}, "Add a parcel weight to see the shipping options.")
         )
     if view.why is not None:
         ask = _ask_form(view) if view.quote is None else None
         blocks.append(_duties_panel(view.why, ask))
-    return htpy.section(id="result")[blocks]
+    return section({"id": "result"}, blocks)
 
 
-def render_quote_page(view: QuoteView) -> str:
+def render_quote_page(view: QuoteView) -> Html:
     return staff_page(
         "Quote",
         PAGE,
         ("staff_quote.js",),
-        htpy.h1["Quote an order"],
-        htpy.p(class_="muted")[
+        h1({}, "Quote an order"),
+        p(
+            {"class": "muted"},
             "What a buyer would pay, from the market data in force: every"
-            " shipping option with each part of its price."
-        ],
+            " shipping option with each part of its price.",
+        ),
         _form(view),
         _result(view),
     )

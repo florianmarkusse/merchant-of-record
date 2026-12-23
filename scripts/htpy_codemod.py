@@ -3,13 +3,17 @@
 
     python3 scripts/htpy_codemod.py src/mor/web/order_html.py …
 
-Transitional (docs/plan-conventions.md, steps 6b to 6e): it goes with the
+Transitional (docs/plan-conventions.md, steps 6d and 6e): it goes with the
 last import of `htpy`.
 
 Before a run, rename each local it names: one spelled like an element would
 hide the function. After it, by hand: a page's `str(page)` becomes
-`document(page)`, and its return type `Html`. Then `agent_hook.py ruff` lays
-the file out and sorts the imports, and pyright finds what is left.
+`document(page)`, and its return type `Html`. Then `agent_hook.py ruff --fix`
+sorts the imports and `ruff format` lays the file out. Pyright finds each
+function that returns more than `Html`: `Html | None`, a list, or `Child` for
+a mix with text. `tests/test_typed_checks.py` finds each code or id given as
+an attribute: htpy took any value, the dict's slot is a `str`, so it is
+spelled `str(code)`.
 """
 
 import ast

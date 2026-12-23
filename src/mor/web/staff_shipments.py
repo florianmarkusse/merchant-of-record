@@ -16,8 +16,23 @@ import random
 from datetime import datetime
 from urllib.parse import urlencode
 
-import htpy
 from conventions_core.dates import nato_minute
+from html_builder import (
+    Child,
+    Html,
+    button,
+    div,
+    form,
+    h1,
+    p,
+    strong,
+    table,
+    tbody,
+    td,
+    th,
+    thead,
+    tr,
+)
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
@@ -48,7 +63,7 @@ async def page(
     async with await connect(database_url, open_connection=open_connection) as conn:
         shipments = await recent_shipments(conn, SHOWN)
     note = request.query_params.get("note")
-    return HTMLResponse(render(shipments, note))
+    return HTMLResponse(render(shipments, note).markup)
 
 
 def _back(note: str) -> Response:
@@ -92,13 +107,16 @@ def _not_retryable(reason: NotRetryableReason) -> str:
             return "its carrier has no account here yet"
 
 
-def _action(shipment: ShipmentSummary) -> htpy.Node:
+def _action(shipment: ShipmentSummary) -> Html | None:
     match shipment.booking_state:
         case BookingState.LABEL_FAILED | BookingState.NEEDS_PERSON:
-            return htpy.form(
-                method="post",
-                action=f"{PAGE}/{shipment_public_id(shipment.id)}/book",
-            )[htpy.button(type="submit")["Book again"]]
+            return form(
+                {
+                    "method": "post",
+                    "action": f"{PAGE}/{shipment_public_id(shipment.id)}/book",
+                },
+                button({"type": "submit"}, "Book again"),
+            )
         case BookingState.BOOKING | BookingState.DEDUPLICATING | BookingState.LABELLED:
             return None
 
@@ -112,63 +130,69 @@ def _why(shipment: ShipmentSummary) -> str:
     return ": ".join(parts)
 
 
-def _table(shipments: list[ShipmentSummary]) -> htpy.Node:
+def _table(shipments: list[ShipmentSummary]) -> Html:
     if not shipments:
-        return htpy.p(class_="muted")["No shipments yet."]
-    rows: list[htpy.Node] = []
+        return p({"class": "muted"}, "No shipments yet.")
+    rows: list[Child] = []
     for shipment in shipments:
         rows.append(
-            htpy.tr[
-                htpy.td[shipment_public_id(shipment.id)],
-                htpy.td[order_public_id(shipment.order_id)],
-                htpy.td[shipment.merchant_name],
-                htpy.td[f"{shipment.carrier} {shipment.service}"],
-                htpy.td[shipment.incoterm.value.upper()],
-                htpy.td[shipment.booking_state.value],
-                htpy.td[_why(shipment)],
-                htpy.td[shipment.tracking_number or ""],
-                htpy.td[shipment.tracking_status.value],
-                htpy.td(class_="num")[str(shipment.book_requests)],
-                htpy.td[nato_minute(shipment.updated_at)],
-                htpy.td[_action(shipment)],
-            ]
+            tr(
+                {},
+                td({}, shipment_public_id(shipment.id)),
+                td({}, order_public_id(shipment.order_id)),
+                td({}, shipment.merchant_name),
+                td({}, f"{shipment.carrier} {shipment.service}"),
+                td({}, shipment.incoterm.value.upper()),
+                td({}, shipment.booking_state.value),
+                td({}, _why(shipment)),
+                td({}, shipment.tracking_number or ""),
+                td({}, shipment.tracking_status.value),
+                td({"class": "num"}, str(shipment.book_requests)),
+                td({}, nato_minute(shipment.updated_at)),
+                td({}, _action(shipment)),
+            )
         )
-    return htpy.div(class_="scroll")[
-        htpy.table(class_="data")[
-            htpy.thead[
-                htpy.tr[
-                    htpy.th["Shipment"],
-                    htpy.th["Order"],
-                    htpy.th["Merchant"],
-                    htpy.th["Service"],
-                    htpy.th["Incoterm"],
-                    htpy.th["Booking"],
-                    htpy.th["Why"],
-                    htpy.th["Tracking number"],
-                    htpy.th["Tracking"],
-                    htpy.th["Book requests"],
-                    htpy.th["Changed"],
-                    htpy.th[""],
-                ]
-            ],
-            htpy.tbody[rows],
-        ]
-    ]
+    return div(
+        {"class": "scroll"},
+        table(
+            {"class": "data"},
+            thead(
+                {},
+                tr(
+                    {},
+                    th({}, "Shipment"),
+                    th({}, "Order"),
+                    th({}, "Merchant"),
+                    th({}, "Service"),
+                    th({}, "Incoterm"),
+                    th({}, "Booking"),
+                    th({}, "Why"),
+                    th({}, "Tracking number"),
+                    th({}, "Tracking"),
+                    th({}, "Book requests"),
+                    th({}, "Changed"),
+                    th({}, ""),
+                ),
+            ),
+            tbody({}, rows),
+        ),
+    )
 
 
-def render(shipments: list[ShipmentSummary], note: str | None) -> str:
+def render(shipments: list[ShipmentSummary], note: str | None) -> Html:
     return staff_page(
         "Shipments",
         PAGE,
         ("table_filter.js",),
-        htpy.h1["Shipments"],
-        htpy.p(role="status")[htpy.strong[note]] if note else None,
-        htpy.p(class_="muted")[
+        h1({}, "Shipments"),
+        p({"role": "status"}, strong({}, note)) if note else None,
+        p(
+            {"class": "muted"},
             "Each paid order's shipment, those waiting on a person first, then"
             f" the newest {SHOWN}. Book again sends the next request to the"
             " carrier. A shipment that needs a person lost its answer on a"
             " carrier that keeps no keys: check with the carrier first, as it"
-            " may hold a label already."
-        ],
+            " may hold a label already.",
+        ),
         _table(shipments),
     )

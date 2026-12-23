@@ -28,10 +28,38 @@ from datetime import datetime
 from typing import Literal
 from urllib.parse import urlencode
 
-import htpy
 import httpx2
 import msgspec
 from conventions_core.dates import nato_minute
+from html_builder import (
+    Child,
+    Html,
+    a,
+    body,
+    button,
+    code,
+    div,
+    document,
+    form,
+    h1,
+    h2,
+    head,
+    html,
+    input_,
+    li,
+    meta,
+    option,
+    p,
+    section,
+    select,
+    strong,
+    table,
+    td,
+    th,
+    title,
+    tr,
+    ul,
+)
 from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import fetch_one, maybe_value
 from psycopg.rows import class_row
@@ -198,22 +226,22 @@ async def read_view(conn: Connection, note: str | None) -> View:
     )
 
 
-def _button(action: str, label: str, fields: dict[str, str]) -> htpy.Element:
-    hidden: list[htpy.Node] = []
+def _button(action: str, label: str, fields: dict[str, str]) -> Html:
+    hidden: list[Child] = []
     for name, value in fields.items():
-        hidden.append(htpy.input(type="hidden", name=name, value=value))
-    return htpy.form(method="post", action=action)[
-        hidden, htpy.button(type="submit")[label]
-    ]
+        hidden.append(input_({"type": "hidden", "name": name, "value": value}))
+    return form(
+        {"method": "post", "action": action}, hidden, button({"type": "submit"}, label)
+    )
 
 
-def _job_row(job: JobRow, events: list[EventRow]) -> htpy.Element:
+def _job_row(job: JobRow, events: list[EventRow]) -> Html:
     recorded: list[str] = []
     for event in events:
         if event.echo_job_id == job.id:
             recorded.append(f"{event.kind} ({event.source})")
     job_id = str(job.id)
-    vendor: list[htpy.Node] = []
+    vendor: list[Child] = []
     if job.vendor_echo_id is not None:
         for push, label in (
             ("once", "release next"),
@@ -225,7 +253,7 @@ def _job_row(job: JobRow, events: list[EventRow]) -> htpy.Element:
                     "/_fake/sandbox/release", label, {"job_id": job_id, "push": push}
                 )
             )
-    manual: list[htpy.Node] = []
+    manual: list[Child] = []
     for kind in EventKind:
         manual.append(
             _button(
@@ -234,20 +262,21 @@ def _job_row(job: JobRow, events: list[EventRow]) -> htpy.Element:
                 {"job_id": job_id, "kind": kind.value},
             )
         )
-    return htpy.tr[
-        htpy.td[htpy.code[job_id]],
-        htpy.td[nato_minute(job.created_at)],
-        htpy.td[job.state],
-        htpy.td[job.vendor_status],
-        htpy.td[", ".join(recorded) or "none"],
-        htpy.td[vendor],
-        htpy.td[manual],
-    ]
+    return tr(
+        {},
+        td({}, code({}, job_id)),
+        td({}, nato_minute(job.created_at)),
+        td({}, job.state),
+        td({}, job.vendor_status),
+        td({}, ", ".join(recorded) or "none"),
+        td({}, vendor),
+        td({}, manual),
+    )
 
 
-def _account_section(account: AccountRow, view: View) -> htpy.Element:
+def _account_section(account: AccountRow, view: View) -> Html:
     account_id = str(account.id)
-    actions: list[htpy.Node] = [
+    actions: list[Child] = [
         _button("/_fake/sandbox/jobs", "create a job", {"account_id": account_id})
     ]
     if account.event_mode in (EventMode.PUSH, EventMode.PUSH_THIN):
@@ -264,39 +293,43 @@ def _account_section(account: AccountRow, view: View) -> htpy.Element:
                 "/_fake/sandbox/cut", "vendor: cut a report", {"account_id": account_id}
             )
         )
-    rows: list[htpy.Node] = []
+    rows: list[Child] = []
     for job in view.jobs:
         if job.account_id == account.id:
             rows.append(_job_row(job, view.events))
-    return htpy.section[
-        htpy.h2[f"{account.provider}, {account.event_mode}"],
-        htpy.p[htpy.code[account.base_url]],
-        htpy.div[actions],
-        htpy.table[
-            htpy.tr[
-                htpy.th["job"],
-                htpy.th["created"],
-                htpy.th["state"],
-                htpy.th["vendor status"],
-                htpy.th["events recorded"],
-                htpy.th["vendor"],
-                htpy.th["by hand"],
-            ],
+    return section(
+        {},
+        h2({}, f"{account.provider}, {account.event_mode}"),
+        p({}, code({}, account.base_url)),
+        div({}, actions),
+        table(
+            {},
+            tr(
+                {},
+                th({}, "job"),
+                th({}, "created"),
+                th({}, "state"),
+                th({}, "vendor status"),
+                th({}, "events recorded"),
+                th({}, "vendor"),
+                th({}, "by hand"),
+            ),
             rows,
-        ]
+        )
         if rows
-        else htpy.p["No jobs yet."],
-    ]
+        else p({}, "No jobs yet."),
+    )
 
 
-def _fault_form() -> htpy.Element:
-    def choice(name: str, values: tuple[str, ...]) -> htpy.Element:
-        options: list[htpy.Element] = []
+def _fault_form() -> Html:
+    def choice(name: str, values: tuple[str, ...]) -> Html:
+        options: list[Html] = []
         for value in values:
-            options.append(htpy.option(value=value)[value])
-        return htpy.select(name=name)[options]
+            options.append(option({"value": value}, value))
+        return select({"name": name}, options)
 
-    return htpy.form(method="post", action="/_fake/sandbox/fault")[
+    return form(
+        {"method": "post", "action": "/_fake/sandbox/fault"},
         "Vendor: the next ",
         choice("operation", ("send", "events")),
         " call to ",
@@ -306,97 +339,114 @@ def _fault_form() -> htpy.Element:
             "fault", ("fail_500", "fail_500_after_work", "timeout_after_work", "refuse")
         ),
         " ",
-        htpy.button(type="submit")["script fault"],
-    ]
+        button({"type": "submit"}, "script fault"),
+    )
 
 
-def _settlement_section(view: View) -> htpy.Node:
+def _settlement_section(view: View) -> Html | None:
     if not view.psp_accounts:
         return None
-    options: list[htpy.Element] = [htpy.option(value="")["no fault"]]
+    options: list[Html] = [option({"value": ""}, "no fault")]
     for fault in CUT_FAULTS:
-        options.append(htpy.option(value=fault)[fault])
-    bank_options: list[htpy.Element] = [htpy.option(value="")["no bank fault"]]
+        options.append(option({"value": fault}, fault))
+    bank_options: list[Html] = [option({"value": ""}, "no bank fault")]
     for bank_fault in BANK_FAULTS:
-        bank_options.append(htpy.option(value=bank_fault)[bank_fault])
-    rows: list[htpy.Node] = []
+        bank_options.append(option({"value": bank_fault}, bank_fault))
+    rows: list[Child] = []
     for account in view.psp_accounts:
         rows.append(
-            htpy.li[
-                htpy.form(method="post", action="/_fake/sandbox/settlement")[
-                    htpy.input(type="hidden", name="account_id", value=str(account.id)),
+            li(
+                {},
+                form(
+                    {"method": "post", "action": "/_fake/sandbox/settlement"},
+                    input_(
+                        {
+                            "type": "hidden",
+                            "name": "account_id",
+                            "value": str(account.id),
+                        }
+                    ),
                     f"{account.name} (settles by {account.settlement_mode}) ",
-                    htpy.select(name="fault")[options],
+                    select({"name": "fault"}, options),
                     " ",
-                    htpy.select(name="bank_fault")[bank_options],
+                    select({"name": "bank_fault"}, bank_options),
                     " ",
-                    htpy.button(type="submit")["cut a settlement"],
-                ]
-            ]
+                    button({"type": "submit"}, "cut a settlement"),
+                ),
+            )
         )
-    return htpy.section[
-        htpy.h2["PSP settlement"],
-        htpy.p[
+    return section(
+        {},
+        h2({}, "PSP settlement"),
+        p(
+            {},
             "The fake PSP settles every captured payment not settled yet, one"
             " batch per currency. Our side reads it at the account's next look;"
             " see ",
-            htpy.a(href="/staff/settlement")["the Settlement staff page"],
+            a({"href": "/staff/settlement"}, "the Settlement staff page"),
             ".",
-        ],
-        htpy.ul[rows],
-    ]
+        ),
+        ul({}, rows),
+    )
 
 
-def _bank_section(view: View) -> htpy.Node:
+def _bank_section(view: View) -> Html | None:
     if not view.bank_accounts:
         return None
-    rows: list[htpy.Node] = []
+    rows: list[Child] = []
     for account in view.bank_accounts:
         rows.append(
-            htpy.li[
+            li(
+                {},
                 _button(
                     "/_fake/sandbox/bank-book",
                     f"book {account.name} ({account.currency})",
                     {"bank_account_id": str(account.id)},
-                )
-            ]
+                ),
+            )
         )
-    return htpy.section[
-        htpy.h2["Bank"],
-        htpy.p[
+    return section(
+        {},
+        h2({}, "Bank"),
+        p(
+            {},
             "Each payout a cut makes waits at the fake bank until its day is"
             " booked. Our side reads the bank at the account's next look; see ",
-            htpy.a(href="/staff/bank")["the Bank staff page"],
+            a({"href": "/staff/bank"}, "the Bank staff page"),
             ".",
-        ],
-        htpy.ul[rows],
-    ]
+        ),
+        ul({}, rows),
+    )
 
 
-def render(view: View) -> str:
-    sections: list[htpy.Node] = []
+def render(view: View) -> Html:
+    sections: list[Child] = []
     for account in view.accounts:
         sections.append(_account_section(account, view))
-    page = htpy.html(lang="en")[
-        htpy.head[
-            htpy.meta(charset="utf-8"),
-            htpy.title["Sandbox: echo flow"],
-        ],
-        htpy.body[
-            htpy.h1["Sandbox: echo flow"],
-            htpy.p[
+    page = html(
+        {"lang": "en"},
+        head(
+            {},
+            meta({"charset": "utf-8"}),
+            title({}, "Sandbox: echo flow"),
+        ),
+        body(
+            {},
+            h1({}, "Sandbox: echo flow"),
+            p(
+                {},
                 "Not prod. Our side creates jobs and records events by hand;"
                 " the vendor side releases events, pushes webhooks and cuts"
-                " reports. The worker does the rest; reload to see it."
-            ],
-            htpy.p(role="status")[htpy.strong[view.note]] if view.note else None,
+                " reports. The worker does the rest; reload to see it.",
+            ),
+            p({"role": "status"}, strong({}, view.note)) if view.note else None,
             _settlement_section(view),
             _bank_section(view),
             _fault_form(),
-            sections or htpy.p["No accounts: run `python -m mor.seed`."],
-        ],
-    ]
-    return str(page)
+            sections or p({}, "No accounts: run `python -m mor.seed`."),
+        ),
+    )
+    return document(page)
 
 
 # --- handlers -------------------------------------------------------------
@@ -408,7 +458,7 @@ async def show(
     note = request.query_params.get("note")
     async with await connect(database_url, open_connection=open_connection) as conn:
         view = await read_view(conn, note)
-    return HTMLResponse(render(view))
+    return HTMLResponse(render(view).markup)
 
 
 async def create_job(
@@ -420,15 +470,15 @@ async def create_job(
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
-    form = await read_form(request, CreateJobForm)
-    if form is None:
+    sent = await read_form(request, CreateJobForm)
+    if sent is None:
         return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
         job_id = await create_echo_job(
-            conn, form.account_id, form.message, PERSON, clock(), make_rng()
+            conn, sent.account_id, sent.message, PERSON, clock(), make_rng()
         )
     return _back(f"created job {job_id}")
 
@@ -442,8 +492,8 @@ async def record_by_hand(
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
-    form = await read_form(request, ManualEventForm)
-    if form is None:
+    sent = await read_form(request, ManualEventForm)
+    if sent is None:
         return Response("bad form", status_code=400)
     now = clock()
     async with (
@@ -451,11 +501,11 @@ async def record_by_hand(
         transaction(conn),
     ):
         recorded = await record_manual_event(
-            conn, form.job_id, EventKind(form.kind), now, PERSON, now, make_rng()
+            conn, sent.job_id, EventKind(sent.kind), now, PERSON, now, make_rng()
         )
     if isinstance(recorded, JobNotFound):
-        return _back(f"no job {form.job_id}")
-    return _back(f"recorded {form.kind} by hand for {form.job_id}")
+        return _back(f"no job {sent.job_id}")
+    return _back(f"recorded {sent.kind} by hand for {sent.job_id}")
 
 
 @dataclass(frozen=True)
@@ -493,9 +543,9 @@ async def _account_url(
         )
 
 
-async def _vendor_call(http: httpx2.AsyncClient, url: str, body: object) -> str:
+async def _vendor_call(http: httpx2.AsyncClient, url: str, payload: object) -> str:
     try:
-        response = await http.post(url, json=body)
+        response = await http.post(url, json=payload)
     except httpx2.TransportError as error:
         return f"the fake did not answer: {error!r}"
     return f"vendor answered {response.status_code}: {response.text}"
@@ -509,15 +559,15 @@ async def release(
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
-    form = await read_form(request, ReleaseForm)
-    if form is None:
+    sent = await read_form(request, ReleaseForm)
+    if sent is None:
         return Response("bad form", status_code=400)
-    at_vendor = await _job_at_vendor(database_url, open_connection, form.job_id)
+    at_vendor = await _job_at_vendor(database_url, open_connection, sent.job_id)
     if at_vendor is None:
-        return _back(f"job {form.job_id} has no echo at the vendor yet")
+        return _back(f"job {sent.job_id} has no echo at the vendor yet")
     base_url, echo_id = at_vendor
     url = f"{base_url}/echoes/{echo_id}/events/release"
-    return _back(await _vendor_call(http, url, {"push": form.push}))
+    return _back(await _vendor_call(http, url, {"push": sent.push}))
 
 
 async def redeliver(
@@ -551,23 +601,27 @@ async def _account_call(
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
-    form = await read_form(request, AccountForm)
-    if form is None:
+    sent = await read_form(request, AccountForm)
+    if sent is None:
         return Response("bad form", status_code=400)
-    base_url = await _account_url(database_url, open_connection, form.account_id)
+    base_url = await _account_url(database_url, open_connection, sent.account_id)
     if base_url is None:
-        return _back(f"no account {form.account_id}")
+        return _back(f"no account {sent.account_id}")
     return _back(await _vendor_call(http, f"{base_url}{path}", {}))
 
 
 async def fault(request: Request, self_url: str, http: httpx2.AsyncClient) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
-    form = await read_form(request, FaultForm)
-    if form is None:
+    sent = await read_form(request, FaultForm)
+    if sent is None:
         return Response("bad form", status_code=400)
-    body = {"flavour": form.flavour, "fault": form.fault, "operation": form.operation}
-    return _back(await _vendor_call(http, f"{self_url}/_fake/echo/faults", body))
+    payload = {
+        "flavour": sent.flavour,
+        "fault": sent.fault,
+        "operation": sent.operation,
+    }
+    return _back(await _vendor_call(http, f"{self_url}/_fake/echo/faults", payload))
 
 
 async def cut_settlement(
@@ -578,22 +632,22 @@ async def cut_settlement(
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
-    form = await read_form(request, SettlementForm)
-    if form is None or (form.fault and form.fault not in CUT_FAULTS):
+    sent = await read_form(request, SettlementForm)
+    if sent is None or (sent.fault and sent.fault not in CUT_FAULTS):
         return Response("bad form", status_code=400)
-    if form.bank_fault and form.bank_fault not in BANK_FAULTS:
+    if sent.bank_fault and sent.bank_fault not in BANK_FAULTS:
         return Response("bad form", status_code=400)
     async with await connect(database_url, open_connection=open_connection) as conn:
         base_url = await maybe_value(
             conn,
             "SELECT base_url FROM psp_account WHERE id = %(account)s AND kind = 'fake'",
-            {"account": form.account_id},
+            {"account": sent.account_id},
             str,
         )
     if base_url is None:
-        return _back(f"no fake PSP account {form.account_id}")
-    faults = [form.fault] if form.fault else []
-    bank_faults = [form.bank_fault] if form.bank_fault else []
+        return _back(f"no fake PSP account {sent.account_id}")
+    faults = [sent.fault] if sent.fault else []
+    bank_faults = [sent.bank_fault] if sent.bank_fault else []
     return _back(
         await _vendor_call(
             http,
@@ -611,17 +665,17 @@ async def book_at_bank(
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
-    form = await read_form(request, BankForm)
-    if form is None:
+    sent = await read_form(request, BankForm)
+    if sent is None:
         return Response("bad form", status_code=400)
     async with await connect(database_url, open_connection=open_connection) as conn:
         base_url = await maybe_value(
             conn,
             "SELECT base_url FROM bank_account"
             " WHERE id = %(account)s AND kind = 'fake'",
-            {"account": form.bank_account_id},
+            {"account": sent.bank_account_id},
             str,
         )
     if base_url is None:
-        return _back(f"no fake bank account {form.bank_account_id}")
+        return _back(f"no fake bank account {sent.bank_account_id}")
     return _back(await _vendor_call(http, f"{base_url}/book", {}))

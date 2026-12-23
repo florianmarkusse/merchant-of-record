@@ -14,9 +14,30 @@ import random
 from datetime import datetime
 from urllib.parse import urlencode
 
-import htpy
 import msgspec
 from conventions_core.dates import nato_minute
+from html_builder import (
+    Child,
+    Html,
+    button,
+    div,
+    form,
+    h1,
+    h2,
+    input_,
+    label,
+    option,
+    p,
+    section,
+    select,
+    strong,
+    table,
+    tbody,
+    td,
+    th,
+    thead,
+    tr,
+)
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
@@ -57,7 +78,7 @@ async def page(
         for seller in sellers:
             in_force.append((seller, await classifications_in_force(conn, seller.id)))
     note = request.query_params.get("note")
-    return HTMLResponse(render(in_force, note))
+    return HTMLResponse(render(in_force, note).markup)
 
 
 def _back(note: str) -> Response:
@@ -73,16 +94,16 @@ async def set_code(
 ) -> Response:
     if not same_origin(request):
         return Response("cross-site POST refused", status_code=403)
-    form = await read_form(request, ClassifyForm)
-    if form is None:
+    sent = await read_form(request, ClassifyForm)
+    if sent is None:
         return Response("bad form", status_code=400)
-    merchant_id = parse_merchant_id(form.merchant)
+    merchant_id = parse_merchant_id(sent.merchant)
     if merchant_id is None:
         return Response("bad form", status_code=400)
-    sku = form.sku.strip()
+    sku = sent.sku.strip()
     if not sku or len(sku) > MAX_SKU:
         return _back("not classified: give the SKU as the merchant sends it")
-    hs_code = parse_our_code(form.hs_code)
+    hs_code = parse_our_code(sent.hs_code)
     if hs_code is None:
         return _back("not classified: an HS code is 6 to 10 digits")
     async with (
@@ -95,90 +116,104 @@ async def set_code(
     return _back(f"{sku} is now {hs_code}")
 
 
-def _form(sellers: list[Merchant]) -> htpy.Node:
-    options: list[htpy.Node] = []
+def _form(sellers: list[Merchant]) -> Html:
+    options: list[Child] = []
     for seller in sellers:
         options.append(
-            htpy.option(value=merchant_public_id(seller.id))[seller.display_name]
+            option({"value": merchant_public_id(seller.id)}, seller.display_name)
         )
-    return htpy.form(method="post", action=PAGE)[
-        htpy.label["Merchant ", htpy.select(name="merchant")[options]],
+    return form(
+        {"method": "post", "action": PAGE},
+        label({}, "Merchant ", select({"name": "merchant"}, options)),
         " ",
-        htpy.label[
+        label(
+            {},
             "SKU ",
-            htpy.input(type="text", name="sku", required=True, maxlength=MAX_SKU),
-        ],
-        " ",
-        htpy.label[
-            "HS code ",
-            htpy.input(
-                type="text",
-                name="hs_code",
-                required=True,
-                inputmode="numeric",
-                pattern="[0-9. ]{6,14}",
+            input_(
+                {"type": "text", "name": "sku", "required": True, "maxlength": MAX_SKU}
             ),
-        ],
+        ),
         " ",
-        htpy.button(type="submit")["Classify"],
-    ]
+        label(
+            {},
+            "HS code ",
+            input_(
+                {
+                    "type": "text",
+                    "name": "hs_code",
+                    "required": True,
+                    "inputmode": "numeric",
+                    "pattern": "[0-9. ]{6,14}",
+                }
+            ),
+        ),
+        " ",
+        button({"type": "submit"}, "Classify"),
+    )
 
 
-def _table(classifications: dict[MerchantSku, SkuClassification]) -> htpy.Node:
+def _table(classifications: dict[MerchantSku, SkuClassification]) -> Html:
     if not classifications:
-        return htpy.p(class_="muted")["No SKU classified yet."]
-    rows: list[htpy.Node] = []
+        return p({"class": "muted"}, "No SKU classified yet.")
+    rows: list[Child] = []
     for sku in sorted(classifications):
         classification = classifications[sku]
         rows.append(
-            htpy.tr[
-                htpy.td[sku],
-                htpy.td[classification.hs_code],
-                htpy.td[nato_minute(classification.created_at)],
-                htpy.td[classification.actor_id],
-            ]
+            tr(
+                {},
+                td({}, sku),
+                td({}, classification.hs_code),
+                td({}, nato_minute(classification.created_at)),
+                td({}, classification.actor_id),
+            )
         )
-    return htpy.div(class_="scroll")[
-        htpy.table(class_="data")[
-            htpy.thead[
-                htpy.tr[
-                    htpy.th["SKU"],
-                    htpy.th["HS code"],
-                    htpy.th["Since"],
-                    htpy.th["By"],
-                ]
-            ],
-            htpy.tbody[rows],
-        ]
-    ]
+    return div(
+        {"class": "scroll"},
+        table(
+            {"class": "data"},
+            thead(
+                {},
+                tr(
+                    {},
+                    th({}, "SKU"),
+                    th({}, "HS code"),
+                    th({}, "Since"),
+                    th({}, "By"),
+                ),
+            ),
+            tbody({}, rows),
+        ),
+    )
 
 
 def render(
     in_force: list[tuple[Merchant, dict[MerchantSku, SkuClassification]]],
     note: str | None,
-) -> str:
+) -> Html:
     sellers: list[Merchant] = []
-    sections: list[htpy.Node] = []
+    sections: list[Child] = []
     for seller, classifications in in_force:
         sellers.append(seller)
         sections.append(
-            htpy.section[
-                htpy.h2[f"{seller.display_name} ({merchant_public_id(seller.id)})"],
+            section(
+                {},
+                h2({}, f"{seller.display_name} ({merchant_public_id(seller.id)})"),
                 _table(classifications),
-            ]
+            )
         )
     return staff_page(
         "Classifications",
         PAGE,
         ("table_filter.js",),
-        htpy.h1["Classifications"],
-        htpy.p(role="status")[htpy.strong[note]] if note else None,
-        htpy.p(class_="muted")[
+        h1({}, "Classifications"),
+        p({"role": "status"}, strong({}, note)) if note else None,
+        p(
+            {"class": "muted"},
             "Our HS code for each merchant SKU. A line is sold only under a"
             " SKU classified here; the merchant's own code is a hint. A new"
             " code applies to sessions from now on; lines already sold keep"
-            " theirs."
-        ],
-        _form(sellers) if sellers else htpy.p(class_="muted")["No merchants yet."],
+            " theirs.",
+        ),
+        _form(sellers) if sellers else p({"class": "muted"}, "No merchants yet."),
         sections,
     )

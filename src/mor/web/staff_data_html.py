@@ -7,8 +7,31 @@ row shows."""
 from dataclasses import dataclass
 from datetime import date, datetime
 
-import htpy
 from conventions_core.dates import nato_date, nato_minute
+from html_builder import (
+    Child,
+    Html,
+    button,
+    code,
+    details,
+    div,
+    form,
+    h1,
+    h2,
+    input_,
+    label,
+    li,
+    option,
+    p,
+    select,
+    span,
+    summary,
+    table,
+    td,
+    th,
+    tr,
+    ul,
+)
 
 from mor.carriers.prices import LivePriceRow
 from mor.carriers.records import PriceState
@@ -33,53 +56,64 @@ COMPARISON_WORDS = {
 }
 
 
-def _filters(table_id: str, only_class: str, only_label: str) -> htpy.Element:
+def _filters(table_id: str, only_class: str, only_label: str) -> Html:
     """A text filter and a "only these rows" box over a table; hidden until
     the script shows them, since they need it."""
-    return htpy.div(class_="filters", hidden=True, data_filters=table_id)[
-        htpy.input(type="search", placeholder="Filter rows", aria_label="Filter rows"),
-        htpy.label[htpy.input(type="checkbox", value=only_class), only_label],
-        htpy.span(class_="muted", data_count=""),
-    ]
+    return div(
+        {"class": "filters", "hidden": True, "data-filters": table_id},
+        input_(
+            {
+                "type": "search",
+                "placeholder": "Filter rows",
+                "aria-label": "Filter rows",
+            }
+        ),
+        label({}, input_({"type": "checkbox", "value": only_class}), only_label),
+        span({"class": "muted", "data-count": ""}),
+    )
 
 
 # --- vendor answers ------------------------------------------------------------
 
 
-def _agreement_table(rows: list[Agreement]) -> htpy.Node:
+def _agreement_table(rows: list[Agreement]) -> Html:
     if not rows:
-        return htpy.p(class_="muted")["No vendor answers yet."]
-    lines: list[htpy.Node] = []
+        return p({"class": "muted"}, "No vendor answers yet.")
+    lines: list[Child] = []
     for row in rows:
         lines.append(
-            htpy.tr[
-                htpy.td[htpy.code[row.destination]],
-                htpy.td[row.charge.value],
-                htpy.td(class_="num")[str(row.matched)],
-                htpy.td(class_="num")[str(row.differed)],
-                htpy.td(class_="num")[str(row.own_none)],
-                htpy.td(class_="num")[str(row.not_a_rate)],
-            ]
+            tr(
+                {},
+                td({}, code({}, row.destination)),
+                td({}, row.charge.value),
+                td({"class": "num"}, str(row.matched)),
+                td({"class": "num"}, str(row.differed)),
+                td({"class": "num"}, str(row.own_none)),
+                td({"class": "num"}, str(row.not_a_rate)),
+            )
         )
-    return htpy.div(class_="scroll")[
-        htpy.table(class_="grid")[
-            htpy.tr[
-                htpy.th["Country"],
-                htpy.th["Charge"],
-                htpy.th(class_="num")["Agreed"],
-                htpy.th(class_="num")["Differed"],
-                htpy.th(class_="num")["We had no row"],
-                htpy.th(class_="num")["Not a plain rate"],
-            ],
+    return div(
+        {"class": "scroll"},
+        table(
+            {"class": "grid"},
+            tr(
+                {},
+                th({}, "Country"),
+                th({}, "Charge"),
+                th({"class": "num"}, "Agreed"),
+                th({"class": "num"}, "Differed"),
+                th({"class": "num"}, "We had no row"),
+                th({"class": "num"}, "Not a plain rate"),
+            ),
             lines,
-        ]
-    ]
+        ),
+    )
 
 
-def _answers_table(rows: list[AnswerRow]) -> htpy.Node:
+def _answers_table(rows: list[AnswerRow]) -> list[Html] | None:
     if not rows:
         return None
-    lines: list[htpy.Node] = []
+    lines: list[Child] = []
     for row in rows:
         ours = "none"
         if row.own_rate is not None and row.own_line_no is not None:
@@ -88,34 +122,38 @@ def _answers_table(rows: list[AnswerRow]) -> htpy.Node:
         if row.note is not None:
             said = f"{said}; note: {row.note}"
         lines.append(
-            htpy.tr(class_=row.comparison)[
-                htpy.td[htpy.code[row.destination]],
-                htpy.td[row.origin],
-                htpy.td[htpy.code[row.hs_code]],
-                htpy.td[row.charge.value],
-                htpy.td[f"{row.vendor}: {said}"],
-                htpy.td[ours],
-                htpy.td[COMPARISON_WORDS[row.comparison]],
-                htpy.td[nato_minute(row.answered_at)],
-            ]
+            tr(
+                {"class": row.comparison},
+                td({}, code({}, row.destination)),
+                td({}, row.origin),
+                td({}, code({}, row.hs_code)),
+                td({}, row.charge.value),
+                td({}, f"{row.vendor}: {said}"),
+                td({}, ours),
+                td({}, COMPARISON_WORDS[row.comparison]),
+                td({}, nato_minute(row.answered_at)),
+            )
         )
     return [
         _filters("answers", "differs", "differences only"),
-        htpy.div(class_="scroll")[
-            htpy.table(id="answers", class_="grid")[
-                htpy.tr[
-                    htpy.th["Country"],
-                    htpy.th["Origin"],
-                    htpy.th["HS code"],
-                    htpy.th["Charge"],
-                    htpy.th["Vendor said"],
-                    htpy.th["Our row"],
-                    htpy.th[""],
-                    htpy.th["Answered"],
-                ],
+        div(
+            {"class": "scroll"},
+            table(
+                {"id": "answers", "class": "grid"},
+                tr(
+                    {},
+                    th({}, "Country"),
+                    th({}, "Origin"),
+                    th({}, "HS code"),
+                    th({}, "Charge"),
+                    th({}, "Vendor said"),
+                    th({}, "Our row"),
+                    th({}, ""),
+                    th({}, "Answered"),
+                ),
                 lines,
-            ]
-        ],
+            ),
+        ),
     ]
 
 
@@ -136,7 +174,7 @@ def _difference(row: LivePriceRow) -> Money | None:
     )
 
 
-def _prices_table(rows: list[LivePriceRow], now: datetime) -> htpy.Node:
+def _prices_table(rows: list[LivePriceRow], now: datetime) -> list[Html] | None:
     if not rows:
         return None
     differing: list[LivePriceRow] = []
@@ -147,7 +185,7 @@ def _prices_table(rows: list[LivePriceRow], now: datetime) -> htpy.Node:
             differing.append(row)
         else:
             rest.append(row)
-    lines: list[htpy.Node] = []
+    lines: list[Child] = []
     for row in differing + rest:
         question = row.question
         parcel = question.parcel
@@ -166,47 +204,51 @@ def _prices_table(rows: list[LivePriceRow], now: datetime) -> htpy.Node:
             if row.usable_until <= now:
                 until += " (expired)"
         lines.append(
-            htpy.tr(
-                class_="differs"
-                if difference is not None and difference.amount_minor
-                else None
-            )[
-                htpy.td[htpy.code[question.destination]],
-                htpy.td[f"{question.carrier} {question.service}"],
-                htpy.td[
+            tr(
+                {
+                    "class": "differs"
+                    if difference is not None and difference.amount_minor
+                    else None
+                },
+                td({}, code({}, question.destination)),
+                td({}, f"{question.carrier} {question.service}"),
+                td(
+                    {},
                     f"{parcel.weight_g} g, {parcel.length_mm}x{parcel.width_mm}"
-                    f"x{parcel.height_mm} mm"
-                ],
-                htpy.td[said],
-                htpy.td[ours],
-                htpy.td(class_="num")[
-                    "" if difference is None else money_text(difference)
-                ],
-                htpy.td[
-                    "" if row.finished_at is None else nato_minute(row.finished_at)
-                ],
-                htpy.td[until],
-                htpy.td(class_="num")[str(row.calls)],
-            ]
+                    f"x{parcel.height_mm} mm",
+                ),
+                td({}, said),
+                td({}, ours),
+                td(
+                    {"class": "num"},
+                    "" if difference is None else money_text(difference),
+                ),
+                td({}, "" if row.finished_at is None else nato_minute(row.finished_at)),
+                td({}, until),
+                td({"class": "num"}, str(row.calls)),
+            )
         )
     return [
         _filters("prices", "differs", "differences only"),
-        htpy.div(class_="scroll")[
-            htpy.table(id="prices", class_="grid")[
-                htpy.tr[
-                    htpy.th["Country"],
-                    htpy.th["Carrier"],
-                    htpy.th["Parcel"],
-                    htpy.th["Carrier said"],
-                    htpy.th["Our card"],
-                    htpy.th(class_="num")["Difference"],
-                    htpy.th["Answered"],
-                    htpy.th["Used until"],
-                    htpy.th(class_="num")["Calls"],
-                ],
+        div(
+            {"class": "scroll"},
+            table(
+                {"id": "prices", "class": "grid"},
+                tr(
+                    {},
+                    th({}, "Country"),
+                    th({}, "Carrier"),
+                    th({}, "Parcel"),
+                    th({}, "Carrier said"),
+                    th({}, "Our card"),
+                    th({"class": "num"}, "Difference"),
+                    th({}, "Answered"),
+                    th({}, "Used until"),
+                    th({"class": "num"}, "Calls"),
+                ),
                 lines,
-            ]
-        ],
+            ),
+        ),
     ]
 
 
@@ -215,29 +257,31 @@ def render_answers_page(
     answers: list[AnswerRow],
     prices: list[LivePriceRow],
     now: datetime,
-) -> str:
+) -> Html:
     return staff_page(
         "Vendor answers",
         ANSWERS_PAGE,
         ("table_filter.js",),
-        htpy.h1["Vendor answers against our own rows"],
-        htpy.p(class_="muted")[
+        h1({}, "Vendor answers against our own rows"),
+        p(
+            {"class": "muted"},
             "Every rate a duty vendor gave, beside our own row in force when"
             " it came. A country moves from vendor to own_first when its rows"
-            " hold up here."
-        ],
-        htpy.h2["Per country and charge"],
+            " hold up here.",
+        ),
+        h2({}, "Per country and charge"),
         _agreement_table(agreement),
-        htpy.h2["Each answer, differences first"],
-        _answers_table(answers) or htpy.p(class_="muted")["None yet."],
-        htpy.h2["Live carrier prices against our cards, differences first"],
-        htpy.p(class_="muted")[
+        h2({}, "Each answer, differences first"),
+        _answers_table(answers) or p({"class": "muted"}, "None yet."),
+        h2({}, "Live carrier prices against our cards, differences first"),
+        p(
+            {"class": "muted"},
             "Each price a carrier gave, beside what our own card for the same"
             " service charged for that parcel when it came (freight, the"
             " surcharges that always apply, and fuel). How long a price is"
-            " used is a setting on the carrier's account."
-        ],
-        _prices_table(prices, now) or htpy.p(class_="muted")["None yet."],
+            " used is a setting on the carrier's account.",
+        ),
+        _prices_table(prices, now) or p({"class": "muted"}, "None yet."),
     )
 
 
@@ -267,117 +311,129 @@ def _rate_text(rate: LandedRate) -> str:
     )
 
 
-def _loads_table(loads: list[LoadRow]) -> htpy.Node:
+def _loads_table(loads: list[LoadRow]) -> Html:
     if not loads:
-        return htpy.p["No loads yet: run `python -m mor.markets.load --write`."]
-    rows: list[htpy.Node] = []
+        return p({}, "No loads yet: run `python -m mor.markets.load --write`.")
+    rows: list[Child] = []
     for index, load in enumerate(loads):
         rows.append(
-            htpy.tr[
-                htpy.td[nato_minute(load.loaded_at)],
-                htpy.td[htpy.code[load.git_commit]],
-                htpy.td[htpy.code[str(load.id)]],
-                htpy.td[htpy.span(class_="tag good")["in force"] if index == 0 else ""],
-            ]
+            tr(
+                {},
+                td({}, nato_minute(load.loaded_at)),
+                td({}, code({}, load.git_commit)),
+                td({}, code({}, str(load.id))),
+                td({}, span({"class": "tag good"}, "in force") if index == 0 else ""),
+            )
         )
-    return htpy.div(class_="scroll")[
-        htpy.table(class_="grid")[
-            htpy.tr[
-                htpy.th["Loaded"], htpy.th["Git commit"], htpy.th["Load"], htpy.th[""]
-            ],
+    return div(
+        {"class": "scroll"},
+        table(
+            {"class": "grid"},
+            tr({}, th({}, "Loaded"), th({}, "Git commit"), th({}, "Load"), th({}, "")),
             rows,
-        ]
-    ]
+        ),
+    )
 
 
-def _changes(view: DataView) -> htpy.Node:
+def _changes(view: DataView) -> Html:
     if len(view.loads) < 2:
-        return htpy.p(class_="muted")["The first load: nothing to compare with."]
+        return p({"class": "muted"}, "The first load: nothing to compare with.")
     if not view.changes:
-        return htpy.p(class_="muted")["No differences."]
-    items: list[htpy.Node] = []
+        return p({"class": "muted"}, "No differences.")
+    items: list[Child] = []
     for line in view.changes:
-        items.append(htpy.li[htpy.code[line]])
-    return htpy.details[
-        htpy.summary[f"{len(view.changes)} changes against the load before"],
-        htpy.ul[items],
-    ]
+        items.append(li({}, code({}, line)))
+    return details(
+        {},
+        summary({}, f"{len(view.changes)} changes against the load before"),
+        ul({}, items),
+    )
 
 
-def _country_rows(view: DataView) -> list[htpy.Node]:
-    rows: list[htpy.Node] = []
+def _country_rows(view: DataView) -> list[Child]:
+    rows: list[Child] = []
     if view.market is None:
         return rows
     for country in view.market.countries:
         if country.status == MarketStatus.NOT_ASSESSED:
             continue
         answer = country_rules(view.market, country.iso2, view.category, view.on)
-        rates: list[htpy.Node] = []
+        rates: list[Child] = []
         if isinstance(answer, Open):
             for candidates in answer.candidates.values():
                 for rate in candidates:
-                    rates.append(htpy.li[_rate_text(rate)])
-            said: htpy.Node = htpy.span(class_="tag good")["open"]
+                    rates.append(li({}, _rate_text(rate)))
+            said: Child = span({"class": "tag good"}, "open")
         else:
             said = closed_text(answer)
         rows.append(
-            htpy.tr(class_="open" if isinstance(answer, Open) else "closed")[
-                htpy.td[htpy.code[country.iso2]],
-                htpy.td[country.name],
-                htpy.td[said],
-                htpy.td[htpy.ul[rates] if rates else ""],
-            ]
+            tr(
+                {"class": "open" if isinstance(answer, Open) else "closed"},
+                td({}, code({}, country.iso2)),
+                td({}, country.name),
+                td({}, said),
+                td({}, ul({}, rates) if rates else ""),
+            )
         )
     return rows
 
 
-def _filter_form(view: DataView) -> htpy.Element:
-    options: list[htpy.Node] = []
+def _filter_form(view: DataView) -> Html:
+    options: list[Child] = []
     if view.market is not None:
         for category in view.market.categories:
             options.append(
-                htpy.option(
-                    value=category.category,
-                    selected=category.category == view.category,
-                )[category.label]
+                option(
+                    {
+                        "value": category.category,
+                        "selected": category.category == view.category,
+                    },
+                    category.label,
+                )
             )
-    return htpy.form(method="get", action=DATA_PAGE, class_="filters")[
-        htpy.label["Category ", htpy.select(name="category")[options]],
-        htpy.label["on ", day_input(view.on)],
-        htpy.button(type="submit")["Show"],
-    ]
+    return form(
+        {"method": "get", "action": DATA_PAGE, "class": "filters"},
+        label({}, "Category ", select({"name": "category"}, options)),
+        label({}, "on ", day_input(view.on)),
+        button({"type": "submit"}, "Show"),
+    )
 
 
-def render_data_page(view: DataView) -> str:
+def render_data_page(view: DataView) -> Html:
     return staff_page(
         "Market data",
         DATA_PAGE,
         ("table_filter.js",),
-        htpy.h1["Market data in force"],
-        htpy.p(class_="muted")[
+        h1({}, "Market data in force"),
+        p(
+            {"class": "muted"},
             "Edit docs/markets/ and run `python -m mor.markets.load --write`"
-            " to change it."
-        ],
-        htpy.h2["Loads"],
+            " to change it.",
+        ),
+        h2({}, "Loads"),
         _loads_table(view.loads),
-        htpy.h2["What the newest load changed"],
+        h2({}, "What the newest load changed"),
         _changes(view),
-        htpy.h2[f"Countries on {nato_date(view.on)}"],
+        h2({}, f"Countries on {nato_date(view.on)}"),
         _filter_form(view),
-        htpy.p(class_="muted")[
+        p(
+            {"class": "muted"},
             "Researched countries only. Open means a quote may be made; the"
-            " rates are those in force, most specific first."
-        ],
+            " rates are those in force, most specific first.",
+        ),
         _filters("countries", "open", "open only"),
-        htpy.div(class_="scroll")[
-            htpy.table(id="countries", class_="grid")[
-                htpy.tr[
-                    htpy.th["Code"],
-                    htpy.th["Country"],
-                    htpy.th["Answer"],
-                    htpy.th["Rates in force"],
-                ],
+        div(
+            {"class": "scroll"},
+            table(
+                {"id": "countries", "class": "grid"},
+                tr(
+                    {},
+                    th({}, "Code"),
+                    th({}, "Country"),
+                    th({}, "Answer"),
+                    th({}, "Rates in force"),
+                ),
                 _country_rows(view),
-            ]
-        ],
+            ),
+        ),
     )
