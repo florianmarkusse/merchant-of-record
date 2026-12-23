@@ -13,9 +13,9 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 8 are done and on `main`. All HTML is on `html-builder`.
+Steps 1 to 9a are done and on `main`. All HTML is on `html-builder`.
 
-**Next: step 9a.** It waits on nothing. What 6b step 3 needed from this plan is
+**Next: step 9b.** It waits on nothing. What 6b step 3 needed from this plan is
 done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
@@ -33,7 +33,13 @@ rarest there (0.8% of 500 runs before, floor 0.5%).
 No soak has run `payment-flow` with its double submit on the scheduler either.
 Over three seeds of 150 examples (23-Dec-2026) it took 5% longer, and
 `payment_captured` was reached by 6% of runs, 10% before; look at that and at
-`payment_needs_person`. Neither soak blocks step 9a.
+`payment_needs_person`.
+
+Nor has a soak run on step 9a: there the budgets come through
+`tests.budget.examples` (tried with 3 and 5 examples under the `replay` and
+`soak` profiles), and waits for a lock or a crashed backend look again without
+a pause. In the first that does, check that each target ran its full number of
+examples and that no guard came closer. No soak blocks step 9b.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -59,6 +65,9 @@ lasting rules are in `AGENTS.md`.
 - `git mv` takes an `ignores` entry with it, a file's or a folder's glob. A
   rename changes line lengths and import order: `uv run ruff check --fix`, then
   `uv run ruff format`.
+- An entry in `entry-points` exempts the file from every rule
+  of that list (clock, random, sleep, environment, tasks), so a test file joins
+  it only if it is where a process starts.
 - Every check is tried by planting what it must catch, in a copy of the
   tree outside the repo. The copy makes a test cluster of its own, to stop
   afterwards; a long run's copy goes on disk (`~/.cache`), not in `/tmp`. For
@@ -251,30 +260,18 @@ async with ours or the kit's `connect`.
 Done.
 
 ### 9a. Threads, sleeps, the environment, reads before writes
-Tier: standard — four rules, each a local fix over a few sites.
 
-- `no-thread-start` (1, `order_pages.py`) and `thread-audit-loaded` (1): as D3.
-  `invoice_pdf_route` awaits `asyncio.create_subprocess_exec` on a module that
-  reads the invoice's HTML from stdin and writes the PDF to stdout. The URL
-  fetcher that allows no protocol stays, with a test that it still holds in
-  the child, and a child that fails raises. `plan-payments.md` §6 names the
-  thread and changes with it.
-  `thread_audit_allowed` names `mypy` (`typed_checks/scan.py`).
-- `sleep-only-at-entry-points` (6): `dev_vendors/hang.py` takes its sleeper from
-  `serve.py`. The other five pause between two looks at a condition another
-  process brings about: `tests/races.py`, `test_wake.py` (2), `helpers.crash`
-  and the browser suite's start.
-- `environment-only-at-entry-points` (20, all tests, one of them echo's
-  fuzzer; `ast-grep scan` also shows 9 in entry points): `tests/conftest.py`
-  reads the environment once; the fuzzers' `finish` calls, `cluster.py` and
-  the concurrent runs take it as an argument.
-- `reads-inside-transaction` (13: the fakes 4, `merchants/__main__.py` 3,
-  `markets/load.py` 2, `web/buyer.py` 2, `web/api.py` 2): the read moves inside,
-  and the refusal with it. In `web/buyer.py:265`, `:270` and `web/api.py:129`,
-  `:308` the write checks again under its lock, or the row never goes away;
-  moving them costs nothing.
+On: `no-thread-start`, `thread-audit-loaded`, `sleep-only-at-entry-points`,
+`environment-only-at-entry-points` (echo's fuzzer in `ignores`),
+`reads-inside-transaction`. The invoice PDF renders in a child process (D3).
+Both conftests and `tests/cluster.py` are entry points, as in fruggals and
+recruitment: the cluster module runs on its own, and its database names are
+constants. A fuzzer takes its budget from `tests.budget.examples`. A test that
+waits for another process looks again at once, with a count that only ends a
+test that hangs. A handler that decides under a transaction reads the
+request's body before it opens one.
 
-Switch on: all five. Done when: full checks pass with them on.
+Done.
 
 ### 9b. No wildcard over a closed set
 Tier: standard — 21 sites, but naming each case can show one nobody handled.
