@@ -176,7 +176,9 @@ What is left: the flow runs that are not on the scheduler yet, in the order of
 ### 1. Settlement with the bank
 Tier: heavy — a concurrent run with a planted bug the scheduler must find.
 
-`tests/concurrent/test_settlement_runs.py`. Done.
+Built in `tests/concurrent/test_settlement_runs.py`.
+
+Done.
 
 ### 2. Payment
 Tier: standard — the settlement run's pattern; escalate if a run finds a bug
