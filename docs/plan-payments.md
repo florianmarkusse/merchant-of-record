@@ -885,6 +885,12 @@ without it.
   slice, with a fake mailbox under `/_fake/`. Until
   then the order link is shown only after paying, and `order_url` in the
   API.
+- An invoice PDF of several pages prints "Total paid" at the foot of each, since
+  WeasyPrint repeats a `<tfoot>` as it does a `<thead>`. It belongs on the last
+  page only: a last row of the `<tbody>`.
+- The checkout form's field errors are not announced to a screen reader: none
+  has `role="alert"` (the conventions' `web.md`), and the country's and the
+  phone's are not tied to their field by `aria-describedby`, as the others are.
 - The deploy script must install Pango for WeasyPrint on the server.
 - The sandbox market has no tax for the lane tried, so the invoice's tax
   sections were seen only in tests; the fake never cuts IDR, so sub-unit

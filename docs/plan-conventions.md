@@ -189,7 +189,10 @@ small labels (13 ms) render inline.
 D4. What are the nine design documents called? `plan-steps-name-tier`
 wants `## Steps` in every `docs/plan-*.md`, and nine of ours describe a design
 and have no steps to do. Recommendation: rename them `docs/design-*.md`, with
-the 199 references in `src` and 73 in `tests` by codemod. Applied migrations
+the references (on `8fff708`: 203 in `src`, 83 in `tests`, to all plans) by
+codemod. The rest of the repo names them too (`deploy/`, `scripts/`,
+`static/css/`, `ts/`, `tests_browser/`, `ast-grep/`, `.ai/rules/`, `AGENTS.md`,
+`pyproject.toml`): search all of it, hidden files included. Applied migrations
 are not edited; `docs/README.md` already explains their old names. Against it:
 no other project has a `design-*.md`. Fruggals and recruitment delete a plan
 once it is built, its lasting rules moved, and give the rest `## Steps`; ours
