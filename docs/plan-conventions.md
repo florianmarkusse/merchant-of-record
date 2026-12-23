@@ -13,12 +13,13 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 6b are done and on `main`. Every page of the app, the sandbox
-included, is on `html-builder`; `fakes/psp.py`, `fakes/carrier.py` and the
-markets script are still on `htpy`.
+Steps 1 to 6b and 6d are done and on `main`. Everything under `src/` is on
+`html-builder`; only `scripts/markets.py` is still on `htpy`.
 
-**Next: step 6d.** It waits on nothing. What 6b step 3 needed from this plan is
-done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
+**Next: step 6e.** It waits on nothing, but starts with a design to agree on:
+what `html-builder`'s `style` does with text that would close the tag. What 6b
+step 3 needed from this plan is done; the rest runs beside the slices. One
+decision is open: D4 blocks step 16.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
 replay target (logs: `~/.local/state/mor-soak/logs`), and every milestone is
@@ -35,7 +36,7 @@ rarest there (0.8% of 500 runs before, floor 0.5%).
 No soak has run `payment-flow` with its double submit on the scheduler either.
 Over three seeds of 150 examples (23-Dec-2026) it took 5% longer, and
 `payment_captured` was reached by 6% of runs, 10% before; look at that and at
-`payment_needs_person`. Neither soak blocks step 6d.
+`payment_needs_person`. Neither soak blocks step 6e.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -225,29 +226,10 @@ Done.
 Done.
 
 ### 6d. HTML: the fakes
-Tier: light — 6a's pattern, about 60 uses in `fakes/psp.py` and `fakes/carrier.py`.
-
-Six of `psp.py`'s nine findings are plain sentences sent as HTML; the rule's
-message says what they become. The carrier's label and invoice go to WeasyPrint:
-compare the PDFs' bytes, which are the same from run to run.
-
-- `scripts/htpy_codemod.py` does the elements; its docstring says what is done
-  by hand before and after. The locals to rename first are `body` in both files
-  (27 places), and `title` and `form` in `psp.py`.
-- Render every state of the pages from made-up records before and after, and
-  compare the two parsed, not as text: `html-builder` writes `<br />` and
-  leaves quotes in text alone, where `htpy` writes `<br>` and `&#39;`. Plant a
-  difference in one page that has it, to see the comparison report it; and
-  leave out the `?v=` of `static_url`, a file's time, which a run of `tsc`
-  changes.
-- A `True` or `False` among the children is dropped by `htpy` and printed by
-  `html-builder`; pyright does not refuse one.
-
-Done when: no file under `src/` imports `htpy`, and
-`html-response-takes-html-markup` has no `ignores`.
+Done.
 
 ### 6e. HTML: the markets script
-Tier: heavy — a shared package gets an element, then 6a's pattern, 450 uses.
+Tier: heavy — a shared package gets an element, then 6a's pattern, 473 uses.
 
 `scripts/markets.py` writes one self-contained file, so its CSS is inline, and
 `html-builder` has no `style`. Decided: add it there, in a borrowed worktree of
@@ -256,6 +238,21 @@ browser reads CSS unescaped, so the element cannot escape it, and has to say
 what it does with text that would close the tag. news-check's two report pages
 build theirs with `Html(...)` for want of one. The projects that vendor
 `html-builder` need its new wheel.
+
+The conversion, once the element is there:
+
+- `scripts/htpy_codemod.py` does the elements; its docstring says what is done
+  by hand before and after. The locals and arguments to rename first are
+  `table` (11), `p` (5), `head` (4), `body`, `summary` and `title`. The
+  script's own `main()` clashes with the one `htpy.main`: write that element
+  as `html_builder.main`.
+- `build_html(data, today)` is the whole page: render it with one fixed `today`
+  before and after, and compare the two parsed, not as text. `html-builder`
+  writes `<br />` and leaves quotes in text alone, where `htpy` writes `<br>`
+  and `&#39;`. Plant a difference to see the comparison report it.
+- A `True` or `False` among the children is dropped by `htpy` and printed by
+  `html-builder`. Pyright does not refuse one, and does not run on this script
+  before step 14: run it by hand on the file.
 
 The script's own dependencies (its PEP 723 header) name `htpy` too. With this
 last import, `htpy` leaves `pyproject.toml`, `scripts/htpy_codemod.py` goes, and
