@@ -44,7 +44,7 @@ A made-up acquirer API, with PSP-side accounts as a path segment
                                  captured payment not settled yet
                                  (docs/plan-payments.md §7); each payout
                                  leaves a pending credit at the account's
-                                 fake bank destination (mor.fakes.bank)
+                                 fake bank destination (mor.dev_vendors.bank)
     GET  A/settlement-files?after=      {"files": [...]}, oldest first
     GET  A/settlement-files/{name}      a report, as Adyen's: CSV, a row
                                         per line, then the payout's row
@@ -107,9 +107,9 @@ from starlette.responses import (
 )
 from starlette.routing import Route
 
-from mor.fakes.bank import BankFault, credit_payout
-from mor.fakes.connection import FakeConnection
-from mor.fakes.hang import Hang
+from mor.dev_vendors.bank import BankFault, credit_payout
+from mor.dev_vendors.connection import FakeConnection
+from mor.dev_vendors.hang import Hang
 
 
 type Capture = Literal["sale", "authorise_capture"]
@@ -207,7 +207,7 @@ class RedeliverBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 class CutBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     faults: list[CutFault] = []
     # What the bank gets wrong with the first batch's credit
-    # (mor.fakes.bank).
+    # (mor.dev_vendors.bank).
     bank_faults: list[BankFault] = []
 
 

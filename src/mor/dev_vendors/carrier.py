@@ -64,7 +64,6 @@ own connections), as a third party's would be. Its PDFs are one-page
 WeasyPrint renders of its own markup.
 """
 
-import asyncio
 import hashlib
 import hmac
 from collections.abc import Callable
@@ -100,8 +99,8 @@ from starlette.routing import Route
 from weasyprint import HTML
 from weasyprint.urls import URLFetcher
 
-from mor.fakes.connection import FakeConnection
-from mor.fakes.hang import Hang
+from mor.dev_vendors.connection import FakeConnection
+from mor.dev_vendors.hang import Hang
 
 
 type Flavour = Literal["keyed", "cancellable", "plain"]
@@ -148,7 +147,7 @@ REFUSE = "REFUSE"
 
 type Script = Literal["delivered", "lost", "return", "withdrawn"]
 # The carrier's own event codes, not our event kinds: our provider module
-# maps them (`EVENT_KINDS` in mor.carriers.fake_client).
+# maps them (`EVENT_KINDS` in mor.carriers.dev_client).
 type EventCode = Literal[
     "picked_up",
     "in_transit",
@@ -577,7 +576,8 @@ _NO_FETCHING = URLFetcher(allowed_protocols=())
 
 def _render(page: Html) -> bytes:
     """One page as a PDF. Nothing in it may make WeasyPrint fetch a URL or
-    read a file."""
+    read a file. Both pages are small (13 ms), so they render on the event
+    loop."""
     return HTML(string=document(page).markup, url_fetcher=_NO_FETCHING).write_pdf(
         stylesheets=[]
     )
@@ -729,12 +729,8 @@ async def handle_book(
             return refused
         tracking_number = await _new_id(conn, "FK")
         export_declaration_no = await _new_id(conn, "EX")
-        label_pdf = await asyncio.to_thread(
-            _render, label_page(booking, tracking_number)
-        )
-        invoice_pdf = await asyncio.to_thread(
-            _render, invoice_page(booking, export_declaration_no)
-        )
+        label_pdf = _render(label_page(booking, tracking_number))
+        invoice_pdf = _render(invoice_page(booking, export_declaration_no))
         booked = await has_row(
             conn,
             """

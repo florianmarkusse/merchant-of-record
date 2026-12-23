@@ -44,7 +44,8 @@ is done.
   - Every provider account is `fake`, `sandbox` or `live`, and the
     registry refuses a kind the environment does not allow. The fakes
     are fake vendors over HTTP inside the dev web server, under `/_fake/`
-    (§6).
+    (`src/mor/dev_vendors/`), each called through its port's
+    `dev_client.py` (§6).
   - We pay every carrier bill; a person attributes each difference to us
     or to the merchant by cause (§9).
 - Local databases `mor_dev` and `mor_sandbox` on the system's PostgreSQL 18

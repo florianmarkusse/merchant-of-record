@@ -4,7 +4,7 @@ first checks that this environment may use the account's kind
 
 import httpx2
 
-from mor.carriers import fake_client
+from mor.carriers import dev_client
 from mor.carriers.port import (
     BookRequest,
     BookResult,
@@ -30,7 +30,7 @@ async def quote_rate(
     require_allowed(environment, account.kind, f"carrier account {account.carrier}")
     match account.provider:
         case CarrierProvider.FAKE:
-            return await fake_client.quote_rate(http, account, question)
+            return await dev_client.quote_rate(http, account, question)
 
 
 async def book(
@@ -42,7 +42,7 @@ async def book(
     require_allowed(environment, account.kind, f"carrier account {account.carrier}")
     match account.provider:
         case CarrierProvider.FAKE:
-            return await fake_client.book(http, account, request)
+            return await dev_client.book(http, account, request)
 
 
 async def find_by_reference(
@@ -54,7 +54,7 @@ async def find_by_reference(
     require_allowed(environment, account.kind, f"carrier account {account.carrier}")
     match account.provider:
         case CarrierProvider.FAKE:
-            return await fake_client.find_by_reference(http, account, reference)
+            return await dev_client.find_by_reference(http, account, reference)
 
 
 async def cancel(
@@ -66,7 +66,7 @@ async def cancel(
     require_allowed(environment, account.kind, f"carrier account {account.carrier}")
     match account.provider:
         case CarrierProvider.FAKE:
-            return await fake_client.cancel(http, account, tracking_number)
+            return await dev_client.cancel(http, account, tracking_number)
 
 
 # Tracking: what a carrier sends us is decoded on one path, whatever the
@@ -77,13 +77,13 @@ async def cancel(
 def signature_header(account: CarrierAccount) -> str:
     match account.provider:
         case CarrierProvider.FAKE:
-            return fake_client.SIGNATURE_HEADER
+            return dev_client.SIGNATURE_HEADER
 
 
 def verify_webhook(account: CarrierAccount, body: bytes, signature: str | None) -> bool:
     match account.provider:
         case CarrierProvider.FAKE:
-            return fake_client.verify_webhook(account, body, signature)
+            return dev_client.verify_webhook(account, body, signature)
 
 
 def decode_events(
@@ -92,7 +92,7 @@ def decode_events(
     """A fat webhook's or a tracking page's events."""
     match account.provider:
         case CarrierProvider.FAKE:
-            return fake_client.decode_events(body)
+            return dev_client.decode_events(body)
 
 
 def decode_thin_webhook(
@@ -100,4 +100,4 @@ def decode_thin_webhook(
 ) -> ThinNotice | UndecodableBody:
     match account.provider:
         case CarrierProvider.FAKE:
-            return fake_client.decode_thin_webhook(body)
+            return dev_client.decode_thin_webhook(body)

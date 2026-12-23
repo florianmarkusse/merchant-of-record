@@ -18,7 +18,7 @@ from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
 from mor.db.connect import connect
-from mor.fakes.psp import HELD_BACK_MINOR
+from mor.dev_vendors.psp import HELD_BACK_MINOR
 from mor.ids import PspPaymentId, SettlementLineId, SettlementPayoutId
 from mor.ledger.account import (
     PayoutInTransit,

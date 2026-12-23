@@ -16,7 +16,7 @@ import psycopg
 import pytest
 from postgresql_kit.connection import transaction
 
-import mor.psp.fake_client
+import mor.psp.dev_client
 from mor.checkout.flow import QUOTE_VALID_FOR
 from mor.checkout.records import SESSION_LIFETIME
 from mor.db.connect import connect
@@ -690,7 +690,7 @@ def test_a_psp_event_naming_no_payment_is_kept_once_for_a_person(
                 f"http://mor/webhooks/psp/{account.id}",
                 content=body,
                 headers={
-                    mor.psp.fake_client.SIGNATURE_HEADER: hmac.new(
+                    mor.psp.dev_client.SIGNATURE_HEADER: hmac.new(
                         SECRET.encode(), body, hashlib.sha256
                     ).hexdigest()
                 },

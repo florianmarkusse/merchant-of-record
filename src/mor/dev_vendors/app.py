@@ -9,12 +9,12 @@ from postgresql_kit.connection import Connect
 from starlette.applications import Starlette
 from starlette.routing import BaseRoute
 
-import mor.fakes.bank
-import mor.fakes.carrier
-import mor.fakes.duty
-import mor.fakes.echo
-import mor.fakes.psp
-from mor.fakes.hang import Hang
+import mor.dev_vendors.bank
+import mor.dev_vendors.carrier
+import mor.dev_vendors.duty
+import mor.dev_vendors.echo
+import mor.dev_vendors.psp
+from mor.dev_vendors.hang import Hang
 
 
 def make_app(
@@ -28,25 +28,25 @@ def make_app(
     in-process in tests. `clock` is the vendors' own time (a QR's expiry, a
     call's log);
     tests share theirs with it. `hang` is how a vendor never answers
-    (`mor.fakes.hang`). `open_connection` is how a fake opens its
-    connection (`mor.fakes.connection`); echo's opens its own until it goes
+    (`mor.dev_vendors.hang`). `open_connection` is how a fake opens its
+    connection (`mor.dev_vendors.connection`); echo's opens its own until it goes
     (6c)."""
     routes: list[BaseRoute] = []
-    routes.extend(mor.fakes.echo.make_app(database_url, outgoing, hang).routes)
+    routes.extend(mor.dev_vendors.echo.make_app(database_url, outgoing, hang).routes)
     routes.extend(
-        mor.fakes.duty.make_app(database_url, open_connection, clock, hang).routes
+        mor.dev_vendors.duty.make_app(database_url, open_connection, clock, hang).routes
     )
     routes.extend(
-        mor.fakes.carrier.make_app(
+        mor.dev_vendors.carrier.make_app(
             database_url, open_connection, outgoing, clock, hang
         ).routes
     )
     routes.extend(
-        mor.fakes.psp.make_app(
+        mor.dev_vendors.psp.make_app(
             database_url, open_connection, outgoing, clock, hang
         ).routes
     )
     routes.extend(
-        mor.fakes.bank.make_app(database_url, open_connection, clock, hang).routes
+        mor.dev_vendors.bank.make_app(database_url, open_connection, clock, hang).routes
     )
     return Starlette(routes=routes)

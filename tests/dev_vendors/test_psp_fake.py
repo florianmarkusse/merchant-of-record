@@ -8,10 +8,10 @@ import httpx2
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
-import mor.fakes.connection
+import mor.dev_vendors.connection
 from mor.db.connect import connect
-from mor.fakes.hang import hang_a_minute
-from mor.fakes.psp import make_app
+from mor.dev_vendors.hang import hang_a_minute
+from mor.dev_vendors.psp import make_app
 from tests.helpers import NO_HTTP
 
 
@@ -23,7 +23,7 @@ def _client(database_url: str) -> httpx2.AsyncClient:
         transport=httpx2.ASGITransport(
             app=make_app(
                 database_url,
-                mor.fakes.connection.connect,
+                mor.dev_vendors.connection.connect,
                 NO_HTTP,
                 lambda: NOW,
                 hang_a_minute,
@@ -112,7 +112,7 @@ def test_a_push_goes_out_once_its_news_is_committed(database_url: str) -> None:
         outgoing = httpx2.AsyncClient(transport=httpx2.MockTransport(receive))
         app = make_app(
             database_url,
-            mor.fakes.connection.connect,
+            mor.dev_vendors.connection.connect,
             outgoing,
             lambda: NOW,
             hang_a_minute,

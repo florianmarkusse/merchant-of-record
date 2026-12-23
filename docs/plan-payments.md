@@ -95,7 +95,7 @@ tests give it, so a QR's expiry moves with the test's time.
 
 `src/mor/psp/`: `port.py` (records and result unions, no provider words),
 `registry.py` (one `match` on `PspProvider`, refusing an account kind the
-environment does not allow), `fake_client.py` (httpx2 against
+environment does not allow), `dev_client.py` (httpx2 against
 `account.base_url`, converting amounts to and from the provider's
 exponent with `to_provider_amount`/`from_provider_amount`; a provider
 amount that is not whole in ours is `not_representable` or rounded at
@@ -695,7 +695,7 @@ PSP is.
   with where it pays out. A payout is matched only within its
   destination; a payout with none stays in transit and is shown so.
 - `src/mor/bank/`: `port.py`, `registry.py` (one `match` on the
-  provider), `fake_client.py`. The port reads only:
+  provider), `dev_client.py`. The port reads only:
   `list_transactions(account, page_key) -> TransactionsPage | …` and
   `decode_transactions` (pure). Reads need no guard.
 

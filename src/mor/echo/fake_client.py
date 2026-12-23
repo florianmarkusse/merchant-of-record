@@ -1,4 +1,4 @@
-"""Client for the fake echo vendor's API (mor.fakes.echo), shaped like any
+"""Client for the fake echo vendor's API (mor.dev_vendors.echo), shaped like any
 real provider module: our records in, our result union out, never our
 database. Transitional with the echo flow (docs/plan-messaging.md §9).
 

@@ -25,7 +25,7 @@ from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import one_value
 
 from mor.db.connect import Connection, connect
-from mor.fakes.connection import FAKE_OPTIONS
+from mor.dev_vendors.connection import FAKE_OPTIONS
 from mor.messaging.worker import drain_once
 from tests.helpers import ENV
 

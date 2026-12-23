@@ -1,4 +1,4 @@
-// The fake PSP's card-fields script (src/mor/fakes/psp.py), standing for a
+// The fake PSP's card-fields script (src/mor/dev_vendors/psp.py), standing for a
 // PSP's own, as Stripe's js.stripe.com: served from the PSP's origin, it
 // mounts the card form in a frame of that origin, so the card never
 // touches the merchant's page (docs/plan-payments.md §4, card fields).

@@ -8,7 +8,7 @@ and address here is made up."""
 import asyncio
 import html
 
-from mor.fakes.psp import CARD_APPROVES, CARD_ASKS_3DS, CARD_DECLINES
+from mor.dev_vendors.psp import CARD_APPROVES, CARD_ASKS_3DS, CARD_DECLINES
 from mor.payments.transitions import AttemptState
 from tests.payments.support import (
     FAT_SALE_KEYED,

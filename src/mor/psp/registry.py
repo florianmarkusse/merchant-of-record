@@ -10,7 +10,7 @@ from mor.config import Environment, Settings
 from mor.ids import PspIdempotencyKey, PspPaymentId, PspPayoutId
 from mor.money.amount import Money
 from mor.provider_accounts import ProviderAccountKind, allowed, require_allowed
-from mor.psp import fake_client
+from mor.psp import dev_client
 from mor.psp.port import (
     CancelResult,
     CaptureResult,
@@ -42,7 +42,7 @@ def card_fields(settings: Settings, account: PspAccount) -> CardFields | None:
     (docs/plan-payments.md §4, card fields)."""
     match account.provider:
         case PspProvider.FAKE:
-            return fake_client.card_fields(settings.fake_psp_origin)
+            return dev_client.card_fields(settings.fake_psp_origin)
 
 
 def browser_origins(settings: Settings) -> tuple[str, ...]:
@@ -54,7 +54,7 @@ def browser_origins(settings: Settings) -> tuple[str, ...]:
             case PspProvider.FAKE:
                 if allowed(settings.environment, ProviderAccountKind.FAKE):
                     found.extend(
-                        fake_client.card_fields(settings.fake_psp_origin).origins
+                        dev_client.card_fields(settings.fake_psp_origin).origins
                     )
     return tuple(found)
 
@@ -68,7 +68,7 @@ async def create_payment(
     _check(environment, account)
     match account.provider:
         case PspProvider.FAKE:
-            return await fake_client.create_payment(http, account, request)
+            return await dev_client.create_payment(http, account, request)
 
 
 async def find_payments(
@@ -80,7 +80,7 @@ async def find_payments(
     _check(environment, account)
     match account.provider:
         case PspProvider.FAKE:
-            return await fake_client.find_payments(http, account, reference)
+            return await dev_client.find_payments(http, account, reference)
 
 
 async def capture(
@@ -94,7 +94,7 @@ async def capture(
     _check(environment, account)
     match account.provider:
         case PspProvider.FAKE:
-            return await fake_client.capture(
+            return await dev_client.capture(
                 http, account, provider_payment_id, amount, key
             )
 
@@ -108,7 +108,7 @@ async def cancel(
     _check(environment, account)
     match account.provider:
         case PspProvider.FAKE:
-            return await fake_client.cancel(http, account, provider_payment_id)
+            return await dev_client.cancel(http, account, provider_payment_id)
 
 
 async def fetch_events(
@@ -120,19 +120,19 @@ async def fetch_events(
     _check(environment, account)
     match account.provider:
         case PspProvider.FAKE:
-            return await fake_client.fetch_events(http, account, provider_payment_id)
+            return await dev_client.fetch_events(http, account, provider_payment_id)
 
 
 def signature_header(account: PspAccount) -> str:
     match account.provider:
         case PspProvider.FAKE:
-            return fake_client.SIGNATURE_HEADER
+            return dev_client.SIGNATURE_HEADER
 
 
 def verify_webhook(account: PspAccount, body: bytes, signature: str | None) -> bool:
     match account.provider:
         case PspProvider.FAKE:
-            return fake_client.verify_webhook(account, body, signature)
+            return dev_client.verify_webhook(account, body, signature)
 
 
 def decode_events(
@@ -140,7 +140,7 @@ def decode_events(
 ) -> tuple[PspEvent, ...] | UndecodableBody:
     match account.provider:
         case PspProvider.FAKE:
-            return fake_client.decode_events(body)
+            return dev_client.decode_events(body)
 
 
 def decode_thin_webhook(
@@ -148,7 +148,7 @@ def decode_thin_webhook(
 ) -> ThinNotice | UndecodableBody:
     match account.provider:
         case PspProvider.FAKE:
-            return fake_client.decode_thin_webhook(body)
+            return dev_client.decode_thin_webhook(body)
 
 
 async def list_settlements(
@@ -160,7 +160,7 @@ async def list_settlements(
     _check(environment, account)
     match account.provider:
         case PspProvider.FAKE:
-            return await fake_client.list_settlements(http, account, after)
+            return await dev_client.list_settlements(http, account, after)
 
 
 async def fetch_settlement_file(
@@ -172,7 +172,7 @@ async def fetch_settlement_file(
     _check(environment, account)
     match account.provider:
         case PspProvider.FAKE:
-            return await fake_client.fetch_settlement_file(http, account, name)
+            return await dev_client.fetch_settlement_file(http, account, name)
 
 
 async def fetch_payout(
@@ -184,7 +184,7 @@ async def fetch_payout(
     _check(environment, account)
     match account.provider:
         case PspProvider.FAKE:
-            return await fake_client.fetch_payout(http, account, payout_id)
+            return await dev_client.fetch_payout(http, account, payout_id)
 
 
 async def fetch_payout_lines(
@@ -197,7 +197,7 @@ async def fetch_payout_lines(
     _check(environment, account)
     match account.provider:
         case PspProvider.FAKE:
-            return await fake_client.fetch_payout_lines(http, account, payout_id, after)
+            return await dev_client.fetch_payout_lines(http, account, payout_id, after)
 
 
 type SettlementInbound = Literal[
@@ -219,12 +219,12 @@ def decode_settlement(
         case PspProvider.FAKE:
             match mode:
                 case InboundMode.SETTLEMENT_FILE:
-                    return fake_client.decode_settlement_file(body)
+                    return dev_client.decode_settlement_file(body)
                 case InboundMode.SETTLEMENT_PAYOUT:
-                    return fake_client.decode_payout(body)
+                    return dev_client.decode_payout(body)
                 case InboundMode.SETTLEMENT_PAGE:
                     if request_ref is None:
                         return UndecodableBody("a page of lines names no payout")
-                    return fake_client.decode_payout_lines(
+                    return dev_client.decode_payout_lines(
                         body, PspPayoutId(request_ref)
                     )

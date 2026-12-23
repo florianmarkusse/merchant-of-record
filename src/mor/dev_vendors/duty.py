@@ -31,8 +31,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from mor.fakes.connection import FakeConnection
-from mor.fakes.hang import Hang
+from mor.dev_vendors.connection import FakeConnection
+from mor.dev_vendors.hang import Hang
 
 
 type Fault = Literal[

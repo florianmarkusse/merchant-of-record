@@ -66,8 +66,8 @@ from mor.bank.matching import Linked, NotLinkable, link, lock_bank_account
 from mor.bank.port import BankProvider
 from mor.bank.review import entries_of, linkable_payouts
 from mor.db.connect import Connection, connect
-from mor.fakes.bank import BANK_FAULTS, BankFault, ListFault
-from mor.fakes.psp import CUT_FAULTS, CutFault
+from mor.dev_vendors.bank import BANK_FAULTS, BankFault, ListFault
+from mor.dev_vendors.psp import CUT_FAULTS, CutFault
 from mor.ids import (
     BankAccountId,
     BankEntryId,

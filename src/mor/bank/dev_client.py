@@ -1,4 +1,4 @@
-"""Client for the fake bank's API (mor.fakes.bank), in the shape of a bank's
+"""Client for the fake bank's API (mor.dev_vendors.bank), in the shape of a bank's
 transactions API (ABN AMRO's Business Account Insight): our records out,
 never our database.
 

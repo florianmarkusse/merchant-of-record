@@ -1,4 +1,4 @@
-"""Client for the fake duty vendor's API (mor.fakes.duty), shaped like any
+"""Client for the fake duty vendor's API (mor.dev_vendors.duty), shaped like any
 real provider module: our records in, our result union out, never our
 database.
 

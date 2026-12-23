@@ -68,7 +68,7 @@ async def create_carrier_account(
     webhook_secret: str = "",
 ) -> CarrierAccountId:
     """A fake account's `base_url` names the fake's flavour, which must
-    match `book_guard` (`mor.fakes.carrier`)."""
+    match `book_guard` (`mor.dev_vendors.carrier`)."""
     account_id = CarrierAccountId(new_uuid7(now, rng))
     await conn.execute(
         """

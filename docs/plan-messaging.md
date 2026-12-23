@@ -374,7 +374,7 @@ One provider per duplicate guard:
   made.
 - The fake's `keyed` flavour replays a known key even when a `refuse`
   fault is scripted: refusing a replay would break its own promise.
-- The fake (`mor/fakes/echo.py`, routes under `/_fake/echo/{flavour}/…`)
+- The fake (`mor/dev_vendors/echo.py`, routes under `/_fake/echo/{flavour}/…`)
   keeps its state in the `fake_vendor` schema, releases events only when
   told (`…/events/release`), and offers faults: a 500 before or after the
   work, a timeout after the work, a refusal, a webhook sent twice or with

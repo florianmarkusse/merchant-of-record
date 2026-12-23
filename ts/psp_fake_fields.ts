@@ -1,4 +1,4 @@
-// Our glue for the fake PSP's card fields (src/mor/psp/fake_client.py
+// Our glue for the fake PSP's card fields (src/mor/psp/dev_client.py
 // `card_fields`): mount its form where the pay page left room for it, and
 // hide the link to its hosted page only once the form is there. Without
 // JavaScript, or if the PSP's script did not load, the link stays and the

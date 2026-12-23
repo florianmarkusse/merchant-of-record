@@ -5,7 +5,7 @@ first checks that this environment may use the account's kind
 import httpx2
 
 from mor.config import Environment
-from mor.duties import fake_client
+from mor.duties import dev_client
 from mor.duties.port import AskResult, DutyProvider, DutyVendorAccount, RateQuestion
 from mor.provider_accounts import require_allowed
 
@@ -21,4 +21,4 @@ async def ask_rates(
     )
     match account.provider:
         case DutyProvider.FAKE:
-            return await fake_client.ask_rates(http, account, question)
+            return await dev_client.ask_rates(http, account, question)

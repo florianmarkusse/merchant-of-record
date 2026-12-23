@@ -85,7 +85,7 @@ def smoke(
     logs = tmp_path_factory.mktemp("smoke")
     replace_database(DATABASE_URL)
     _run("python", "-m", "mor.db.migrate")
-    _run("python", "-m", "mor.fakes.migrate")
+    _run("python", "-m", "mor.dev_vendors.migrate")
     _run("python", "-m", "mor.markets.load", "--write")
     # The pages' scripts and the fake PSP's, from ts/.
     subprocess.run(["npx", "tsc"], cwd=REPO, check=True)

@@ -113,6 +113,7 @@ candidates = [
     "html-response-takes-html-markup",
     "isoformat-only-in-dates",
     "no-any-annotation",
+    "no-fake-in-src",
     "one-database-connect",
     "one-json-reader",
     "rows-converted-in-persistence",
@@ -125,7 +126,7 @@ candidates = [
 entry-points = [
     "scripts/markets.py",
     "src/mor/db/migrate.py",
-    "src/mor/fakes/migrate.py",
+    "src/mor/dev_vendors/migrate.py",
     "src/mor/markets/load.py",
     "src/mor/merchants/__main__.py",
     "src/mor/messaging/worker.py",
@@ -139,7 +140,7 @@ entry-points = [
 # (storage.md).
 transaction-callers = [
     "src/mor/**/__main__.py",
-    "src/mor/fakes/**",
+    "src/mor/dev_vendors/**",
     "src/mor/markets/load.py",
     "src/mor/messaging/delivery.py",
     "src/mor/messaging/worker.py",
@@ -167,48 +168,51 @@ inline-suppression = [
 # What docs/plan-conventions.md still converts; the lists only shrink.
 [tool.conventions.ignores]
 # Fake vendor Starlette HTTP servers for tests and dev: exempt for good.
-routes-in-route-table = ["src/mor/fakes/*.py"]
+routes-in-route-table = ["src/mor/dev_vendors/*.py"]
 # pytest exports no public type for its capture manager, which the run lock
 # narrows to so its waiting message reaches the terminal.
 allowed-imports = ["tests/cluster.py"]
 # Records that set no `forbid_unknown_fields`: the API's output, and the
 # vendor fakes' wire records, whose schemas are the vendors'.
 msgspec-structs-are-frozen-and-closed = [
-    "src/mor/bank/fake_client.py",
-    "src/mor/carriers/fake_client.py",
-    "src/mor/duties/fake_client.py",
+    "src/mor/bank/dev_client.py",
+    "src/mor/carriers/dev_client.py",
+    "src/mor/duties/dev_client.py",
     "src/mor/echo/fake_client.py",
-    "src/mor/fakes/bank.py",
-    "src/mor/fakes/carrier.py",
-    "src/mor/fakes/echo.py",
-    "src/mor/fakes/psp.py",
-    "src/mor/psp/fake_client.py",
+    "src/mor/dev_vendors/bank.py",
+    "src/mor/dev_vendors/carrier.py",
+    "src/mor/dev_vendors/echo.py",
+    "src/mor/dev_vendors/psp.py",
+    "src/mor/psp/dev_client.py",
 ]
 postgresql-connections-are-autocommit = [
     # Its fake keeps psycopg's default until it goes with the echo flow (6c).
-    "src/mor/fakes/echo.py",
+    "src/mor/dev_vendors/echo.py",
 ]
 # scripts/ lies outside pyright's run, so its fallback is its only
 # exhaustiveness check: exempt for good.
 no-assert-never-fallback = ["scripts/markets.py"]
+no-fake-in-src = [
+    "src/mor/echo/fake_client.py", # goes with the echo flow (6c)
+]
 isoformat-only-in-dates = [
-    "src/mor/fakes/echo.py", # goes with the echo flow (6c)
+    "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
 ]
 one-clock-in-python = [
-    "src/mor/fakes/echo.py", # goes with the echo flow (6c)
+    "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
 ]
 one-random-source = [
-    "src/mor/fakes/echo.py", # goes with the echo flow (6c)
+    "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
 ]
 only-transaction-begins-or-commits = [
     # Its fake commits by hand until it goes with the echo flow (6c).
-    "src/mor/fakes/echo.py",
+    "src/mor/dev_vendors/echo.py",
 ]
 # Ids from `uuid.uuid7()`, until they go with the echo flow (6c).
 no-uuid7-from-the-wall-clock = [
     "src/mor/echo/flow.py",
     "src/mor/echo/inbound.py",
-    "src/mor/fakes/echo.py",
+    "src/mor/dev_vendors/echo.py",
     "tests/echo/test_inbound.py",
 ]
 # Rows fetched off a plain cursor, not through postgresql_kit's typed fetch
@@ -223,7 +227,7 @@ rows-through-one-place = [
     "tests/duties/test_duty_lookups.py",
     "tests/echo/test_echo_flow.py",
     "tests/echo/test_inbound.py",
-    "tests/fakes/test_psp_fake.py",
+    "tests/dev_vendors/test_psp_fake.py",
     "tests/flow/payment_checks.py",
     "tests/flow/test_concurrent_workers.py",
     "tests/flow/test_duty_lookup_fuzz.py",
@@ -246,8 +250,8 @@ rows-through-one-place = [
 # types, transitional echo flow, and remaining bare string ids.
 typed-ids = [
     "src/mor/audit.py",
-    "src/mor/bank/fake_client.py",
-    "src/mor/carriers/fake_client.py",
+    "src/mor/bank/dev_client.py",
+    "src/mor/carriers/dev_client.py",
     "src/mor/echo/fake_client.py",
     "src/mor/echo/flow.py",
     "src/mor/echo/inbound.py",
@@ -255,10 +259,10 @@ typed-ids = [
     "src/mor/echo/registry.py",
     "src/mor/echo/reports.py",
     "src/mor/echo/tracking.py",
-    "src/mor/fakes/bank.py",
-    "src/mor/fakes/carrier.py",
-    "src/mor/fakes/echo.py",
-    "src/mor/fakes/psp.py",
+    "src/mor/dev_vendors/bank.py",
+    "src/mor/dev_vendors/carrier.py",
+    "src/mor/dev_vendors/echo.py",
+    "src/mor/dev_vendors/psp.py",
     "src/mor/ids.py",
     "src/mor/invoices/records.py",
     "src/mor/invoices/store.py",
@@ -267,7 +271,7 @@ typed-ids = [
     "src/mor/merchants/store.py",
     "src/mor/messaging/facts.py",
     "src/mor/messaging/store.py",
-    "src/mor/psp/fake_client.py",
+    "src/mor/psp/dev_client.py",
     "src/mor/psp/port.py",
     "src/mor/public_ids.py",
     "src/mor/seed.py",

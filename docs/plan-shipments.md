@@ -130,7 +130,7 @@ with the first vendor sandbox account, as `plan-architecture.md` §6 says.
 
 ## 3. The fake carrier
 
-`mor.fakes.carrier` grows from the rate call into a carrier, in the
+`mor.dev_vendors.carrier` grows from the rate call into a carrier, in the
 echo fake's shape (flavour in the path, state in `fake_vendor`, events
 released only when told):
 
@@ -162,7 +162,7 @@ format at checkout, so it cannot carry the word), an item description
 starting `REFUSE` is refused customs data. The first address line also
 picks the label's tracking script: `LOST`, `RETURN`, `WITHDRAW` (a
 delivery corrected, then delivered again), anything else delivered
-(`SCRIPTS` in `mor.fakes.carrier`). The events carry the carrier's own
+(`SCRIPTS` in `mor.dev_vendors.carrier`). The events carry the carrier's own
 codes (`customs_hold`, `customs_released`, `delivery_corrected`, …),
 which the provider module maps to our event kinds (§7). Each step
 occurred a fixed time after booking whenever it is released, so a step

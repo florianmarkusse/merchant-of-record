@@ -12,6 +12,7 @@ import msgspec
 from hypothesis import given, strategies
 
 from mor.audit import Actor, ActorKind
+from mor.bank.dev_client import decode_transactions
 from mor.bank.entries import (
     Pair,
     UnmatchedCredit,
@@ -21,9 +22,8 @@ from mor.bank.entries import (
     pairs,
     tokens,
 )
-from mor.bank.fake_client import decode_transactions
 from mor.bank.port import BankAccount, BankProvider, BankTransaction
-from mor.fakes.bank import Page, Transaction, decimal_text, iso_exponent
+from mor.dev_vendors.bank import Page, Transaction, decimal_text, iso_exponent
 from mor.ids import (
     BankAccountId,
     BankEntryId,

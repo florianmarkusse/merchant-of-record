@@ -68,13 +68,13 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection, connect
+from mor.dev_vendors.bank import BANK_FAULTS
+from mor.dev_vendors.psp import CUT_FAULTS
 from mor.echo.events import VendorStatus
 from mor.echo.flow import create_echo_job
 from mor.echo.inbound import JobNotFound, record_manual_event
 from mor.echo.port import EchoProvider, EventKind, EventMode
 from mor.echo.records import EchoEventSource, EchoJobState
-from mor.fakes.bank import BANK_FAULTS
-from mor.fakes.psp import CUT_FAULTS
 from mor.ids import BankAccountId, PspAccountId
 from mor.money.currency import Currency
 from mor.psp.port import SettlementMode

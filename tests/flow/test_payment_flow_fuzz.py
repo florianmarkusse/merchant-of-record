@@ -49,7 +49,7 @@ from postgresql_kit.rows import one_value
 from mor.checkout.flow import QUOTE_VALID_FOR, refresh_quote
 from mor.checkout.records import SESSION_LIFETIME
 from mor.db.connect import Connection, connect
-from mor.fakes.psp import QR_LIFETIME
+from mor.dev_vendors.psp import QR_LIFETIME
 from mor.ids import CheckoutSessionId
 from mor.messaging.delivery import (
     Candidate,

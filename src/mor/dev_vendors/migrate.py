@@ -1,6 +1,6 @@
 """Apply the fakes' own migrations (`migrations_fake/`), outside prod only.
 
-    uv run python -m mor.fakes.migrate         # DATABASE_URL, default mor_dev
+    uv run python -m mor.dev_vendors.migrate  # DATABASE_URL, default mor_dev
 
 The same runner as ours, on a connection whose search_path is the
 `fake_vendor` schema: the files and the runner's `schema_migrations` record

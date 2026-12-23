@@ -38,7 +38,7 @@ from mor.money.currency import Currency
 from mor.money.rounding import RoundingMode
 from mor.orders.posting import capture_entry
 from mor.payments.transitions import AttemptState, StaleEvent, after_event
-from mor.psp.fake_client import (
+from mor.psp.dev_client import (
     decode_events,
     from_provider_amount,
     to_provider_amount,

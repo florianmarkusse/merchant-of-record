@@ -4,8 +4,8 @@ import asyncio
 
 import httpx2
 
-from mor.fakes.echo import make_app
-from mor.fakes.hang import hang_a_minute
+from mor.dev_vendors.echo import make_app
+from mor.dev_vendors.hang import hang_a_minute
 from tests.helpers import NO_HTTP
 
 

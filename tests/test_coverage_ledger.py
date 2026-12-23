@@ -10,7 +10,7 @@ from fuzz_check.coverage_ledger import assert_flow_coverage
 
 REPO = Path(__file__).resolve().parent.parent
 FLOW_CALLS = ("transaction", "append_fact", "record_entry")
-EXCLUDE_MODULES = ("db/connect.py", "fakes/*.py")
+EXCLUDE_MODULES = ("db/connect.py", "dev_vendors/*.py")
 
 FUZZED: Mapping[str, str] = types.MappingProxyType(
     {

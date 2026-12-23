@@ -16,7 +16,7 @@ from mor.bank.matching import (
 )
 from mor.bank.port import BankAccount
 from mor.db.connect import connect
-from mor.fakes.bank import CHARGE_MINOR, DEBIT_MINOR, UNANNOUNCED_MINOR
+from mor.dev_vendors.bank import CHARGE_MINOR, DEBIT_MINOR, UNANNOUNCED_MINOR
 from mor.ids import BankEntryId, SettlementPayoutId
 from mor.ledger.account import Bank, BankSuspense, PayoutInTransit
 from mor.messaging.guard import DuplicateGuard

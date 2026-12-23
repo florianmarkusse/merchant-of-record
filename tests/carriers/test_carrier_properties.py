@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from hypothesis import given, strategies
 
-from mor.carriers.fake_client import EVENT_KINDS, decode_events, decode_thin_webhook
+from mor.carriers.dev_client import EVENT_KINDS, decode_events, decode_thin_webhook
 from mor.carriers.port import CarrierEvent, ShipmentEventKind, ThinNotice
 from mor.vendor_failures import UndecodableBody
 

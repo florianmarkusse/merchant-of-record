@@ -279,7 +279,7 @@ CARRIER_WEBHOOK_SECRET = "whsec-carrier-sandbox"
 
 def carrier_flavour(guard: DuplicateGuard) -> str:
     """The fake carrier's flavour that keeps the guard's promise
-    (`mor.fakes.carrier`)."""
+    (`mor.dev_vendors.carrier`)."""
     match guard:
         case DuplicateGuard.VENDOR_CONSTRAINT:
             return "keyed"

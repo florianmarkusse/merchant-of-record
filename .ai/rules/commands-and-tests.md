@@ -2,7 +2,7 @@
 
 ```
 uv run python -m mor.db.migrate          # apply migrations/ to DATABASE_URL (default mor_dev)
-uv run python -m mor.fakes.migrate       # apply migrations_fake/ (schema fake_vendor); refused in prod
+uv run python -m mor.dev_vendors.migrate  # apply migrations_fake/ (schema fake_vendor); refused in prod
 uv run python -m mor.messaging.worker    # the worker: runs due deliveries; outside prod watchfiles restarts it on a change under src/
 uv run python -m mor.probe               # start a probe, exit 0 once the worker finished it
 uv run python -m mor.web.serve           # the web app on SELF_URL (default 127.0.0.1:8741), fakes outside prod; uvicorn reloads it on a change under src/

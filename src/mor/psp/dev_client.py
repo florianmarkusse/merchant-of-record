@@ -1,4 +1,4 @@
-"""Client for the fake PSP's API (mor.fakes.psp), shaped like any real
+"""Client for the fake PSP's API (mor.dev_vendors.psp), shaped like any real
 provider module: our records in, our result unions out, never our
 database.
 

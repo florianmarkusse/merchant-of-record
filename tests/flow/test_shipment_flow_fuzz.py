@@ -63,7 +63,7 @@ from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.checkout import addresses
 from mor.db.connect import Connection, connect
-from mor.fakes.carrier import SCRIPTS, Script
+from mor.dev_vendors.carrier import SCRIPTS, Script
 from mor.ids import CarrierAccountId, CarrierCode, ShipmentId
 from mor.messaging.delivery import Candidate
 from mor.messaging.guard import DuplicateGuard
@@ -111,7 +111,7 @@ from tests.run_clock import RUN_START, check_moments
 
 
 T0 = RUN_START
-# What each carrier operation can be scripted to do (mor.fakes.carrier).
+# What each carrier operation can be scripted to do (mor.dev_vendors.carrier).
 FAULTS = (
     ("book", "fail_500"),
     ("book", "fail_500_after_work"),

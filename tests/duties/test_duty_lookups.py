@@ -13,10 +13,12 @@ import httpx2
 import pytest
 from postgresql_kit.connection import transaction
 
-import mor.fakes.connection
+import mor.dev_vendors.connection
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
 from mor.db.connect import Connection, connect
+from mor.dev_vendors.duty import make_app
+from mor.dev_vendors.hang import hang_a_minute
 from mor.duties import registry
 from mor.duties.lookups import (
     NoVendorAccount,
@@ -28,8 +30,6 @@ from mor.duties.lookups import (
 )
 from mor.duties.port import DutyProvider, RateQuestion
 from mor.duties.records import LookupState, StoredAnswer, VendorLookup
-from mor.fakes.duty import make_app
-from mor.fakes.hang import hang_a_minute
 from mor.ids import CountryCode, DutyLookupId, HsCode
 from mor.markets.records import Charge
 from mor.markets.source import parse
@@ -60,7 +60,9 @@ async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> Non
     rng = random.Random(1)
     network = RefusingTransport(
         httpx2.ASGITransport(
-            app=make_app(url, mor.fakes.connection.connect, lambda: NOW, hang_a_minute)
+            app=make_app(
+                url, mor.dev_vendors.connection.connect, lambda: NOW, hang_a_minute
+            )
         )
     )
     async with (

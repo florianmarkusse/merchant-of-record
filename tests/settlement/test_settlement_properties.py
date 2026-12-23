@@ -13,7 +13,7 @@ from fractions import Fraction
 from hypothesis import given, strategies
 
 from mor.audit import Actor, ActorKind
-from mor.fakes.psp import payout_amount
+from mor.dev_vendors.psp import payout_amount
 from mor.ids import PspAccountId, PspLineId, PspPayoutId
 from mor.ledger.account import (
     Account,
@@ -26,7 +26,7 @@ from mor.ledger.account import (
 from mor.ledger.entry import JournalEntry
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.psp.fake_client import (
+from mor.psp.dev_client import (
     CSV_HEADER,
     decode_payout,
     decode_payout_lines,

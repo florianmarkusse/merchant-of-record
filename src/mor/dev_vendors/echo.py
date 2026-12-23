@@ -45,7 +45,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from mor.fakes.hang import Hang
+from mor.dev_vendors.hang import Hang
 
 
 type Flavour = Literal["keyed", "cancellable", "plain"]

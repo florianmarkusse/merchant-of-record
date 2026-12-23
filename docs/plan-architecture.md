@@ -104,7 +104,7 @@ src/mor/
   payouts/      payout runs
   rails/        port, registry, client per payout rail
   web/          handlers and typed HTML pages; route table in main.py
-  fakes/        the fake vendor servers (§6), never imported by the rest
+  dev_vendors/  the fake vendor servers (§6), never imported by the rest
 tests/          mirrors src/mor/, plus tests/flow/ for the fuzzed flow
 ```
 
@@ -276,7 +276,7 @@ and the order's tax paths (`plan-logistics.md` §4: a border-paid order may
 only use a duty-paid service). The routing version is stored on the quote
 and the shipment. Feature code never names a provider.
 
-**Fakes are fake vendors, not stubs.** `mor.fakes` is a small Starlette
+**Fakes are fake vendors, not stubs.** `mor.dev_vendors` is a small Starlette
 app per port that speaks a made-up but realistic vendor API over HTTP:
 idempotency keys, signed webhooks, tracking pages, invoice files. The
 `fake` client module is an ordinary httpx client pointed at
@@ -875,7 +875,7 @@ Notes on the rules:
 - A step's outcome depends only on the draws, never on the wall clock:
   Hypothesis replays a prefix of draws and expects
   the same states. The fakes' "timed out after the work" is a `hang` they
-  are given (`mor.fakes.hang`): served, a real one-minute sleep; in the
+  are given (`mor.dev_vendors.hang`): served, a real one-minute sleep; in the
   in-process wiring (`tests/helpers.py` `wire`), a transport timeout at
   once. Vendor accounts there get a 30 s timeout no answer comes near, so
   a stalled event loop cannot turn a slow answer into a timeout.

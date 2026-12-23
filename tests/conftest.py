@@ -14,7 +14,7 @@ from postgresql_kit.migration_runner import Migrated
 from mor.config import Environment
 from mor.db.connect import connect
 from mor.db.migrate import migrate
-from mor.fakes.migrate import migrate_fakes
+from mor.dev_vendors.migrate import migrate_fakes
 from tests.cluster import (
     SCRATCH_DB,
     SUITE_LOCK,

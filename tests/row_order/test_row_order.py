@@ -25,14 +25,14 @@ REPO = Path(__file__).resolve().parent.parent.parent
 IGNORED = frozenset(
     {
         "src/mor/echo",
-        "src/mor/fakes/echo.py",
+        "src/mor/dev_vendors/echo.py",
         "tests/echo",
         "tests/flow/test_echo_flow_fuzz.py",
     }
 )
 
 # As the connection of whoever runs the file's SQL sets it.
-SEARCH_PATHS = {"src/mor/fakes": ("fake_vendor",)}
+SEARCH_PATHS = {"src/mor/dev_vendors": ("fake_vendor",)}
 SCHEMAS = ("public", "fake_vendor")
 
 

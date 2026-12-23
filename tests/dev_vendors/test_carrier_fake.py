@@ -7,16 +7,16 @@ from datetime import UTC, datetime, timedelta
 import httpx2
 import msgspec
 
-import mor.fakes.connection
+import mor.dev_vendors.connection
 from mor.dates import parse_instant
-from mor.fakes.carrier import (
+from mor.dev_vendors.carrier import (
     SIGNATURE_HEADER,
     FatWebhook,
     ThinWebhook,
     make_app,
     sign,
 )
-from mor.fakes.hang import hang_a_minute
+from mor.dev_vendors.hang import hang_a_minute
 from tests.helpers import NO_HTTP
 
 
@@ -32,7 +32,7 @@ def _client(
         transport=httpx2.ASGITransport(
             app=make_app(
                 database_url,
-                mor.fakes.connection.connect,
+                mor.dev_vendors.connection.connect,
                 outgoing,
                 lambda: NOW,
                 hang_a_minute,

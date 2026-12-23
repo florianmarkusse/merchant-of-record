@@ -13,8 +13,8 @@ from postgresql_kit.rows import one_value
 from postgresql_test_kit.reset import reset_async
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-import mor.fakes.app
-import mor.fakes.connection
+import mor.dev_vendors.app
+import mor.dev_vendors.connection
 import mor.web.main
 import tests.cluster
 from mor.config import Environment, Settings
@@ -145,7 +145,7 @@ class RefusingTransport(httpx2.AsyncBaseTransport):
 async def time_out_at_once() -> None:
     """A fake vendor's hang (`timeout_after_work`) as the network sees it:
     the work is done and the call ends as a timeout now, not after a wall
-    clock ran out (`mor.fakes.hang`). Our clients take a transport timeout
+    clock ran out (`mor.dev_vendors.hang`). Our clients take a transport timeout
     and their own `asyncio.timeout` alike as "no answer"; the tests that
     build a fake by hand keep the real hang for the latter."""
     raise httpx2.ReadTimeout("the fake vendor hung: timed out at once")
@@ -178,7 +178,7 @@ def wire(
     make_rng: Callable[[], random.Random],
     *,
     open_connection: Connect = postgresql_kit.connection.connect,
-    open_at_fakes: Connect = mor.fakes.connection.connect,
+    open_at_fakes: Connect = mor.dev_vendors.connection.connect,
     answered: Callable[[], Awaitable[None]] | None = None,
 ) -> Wired:
     """A concurrent run hands in its scheduler's connections, ours and the
@@ -191,7 +191,7 @@ def wire(
         await built[0](scope, receive, send)
 
     outgoing = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=our_app))
-    fakes = mor.fakes.app.make_app(
+    fakes = mor.dev_vendors.app.make_app(
         database_url, open_at_fakes, outgoing, clock, time_out_at_once
     )
     app = mor.web.main.make_app(

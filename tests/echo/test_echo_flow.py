@@ -16,6 +16,8 @@ from postgresql_kit.connection import transaction
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
 from mor.db.connect import Connection, connect
+from mor.dev_vendors.echo import make_app
+from mor.dev_vendors.hang import hang_a_minute
 from mor.echo.flow import (
     create_echo_account,
     create_echo_job,
@@ -23,8 +25,6 @@ from mor.echo.flow import (
 )
 from mor.echo.port import EchoProvider
 from mor.echo.records import EchoJobState
-from mor.fakes.echo import make_app
-from mor.fakes.hang import hang_a_minute
 from mor.messaging.worker import drain_once, find_candidates
 from tests.helpers import (
     ENV,

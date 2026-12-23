@@ -21,10 +21,10 @@ from postgresql_kit.connection import transaction
 import mor.payments.flow
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
+from mor.dev_vendors.echo import make_app
+from mor.dev_vendors.hang import hang_a_minute
 from mor.echo.flow import create_echo_account, create_echo_job
 from mor.echo.port import EchoProvider
-from mor.fakes.echo import make_app
-from mor.fakes.hang import hang_a_minute
 from mor.ids import PaymentAttemptId
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName

@@ -1,4 +1,4 @@
-"""Client for the fake carrier (mor.fakes.carrier): its rate call, its
+"""Client for the fake carrier (mor.dev_vendors.carrier): its rate call, its
 labels and its tracking events, shaped like any real provider module: our
 records in, our result union out, never our database.
 
@@ -331,7 +331,7 @@ async def cancel(
 
 SIGNATURE_HEADER = "Carrier-Signature"
 
-# The fake's event codes in our words (`SCRIPTS` in mor.fakes.carrier). Out
+# The fake's event codes in our words (`SCRIPTS` in mor.dev_vendors.carrier). Out
 # for delivery is still in transit; a corrected delivery withdraws one.
 EVENT_KINDS: dict[str, ShipmentEventKind] = {
     "picked_up": ShipmentEventKind.PICKED_UP,

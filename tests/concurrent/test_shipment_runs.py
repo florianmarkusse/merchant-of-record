@@ -48,7 +48,7 @@ from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.checkout import addresses
 from mor.db.connect import Connection, connect
-from mor.fakes.carrier import SCRIPTS, Script
+from mor.dev_vendors.carrier import SCRIPTS, Script
 from mor.ids import (
     CarrierAccountId,
     CarrierCode,

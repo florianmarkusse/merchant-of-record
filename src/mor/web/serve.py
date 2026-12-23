@@ -24,10 +24,10 @@ import uvicorn
 from starlette.applications import Starlette
 from starlette.types import ASGIApp
 
-import mor.fakes.app
-import mor.fakes.connection
+import mor.dev_vendors.app
+import mor.dev_vendors.connection
 from mor.config import Environment, load_settings
-from mor.fakes.hang import hang_a_minute
+from mor.dev_vendors.hang import hang_a_minute
 from mor.web.main import Fakes, make_app
 
 
@@ -53,9 +53,9 @@ def create_app() -> ASGIApp:
     fakes = None
     if settings.environment != Environment.PROD:
         fakes = Fakes(
-            mor.fakes.app.make_app(
+            mor.dev_vendors.app.make_app(
                 settings.database_url,
-                mor.fakes.connection.connect,
+                mor.dev_vendors.connection.connect,
                 outgoing,
                 _now,
                 hang_a_minute,
