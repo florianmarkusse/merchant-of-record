@@ -5,14 +5,13 @@ import asyncio
 import httpx2
 
 from mor.dev_vendors.echo import make_app
-from mor.dev_vendors.hang import hang_a_minute
-from tests.helpers import NO_HTTP
+from tests.helpers import NO_HTTP, never_answer
 
 
 def _client(database_url: str) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(
         transport=httpx2.ASGITransport(
-            app=make_app(database_url, NO_HTTP, hang_a_minute)
+            app=make_app(database_url, NO_HTTP, never_answer)
         ),
         base_url="http://fake",
     )

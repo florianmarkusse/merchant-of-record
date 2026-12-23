@@ -262,19 +262,21 @@ async def post_address(
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
-        session = await session_by_id(conn, session_id)
-        if session is None:
-            return NOT_FOUND
-        if _over(session, now):
-            return RedirectResponse(session.cancel_url, status_code=303)
-        market = await market_in_force(conn)
-        if market is None:
-            return Response("Checkout is not available right now.", status_code=503)
-        parsed = parse_address(values, countries_for(market, session, now))
-        if isinstance(parsed, dict):
-            view = await _view(conn, settings, session, market, now, "", values, parsed)
-            return HTMLResponse(render_buyer_page(view).markup, status_code=400)
         async with transaction(conn):
+            session = await session_by_id(conn, session_id)
+            if session is None:
+                return NOT_FOUND
+            if _over(session, now):
+                return RedirectResponse(session.cancel_url, status_code=303)
+            market = await market_in_force(conn)
+            if market is None:
+                return Response("Checkout is not available right now.", status_code=503)
+            parsed = parse_address(values, countries_for(market, session, now))
+            if isinstance(parsed, dict):
+                view = await _view(
+                    conn, settings, session, market, now, "", values, parsed
+                )
+                return HTMLResponse(render_buyer_page(view).markup, status_code=400)
             # A refusal comes before its first write.
             result = await submit_address(
                 conn, session_id, parsed, settings.environment, now, rng

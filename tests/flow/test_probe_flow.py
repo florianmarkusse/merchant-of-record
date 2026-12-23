@@ -13,7 +13,6 @@ machine owns one event loop and runs our async steps on it.
 """
 
 import asyncio
-import os
 import random
 import uuid
 from collections.abc import Coroutine
@@ -44,6 +43,7 @@ from mor.messaging.store import append_fact
 from mor.messaging.worker import find_candidates, handle_delivery, run_one
 from mor.probe.flow import start_probe
 from mor.probe.records import ProbeState
+from tests.budget import Profile, examples
 from tests.flow.run_rng import run_rngs
 from tests.helpers import ENV, NO_HTTP, TEST_URL, crash, empty_tables, local_consumer
 from tests.run_clock import RUN_START, check_moments
@@ -318,15 +318,11 @@ class ProbeFlow(RuleBasedStateMachine):
         await replay_postgresql.trace_state_async(self.worker)
 
 
-def _examples() -> int:
-    # Each example is up to 50 database steps: a few dozen in the normal
-    # run, the soak profile's full budget otherwise.
-    if os.environ.get("HYPOTHESIS_PROFILE", "dev") == "dev":
-        return 100
-    return settings().max_examples
-
-
 def test_probe_flow_survives_any_order_of_steps_crashes_and_repeats(
     migrated_test_database: str,
+    hypothesis_profile: Profile,
 ) -> None:
-    replay.run_machine(ProbeFlow, settings(max_examples=_examples(), deadline=None))
+    replay.run_machine(
+        ProbeFlow,
+        settings(max_examples=examples(hypothesis_profile, 100), deadline=None),
+    )

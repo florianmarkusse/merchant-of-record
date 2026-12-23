@@ -19,7 +19,6 @@ session is still quoting, and no delivery is open.
 """
 
 import asyncio
-import os
 import random
 from collections.abc import Coroutine
 from datetime import timedelta
@@ -73,6 +72,7 @@ from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import session_public_id
+from tests.budget import Profile, examples
 from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
@@ -547,13 +547,11 @@ class QuoteFlow(RuleBasedStateMachine):
         await replay_postgresql.trace_state_async(self.worker)
 
 
-def _examples() -> int:
-    if os.environ.get("HYPOTHESIS_PROFILE", "dev") == "dev":
-        return 30
-    return settings().max_examples
-
-
 def test_quotes_survive_faults_crashes_double_submits_and_deadlines(
     migrated_test_database: str,
+    hypothesis_profile: Profile,
 ) -> None:
-    replay.run_machine(QuoteFlow, settings(max_examples=_examples(), deadline=None))
+    replay.run_machine(
+        QuoteFlow,
+        settings(max_examples=examples(hypothesis_profile, 30), deadline=None),
+    )

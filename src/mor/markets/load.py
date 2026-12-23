@@ -14,6 +14,7 @@ import asyncio
 import os
 import random
 import sys
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.config import load_settings
-from mor.db.connect import connect
+from mor.db.connect import Connection, connect
 from mor.markets.changes import describe_changes
 from mor.markets.records import MarketSet
 from mor.markets.source import error_text, parse, read_texts
@@ -63,6 +64,22 @@ async def git_version(directory: Path) -> str:
     return f"{commit}+uncommitted" if changes else commit
 
 
+@dataclass(frozen=True)
+class _Changes:
+    """What a load would change against the one in force, if there is one."""
+
+    lines: list[str]
+    had_previous: bool
+
+
+async def _changes(conn: Connection, market: MarketSet) -> _Changes:
+    previous = await latest_load(conn)
+    old: MarketSet | None = None
+    if previous is not None:
+        old = await read_market(conn, previous.id)
+    return _Changes(describe_changes(old, market), previous is not None)
+
+
 async def _main(directory: Path, write: bool) -> int:
     texts = read_texts(directory)
     if isinstance(texts, list):
@@ -77,17 +94,13 @@ async def _main(directory: Path, write: bool) -> int:
         return 1
     settings = load_settings(os.environ)
     async with await connect(settings.database_url) as conn:
-        previous = await latest_load(conn)
-        old: MarketSet | None = None
-        if previous is not None:
-            old = await read_market(conn, previous.id)
-        changes = describe_changes(old, market)
         if not write:
-            _print_changes(changes, previous is not None)
+            _print_changes(await _changes(conn, market))
             print("dry run: run again with --write to load")
             return 0
         version = await git_version(directory)
         async with transaction(conn):
+            changes = await _changes(conn, market)
             result = await load_market(
                 conn, market, version, LOADER, datetime.now(UTC), random.SystemRandom()
             )
@@ -95,15 +108,15 @@ async def _main(directory: Path, write: bool) -> int:
         case Unchanged(load_id=load_id):
             print(f"unchanged: load {load_id} already holds these files")
         case Loaded(load_id=load_id):
-            _print_changes(changes, previous is not None)
+            _print_changes(changes)
             print(f"wrote load {load_id}")
     return 0
 
 
-def _print_changes(changes: list[str], had_previous: bool) -> None:
-    if not changes and had_previous:
+def _print_changes(changes: _Changes) -> None:
+    if not changes.lines and changes.had_previous:
         print("no changes against the load in force")
-    for line in changes:
+    for line in changes.lines:
         print(line)
 
 

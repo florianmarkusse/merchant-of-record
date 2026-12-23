@@ -27,7 +27,6 @@ Each run's reach is recorded (reach.py).
 """
 
 import asyncio
-import os
 import random
 from collections import Counter
 from collections.abc import Coroutine
@@ -59,6 +58,7 @@ from mor.messaging.routing import Effect, Local, consumer_kind
 from mor.messaging.worker import find_candidates, run_one
 from mor.payments.flow import Paying, pay, pay_another_way
 from mor.psp.port import CaptureMode, StatusMode
+from tests.budget import Profile, examples
 from tests.flow import reach
 from tests.flow.payment_checks import (
     catch_up,
@@ -496,15 +496,13 @@ class PaymentFlow(RuleBasedStateMachine):
         await replay_postgresql.trace_state_async(self.worker)
 
 
-def _examples() -> int:
-    if os.environ.get("HYPOTHESIS_PROFILE", "dev") == "dev":
-        return 30
-    return settings().max_examples
-
-
 def test_payments_survive_faults_crashes_double_submits_and_deadlines(
     migrated_test_database: str,
+    hypothesis_profile: Profile,
 ) -> None:
     TALLY.clear()
-    replay.run_machine(PaymentFlow, settings(max_examples=_examples(), deadline=None))
+    replay.run_machine(
+        PaymentFlow,
+        settings(max_examples=examples(hypothesis_profile, 30), deadline=None),
+    )
     reach.finish("payment-flow", MILESTONES, TALLY)

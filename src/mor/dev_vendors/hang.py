@@ -6,8 +6,9 @@ races a wall clock: a call that merely ran slow once (a stalled event loop)
 must not turn into a timeout that its replay does not see (20-Nov-2026 soak,
 `FlakyStrategyDefinition`)."""
 
-import asyncio
 from collections.abc import Awaitable, Callable
+
+from conventions_core.backoff import Sleep
 
 
 type Hang = Callable[[], Awaitable[None]]
@@ -16,5 +17,5 @@ type Hang = Callable[[], Awaitable[None]]
 HANG_SECONDS = 60
 
 
-async def hang_a_minute() -> None:
-    await asyncio.sleep(HANG_SECONDS)
+async def hang_a_minute(sleep: Sleep) -> None:
+    await sleep(HANG_SECONDS)

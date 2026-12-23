@@ -8,8 +8,6 @@ no-referrer` (no link out may hand it to another site), and pages are
 neither indexed nor cached. The address is personal data: never logged.
 """
 
-import asyncio
-
 from postgresql_kit.connection import Connect
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
@@ -114,7 +112,7 @@ async def invoice_pdf_route(
         tax_invoice = await invoice_for_order(conn, order.id)
     if tax_invoice is None:
         return _not_found()
-    pdf = await asyncio.to_thread(invoice_pdf, tax_invoice)
+    pdf = await invoice_pdf(invoice_document(tax_invoice, True).markup)
     return Response(
         pdf,
         media_type="application/pdf",

@@ -62,6 +62,9 @@ testpaths = ["tests"]
 # forced seed also turns Hypothesis's example database off: a failure comes
 # back by its seed or its @reproduce_failure blob.
 addopts = ["--import-mode=importlib", "--hypothesis-seed=0"]
+# Every test fails on a thread started outside the allowed callers
+# (fuzz_check.thread_audit; each conftest lists them).
+usefixtures = ["no_thread_starts"]
 # So tests import shared helpers as `tests.helpers`.
 pythonpath = ["."]
 
@@ -109,22 +112,29 @@ postgresql-test-kit = { path = "/home/florian/Desktop/conventions/postgresql-tes
 [tool.conventions]
 candidates = [
     "dataclass-projections",
+    "environment-only-at-entry-points",
     "fromisoformat-only-in-dates",
     "html-response-takes-html-markup",
     "isoformat-only-in-dates",
     "no-any-annotation",
     "no-fake-in-src",
+    "no-thread-start",
     "one-database-connect",
     "one-json-reader",
     "one-json-writer",
     "one-postgresql-connect",
+    "reads-inside-transaction",
     "rows-converted-in-persistence",
+    "sleep-only-at-entry-points",
     "subprocess-through-asyncio",
+    "thread-audit-loaded",
     "typed-codes",
     "waits-through-tasks",
 ]
 # Where a process step reads the clock and makes its random source, once,
-# and passes them down (the conventions' fuzzing.md, One Clock).
+# and passes them down (the conventions' fuzzing.md, One Clock). A test run reads
+# its environment in its conftest and in the cluster module, which also runs on
+# its own.
 entry-points = [
     "scripts/markets.py",
     "src/mor/db/migrate.py",
@@ -135,6 +145,9 @@ entry-points = [
     "src/mor/probe/__main__.py",
     "src/mor/seed.py",
     "src/mor/web/serve.py",
+    "tests/cluster.py",
+    "tests/conftest.py",
+    "tests_browser/conftest.py",
 ]
 # Where a transaction opens around what belongs together: the handlers, the
 # fakes' handlers, the command-line mains, the worker and `run_steps`, the
@@ -197,6 +210,9 @@ postgresql-connections-are-autocommit = [
 # scripts/ lies outside pyright's run, so its fallback is its only
 # exhaustiveness check: exempt for good.
 no-assert-never-fallback = ["scripts/markets.py"]
+environment-only-at-entry-points = [
+    "tests/flow/test_echo_flow_fuzz.py", # goes with the echo flow (6c)
+]
 no-fake-in-src = [
     "src/mor/echo/fake_client.py", # goes with the echo flow (6c)
 ]

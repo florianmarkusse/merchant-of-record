@@ -8,7 +8,6 @@ that lock keeps from echoing the probe twice.
 """
 
 import asyncio
-import os
 import random
 from collections import Counter
 from collections.abc import Iterator
@@ -25,6 +24,7 @@ from mor.db.connect import connect
 from mor.messaging.facts import ProbeStartedV1
 from mor.messaging.store import append_fact
 from mor.probe.flow import start_probe
+from tests.budget import Profile, examples
 from tests.concurrent.run import seeded
 from tests.flow import reach
 from tests.helpers import NO_HTTP, advisory_locks_held, count_rows, empty_tables
@@ -110,18 +110,13 @@ def _paused(steps: list[str]) -> bool:
     return False
 
 
-def _examples() -> int:
-    if os.environ.get("HYPOTHESIS_PROFILE", "dev") == "dev":
-        return 40
-    return settings().max_examples
-
-
 def test_two_workers_finish_every_probe_once_in_any_order(
     migrated_test_database: str,
+    hypothesis_profile: Profile,
 ) -> None:
     tally: Counter[str] = Counter()
 
-    @settings(max_examples=_examples())
+    @settings(max_examples=examples(hypothesis_profile, 40))
     @given(
         facts=strategies.lists(strategies.integers(1, 2), min_size=1, max_size=2),
         seed=strategies.integers(0, 2**32 - 1),

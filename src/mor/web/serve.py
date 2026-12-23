@@ -10,6 +10,7 @@ changes (`--reload`, which needs the app as a factory it imports by name);
 a reload does not migrate, load markets or seed.
 """
 
+import asyncio
 import os
 import random
 from collections.abc import AsyncGenerator
@@ -45,6 +46,10 @@ def _rng() -> random.Random:
     return random.SystemRandom()
 
 
+async def _hang() -> None:
+    await hang_a_minute(asyncio.sleep)
+
+
 def create_app() -> ASGIApp:
     """uvicorn's app factory: settings from the environment, and the
     outgoing client closed when the app shuts down."""
@@ -58,7 +63,7 @@ def create_app() -> ASGIApp:
                 mor.dev_vendors.connection.connect,
                 outgoing,
                 _now,
-                hang_a_minute,
+                _hang,
             ),
             outgoing,
         )

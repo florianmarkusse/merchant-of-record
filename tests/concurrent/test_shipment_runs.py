@@ -28,7 +28,6 @@ unique violation raises) and no advisory lock held.
 """
 
 import asyncio
-import os
 import random
 from collections import Counter
 from collections.abc import Sequence
@@ -66,6 +65,7 @@ from mor.psp.port import CaptureMode, StatusMode
 from mor.seed import carrier_flavour
 from mor.shipments.flow import book_again
 from mor.shipments.inbound import store_inbox
+from tests.budget import Profile, examples
 from tests.concurrent.run import (
     Run,
     answered,
@@ -799,14 +799,9 @@ async def _one_run(seed: int) -> ShipmentRun:
         await wired.control.aclose()
 
 
-def _examples() -> int:
-    if os.environ.get("HYPOTHESIS_PROFILE", "dev") == "dev":
-        return 20
-    return settings().max_examples
-
-
 def test_shipments_run_concurrently_with_every_label_and_event_once(
     migrated_test_database: str,
+    hypothesis_profile: Profile,
 ) -> None:
     tally: Counter[str] = Counter()
 
@@ -815,7 +810,7 @@ def test_shipments_run_concurrently_with_every_label_and_event_once(
     # actions is much like it. A smaller seed is no simpler run, so nothing
     # shrinks; a failing seed goes into `@example`.
     @settings(
-        max_examples=_examples(),
+        max_examples=examples(hypothesis_profile, 20),
         phases=[Phase.explicit, Phase.reuse, Phase.generate],
     )
     @given(seed=strategies.integers(0, 2**32 - 1))

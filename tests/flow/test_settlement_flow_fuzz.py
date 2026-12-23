@@ -38,7 +38,6 @@ elsewhere.
 """
 
 import asyncio
-import os
 import random
 from collections import Counter
 from collections.abc import Coroutine
@@ -85,6 +84,7 @@ from mor.payments.flow import Paying, pay
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from mor.settlement.fetch import start_settlement_reading
+from tests.budget import Profile, examples
 from tests.flow import reach
 from tests.flow.payment_checks import (
     Handled,
@@ -962,17 +962,13 @@ class SettlementFlow(RuleBasedStateMachine):
         await replay_postgresql.trace_state_async(self.worker)
 
 
-def _examples() -> int:
-    if os.environ.get("HYPOTHESIS_PROFILE", "dev") == "dev":
-        return 30
-    return settings().max_examples
-
-
 def test_settlement_books_each_line_once_through_crashes_and_faults(
     migrated_test_database: str,
+    hypothesis_profile: Profile,
 ) -> None:
     TALLY.clear()
     replay.run_machine(
-        SettlementFlow, settings(max_examples=_examples(), deadline=None)
+        SettlementFlow,
+        settings(max_examples=examples(hypothesis_profile, 30), deadline=None),
     )
     reach.finish("settlement-flow", MILESTONES, TALLY)

@@ -37,7 +37,6 @@ shipment, and under pushes every other label's event is kept unmatched.
 """
 
 import asyncio
-import os
 import random
 from collections import Counter
 from collections.abc import Coroutine
@@ -75,6 +74,7 @@ from mor.psp.port import CaptureMode, StatusMode
 from mor.seed import carrier_flavour
 from mor.shipments.flow import book_again
 from mor.shipments.inbound import store_inbox
+from tests.budget import Profile, examples
 from tests.flow import reach
 from tests.flow.label_checks import check_labels, label_counts
 from tests.flow.payment_checks import (
@@ -880,15 +880,13 @@ class ShipmentFlow(RuleBasedStateMachine):
         await replay_postgresql.trace_state_async(self.worker)
 
 
-def _examples() -> int:
-    if os.environ.get("HYPOTHESIS_PROFILE", "dev") == "dev":
-        return 30
-    return settings().max_examples
-
-
 def test_every_paid_order_gets_one_label_and_its_events_through_faults_and_crashes(
     migrated_test_database: str,
+    hypothesis_profile: Profile,
 ) -> None:
     TALLY.clear()
-    replay.run_machine(ShipmentFlow, settings(max_examples=_examples(), deadline=None))
+    replay.run_machine(
+        ShipmentFlow,
+        settings(max_examples=examples(hypothesis_profile, 30), deadline=None),
+    )
     reach.finish("shipment-flow", MILESTONES, TALLY)

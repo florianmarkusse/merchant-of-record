@@ -50,6 +50,9 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   from a sequence; and a trigger for each row only checks and raises. A
   change to the prover is made in the conventions, with its case in their
   `tests/test_proof.py`.
+- A test's example budget is `tests.budget.examples(hypothesis_profile, n)`,
+  the fixture from `tests/conftest.py`: no test reads the environment. A
+  thread started in a test fails it (`fuzz_check.thread_audit`).
 - A flow with a layer 2 machine that moves money or calls a vendor also
   gets a concurrent run in `tests/concurrent/` and its soak target
   (`docs/plan-architecture.md` §10, layer 3), on the shared scheduler:

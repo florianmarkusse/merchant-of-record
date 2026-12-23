@@ -9,7 +9,6 @@
 The runs of whole flows are in `tests/concurrent/`.
 """
 
-import asyncio
 import random
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
@@ -34,8 +33,9 @@ async def until_blocked[T](
     observer: Connection, waiting: Connection, step: Handle[T]
 ) -> None:
     """Until `step`, on the connection `waiting`, waits on a lock. The count
-    only ends a test whose step stands still elsewhere."""
-    for _ in range(1000):
+    only ends a test whose step stands still elsewhere; each look is a round
+    trip, in which the step runs on."""
+    for _ in range(100_000):
         blocked = await one_value(
             observer,
             "SELECT cardinality(pg_blocking_pids(%(pid)s)) > 0",
@@ -47,7 +47,6 @@ async def until_blocked[T](
         if conventions_core.tasks.ended(step):
             conventions_core.tasks.plain_result(step)
             break
-        await asyncio.sleep(0.01)
     raise AssertionError("the second step never waited for the first")
 
 

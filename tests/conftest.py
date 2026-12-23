@@ -15,16 +15,30 @@ from mor.config import Environment
 from mor.db.connect import connect
 from mor.db.migrate import migrate
 from mor.dev_vendors.migrate import migrate_fakes
+from tests.budget import Profile
 from tests.cluster import (
     SCRATCH_DB,
     SUITE_LOCK,
     SUITE_LOCK_BASE,
     TEST_DB,
+    WORKER,
     ensure_cluster,
     only_run,
 )
 from tests.helpers import SCRATCH_URL, TEST_URL, empty_tables
 from tests.run_clock import make_moments_view
+
+
+# Every test fails on a thread started outside `thread_audit_allowed`
+# (fuzzing.md, Checks).
+pytest_plugins = ["fuzz_check.thread_audit"]
+
+
+@pytest.fixture(scope="session")
+def thread_audit_allowed() -> frozenset[str]:
+    """typed-checks runs mypy, whose parser always starts a thread pool. No code
+    of ours starts a thread."""
+    return frozenset({"mypy"})
 
 
 # Hypothesis profiles (plan-architecture.md §10). "dev" is the small budget
@@ -64,7 +78,24 @@ settings.register_profile(
     suppress_health_check=UNTIMED,
     print_blob=True,
 )
-settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "dev"))
+
+
+def _profile(name: str) -> Profile:
+    match name:
+        case "dev" | "soak" | "replay":
+            return name
+        case _:
+            raise AssertionError(f"no HYPOTHESIS_PROFILE {name!r}")
+
+
+PROFILE = _profile(os.environ.get("HYPOTHESIS_PROFILE", "dev"))
+settings.load_profile(PROFILE)
+
+
+@pytest.fixture(scope="session")
+def hypothesis_profile() -> Profile:
+    """For `tests.budget.examples`."""
+    return PROFILE
 
 
 @pytest.fixture
@@ -91,10 +122,9 @@ async def _migrate_test_database() -> None:
 def test_cluster(request: pytest.FixtureRequest) -> Iterator[None]:
     """The checkout's cluster, started, and held by this worker until it ends:
     two runs on the same database would empty each other's tables."""
-    worker = os.environ.get("PYTEST_XDIST_WORKER", "")
-    if worker:
-        assert TEST_DB == f"mor_test_{worker}"
-        assert SCRATCH_DB == f"mor_test_migrations_{worker}"
+    if WORKER:
+        assert TEST_DB == f"mor_test_{WORKER}"
+        assert SCRATCH_DB == f"mor_test_migrations_{WORKER}"
         assert SUITE_LOCK != SUITE_LOCK_BASE
     ensure_cluster()
     with only_run(SUITE_LOCK, request.config, databases=(TEST_DB, SCRATCH_DB)):

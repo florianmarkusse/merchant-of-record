@@ -138,7 +138,7 @@ async def drain_once(
     return results
 
 
-async def run_worker(settings: Settings) -> None:
+async def run_worker(settings: Settings, fallback_poll: timedelta) -> None:
     """Drain until nothing runs, then wait for a notification, the next
     retry or the fallback poll. Runs until cancelled or killed: a step in
     flight rolls back, and its advisory lock goes with the connection."""
@@ -161,7 +161,7 @@ async def run_worker(settings: Settings) -> None:
             if not ran:
                 retry_at = await messaging_kit.postgresql.next_retry_at(conn, now)
                 await messaging_kit.postgresql.wait_for_work(
-                    conn, idle_wait(now, retry_at, FALLBACK_POLL)
+                    conn, idle_wait(now, retry_at, fallback_poll)
                 )
 
 
@@ -173,7 +173,7 @@ def _run(settings: Settings) -> None:
     # 19-Nov-2026). Python's own handler makes SIGINT stop it again.
     signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
-        asyncio.run(run_worker(settings))
+        asyncio.run(run_worker(settings, FALLBACK_POLL))
     except KeyboardInterrupt:  # Ctrl-C, or a reload
         pass
 

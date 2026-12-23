@@ -106,13 +106,13 @@ async def _main(argv: list[str]) -> int:
                     )
             case "key":
                 merchant_id = parse_merchant_id(args.merchant)
-                if (
-                    merchant_id is None
-                    or await read_merchant(conn, merchant_id) is None
-                ):
-                    print(f"no merchant {args.merchant}", file=sys.stderr)
-                    return 1
                 async with transaction(conn):
+                    if (
+                        merchant_id is None
+                        or await read_merchant(conn, merchant_id) is None
+                    ):
+                        print(f"no merchant {args.merchant}", file=sys.stderr)
+                        return 1
                     new = await create_api_key(
                         conn, merchant_id, key_env(settings.environment), now, rng
                     )
@@ -140,35 +140,35 @@ async def _main(argv: list[str]) -> int:
                 print(f"{args.merchant} kyb {state}")
             case "ship-from":
                 merchant_id = parse_merchant_id(args.merchant)
-                if (
-                    merchant_id is None
-                    or await read_merchant(conn, merchant_id) is None
-                ):
-                    print(f"no merchant {args.merchant}", file=sys.stderr)
-                    return 1
-                market = await market_in_force(conn)
-                if market is None:
-                    print("no market data loaded", file=sys.stderr)
-                    return 1
-                parsed = parse_address(
-                    {
-                        addresses.NAME: args.name,
-                        addresses.EMAIL: args.email,
-                        addresses.PHONE: args.phone,
-                        addresses.LINE1: args.line1,
-                        addresses.LINE2: args.line2,
-                        addresses.CITY: args.city,
-                        addresses.REGION: args.region,
-                        addresses.POSTCODE: args.postcode,
-                        addresses.COUNTRY: args.country,
-                    },
-                    ship_from_countries(market),
-                )
-                if not isinstance(parsed, Address):
-                    for field, problem in sorted(parsed.items()):
-                        print(f"{field}: {problem}", file=sys.stderr)
-                    return 1
                 async with transaction(conn):
+                    if (
+                        merchant_id is None
+                        or await read_merchant(conn, merchant_id) is None
+                    ):
+                        print(f"no merchant {args.merchant}", file=sys.stderr)
+                        return 1
+                    market = await market_in_force(conn)
+                    if market is None:
+                        print("no market data loaded", file=sys.stderr)
+                        return 1
+                    parsed = parse_address(
+                        {
+                            addresses.NAME: args.name,
+                            addresses.EMAIL: args.email,
+                            addresses.PHONE: args.phone,
+                            addresses.LINE1: args.line1,
+                            addresses.LINE2: args.line2,
+                            addresses.CITY: args.city,
+                            addresses.REGION: args.region,
+                            addresses.POSTCODE: args.postcode,
+                            addresses.COUNTRY: args.country,
+                        },
+                        ship_from_countries(market),
+                    )
+                    if not isinstance(parsed, Address):
+                        for field, problem in sorted(parsed.items()):
+                            print(f"{field}: {problem}", file=sys.stderr)
+                        return 1
                     await set_ship_from(conn, merchant_id, parsed, OPERATOR, now, rng)
                 print(f"{args.merchant} ships from {parsed.city}, {parsed.country}")
             case _:

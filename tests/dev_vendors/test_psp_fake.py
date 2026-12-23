@@ -10,9 +10,8 @@ from postgresql_kit.rows import one_value
 
 import mor.dev_vendors.connection
 from mor.db.connect import connect
-from mor.dev_vendors.hang import hang_a_minute
 from mor.dev_vendors.psp import make_app
-from tests.helpers import NO_HTTP
+from tests.helpers import NO_HTTP, never_answer
 
 
 NOW = datetime(2026, 11, 25, 9, 30, tzinfo=UTC)
@@ -26,7 +25,7 @@ def _client(database_url: str) -> httpx2.AsyncClient:
                 mor.dev_vendors.connection.connect,
                 NO_HTTP,
                 lambda: NOW,
-                hang_a_minute,
+                never_answer,
             )
         ),
         base_url="http://fake",
@@ -115,7 +114,7 @@ def test_a_push_goes_out_once_its_news_is_committed(database_url: str) -> None:
             mor.dev_vendors.connection.connect,
             outgoing,
             lambda: NOW,
-            hang_a_minute,
+            never_answer,
         )
         async with (
             outgoing,

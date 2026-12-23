@@ -1158,22 +1158,23 @@ async def handle_redeliver(
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn:
-        webhook = await _webhook(conn, flavour, account)
-        if webhook is None:
-            return _error(409, "not_subscribed")
-        async with conn.cursor(row_factory=class_row(_EventRow)) as cur:
-            await cur.execute(
-                f"""
-                SELECT {TRACK_EVENT_COLUMNS}
-                FROM carrier_track_event e
-                JOIN carrier_shipment s USING (tracking_number)
-                WHERE s.flavour = %(flavour)s AND s.account = %(account)s
-                  AND (%(all_events)s OR e.push = 'failed')
-                ORDER BY e.seq DESC
-                """,
-                {"flavour": flavour, "account": account, "all_events": asked.all},
-            )
-            rows = await cur.fetchall()
+        async with transaction(conn):
+            webhook = await _webhook(conn, flavour, account)
+            if webhook is None:
+                return _error(409, "not_subscribed")
+            async with conn.cursor(row_factory=class_row(_EventRow)) as cur:
+                await cur.execute(
+                    f"""
+                    SELECT {TRACK_EVENT_COLUMNS}
+                    FROM carrier_track_event e
+                    JOIN carrier_shipment s USING (tracking_number)
+                    WHERE s.flavour = %(flavour)s AND s.account = %(account)s
+                      AND (%(all_events)s OR e.push = 'failed')
+                    ORDER BY e.seq DESC
+                    """,
+                    {"flavour": flavour, "account": account, "all_events": asked.all},
+                )
+                rows = await cur.fetchall()
         delivered = 0
         # Newest first: an older event arrives after a newer one.
         for row in rows:

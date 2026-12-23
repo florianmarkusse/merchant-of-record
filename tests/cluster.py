@@ -34,19 +34,21 @@ CHECKOUT = Path(__file__).resolve().parent.parent
 DATA = CHECKOUT / ".pgtest"
 SOCKETS = test_cluster.socket_dir(CHECKOUT, Path(os.environ["XDG_RUNTIME_DIR"]))
 
+# This process's name under pytest-xdist, empty in a single-process run.
+WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")
+
 DatabaseName = NewType("DatabaseName", str)
 
 type TestDatabase = Literal["mor_test", "mor_test_migrations", "mor_smoke"]
 
 
-def worker_db(base: TestDatabase, worker: str | None = None) -> DatabaseName:
-    """Per-worker database name under pytest-xdist (`PYTEST_XDIST_WORKER`), or
-    `base` in a single-process run."""
-    active = os.environ.get("PYTEST_XDIST_WORKER", "") if worker is None else worker
-    if not active:
+def worker_db(base: TestDatabase, worker: str) -> DatabaseName:
+    """Per-worker database name under pytest-xdist, or `base` in a
+    single-process run."""
+    if not worker:
         return DatabaseName(base)
-    assert re.fullmatch(r"[A-Za-z0-9_]+", active), f"invalid worker id: {active!r}"
-    return DatabaseName(f"{base}_{active}")
+    assert re.fullmatch(r"[A-Za-z0-9_]+", worker), f"invalid worker id: {worker!r}"
+    return DatabaseName(f"{base}_{worker}")
 
 
 def url(database: DatabaseName) -> str:
@@ -72,23 +74,20 @@ SUITE_LOCK_BASE: RunLock = 7_201_100_101  # mor_test, mor_test_migrations
 SMOKE_LOCK_BASE: RunLock = 7_201_100_102  # mor_smoke
 
 
-def worker_lock(
-    base_lock: RunLock, db_name: DatabaseName, worker: str | None = None
-) -> int:
+def worker_lock(base_lock: RunLock, db_name: DatabaseName, worker: str) -> int:
     """Session advisory lock key for `db_name`: `base_lock` in a single-process
     run, or a deterministic positive 56-bit key derived from `db_name` under
     pytest-xdist so workers run concurrently without colliding."""
-    active = os.environ.get("PYTEST_XDIST_WORKER", "") if worker is None else worker
-    if not active:
+    if not worker:
         return base_lock
     return int.from_bytes(hashlib.sha256(db_name.encode()).digest()[:7], "big")
 
 
-TEST_DB = worker_db("mor_test")
-SCRATCH_DB = worker_db("mor_test_migrations")
-SMOKE_DB = worker_db("mor_smoke")
-SUITE_LOCK: int = worker_lock(SUITE_LOCK_BASE, TEST_DB)
-SMOKE_LOCK: int = worker_lock(SMOKE_LOCK_BASE, SMOKE_DB)
+TEST_DB = worker_db("mor_test", WORKER)
+SCRATCH_DB = worker_db("mor_test_migrations", WORKER)
+SMOKE_DB = worker_db("mor_smoke", WORKER)
+SUITE_LOCK: int = worker_lock(SUITE_LOCK_BASE, TEST_DB, WORKER)
+SMOKE_LOCK: int = worker_lock(SMOKE_LOCK_BASE, SMOKE_DB, WORKER)
 
 
 def _postmaster() -> int | None:

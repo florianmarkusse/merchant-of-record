@@ -679,7 +679,8 @@ async def _push_event(
 ) -> Push:
     """Sends a committed event, outside any transaction, so no lock is held
     while our app answers, and records how it went."""
-    webhook = await _webhook(conn, account)
+    async with transaction(conn):
+        webhook = await _webhook(conn, account)
     if webhook is None:
         return "not_subscribed"
     push = await _push(webhook, event, how, outgoing)

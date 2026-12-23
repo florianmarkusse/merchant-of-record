@@ -24,6 +24,16 @@ from postgresql_kit.administration import replace_database
 import tests.cluster
 
 
+# Every test fails on a thread started outside `thread_audit_allowed`
+# (fuzzing.md, Checks).
+pytest_plugins = ["fuzz_check.thread_audit"]
+
+
+@pytest.fixture(scope="session")
+def thread_audit_allowed() -> frozenset[str]:
+    return frozenset()
+
+
 REPO = Path(__file__).resolve().parent.parent
 SMOKE_DB = tests.cluster.SMOKE_DB
 DATABASE_URL = tests.cluster.url(SMOKE_DB)

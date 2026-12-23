@@ -1,15 +1,15 @@
-import asyncio
 import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, LiteralString
 
+import conventions_core.tasks
 import httpx2
 import postgresql_kit.connection
 import psycopg
 from postgresql_kit.connection import Connect, transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import has_row, one_value
 from postgresql_test_kit.reset import reset_async
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -146,8 +146,15 @@ async def time_out_at_once() -> None:
     the work is done and the call ends as a timeout now, not after a wall
     clock ran out (`mor.dev_vendors.hang`). Our clients take a transport timeout
     and their own `asyncio.timeout` alike as "no answer"; the tests that
-    build a fake by hand keep the real hang for the latter."""
+    build a fake by hand take `never_answer` for the latter."""
     raise httpx2.ReadTimeout("the fake vendor hung: timed out at once")
+
+
+async def never_answer() -> None:
+    """A fake vendor's hang that only the caller's own timeout ends."""
+    tasks = conventions_core.tasks.plain()
+    never = conventions_core.tasks.new_signal()
+    await tasks["wait_any"]("an answer that never comes", [never])
 
 
 # Every vendor account's timeout under `wire()`. No call ever needs it (a
@@ -224,14 +231,16 @@ async def crash(conn: psycopg.AsyncConnection[tuple[object, ...]]) -> None:
     pid = conn.info.backend_pid
     await conn.close()
     async with await postgresql_kit.connection.connect(TEST_URL) as probe:
-        for _ in range(500):
-            cur = await probe.execute(
-                "SELECT 1 FROM pg_stat_activity WHERE pid = %s", (pid,)
+        # Only ends a test whose process never does.
+        for _ in range(100_000):
+            alive = await has_row(
+                probe,
+                "SELECT 1 FROM pg_stat_activity WHERE pid = %(pid)s",
+                {"pid": pid},
             )
-            if await cur.fetchone() is None:
+            if not alive:
                 return
-            await asyncio.sleep(0.01)
-    raise AssertionError(f"backend {pid} still alive 5 s after close")
+    raise AssertionError(f"backend {pid} still alive long after close")
 
 
 async def crash_around_a_call(

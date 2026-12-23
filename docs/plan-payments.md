@@ -392,8 +392,9 @@ uses.
 
 **Rendering.** One function draws the invoice body from the rows;
 the page wraps it in the site layout, the PDF wraps it in a print
-stylesheet (`static/css/invoice.css`) and goes through WeasyPrint in
-`asyncio.to_thread` (rendering blocks). WeasyPrint gets a URL fetcher
+stylesheet (`static/css/invoice.css`) and goes through WeasyPrint in a
+child process (`mor.web.invoice_pdf`): rendering blocks, and no thread
+may start (`plan-conventions.md`, D3). WeasyPrint gets a URL fetcher
 that refuses everything, so nothing in an invoice can make the server
 fetch a URL. WeasyPrint (BSD-3-Clause) needs Pango from the system:
 installed on this laptop, and a line in the deploy script for the server.

@@ -18,7 +18,6 @@ After draining with faults off: no request is still open.
 """
 
 import asyncio
-import os
 import random
 import uuid
 from collections.abc import Coroutine
@@ -61,6 +60,7 @@ from mor.messaging.facts import AggregateType
 from mor.messaging.routing import ConsumerName, Effect, consumer_kind
 from mor.messaging.worker import find_candidates, run_one
 from mor.provider_accounts import ProviderAccountKind
+from tests.budget import Profile, examples
 from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
@@ -468,15 +468,11 @@ class ShippingPriceFlow(RuleBasedStateMachine):
         await replay_postgresql.trace_state_async(self.worker)
 
 
-def _examples() -> int:
-    if os.environ.get("HYPOTHESIS_PROFILE", "dev") == "dev":
-        return 30
-    return settings().max_examples
-
-
 def test_shipping_prices_survive_faults_crashes_expiry_and_lost_answers(
     migrated_test_database: str,
+    hypothesis_profile: Profile,
 ) -> None:
     replay.run_machine(
-        ShippingPriceFlow, settings(max_examples=_examples(), deadline=None)
+        ShippingPriceFlow,
+        settings(max_examples=examples(hypothesis_profile, 30), deadline=None),
     )

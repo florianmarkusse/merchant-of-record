@@ -283,11 +283,11 @@ async def handle_destination(
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
     async with await open_connection(database_url) as conn:
-        currency = await _account_currency(conn, account)
-        if currency is None:
-            return _error(404, "unknown_account")
         try:
             async with transaction(conn):
+                currency = await _account_currency(conn, account)
+                if currency is None:
+                    return _error(404, "unknown_account")
                 await conn.execute(
                     """
                     INSERT INTO bank_fake_destination
@@ -422,10 +422,10 @@ async def handle_list(
     account = request.path_params["account"]
     after = request.query_params.get("pageKey", "0")
     async with await open_connection(database_url) as conn:
-        currency = await _account_currency(conn, account)
-        if currency is None:
-            return _error(404, "unknown_account")
         async with transaction(conn):
+            currency = await _account_currency(conn, account)
+            if currency is None:
+                return _error(404, "unknown_account")
             scripted = await fetch_all(
                 conn,
                 "DELETE FROM bank_fake_scripted WHERE account = %(account)s"

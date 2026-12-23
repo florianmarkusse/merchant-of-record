@@ -123,9 +123,12 @@ async def create_checkout_session(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    async with await connect(
-        settings.database_url, open_connection=open_connection
-    ) as conn:
+    # A slow sender must not hold the transaction open.
+    raw = await request.body()
+    async with (
+        await connect(settings.database_url, open_connection=open_connection) as conn,
+        transaction(conn) as tx,
+    ):
         auth = await _authenticated(conn, request, settings)
         if auth is None:
             return error_response(AUTH_FAILED)
@@ -139,44 +142,43 @@ async def create_checkout_session(
                     message="send an Idempotency-Key header of 1 to 255 characters",
                 )
             )
-        decoded = decode(await request.body(), SessionIn)
+        decoded = decode(raw, SessionIn)
         if isinstance(decoded, ApiError):
             return error_response(decoded)
         merchant_id = auth.merchant.id
-        async with transaction(conn) as tx:
-            claim = await claim_key(
-                conn,
-                merchant_id,
-                key,
-                request_sha256("checkout_sessions", decoded),
-                now,
-            )
-            match claim:
-                case Replay(status=status, response=stored):
-                    return json_response(status, stored)
-                case KeyReused():
-                    return error_response(KEY_REUSED)
-                case Claimed():
-                    pass
-            # A refusal from here on rolls the claim back.
-            market = await market_in_force(conn)
-            if market is None:
-                tx.force_rollback = True
-                return error_response(NO_MARKET)
-            if await ship_from_in_force(conn, merchant_id) is None:
-                tx.force_rollback = True
-                return error_response(SHIP_FROM_MISSING)
-            classifications = await classifications_of(
-                conn, merchant_id, line_skus(decoded.lines)
-            )
-            draft = session_draft(market, classifications, decoded)
-            if isinstance(draft, ApiError):
-                tx.force_rollback = True
-                return error_response(draft)
-            actor = Actor(ActorKind.MERCHANT_API_KEY, auth.key_id)
-            session = await create_session(conn, merchant_id, draft, actor, now, rng)
-            body = session_out(session, settings.self_url, None, None, None)
-            await store_response(conn, merchant_id, key, 201, body)
+        claim = await claim_key(
+            conn,
+            merchant_id,
+            key,
+            request_sha256("checkout_sessions", decoded),
+            now,
+        )
+        match claim:
+            case Replay(status=status, response=stored):
+                return json_response(status, stored)
+            case KeyReused():
+                return error_response(KEY_REUSED)
+            case Claimed():
+                pass
+        # A refusal from here on rolls the claim back.
+        market = await market_in_force(conn)
+        if market is None:
+            tx.force_rollback = True
+            return error_response(NO_MARKET)
+        if await ship_from_in_force(conn, merchant_id) is None:
+            tx.force_rollback = True
+            return error_response(SHIP_FROM_MISSING)
+        classifications = await classifications_of(
+            conn, merchant_id, line_skus(decoded.lines)
+        )
+        draft = session_draft(market, classifications, decoded)
+        if isinstance(draft, ApiError):
+            tx.force_rollback = True
+            return error_response(draft)
+        actor = Actor(ActorKind.MERCHANT_API_KEY, auth.key_id)
+        session = await create_session(conn, merchant_id, draft, actor, now, rng)
+        body = session_out(session, settings.self_url, None, None, None)
+        await store_response(conn, merchant_id, key, 201, body)
     return json_response(201, body)
 
 
@@ -302,17 +304,19 @@ async def post_merchant_settings(
 ) -> Response:
     """The merchant's own settings (docs/plan-payments.md §6). No
     Idempotency-Key: setting the same values again changes nothing."""
+    # A slow sender must not hold the transaction open.
+    raw = await request.body()
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
-        auth = await _authenticated(conn, request, settings)
-        if auth is None:
-            return error_response(AUTH_FAILED)
-        decoded = decode(await request.body(), SettingsIn)
-        if isinstance(decoded, ApiError):
-            return error_response(decoded)
-        actor = Actor(ActorKind.MERCHANT_API_KEY, auth.key_id)
         async with transaction(conn):
+            auth = await _authenticated(conn, request, settings)
+            if auth is None:
+                return error_response(AUTH_FAILED)
+            decoded = decode(raw, SettingsIn)
+            if isinstance(decoded, ApiError):
+                return error_response(decoded)
+            actor = Actor(ActorKind.MERCHANT_API_KEY, auth.key_id)
             await set_support_email(
                 conn, auth.merchant.id, decoded.support_email, actor, now
             )

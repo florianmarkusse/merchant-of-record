@@ -22,7 +22,6 @@ import mor.payments.flow
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
 from mor.dev_vendors.echo import make_app
-from mor.dev_vendors.hang import hang_a_minute
 from mor.echo.flow import create_echo_account, create_echo_job
 from mor.echo.port import EchoProvider
 from mor.ids import PaymentAttemptId
@@ -32,7 +31,7 @@ from mor.messaging.worker import find_candidates, run_one
 from mor.payments.flow import CaptureCall
 from mor.payments.transitions import AttemptState
 from mor.psp.port import CaptureMode, StatusMode
-from tests.helpers import ENV, NO_HTTP, advisory_locks_held, count_rows
+from tests.helpers import ENV, NO_HTTP, advisory_locks_held, count_rows, never_answer
 from tests.payments.support import (
     FAT_SALE_KEYED,
     SGD_PRICE,
@@ -96,7 +95,7 @@ def test_many_workers_send_every_echo_once_across_the_call(
 
         tasks = conventions_core.tasks.plain()
         transport = httpx2.ASGITransport(
-            app=make_app(database_url, NO_HTTP, hang_a_minute)
+            app=make_app(database_url, NO_HTTP, never_answer)
         )
         async with httpx2.AsyncClient(transport=transport) as http:
             workers: list[Handle[None]] = []

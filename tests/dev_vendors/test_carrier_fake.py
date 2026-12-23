@@ -16,8 +16,7 @@ from mor.dev_vendors.carrier import (
     make_app,
     sign,
 )
-from mor.dev_vendors.hang import hang_a_minute
-from tests.helpers import NO_HTTP
+from tests.helpers import NO_HTTP, never_answer
 
 
 NOW = datetime(2027, 1, 1, 9, 0, tzinfo=UTC)
@@ -35,7 +34,7 @@ def _client(
                 mor.dev_vendors.connection.connect,
                 outgoing,
                 lambda: NOW,
-                hang_a_minute,
+                never_answer,
             )
         ),
         base_url="http://fake",

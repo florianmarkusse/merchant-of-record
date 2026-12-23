@@ -87,7 +87,7 @@ async def _until_idle(conn: Connection, worker: Handle[None]) -> None:
     """Until the worker has found nothing to run and read when to look again,
     the last thing it asks before it waits. The count only ends a test whose
     worker never gets there."""
-    for _ in range(1000):
+    for _ in range(100_000):
         if await has_row(
             conn,
             "SELECT 1 FROM pg_stat_activity WHERE datname = current_database()"
@@ -96,11 +96,10 @@ async def _until_idle(conn: Connection, worker: Handle[None]) -> None:
         ):
             return
         assert not conventions_core.tasks.ended(worker), "the worker ended"
-        await asyncio.sleep(0.01)
     raise AssertionError("the worker never went idle")
 
 
-def test_running_worker_finishes_a_new_probe_well_before_its_fallback_poll(
+def test_a_running_worker_wakes_for_a_new_probe_without_its_fallback_poll(
     database_url: str,
     rng: random.Random,
 ) -> None:
@@ -114,7 +113,8 @@ def test_running_worker_finishes_a_new_probe_well_before_its_fallback_poll(
                     database_url=database_url,
                     self_url="http://mor",
                     fake_psp_origin="http://psp.mor",
-                )
+                ),
+                timedelta(days=1),
             ),
         )
         async with await connect(database_url) as conn:
@@ -123,11 +123,10 @@ def test_running_worker_finishes_a_new_probe_well_before_its_fallback_poll(
                 # Long past on the worker's own clock, so due at once.
                 probe_id = await start_probe(conn, ACTOR, LONG_AGO, rng)
             state: ProbeState | None = None
-            for _ in range(40):  # 2 s, under the 5 s fallback
+            for _ in range(100_000):  # only ends a test whose worker sleeps on
                 state = await probe_state(conn, probe_id)
                 if state == ProbeState.FINISHED:
                     break
-                await asyncio.sleep(0.05)
         conventions_core.tasks.cancel(worker)
         await tasks["wait_any"]("the worker's end", [worker])
         with contextlib.suppress(asyncio.CancelledError):

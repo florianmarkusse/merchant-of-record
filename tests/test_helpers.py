@@ -18,6 +18,7 @@ from tests.cluster import (
     SUITE_LOCK,
     SUITE_LOCK_BASE,
     TEST_DB,
+    WORKER,
     connect_sync,
     resume_paused_backends,
     worker_db,
@@ -93,10 +94,9 @@ def test_worker_db_and_lock_isolate_xdist_workers() -> None:
     assert 0 < gw0_lock < 2**63
     assert 0 < gw1_lock < 2**63
 
-    active = os.environ.get("PYTEST_XDIST_WORKER", "")
-    if active:
-        assert TEST_DB == f"mor_test_{active}"
-        assert SCRATCH_DB == f"mor_test_migrations_{active}"
+    if WORKER:
+        assert TEST_DB == f"mor_test_{WORKER}"
+        assert SCRATCH_DB == f"mor_test_migrations_{WORKER}"
         assert SUITE_LOCK != SUITE_LOCK_BASE
     else:
         assert TEST_DB == "mor_test"

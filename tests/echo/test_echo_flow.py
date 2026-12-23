@@ -17,7 +17,6 @@ from mor.audit import Actor, ActorKind
 from mor.config import Environment
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.echo import make_app
-from mor.dev_vendors.hang import hang_a_minute
 from mor.echo.flow import (
     create_echo_account,
     create_echo_job,
@@ -31,6 +30,7 @@ from tests.helpers import (
     NO_HTTP,
     RefusingTransport,
     crash_around_a_call,
+    never_answer,
 )
 
 
@@ -56,7 +56,7 @@ class Setup:
 async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> None:
     rng = random.Random(1)
     network = RefusingTransport(
-        httpx2.ASGITransport(app=make_app(url, NO_HTTP, hang_a_minute))
+        httpx2.ASGITransport(app=make_app(url, NO_HTTP, never_answer))
     )
     async with (
         httpx2.AsyncClient(transport=network) as http,
