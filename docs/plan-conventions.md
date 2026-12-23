@@ -13,9 +13,9 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 9a are done and on `main`. All HTML is on `html-builder`.
+Steps 1 to 9b are done and on `main`. All HTML is on `html-builder`.
 
-**Next: step 9b.** It waits on nothing. What 6b step 3 needed from this plan is
+**Next: step 10.** It waits on nothing. What 6b step 3 needed from this plan is
 done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
@@ -39,7 +39,7 @@ Nor has a soak run on step 9a: there the budgets come through
 `tests.budget.examples` (tried with 3 and 5 examples under the `replay` and
 `soak` profiles), and waits for a lock or a crashed backend look again without
 a pause. In the first that does, check that each target ran its full number of
-examples and that no guard came closer. No soak blocks step 9b.
+examples and that no guard came closer. No soak blocks step 10.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -75,6 +75,14 @@ lasting rules are in `AGENTS.md`.
   takes half a minute. For an ast-grep rule the copied files are enough, with no
   cluster and no `git init`: `agent_hook.py scan src tests` run in the copy
   applies this project's `ignores` and lists (seconds).
+- The typed checks run by hand in seconds, without the suite: call
+  `typed_checks.scan.findings` as `tests/test_typed_checks.py` does, on
+  `tests.cluster.url(TEST_DB)`, once a test run has migrated that database. The
+  test itself shows only its first finding.
+- The commit hook takes the whole tree or nothing: two changes that need two
+  commits are made one after the other.
+- `uv run` rewrites `uv.lock` when the conventions raise their own minimums, and
+  the hook refuses to restore it. Read its diff and commit it with the step.
 - The ledger shows five findings a rule, in an order that changes from run to
   run, so compare counts and not the lines shown. The rest come from `ast-grep scan
   --config ~/Desktop/conventions/ast-grep/candidates/sgconfig.yml src tests
@@ -274,19 +282,20 @@ request's body before it opens one.
 Done.
 
 ### 9b. No wildcard over a closed set
-Tier: standard — 21 sites, but naming each case can show one nobody handled.
 
-17 in `src` besides echo's one: `messaging/consumers.py` has 8, each over 60
-fact types. There, narrow with `expect` as its neighbours do, or give the
-consumer's facts a union of their own. 3 are in `scripts/markets.py` (D5).
+On: `no-wildcard-over-closed-set` (echo's flow in `ignores`), which reads `src`.
+A consumer that gets several facts narrows with `isinstance` and raises
+`WrongFact`, then matches them all. The check cannot see a closed set typed
+`str`.
 
-Switch on: `no-wildcard-over-closed-set`, echo in `ignores`.
-Done when: full checks pass with it on.
+Done.
 
 ### 10. Structured tuples
-Tier: light — 85 sites to records, by module; a codemod for the repeats.
+Tier: light — 91 sites to records, by module; a codemod for the repeats.
 
-45 in `src`, 24 in the tests without echo's 6, 16 in `scripts/markets.py`.
+The audit's count (23-Dec-2026), echo's 6 in the tests included. The most are in
+`scripts/markets.py` (about 16), `web/staff_quote_html.py` and
+`checkout/quotes.py`.
 Several name a thing the design lacks a name for: `(Series, int)` from
 `_take_number`, `transit: tuple[int, int]`, `not_offered`'s pairs.
 
@@ -339,6 +348,8 @@ As D5. The script takes `conventions-core` and `html-builder` by path in its own
 header, and passes strict pyright by hand (`uv run --with openpyxl==3.1.5 --with
 pyright pyright scripts/markets.py`, on `c54e6b6`): what is left is five
 warnings, for `openpyxl` imports without a source.
+Its three `assert_never` fallbacks (`payer_for`, `discount_text`, `main`) go once
+pyright reads the script: until then they are its only exhaustiveness check.
 Removes: the `no-assert-never-fallback` entry and `not_importable`
 in `tests/test_module_state.py`.
 Done when: pyright's `include` has `scripts` and full checks pass.
