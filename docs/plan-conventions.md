@@ -110,7 +110,9 @@ lasting rules are in `AGENTS.md`.
 - `scripts/markets.py` has no tests. A change to it is checked against the old
   one: `build` before and after on one UTC day, the page compared with `cmp` and
   the workbook cell by cell, then `check` of both on CSVs with a planted error
-  of each kind the change touches.
+  of each kind the change touches. The old one (`git show <commit>:scripts/markets.py`)
+  runs beside the new in a scratch folder's `scripts/`, with a copy of
+  `docs/markets/` next to it: both read the tables from their own parent folder.
 - The commit hook takes the whole tree or nothing: two changes that need two
   commits are made one after the other.
 - `uv run` rewrites `uv.lock` when the conventions raise their own minimums, and
@@ -385,7 +387,8 @@ Tier: standard — the accessibility test is new; the rest is mechanical.
 - The 37 names in `KEPT` (`tests/test_module_state.py`) become `Final` with a
   read-only type, `MappingProxyType` for a dict. Echo's goes with 6c.
   Ten are in `scripts/markets.py`, whose page and workbook are compared as
-  above.
+  above. The check refuses a `Fraction` at module level, in a
+  `MappingProxyType` too: such a value is passed in, or kept as whole numbers.
 - The accessibility test of `web.md` (contrast, one `h1`, heading order, ids,
   names on controls); there is none.
 - 48 `margin` lines in `static/css` become `gap`, save alignment.
