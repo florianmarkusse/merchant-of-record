@@ -126,8 +126,9 @@ async def complete_fetch(
                 return Done(Applied())
             await store_inbox(conn, account_id, body, now, rng)
             await conn.execute(
-                "UPDATE bank_cursor SET page_key = %s WHERE bank_account_id = %s",
-                (next_page_key, account_id),
+                "UPDATE bank_cursor SET page_key = %(next_page_key)s"
+                " WHERE bank_account_id = %(account_id)s",
+                {"next_page_key": next_page_key, "account_id": account_id},
             )
             if has_more:
                 await append_fact(

@@ -66,7 +66,7 @@ async def check_tracking_drained(
             SELECT e.id AS carrier_event_id, e.tracking_number
             FROM fake_vendor.carrier_track_event e
             JOIN shipment s ON s.tracking_number = e.tracking_number
-            WHERE s.carrier_account_id = %s
+            WHERE s.carrier_account_id = %(account_id)s
               AND NOT EXISTS (
                 SELECT 1 FROM outbox o
                 WHERE o.message_type = 'carrier_event_received'
@@ -74,7 +74,7 @@ async def check_tracking_drained(
                   AND o.payload->>'carrier_event_id' = e.id)
             ORDER BY e.seq
             """,
-            (account_id,),
+            {"account_id": account_id},
         )
         unreached = await cur.fetchall()
     assert unreached == [], f"kept labels' events never reached: {unreached}"

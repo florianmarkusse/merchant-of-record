@@ -777,14 +777,14 @@ class ShipmentFlow(RuleBasedStateMachine):
             await cur.execute(
                 """
                 SELECT c.tracking_number FROM fake_vendor.carrier_shipment c
-                WHERE c.reference = %s AND c.state = 'live'
+                WHERE c.reference = %(reference)s AND c.state = 'live'
                   AND NOT EXISTS (SELECT 1 FROM shipment s
                                   WHERE s.tracking_number = c.tracking_number)
                   AND NOT EXISTS (SELECT 1 FROM fake_vendor.carrier_track_event e
                                   WHERE e.tracking_number = c.tracking_number)
                 ORDER BY c.tracking_number
                 """,
-                (str(candidate.aggregate_id),),
+                {"reference": str(candidate.aggregate_id)},
             )
             found = await cur.fetchall()
         numbers: list[str] = []

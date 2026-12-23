@@ -94,11 +94,11 @@ async def _unmatched_credits(
             """
             SELECT e.id AS entry_id, e.remittance
             FROM bank_entry e
-            WHERE e.bank_account_id = %s AND e.amount_minor > 0
+            WHERE e.bank_account_id = %(account_id)s AND e.amount_minor > 0
               AND NOT EXISTS (SELECT 1 FROM bank_match m WHERE m.entry_id = e.id)
             ORDER BY e.id
             """,
-            (account_id,),
+            {"account_id": account_id},
         )
         return await cur.fetchall()
 
@@ -113,11 +113,11 @@ async def _unmatched_payouts(
             FROM settlement_payout p
             JOIN psp_payout_destination d
               ON d.psp_account_id = p.account_id AND d.currency = p.currency
-            WHERE d.bank_account_id = %s
+            WHERE d.bank_account_id = %(account_id)s
               AND NOT EXISTS (SELECT 1 FROM bank_match m WHERE m.payout_id = p.id)
             ORDER BY p.id
             """,
-            (account_id,),
+            {"account_id": account_id},
         )
         return await cur.fetchall()
 
@@ -166,9 +166,16 @@ async def _book_match(
     await conn.execute(
         """
         INSERT INTO bank_match (entry_id, payout_id, matched_at, actor_kind, actor_id)
-        VALUES (%s, %s, %s, %s, %s)
+        VALUES (%(entry_id)s, %(payout_id)s, %(matched_at)s, %(actor_kind)s,
+                %(actor_id)s)
         """,
-        (entry_id, payout_id, now, actor.kind, actor.id),
+        {
+            "entry_id": entry_id,
+            "payout_id": payout_id,
+            "matched_at": now,
+            "actor_kind": actor.kind,
+            "actor_id": actor.id,
+        },
     )
     await record_entry(
         conn,

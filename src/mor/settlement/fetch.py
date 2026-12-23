@@ -291,10 +291,10 @@ async def _listed(
             await conn.execute(
                 """
                 UPDATE psp_settlement_cursor
-                SET pending = %s, pending_phase = %s, pending_after = NULL
-                WHERE account_id = %s
+                SET pending = %(name)s, pending_phase = %(phase)s, pending_after = NULL
+                WHERE account_id = %(account_id)s
                 """,
-                (names[0], phase, account_id),
+                {"name": names[0], "phase": phase, "account_id": account_id},
             )
             return Again()
         case Unavailable() | OutcomeUnknown() | UndecodableBody():
@@ -306,11 +306,11 @@ async def _read_whole(conn: Connection, account_id: PspAccountId, name: str) -> 
     await conn.execute(
         """
         UPDATE psp_settlement_cursor
-        SET last_read = %s, pending = NULL, pending_phase = NULL,
+        SET last_read = %(name)s, pending = NULL, pending_phase = NULL,
             pending_after = NULL
-        WHERE account_id = %s
+        WHERE account_id = %(account_id)s
         """,
-        (name, account_id),
+        {"name": name, "account_id": account_id},
     )
 
 
@@ -360,10 +360,10 @@ async def _payout_fetched(
             await conn.execute(
                 """
                 UPDATE psp_settlement_cursor
-                SET pending_phase = %s, pending_after = NULL
-                WHERE account_id = %s
+                SET pending_phase = %(phase)s, pending_after = NULL
+                WHERE account_id = %(account_id)s
                 """,
-                (ReadPhase.LINES, account_id),
+                {"phase": ReadPhase.LINES, "account_id": account_id},
             )
             await _look_now(conn, account_id, now, rng)
             return Done(Applied())
@@ -394,9 +394,9 @@ async def _lines_fetched(
             )
             if has_more:
                 await conn.execute(
-                    "UPDATE psp_settlement_cursor SET pending_after = %s"
-                    " WHERE account_id = %s",
-                    (last_line_id, account_id),
+                    "UPDATE psp_settlement_cursor SET pending_after = %(last_line_id)s"
+                    " WHERE account_id = %(account_id)s",
+                    {"last_line_id": last_line_id, "account_id": account_id},
                 )
             else:
                 await _read_whole(conn, account_id, str(lines_call.payout_id))

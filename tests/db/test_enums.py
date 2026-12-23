@@ -11,8 +11,9 @@ def test_an_enum_column_reads_back_as_its_member(database_url: str) -> None:
     async def body() -> tuple[object, ...] | None:
         async with await connect(database_url) as conn:
             cur = await conn.execute(
-                "SELECT %s::merchant_kyb_state, %s::merchant_kyb_state[]",
-                (KybState.APPROVED, [KybState.PENDING]),
+                "SELECT %(state)s::merchant_kyb_state,"
+                " %(states)s::merchant_kyb_state[]",
+                {"state": KybState.APPROVED, "states": [KybState.PENDING]},
             )
             return await cur.fetchone()
 

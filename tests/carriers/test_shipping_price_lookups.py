@@ -122,9 +122,9 @@ async def _carrier_calls(setup: Setup) -> int:
 async def _facts(setup: Setup, lookup_id: ShippingPriceLookupId) -> list[str]:
     async with await connect(setup.url) as conn:
         cur = await conn.execute(
-            "SELECT message_type::text FROM outbox WHERE aggregate_id = %s"
+            "SELECT message_type::text FROM outbox WHERE aggregate_id = %(lookup_id)s"
             " ORDER BY seq",
-            (lookup_id,),
+            {"lookup_id": lookup_id},
         )
         rows = await cur.fetchall()
     types: list[str] = []

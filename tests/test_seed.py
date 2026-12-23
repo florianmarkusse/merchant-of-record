@@ -140,8 +140,8 @@ def test_a_seeded_push_account_receives_the_vendors_events(
                 await drain_once(worker, wired.http, ENV, NOW, rng)
             async with await connect(database_url) as conn:
                 cur = await conn.execute(
-                    "SELECT vendor_status::text FROM echo_job WHERE id = %s",
-                    (job_id,),
+                    "SELECT vendor_status::text FROM echo_job WHERE id = %(job_id)s",
+                    {"job_id": job_id},
                 )
                 assert await cur.fetchone() == ("confirmed",)
 

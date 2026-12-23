@@ -147,9 +147,10 @@ async def _shipment_of_label(
         await cur.execute(
             """
             SELECT id FROM shipment
-            WHERE carrier_account_id = %s AND tracking_number = %s
+            WHERE carrier_account_id = %(account_id)s
+              AND tracking_number = %(tracking_number)s
             """,
-            (account_id, tracking_number),
+            {"account_id": account_id, "tracking_number": tracking_number},
         )
         found = await cur.fetchone()
     return None if found is None else found.id
@@ -299,10 +300,10 @@ async def match_unmatched(
         await cur.execute(
             """
             SELECT carrier_event_id, inbox_id FROM carrier_event_unmatched
-            WHERE account_id = %s AND tracking_number = %s
+            WHERE account_id = %(account_id)s AND tracking_number = %(tracking_number)s
             ORDER BY recorded_at, carrier_event_id
             """,
-            (account_id, tracking_number),
+            {"account_id": account_id, "tracking_number": tracking_number},
         )
         waiting = await cur.fetchall()
     if not waiting:

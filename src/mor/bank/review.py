@@ -141,10 +141,10 @@ async def linkable_payouts(
             JOIN psp_account a ON a.id = p.account_id
             JOIN psp_payout_destination d
               ON d.psp_account_id = p.account_id AND d.currency = p.currency
-            WHERE d.bank_account_id = %s
+            WHERE d.bank_account_id = %(account_id)s
               AND NOT EXISTS (SELECT 1 FROM bank_match m WHERE m.payout_id = p.id)
             ORDER BY p.paid_out_at, p.id
             """,
-            (account_id,),
+            {"account_id": account_id},
         )
         return await cur.fetchall()

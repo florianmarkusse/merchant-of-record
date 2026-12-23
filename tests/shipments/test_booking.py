@@ -88,9 +88,9 @@ async def _labels_at_the_carrier(setup: Setup, shipment: Shipment) -> list[_Fake
                 """
                 SELECT tracking_number, state::text AS state
                 FROM fake_vendor.carrier_shipment
-                WHERE reference = %s ORDER BY tracking_number
+                WHERE reference = %(reference)s ORDER BY tracking_number
                 """,
-                (str(shipment.id),),
+                {"reference": str(shipment.id)},
             )
             return await cur.fetchall()
 

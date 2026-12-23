@@ -52,10 +52,10 @@ async def label_counts(
                     WHERE d.shipment_id = s.id)::int AS documents
             FROM shipment s
             LEFT JOIN fake_vendor.carrier_shipment c ON c.reference = s.id::text
-            WHERE s.carrier_account_id = %s
+            WHERE s.carrier_account_id = %(account_id)s
             GROUP BY s.id ORDER BY s.id
             """,
-            (account_id,),
+            {"account_id": account_id},
         )
         return await cur.fetchall()
 

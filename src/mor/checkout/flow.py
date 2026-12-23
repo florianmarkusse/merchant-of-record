@@ -235,17 +235,27 @@ async def _wait(
         await conn.execute(
             """
             INSERT INTO quote_wait (session_id, address_id, duty_lookup_id)
-            VALUES (%s, %s, %s) ON CONFLICT DO NOTHING
+            VALUES (%(session_id)s, %(address_id)s, %(duty_lookup_id)s)
+            ON CONFLICT DO NOTHING
             """,
-            (session.id, address_id, lookup_id),
+            {
+                "session_id": session.id,
+                "address_id": address_id,
+                "duty_lookup_id": lookup_id,
+            },
         )
     for lookup_id in asked.price_lookups:
         await conn.execute(
             """
             INSERT INTO quote_wait (session_id, address_id, shipping_price_lookup_id)
-            VALUES (%s, %s, %s) ON CONFLICT DO NOTHING
+            VALUES (%(session_id)s, %(address_id)s, %(shipping_price_lookup_id)s)
+            ON CONFLICT DO NOTHING
             """,
-            (session.id, address_id, lookup_id),
+            {
+                "session_id": session.id,
+                "address_id": address_id,
+                "shipping_price_lookup_id": lookup_id,
+            },
         )
     await set_session_state(conn, session, SessionState.QUOTING, address_id, None)
     return Waiting()

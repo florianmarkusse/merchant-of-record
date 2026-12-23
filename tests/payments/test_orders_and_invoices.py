@@ -358,8 +358,9 @@ def test_the_merchant_sets_its_support_email_and_its_buyers_see_it(
         assert "mailto:" not in page.text
         async with await connect(setup.url) as conn:
             cur = await conn.execute(
-                "SELECT settings_actor_kind::text FROM merchant WHERE id = %s",
-                (setup.shop.merchant_id,),
+                "SELECT settings_actor_kind::text FROM merchant"
+                " WHERE id = %(merchant_id)s",
+                {"merchant_id": setup.shop.merchant_id},
             )
             assert await cur.fetchone() == (ActorKind.MERCHANT_API_KEY.value,)
 

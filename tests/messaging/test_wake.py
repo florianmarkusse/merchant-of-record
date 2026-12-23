@@ -38,7 +38,9 @@ def test_next_retry_counts_only_deliveries_that_could_run_next(
             assert await next_retry_at(worker, NOW) is None
             async with await connect(database_url) as conn, transaction(conn):
                 probe_id = await start_probe(conn, ACTOR, NOW, rng)
-                await conn.execute("DELETE FROM probe WHERE id = %s", (probe_id,))
+                await conn.execute(
+                    "DELETE FROM probe WHERE id = %(probe_id)s", {"probe_id": probe_id}
+                )
             results = await drain_once(worker, NO_HTTP, ENV, NOW, rng)
             assert len(results) == 1 and isinstance(results[0], Failed)
             # A second fact for the same probe is due now but waits behind

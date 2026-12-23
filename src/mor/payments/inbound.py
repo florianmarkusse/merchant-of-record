@@ -218,10 +218,17 @@ async def _unmatched(
         """
         INSERT INTO psp_event_unmatched
           (account_id, vendor_event_id, reference, inbox_id, recorded_at)
-        VALUES (%s, %s, %s, %s, %s)
+        VALUES (%(account_id)s, %(vendor_event_id)s, %(reference)s, %(inbox_id)s,
+                %(recorded_at)s)
         ON CONFLICT (account_id, vendor_event_id) DO NOTHING
         """,
-        (account_id, vendor_event_id, reference, inbox_id, now),
+        {
+            "account_id": account_id,
+            "vendor_event_id": vendor_event_id,
+            "reference": reference,
+            "inbox_id": inbox_id,
+            "recorded_at": now,
+        },
     )
 
 
@@ -262,8 +269,12 @@ async def apply_event(
     if attempt.provider_payment_id is None:
         # The webhook beat the create call's answer: keep the PSP's id now.
         await conn.execute(
-            "UPDATE payment_attempt SET provider_payment_id = %s WHERE id = %s",
-            (event.provider_payment_id, attempt.id),
+            "UPDATE payment_attempt SET provider_payment_id = %(provider_payment_id)s"
+            " WHERE id = %(attempt_id)s",
+            {
+                "provider_payment_id": event.provider_payment_id,
+                "attempt_id": attempt.id,
+            },
         )
     target = after_event(attempt.state, event.kind)
     if isinstance(target, StaleEvent):

@@ -138,9 +138,9 @@ async def _facts(setup: Setup, message_type: MessageType) -> list[object]:
             await cur.execute(
                 """
                 SELECT message_type, payload::text AS payload FROM outbox
-                WHERE message_type = %s ORDER BY seq
+                WHERE message_type = %(message_type)s ORDER BY seq
                 """,
-                (message_type,),
+                {"message_type": message_type},
             )
             rows = await cur.fetchall()
     facts: list[object] = []
@@ -481,8 +481,9 @@ def test_webhooks_for_no_pushing_account_or_badly_signed_are_refused(
         assert await _post_carrier(setup, polling, _fat("TE-1", "TN-1")) == 404
         async with await connect(setup.url) as conn, transaction(conn):
             await conn.execute(
-                "UPDATE carrier_account SET tracking_mode = 'push_fat' WHERE id = %s",
-                (polling.id,),
+                "UPDATE carrier_account SET tracking_mode = 'push_fat'"
+                " WHERE id = %(account_id)s",
+                {"account_id": polling.id},
             )
         wrong = await _post_carrier(
             setup, polling, _fat("TE-1", "TN-1"), secret="not-the-secret"

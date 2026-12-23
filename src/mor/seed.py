@@ -217,7 +217,8 @@ async def seed_accounts(
     if settings.environment == Environment.PROD:
         return SeedInProd()
     await conn.execute(
-        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (SEED_LOCK,)
+        "SELECT pg_advisory_xact_lock(hashtextextended(%(seed_lock)s, 0))",
+        {"seed_lock": SEED_LOCK},
     )
     seeded: list[SeededEchoAccount] = []
     for provider in EchoProvider:

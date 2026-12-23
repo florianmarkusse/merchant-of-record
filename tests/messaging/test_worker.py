@@ -180,7 +180,9 @@ def test_a_failing_consumer_is_retried_later_and_holds_only_its_aggregate(
         healthy = await _start(database_url, rng)
         # A real fault, not a patched function: the probe's row is gone.
         async with await connect(database_url) as conn, transaction(conn):
-            await conn.execute("DELETE FROM probe WHERE id = %s", (broken,))
+            await conn.execute(
+                "DELETE FROM probe WHERE id = %(probe_id)s", {"probe_id": broken}
+            )
         async with await connect(database_url) as worker:
             results = await drain_once(worker, NO_HTTP, ENV, NOW, rng)
             assert len(results) == 2
@@ -197,8 +199,8 @@ def test_a_failing_consumer_is_retried_later_and_holds_only_its_aggregate(
             async with await connect(database_url) as conn, transaction(conn):
                 await conn.execute(
                     "INSERT INTO probe (id, state, created_at)"
-                    " VALUES (%s, 'started', %s)",
-                    (broken, NOW),
+                    " VALUES (%(id)s, 'started', %(created_at)s)",
+                    {"id": broken, "created_at": NOW},
                 )
             soon = NOW + timedelta(seconds=1)
             pending = await find_candidates(worker, soon, 10)
@@ -225,8 +227,9 @@ def test_a_worker_skips_a_delivery_another_holds_until_it_dies(
             other = await connect(database_url)
             async with transaction(other):
                 await other.execute(
-                    "SELECT 1 FROM outbox_delivery WHERE message_id = %s FOR UPDATE",
-                    (candidate.message_id,),
+                    "SELECT 1 FROM outbox_delivery WHERE message_id = %(message_id)s"
+                    " FOR UPDATE",
+                    {"message_id": candidate.message_id},
                 )
                 assert await run_one(
                     worker, NO_HTTP, ENV, candidate, NOW, rng

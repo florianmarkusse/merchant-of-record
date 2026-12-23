@@ -160,22 +160,24 @@ async def _insert_part(
         INSERT INTO quote_part
           (quote_id, option_no, part_no, kind, label, line, exact_numerator,
            exact_denominator, amount_minor, rounding, collector, source)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(quote_id)s, %(option_no)s, %(part_no)s, %(kind)s, %(label)s, %(line)s,
+                %(exact_numerator)s, %(exact_denominator)s, %(amount_minor)s,
+                %(rounding)s, %(collector)s, %(source)s)
         """,
-        (
-            quote_id,
-            option_no,
-            part_no,
-            part.kind.value,
-            part.label,
-            part.line,
-            part.exact.numerator,
-            part.exact.denominator,
-            part.amount.amount_minor,
-            part.mode.value,
-            collector,
-            part.source,
-        ),
+        {
+            "quote_id": quote_id,
+            "option_no": option_no,
+            "part_no": part_no,
+            "kind": part.kind.value,
+            "label": part.label,
+            "line": part.line,
+            "exact_numerator": part.exact.numerator,
+            "exact_denominator": part.exact.denominator,
+            "amount_minor": part.amount.amount_minor,
+            "rounding": part.mode.value,
+            "collector": collector,
+            "source": part.source,
+        },
     )
 
 
@@ -186,18 +188,19 @@ async def store_made(conn: Connection, made: MadeQuote) -> None:
         INSERT INTO quote
           (id, session_id, address_id, market_load_id, state, made_at, currency,
            valid_until)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(session_id)s, %(address_id)s, %(market_load_id)s, %(state)s,
+                %(made_at)s, %(currency)s, %(valid_until)s)
         """,
-        (
-            made.id,
-            made.session_id,
-            made.address_id,
-            made.load_id,
-            QuoteState.MADE,
-            made.made_at,
-            made.currency.value,
-            made.valid_until,
-        ),
+        {
+            "id": made.id,
+            "session_id": made.session_id,
+            "address_id": made.address_id,
+            "market_load_id": made.load_id,
+            "state": QuoteState.MADE,
+            "made_at": made.made_at,
+            "currency": made.currency.value,
+            "valid_until": made.valid_until,
+        },
     )
     for part_no, part in enumerate(made.goods):
         await _insert_part(conn, made.id, None, part_no, part)
@@ -212,20 +215,22 @@ async def store_made(conn: Connection, made: MadeQuote) -> None:
             INSERT INTO quote_option
               (quote_id, option_no, key, service, service_name, tier,
                transit_min, transit_max, total_minor, standing)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%(quote_id)s, %(option_no)s, %(key)s, %(service)s, %(service_name)s,
+                    %(tier)s, %(transit_min)s, %(transit_max)s, %(total_minor)s,
+                    %(standing)s)
             """,
-            (
-                made.id,
-                option_no,
-                option.key,
-                option.service,
-                option.service_name,
-                option.tier.value,
-                transit_min,
-                transit_max,
-                option.total_minor,
-                option.standing.value,
-            ),
+            {
+                "quote_id": made.id,
+                "option_no": option_no,
+                "key": option.key,
+                "service": option.service,
+                "service_name": option.service_name,
+                "tier": option.tier.value,
+                "transit_min": transit_min,
+                "transit_max": transit_max,
+                "total_minor": option.total_minor,
+                "standing": option.standing.value,
+            },
         )
         for part_no, part in enumerate(option.parts):
             await _insert_part(conn, made.id, option_no, part_no, part)
@@ -233,28 +238,34 @@ async def store_made(conn: Connection, made: MadeQuote) -> None:
         await conn.execute(
             """
             INSERT INTO quote_placeholder (quote_id, placeholder_no, key)
-            VALUES (%s, %s, %s)
+            VALUES (%(quote_id)s, %(placeholder_no)s, %(key)s)
             """,
-            (made.id, placeholder_no, placeholder),
+            {"quote_id": made.id, "placeholder_no": placeholder_no, "key": placeholder},
         )
     for not_offered_no, left_out in enumerate(made.not_offered):
         await conn.execute(
             """
             INSERT INTO quote_not_offered (quote_id, not_offered_no, key, reason)
-            VALUES (%s, %s, %s, %s)
+            VALUES (%(quote_id)s, %(not_offered_no)s, %(key)s, %(reason)s)
             """,
-            (made.id, not_offered_no, left_out.key, left_out.reason),
+            {
+                "quote_id": made.id,
+                "not_offered_no": not_offered_no,
+                "key": left_out.key,
+                "reason": left_out.reason,
+            },
         )
     for lookup_id in made.inputs.duty_lookups:
         await conn.execute(
-            "INSERT INTO quote_input (quote_id, duty_lookup_id) VALUES (%s, %s)",
-            (made.id, lookup_id),
+            "INSERT INTO quote_input (quote_id, duty_lookup_id)"
+            " VALUES (%(quote_id)s, %(duty_lookup_id)s)",
+            {"quote_id": made.id, "duty_lookup_id": lookup_id},
         )
     for lookup_id in made.inputs.price_lookups:
         await conn.execute(
             "INSERT INTO quote_input (quote_id, shipping_price_lookup_id)"
-            " VALUES (%s, %s)",
-            (made.id, lookup_id),
+            " VALUES (%(quote_id)s, %(shipping_price_lookup_id)s)",
+            {"quote_id": made.id, "shipping_price_lookup_id": lookup_id},
         )
 
 
@@ -265,18 +276,19 @@ async def store_refused(conn: Connection, refused: RefusedQuote) -> None:
         INSERT INTO quote
           (id, session_id, address_id, market_load_id, state, made_at,
            refusal_code, refusal_message)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(session_id)s, %(address_id)s, %(market_load_id)s, %(state)s,
+                %(made_at)s, %(refusal_code)s, %(refusal_message)s)
         """,
-        (
-            refused.id,
-            refused.session_id,
-            refused.address_id,
-            refused.load_id,
-            QuoteState.REFUSED,
-            refused.made_at,
-            refused.code,
-            refused.message,
-        ),
+        {
+            "id": refused.id,
+            "session_id": refused.session_id,
+            "address_id": refused.address_id,
+            "market_load_id": refused.load_id,
+            "state": QuoteState.REFUSED,
+            "made_at": refused.made_at,
+            "refusal_code": refused.code,
+            "refusal_message": refused.message,
+        },
     )
 
 
@@ -374,9 +386,9 @@ async def read_quote(conn: Connection, quote_id: QuoteId) -> StoredQuote | None:
             SELECT id, session_id, address_id, market_load_id, state,
                    made_at, currency, valid_until, refusal_code,
                    refusal_message
-            FROM quote WHERE id = %s
+            FROM quote WHERE id = %(quote_id)s
             """,
-            (quote_id,),
+            {"quote_id": quote_id},
         )
         row = await cur.fetchone()
     if row is None:
@@ -399,9 +411,10 @@ async def read_quote(conn: Connection, quote_id: QuoteId) -> StoredQuote | None:
             SELECT option_no, kind, label, line, exact_numerator,
                    exact_denominator, amount_minor, rounding,
                    collector, source
-            FROM quote_part WHERE quote_id = %s ORDER BY option_no NULLS FIRST, part_no
+            FROM quote_part WHERE quote_id = %(quote_id)s
+            ORDER BY option_no NULLS FIRST, part_no
             """,
-            (quote_id,),
+            {"quote_id": quote_id},
         )
         part_rows = await cur.fetchall()
     async with conn.cursor(row_factory=class_row(_OptionRow)) as cur:
@@ -409,9 +422,9 @@ async def read_quote(conn: Connection, quote_id: QuoteId) -> StoredQuote | None:
             """
             SELECT option_no, key, service, service_name, tier,
                    transit_min, transit_max, total_minor, standing
-            FROM quote_option WHERE quote_id = %s ORDER BY option_no
+            FROM quote_option WHERE quote_id = %(quote_id)s ORDER BY option_no
             """,
-            (quote_id,),
+            {"quote_id": quote_id},
         )
         option_rows = await cur.fetchall()
     goods: list[Part] = []
@@ -454,18 +467,19 @@ async def read_quote(conn: Connection, quote_id: QuoteId) -> StoredQuote | None:
         await cur.execute(
             """
             SELECT key, reason FROM quote_not_offered
-            WHERE quote_id = %s ORDER BY not_offered_no
+            WHERE quote_id = %(quote_id)s ORDER BY not_offered_no
             """,
-            (quote_id,),
+            {"quote_id": quote_id},
         )
         not_offered = await cur.fetchall()
     async with conn.cursor(row_factory=class_row(_QuoteInputRow)) as cur:
         await cur.execute(
             """
             SELECT duty_lookup_id, shipping_price_lookup_id FROM quote_input
-            WHERE quote_id = %s ORDER BY duty_lookup_id, shipping_price_lookup_id
+            WHERE quote_id = %(quote_id)s
+            ORDER BY duty_lookup_id, shipping_price_lookup_id
             """,
-            (quote_id,),
+            {"quote_id": quote_id},
         )
         inputs = await cur.fetchall()
     duty_lookups: list[DutyLookupId] = []

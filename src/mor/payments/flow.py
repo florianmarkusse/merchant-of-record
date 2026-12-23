@@ -313,10 +313,10 @@ async def _latest_request(
         await cur.execute(
             """
             SELECT id, number, idempotency_key, state FROM psp_request
-            WHERE attempt_id = %s AND operation = %s
+            WHERE attempt_id = %(attempt_id)s AND operation = %(operation)s
             ORDER BY number DESC LIMIT 1
             """,
-            (attempt_id, operation),
+            {"attempt_id": attempt_id, "operation": operation},
         )
         return await cur.fetchone()
 
@@ -335,17 +335,18 @@ async def _new_request(
         """
         INSERT INTO psp_request
           (id, attempt_id, operation, number, idempotency_key, state, created_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(attempt_id)s, %(operation)s, %(number)s, %(idempotency_key)s,
+                %(state)s, %(created_at)s)
         """,
-        (
-            request_id,
-            attempt_id,
-            operation,
-            number,
-            key,
-            VendorRequestState.NOT_SENT,
-            now,
-        ),
+        {
+            "id": request_id,
+            "attempt_id": attempt_id,
+            "operation": operation,
+            "number": number,
+            "idempotency_key": key,
+            "state": VendorRequestState.NOT_SENT,
+            "created_at": now,
+        },
     )
     return _Request(
         id=request_id,
@@ -358,8 +359,9 @@ async def _new_request(
 async def _mark_sent(conn: Connection, request_id: PspRequestId) -> None:
     """The committed "we are about to ask" mark, before any call."""
     await conn.execute(
-        "UPDATE psp_request SET state = %s, sends = sends + 1 WHERE id = %s",
-        (VendorRequestState.SENT, request_id),
+        "UPDATE psp_request SET state = %(sent)s, sends = sends + 1"
+        " WHERE id = %(request_id)s",
+        {"sent": VendorRequestState.SENT, "request_id": request_id},
     )
 
 
@@ -372,10 +374,11 @@ async def _finish_request(
 ) -> None:
     await conn.execute(
         """
-        UPDATE psp_request SET state = %s, result = %s, completed_at = %s
-        WHERE id = %s
+        UPDATE psp_request
+        SET state = %(state)s, result = %(result)s, completed_at = %(now)s
+        WHERE id = %(request_id)s
         """,
-        (state, result, now, request_id),
+        {"state": state, "result": result, "now": now, "request_id": request_id},
     )
 
 
@@ -383,8 +386,8 @@ async def _unsend_request(conn: Connection, request_id: PspRequestId) -> None:
     """The PSP said the call did nothing (Unavailable): the request goes back
     to `not_sent`, and the retry sends it with the same key."""
     await conn.execute(
-        "UPDATE psp_request SET state = %s WHERE id = %s",
-        (VendorRequestState.NOT_SENT, request_id),
+        "UPDATE psp_request SET state = %(not_sent)s WHERE id = %(request_id)s",
+        {"not_sent": VendorRequestState.NOT_SENT, "request_id": request_id},
     )
 
 

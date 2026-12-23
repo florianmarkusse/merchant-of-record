@@ -72,10 +72,10 @@ async def _balances(conn: Connection, account_id: PspAccountId) -> tuple[Balance
                        0)::bigint AS in_transit_minor
             FROM journal_line
             WHERE account_kind IN ('psp_clearing', 'payout_in_transit')
-              AND account_scope = %s
+              AND account_scope = %(account_scope)s
             GROUP BY currency ORDER BY currency
             """,
-            (str(account_id),),
+            {"account_scope": str(account_id)},
         )
         return tuple(await cur.fetchall())
 
@@ -190,13 +190,13 @@ async def payouts_of(
             LEFT JOIN bank_match m ON m.payout_id = p.id
             LEFT JOIN bank_entry e ON e.id = m.entry_id
             LEFT JOIN settlement_payout_note n ON n.payout_id = p.id
-            WHERE p.account_id = %s
+            WHERE p.account_id = %(account_id)s
             ORDER BY (p.reconciliation = 'open') DESC,
                      CASE WHEN p.reconciliation = 'open' THEN p.recorded_at END,
                      p.recorded_at DESC, p.id DESC
-            LIMIT %s
+            LIMIT %(limit)s
             """,
-            (account_id, limit),
+            {"account_id": account_id, "limit": limit},
         )
         return await cur.fetchall()
 
@@ -226,10 +226,10 @@ async def exceptions_of(
             FROM settlement_exception x
             JOIN settlement_line l ON l.id = x.line_id
             LEFT JOIN settlement_exception_resolved r ON r.exception_id = x.id
-            WHERE x.account_id = %s
+            WHERE x.account_id = %(account_id)s
             ORDER BY (r.exception_id IS NULL) DESC, x.created_at DESC, x.id DESC
             """,
-            (account_id,),
+            {"account_id": account_id},
         )
         return await cur.fetchall()
 
@@ -253,10 +253,10 @@ async def unmatched_events_of(
             """
             SELECT vendor_event_id, reference, recorded_at
             FROM psp_event_unmatched
-            WHERE account_id = %s
+            WHERE account_id = %(account_id)s
             ORDER BY recorded_at DESC, vendor_event_id DESC
             """,
-            (account_id,),
+            {"account_id": account_id},
         )
         return await cur.fetchall()
 

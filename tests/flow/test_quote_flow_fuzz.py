@@ -359,7 +359,7 @@ class QuoteFlow(RuleBasedStateMachine):
             self.worker.execute(
                 """
                 SELECT s.id FROM checkout_session s
-                WHERE s.state = 'quoting' AND s.expires_at > %s
+                WHERE s.state = 'quoting' AND s.expires_at > %(now)s
                   AND NOT EXISTS (
                     SELECT 1 FROM quote_wait w
                     LEFT JOIN shipping_price_lookup p
@@ -379,7 +379,7 @@ class QuoteFlow(RuleBasedStateMachine):
                               WHERE w.address_id = s.address_id))))
                 ORDER BY s.id
                 """,
-                (self.now,),
+                {"now": self.now},
             )
         )
         assert self.run(cur.fetchall()) == []
@@ -406,8 +406,8 @@ class QuoteFlow(RuleBasedStateMachine):
         cur = self.run(
             self.worker.execute(
                 "SELECT count(*) FROM checkout_address GROUP BY session_id"
-                " HAVING count(*) > %s ORDER BY session_id",
-                (MAX_ADDRESSES,),
+                " HAVING count(*) > %(max_addresses)s ORDER BY session_id",
+                {"max_addresses": MAX_ADDRESSES},
             )
         )
         assert self.run(cur.fetchall()) == []
@@ -526,8 +526,8 @@ class QuoteFlow(RuleBasedStateMachine):
             await self._catch_up()
         cur = await self.worker.execute(
             "SELECT count(*) FROM checkout_session"
-            " WHERE state = 'quoting' AND expires_at > %s",
-            (self.now,),
+            " WHERE state = 'quoting' AND expires_at > %(now)s",
+            {"now": self.now},
         )
         row = await cur.fetchone()
         assert row == (0,), "a session is still quoting after the drain"

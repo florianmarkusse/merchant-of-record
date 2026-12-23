@@ -100,32 +100,36 @@ async def issue_invoice(
            currency, total_minor, seller_name, seller_address, seller_tax_label,
            seller_tax_id, merchant_legal_name, buyer_name, buyer_line1,
            buyer_line2, buyer_city, buyer_region, buyer_postcode, buyer_country)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s)
+        VALUES (%(id)s, %(order_id)s, %(series)s, %(number)s, %(number_text)s,
+                %(issued_at)s, %(paid_at)s, %(currency)s, %(total_minor)s,
+                %(seller_name)s, %(seller_address)s, %(seller_tax_label)s,
+                %(seller_tax_id)s, %(merchant_legal_name)s, %(buyer_name)s,
+                %(buyer_line1)s, %(buyer_line2)s, %(buyer_city)s, %(buyer_region)s,
+                %(buyer_postcode)s, %(buyer_country)s)
         """,
-        (
-            invoice_id,
-            order.id,
-            series.code,
-            number,
-            number_text(series, number, now),
-            now,
-            order.paid_at,
-            quote.currency.value,
-            total,
-            ENTITY.legal_name,
-            ENTITY.address,
-            None if registration is None else registration.label,
-            None if registration is None else registration.number,
-            seller.legal_name,
-            address.name,
-            address.line1,
-            address.line2,
-            address.city,
-            address.region,
-            address.postcode,
-            address.country,
-        ),
+        {
+            "id": invoice_id,
+            "order_id": order.id,
+            "series": series.code,
+            "number": number,
+            "number_text": number_text(series, number, now),
+            "issued_at": now,
+            "paid_at": order.paid_at,
+            "currency": quote.currency.value,
+            "total_minor": total,
+            "seller_name": ENTITY.legal_name,
+            "seller_address": ENTITY.address,
+            "seller_tax_label": None if registration is None else registration.label,
+            "seller_tax_id": None if registration is None else registration.number,
+            "merchant_legal_name": seller.legal_name,
+            "buyer_name": address.name,
+            "buyer_line1": address.line1,
+            "buyer_line2": address.line2,
+            "buyer_city": address.city,
+            "buyer_region": address.region,
+            "buyer_postcode": address.postcode,
+            "buyer_country": address.country,
+        },
     )
     for line_no, line in enumerate(lines):
         await conn.execute(
@@ -133,18 +137,19 @@ async def issue_invoice(
             INSERT INTO invoice_line
               (invoice_id, line_no, section, description, quantity, amount_minor,
                rule_text, source)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%(invoice_id)s, %(line_no)s, %(section)s, %(description)s,
+                    %(quantity)s, %(amount_minor)s, %(rule_text)s, %(source)s)
             """,
-            (
-                invoice_id,
-                line_no,
-                line.section.value,
-                line.description,
-                line.quantity,
-                line.amount_minor,
-                line.rule_text,
-                line.source,
-            ),
+            {
+                "invoice_id": invoice_id,
+                "line_no": line_no,
+                "section": line.section.value,
+                "description": line.description,
+                "quantity": line.quantity,
+                "amount_minor": line.amount_minor,
+                "rule_text": line.rule_text,
+                "source": line.source,
+            },
         )
     await append_fact(
         conn,
@@ -193,9 +198,9 @@ async def invoice_for_order(conn: Connection, order_id: OrderId) -> Invoice | No
                    seller_tax_label, seller_tax_id, merchant_legal_name,
                    buyer_name, buyer_line1, buyer_line2, buyer_city, buyer_region,
                    buyer_postcode, buyer_country
-            FROM invoice WHERE order_id = %s
+            FROM invoice WHERE order_id = %(order_id)s
             """,
-            (order_id,),
+            {"order_id": order_id},
         )
         row = await cur.fetchone()
     if row is None:
@@ -205,9 +210,9 @@ async def invoice_for_order(conn: Connection, order_id: OrderId) -> Invoice | No
             """
             SELECT section, description, quantity, amount_minor, rule_text,
                    source
-            FROM invoice_line WHERE invoice_id = %s ORDER BY line_no
+            FROM invoice_line WHERE invoice_id = %(invoice_id)s ORDER BY line_no
             """,
-            (row.id,),
+            {"invoice_id": row.id},
         )
         lines = await cur.fetchall()
     return Invoice(

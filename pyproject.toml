@@ -326,41 +326,13 @@ typed-ids = [
     "tests/shipments/test_carrier_inbox.py",
     "tests/web/test_sandbox.py",
 ]
-# Positional `%s` with a tuple, written before the shared rule; converted as
-# each file is touched.
+# Positional `%s` with a tuple, until it goes with the echo flow (6c).
 named-placeholders = [
-    "src/mor/bank/fetch.py",
-    "src/mor/bank/matching.py",
-    "src/mor/bank/review.py",
-    "src/mor/checkout/flow.py",
-    "src/mor/checkout/quotes.py",
     "src/mor/echo/flow.py",
     "src/mor/echo/inbound.py",
     "src/mor/echo/reports.py",
-    "src/mor/invoices/store.py",
-    "src/mor/payments/flow.py",
-    "src/mor/payments/inbound.py",
-    "src/mor/quote/inputs.py",
-    "src/mor/seed.py",
-    "src/mor/settlement/fetch.py",
-    "src/mor/settlement/review.py",
-    "src/mor/shipments/inbound.py",
-    "tests/carriers/test_shipping_price_lookups.py",
-    "tests/db/test_enums.py",
-    "tests/duties/test_duty_lookups.py",
     "tests/echo/test_echo_flow.py",
     "tests/echo/test_inbound.py",
-    "tests/flow/label_checks.py",
-    "tests/flow/test_quote_flow_fuzz.py",
-    "tests/flow/test_shipment_flow_fuzz.py",
-    "tests/flow/tracking_checks.py",
-    "tests/helpers.py",
-    "tests/messaging/test_wake.py",
-    "tests/messaging/test_worker.py",
-    "tests/payments/test_orders_and_invoices.py",
-    "tests/shipments/test_booking.py",
-    "tests/shipments/test_carrier_inbox.py",
-    "tests/test_seed.py",
 ]
 
 [tool.vulture]

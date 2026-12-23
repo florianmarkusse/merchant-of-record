@@ -133,8 +133,8 @@ async def still_open(conn: Connection, asked: Asked) -> bool:
     for lookup_id in asked.duty_lookups:
         async with conn.cursor(row_factory=class_row(_DutyStateRow)) as cur:
             await cur.execute(
-                "SELECT state FROM duty_lookup WHERE id = %s FOR SHARE",
-                (lookup_id,),
+                "SELECT state FROM duty_lookup WHERE id = %(lookup_id)s FOR SHARE",
+                {"lookup_id": lookup_id},
             )
             duty = await cur.fetchone()
         if duty is None or duty.state != LookupState.REQUESTED:
@@ -142,8 +142,9 @@ async def still_open(conn: Connection, asked: Asked) -> bool:
     for lookup_id in asked.price_lookups:
         async with conn.cursor(row_factory=class_row(_PriceStateRow)) as cur:
             await cur.execute(
-                "SELECT state FROM shipping_price_lookup WHERE id = %s FOR SHARE",
-                (lookup_id,),
+                "SELECT state FROM shipping_price_lookup WHERE id = %(lookup_id)s"
+                " FOR SHARE",
+                {"lookup_id": lookup_id},
             )
             price = await cur.fetchone()
         if price is None or price.state != PriceState.REQUESTED:
