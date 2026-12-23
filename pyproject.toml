@@ -70,18 +70,18 @@ pythonpath = ["."]
 
 [dependency-groups]
 dev = [
-    "ast-grep-cli>=0.51.3",
+    "ast-grep-cli>=0.51.4",
     "fuzz-check[postgresql]",
-    "hypothesis>=6.170.32",
+    "hypothesis>=6.177.3",
     "module-state",
     "typed-checks",
-    "playwright>=1.65.2",
+    "playwright>=1.66.1",
     "postgresql-test-kit",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-xdist>=3.9.0",
     "row-order[postgresql]",
-    "ruff>=0.17.6",
+    "ruff>=0.17.8",
     "schema-check[messages,postgresql]",
     "vulture>=2.16",
 ]
