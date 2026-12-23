@@ -65,9 +65,7 @@ def test_no_module_keeps_state_beyond_the_kept_list() -> None:
             ModuleRoot(path_entry="src", scanned="src"),
             ModuleRoot(path_entry="scripts", scanned="scripts"),
         ),
-        # A PEP 723 script: its own dependencies (openpyxl) are not the
-        # project's, so it is read from the source.
-        not_importable=("scripts/markets.py",),
+        not_importable=(),
         environment={"ENVIRONMENT": "dev"},
     )
     assert unlisted(found, KEPT | LIBRARY_CLASSES) == []

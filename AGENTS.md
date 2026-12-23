@@ -124,9 +124,10 @@ this project.
   (`ast-grep/rules/`, examples in `ast-grep/rule-tests/`; `uv run ast-grep
   scan` shows its cases). A failing check says why.
   `typings/` holds stubs for the untyped parts we call (WeasyPrint, for
-  the invoice PDF; it also needs Pango from the system). `scripts/` holds
-  PEP 723 scripts with their own dependencies (`uv run scripts/markets.py
-  check`); they are outside the package's pyright run.
+  the invoice PDF, which also needs Pango from the system; openpyxl, for the
+  markets workbook). `scripts/` holds scripts run from the project's own
+  environment (`uv run scripts/markets.py check`), their dependencies in the
+  `dev` group, under the same checks as the package.
 
 ## Commands and tests
 

@@ -1,16 +1,3 @@
-# /// script
-# requires-python = ">=3.14"
-# dependencies = ["conventions-core", "html-builder", "openpyxl==3.1.5"]
-#
-# [tool.uv.sources.conventions-core]
-# path = "/home/florian/Desktop/conventions/conventions-core"
-# editable = true
-#
-# [tool.uv.sources.html-builder]
-# path = "/home/florian/Desktop/conventions/html-builder"
-# editable = true
-# ///
-# pyright: strict
 """Check the markets research tables and build their views.
 
     uv run scripts/markets.py check
@@ -28,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from fractions import Fraction
 from pathlib import Path
-from typing import Literal, assert_never
+from typing import Literal
 
 import html_builder
 from conventions_core.dates import nato_date, parse_iso_day
@@ -388,6 +375,9 @@ EXPONENT: dict[str, int] = {
 
 @dataclass(frozen=True)
 class FxRates:
+    """Display-only conversion to compare cards; the page shows the rate and
+    source."""
+
     usd_per_unit: dict[str, Fraction]  # of each currency
     as_of: str  # the ECB rates' date
     # The rows given per USD, for a note each (formatted later: date_text is
@@ -422,21 +412,16 @@ def read_fx_rates() -> FxRates:
     return FxRates(rates, as_of, usd_rows)
 
 
-# Display-only conversion to compare cards; the page shows the rate and source.
-FX = read_fx_rates()
-USD_PER_UNIT = FX.usd_per_unit
-
-
-def usd_rate_note() -> str:
+def usd_rate_note(fx: FxRates) -> str:
     usd_notes: list[str] = []
-    for row in FX.per_usd_rows:
+    for row in fx.per_usd_rows:
         usd_notes.append(
             f"{row['quote']} converted at {int(row['rate']):,} per US$"
             f" ({row['source']}, {date_text(row['as_of'])})"
         )
     return (
         f"{', '.join(usd_notes)}; other currencies at the ECB reference rates of"
-        f" {date_text(FX.as_of)}, rounded half up to whole dollars"
+        f" {date_text(fx.as_of)}, rounded half up to whole dollars"
     )
 
 
@@ -464,6 +449,7 @@ DECIMAL = re.compile(r"^\d+(\.\d+)?$")
 @dataclass(frozen=True)
 class Data:
     tables: dict[str, Table]
+    fx: FxRates
 
 
 def table_rows(data: Data, name: str) -> Table:
@@ -522,7 +508,7 @@ def load() -> Loaded:
                     row[column] = value.strip() if isinstance(value, str) else ""
                 rows.append(row)
             tables[name] = rows
-    return Loaded(Data(tables), errors)
+    return Loaded(Data(tables, read_fx_rates()), errors)
 
 
 # ---------------------------------------------------------------- checks
@@ -982,7 +968,7 @@ def check_border_charges(data: Data, known: Known) -> list[str]:
         if row["rule"] == "above":
             if not INTEGER.match(row["above_minor"]):
                 errors.append(f"{here}: rule above needs an integer above_minor")
-            errors.extend(one_of(table_name, i, row, "currency", USD_PER_UNIT))
+            errors.extend(one_of(table_name, i, row, "currency", data.fx.usd_per_unit))
         elif row["above_minor"]:
             errors.append(f"{here}: above_minor is only for rule above")
         of_place = seen.setdefault(row["country"], set())
@@ -1088,8 +1074,8 @@ def rate_for(data: Data, card: str, zone: str, weight: str) -> Row | None:
     return None
 
 
-def to_usd_cents(amount_minor: int, currency: str) -> int | None:
-    per_unit = USD_PER_UNIT.get(currency)
+def to_usd_cents(fx: FxRates, amount_minor: int, currency: str) -> int | None:
+    per_unit = fx.usd_per_unit.get(currency)
     if per_unit is None:
         return None
     units = Fraction(amount_minor, 10 ** EXPONENT[currency])
@@ -1112,8 +1098,8 @@ def money(amount_minor: int, currency: str) -> str:
     return f"{sign}{currency} {whole:,}.{frac:0{exponent}d}"
 
 
-def usd(amount_minor: int, currency: str) -> str:
-    cents = to_usd_cents(amount_minor, currency)
+def usd(fx: FxRates, amount_minor: int, currency: str) -> str:
+    cents = to_usd_cents(fx, amount_minor, currency)
     if cents is None:
         return ""
     return f"≈ US${dollars(cents):,}"
@@ -1127,12 +1113,12 @@ def price_text(row: Row, currency: str) -> str:
     return money(low, currency)
 
 
-def usd_text(row: Row, currency: str) -> str:
-    low = to_usd_cents(int(row["amount_minor"]), currency)
+def usd_text(fx: FxRates, row: Row, currency: str) -> str:
+    low = to_usd_cents(fx, int(row["amount_minor"]), currency)
     if low is None:
         return ""
     if row["amount_max_minor"]:
-        high = to_usd_cents(int(row["amount_max_minor"]), currency)
+        high = to_usd_cents(fx, int(row["amount_max_minor"]), currency)
         if high is not None:
             return f"US${dollars(low)}–{dollars(high)}"
     return f"US${dollars(low):,}"
@@ -1295,7 +1281,7 @@ def check_landed_rates(data: Data, known: Known) -> list[str]:
     return errors
 
 
-NEAR_LIMIT = Fraction(1, 10)  # within 10% of a border limit at display rates
+NEAR_LIMIT_PERCENT = 10  # within 10% of a border limit at display rates
 
 type BorderOutcome = Literal["charged", "free", "unknown"]
 type DutyPaid = Literal["yes", "no", "unknown"]
@@ -1410,8 +1396,8 @@ def worst(statuses: Iterable[Status]) -> Status:
     return result
 
 
-def exact_usd_cents(amount_minor: int, currency: str) -> Fraction | None:
-    per_unit = USD_PER_UNIT.get(currency)
+def exact_usd_cents(fx: FxRates, amount_minor: int, currency: str) -> Fraction | None:
+    per_unit = fx.usd_per_unit.get(currency)
     if per_unit is None:
         return None
     return Fraction(amount_minor, 10 ** EXPONENT[currency]) * per_unit * 100
@@ -1477,8 +1463,10 @@ def border_for(
             pass
         case _:
             return Border("unknown", status, "border rule unknown")
-    limit = exact_usd_cents(int(row["above_minor"]), row["currency"])
-    goods = exact_usd_cents(int(scenario["goods_value_minor"]), scenario["currency"])
+    limit = exact_usd_cents(data.fx, int(row["above_minor"]), row["currency"])
+    goods = exact_usd_cents(
+        data.fx, int(scenario["goods_value_minor"]), scenario["currency"]
+    )
     if limit is None or goods is None:
         return Border("unknown", "to_fetch", "no display rate for the limit")
     value = goods
@@ -1487,7 +1475,7 @@ def border_for(
             return Border("unknown", "unverified", "limit includes freight")
         value = goods + freight_with_fuel
     limit_text = money(int(row["above_minor"]), row["currency"])
-    if abs(value - limit) <= limit * NEAR_LIMIT:
+    if abs(value - limit) * 100 <= limit * NEAR_LIMIT_PERCENT:
         status = worst((status, "estimate"))
         limit_text += ", near the limit at the display rate"
     if value > limit:
@@ -1516,12 +1504,12 @@ class Values:
     freight: Fraction | None  # freight and fuel; None when fuel is unknown
 
 
-def in_band(row: Row, values: Values) -> bool | None:
+def in_band(fx: FxRates, row: Row, values: Values) -> bool | None:
     """Whether a landed rate applies at these values; None when it depends on
     freight that is not known."""
     if row["applies"] == "always":
         return True
-    limit = exact_usd_cents(int(row["limit_minor"]), row["limit_currency"])
+    limit = exact_usd_cents(fx, int(row["limit_minor"]), row["limit_currency"])
     if limit is None:
         return None
     value = values.goods
@@ -1556,7 +1544,7 @@ def landed_rate(
                     or row["charge"] != charge
                 ):
                     continue
-                match in_band(row, values):
+                match in_band(data.fx, row, values):
                     case True:
                         return FoundRate(row, decided=True)
                     case False:
@@ -1576,8 +1564,6 @@ def payer_for(row: Row, duty_paid: DutyPaid) -> Payer:
             return "buyer_at_door"
         case "unknown":
             return "unknown"
-        case _:
-            assert_never(duty_paid)
 
 
 def landed_lines(
@@ -1619,7 +1605,7 @@ def landed_lines(
             cents = None if base is None else base * rate
             how = f"{row['rate_percent']}% of {row['base'].replace('_', ' ')}"
         else:
-            amount = exact_usd_cents(int(row["amount_minor"]), row["currency"])
+            amount = exact_usd_cents(data.fx, int(row["amount_minor"]), row["currency"])
             count = int(scenario["hs_lines"]) if row["basis"] == "per_line" else 1
             cents = None if amount is None else amount * count
             how = money(int(row["amount_minor"]), row["currency"])
@@ -1687,6 +1673,7 @@ class Fee:
 
 
 def fee_cents(
+    fx: FxRates,
     row: Row,
     billed_kg: Fraction,
     scenario: Row,
@@ -1697,12 +1684,12 @@ def fee_cents(
     currency = row["currency"]
     percent = Fraction(row["rate_percent"]) / 100 if row["rate_percent"] else None
     amount = (
-        exact_usd_cents(int(row["amount_minor"]), currency)
+        exact_usd_cents(fx, int(row["amount_minor"]), currency)
         if row["amount_minor"]
         else None
     )
     minimum = (
-        exact_usd_cents(int(row["min_amount_minor"]), currency)
+        exact_usd_cents(fx, int(row["min_amount_minor"]), currency)
         if row["min_amount_minor"]
         else None
     )
@@ -1764,8 +1751,10 @@ def all_in(data: Data, card: Row, code: str, scenario: Row) -> AllIn | None:
     rate = rate_for(data, name, zone, kg_text(billed))
     if rate is None:
         return None
-    freight = exact_usd_cents(int(rate["amount_minor"]), card["currency"])
-    goods = exact_usd_cents(int(scenario["goods_value_minor"]), scenario["currency"])
+    freight = exact_usd_cents(data.fx, int(rate["amount_minor"]), card["currency"])
+    goods = exact_usd_cents(
+        data.fx, int(scenario["goods_value_minor"]), scenario["currency"]
+    )
     if freight is None or goods is None:
         return None
     card_status = as_status(card["status"])
@@ -1826,7 +1815,7 @@ def all_in(data: Data, card: Row, code: str, scenario: Row) -> AllIn | None:
             if border.outcome == "unknown":
                 status = worst((status, "unverified"))
                 note = "only if duties or taxes are charged at the border"
-        fee = fee_cents(row, billed, scenario, freight, goods, border_amount)
+        fee = fee_cents(data.fx, row, billed, scenario, freight, goods, border_amount)
         cents = fee.cents
         how = fee.how
         if row["fuel_applies"] == "yes" and cents is not None:
@@ -2007,8 +1996,6 @@ def discount_text(discount: Discount) -> str:
         case "discount":
             prefix = "≥ " if discount.at_least else ""
             return f"{prefix}{round_half_up(discount.needed * 100)}%"
-        case _:
-            assert_never(discount.kind)
 
 
 def checked_day(iso: str) -> date:
@@ -2623,7 +2610,7 @@ def section_compare(data: Data, today: date) -> Html:
                                 f"zone {zone}: {price_text(rate, card['currency'])}"
                             ),
                         },
-                        usd_text(rate, card["currency"]),
+                        usd_text(data.fx, rate, card["currency"]),
                     )
                 )
             rows.append(tr({}, td({}, f"{country['iso2']} {country['name']}"), cells))
@@ -2643,9 +2630,9 @@ def section_compare(data: Data, today: date) -> Html:
             {"class": "muted"},
             "Freight only, before fuel, duty-paid fee, other surcharges and any "
             "discount. "
-            f"{usd_rate_note()}. A blank cell means the card has no price at that "
-            "exact weight or no zone for that country, or a newer card replaces it "
-            "there (see Older offers). Only current cards are shown. "
+            f"{usd_rate_note(data.fx)}. A blank cell means the card has no price at "
+            "that exact weight or no zone for that country, or a newer card replaces "
+            "it there (see Older offers). Only current cards are shown. "
             "Cell colour is the worse of the rate card's and the zone mapping's "
             "status; hover for the original amount.",
         ),
@@ -2857,7 +2844,7 @@ def section_all_in(data: Data, today: date) -> Html:
             "a border limit includes shipping (MY, KR, CH), the carrier's freight "
             "and fuel stand in for the shipping the buyer pays. Each "
             "part is converted to US$ and then summed, display only. "
-            f"{usd_rate_note()}.",
+            f"{usd_rate_note(data.fx)}.",
         ),
         ul(
             {"class": "muted"},
@@ -3090,7 +3077,7 @@ def section_landed(data: Data, today: date) -> Html:
             "customs fees and taxes on the parcel from landed_rates.csv, for the "
             "reference parcels' product category. Amounts in US$, exact until "
             "rounded for display. Hover a cell for its parts, notes and status. "
-            f"{usd_rate_note()}.",
+            f"{usd_rate_note(data.fx)}.",
         ),
         ul(
             {"class": "muted"},
@@ -3303,7 +3290,7 @@ def section_rate_cards(data: Data) -> Html:
                     continue
                 cells.append(
                     td(
-                        {"class": "num", "title": usd_text(rate, currency)},
+                        {"class": "num", "title": usd_text(data.fx, rate, currency)},
                         price_text(rate, currency).split(" ", 1)[1],
                     )
                 )
@@ -3857,7 +3844,7 @@ def sheet_prices(book: Workbook, data: Data, today: date) -> None:
     sheet.append(
         [
             "Freight only in US$ (before fuel, duty-paid fee, surcharges, discount). "
-            + usd_rate_note()
+            + usd_rate_note(data.fx)
         ]
     )
     for weight in COMPARE_WEIGHTS:
@@ -3874,7 +3861,7 @@ def sheet_prices(book: Workbook, data: Data, today: date) -> None:
                 if mapping is not None:
                     rate = rate_for(data, card["rate_card"], mapping["zone"], weight)
                     status = worst((status, as_status(mapping["status"])))
-                values.append(usd_text(rate, card["currency"]) if rate else "")
+                values.append(usd_text(data.fx, rate, card["currency"]) if rate else "")
                 statuses.append(status)
             sheet.append(values)
             r = sheet.max_row
@@ -3895,7 +3882,7 @@ def sheet_all_in(book: Workbook, data: Data, today: date) -> None:
             "All-in list price per parcel in US$ (freight, fuel, per-parcel fees, "
             "duty-paid fee where due; no duties or taxes, no discount). "
             "≥ lower bound, DAP buyer pays at the door. Comments hold the parts. "
-            + usd_rate_note()
+            + usd_rate_note(data.fx)
         ]
     )
     for scenario in table_rows(data, "scenarios"):
@@ -4064,8 +4051,6 @@ def main(argv: Sequence[str]) -> int:
                 f"wrote {HTML_OUT.relative_to(ROOT)} and {XLSX_OUT.relative_to(ROOT)}"
             )
             return 0
-        case _:
-            assert_never(command)
 
 
 if __name__ == "__main__":

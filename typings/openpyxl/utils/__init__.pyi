@@ -1,0 +1,3 @@
+# See ../__init__.pyi.
+
+def get_column_letter(col_idx: int) -> str: ...

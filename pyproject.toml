@@ -45,8 +45,7 @@ select = ["E", "F", "I", "UP", "B", "DTZ", "A", "PGH004", "RUF100", "TID251"]
 lines-after-imports = 2
 
 [tool.pyright]
-# scripts/ are PEP 723 scripts with their own dependencies; not part of the package.
-include = ["src", "tests", "tests_browser", "vulture_whitelist.py"]
+include = ["src", "scripts", "tests", "tests_browser", "vulture_whitelist.py"]
 pythonVersion = "3.14"
 typeCheckingMode = "strict"
 reportUnnecessaryTypeIgnoreComment = "error"
@@ -74,6 +73,7 @@ dev = [
     "fuzz-check[postgresql]",
     "hypothesis>=6.177.3",
     "module-state",
+    "openpyxl>=3.1.5",
     "typed-checks",
     "playwright>=1.66.1",
     "postgresql-test-kit",
@@ -209,9 +209,6 @@ postgresql-connections-are-autocommit = [
     # Its fake keeps psycopg's default until it goes with the echo flow (6c).
     "src/mor/dev_vendors/echo.py",
 ]
-# scripts/ lies outside pyright's run, so its fallback is its only
-# exhaustiveness check: exempt for good.
-no-assert-never-fallback = ["scripts/markets.py"]
 environment-only-at-entry-points = [
     "tests/flow/test_echo_flow_fuzz.py", # goes with the echo flow (6c)
 ]
