@@ -13,10 +13,10 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 14 are done and on `main`. All HTML is on `html-builder`.
+Steps 1 to 15 are done and on `main`. All HTML is on `html-builder`.
 
-**Next: step 15.** It waits on nothing. What 6b step 3 needed from this plan is
-done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
+**Next: step 16.** It waits on D4, the one open decision. What 6b step 3 needed
+from this plan is done; the rest runs beside the slices.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
 replay target (logs: `~/.local/state/mor-soak/logs`), and every milestone is
@@ -39,7 +39,7 @@ Nor has a soak run on step 9a: there the budgets come through
 `tests.budget.examples` (tried with 3 and 5 examples under the `replay` and
 `soak` profiles), and waits for a lock or a crashed backend look again without
 a pause. In the first that does, check that each target ran its full number of
-examples and that no guard came closer. No soak blocks step 15.
+examples and that no guard came closer. No soak blocks step 16.
 
 No soak has run on step 10 either: there the payment fuzzer draws a scripted
 fault as one record instead of two arguments. Compare its reach with the soak
@@ -113,6 +113,12 @@ lasting rules are in `AGENTS.md`.
   of each kind the change touches. The old one (`git show <commit>:scripts/markets.py`)
   runs beside the new in a scratch folder's `scripts/`, with a copy of
   `docs/markets/` next to it: both read the tables from their own parent folder.
+- A change to a stylesheet or to markup is looked at in every state of
+  `tests/web/page_states.py`: write their HTML to a scratch folder, take
+  screenshots with Playwright at 390 and 1200 pixels, light and dark, with the
+  old and the new stylesheet. The invoice is also rendered as a PDF, with 1 and
+  100 lines. The tests see none of this: they found no grey error and no table
+  wider than its page.
 - The commit hook takes the whole tree or nothing: two changes that need two
   commits are made one after the other.
 - `uv run` rewrites `uv.lock` when the conventions raise their own minimums, and
@@ -382,18 +388,17 @@ exchange rates are read by `load` and carried in `Data`, not kept by the module.
 Done.
 
 ### 15. Module containers and CSS
-Tier: standard — the accessibility test is new; the rest is mechanical.
 
-- The 37 names in `KEPT` (`tests/test_module_state.py`) become `Final` with a
-  read-only type, `MappingProxyType` for a dict. Echo's goes with 6c.
-  Ten are in `scripts/markets.py`, whose page and workbook are compared as
-  above. The check refuses a `Fraction` at module level, in a
-  `MappingProxyType` too: such a value is passed in, or kept as whole numbers.
-- The accessibility test of `web.md` (contrast, one `h1`, heading order, ids,
-  names on controls); there is none.
-- 48 `margin` lines in `static/css` become `gap`, save alignment.
+`KEPT` holds only echo's name. A module dict is `Final =
+MappingProxyType[K, V]({...})`; an object a module kept is made where it is used.
 
-Done when: `KEPT` is empty but for echo's, and the test runs on every page.
+`tests/web/test_accessibility.py` reads every page state of
+`tests/web/page_states.py` and holds the colors of each stylesheet to WCAG AA.
+The fakes' own pages are left out, as vendors' pages, and so is the markets
+page, which the script writes. Margins only align; the invoice spaces by
+padding, since a PDF breaks pages only in block flow.
+
+Done.
 
 ### 16. Plans that are plans
 Tier: light — renames by codemod, and three plans' steps in the shared form.
