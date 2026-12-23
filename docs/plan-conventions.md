@@ -13,11 +13,11 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 6a are done and on `main`. The buyer, order and invoice pages are on
-`html-builder`; the staff pages, the sandbox, the fakes and the markets script
-are still on `htpy`.
+Steps 1 to 6b are done and on `main`. Every page of the app, the sandbox
+included, is on `html-builder`; `fakes/psp.py`, `fakes/carrier.py` and the
+markets script are still on `htpy`.
 
-**Next: step 6b.** It waits on nothing. What 6b step 3 needed from this plan is
+**Next: step 6d.** It waits on nothing. What 6b step 3 needed from this plan is
 done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
@@ -35,7 +35,7 @@ rarest there (0.8% of 500 runs before, floor 0.5%).
 No soak has run `payment-flow` with its double submit on the scheduler either.
 Over three seeds of 150 examples (23-Dec-2026) it took 5% longer, and
 `payment_captured` was reached by 6% of runs, 10% before; look at that and at
-`payment_needs_person`. Neither soak blocks step 6b.
+`payment_needs_person`. Neither soak blocks step 6d.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -222,27 +222,7 @@ Done.
 Done.
 
 ### 6b. HTML: the staff pages
-Tier: light — 6a's pattern, about 680 uses of `htpy`, by the codemod.
-
-`staff_layout.py` and the eight staff pages it frames go in one change: the
-two libraries escape each other's markup, so a frame and its content convert
-together. Then `sandbox.py`, a page of its own. Split there if a session
-cannot hold both.
-
-- `scripts/htpy_codemod.py` does the elements; its docstring says what is
-  done by hand before and after. It has been tried on every file left and
-  each result compiles.
-- The locals to rename first are named after an element: `table`, `form`,
-  `label`, `option`, `legend`, `span`, `title`, `script`, `body`.
-- Render every state of the pages from made-up records before and after, and
-  compare the two parsed, not as text: `html-builder` writes `<br />` and
-  `<path />`, and leaves quotes in text alone, where `htpy` writes `<br>`,
-  `<path></path>` and `&#39;` (`test_staff_markets.py` asserts one `&#39;`).
-- A `True` or `False` among the children is dropped by `htpy` and printed by
-  `html-builder`; none was found, and pyright does not refuse one.
-
-Done when: none of them imports `htpy`, and of `html-response-takes-html-markup`'s
-`ignores` only `fakes/psp.py` is left.
+Done.
 
 ### 6d. HTML: the fakes
 Tier: light — 6a's pattern, about 60 uses in `fakes/psp.py` and `fakes/carrier.py`.
@@ -250,6 +230,18 @@ Tier: light — 6a's pattern, about 60 uses in `fakes/psp.py` and `fakes/carrier
 Six of `psp.py`'s nine findings are plain sentences sent as HTML; the rule's
 message says what they become. The carrier's label and invoice go to WeasyPrint:
 compare the PDFs' bytes, which are the same from run to run.
+
+- `scripts/htpy_codemod.py` does the elements; its docstring says what is done
+  by hand before and after. The locals to rename first are `body` in both files
+  (27 places), and `title` and `form` in `psp.py`.
+- Render every state of the pages from made-up records before and after, and
+  compare the two parsed, not as text: `html-builder` writes `<br />` and
+  leaves quotes in text alone, where `htpy` writes `<br>` and `&#39;`. Plant a
+  difference in one page that has it, to see the comparison report it; and
+  leave out the `?v=` of `static_url`, a file's time, which a run of `tsc`
+  changes.
+- A `True` or `False` among the children is dropped by `htpy` and printed by
+  `html-builder`; pyright does not refuse one.
 
 Done when: no file under `src/` imports `htpy`, and
 `html-response-takes-html-markup` has no `ignores`.
