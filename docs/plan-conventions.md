@@ -63,7 +63,9 @@ lasting rules are in `AGENTS.md`.
   tree outside the repo. The copy makes a test cluster of its own, to stop
   afterwards; a long run's copy goes on disk (`~/.cache`), not in `/tmp`. For
   the typed checks copy `.pytest_cache/d/typed-checks` too: warm, their run
-  takes half a minute.
+  takes half a minute. For an ast-grep rule the copied files are enough, with no
+  cluster and no `git init`: `agent_hook.py scan src tests` run in the copy
+  applies this project's `ignores` and lists (seconds).
 - The ledger shows five findings a rule, in an order that changes from run to
   run, so compare counts and not the lines shown. The rest come from `ast-grep scan
   --config ~/Desktop/conventions/ast-grep/candidates/sgconfig.yml src tests
@@ -239,11 +241,13 @@ imports its signature header from that client, in code prod runs; that goes with
 Done.
 
 ### 8. One JSON writer, one PostgreSQL connect
-A fake answers through `mor.dev_vendors.answers.json_answer`, which takes only a
-`Struct`: `one-json-writer` cannot see a dict handed to
-`msgspec.json.encode`, the helper's type refuses it. The two status routes
-answer through `mor.web.status_wire`. Tests connect with
-`tests.cluster.connect_sync`, or async with the kit's `connect`.
+
+On: `one-json-writer`, `one-postgresql-connect`, echo in `ignores`. The first
+cannot see a dict handed to `msgspec.json.encode`; for the fakes, the type of
+`json_answer` refuses it. The two status routes answer through
+`mor.web.status_wire`. Tests connect with `tests.cluster.connect_sync`, or
+async with ours or the kit's `connect`.
+
 Done.
 
 ### 9a. Threads, sleeps, the environment, reads before writes
@@ -260,12 +264,15 @@ Tier: standard — four rules, each a local fix over a few sites.
   `serve.py`. The other five pause between two looks at a condition another
   process brings about: `tests/races.py`, `test_wake.py` (2), `helpers.crash`
   and the browser suite's start.
-- `environment-only-at-entry-points` (21, all tests): `tests/conftest.py`
+- `environment-only-at-entry-points` (20, all tests, one of them echo's
+  fuzzer; `ast-grep scan` also shows 9 in entry points): `tests/conftest.py`
   reads the environment once; the fuzzers' `finish` calls, `cluster.py` and
   the concurrent runs take it as an argument.
-- `reads-inside-transaction` (12): the read moves inside, and the refusal
-  with it. In `web/buyer.py:254` and `web/api.py:123`, `:284` the write checks
-  again under its lock, or the row never goes away; moving them costs nothing.
+- `reads-inside-transaction` (13: the fakes 4, `merchants/__main__.py` 3,
+  `markets/load.py` 2, `web/buyer.py` 2, `web/api.py` 2): the read moves inside,
+  and the refusal with it. In `web/buyer.py:265`, `:270` and `web/api.py:129`,
+  `:308` the write checks again under its lock, or the row never goes away;
+  moving them costs nothing.
 
 Switch on: all five. Done when: full checks pass with them on.
 
@@ -280,9 +287,9 @@ Switch on: `no-wildcard-over-closed-set`, echo in `ignores`.
 Done when: full checks pass with it on.
 
 ### 10. Structured tuples
-Tier: light — 81 sites to records, by module; a codemod for the repeats.
+Tier: light — 85 sites to records, by module; a codemod for the repeats.
 
-45 in `src`, 20 in the tests without echo's 6, 16 in `scripts/markets.py`.
+45 in `src`, 24 in the tests without echo's 6, 16 in `scripts/markets.py`.
 Several name a thing the design lacks a name for: `(Series, int)` from
 `_take_number`, `transit: tuple[int, int]`, `not_offered`'s pairs.
 

@@ -45,7 +45,8 @@ is done.
     registry refuses a kind the environment does not allow. The fakes
     are fake vendors over HTTP inside the dev web server, under `/_fake/`
     (`src/mor/dev_vendors/`), each called through its port's
-    `dev_client.py` (§6).
+    `dev_client.py` (§6). A fake answers in JSON through
+    `mor.dev_vendors.answers.json_answer`, which takes only a `Struct`.
   - We pay every carrier bill; a person attributes each difference to us
     or to the merchant by cause (§9).
 - Local databases `mor_dev` and `mor_sandbox` on the system's PostgreSQL 18
