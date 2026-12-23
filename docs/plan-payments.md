@@ -390,7 +390,7 @@ uses.
   of `paid_at`. Whether a country's tax point must be its local date is
   for the adviser (§9).
 
-**Rendering.** One htpy function draws the invoice body from the rows;
+**Rendering.** One function draws the invoice body from the rows;
 the page wraps it in the site layout, the PDF wraps it in a print
 stylesheet (`static/css/invoice.css`) and goes through WeasyPrint in
 `asyncio.to_thread` (rendering blocks). WeasyPrint gets a URL fetcher

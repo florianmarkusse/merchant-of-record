@@ -1,4 +1,4 @@
-"""The invoice, drawn from its rows by one htpy function: as a page
+"""The invoice, drawn from its rows by one function: as a page
 (`/o/{token}/invoice`) and, through WeasyPrint, as a PDF
 (docs/plan-payments.md §6). Never re-derived from the quote.
 
@@ -6,8 +6,36 @@ What a tax invoice must show per country, and in which words, waits for
 an adviser (§9): the fields are here, the wording is a placeholder.
 """
 
-import htpy
 from conventions_core.dates import nato_date
+from html_builder import (
+    Child,
+    Html,
+    address,
+    article,
+    body,
+    dd,
+    div,
+    dl,
+    document,
+    dt,
+    h1,
+    h2,
+    head,
+    html,
+    link,
+    meta,
+    p,
+    section,
+    span,
+    table,
+    tbody,
+    td,
+    tfoot,
+    th,
+    thead,
+    title,
+    tr,
+)
 
 from mor.invoices.records import Invoice, InvoiceLine, InvoiceSection
 from mor.money.amount import Money
@@ -24,68 +52,75 @@ SECTION_HEADINGS: dict[InvoiceSection, str | None] = {
 }
 
 
-def _row(tax_invoice: Invoice, line: InvoiceLine) -> htpy.Node:
-    description: list[htpy.Node] = [line.description]
+def _row(tax_invoice: Invoice, line: InvoiceLine) -> Html:
+    description: list[Child] = [line.description]
     if line.rule_text is not None:
-        description.append(htpy.span(class_="rule")[line.rule_text])
-    return htpy.tr[
-        htpy.td[description],
-        htpy.td(class_="num")["" if line.quantity is None else str(line.quantity)],
-        htpy.td(class_="num")[
-            money_text(Money(line.amount_minor, tax_invoice.currency))
-        ],
-    ]
+        description.append(span({"class": "rule"}, line.rule_text))
+    return tr(
+        {},
+        td({}, description),
+        td({"class": "num"}, "" if line.quantity is None else str(line.quantity)),
+        td(
+            {"class": "num"}, money_text(Money(line.amount_minor, tax_invoice.currency))
+        ),
+    )
 
 
-def _address(lines: list[str | None]) -> htpy.Node:
-    shown: list[htpy.Node] = []
+def _address(lines: list[str | None]) -> Html:
+    shown: list[Child] = []
     for text in lines:
         if text:
-            shown.append(htpy.span[text])
-    return htpy.address[shown]
+            shown.append(span({}, text))
+    return address({}, shown)
 
 
-def invoice_body(tax_invoice: Invoice) -> htpy.Node:
-    rows: list[htpy.Node] = []
-    for section in InvoiceSection:
-        heading = SECTION_HEADINGS[section]
-        in_section: list[htpy.Node] = []
+def invoice_body(tax_invoice: Invoice) -> Html:
+    rows: list[Child] = []
+    for part in InvoiceSection:
+        heading = SECTION_HEADINGS[part]
+        in_section: list[Child] = []
         for line in tax_invoice.lines:
-            if line.section == section:
+            if line.section == part:
                 in_section.append(_row(tax_invoice, line))
         if not in_section:
             continue
         if heading is not None:
-            rows.append(htpy.tr(class_="section")[htpy.th(colspan="3")[heading]])
+            rows.append(tr({"class": "section"}, th({"colspan": "3"}, heading)))
         rows.extend(in_section)
-    registration: htpy.Node = None
+    registration: Child = None
     if tax_invoice.seller_tax_label is not None:
-        registration = htpy.p[
-            f"{tax_invoice.seller_tax_label}: {tax_invoice.seller_tax_id}"
-        ]
+        registration = p(
+            {}, f"{tax_invoice.seller_tax_label}: {tax_invoice.seller_tax_id}"
+        )
     buyer = tax_invoice.buyer
-    return htpy.article(class_="invoice")[
-        htpy.h1["Invoice ", tax_invoice.number_text],
-        htpy.dl(class_="facts")[
-            htpy.dt["Invoice number"],
-            htpy.dd[tax_invoice.number_text],
-            htpy.dt["Date of issue"],
-            htpy.dd[nato_date(tax_invoice.issued_at.date())],
-            htpy.dt["Paid"],
-            htpy.dd[nato_date(tax_invoice.paid_at.date())],
-        ],
-        htpy.section(class_="parties")[
-            htpy.div[
-                htpy.h2["Seller"],
+    return article(
+        {"class": "invoice"},
+        h1({}, "Invoice ", tax_invoice.number_text),
+        dl(
+            {"class": "facts"},
+            dt({}, "Invoice number"),
+            dd({}, tax_invoice.number_text),
+            dt({}, "Date of issue"),
+            dd({}, nato_date(tax_invoice.issued_at.date())),
+            dt({}, "Paid"),
+            dd({}, nato_date(tax_invoice.paid_at.date())),
+        ),
+        section(
+            {"class": "parties"},
+            div(
+                {},
+                h2({}, "Seller"),
                 _address([tax_invoice.seller_name, tax_invoice.seller_address]),
                 registration,
                 # "Co., Ltd." ends the sentence itself.
-                htpy.p[
-                    f"Sold on behalf of {tax_invoice.merchant_legal_name.rstrip('.')}."
-                ],
-            ],
-            htpy.div[
-                htpy.h2["Buyer"],
+                p(
+                    {},
+                    f"Sold on behalf of {tax_invoice.merchant_legal_name.rstrip('.')}.",
+                ),
+            ),
+            div(
+                {},
+                h2({}, "Buyer"),
                 _address(
                     [
                         buyer.name,
@@ -97,49 +132,66 @@ def invoice_body(tax_invoice: Invoice) -> htpy.Node:
                         str(buyer.country),
                     ]
                 ),
-            ],
-        ],
-        htpy.table(class_="lines")[
-            htpy.thead[
-                htpy.tr[
-                    htpy.th["Description"],
-                    htpy.th(class_="num")["Qty"],
-                    htpy.th(class_="num")[f"Amount ({tax_invoice.currency.value})"],
-                ]
-            ],
-            htpy.tbody[rows],
-            htpy.tfoot[
-                htpy.tr(class_="total")[
-                    htpy.th(colspan="2")["Total paid"],
-                    htpy.td(class_="num")[
-                        money_text(Money(tax_invoice.total_minor, tax_invoice.currency))
-                    ],
-                ]
-            ],
-        ],
-        htpy.p(class_="note")[
-            "Item prices include our fees. Nothing more is due on delivery."
-        ],
-    ]
+            ),
+        ),
+        table(
+            {"class": "lines"},
+            thead(
+                {},
+                tr(
+                    {},
+                    th({}, "Description"),
+                    th({"class": "num"}, "Qty"),
+                    th({"class": "num"}, f"Amount ({tax_invoice.currency.value})"),
+                ),
+            ),
+            tbody({}, rows),
+            tfoot(
+                {},
+                tr(
+                    {"class": "total"},
+                    th({"colspan": "2"}, "Total paid"),
+                    td(
+                        {"class": "num"},
+                        money_text(
+                            Money(tax_invoice.total_minor, tax_invoice.currency)
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        p(
+            {"class": "note"},
+            "Item prices include our fees. Nothing more is due on delivery.",
+        ),
+    )
 
 
-def invoice_document(tax_invoice: Invoice, for_pdf: bool) -> str:
+def invoice_document(tax_invoice: Invoice, for_pdf: bool) -> Html:
     """The whole document. The page links the stylesheet; the PDF is given
     it by WeasyPrint, which may fetch nothing."""
-    stylesheet: htpy.Node = None
+    stylesheet: Child = None
     if not for_pdf:
-        stylesheet = htpy.link(rel="stylesheet", href=static_url("css/invoice.css"))
-    page = htpy.html(lang="en")[
-        htpy.head[
-            htpy.meta(charset="utf-8"),
-            htpy.meta(name="viewport", content="width=device-width, initial-scale=1"),
-            htpy.meta(name="robots", content="noindex"),
-            htpy.link(
-                rel="icon", href=static_url("checkout.svg"), type="image/svg+xml"
+        stylesheet = link({"rel": "stylesheet", "href": static_url("css/invoice.css")})
+    page = html(
+        {"lang": "en"},
+        head(
+            {},
+            meta({"charset": "utf-8"}),
+            meta(
+                {"name": "viewport", "content": "width=device-width, initial-scale=1"}
             ),
-            htpy.title[f"Invoice {tax_invoice.number_text}"],
+            meta({"name": "robots", "content": "noindex"}),
+            link(
+                {
+                    "rel": "icon",
+                    "href": static_url("checkout.svg"),
+                    "type": "image/svg+xml",
+                }
+            ),
+            title({}, f"Invoice {tax_invoice.number_text}"),
             stylesheet,
-        ],
-        htpy.body[invoice_body(tax_invoice)],
-    ]
-    return str(page)
+        ),
+        body({}, invoice_body(tax_invoice)),
+    )
+    return document(page)

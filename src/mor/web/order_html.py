@@ -7,7 +7,32 @@ JavaScript)."""
 
 from dataclasses import dataclass
 
-import htpy
+from html_builder import (
+    Child,
+    Html,
+    a,
+    address,
+    body,
+    document,
+    footer,
+    h1,
+    h2,
+    head,
+    header,
+    html,
+    li,
+    link,
+    main,
+    meta,
+    noscript,
+    p,
+    script,
+    section,
+    span,
+    strong,
+    title,
+    ul,
+)
 
 from mor.checkout.addresses import Address
 from mor.checkout.quotes import StoredOption
@@ -48,129 +73,155 @@ def _days(option: StoredOption) -> str:
     return f", {low}–{high} days"
 
 
-def _address(address: Address) -> htpy.Node:
-    shown: list[htpy.Node] = []
+def _address(ship_to: Address) -> Html:
+    shown: list[Child] = []
     for text in (
-        address.name,
-        address.line1,
-        address.line2,
-        address.city,
-        address.region,
-        address.postcode,
-        address.country,
+        ship_to.name,
+        ship_to.line1,
+        ship_to.line2,
+        ship_to.city,
+        ship_to.region,
+        ship_to.postcode,
+        ship_to.country,
     ):
         if text:
-            shown.append(htpy.span[text])
-    return htpy.address[shown]
+            shown.append(span({}, text))
+    return address({}, shown)
 
 
-def _invoice(view: OrderView) -> htpy.Node:
+def _invoice(view: OrderView) -> Html:
     if view.invoice_number is None:
-        return htpy.section(class_="invoice")[
-            htpy.h2["Your invoice"],
-            htpy.p(class_="waiting", role="status")[
-                "Your invoice is being prepared. This page updates by itself."
-            ],
-        ]
+        return section(
+            {"class": "invoice"},
+            h2({}, "Your invoice"),
+            p(
+                {"class": "waiting", "role": "status"},
+                "Your invoice is being prepared. This page updates by itself.",
+            ),
+        )
     base = f"/o/{view.token}/invoice"
-    return htpy.section(class_="invoice")[
-        htpy.h2["Your invoice"],
-        htpy.p[
-            htpy.a(href=base)[f"View invoice {view.invoice_number}"],
+    return section(
+        {"class": "invoice"},
+        h2({}, "Your invoice"),
+        p(
+            {},
+            a({"href": base}, f"View invoice {view.invoice_number}"),
             " · ",
-            htpy.a(href=f"{base}.pdf")["Download it as a PDF"],
-        ],
-    ]
+            a({"href": f"{base}.pdf"}, "Download it as a PDF"),
+        ),
+    )
 
 
-def _help(view: OrderView) -> htpy.Node:
-    seller_item: htpy.Node = htpy.li[
-        f"About your order or its delivery: {view.merchant_name}."
-    ]
+def _help(view: OrderView) -> Html:
+    seller_item: Child = li(
+        {}, f"About your order or its delivery: {view.merchant_name}."
+    )
     if view.merchant_support_email is not None:
         email = view.merchant_support_email
-        seller_item = htpy.li[
+        seller_item = li(
+            {},
             f"About your order or its delivery: {view.merchant_name}, ",
-            htpy.a(href=f"mailto:{email}")[email],
+            a({"href": f"mailto:{email}"}, email),
             ".",
-        ]
-    return htpy.section(class_="help")[
-        htpy.h2["Questions?"],
-        htpy.ul[
+        )
+    return section(
+        {"class": "help"},
+        h2({}, "Questions?"),
+        ul(
+            {},
             seller_item,
-            htpy.li[
+            li(
+                {},
                 f"About your payment or invoice: {ENTITY.legal_name}, ",
                 ENTITY.support_email,
                 ".",
-            ],
-        ],
-    ]
+            ),
+        ),
+    )
 
 
-def render_order_page(view: OrderView) -> str:
+def render_order_page(view: OrderView) -> Html:
     waiting = view.invoice_number is None
-    refresh: htpy.Node = None
-    script: htpy.Node = None
+    refresh: Child = None
+    waiting_script: Child = None
     if waiting:
-        refresh = htpy.noscript[
-            htpy.meta(http_equiv="refresh", content=str(REFRESH_SECONDS))
-        ]
-        script = htpy.script(src=static_url("js/waiting.js"), type="module")
-    items: list[htpy.Node] = []
+        refresh = noscript(
+            {}, meta({"http-equiv": "refresh", "content": str(REFRESH_SECONDS)})
+        )
+        waiting_script = script({"src": static_url("js/waiting.js"), "type": "module"})
+    items: list[Child] = []
     for line in view.lines:
-        items.append(htpy.li[f"{line.quantity} × {line.name}"])
+        items.append(li({}, f"{line.quantity} × {line.name}"))
     option = view.option
-    page = htpy.html(lang="en")[
-        htpy.head[
-            htpy.meta(charset="utf-8"),
-            htpy.meta(name="viewport", content="width=device-width, initial-scale=1"),
-            htpy.meta(name="robots", content="noindex"),
-            htpy.link(
-                rel="icon", href=static_url("checkout.svg"), type="image/svg+xml"
+    page = html(
+        {"lang": "en"},
+        head(
+            {},
+            meta({"charset": "utf-8"}),
+            meta(
+                {"name": "viewport", "content": "width=device-width, initial-scale=1"}
+            ),
+            meta({"name": "robots", "content": "noindex"}),
+            link(
+                {
+                    "rel": "icon",
+                    "href": static_url("checkout.svg"),
+                    "type": "image/svg+xml",
+                }
             ),
             refresh,
-            htpy.title[f"Your order · {view.merchant_name}"],
-            htpy.link(rel="stylesheet", href=static_url("css/buyer.css")),
-            script,
-        ],
-        htpy.body(data_status_url=f"/o/{view.token}/status", data_status=view.status)[
-            htpy.header[htpy.h1[view.merchant_name]],
-            htpy.main[
-                htpy.section(class_="paid")[
-                    htpy.h2["Thank you, your order is paid"],
-                    htpy.p[
+            title({}, f"Your order · {view.merchant_name}"),
+            link({"rel": "stylesheet", "href": static_url("css/buyer.css")}),
+            waiting_script,
+        ),
+        body(
+            {"data-status-url": f"/o/{view.token}/status", "data-status": view.status},
+            header({}, h1({}, view.merchant_name)),
+            main(
+                {},
+                section(
+                    {"class": "paid"},
+                    h2({}, "Thank you, your order is paid"),
+                    p(
+                        {},
                         "Total paid: ",
-                        htpy.strong[
-                            money_text(Money(option.total_minor, view.currency))
-                        ],
-                    ],
-                ],
-                htpy.section(class_="cart")[htpy.h2["Your order"], htpy.ul[items]],
-                htpy.section(class_="delivery")[
-                    htpy.h2["Delivery"],
-                    htpy.p[f"{option.service_name}{_days(option)}, to:"],
+                        strong(
+                            {}, money_text(Money(option.total_minor, view.currency))
+                        ),
+                    ),
+                ),
+                section({"class": "cart"}, h2({}, "Your order"), ul({}, items)),
+                section(
+                    {"class": "delivery"},
+                    h2({}, "Delivery"),
+                    p({}, f"{option.service_name}{_days(option)}, to:"),
                     _address(view.address),
-                ],
+                ),
                 _invoice(view),
-                htpy.section(class_="next")[
-                    htpy.h2["What happens next"],
-                    htpy.p[
+                section(
+                    {"class": "next"},
+                    h2({}, "What happens next"),
+                    p(
+                        {},
                         f"{view.merchant_name} prepares and sends your order."
                         " Duties and taxes are paid: nothing more is due on"
-                        " delivery."
-                    ],
-                ],
+                        " delivery.",
+                    ),
+                ),
                 _help(view),
-                htpy.p[
-                    htpy.a(href=view.return_url, rel="noreferrer")[
-                        f"Back to {view.merchant_name}"
-                    ]
-                ],
-            ],
-            htpy.footer[
+                p(
+                    {},
+                    a(
+                        {"href": view.return_url, "rel": "noreferrer"},
+                        f"Back to {view.merchant_name}",
+                    ),
+                ),
+            ),
+            footer(
+                {},
                 f"Sold and invoiced by {ENTITY.legal_name} on behalf of"
-                f" {view.merchant_name}."
-            ],
-        ],
-    ]
-    return str(page)
+                f" {view.merchant_name}.",
+            ),
+        ),
+    )
+    return document(page)

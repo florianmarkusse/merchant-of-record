@@ -209,7 +209,7 @@ def test_an_address_gets_a_stored_quote_and_the_page_shows_four_lines(
         # `no-referrer` made browsers send `Origin: null` on this page's own
         # POST, which the same-origin check refused (found on the sandbox,
         # 19-Nov-2026); `same-origin` still keeps the link from other sites.
-        assert '<meta name="referrer" content="same-origin">' in form.text
+        assert '<meta name="referrer" content="same-origin" />' in form.text
 
         posted = await _post(setup, "/address", SG_ADDRESS)
         assert posted.status_code == 303, posted.text

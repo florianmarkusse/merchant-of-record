@@ -822,7 +822,7 @@ is taken under the lock.
   expires it if it is not completed and `now >= expires_at` (fact
   `checkout_session_expired`); otherwise it does nothing.
 
-**The buyer pages.** Server-rendered with htpy, English first, mobile
+**The buyer pages.** Server-rendered, English first, mobile
 first, the merchant's display name at the top, and the one line
 "Sold and invoiced by <us> on behalf of <merchant>" (its wording needs
 legal input; a placeholder until then).

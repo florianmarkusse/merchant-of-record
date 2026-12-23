@@ -5,6 +5,7 @@ description = "Merchant of record for Southeast Asian sellers."
 requires-python = ">=3.14"
 dependencies = [
     "conventions-core",
+    "html-builder",
     "htpy>=26.5.1",
     "httpx2>=2.16.2",
     "messaging-kit[postgresql]",
@@ -97,6 +98,7 @@ no-binary-package = ["mypy"]
 # An absolute path: uv expands no `~`, and the soak's worktree lies elsewhere.
 row-order = { path = "/home/florian/Desktop/conventions", editable = true }
 conventions-core = { path = "/home/florian/Desktop/conventions/conventions-core", editable = true }
+html-builder = { path = "/home/florian/Desktop/conventions/html-builder", editable = true }
 module-state = { path = "/home/florian/Desktop/conventions/module-state", editable = true }
 schema-check = { path = "/home/florian/Desktop/conventions/schema-check", editable = true }
 fuzz-check = { path = "/home/florian/Desktop/conventions/fuzz-check", editable = true }
@@ -109,6 +111,7 @@ postgresql-test-kit = { path = "/home/florian/Desktop/conventions/postgresql-tes
 candidates = [
     "dataclass-projections",
     "fromisoformat-only-in-dates",
+    "html-response-takes-html-markup",
     "isoformat-only-in-dates",
     "no-any-annotation",
     "one-database-connect",
@@ -169,6 +172,16 @@ routes-in-route-table = ["src/mor/fakes/*.py"]
 # pytest exports no public type for its capture manager, which the run lock
 # narrows to so its waiting message reaches the terminal.
 allowed-imports = ["tests/cluster.py"]
+# Pages still built with htpy (docs/plan-conventions.md, steps 6b and 6d).
+html-response-takes-html-markup = [
+    "src/mor/fakes/psp.py",
+    "src/mor/web/sandbox.py",
+    "src/mor/web/staff_bank.py",
+    "src/mor/web/staff_classifications.py",
+    "src/mor/web/staff_markets.py",
+    "src/mor/web/staff_settlement.py",
+    "src/mor/web/staff_shipments.py",
+]
 # Records that set no `forbid_unknown_fields`: the API's output, and the
 # vendor fakes' wire records, whose schemas are the vendors'.
 msgspec-structs-are-frozen-and-closed = [

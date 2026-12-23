@@ -68,7 +68,7 @@ async def order_page(
         invoice_number=number,
         status=order_status(number),
     )
-    return HTMLResponse(render_order_page(view), headers=PRIVATE)
+    return HTMLResponse(render_order_page(view).markup, headers=PRIVATE)
 
 
 async def order_status_route(
@@ -98,7 +98,7 @@ async def invoice_page(
         tax_invoice = await invoice_for_order(conn, order.id)
     if tax_invoice is None:
         return _not_found()
-    return HTMLResponse(invoice_document(tax_invoice, False), headers=PRIVATE)
+    return HTMLResponse(invoice_document(tax_invoice, False).markup, headers=PRIVATE)
 
 
 async def invoice_pdf_route(

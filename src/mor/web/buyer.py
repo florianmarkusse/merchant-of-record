@@ -207,7 +207,7 @@ async def buyer_page(
             now,
             request.query_params.get("option", ""),
         )
-    return HTMLResponse(render_buyer_page(view))
+    return HTMLResponse(render_buyer_page(view).markup)
 
 
 def with_session_id(url: str, session_id: CheckoutSessionId) -> str:
@@ -272,7 +272,7 @@ async def post_address(
         parsed = parse_address(values, countries_for(market, session, now))
         if isinstance(parsed, dict):
             view = await _view(conn, settings, session, market, now, "", values, parsed)
-            return HTMLResponse(render_buyer_page(view), status_code=400)
+            return HTMLResponse(render_buyer_page(view).markup, status_code=400)
         async with transaction(conn):
             # A refusal comes before its first write.
             result = await submit_address(
@@ -287,7 +287,7 @@ async def post_address(
                 view = await _view(
                     conn, settings, session, market, now, "", values, None, TOO_MANY
                 )
-                return HTMLResponse(render_buyer_page(view), status_code=429)
+                return HTMLResponse(render_buyer_page(view).markup, status_code=429)
             case _:
                 pass  # the page shows the quote, or what it waits for
     return RedirectResponse(f"/c/{session_public_id(session_id)}", status_code=303)
