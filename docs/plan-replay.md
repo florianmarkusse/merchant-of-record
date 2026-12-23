@@ -6,12 +6,20 @@ from `uv run pytest` and from the nightly soak (`design-architecture.md` §10,
 `design-test-setup.md` §5). The rules are `~/Desktop/conventions/fuzzing.md`
 and `postgresql.md`, Parallel Runs; this is how they are met here.
 
-Status (23-Dec-2026): the serial part is built, its ids and tokens drawn
-too (the echo flow's are not), and so is its check. The scheduler is built
+## Where this stands
+
+The serial part is built, its ids and tokens drawn too (the echo flow's are
+not), and so is its check. The scheduler is built
 in the conventions, and two runs are on it: two workers on the probe flow
 (`tests/concurrent/test_probe_runs.py`) and shipments with tracking
 (`tests/concurrent/test_shipment_runs.py`). So are the payment fuzzer's double
 submit and the short races beside their flow's tests (`tests/races.py`).
+Nothing is deployed; there is no server.
+
+**Next: step 1, the settlement run.** It waits on nothing, and no decision is
+open. Before starting, read the last soak (`~/.local/state/mor-soak/logs`): what
+to look for in the first one on the current `main`, `shipment-runs` above all,
+is in `plan-conventions.md`, Where this stands.
 
 ## Where replay falls short today
 
@@ -154,6 +162,20 @@ What is left: the flow runs that are not on the scheduler yet, in the order of
 ### 1. Settlement with the bank
 Tier: heavy — a concurrent run with a planted bug (two locks in opposite
 order) the scheduler must find, and the first run after the shipment's.
+
+- The pattern: `tests/concurrent/test_shipment_runs.py`, on what
+  `tests/concurrent/run.py` holds (`new_run`, `run_concurrently`, `drain`, the
+  pace and the turns). What to do and check in a run:
+  `tests/flow/test_settlement_flow_fuzz.py`, the serial machine.
+- The steps that lock two things, where the opposite order can be planted:
+  `settle_pending` (the attempt, then its lines) and the bank match (the
+  account, then payouts); `design-architecture.md` §10. The other locks are in
+  `mor.settlement.store`, `mor.settlement.fetch` and `mor.bank.fetch`.
+- A double match needs two payouts open at once, which the start of the run has
+  to make.
+- It gets a target in `deploy/soak.toml` with its measured time beside it. How
+  a planted bug, reach and a soak change are tried is in `plan-conventions.md`,
+  How a step is done.
 
 ### 2. Payment
 Tier: standard — the settlement run's pattern; escalate if a run finds a bug

@@ -70,6 +70,10 @@ lasting rules are in `AGENTS.md`.
 - `agent_hook.py` called by hand names its command (`checks`, `ruff`): without
   one it waits for a hook's JSON on stdin and never ends. Piped into `tail`, its
   exit code is lost: `set -o pipefail`, or read its last line.
+- The full checks pass for the tree they ran on: edit nothing, docs included,
+  until they end. `agent_hook.py project-shape` takes seconds and goes first. It
+  names one graduated candidate a run, so repeat it until it is quiet; the opt-in
+  of a graduated rule is removed, since the rule then runs everywhere.
 - The echo flow (`src/mor/echo/`, `src/mor/dev_vendors/echo.py`, its tests) goes
   into every such list and is not converted: 6c removes it, and its entries
   with it. It has to pass the suite throughout.
@@ -410,6 +414,7 @@ Tier: standard — reading every list once more against Kept exemptions.
 After 6c and `plan-row-order-complete.md`. Run `/audit`'s ledger; every
 candidate is on and only kept exemptions are left, each with its reason
 beside it in `pyproject.toml`. Report which candidates every project passes
-and can graduate. Move what lasts to `AGENTS.md` and delete this plan.
+and can graduate (a graduated one leaves the list in `pyproject.toml`).
+Move what lasts to `AGENTS.md` and delete this plan.
 
 Done when: the ledger shows nothing live and nothing unexplained.
