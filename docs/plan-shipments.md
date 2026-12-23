@@ -73,6 +73,13 @@ lock-guarded state change, and the drain check is fuzzer work.
   in the same transaction as `labelled` and `shipment_label_booked`
   (`_labelled` in `mor.shipments.flow`), and the decoder matches by
   it. The apply step may still assert the state under its lock.
+- The apply step joins the shipment run (`tests/concurrent/test_shipment_runs.py`,
+  its `CONSUMERS`): plant its lock dropped before trusting a green run.
+  `a_due_fact_is_met_twice` (`tests/concurrent/actions.py`) puts one fact at two
+  tasks at once, and `design-replay.md`, Writing a concurrent run, says the rest.
+- Before starting, read the first soak with `order-runs` in it
+  (`~/.local/state/mor-soak/logs`): what to look for is in
+  `plan-conventions.md`, Where this stands.
 - `ShipmentEventKind` is a Python `StrEnum` only so far; the
   `shipment_event` table makes it a database enum (`mor.db.enums`,
   `tests/db/test_enums.py`).

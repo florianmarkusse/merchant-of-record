@@ -19,7 +19,7 @@ Status as of 23-Dec-2026.
 | 5a–5c-3 | Payments against the fake PSP in every mode, the order, the invoice, settlement with each payout reconciled, the bank: every entry booked, each payout matched to its credit; card fields, the CSP the app sends, the browser smoke suite | `design-payments.md` |
 | 6a-1 | What checkout refuses: apparel only, our classification per SKU and its staff page, the merchant's ship-from address | `plan-shipments.md` |
 | 6a-2 | Booking a paid order's label against the fake carrier under each duplicate guard, quotes from the ship-from's country, the staff shipments page, the label through the orders API | `plan-shipments.md` |
-| Layer 3 | Concurrent flow runs: shipments with tracking, settlement with the bank, payment (up to eight workers, a driver and a monitor on the shared scheduler, so a finding replays) | `design-architecture.md` §10 |
+| Layer 3 | Concurrent flow runs: shipments with tracking, settlement with the bank, payment, the order with its invoice (up to eight workers, a driver and a monitor on the shared scheduler, so a finding replays) | `design-architecture.md` §10 |
 | 6b-1, 6b-2 | The fake carrier's tracking; the carrier inbox: webhooks stored raw, decoded into our event kinds, an event before its label is ours matched once it is; every inbox on one shared shape, and a PSP event naming no payment kept as a row | `plan-shipments.md`, `design-messaging.md` §7 |
 
 The checks that run after every change (ruff, pyright strict, vulture,
@@ -33,15 +33,13 @@ Slice 5 is done, 6a is built and 6b is being built.
 Beside the slices: **the shared conventions** (`plan-conventions.md`), of
 which only the close-out is left, after 6c and `plan-row-order-complete.md`.
 What had to come before 6b step 3 is done: every race but echo's is on the
-scheduler for parallel runs (`plan-replay.md`) or pinned.
+scheduler for parallel runs (`design-replay.md`) or pinned.
 
-With the scheduler, the **concurrent flow runs** go on
-(`design-architecture.md` §10, layer 3, `tests/concurrent/`). They show what
+The **concurrent flow runs** (`design-architecture.md` §10, layer 3,
+`tests/concurrent/`) are built, each with its soak target. They show what
 the serial fuzzers cannot: a missing lock, a step reading rows it does not
-lock, a deadlock, a webhook landing inside a worker's step. Shipments with
-tracking, settlement with the bank and payment are built, each with its soak
-target. Next, on the scheduler: order, a run of its own with its own soak
-target.
+lock, a deadlock, a webhook landing inside a worker's step. So the next step is
+6b step 3 (`plan-shipments.md`).
 
 Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
@@ -51,8 +49,7 @@ designed first where it adds tables or message shapes:
    label on `order_paid`, is built; 6b, tracking and milestones, is
    being built (its eight steps are in `plan-shipments.md`; steps 1
    and 2, the fake's tracking and the carrier inbox, are done; step 3,
-   events and `derive_status`, comes after the concurrent flow runs, its
-   starting context and the open status rule in `plan-shipments.md`,
+   events and `derive_status`, is next, its starting context and the open status rule in `plan-shipments.md`,
    step 3 and §7);
    then 6c, the echo flow
    retired, and with it the echo ignores of the `typed-ids` ast-grep
@@ -113,6 +110,7 @@ Slices of their own, placed when needed:
   ports and fakes, logistics in detail, testing and fuzzing.
 - `design-messaging.md`: facts, deliveries, the worker, the consumer
   table, effect consumers, inbound.
+- `design-replay.md`: fuzzing runs that replay, serial and parallel.
 
 **Built slices**, each describing what exists:
 
@@ -128,7 +126,6 @@ Slices of their own, placed when needed:
 - `plan-row-order-complete.md`: eliminating all `UNREADABLE` SQL exemptions
   by extending `row_order` (PostgreSQL migrations, safe `EXECUTE` DDL, and
   view verification).
-- `plan-replay.md`: fuzzing runs that replay, serial and parallel.
 
 **Input for slices not built yet**:
 

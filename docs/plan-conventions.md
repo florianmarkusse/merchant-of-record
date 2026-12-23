@@ -42,6 +42,14 @@ Nor has a soak run on step 9a: there the budgets come through
 a pause. In the first that does, check that each target ran its full number of
 examples and that no guard came closer.
 
+Nor have `settlement-runs`, `payment-runs` and `order-runs` run in one, nor any
+flow run with its turns drawn anew at a transaction's end (`design-replay.md`,
+Parallel runs). Look at their time against their guards (`deploy/soak.toml`) and
+at the rarest milestones: "a buyer answered a payment that was over" (3% of 60
+runs) and `payment_needs_person` in `order-runs` (3% of 150). A failure of
+`check_each_attempt_moves_once` in `payment-flow`, `order-flow` or
+`settlement-flow` is a finding about the flow.
+
 No soak has run on step 10 either: there the payment fuzzer draws a scripted
 fault as one record instead of two arguments. Compare its reach with the soak
 before.
@@ -257,7 +265,7 @@ Done.
 
 `tests/concurrent/run.py` holds what the flow runs share and
 `test_shipment_runs.py` is on it; how it works, and what was planted, is in
-`plan-replay.md`, Parallel runs. Both `make_app`s, every handler, every fake
+`design-replay.md`, Parallel runs. Both `make_app`s, every handler, every fake
 and `tests.helpers.wire` take the `Connect`; the fakes' plain one is
 `mor.dev_vendors.connection.connect`. The fake PSP commits before it pushes a
 webhook. The cluster runs with `scheduler_reports_deadlocks`.
