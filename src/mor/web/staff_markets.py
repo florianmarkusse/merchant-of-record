@@ -90,7 +90,13 @@ from mor.quote.build import (
 from mor.quote.inputs import held_prices
 from mor.quote.shipping import price_question, routes_to
 from mor.tax.explain import Explained, OrderCheck, explain
-from mor.tax.line_rates import RateNeeded, duty_source_for
+from mor.tax.line_rates import (
+    RateNeeded,
+    RateNotConfirmed,
+    VendorNeedsPerson,
+    VendorUnknownCode,
+    duty_source_for,
+)
 from mor.web.forms import read_form, same_origin
 from mor.web.staff_data_html import DataView, render_answers_page, render_data_page
 from mor.web.staff_quote_html import (
@@ -191,8 +197,13 @@ def _missing(fields: dict[str, str], quote: QuoteResult | None) -> dict[str, str
         match quote.problem:
             case RateNeeded(reason="no_hs_code"):
                 missing["hs"] = "This country's rates need the HS code."
-            case _:
-                pass
+            case (
+                RateNeeded()
+                | RateNotConfirmed()
+                | VendorUnknownCode()
+                | VendorNeedsPerson()
+            ):
+                pass  # no field to fill in: the page's notice says why
     return missing
 
 

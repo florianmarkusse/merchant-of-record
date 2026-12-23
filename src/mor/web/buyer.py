@@ -21,8 +21,11 @@ from mor.checkout.addresses import ADDRESS_RULES, AddressErrors, parse_address
 from mor.checkout.flow import (
     LIVE_STATES,
     NoSession,
+    Quoted,
+    Refused,
     SessionOver,
     TooManyAddresses,
+    Waiting,
     refresh_quote,
     submit_address,
 )
@@ -291,7 +294,7 @@ async def post_address(
                     conn, settings, session, market, now, "", values, None, TOO_MANY
                 )
                 return HTMLResponse(render_buyer_page(view).markup, status_code=429)
-            case _:
+            case Quoted() | Refused() | Waiting():
                 pass  # the page shows the quote, or what it waits for
     return RedirectResponse(f"/c/{session_public_id(session_id)}", status_code=303)
 

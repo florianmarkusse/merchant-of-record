@@ -22,6 +22,8 @@ from mor.markets.records import (
     LandedRate,
     MarketSet,
     Percent,
+    PerLine,
+    PerParcel,
 )
 from mor.markets.rules import (
     NotListed,
@@ -54,6 +56,7 @@ from mor.tax.paths import (
     NotDue,
     OrderValue,
     SellerCollected,
+    TaxPaths,
     anything_at_border,
     tax_paths,
 )
@@ -161,7 +164,7 @@ def explain(
             return _only(
                 f"No confirmed exchange rate from {base.value} to {quote.value}."
             )
-        case _:
+        case TaxPaths():
             pass
     line = Line(check.hs_code, check.origin, frozenset())
     asks: list[str] = []
@@ -350,7 +353,7 @@ def _row_text(row: LandedRate) -> DataRow:
     match row.amount:
         case Percent(rate=rate, base=base):
             amount = f"{percent_text(rate)} of {BASE_WORDS[base]}"
-        case _:
+        case PerLine() | PerParcel():
             amount = value_text(row.amount)
     collector = "at the border" if row.collector == Collector.BORDER else "by us"
     return DataRow(

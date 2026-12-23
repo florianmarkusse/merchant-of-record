@@ -51,6 +51,7 @@ from html_builder import (
 
 from mor.carriers.records import PriceQuestion
 from mor.ids import CarrierCode
+from mor.markets.fx import FxMissing
 from mor.markets.records import Collector, Country, Standing
 from mor.markets.rules import (
     Closed,
@@ -557,11 +558,10 @@ def _refusal(view: QuoteView, quote: QuoteResult) -> Child:
                 strong({}, "No shipping option can carry it."),
                 table({"class": "grid"}, _not_offered_rows(not_offered, 1)),
             )
-        case _:
+        case FxMissing(base=base, quote=wanted):
             return _notice(
                 "bad",
-                f"No confirmed exchange rate from {quote.base.value} to"
-                f" {quote.quote.value}.",
+                f"No confirmed exchange rate from {base.value} to {wanted.value}.",
             )
 
 

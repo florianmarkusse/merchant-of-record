@@ -11,6 +11,7 @@ after a deploy), and it is the flow the messaging fuzzer drives.
 import random
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from postgresql_kit.rows import maybe_value, one_row
@@ -23,7 +24,7 @@ from mor.messaging.store import append_fact
 from mor.probe.records import ProbeState
 
 
-def after_echo(state: ProbeState) -> ProbeState | Stale:
+def after_echo(state: ProbeState) -> Literal[ProbeState.ECHOED] | Stale:
     match state:
         case ProbeState.STARTED:
             return ProbeState.ECHOED
@@ -31,7 +32,7 @@ def after_echo(state: ProbeState) -> ProbeState | Stale:
             return Stale()
 
 
-def after_finish(state: ProbeState) -> ProbeState | Stale:
+def after_finish(state: ProbeState) -> Literal[ProbeState.FINISHED] | Stale:
     match state:
         case ProbeState.STARTED:
             # probe_echoed is written only by the step to echoed.
@@ -89,7 +90,7 @@ async def echo(
     match after_echo(probe.state):
         case Stale() as stale:
             return stale
-        case new_state:
+        case ProbeState.ECHOED as new_state:
             await conn.execute(
                 "UPDATE probe SET state = %(state)s, echoed_at = %(now)s"
                 " WHERE id = %(probe)s",
@@ -113,7 +114,7 @@ async def finish(
     match after_finish(probe.state):
         case Stale() as stale:
             return stale
-        case new_state:
+        case ProbeState.FINISHED as new_state:
             await conn.execute(
                 "UPDATE probe SET state = %(state)s, finished_at = %(now)s"
                 " WHERE id = %(probe)s",

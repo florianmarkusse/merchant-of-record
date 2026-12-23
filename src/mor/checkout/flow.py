@@ -63,6 +63,7 @@ from mor.ids import (
     ShippingPriceLookupId,
     new_uuid7,
 )
+from mor.markets.fx import FxMissing
 from mor.markets.store import load_in_force
 from mor.merchants.ship_from import ship_from_in_force
 from mor.messaging.facts import (
@@ -80,7 +81,18 @@ from mor.messaging.facts import (
     ShippingPriceNotServedV1,
 )
 from mor.messaging.store import append_fact
-from mor.quote.build import InputsMissing, Quote, QuoteLine, QuoteRequest, build_quote
+from mor.quote.build import (
+    CountryClosed,
+    InputsMissing,
+    LineRateRefused,
+    NoCurrency,
+    NoFeeRule,
+    NoServiceForLane,
+    Quote,
+    QuoteLine,
+    QuoteRequest,
+    build_quote,
+)
 from mor.quote.inputs import (
     Asked,
     account_name,
@@ -340,7 +352,14 @@ async def _attempt(
                 if await still_open(conn, asked):
                     return await _wait(conn, session, address_id, asked)
                 # One finished meanwhile: build again with it.
-            case _:
+            case (
+                CountryClosed()
+                | NoCurrency()
+                | FxMissing()
+                | NoFeeRule()
+                | LineRateRefused()
+                | NoServiceForLane()
+            ):
                 return await _refuse(
                     conn,
                     session,

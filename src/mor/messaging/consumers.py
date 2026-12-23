@@ -2,10 +2,11 @@
 `match` on its name. The kind is in the consumer's type
 (`mor.messaging.routing`), so neither kind can be asked for the other's.
 
-Each case narrows the fact to what the consumer needs (`expect`, or a
-`match` where a consumer gets several facts), so consumer functions take
-ids and typed facts, never `Fact`. An effect consumer is three steps run
-by `run_steps` (plan-messaging.md §6)."""
+Each case narrows the fact to what the consumer needs (`expect`, or an
+`isinstance` over the facts of a consumer that gets several, so that a
+`match` after it lists them all), so consumer functions take ids and typed
+facts, never `Fact`. An effect consumer is three steps run by `run_steps`
+(plan-messaging.md §6)."""
 
 import random
 from datetime import datetime
@@ -196,16 +197,11 @@ async def run_effect(
                 complete=mor.bank.fetch.complete_fetch,
             )
         case ConsumerName.CARRIER_BOOK:
-            match fact:
-                case ShipmentCreatedV1(shipment_id=shipment_id) | (
-                    ShipmentBookingRetriedV1(shipment_id=shipment_id)
-                ):
-                    pass
-                case _:
-                    raise WrongFact(expected="carrier_book", actual=fact)
+            if not isinstance(fact, ShipmentCreatedV1 | ShipmentBookingRetriedV1):
+                raise WrongFact(expected="carrier_book", actual=fact)
             return await run_steps(
                 run,
-                shipment_id,
+                fact.shipment_id,
                 prepare=mor.shipments.flow.prepare_book,
                 call=mor.shipments.flow.call_carrier,
                 complete=mor.shipments.flow.complete_book,
@@ -221,14 +217,11 @@ async def run_effect(
                 complete=mor.echo.flow.complete,
             )
         case ConsumerName.ECHO_POLL:
-            match fact:
-                case EchoPollDueV1() | EchoEventsWantedV1():
-                    wanted = fact
-                case _:
-                    raise WrongFact(expected="echo_poll", actual=fact)
+            if not isinstance(fact, EchoPollDueV1 | EchoEventsWantedV1):
+                raise WrongFact(expected="echo_poll", actual=fact)
             return await run_steps(
                 run,
-                wanted,
+                fact,
                 prepare=mor.echo.tracking.prepare_poll,
                 call=mor.echo.tracking.call_poll,
                 complete=mor.echo.tracking.complete_poll,
@@ -285,18 +278,17 @@ async def run_local(
         case ConsumerName.QUOTE_WAIT_NOTIFY:
             # Locks nothing: it only appends a fact per waiting session,
             # which that session's own consumer decides under its lock.
-            match fact:
-                case (
-                    DutyRateFoundV1()
-                    | DutyRateUnknownCodeV1()
-                    | DutyRateNeedsPersonV1()
-                    | ShippingPriceFoundV1()
-                    | ShippingPriceNotServedV1()
-                    | ShippingPriceNeedsPersonV1()
-                ):
-                    return await mor.checkout.flow.notify_waiting(conn, fact, now, rng)
-                case _:
-                    raise WrongFact(expected="quote_wait_notify", actual=fact)
+            if not isinstance(
+                fact,
+                DutyRateFoundV1
+                | DutyRateUnknownCodeV1
+                | DutyRateNeedsPersonV1
+                | ShippingPriceFoundV1
+                | ShippingPriceNotServedV1
+                | ShippingPriceNeedsPersonV1,
+            ):
+                raise WrongFact(expected="quote_wait_notify", actual=fact)
+            return await mor.checkout.flow.notify_waiting(conn, fact, now, rng)
         case ConsumerName.QUOTE_BUILD:
             arrived = expect(fact, QuoteInputsArrivedV1)
             session = await lock_session(conn, arrived.checkout_session_id)
@@ -329,18 +321,28 @@ async def run_local(
             assert paid_order is not None, f"no order {order_id}"
             return await mor.invoices.store.issue_invoice(conn, paid_order, now, rng)
         case ConsumerName.SESSION_PAYMENT_ENDED:
-            match fact:
-                case PaymentDeclinedV1() | PaymentExpiredV1() | PaymentCancelledV1():
-                    session = await lock_session(conn, fact.checkout_session_id)
-                    return await mor.checkout.flow.end_payment(
-                        conn, session, fact.payment_attempt_id, now, rng
-                    )
-                case _:
-                    raise WrongFact(expected="session_payment_ended", actual=fact)
+            if not isinstance(
+                fact, PaymentDeclinedV1 | PaymentExpiredV1 | PaymentCancelledV1
+            ):
+                raise WrongFact(expected="session_payment_ended", actual=fact)
+            session = await lock_session(conn, fact.checkout_session_id)
+            return await mor.checkout.flow.end_payment(
+                conn, session, fact.payment_attempt_id, now, rng
+            )
         case ConsumerName.SETTLEMENT_LINE_BOOK:
             # A line with its attempt, the lines waiting for an order, or
             # the lines of a payment that ended: under the attempt's lock.
             # A line that names no attempt: under its own.
+            if not isinstance(
+                fact,
+                SettlementLineReceivedV1
+                | OrderPaidV1
+                | PaymentDeclinedV1
+                | PaymentExpiredV1
+                | PaymentCancelledV1
+                | PaymentNeedsPersonV1,
+            ):
+                raise WrongFact(expected="settlement_line_book", actual=fact)
             match fact:
                 case SettlementLineReceivedV1(settlement_line_id=line_id):
                     booking = await mor.settlement.store.line_booking(conn, line_id)
@@ -365,8 +367,6 @@ async def run_local(
                     | PaymentNeedsPersonV1(payment_attempt_id=attempt_id)
                 ):
                     pass
-                case _:
-                    raise WrongFact(expected="settlement_line_book", actual=fact)
             attempt = await lock_attempt(conn, attempt_id)
             return await mor.settlement.store.settle_pending(conn, attempt, now, rng)
         case ConsumerName.SETTLEMENT_PAYOUT_BOOK:
@@ -376,11 +376,11 @@ async def run_local(
         case ConsumerName.SETTLEMENT_PAYOUT_RECONCILE:
             # A line names its payout by the PSP's id, which never changes;
             # the payout may not be stored yet.
-            match fact:
-                case SettlementLineReceivedV1() | SettlementPayoutReportedV1():
-                    key = await mor.settlement.store.payout_key(conn, fact)
-                case _:
-                    raise WrongFact(expected="settlement_payout_reconcile", actual=fact)
+            if not isinstance(
+                fact, SettlementLineReceivedV1 | SettlementPayoutReportedV1
+            ):
+                raise WrongFact(expected="settlement_payout_reconcile", actual=fact)
+            key = await mor.settlement.store.payout_key(conn, fact)
             payout = await mor.settlement.store.lock_payout_by_key(conn, key)
             return await mor.settlement.store.reconcile_payout(conn, payout, now, rng)
         case ConsumerName.BANK_INBOX_DECODE:
@@ -392,6 +392,8 @@ async def run_local(
             # Under the bank account's lock, which an entry names and a
             # payout reaches through its destination (none: it stays in
             # transit, and nothing is locked).
+            if not isinstance(fact, BankEntryReceivedV1 | SettlementPayoutReportedV1):
+                raise WrongFact(expected="bank_entry_match", actual=fact)
             match fact:
                 case BankEntryReceivedV1(bank_account_id=bank_account_id):
                     pass
@@ -404,8 +406,6 @@ async def run_local(
                             conn, None, now, rng
                         )
                     bank_account_id = destination
-                case _:
-                    raise WrongFact(expected="bank_entry_match", actual=fact)
             bank_account = await mor.bank.matching.lock_bank_account(
                 conn, bank_account_id
             )
@@ -425,6 +425,8 @@ async def run_local(
         case ConsumerName.CARRIER_EVENT_MATCH:
             # Locks nothing: each side runs it after its own commit, and the
             # carrier's event id records an event sent twice once.
+            if not isinstance(fact, CarrierEventUnmatchedV1 | ShipmentLabelBookedV1):
+                raise WrongFact(expected="carrier_event_match", actual=fact)
             match fact:
                 case CarrierEventUnmatchedV1(
                     carrier_account_id=carrier_account_id,
@@ -437,8 +439,6 @@ async def run_local(
                     carrier_account_id = await mor.shipments.inbound.label_account(
                         conn, shipment_id
                     )
-                case _:
-                    raise WrongFact(expected="carrier_event_match", actual=fact)
             return await mor.shipments.inbound.match_unmatched(
                 conn, carrier_account_id, tracking_number, now, rng
             )

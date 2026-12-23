@@ -3,9 +3,15 @@
 merchants (4d); until then the rows are per country, group or default."""
 
 from datetime import date
+from typing import Literal
 
 from mor.ids import CountryCode, GroupCode
 from mor.markets.records import FeeComponent, FeeRule, MarketSet
+
+
+# Where a fee rule is set, the most specific first.
+type Level = Literal["country", "group", "default"]
+LEVELS: tuple[Level, ...] = ("country", "group", "default")
 
 
 def fee_rule_for(
@@ -18,7 +24,7 @@ def fee_rule_for(
     for group in market.groups:
         if destination in group.members:
             groups.add(group.code)
-    for level in ("country", "group", "default"):
+    for level in LEVELS:
         best: FeeRule | None = None
         for rule in market.fees:
             if rule.component != component or rule.effective_from > on:
@@ -33,12 +39,12 @@ def fee_rule_for(
 
 
 def _at_level(
-    rule: FeeRule, level: str, destination: CountryCode, groups: set[GroupCode]
+    rule: FeeRule, level: Level, destination: CountryCode, groups: set[GroupCode]
 ) -> bool:
     match level:
         case "country":
             return rule.scope is not None and rule.scope.country == destination
         case "group":
             return rule.scope is not None and rule.scope.group in groups
-        case _:
+        case "default":
             return rule.scope is None

@@ -25,6 +25,7 @@ from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.ids import ApiIdempotencyKey, CountryCode
 from mor.invoices.store import invoice_for_order
+from mor.markets.fx import FxMissing
 from mor.markets.store import market_in_force
 from mor.merchants.classifications import classifications_of
 from mor.merchants.idempotency import (
@@ -46,7 +47,12 @@ from mor.merchants.vendor_asks import take_vendor_asks
 from mor.orders.store import order_by_session, read_order
 from mor.public_ids import parse_order_id, parse_session_id
 from mor.quote.build import (
+    CountryClosed,
     InputsMissing,
+    LineRateRefused,
+    NoCurrency,
+    NoFeeRule,
+    NoServiceForLane,
     Quote,
     QuoteLine,
     QuoteRequest,
@@ -396,7 +402,14 @@ async def create_estimate(
                 return json_response(200, estimate_out(offered))
             case InputsMissing():
                 return error_response(await _ask(conn, auth, result, now, rng))
-            case _:
+            case (
+                CountryClosed()
+                | NoCurrency()
+                | FxMissing()
+                | NoFeeRule()
+                | LineRateRefused()
+                | NoServiceForLane()
+            ):
                 return error_response(
                     refusal_error(refusal_of(result, decoded.country))
                 )

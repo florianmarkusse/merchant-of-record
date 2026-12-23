@@ -119,6 +119,7 @@ candidates = [
     "no-any-annotation",
     "no-fake-in-src",
     "no-thread-start",
+    "no-wildcard-over-closed-set",
     "one-database-connect",
     "one-json-reader",
     "one-json-writer",
@@ -218,6 +219,9 @@ no-fake-in-src = [
 ]
 isoformat-only-in-dates = [
     "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
+]
+no-wildcard-over-closed-set = [
+    "src/mor/echo/flow.py", # goes with the echo flow (6c)
 ]
 one-clock-in-python = [
     "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
