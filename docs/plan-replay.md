@@ -10,16 +10,20 @@ and `postgresql.md`, Parallel Runs; this is how they are met here.
 
 The serial part is built, its ids and tokens drawn too (the echo flow's are
 not), and so is its check. The scheduler is built
-in the conventions, and two runs are on it: two workers on the probe flow
-(`tests/concurrent/test_probe_runs.py`) and shipments with tracking
-(`tests/concurrent/test_shipment_runs.py`). So are the payment fuzzer's double
+in the conventions, and three runs are on it: two workers on the probe flow
+(`tests/concurrent/test_probe_runs.py`), shipments with tracking
+(`tests/concurrent/test_shipment_runs.py`) and settlement with the bank
+(`tests/concurrent/test_settlement_runs.py`). So are the payment fuzzer's double
 submit and the short races beside their flow's tests (`tests/races.py`).
 Nothing is deployed; there is no server.
 
-**Next: step 1, the settlement run.** It waits on nothing, and no decision is
+**Next: step 2, the payment run.** It waits on nothing, and no decision is
 open. Before starting, read the last soak (`~/.local/state/mor-soak/logs`): what
 to look for in the first one on the current `main`, `shipment-runs` above all,
-is in `plan-conventions.md`, Where this stands.
+is in `plan-conventions.md`, Where this stands. No full soak has
+run `settlement-runs` yet: 50 runs took 1.6 s each (23-Dec-2026), so its 500
+should take about 14 of its 60 minutes, less than the estimate in
+`deploy/soak.toml`. Look at its reach too, which has its floor from 500 runs on.
 
 ## Where replay falls short today
 
@@ -137,8 +141,18 @@ seeds twice each. Planted in a copy of the tree (23-Dec-2026):
 - The session's lock dropped: the payment fuzzer finds it on seeds 1 to 6 at 30
   examples each, but not on seed 0, the one `uv run pytest` uses. There
   `test_a_double_pay_makes_one_attempt` finds it.
-- Two locks in opposite order comes with the settlement run and must be the
-  scheduler's finding.
+
+For the settlement run (planted 23-Dec-2026, each finding from the scheduler or
+a raise in a worker):
+
+- Two locks in opposite order. A line locked before its attempt: a deadlock in
+  3 of 140 seeds, so the soak finds it and `uv run pytest` seldom does. A payout
+  locked before its bank account: a deadlock in 3 of 40. Five of those seeds
+  were run twice: the same steps and the same deadlock each time.
+- The bank account's lock dropped: a second match of one payout, in 14 of 40.
+- The attempt's lock dropped from `settlement_line_book`: not found in 140
+  seeds. Whether the locks on its lines make up for it is not known.
+- 210 runs of the code as it is found nothing.
 
 ## Costs
 
@@ -160,28 +174,26 @@ What is left: the flow runs that are not on the scheduler yet, in the order of
 `README.md`.
 
 ### 1. Settlement with the bank
-Tier: heavy — a concurrent run with a planted bug (two locks in opposite
-order) the scheduler must find, and the first run after the shipment's.
+Tier: heavy — a concurrent run with a planted bug the scheduler must find.
 
-- The pattern: `tests/concurrent/test_shipment_runs.py`, on what
-  `tests/concurrent/run.py` holds (`new_run`, `run_concurrently`, `drain`, the
-  pace and the turns). What to do and check in a run:
-  `tests/flow/test_settlement_flow_fuzz.py`, the serial machine.
-- The steps that lock two things, where the opposite order can be planted:
-  `settle_pending` (the attempt, then its lines) and the bank match (the
-  account, then payouts); `design-architecture.md` §10. The other locks are in
-  `mor.settlement.store`, `mor.settlement.fetch` and `mor.bank.fetch`.
-- A double match needs two payouts open at once, which the start of the run has
-  to make.
-- It gets a target in `deploy/soak.toml` with its measured time beside it. How
-  a planted bug, reach and a soak change are tried is in `plan-conventions.md`,
-  How a step is done.
+`tests/concurrent/test_settlement_runs.py`. Done.
 
 ### 2. Payment
 Tier: standard — the settlement run's pattern; escalate if a run finds a bug
 the pattern did not expect.
 
-With a soak target of its own.
+With a soak target of its own. What the settlement run taught:
+
+- The actions drivers share are in `tests/concurrent/actions.py`.
+- First print what each driver action sees. A flow whose work is one chain of
+  calls stands aside at each answer, and a driver that never waits is through
+  its actions before anything happened: it waits for news (`idle`) in between.
+- A race of two deliveries needs both due at once. `run_all_but` holds back
+  their consumers at the start; without it the line and attempt plant was not
+  found in 160 seeds.
+- A model kept by the driver is behind the database until the request is
+  answered, as closing a connection is a turn: the monitor allows for what is
+  being sent.
 
 ### 3. Order
 Tier: standard — as step 2.
