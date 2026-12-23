@@ -4,7 +4,7 @@ What this project must still change to follow `~/Desktop/conventions/`, in
 the order it is done. Counts are from the ledger (`python3
 ~/Desktop/conventions/hooks/ledger.py`) and a search of the code, on
 `e8f6fec` with the conventions at `f1447aa` (22-Dec-2026). "6c" is always
-the echo flow's removal (`plan-shipments.md` §1), so no step here has that
+the echo flow's removal (`plan-shipments.md`, Steps), so no step here has that
 number.
 
 ## Where this stands
