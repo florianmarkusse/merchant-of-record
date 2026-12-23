@@ -13,9 +13,9 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 11 are done and on `main`. All HTML is on `html-builder`.
+Steps 1 to 12a are done and on `main`. All HTML is on `html-builder`.
 
-**Next: step 12a.** It waits on nothing. What 6b step 3 needed from this plan is
+**Next: step 12b.** It waits on nothing. What 6b step 3 needed from this plan is
 done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
@@ -39,7 +39,7 @@ Nor has a soak run on step 9a: there the budgets come through
 `tests.budget.examples` (tried with 3 and 5 examples under the `replay` and
 `soak` profiles), and waits for a lock or a crashed backend look again without
 a pause. In the first that does, check that each target ran its full number of
-examples and that no guard came closer. No soak blocks step 12a.
+examples and that no guard came closer. No soak blocks step 12b.
 
 No soak has run on step 10 either: there the payment fuzzer draws a scripted
 fault as one record instead of two arguments. Compare its reach with the soak
@@ -87,6 +87,9 @@ lasting rules are in `AGENTS.md`.
   `typed_checks.scan.findings` as `tests/test_typed_checks.py` does, on
   `tests.cluster.url(TEST_DB)`, once a test run has migrated that database. The
   test itself shows only its first finding.
+- A codemod works out every file before it writes one, refuses a site it cannot
+  convert, and is checked by a second script that compares each call with
+  `git show HEAD:<file>`.
 - `scripts/markets.py` has no tests. A change to it is checked against the old
   one: `build` before and after on one UTC day, the page compared with `cmp` and
   the workbook cell by cell, then `check` of both on CSVs with a planted error
@@ -323,20 +326,36 @@ sent on rolls back.
 Done.
 
 ### 12a. Named placeholders
-Tier: light — a codemod over 62 sites, the same change in each.
 
-44 in `src`, 18 in the tests, on `0156a39`, besides echo's 21, which stay. The
-`tests/helpers.py` entry covers nothing any more: only delete it. The `%s` in
-`tests/payments/test_payment_properties.py` and
+On: `named-placeholders`, echo's five files in `ignores`. An insert names each
+placeholder after its column, any other statement after the value passed. The
+`%s` in `tests/payments/test_payment_properties.py` and
 `tests/settlement/test_settlement_properties.py` fills in a JSON body, not SQL.
-Removes: every `named-placeholders` entry but echo's. Done when: full checks
-pass.
+
+Done.
 
 ### 12b. Rows through one place
-Tier: light — a codemod over 82 sites, all in tests.
+Tier: standard — 81 sites in 22 test files, in several shapes, many needing a
+record of their own; not one codemod.
 
-A plain cursor's rows go through `postgresql_kit.rows`. Removes: every
-`rows-through-one-place` entry but echo's. Done when: full checks pass.
+A plain cursor's rows go through `postgresql_kit.rows`, counted with the rule
+itself on `6e17d6a`, besides echo's. By shape:
+
+- `fetchone() == (0,)` and `row[0]` are `one_value`; `fetchone() is not None`
+  is `has_row`. `one_value` raises on a second row or a null, so read each query
+  before it changes.
+- `fetchall() == []` and rows of several columns need a frozen record named
+  after the columns, and an alias for each computed one. A failing assert
+  should still show the rows it found.
+- The kit has no helper for a list of one column (`[row[0] for row in …]`): that
+  is `fetch_all` with a record of one field. A new helper would be a change to
+  the shared kit, which gets a session of its own.
+- `tests_browser/test_checkout_smoke.py` is sync: `rows_sync`. The full checks do
+  not run that suite; run `uv run pytest tests_browser` too.
+
+The `tests/helpers.py` entry covers nothing: only delete it. Removes: every
+`rows-through-one-place` entry but echo's. Done when: full checks and the
+browser suite pass.
 
 ### 13. Codes and ids with a type
 Tier: standard — new `NewType`s in `mor.ids`, then what pyright shows.
