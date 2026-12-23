@@ -13,9 +13,9 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 6e are done and on `main`. All HTML is on `html-builder`.
+Steps 1 to 7 are done and on `main`. All HTML is on `html-builder`.
 
-**Next: step 7.** It waits on nothing. What 6b step 3 needed from this plan is
+**Next: step 8.** It waits on nothing. What 6b step 3 needed from this plan is
 done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
@@ -33,7 +33,7 @@ rarest there (0.8% of 500 runs before, floor 0.5%).
 No soak has run `payment-flow` with its double submit on the scheduler either.
 Over three seeds of 150 examples (23-Dec-2026) it took 5% longer, and
 `payment_captured` was reached by 6% of runs, 10% before; look at that and at
-`payment_needs_person`. Neither soak blocks step 7.
+`payment_needs_person`. Neither soak blocks step 8.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -53,9 +53,12 @@ lasting rules are in `AGENTS.md`.
 - `agent_hook.py` called by hand names its command (`checks`, `ruff`): without
   one it waits for a hook's JSON on stdin and never ends. Piped into `tail`, its
   exit code is lost: `set -o pipefail`, or read its last line.
-- The echo flow (`src/mor/echo/`, `src/mor/fakes/echo.py`, its tests) goes
+- The echo flow (`src/mor/echo/`, `src/mor/dev_vendors/echo.py`, its tests) goes
   into every such list and is not converted: 6c removes it, and its entries
   with it. It has to pass the suite throughout.
+- `git mv` takes an `ignores` entry with it, a file's or a folder's glob. A
+  rename changes line lengths and import order: `uv run ruff check --fix`, then
+  `uv run ruff format`.
 - Every check is tried by planting what it must catch, in a copy of the
   tree outside the repo. The copy makes a test cluster of its own, to stop
   afterwards; a long run's copy goes on disk (`~/.cache`), not in `/tmp`. For
@@ -90,14 +93,14 @@ lasting rules are in `AGENTS.md`.
 
 | Entry | Reason (checked against) |
 |---|---|
-| `msgspec-structs-are-frozen-and-closed`: the fakes and the `fake_client.py` files | Wire records whose schema is the vendor's, which may add a field at any time. All 55 are frozen; only `forbid_unknown_fields` is missing (read) |
-| `routes-in-route-table`: `src/mor/fakes/*.py` | Each fake is a vendor's own server, joined to the app only outside prod (`main.py`) |
+| `msgspec-structs-are-frozen-and-closed`: the fakes and their client files (`dev_client.py`, echo's `fake_client.py`) | Wire records whose schema is the vendor's, which may add a field at any time. All 55 are frozen; only `forbid_unknown_fields` is missing (read) |
+| `routes-in-route-table`: `src/mor/dev_vendors/*.py` | Each fake is a vendor's own server, joined to the app only outside prod (`main.py`) |
 | `locked-row-made-by-its-lock`: three `lock_*` functions and `record_payment` | They are the functions the rule names; `record_payment` returns the row it was handed locked (read) |
 | `nets`: `messaging/worker.py::run_one` | The worker's one net: it records the failure on its own delivery |
 | `allowed-imports`: `tests/cluster.py` | pytest exports no public type for its capture manager |
 | `inline-suppression`: `test_money_refuses_a_float_amount` | The test hands in the wrong type on purpose; the runtime check is what it tests |
 | `typed-ids`: `ids.py`, `public_ids.py`, `messaging/store.py`, `messaging/facts.py` | The module that makes the ids, the parser before a kind is known, and messages about an aggregate of any kind (`AGENTS.md`). The 15 echo ids in `facts.py` go with 6c |
-| `typed-ids`: the fakes and `fake_client.py` | They speak the vendor's plain strings (`AGENTS.md`) |
+| `typed-ids`: the fakes and their client files | They speak the vendor's plain strings (`AGENTS.md`) |
 | `KEPT`: `mor.db.numeric.WholeNumericLoader` | psycopg's loader API requires a subclass |
 | `allowed_blobs`, `allowed_floats`, the run clock's `ahead` and `given` lists | Each carries its reason, or names a deadline or a researched date |
 
@@ -107,10 +110,9 @@ with 6c.
 ## Decisions
 
 D1. Decided: the fakes are dev stand-ins and stay in `src/`, as recruitment's
-do (its `AGENTS.md`), named as `vendors.md` says. They serve the dev server
-and the test setup as well as the tests. `src/mor/fakes/` becomes
-`src/mor/dev_vendors/`, each `fake_client.py` becomes `dev_client.py`, and
-`make_app` still refuses them in prod.
+do (its `AGENTS.md`), named as `vendors.md` says: `src/mor/dev_vendors/`, and a
+`dev_client.py` per port. They serve the dev server and the test setup as well
+as the tests, and `make_app` refuses them in prod.
 
 D2. Decided: an undecodable inbox row is a raise, typed. It reaches the
 worker's one net, which rolls back, and `UndecodableInbox` carries a kind (a
@@ -198,7 +200,7 @@ Done.
 `test_shipment_runs.py` is on it; how it works, and what was planted, is in
 `plan-replay.md`, Parallel runs. Both `make_app`s, every handler, every fake
 and `tests.helpers.wire` take the `Connect`; the fakes' plain one is
-`mor.fakes.connection.connect`. The fake PSP commits before it pushes a
+`mor.dev_vendors.connection.connect`. The fake PSP commits before it pushes a
 webhook. The cluster runs with `scheduler_reports_deadlocks`.
 
 Done.
@@ -229,20 +231,12 @@ Done.
 Done.
 
 ### 7. The fakes are dev stand-ins
-Tier: standard — the renames of D1, and their `ignores` with them.
 
-As D1. `web/webhooks.py:24` imports its signature header from echo's fake
-client, in code prod runs; that goes with 6c. The fake carrier renders its
-PDFs inline (D3, `fakes/carrier.py:732` and `:735`), which clears 2 of the 3
-`no-thread-start` sites.
+As D1. On: `no-fake-in-src`, echo's client in `ignores`. `web/webhooks.py`
+imports its signature header from that client, in code prod runs; that goes with
+6c. The fake carrier renders its PDFs inline (D3).
 
-`mor.fakes` is named in some 40 files and `fake_client` in 15, so the renames
-are `git mv` and a script. Not only Python names them: also `pyproject.toml`,
-`ts/fake_psp_fields.ts`, `typings/weasyprint/__init__.pyi`, `docs/` and strings
-in `tests/test_module_state.py`. `git mv` takes an `ignores` entry with it.
-
-Switch on: `no-fake-in-src` (5, echo's in `ignores`).
-Done when: full checks pass and the browser suite passes.
+Done.
 
 ### 8. One JSON writer, one PostgreSQL connect
 Tier: standard — the shared rules name both ways; no design is left.
@@ -259,14 +253,14 @@ Switch on: both, echo in `ignores`. Done when: full checks pass.
 ### 9a. Threads, sleeps, the environment, reads before writes
 Tier: standard — four rules, each a local fix over a few sites.
 
-- `no-thread-start` (1 after step 7) and `thread-audit-loaded` (1): as D3.
+- `no-thread-start` (1, `order_pages.py`) and `thread-audit-loaded` (1): as D3.
   `invoice_pdf_route` awaits `asyncio.create_subprocess_exec` on a module that
   reads the invoice's HTML from stdin and writes the PDF to stdout. The URL
   fetcher that allows no protocol stays, with a test that it still holds in
   the child, and a child that fails raises. `plan-payments.md` §6 names the
   thread and changes with it.
   `thread_audit_allowed` names `mypy` (`typed_checks/scan.py`).
-- `sleep-only-at-entry-points` (6): `fakes/hang.py` takes its sleeper from
+- `sleep-only-at-entry-points` (6): `dev_vendors/hang.py` takes its sleeper from
   `serve.py`. The other five pause between two looks at a condition another
   process brings about: `tests/races.py`, `test_wake.py` (2), `helpers.crash`
   and the browser suite's start.
