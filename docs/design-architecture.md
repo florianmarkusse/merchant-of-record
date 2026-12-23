@@ -794,9 +794,9 @@ connections against the same rows. Two parts:
   (`tests/shipments/test_carrier_inbox.py`, the match's third case).
 - *Concurrent flow runs* (`tests/concurrent/`): one run per flow that
   has a layer 2 machine with money or a vendor in it. Shipments with
-  tracking (`test_shipment_runs.py`) and settlement with the bank
-  (`test_settlement_runs.py`) are built; payment and order come next
-  (`README.md`). A shipment run starts with four
+  tracking (`test_shipment_runs.py`), settlement with the bank
+  (`test_settlement_runs.py`) and payment (`test_payment_runs.py`) are built;
+  order comes next (`README.md`). A shipment run starts with four
   quoted sessions over two carriers, each account in its own guard and
   tracking mode, some of them paid and waiting for their label to be
   booked. Then up to eight workers, each its own connection running the
@@ -808,7 +808,11 @@ connections against the same rows. Two parts:
   again beside the workers, book again, the clock moving; the settlement
   run starts with two to four payments each paid out on its own, in half the
   runs with every booking and match due at once, and adds cuts, bank days,
-  failing reads and a person linking a credit. Pushes reach the app over HTTP, so a
+  failing reads and a person linking a credit; the payment run starts with two to
+  four attempts, each to be made at the PSP, waiting or answered, and adds
+  buyers' requests to our pages (two tabs at once among them), an answer at the
+  PSP before our books know the payment, another way chosen, and an earlier
+  attempt's end met again while a later one is open. Pushes reach the app over HTTP, so a
   webhook's transaction overlaps a worker's. A monitor task runs layer 2's
   after-every-action checks (`check_every_moment`, without the advisory
   lock rule, which a worker mid-call breaks) inside one `REPEATABLE READ`
@@ -832,7 +836,8 @@ connections against the same rows. Two parts:
   reaches its kept label, in 3% of its runs), and the
   effect's advisory lock dropped (found in the first run). For settlement: two
   locks taken in the opposite order, which the scheduler reports as a
-  deadlock, and the bank account's lock dropped (`plan-replay.md`, Checks).
+  deadlock, and the bank account's lock dropped. For payment: the attempt's lock
+  dropped, and the session's (`plan-replay.md`, Checks).
 
 **Running it.**
 

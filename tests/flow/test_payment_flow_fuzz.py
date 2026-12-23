@@ -67,6 +67,7 @@ from tests.flow.payment_checks import (
     check_drained,
     check_every_action,
     crash_in_a_local_step,
+    psp_faults_off,
 )
 from tests.flow.run_rng import run_rngs
 from tests.helpers import ENV, TEST_URL, crash_around_a_call, empty_tables, wire
@@ -490,16 +491,7 @@ class PaymentFlow(RuleBasedStateMachine):
 
     async def _drain_and_check(self) -> None:
         async with transaction(self.worker):
-            await self.worker.execute(
-                """
-                WITH faults AS (
-                  SELECT seq FROM fake_vendor.psp_fake_fault_next
-                  ORDER BY seq FOR UPDATE
-                )
-                DELETE FROM fake_vendor.psp_fake_fault_next f
-                USING faults WHERE f.seq = faults.seq
-                """
-            )
+            await psp_faults_off(self.worker)
         self.network.refuse_next = 0
         # Webhooks the PSP could not deliver are sent again, as it would.
         await self.control.post(

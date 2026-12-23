@@ -19,7 +19,7 @@ Status as of 23-Dec-2026.
 | 5a–5c-3 | Payments against the fake PSP in every mode, the order, the invoice, settlement with each payout reconciled, the bank: every entry booked, each payout matched to its credit; card fields, the CSP the app sends, the browser smoke suite | `design-payments.md` |
 | 6a-1 | What checkout refuses: apparel only, our classification per SKU and its staff page, the merchant's ship-from address | `plan-shipments.md` |
 | 6a-2 | Booking a paid order's label against the fake carrier under each duplicate guard, quotes from the ship-from's country, the staff shipments page, the label through the orders API | `plan-shipments.md` |
-| Layer 3 | Concurrent flow runs: shipments with tracking, settlement with the bank (up to eight workers, a driver and a monitor on the shared scheduler, so a finding replays) | `design-architecture.md` §10 |
+| Layer 3 | Concurrent flow runs: shipments with tracking, settlement with the bank, payment (up to eight workers, a driver and a monitor on the shared scheduler, so a finding replays) | `design-architecture.md` §10 |
 | 6b-1, 6b-2 | The fake carrier's tracking; the carrier inbox: webhooks stored raw, decoded into our event kinds, an event before its label is ours matched once it is; every inbox on one shared shape, and a PSP event naming no payment kept as a row | `plan-shipments.md`, `design-messaging.md` §7 |
 
 The checks that run after every change (ruff, pyright strict, vulture,
@@ -39,9 +39,9 @@ With the scheduler, the **concurrent flow runs** go on
 (`design-architecture.md` §10, layer 3, `tests/concurrent/`). They show what
 the serial fuzzers cannot: a missing lock, a step reading rows it does not
 lock, a deadlock, a webhook landing inside a worker's step. Shipments with
-tracking and settlement with the bank are built, each with its soak target.
-Next, on the scheduler: payment, then order, as runs of their own with their
-own soak targets.
+tracking, settlement with the bank and payment are built, each with its soak
+target. Next, on the scheduler: order, a run of its own with its own soak
+target.
 
 Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
@@ -91,9 +91,6 @@ Slices of their own, placed when needed:
   (`design-messaging.md` §12).
 - `src/mor/markets/source.py` decoded with msgspec structs instead of
   hand-parsed files with `isinstance` checks.
-- The payment fuzzer could meet an earlier attempt's end again while a
-  second attempt is open, a case that can hide a bug; a reach milestone for it
-  would show the soak reaching it.
 
 ## Decisions waiting on people
 

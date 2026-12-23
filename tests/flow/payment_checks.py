@@ -194,6 +194,45 @@ async def check_one_psp_payment_per_attempt(conn: Connection) -> None:
 
 
 @dataclass(frozen=True)
+class _Moves:
+    attempt_id: PaymentAttemptId
+    moves: list[str]
+
+
+async def check_each_attempt_moves_once(conn: Connection) -> None:
+    """The facts of an attempt's moves, in the order they were written: none
+    twice, and none after its end but a capture the PSP made all the same, which
+    a person settles. Two steps that both moved it would else go unseen: the
+    order's unique key hides a second capture."""
+    attempts = await fetch_all(
+        conn,
+        """
+        SELECT o.aggregate_id AS attempt_id,
+               array_agg(o.message_type::text ORDER BY o.seq) AS moves
+        FROM outbox o
+        WHERE o.message_type IN (
+          'payment_action_required', 'payment_authorised', 'payment_cancel_wanted',
+          'payment_captured', 'payment_declined', 'payment_expired',
+          'payment_cancelled', 'payment_needs_person')
+        GROUP BY o.aggregate_id ORDER BY o.aggregate_id
+        """,
+        {},
+        _Moves,
+    )
+    for attempt in attempts:
+        assert len(set(attempt.moves)) == len(attempt.moves), attempt
+        for number, moved in enumerate(attempt.moves):
+            after = attempt.moves[number + 1 :]
+            match moved:
+                case "payment_captured" | "payment_needs_person":
+                    assert after == [], attempt
+                case "payment_declined" | "payment_expired" | "payment_cancelled":
+                    assert after in ([], ["payment_needs_person"]), attempt
+                case _:
+                    pass
+
+
+@dataclass(frozen=True)
 class _SeriesRow:
     code: str
     next_number: int
@@ -512,6 +551,7 @@ async def check_every_moment(conn: Connection) -> None:
     await check_orders_are_booked(conn)
     await check_the_psp_charged_nothing_twice_or_unseen(conn)
     await check_one_psp_payment_per_attempt(conn)
+    await check_each_attempt_moves_once(conn)
     await check_invoice_numbers(conn)
     await check_settlement_is_booked_once(conn)
     await check_bank_is_booked_once(conn)
@@ -743,6 +783,21 @@ class PlannedFault:
 
     operation: str
     fault: str
+
+
+async def psp_faults_off(conn: Connection) -> None:
+    """Every fault scripted at the fake PSP and not yet met goes, locked first
+    in their order (the row-order check, `tests/row_order/`)."""
+    await conn.execute(
+        """
+        WITH faults AS (
+          SELECT seq FROM fake_vendor.psp_fake_fault_next
+          ORDER BY seq FOR UPDATE
+        )
+        DELETE FROM fake_vendor.psp_fake_fault_next f
+        USING faults WHERE f.seq = faults.seq
+        """
+    )
 
 
 async def crash_in_a_local_step(

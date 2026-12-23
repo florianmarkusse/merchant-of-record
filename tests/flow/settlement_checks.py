@@ -8,6 +8,7 @@ from postgresql_kit.rows import fetch_all, has_row, one_row
 
 from mor.db.connect import Connection
 from mor.messaging.routing import ConsumerName
+from tests.flow.payment_checks import psp_faults_off
 
 
 SETTLEMENT_STEPS = (
@@ -121,16 +122,7 @@ async def settlement_reached(conn: Connection) -> set[str]:
 async def read_faults_off(conn: Connection) -> None:
     """A settlement or bank read scripted to fail and not yet tried goes, each
     locked first in its order (the row-order check, `tests/row_order/`)."""
-    await conn.execute(
-        """
-        WITH faults AS (
-          SELECT seq FROM fake_vendor.psp_fake_fault_next
-          ORDER BY seq FOR UPDATE
-        )
-        DELETE FROM fake_vendor.psp_fake_fault_next f
-        USING faults WHERE f.seq = faults.seq
-        """
-    )
+    await psp_faults_off(conn)
     await conn.execute(
         """
         WITH scripted AS (
