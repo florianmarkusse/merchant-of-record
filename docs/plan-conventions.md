@@ -233,7 +233,13 @@ Tier: standard — the renames of D1, and their `ignores` with them.
 
 As D1. `web/webhooks.py:24` imports its signature header from echo's fake
 client, in code prod runs; that goes with 6c. The fake carrier renders its
-PDFs inline (D3), which clears 2 of the 3 `no-thread-start` sites.
+PDFs inline (D3, `fakes/carrier.py:732` and `:735`), which clears 2 of the 3
+`no-thread-start` sites.
+
+`mor.fakes` is named in some 40 files and `fake_client` in 15, so the renames
+are `git mv` and a script. Not only Python names them: also `pyproject.toml`,
+`ts/fake_psp_fields.ts`, `typings/weasyprint/__init__.pyi`, `docs/` and strings
+in `tests/test_module_state.py`. `git mv` takes an `ignores` entry with it.
 
 Switch on: `no-fake-in-src` (5, echo's in `ignores`).
 Done when: full checks pass and the browser suite passes.
@@ -333,9 +339,12 @@ Removes: every `typed-ids` entry but the kept ones and echo's.
 Done when: the local rule is on and full checks pass.
 
 ### 14. `scripts/markets.py` under the same checks
-Tier: standard — 3,800 lines meet strict pyright for the first time.
+Tier: standard — stubs for `openpyxl`, by hand.
 
-As D5. The script already takes `conventions-core` by path in its own header.
+As D5. The script takes `conventions-core` and `html-builder` by path in its own
+header, and passes strict pyright by hand (`uv run --with openpyxl==3.1.5 --with
+pyright pyright scripts/markets.py`, on `c54e6b6`): what is left is five
+warnings, for `openpyxl` imports without a source.
 Removes: the `no-assert-never-fallback` entry and `not_importable`
 in `tests/test_module_state.py`.
 Done when: pyright's `include` has `scripts` and full checks pass.
