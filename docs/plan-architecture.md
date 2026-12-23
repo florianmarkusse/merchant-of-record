@@ -818,7 +818,7 @@ connections against the same rows. Two parts:
   lock held, nothing due left unhandled.
 
   One statement runs at a time, ours or a fake's, on the shared scheduler,
-  in an order Hypothesis draws: a finding shrinks, prints its blob and
+  in an order drawn from the run's seed: a finding prints its seed and
   replays (`plan-replay.md`, Parallel runs, says how a turn is chosen).
   `uv run pytest` and the soak target run it as they do the serial
   fuzzers, and each run records its reach like them (`tests/flow/reach.py`).
@@ -826,7 +826,7 @@ connections against the same rows. Two parts:
   Checked by planting bugs the serial fuzzers miss. For shipments:
   `carrier_event_unmatched` routed to nothing (the serial fuzzer passed
   300 examples with it; the concurrent run finds an event that never
-  reaches its kept label, in few runs: `plan-replay.md`, Checks), and the
+  reaches its kept label, in 3% of its runs), and the
   effect's advisory lock dropped (found in the first run). Two locks taken in
   the opposite order needs a step that locks two things, so it is
   planted with the settlement and bank run.

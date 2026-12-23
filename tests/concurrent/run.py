@@ -5,8 +5,8 @@ waiting for the outbox to go quiet, and which task goes next.
 A run's tasks on the shared scheduler: up to eight workers, each its own
 connection running the real `drain_once`, a monitor, and the run's own driver
 of vendor and person actions. One statement runs at a time, ours or a fake's,
-in an order Hypothesis draws, so a finding shrinks and replays. A web request
-or a fake runs inside the task that called it, on a connection of its own.
+in an order drawn from the run's seed, so a finding replays. A web request or a
+fake runs inside the task that called it, on a connection of its own.
 """
 
 import random
@@ -40,9 +40,6 @@ LOOKS = 2000
 # The last steps of a failure's note: a run has thousands.
 STEPS_SHOWN = 400
 
-# An integer from 0 up to the one given, both included. 0 is the simplest.
-type Draw = Callable[[int], int]
-
 
 @dataclass(frozen=True, kw_only=True)
 class Pace:
@@ -60,7 +57,7 @@ class Pace:
     aside: int
 
 
-def drawn_pace(rng: random.Random) -> Pace:
+def _drawn_pace(rng: random.Random) -> Pace:
     return Pace(
         workers=rng.choice((8, 5, 3)),
         staying=rng.choice((24, 8, 3)),
@@ -71,9 +68,10 @@ def drawn_pace(rng: random.Random) -> Pace:
 
 @dataclass(kw_only=True)
 class Turns:
-    """What the pick remembers."""
+    """What the pick draws from and remembers."""
 
     pace: Pace
+    rng: random.Random
     steps: int = 0
     # The step at which each task last went.
     last: dict[str, int] = field(default_factory=dict[str, int])
@@ -116,9 +114,9 @@ def seeded(seed: int, key: str) -> random.Random:
     return random.Random(f"{seed}:{key}")
 
 
-def _turns_drawn(draw: Draw, most: int) -> int | None:
-    """0, which shrinking tends to, is a task that does not give way."""
-    drawn = draw(most)
+def _turns_drawn(rng: random.Random, most: int) -> int | None:
+    """0 is a task that does not give way."""
+    drawn = rng.randint(0, most)
     return None if drawn == 0 else drawn
 
 
@@ -132,36 +130,35 @@ def _ready(turns: Turns, state: scheduler.TaskState) -> bool:
     return turns.seen[name] < turns.news
 
 
-def _goes_on(turns: Turns, state: scheduler.TaskState, draw: Draw, locks: bool) -> bool:
+def _goes_on(turns: Turns, state: scheduler.TaskState, locks: bool) -> bool:
     """Whether the current task keeps the turn. One that gives way inside a
     transaction or at a vendor's answer stands aside."""
     if state["name"] == MONITOR:
         # Its snapshot is of one moment, whatever goes in between.
         return True
     if state["waiting_for"] == ANSWERED:
-        away = draw(turns.pace.aside)
+        away = turns.rng.randint(0, turns.pace.aside)
         turns.aside[state["name"]] = turns.steps + away
         return away == 0
     if locks and not turns.holding:
         turns.holding = True
-        turns.left = _turns_drawn(draw, turns.pace.holding)
+        turns.left = _turns_drawn(turns.rng, turns.pace.holding)
     if turns.left is None:
         return True
     if turns.left > 0:
         turns.left -= 1
         return True
     if locks:
-        turns.aside[state["name"]] = turns.steps + draw(turns.pace.aside)
+        turns.aside[state["name"]] = turns.steps + turns.rng.randint(
+            0, turns.pace.aside
+        )
     return False
 
 
-def _choose(
-    schedule: postgresql_scheduler.Schedule, turns: Turns, draw: Draw, locks: bool
-) -> int:
+def _choose(schedule: postgresql_scheduler.Schedule, turns: Turns, locks: bool) -> int:
     """The current task goes on for the turns drawn for it. Then another is
-    drawn among those with something to do, the one that waited longest
-    first, so a run that draws only 0 gives each its turn. When none has
-    anything to do, whoever waited longest looks again."""
+    drawn among those with something to do. When none has anything to do,
+    whoever waited longest looks again."""
     able = postgresql_scheduler.candidates(schedule)
     waited: list[tuple[int, int]] = []
     ready: list[tuple[int, int]] = []
@@ -177,7 +174,7 @@ def _choose(
         current["name"] == schedule["core"]["current"]
         and current["waiting_for"] != IDLE
     )
-    if here and _goes_on(turns, current, draw, locks):
+    if here and _goes_on(turns, current, locks):
         return 0
     others: list[tuple[int, int]] = []
     for place in ready:
@@ -187,17 +184,18 @@ def _choose(
         turns.aside.clear()
         others = ready
     others.sort()
-    chosen = others[draw(len(others) - 1) if len(others) > 1 else 0][1]
-    turns.left = _turns_drawn(draw, turns.pace.staying)
+    chosen = turns.rng.choice(others)[1]
+    turns.left = _turns_drawn(turns.rng, turns.pace.staying)
     turns.holding = False
     return chosen
 
 
-def new_run(url: str, clock: list[datetime], seed: int, pace: Pace, draw: Draw) -> Run:
-    turns = Turns(pace=pace)
+def new_run(url: str, clock: list[datetime], seed: int) -> Run:
+    rng = seeded(seed, "turns")
+    turns = Turns(pace=_drawn_pace(rng), rng=rng)
 
     def pick(_count: int, locks: bool) -> int:
-        return _choose(schedule, turns, draw, locks)
+        return _choose(schedule, turns, locks)
 
     def on_step(step: str) -> None:
         name, _, what = step.partition(": ")

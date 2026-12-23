@@ -8,7 +8,7 @@
 # - settlement-flow (22-Dec-2026): ~0.45 s/example, 5% over the soak's 48m
 #   before a person's links were in it (~50m, guard 60m)
 # - shipment-flow (26-Nov-2026): ~0.3 s/example (~20m)
-# - shipment-runs (22-Dec-2026): ~2.4 s/run (~20m)
+# - shipment-runs (23-Dec-2026): ~2 s/run (~17m)
 # - probe-runs (22-Dec-2026): ~0.14 s/example (~7m)
 # - browser-smoke (25-Nov-2026): ~15 s (no Hypothesis; budget unused)
 # - properties (27-Nov-2026, 01-Dec-2026): ~30m beside other soaks (guard 45m)

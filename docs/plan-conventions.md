@@ -13,12 +13,11 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 5a are done and on `main`, here and in the conventions. Step 5b is
-on `main` too, but for D6.
+Steps 1 to 5b are done and on `main`, here and in the conventions.
 
-**Next: D6, then step 5c.** 5c does not wait on it. Steps 5a to 5c come before
-6b step 3, so that 6b is written under the rules; the rest runs beside the
-slices. Two decisions are open: D6, and D4, which blocks step 16.
+**Next: step 5c.** It waits on nothing. Steps 5a to 5c come before 6b step 3, so
+that 6b is written under the rules; the rest runs beside the slices. One
+decision is open: D4 blocks step 16.
 
 The last soak (22-Dec-2026, on `16e20e9`) passed every target and every
 replay target (logs: `~/.local/state/mor-soak/logs`). Closest to its guard:
@@ -28,7 +27,7 @@ seeds of 150 examples), so about 50; 5b did not slow it (one seed).
 Only a quick soak has run on steps 4, 5a and 5b (22-Dec-2026, `8c8d0ca`: every
 target and replay target passed). The timer runs a full one on `main` each night at 02:00 CET. In
 the first that has them, `probe-runs` should take about 7 of its 30 minutes and
-`shipment-runs` about 20 of its 40; look at
+`shipment-runs` about 17 of its 40; look at
 `settlement-flow`: its time, and its reach of "a link refused: the payout was
 linked", the rarest of the new milestones (1.8% of 1,865 runs over three
 seeds, but 2 of 602 on one of them, under the 0.5% floor). It does not block
@@ -68,8 +67,8 @@ lasting rules are in `AGENTS.md`.
 - A fuzzer that misses a planted bug is first asked whether its runs reach the
   state the bug needs: a double match needs two payouts open at once, which
   the start of the run has to make.
-- A rate measured with a plain seed is not Hypothesis's: measure it through
-  the test itself. Runs side by side in one checkout share its cluster's 100
+- How often a fuzzer finds a planted bug is measured through the test itself,
+  counting distinct seeds: Hypothesis repeats some. Runs side by side in one checkout share its cluster's 100
   connections, and a run of eight workers takes over ten.
 - A change to the test setup, the cluster or a fuzzer is timed before it is
   kept, the one part alone.
@@ -130,16 +129,6 @@ D5. Decided: pyright checks `scripts/markets.py`, as profile-manager checks its
 stubs in `typings/` for the calls made, as fruggals has for its untyped
 libraries. `scripts` joins pyright's `include`, and the `assert_never`
 exemption goes.
-
-D6. Where do the shipment run's turns come from? `fuzzing.md` (Pick) wants
-each a Hypothesis draw, so that a finding shrinks toward fewer switches. Drawn
-so, the runs resemble each other and the planted match bug is found in about 1
-of 300, against 9 of 360 from a plain seed (`plan-replay.md`, Checks).
-Recommendation: draw which of the two a run uses, half each: turns drawn one by
-one, or all from one drawn seed, whose findings replay but shrink only in the
-driver's actions. It needs a sentence in `fuzzing.md`. The other choice is to
-keep the draws and let the nightly budget find what `uv run pytest` does not.
-Open.
 
 ## Steps
 
@@ -202,9 +191,7 @@ and `tests.helpers.wire` take the `Connect`; the fakes' plain one is
 `mor.fakes.connection.connect`. The fake PSP commits before it pushes a
 webhook. The cluster runs with `scheduler_reports_deadlocks`.
 
-Left: D6. One of the two planted bugs is not found within the budget of
-`uv run pytest` (`plan-replay.md`, Checks).
-Tier: heavy — an open choice about how a fuzzer draws its turns.
+Done.
 
 ### 5c. The other races
 Tier: standard — 5b's pattern; escalate if one needs the scheduler changed.

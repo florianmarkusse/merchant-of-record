@@ -68,7 +68,7 @@ twice on the soak's seed, and the two traces must be equal.
 ## Parallel runs
 
 The shared `fuzz_check.postgresql_scheduler`: one statement or fake call at
-a time, in an order Hypothesis draws. The conventions describe tasks, gate,
+a time, in a drawn order. The conventions describe tasks, gate,
 step, pause, pick and deadlocks. What is particular here:
 
 - **Where the gate sits.** On the connection, not the cursor. A cursor
@@ -93,17 +93,19 @@ step, pause, pick and deadlocks. What is particular here:
 - **Idle.** A worker with nothing to run, and the driver waiting for quiet,
   look again only after a commit that made a delivery or a move of the clock,
   as a worker that a NOTIFY wakes. When no task has anything to do, the one
-  that waited longest looks, so a run that draws only zeros ends too.
+  that waited longest looks.
 - **Pick.** A task goes on for a drawn number of turns, then another is
   drawn. One that gives way inside a transaction, or at the turn between a
   vendor's answer and our code reading it, stands aside for a drawn number of
   steps, so that others commit between its read and its write. Each run draws
   its pace first (workers, and the longest of each: `Pace`), so runs differ in
   kind. The monitor's snapshot is of one moment, so nothing goes in between.
-- **Draws.** The driver's actions, what each picks and the turns are
-  Hypothesis draws, some 500 a run and up to about 1,200, within the 8,192 an
-  example may use. Each task has an `rng` of its own from one drawn seed, so a
-  switch does not change another task's ids.
+- **Draws.** The shipment run draws its seed and nothing else. The wiring, the
+  driver's actions and what each picks, the turns and the ids come from it, each
+  task's ids from a stream of its own, so a switch does not change another
+  task's. A failure names the seed, `_one_run(seed)` is that run again, and an
+  `@example(seed=...)` pins it. Nothing shrinks. The probe run is short and
+  draws each turn, so there a failure shrinks.
 - **The test cluster** reports no deadlock itself
   (`scheduler_reports_deadlocks`, `tests/cluster.py`): one in a test off the
   scheduler hangs instead of failing. A second run, the browser suite and
@@ -112,19 +114,17 @@ step, pause, pick and deadlocks. What is particular here:
   browser suite stands still until the pause ends, and for one a crashed run
   left, until the next `uv run pytest` resumes it.
 
-**Checks.** `test_a_shipment_run_replays_the_same_steps_twice` runs four
-seeds twice each. Planted in a copy of the tree (22-Dec-2026):
+**Checks.** `test_a_shipment_run_replays_the_same_steps_twice` runs two
+seeds twice each. Planted in a copy of the tree (23-Dec-2026):
 
-- The effect's advisory lock dropped: every one of 50 runs fails, and
-  Hypothesis shrinks it to about 20 draws.
-- `carrier_event_unmatched` routed to nothing: found, but not within the
-  budget of `uv run pytest`. It needs the decoder to stand between its read
-  and its commit while the booking commits and is matched. Runs drawn from a
-  plain seed found it in 9 of 360; under Hypothesis one of five seeds of 60
-  runs did. Hypothesis makes many examples by copying an earlier one's draws
-  over each other, so its runs resemble each other more. Drawing the turns as
-  blocks of bytes did not help (none in about 250 runs). The race itself is
-  pinned in `tests/shipments/test_carrier_inbox.py`.
+- The effect's advisory lock dropped: found in the first two runs.
+- `carrier_event_unmatched` routed to nothing: found by 12 of 411 seeds, so
+  the soak's 500 runs find it and the 20 of `uv run pytest` about every second
+  time. It needs the decoder to stand between its read and its commit while the
+  booking commits and is matched. Eight of those seeds were run twice more, on
+  another database: the same steps and the same failure each time. The race
+  itself is pinned in `tests/shipments/test_carrier_inbox.py`.
+- 300 runs of the code as it is found nothing.
 - Two locks in opposite order comes with the settlement run and must be the
   scheduler's finding.
 

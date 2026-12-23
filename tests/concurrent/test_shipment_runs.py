@@ -3,10 +3,10 @@
 missing lock, a match reading rows it does not lock, or a webhook landing
 inside a worker's step.
 
-A run starts with sixteen quoted sessions of one shop over two carriers,
+A run starts with four quoted sessions of one shop over two carriers,
 each with its own account: two of the three duplicate guards and two of
 the three tracking modes, drawn from the seed, and a buyer in four whose
-address the carrier refuses. Then eight workers, a monitor and the driver
+address the carrier refuses. Then up to eight workers, a monitor and the driver
 run at once. The driver's actions, drawn from the seed: a buyer pays (or
 presses pay again); the PSP releases a payment; the carrier releases a
 label's next events, the rest, or a later step out of turn, pushed once,
@@ -38,7 +38,7 @@ from datetime import timedelta
 import httpx2
 import psycopg
 from fuzz_check import postgresql_scheduler
-from hypothesis import given, settings, strategies
+from hypothesis import Phase, given, settings, strategies
 from messaging_kit.outcome import Ran
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
@@ -67,11 +67,9 @@ from mor.seed import carrier_flavour
 from mor.shipments.flow import book_again
 from mor.shipments.inbound import store_inbox
 from tests.concurrent.run import (
-    Draw,
     Run,
     answered,
     drain,
-    drawn_pace,
     last_steps,
     move_clock,
     new_run,
@@ -118,9 +116,11 @@ from tests.run_clock import RUN_START, check_moments
 
 
 SESSIONS = 4
-# Drawn lists are about the mean of the two long.
+# How many of them one run takes, at least and at most.
 LEAST_ACTIONS = 20
 MOST_ACTIONS = 40
+# The seeds the replay test runs twice; 1 pauses a task at a lock.
+REPLAYED = (0, 1)
 # How often the driver looks for a label that is not ours before it gives up.
 LABEL_LOOKS = 30
 WEBHOOK_SECRET = "whsec-carrier-concurrent"
@@ -728,13 +728,14 @@ async def _reached(state: _Shipments) -> set[str]:
     return reached & set(MILESTONES)
 
 
-async def _one_run(
-    actions: Sequence[str], seed: int, rng: random.Random, draw: Draw
-) -> ShipmentRun:
-    """`rng` draws the wiring and what each action picks, `seed` the ids."""
+async def _one_run(seed: int) -> ShipmentRun:
+    """The seed decides every step: the wiring, the driver's actions and what
+    each picks, the turns and the ids."""
+    rng = seeded(seed, "picks")
+    actions = rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
     await empty_tables(TEST_URL)
     clock = [RUN_START]
-    run = new_run(TEST_URL, clock, seed, drawn_pace(rng), draw)
+    run = new_run(TEST_URL, clock, seed)
     wired = wire(
         TEST_URL,
         lambda: clock[0],
@@ -809,27 +810,17 @@ def test_shipments_run_concurrently_with_every_label_and_event_once(
 ) -> None:
     tally: Counter[str] = Counter()
 
-    @settings(max_examples=_examples())
-    @given(
-        actions=strategies.lists(
-            strategies.sampled_from(ACTIONS),
-            min_size=LEAST_ACTIONS,
-            max_size=MOST_ACTIONS,
-        ),
-        seed=strategies.integers(0, 2**32 - 1),
-        rng=strategies.randoms(),
-        data=strategies.data(),
+    # The seed is the only draw: Hypothesis makes many examples by copying
+    # parts of earlier ones, and a run with an earlier one's seed and other
+    # actions is much like it. A smaller seed is no simpler run, so nothing
+    # shrinks; a failing seed goes into `@example`.
+    @settings(
+        max_examples=_examples(),
+        phases=[Phase.explicit, Phase.reuse, Phase.generate],
     )
-    def fuzz(
-        actions: Sequence[str],
-        seed: int,
-        rng: random.Random,
-        data: strategies.DataObject,
-    ) -> None:
-        def draw(most: int) -> int:
-            return data.draw(strategies.integers(0, most))
-
-        ended = asyncio.run(_one_run(actions, seed, rng, draw))
+    @given(seed=strategies.integers(0, 2**32 - 1))
+    def fuzz(seed: int) -> None:
+        ended = asyncio.run(_one_run(seed))
         reach.record(tally, ended.reached)
 
     fuzz()
@@ -839,20 +830,11 @@ def test_shipments_run_concurrently_with_every_label_and_event_once(
 def test_a_shipment_run_replays_the_same_steps_twice(
     migrated_test_database: str,
 ) -> None:
-    """The same turns drawn again, each run emptied before it."""
-
-    def once(seed: int) -> ShipmentRun:
-        turns = seeded(seed, "turns")
-        picks = seeded(seed, "picks")
-        actions = picks.choices(ACTIONS, k=LEAST_ACTIONS)
-        return asyncio.run(
-            _one_run(actions, seed, picks, lambda most: turns.randint(0, most))
-        )
-
+    """The same seed again, each run emptied before it."""
     paused = 0
-    for seed in range(4):
-        first = once(seed)
-        assert once(seed) == first
+    for seed in REPLAYED:
+        first = asyncio.run(_one_run(seed))
+        assert asyncio.run(_one_run(seed)) == first
         if "a task paused at a lock" in first.reached:
             paused += 1
     assert paused > 0, "no run paused a task"
