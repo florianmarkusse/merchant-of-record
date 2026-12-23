@@ -13,9 +13,9 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 10 are done and on `main`. All HTML is on `html-builder`.
+Steps 1 to 11 are done and on `main`. All HTML is on `html-builder`.
 
-**Next: step 11.** It waits on nothing. What 6b step 3 needed from this plan is
+**Next: step 12a.** It waits on nothing. What 6b step 3 needed from this plan is
 done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
@@ -39,7 +39,7 @@ Nor has a soak run on step 9a: there the budgets come through
 `tests.budget.examples` (tried with 3 and 5 examples under the `replay` and
 `soak` profiles), and waits for a lock or a crashed backend look again without
 a pause. In the first that does, check that each target ran its full number of
-examples and that no guard came closer. No soak blocks step 11.
+examples and that no guard came closer. No soak blocks step 12a.
 
 No soak has run on step 10 either: there the payment fuzzer draws a scripted
 fault as one record instead of two arguments. Compare its reach with the soak
@@ -74,7 +74,10 @@ lasting rules are in `AGENTS.md`.
   it only if it is where a process starts.
 - Every check is tried by planting what it must catch, in a copy of the
   tree outside the repo. The copy makes a test cluster of its own, to stop
-  afterwards; a long run's copy goes on disk (`~/.cache`), not in `/tmp`. For
+  afterwards; a long run's copy goes on disk (`~/.cache`), not in `/tmp`. Some
+  file names have spaces (`git ls-files -z -co --exclude-standard | xargs -0 cp
+  --parents -t <copy>`); check that the run is in the copy, since a test that
+  passes in the checkout says nothing about the plant. For
   the typed checks copy `.pytest_cache/d/typed-checks` too: warm, their run
   takes half a minute. For an ast-grep rule the copied files are enough, with no
   cluster and no `git init`: `agent_hook.py scan src tests` run in the copy
@@ -309,22 +312,15 @@ draws a record with `strategies.builds` where it drew `strategies.tuples`.
 Done.
 
 ### 11. Typed inbox failures
-Tier: standard — D2 settles the shape; 7 places besides echo's 2.
 
-As D2, in `mor.vendor_inbox`: the exception holds only `detail` now. The places
-are `payments/inbound.py` (3: a settlement document, a thin notice, events),
-`shipments/inbound.py` (3: a thin notice, events, and events read again for a
-label that became ours) and `bank/inbound.py` (1: a page of transactions). The
-inbox ids are three `NewType`s, and echo's a fourth kind of row; echo raises the
-same exception, so its two calls change with the signature.
+As D2, in `mor.vendor_inbox`: `UndecodableInbox` holds an `UndecodableKind`, the
+inbox row's id under its own type, and the decoder's words. A kind names the
+inbox and what its bytes should have held; echo's two go with 6c. Each port's
+tests show, through `tests/undecodable.py`, that the delivery fails with the kind
+and that nothing was written; for the carrier's match, that an event already
+sent on rolls back.
 
-A test per kind shows the delivery fails with it, and that nothing was written.
-Only the carrier's events have one
-(`test_an_undecodable_body_is_kept_and_its_delivery_fails_visibly`), and it
-matches the exception's name in `last_error`, as echo's test does: the text a
-kind gives there must keep that name.
-
-Done when: no `UndecodableInbox` is raised with text alone.
+Done.
 
 ### 12a. Named placeholders
 Tier: light — a codemod over 63 sites, the same change in each.
