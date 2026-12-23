@@ -14,7 +14,7 @@ from datetime import timedelta
 from enum import StrEnum
 from fractions import Fraction
 
-from mor.ids import CountryCode, DutyVendorAccountId, HsCode
+from mor.ids import CountryCode, DutyVendorAccountId, DutyVendorName, HsCode
 from mor.markets.records import Charge
 from mor.provider_accounts import ProviderAccountKind
 from mor.vendor_failures import CallFailure
@@ -30,7 +30,7 @@ class DutyProvider(StrEnum):
 @dataclass(frozen=True, kw_only=True)
 class DutyVendorAccount:
     id: DutyVendorAccountId
-    vendor_name: str
+    vendor_name: DutyVendorName
     provider: DutyProvider
     kind: ProviderAccountKind
     base_url: str

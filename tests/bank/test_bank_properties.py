@@ -26,6 +26,7 @@ from mor.bank.entries import (
 from mor.bank.port import BankAccount, BankProvider, BankTransaction
 from mor.dev_vendors.bank import Page, Transaction, decimal_text, iso_exponent
 from mor.ids import (
+    ActorId,
     BankAccountId,
     BankEntryId,
     BankTransactionId,
@@ -43,7 +44,7 @@ from mor.vendor_failures import UndecodableBody
 
 BANK = BankAccountId(uuid.UUID("01a1fac0-0000-7000-8000-0000000000b1"))
 PSP = PspAccountId(uuid.UUID("01a1fac0-0000-7000-8000-000000000001"))
-ACTOR = Actor(ActorKind.SYSTEM, "test")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 NOW = datetime(2026, 11, 25, 9, 0, tzinfo=UTC)
 DAY = date(2026, 11, 25)
 
@@ -176,12 +177,12 @@ def test_a_pair_is_a_whole_reference_with_one_candidate_on_each_side(
     assert found == expected
 
 
-@given(payout_id=_ids, cut=strategies.integers(1, 11))
-def test_a_reference_cut_short_matches_nothing(payout_id: str, cut: int) -> None:
+@given(payout_id=_ids.map(PspPayoutId), cut=strategies.integers(1, 11))
+def test_a_reference_cut_short_matches_nothing(
+    payout_id: PspPayoutId, cut: int
+) -> None:
     shortened = payout_id[: max(len(payout_id) - cut, 0)]
-    payout = UnmatchedPayout(
-        SettlementPayoutId(uuid.UUID(int=1)), PspPayoutId(payout_id)
-    )
+    payout = UnmatchedPayout(SettlementPayoutId(uuid.UUID(int=1)), payout_id)
     credit_seen = UnmatchedCredit(
         BankEntryId(uuid.UUID(int=2)), f"PAYOUT {shortened}X {shortened}"
     )

@@ -24,7 +24,15 @@ from mor.checkout.quotes import read_made_quote
 from mor.checkout.sessions import read_address, session_by_id
 from mor.db.connect import Connection
 from mor.entity import ENTITY, registration_for
-from mor.ids import CountryCode, InvoiceId, OrderId, new_uuid7
+from mor.ids import (
+    ActorId,
+    CountryCode,
+    InvoiceId,
+    InvoiceSeriesCode,
+    OrderId,
+    TaxNumber,
+    new_uuid7,
+)
 from mor.invoices.lines import invoice_lines
 from mor.invoices.numbering import SERIES, number_text, series_for
 from mor.invoices.records import (
@@ -40,7 +48,7 @@ from mor.money.currency import Currency
 from mor.orders.store import LockedOrder
 
 
-ACTOR = Actor(ActorKind.SYSTEM, "invoice_issue")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("invoice_issue"))
 
 
 async def _take_number(conn: Connection, series: Series) -> int:
@@ -167,7 +175,7 @@ async def issue_invoice(
 class _InvoiceRow:
     id: InvoiceId
     order_id: OrderId
-    series: str
+    series: InvoiceSeriesCode
     number: int
     number_text: str
     issued_at: datetime
@@ -177,7 +185,7 @@ class _InvoiceRow:
     seller_name: str
     seller_address: str
     seller_tax_label: str | None
-    seller_tax_id: str | None
+    seller_tax_id: TaxNumber | None
     merchant_legal_name: str
     buyer_name: str
     buyer_line1: str

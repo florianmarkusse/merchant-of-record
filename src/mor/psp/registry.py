@@ -7,7 +7,7 @@ from typing import Literal
 import httpx2
 
 from mor.config import Environment, Settings
-from mor.ids import PspIdempotencyKey, PspPaymentId, PspPayoutId
+from mor.ids import PspIdempotencyKey, PspLineId, PspPaymentId, PspPayoutId
 from mor.money.amount import Money
 from mor.provider_accounts import ProviderAccountKind, allowed, require_allowed
 from mor.psp import dev_client
@@ -192,7 +192,7 @@ async def fetch_payout_lines(
     environment: Environment,
     account: PspAccount,
     payout_id: PspPayoutId,
-    after: str | None,
+    after: PspLineId | None,
 ) -> LinesResult | UndecodableBody:
     _check(environment, account)
     match account.provider:

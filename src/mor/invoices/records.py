@@ -6,7 +6,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
-from mor.ids import CountryCode, InvoiceId, OrderId
+from mor.ids import (
+    CountryCode,
+    EntityCode,
+    InvoiceId,
+    InvoiceSeriesCode,
+    OrderId,
+    TaxNumber,
+)
 from mor.money.currency import Currency
 
 
@@ -46,8 +53,8 @@ class BuyerAddress:
 class Series:
     """A numbering series, as `invoice_series` holds it."""
 
-    code: str
-    entity: str
+    code: InvoiceSeriesCode
+    entity: EntityCode
     prefix: str
     with_year: bool
     pad_width: int
@@ -57,7 +64,7 @@ class Series:
 class Invoice:
     id: InvoiceId
     order_id: OrderId
-    series: str
+    series: InvoiceSeriesCode
     number: int  # gapless within its series
     number_text: str  # as printed, stored whole: `INV-2026-000001`
     issued_at: datetime
@@ -67,7 +74,7 @@ class Invoice:
     seller_name: str
     seller_address: str
     seller_tax_label: str | None
-    seller_tax_id: str | None
+    seller_tax_id: TaxNumber | None
     merchant_legal_name: str
     buyer: BuyerAddress
     lines: tuple[InvoiceLine, ...]

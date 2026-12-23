@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
-from mor.ids import CountryCode, MerchantId
+from mor.ids import ApiKeyId, CountryCode, MerchantId
 
 
 DEFAULT_DAILY_VENDOR_ASKS = 100  # decided 19-Nov-2026
@@ -52,11 +52,11 @@ class KeyState(StrEnum):
 class NewKey:
     """A key as created: `text` is shown once and never stored."""
 
-    id: str
+    id: ApiKeyId
     text: str
 
 
 @dataclass(frozen=True)
 class Authenticated:
-    key_id: str
+    key_id: ApiKeyId
     merchant: Merchant

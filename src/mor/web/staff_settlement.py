@@ -54,7 +54,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 import mor.bank.matching
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
-from mor.ids import PspAccountId, SettlementExceptionId, SettlementPayoutId
+from mor.ids import ActorId, PspAccountId, SettlementExceptionId, SettlementPayoutId
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.settlement.records import Reconciliation
@@ -81,7 +81,7 @@ from mor.web.staff_layout import money_text, staff_page
 
 
 PAGE = "/staff/settlement"
-PERSON = Actor(ActorKind.STAFF, "staff-settlement-page")
+PERSON = Actor(ActorKind.STAFF, ActorId("staff-settlement-page"))
 PAYOUTS_SHOWN = 50
 
 

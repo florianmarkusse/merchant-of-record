@@ -36,6 +36,8 @@ from mor.ids import (
     CarrierCode,
     CountryCode,
     DutyLookupId,
+    DutyVendorName,
+    GoodsCategory,
     HsCode,
     ServiceCode,
     ShippingPriceLookupId,
@@ -76,7 +78,7 @@ def _lookups(destinations: tuple[CountryCode, ...]) -> dict[RateQuestion, Vendor
             question = RateQuestion(destination, CountryCode("VN"), hs_code)
             lookups[question] = VendorLookup(
                 id=DutyLookupId(uuid.UUID(int=1)),
-                vendor="zonos",
+                vendor=DutyVendorName("zonos"),
                 state=LookupState.ANSWERED,
                 calls=1,
                 detail=None,
@@ -111,7 +113,7 @@ RESEARCH_LOOKUPS = _lookups(RESEARCH_PLACES)
 lines = strategies.lists(
     strategies.builds(
         QuoteLine,
-        category=strategies.just("apparel"),
+        category=strategies.just(GoodsCategory("apparel")),
         hs_code=strategies.sampled_from(HS_CODES),
         origin=strategies.just("VN"),
         quantity=strategies.integers(min_value=1, max_value=20),

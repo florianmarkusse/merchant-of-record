@@ -79,7 +79,16 @@ from mor.duties.port import DutyProvider
 from mor.echo.flow import create_echo_account
 from mor.echo.port import EchoProvider, EventMode
 from mor.echo.reports import start_report_schedule
-from mor.ids import CarrierCode, CountryCode, DialCode, HsCode, MerchantId, MerchantSku
+from mor.ids import (
+    ActorId,
+    CarrierCode,
+    CountryCode,
+    DialCode,
+    DutyVendorName,
+    HsCode,
+    MerchantId,
+    MerchantSku,
+)
 from mor.markets.store import latest_load, read_market
 from mor.merchants.classifications import classifications_in_force, classify
 from mor.merchants.records import DEFAULT_DAILY_VENDOR_ASKS, KybState, NewKey
@@ -107,7 +116,7 @@ from mor.psp.port import (
 from mor.settlement.fetch import start_settlement_reading
 
 
-SEEDER = Actor(ActorKind.SYSTEM, "seed")
+SEEDER = Actor(ActorKind.SYSTEM, ActorId("seed"))
 TIMEOUT = timedelta(seconds=5)
 POLL_INTERVAL = timedelta(minutes=1)
 PRICE_VALID_FOR = timedelta(hours=24)
@@ -230,7 +239,7 @@ async def seed_accounts(
 
 async def seed_duty_vendors(
     conn: Connection, settings: Settings, now: datetime, rng: random.Random
-) -> list[str] | SeedInProd:
+) -> list[DutyVendorName] | SeedInProd:
     """An account at the fake for every vendor the market data in force
     names and this database lacks; the names created. Never commits."""
     if settings.environment == Environment.PROD:
@@ -239,7 +248,7 @@ async def seed_duty_vendors(
     if load is None:
         return []
     market = await read_market(conn, load.id)
-    created: list[str] = []
+    created: list[DutyVendorName] = []
     for source in market.duty_sources:
         name = source.vendor
         if name is None or name in created:

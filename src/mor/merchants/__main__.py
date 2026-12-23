@@ -28,6 +28,7 @@ from mor.checkout import addresses
 from mor.checkout.addresses import Address, parse_address
 from mor.config import load_settings
 from mor.db.connect import connect
+from mor.ids import ActorId, ApiKeyId
 from mor.markets.store import market_in_force
 from mor.merchants.records import DEFAULT_DAILY_VENDOR_ASKS, KybState
 from mor.merchants.ship_from import set_ship_from, ship_from_countries
@@ -43,7 +44,7 @@ from mor.merchants.store import (
 from mor.public_ids import merchant_public_id, parse_merchant_id
 
 
-OPERATOR = Actor(ActorKind.STAFF, "cli")
+OPERATOR = Actor(ActorKind.STAFF, ActorId("cli"))
 
 
 async def _main(argv: list[str]) -> int:
@@ -120,7 +121,7 @@ async def _main(argv: list[str]) -> int:
                 print(f"key id {new.id}: shown once, store it now", file=sys.stderr)
             case "revoke":
                 async with transaction(conn):
-                    revoked = await revoke_api_key(conn, args.key_id, now)
+                    revoked = await revoke_api_key(conn, ApiKeyId(args.key_id), now)
                 if not revoked:
                     print(f"no active key {args.key_id}", file=sys.stderr)
                     return 1

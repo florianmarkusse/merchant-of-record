@@ -23,14 +23,15 @@ from mor.echo.flow import create_echo_account, create_echo_job
 from mor.echo.inbound import JobNotFound, record_manual_event, store_inbox
 from mor.echo.port import EchoProvider, EventKind, EventMode
 from mor.echo.reports import start_report_schedule
+from mor.ids import ActorId
 from mor.messaging.worker import drain_once
 from mor.web.main import Fakes, FakesInProd, make_app
 from tests.helpers import ENV, NO_HTTP, Wired, count_rows, never_answer, wire
 
 
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
-ACTOR = Actor(ActorKind.SYSTEM, "test")
-PERSON = Actor(ActorKind.STAFF, "staff-1")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
+PERSON = Actor(ActorKind.STAFF, ActorId("staff-1"))
 SECRET = "test-secret"
 
 

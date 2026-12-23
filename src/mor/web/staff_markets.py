@@ -56,7 +56,7 @@ from mor.duties.lookups import (
 )
 from mor.duties.port import RateQuestion
 from mor.duties.records import VendorLookup
-from mor.ids import CarrierCode, CountryCode, HsCode
+from mor.ids import ActorId, CarrierCode, CountryCode, GoodsCategory, HsCode
 from mor.invoices.store import invoice_for_order
 from mor.markets.changes import describe_changes
 from mor.markets.fx import FxMissing
@@ -111,7 +111,7 @@ from mor.web.staff_sessions_html import render_session_page, render_sessions_pag
 
 LOADS_SHOWN = 10
 ANSWERS_SHOWN = 200
-PERSON = Actor(ActorKind.STAFF, "staff-markets-page")
+PERSON = Actor(ActorKind.STAFF, ActorId("staff-markets-page"))
 FIELDS = (
     "country",
     "category",
@@ -171,7 +171,7 @@ def read_order(fields: dict[str, str]) -> OrderForm | dict[str, str] | None:
     parcel = _parcel(fields, errors)
     if errors or isinstance(goods, InvalidAmount):
         return errors
-    category = fields.get("category", "apparel")
+    category = GoodsCategory(fields.get("category", "apparel"))
     check = OrderCheck(
         country=country,
         category=category,
@@ -321,7 +321,7 @@ async def data_page(
     request: Request, database_url: str, open_connection: Connect, now: datetime
 ) -> Response:
     on = _day(request.query_params.get("on"), now.date())
-    category = request.query_params.get("category", "apparel")
+    category = GoodsCategory(request.query_params.get("category", "apparel"))
     async with await connect(database_url, open_connection=open_connection) as conn:
         loads = await recent_loads(conn, LOADS_SHOWN)
         market: MarketSet | None = None

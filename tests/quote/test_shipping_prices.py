@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 from fractions import Fraction
 
 from mor.carriers.records import Parcel
-from mor.ids import CountryCode
+from mor.ids import CountryCode, GoodsCategory
 from mor.markets.records import MarketSet, route_key
 from mor.money.currency import Currency
 from mor.quote.groups import PartKind
@@ -22,11 +22,15 @@ from tests.quote.fixtures import SHIPPING, quote_market
 
 
 ON = date(2026, 11, 18)
+APPAREL = GoodsCategory("apparel")
 NOW = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
 
 
 def _offers(
-    market: MarketSet, parcel: Parcel, on: date = ON, category: str = "apparel"
+    market: MarketSet,
+    parcel: Parcel,
+    on: date = ON,
+    category: GoodsCategory = APPAREL,
 ) -> dict[str, Offer | NotOffered]:
     found: dict[str, Offer | NotOffered] = {}
     for offer in offers(

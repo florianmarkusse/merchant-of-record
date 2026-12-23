@@ -11,7 +11,7 @@ from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection, connect
-from mor.ids import CheckoutSessionId, MerchantId, OrderId, ProbeId
+from mor.ids import ActorId, CheckoutSessionId, MerchantId, OrderId, ProbeId
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import AggregateType, OrderPaidV1, ProbeStartedV1
 from mor.messaging.routing import ConsumerName
@@ -30,7 +30,7 @@ from tests.helpers import (
 
 
 NOW = datetime(2026, 11, 16, 9, 30, tzinfo=UTC)
-CLI = Actor(ActorKind.SYSTEM, "test")
+CLI = Actor(ActorKind.SYSTEM, ActorId("test"))
 
 
 async def _start(url: str, rng: random.Random) -> ProbeId:

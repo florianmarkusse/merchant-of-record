@@ -163,8 +163,9 @@ or database setup, or managing ledger permissions and deployment.
   is only for generic messaging code (a message, an aggregate of any
   kind); the `typed-ids` ast-grep rule refuses it elsewhere, except in the
   echo flow until it is retired. A new string id or code gets its type
-  there too: no check can find a bare `str`. The fakes stay untyped, as
-  the vendors they stand for.
+  there too, and its name joins `ast-grep/rules/typed-domain-codes.yml`,
+  which refuses `str` for the names it lists: no check finds one it does
+  not know. The fakes stay untyped, as the vendors they stand for.
 - The company that carries a parcel is a carrier, never a courier, in
   code, schema and plans. "Courier" stays only in
   market data and research, where it is the customs term (a courier

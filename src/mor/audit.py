@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
+from mor.ids import ActorId
+
 
 class ActorKind(StrEnum):
     """Who or what made a change; matches the `actor_kind` enum type."""
@@ -15,4 +17,4 @@ class Actor:
     """Passed into every write, so each change records who made it."""
 
     kind: ActorKind
-    id: str
+    id: ActorId

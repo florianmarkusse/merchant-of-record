@@ -19,7 +19,18 @@ from pathlib import Path
 
 from conventions_core.dates import parse_iso_day
 
-from mor.ids import CarrierCode, CountryCode, GroupCode, HsCode, ServiceCode
+from mor.ids import (
+    CarrierCode,
+    CountryCode,
+    DutyVendorName,
+    GoodsCategory,
+    GroupCode,
+    HsCode,
+    RateCardCode,
+    ServiceCode,
+    TaxNumber,
+    ZoneCode,
+)
 from mor.markets.records import (
     Amount,
     Band,
@@ -284,7 +295,7 @@ def _categories(text: str, errors: list[SourceError]) -> list[Category]:
         category = _required(errors, at, "category")
         label = _required(errors, at, "label")
         if isinstance(category, str) and isinstance(label, str):
-            parsed.append(Category(category, label))
+            parsed.append(Category(GoodsCategory(category), label))
     return parsed
 
 
@@ -384,7 +395,7 @@ def _landed_rates(
             LandedRate(
                 line_no=at.line_no,
                 scope=scope,
-                category=category or None,
+                category=GoodsCategory(category) if category else None,
                 charge=charge,
                 collector=collector,
                 band=band,
@@ -466,7 +477,7 @@ def _registrations(text: str, errors: list[SourceError]) -> list[Registration]:
                 Registration(
                     country=country,
                     scheme=scheme,
-                    number=number,
+                    number=TaxNumber(number),
                     effective_from=effective_from,
                 )
             )
@@ -607,7 +618,9 @@ def _duty_sources(text: str, errors: list[SourceError]) -> list[DutySource]:
             _fail(errors, at, f"{mode.value} needs a vendor name (a-z, 0-9, _)")
             continue
         if isinstance(country, str):
-            parsed.append(DutySource(country, mode, vendor or None))
+            parsed.append(
+                DutySource(country, mode, DutyVendorName(vendor) if vendor else None)
+            )
     return parsed
 
 
@@ -726,7 +739,7 @@ def _rate_cards(text: str, errors: list[SourceError]) -> list[RateCard]:
         ):
             parsed.append(
                 RateCard(
-                    code=code,
+                    code=RateCardCode(code),
                     service=ServiceCode(service),
                     currency=currency,
                     effective_from=effective_from,
@@ -754,7 +767,10 @@ def _zones(text: str, errors: list[SourceError]) -> list[CardZone]:
         ):
             parsed.append(
                 CardZone(
-                    rate_card=card, destination=destination, zone=zone, status=status
+                    rate_card=RateCardCode(card),
+                    destination=destination,
+                    zone=ZoneCode(zone),
+                    status=status,
                 )
             )
     return parsed
@@ -780,8 +796,8 @@ def _card_rates(text: str, errors: list[SourceError]) -> list[CardRate]:
         ):
             parsed.append(
                 CardRate(
-                    rate_card=card,
-                    zone=zone,
+                    rate_card=RateCardCode(card),
+                    zone=ZoneCode(zone),
                     weight_kg=weight,
                     amount_minor=amount,
                     amount_max_minor=amount_max,
@@ -831,7 +847,7 @@ def _surcharges(
             Surcharge(
                 line_no=at.line_no,
                 service=ServiceCode(service),
-                rate_card=card or None,
+                rate_card=RateCardCode(card) if card else None,
                 name=name,
                 basis=basis,
                 rate=rate,
@@ -897,7 +913,7 @@ def _restrictions(text: str, errors: list[SourceError]) -> list[ServiceRestricti
             parsed.append(
                 ServiceRestriction(
                     service=ServiceCode(service),
-                    category=category,
+                    category=GoodsCategory(category),
                     rule=rule,
                     status=status,
                 )
@@ -912,7 +928,8 @@ def _routes(
     for at in _rows("shipping_routes", text, errors):
         scope = _place(errors, at, "destination", country_codes)
         service = _required(errors, at, "service")
-        card = at.row.get("rate_card", "") or None
+        card_text = at.row.get("rate_card", "")
+        card = RateCardCode(card_text) if card_text else None
         source = _choice(errors, at, "source", PriceSource)
         standing = _choice(errors, at, "standing", Standing)
         if isinstance(source, PriceSource):
@@ -992,7 +1009,7 @@ def _fees(
 
 def _check_references(market: MarketSet, errors: list[SourceError]) -> None:
     """Every name a row uses exists in the set, and keys are unique."""
-    categories: set[str] = set()
+    categories: set[GoodsCategory] = set()
     for category in market.categories:
         if category.category in categories:
             errors.append(SourceError("categories", 0, f"{category.category} twice"))
@@ -1066,7 +1083,7 @@ def _check_shipping(
     market: MarketSet,
     countries: set[CountryCode],
     groups: set[GroupCode],
-    categories: set[str],
+    categories: set[GoodsCategory],
     errors: list[SourceError],
 ) -> None:
     places = countries | groups
@@ -1077,7 +1094,7 @@ def _check_shipping(
             errors.append(
                 SourceError("services", 0, f"unknown origin {service.origin}")
             )
-    card_service: dict[str, ServiceCode] = {}
+    card_service: dict[RateCardCode, ServiceCode] = {}
     for card in market.rate_cards:
         if card.code in card_service:
             errors.append(SourceError("rate_cards", 0, f"{card.code} twice"))

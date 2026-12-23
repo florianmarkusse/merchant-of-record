@@ -62,6 +62,7 @@ from mor.checkout.addresses import Address, AddressError, AddressErrors
 from mor.checkout.quotes import MadeQuote, RefusedQuote, StoredOption
 from mor.checkout.records import CheckoutSession, SessionState
 from mor.entity import ENTITY
+from mor.ids import PublicSessionId
 from mor.markets.records import Country
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -119,7 +120,7 @@ LABELS = (
 @dataclass(frozen=True, kw_only=True)
 class BuyerView:
     session: CheckoutSession
-    public_id: str
+    public_id: PublicSessionId
     merchant_name: str
     countries: tuple[Country, ...]  # sorted by name
     values: dict[str, str]  # the address form, as given or stored

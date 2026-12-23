@@ -42,6 +42,7 @@ from mor.carriers.port import CarrierEvent
 from mor.carriers.records import CarrierAccount, CarrierTrackingMode
 from mor.db.connect import Connection
 from mor.ids import (
+    ActorId,
     CarrierAccountId,
     CarrierEventId,
     CarrierInboxId,
@@ -66,9 +67,9 @@ from mor.vendor_inbox import (
 )
 
 
-RECEIVER = Actor(ActorKind.SYSTEM, "carrier_inbox")
-DECODER = Actor(ActorKind.SYSTEM, "carrier_inbox_decode")
-MATCHER = Actor(ActorKind.SYSTEM, "carrier_event_match")
+RECEIVER = Actor(ActorKind.SYSTEM, ActorId("carrier_inbox"))
+DECODER = Actor(ActorKind.SYSTEM, ActorId("carrier_inbox_decode"))
+MATCHER = Actor(ActorKind.SYSTEM, ActorId("carrier_event_match"))
 
 
 async def store_inbox(

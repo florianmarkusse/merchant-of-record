@@ -20,7 +20,14 @@ from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.config import Environment, Settings
 from mor.db.connect import connect
-from mor.ids import CarrierCode, CountryCode, HsCode, MerchantSku
+from mor.ids import (
+    ActorId,
+    CarrierCode,
+    CountryCode,
+    GoodsCategory,
+    HsCode,
+    MerchantSku,
+)
 from mor.markets.records import Category, MarketSet
 from mor.markets.store import load_market
 from mor.merchants.classifications import classify
@@ -37,7 +44,7 @@ from tests.races import new_race, run_race, turns_from, waited_at_a_lock
 
 
 NOW = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
-ACTOR = Actor(ActorKind.SYSTEM, "test")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 PARCEL = {"weight_g": 1000, "length_mm": 200, "width_mm": 150, "height_mm": 100}
 LINE = {
     "name": "Linen shirt",
@@ -716,8 +723,8 @@ def test_a_category_we_do_not_sell_yet_is_refused(
         market = replace(
             quote_market(),
             categories=(
-                Category("apparel", "Apparel"),
-                Category("ceramics", "Ceramics"),
+                Category(GoodsCategory("apparel"), "Apparel"),
+                Category(GoodsCategory("ceramics"), "Ceramics"),
             ),
         )
         shop = await _shop(database_url, rng, market)

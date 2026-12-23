@@ -25,8 +25,10 @@ from mor.checkout.records import AfterPayment, Customs, SessionDraft, SoldLine
 from mor.checkout.sessions import create_session, session_by_id
 from mor.db.connect import connect
 from mor.ids import (
+    ActorId,
     CheckoutSessionId,
     CountryCode,
+    GoodsCategory,
     HsCode,
     MerchantId,
     MerchantSku,
@@ -61,7 +63,7 @@ from tests.run_clock import RUN_START
 
 
 NOW = RUN_START  # these helpers set up the fuzzers' runs too
-ACTOR = Actor(ActorKind.SYSTEM, "test")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 PARCEL = Parcel(weight_g=1000, length_mm=200, width_mm=150, height_mm=100)
 SECRET = "whsec-test"
 SG_ADDRESS = {
@@ -84,7 +86,7 @@ def line(price: Money, classification_id: SkuClassificationId) -> SoldLine:
         name="Linen shirt",
         quantity=2,
         unit_price=price,
-        category="apparel",
+        category=GoodsCategory("apparel"),
         merchant_sku=SKU,
         customs=Customs(
             description="Men's linen shirt, woven",

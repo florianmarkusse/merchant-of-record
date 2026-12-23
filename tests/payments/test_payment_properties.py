@@ -16,10 +16,12 @@ from mor.audit import Actor, ActorKind
 from mor.checkout.quotes import MadeQuote, QuoteInputs, StoredOption
 from mor.checkout.records import Customs, SoldLine
 from mor.ids import (
+    ActorId,
     CarrierCode,
     CheckoutAddressId,
     CheckoutSessionId,
     CountryCode,
+    GoodsCategory,
     HsCode,
     MarketLoadId,
     MerchantId,
@@ -137,7 +139,7 @@ def _paid_quotes(draw: strategies.DrawFn) -> _Paid:
                 name="Item",
                 quantity=quantity,
                 unit_price=price,
-                category="apparel",
+                category=GoodsCategory("apparel"),
                 merchant_sku=MerchantSku(f"ITEM-{number}"),
                 customs=Customs(
                     description="Item",
@@ -218,7 +220,7 @@ def test_the_capture_entry_balances_and_pays_the_merchant_exactly(
         CountryCode("SG"),
         CarrierCode("carrier"),
         NOW,
-        Actor(ActorKind.SYSTEM, "test"),
+        Actor(ActorKind.SYSTEM, ActorId("test")),
         NOW,
         random.Random(0),
     )

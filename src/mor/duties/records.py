@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
 
-from mor.ids import DutyLookupId, HsCode
+from mor.ids import DutyLookupId, DutyVendorName, HsCode
 from mor.markets.records import Charge
 
 
@@ -35,7 +35,7 @@ class StoredAnswer:
 @dataclass(frozen=True, kw_only=True)
 class VendorLookup:
     id: DutyLookupId
-    vendor: str
+    vendor: DutyVendorName
     state: LookupState
     calls: int
     detail: str | None

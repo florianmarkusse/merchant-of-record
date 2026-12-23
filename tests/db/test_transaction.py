@@ -12,11 +12,12 @@ from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
+from mor.ids import ActorId
 from mor.probe.flow import start_probe
 from tests.helpers import count_rows
 
 
-ACTOR = Actor(ActorKind.SYSTEM, "test")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 NOW = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
 PROBES = "SELECT count(*) FROM probe"
 

@@ -35,7 +35,7 @@ from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection, connect
-from mor.ids import ProbeId
+from mor.ids import ActorId, ProbeId
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import AggregateType, ProbeStartedV1
 from mor.messaging.routing import ConsumerName
@@ -69,7 +69,7 @@ class _DeliveryRow:
 
 
 T0 = RUN_START
-ACTOR = Actor(ActorKind.SYSTEM, "fuzz")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("fuzz"))
 ORDER = [ProbeState.STARTED, ProbeState.ECHOED, ProbeState.FINISHED]
 
 

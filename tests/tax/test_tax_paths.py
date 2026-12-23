@@ -7,7 +7,7 @@ from fractions import Fraction
 
 from hypothesis import example, given, strategies
 
-from mor.ids import CountryCode, HsCode
+from mor.ids import CountryCode, GoodsCategory, HsCode
 from mor.markets.fx import FxMissing, convert_minor, rate
 from mor.markets.records import Charge, MarketSet, PreferenceCondition
 from mor.markets.rules import Open, country_rules
@@ -55,7 +55,7 @@ def _market(**texts: str) -> MarketSet:
 
 
 def _paths(market: MarketSet, country: CountryCode, order: OrderValue) -> TaxPaths:
-    rules = country_rules(market, country, "apparel", ON)
+    rules = country_rules(market, country, GoodsCategory("apparel"), ON)
     assert isinstance(rules, Open), rules
     paths = tax_paths(market, rules, order, ON)
     assert isinstance(paths, TaxPaths), paths
@@ -111,7 +111,7 @@ def test_vat_and_duty_are_decided_separately() -> None:
 def test_a_limit_on_goods_plus_freight_waits_for_the_freight() -> None:
     landed = SG_GST.replace("SGD,goods,", "SGD,goods_plus_freight,")
     market = _market(landed=landed + TH_BORDER)
-    rules = country_rules(market, CountryCode("SG"), "apparel", ON)
+    rules = country_rules(market, CountryCode("SG"), GoodsCategory("apparel"), ON)
     assert isinstance(rules, Open)
     assert tax_paths(market, rules, _sgd(30000), ON) == NeedsFreight(2)
     with_freight = OrderValue(Money(30000, Currency.SGD), Money(15000, Currency.SGD))
@@ -135,7 +135,7 @@ def test_an_unconfirmed_exchange_rate_is_not_used() -> None:
         "EUR,USD,1.1165,2026-11-06,verified", "EUR,USD,1.1165,2026-11-06,estimate"
     )
     market = _market(fx_rows=weak)
-    rules = country_rules(market, CountryCode("SG"), "apparel", ON)
+    rules = country_rules(market, CountryCode("SG"), GoodsCategory("apparel"), ON)
     assert isinstance(rules, Open)
     order = OrderValue(Money(1000, Currency.USD), None)
     assert tax_paths(market, rules, order, ON) == FxMissing(Currency.USD, Currency.SGD)

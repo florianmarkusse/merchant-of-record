@@ -68,6 +68,7 @@ from mor.db.connect import Connection, connect
 from mor.dev_vendors.bank import BANK_FAULTS, BankFault, ListFault
 from mor.dev_vendors.psp import CUT_FAULTS, CutFault
 from mor.ids import (
+    ActorId,
     BankAccountId,
     BankEntryId,
     CheckoutSessionId,
@@ -159,7 +160,7 @@ T0 = RUN_START
 READ_FAULTS = ("fail_500", "fail_500_after_work", "timeout_after_work")
 BANK_READ_FAULTS: tuple[ListFault, ...] = ("fail_500", "timeout")
 BANK = "bank-sgd"
-PERSON = Actor(ActorKind.STAFF, "settlement-fuzzer")
+PERSON = Actor(ActorKind.STAFF, ActorId("settlement-fuzzer"))
 ENTRIES_SHOWN = 100
 SETTLEMENT_STEPS = (
     ConsumerName.SETTLEMENT_LINE_BOOK,

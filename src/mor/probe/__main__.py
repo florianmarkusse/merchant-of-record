@@ -17,6 +17,7 @@ from postgresql_kit.connection import transaction
 from mor.audit import Actor, ActorKind
 from mor.config import load_settings
 from mor.db.connect import connect
+from mor.ids import ActorId
 from mor.probe.flow import probe_state, start_probe
 from mor.probe.records import ProbeState
 
@@ -31,7 +32,7 @@ async def _main() -> int:
         async with transaction(conn):
             probe_id = await start_probe(
                 conn,
-                Actor(ActorKind.SYSTEM, "probe_cli"),
+                Actor(ActorKind.SYSTEM, ActorId("probe_cli")),
                 datetime.now(UTC),
                 random.SystemRandom(),
             )

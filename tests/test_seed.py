@@ -17,7 +17,7 @@ from mor.config import Environment, Settings
 from mor.db.connect import connect
 from mor.echo.flow import create_echo_job
 from mor.echo.port import EchoProvider, EventMode
-from mor.ids import CarrierCode
+from mor.ids import ActorId, CarrierCode
 from mor.markets.store import load_market
 from mor.merchants.records import KeyEnv, NewKey
 from mor.merchants.store import authenticate
@@ -118,7 +118,7 @@ def test_a_seeded_push_account_receives_the_vendors_events(
                     conn,
                     account.account_id,
                     "hi",
-                    Actor(ActorKind.SYSTEM, "t"),
+                    Actor(ActorKind.SYSTEM, ActorId("t")),
                     NOW,
                     rng,
                 )
@@ -163,7 +163,12 @@ def test_each_routed_carrier_gets_one_account_at_the_fake(
         )
         async with await connect(database_url) as conn, transaction(conn):
             await load_market(
-                conn, live_market(), "live", Actor(ActorKind.SYSTEM, "t"), NOW, rng
+                conn,
+                live_market(),
+                "live",
+                Actor(ActorKind.SYSTEM, ActorId("t")),
+                NOW,
+                rng,
             )
             first = await seed_carriers(conn, settings, NOW, rng)
             again = await seed_carriers(conn, settings, NOW, rng)

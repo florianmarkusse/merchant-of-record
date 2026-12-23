@@ -75,7 +75,7 @@ from mor.echo.flow import create_echo_job
 from mor.echo.inbound import JobNotFound, record_manual_event
 from mor.echo.port import EchoProvider, EventKind, EventMode
 from mor.echo.records import EchoEventSource, EchoJobState
-from mor.ids import BankAccountId, PspAccountId
+from mor.ids import ActorId, BankAccountId, PspAccountId
 from mor.money.currency import Currency
 from mor.psp.port import SettlementMode
 from mor.web.forms import read_form, same_origin
@@ -83,7 +83,7 @@ from mor.web.forms import read_form, same_origin
 
 PAGE = "/_fake/"
 # No login yet (plan-test-setup §1): the page is reached on loopback only.
-PERSON = Actor(ActorKind.STAFF, "sandbox-page")
+PERSON = Actor(ActorKind.STAFF, ActorId("sandbox-page"))
 JOBS_SHOWN = 200
 
 
@@ -116,13 +116,13 @@ class FaultForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 class SettlementForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    account_id: uuid.UUID
+    account_id: PspAccountId
     fault: str = ""
     bank_fault: str = ""
 
 
 class BankForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    bank_account_id: uuid.UUID
+    bank_account_id: BankAccountId
 
 
 def _back(note: str) -> Response:

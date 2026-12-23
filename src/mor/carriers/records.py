@@ -11,6 +11,7 @@ from mor.ids import (
     CarrierCode,
     CountryCode,
     MarketLoadId,
+    RateCardCode,
     ServiceCode,
     ShippingPriceLookupId,
 )
@@ -115,7 +116,7 @@ class OwnPrice:
     surcharges that always apply, and fuel."""
 
     load_id: MarketLoadId
-    rate_card: str
+    rate_card: RateCardCode
     total: Money
 
 

@@ -11,7 +11,7 @@ from fractions import Fraction
 from typing import Literal
 
 from mor.duties.records import VendorLookup
-from mor.ids import CountryCode, HsCode
+from mor.ids import CountryCode, DutyVendorName, GoodsCategory, HsCode
 from mor.markets.changes import BASE_WORDS, percent_text, value_text
 from mor.markets.fx import FxMissing
 from mor.markets.records import (
@@ -65,7 +65,7 @@ from mor.tax.paths import (
 @dataclass(frozen=True, kw_only=True)
 class OrderCheck:
     country: CountryCode
-    category: str
+    category: GoodsCategory
     goods: Money
     freight: Money | None
     hs_code: HsCode | None
@@ -127,7 +127,7 @@ class Explained:
     rows: tuple[DataRow, ...]  # the data rows that decided it, for checking
     # The vendor that decides and has not been asked about this order's
     # combination: the page offers to ask it.
-    ask_vendor: str | None
+    ask_vendor: DutyVendorName | None
 
 
 def explain(
@@ -167,7 +167,7 @@ def explain(
         case TaxPaths():
             pass
     line = Line(check.hs_code, check.origin, frozenset())
-    asks: list[str] = []
+    asks: list[DutyVendorName] = []
     rows: list[DataRow] = []
     charges: list[ChargeRow] = []
     match paths.indirect_tax:
@@ -373,7 +373,7 @@ def _charge(
     line: Line,
     on: date,
     lookup: VendorLookup | None,
-    asks: list[str],
+    asks: list[DutyVendorName],
     rows: list[DataRow],
 ) -> ChargeRow:
     """One charge with a percentage rate per HS code. A vendor still to be
@@ -418,7 +418,7 @@ def _charge(
                 case FromVendor(vendor=vendor, answer=answer):
                     rows.append(
                         DataRow(
-                            vendor,
+                            str(vendor),
                             f"{CHARGE_IN_TEXT[charge]} for HS"
                             f" {answer.hs_code_used}: {answer.formula!r}",
                             None,

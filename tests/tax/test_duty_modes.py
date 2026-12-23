@@ -10,7 +10,7 @@ from hypothesis import given, strategies
 
 from mor.duties.port import percent_formula
 from mor.duties.records import LookupState, StoredAnswer, VendorLookup
-from mor.ids import CountryCode, DutyLookupId, HsCode
+from mor.ids import CountryCode, DutyLookupId, DutyVendorName, GoodsCategory, HsCode
 from mor.markets.records import Charge, MarketSet
 from mor.markets.rules import Open, country_rules
 from mor.markets.source import SourceError, parse
@@ -62,7 +62,12 @@ def _answer(
 
 def _lookup(state: LookupState, *answers: StoredAnswer) -> VendorLookup:
     return VendorLookup(
-        id=LOOKUP_ID, vendor="acme", state=state, calls=1, detail=None, answers=answers
+        id=LOOKUP_ID,
+        vendor=DutyVendorName("acme"),
+        state=state,
+        calls=1,
+        detail=None,
+        answers=answers,
     )
 
 
@@ -76,7 +81,7 @@ ANSWERED = _lookup(
 def _rate(
     market: MarketSet, charge: Charge, line: Line, lookup: VendorLookup | None
 ) -> LineRate:
-    rules = country_rules(market, CountryCode("TH"), "apparel", ON)
+    rules = country_rules(market, CountryCode("TH"), GoodsCategory("apparel"), ON)
     assert isinstance(rules, Open), rules
     paths = tax_paths(market, rules, OrderValue(Money(5000, Currency.USD), None), ON)
     assert isinstance(paths, TaxPaths), paths
@@ -102,7 +107,9 @@ def test_on_vendor_mode_the_vendors_answer_decides_over_our_row() -> None:
 
 def test_on_vendor_mode_a_combination_never_asked_asks_and_then_waits() -> None:
     market = _market("TH,vendor,acme,\n")
-    assert _rate(market, Charge.DUTY, T_SHIRT, None) == AskVendor("acme")
+    assert _rate(market, Charge.DUTY, T_SHIRT, None) == AskVendor(
+        DutyVendorName("acme")
+    )
     waiting = _rate(market, Charge.DUTY, T_SHIRT, _lookup(LookupState.REQUESTED))
     assert waiting == VendorWaiting(LOOKUP_ID)
     unknown = _rate(market, Charge.DUTY, T_SHIRT, _lookup(LookupState.UNKNOWN_CODE))
@@ -115,7 +122,7 @@ def test_own_first_uses_our_row_and_the_vendor_only_for_a_gap() -> None:
     assert isinstance(ours, Found) and isinstance(ours.source, FromHsRow)
     shoes = Line(HsCode("640399"), CountryCode("VN"), frozenset())
     gap = _rate(market, Charge.DUTY, shoes, None)
-    assert gap == AskVendor("acme")
+    assert gap == AskVendor(DutyVendorName("acme"))
 
 
 def test_a_vendor_rate_by_weight_or_with_a_note_needs_a_person() -> None:

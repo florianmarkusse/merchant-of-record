@@ -27,7 +27,7 @@ from fractions import Fraction
 from typing import Literal
 
 from mor.duties.records import LookupState, StoredAnswer, VendorLookup
-from mor.ids import CountryCode, DutyLookupId, HsCode
+from mor.ids import CountryCode, DutyLookupId, DutyVendorName, HsCode
 from mor.markets.records import (
     USABLE_STATUSES,
     Charge,
@@ -73,7 +73,7 @@ class FromBandRow:
 @dataclass(frozen=True)
 class FromVendor:
     lookup_id: DutyLookupId
-    vendor: str
+    vendor: DutyVendorName
     answer: StoredAnswer
 
 
@@ -102,7 +102,7 @@ class AskVendor:
     """The vendor decides and has not been asked about this combination:
     the caller requests a lookup (`duties.lookups.request_duty_rate`)."""
 
-    vendor: str
+    vendor: DutyVendorName
 
 
 @dataclass(frozen=True)
@@ -173,7 +173,9 @@ def line_rate(
             return _vendor_rate(source.vendor, charge, lookup)
 
 
-def _vendor_rate(vendor: str, charge: Charge, lookup: VendorLookup | None) -> LineRate:
+def _vendor_rate(
+    vendor: DutyVendorName, charge: Charge, lookup: VendorLookup | None
+) -> LineRate:
     if lookup is None:
         return AskVendor(vendor)
     assert lookup.vendor == vendor, (lookup.vendor, vendor)

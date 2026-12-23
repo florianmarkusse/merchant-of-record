@@ -69,7 +69,7 @@ def account_name(missing: NoVendorAccount | NoCarrierAccount) -> str:
     account in this environment, as a refusal names it."""
     match missing:
         case NoVendorAccount(vendor=vendor):
-            return vendor
+            return str(vendor)
         case NoCarrierAccount(carrier=carrier):
             return str(carrier)
 

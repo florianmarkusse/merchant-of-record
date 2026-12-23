@@ -11,6 +11,7 @@ from mor.ids import (
     CheckoutAddressId,
     CheckoutSessionId,
     CountryCode,
+    GoodsCategory,
     HsCode,
     MerchantId,
     MerchantSku,
@@ -24,7 +25,7 @@ SESSION_LIFETIME = timedelta(hours=24)
 
 # The only category we sell until the product gate is built
 # (docs/plan-shipments.md §12); the others stay in the market data.
-OFFERED_CATEGORIES = frozenset({"apparel"})
+OFFERED_CATEGORIES = frozenset({GoodsCategory("apparel")})
 
 
 class SessionState(StrEnum):
@@ -80,7 +81,7 @@ class SoldLine:
     name: str
     quantity: int
     unit_price: Money  # tax-exclusive
-    category: str
+    category: GoodsCategory
     merchant_sku: MerchantSku
     customs: Customs
     classification_id: SkuClassificationId  # gave `customs.hs_code`

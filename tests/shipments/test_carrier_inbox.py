@@ -23,7 +23,7 @@ from mor.carriers.dev_client import SIGNATURE_HEADER
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.db.connect import connect
-from mor.ids import CarrierAccountId, CarrierInboxId, TrackingNumber
+from mor.ids import CarrierAccountId, CarrierEventId, CarrierInboxId, TrackingNumber
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import (
     CarrierEventReceivedV1,
@@ -181,7 +181,9 @@ async def _post_carrier(
     return response.status_code
 
 
-def _fat(event_id: str, tracking_number: str, code: str = "picked_up") -> bytes:
+def _fat(
+    event_id: CarrierEventId, tracking_number: str, code: str = "picked_up"
+) -> bytes:
     return json.dumps(
         {
             "events": [
@@ -439,9 +441,16 @@ def test_an_event_for_a_label_never_ours_is_kept_once_for_a_person(
 ) -> None:
     async def body(setup: Setup) -> None:
         carrier = await _carrier(setup, CarrierTrackingMode.PUSH_FAT)
-        assert await _post_carrier(setup, carrier, _fat("TE-1", "TN-NOT-OURS")) == 200
+        assert (
+            await _post_carrier(
+                setup, carrier, _fat(CarrierEventId("TE-1"), "TN-NOT-OURS")
+            )
+            == 200
+        )
         # The same event again, in another body (a page of it).
-        again = _fat("TE-1", "TN-NOT-OURS").replace(b"not-ours", b"still-not-ours")
+        again = _fat(CarrierEventId("TE-1"), "TN-NOT-OURS").replace(
+            b"not-ours", b"still-not-ours"
+        )
         assert await _post_carrier(setup, carrier, again) == 200
         await drain(setup)
         assert await count_rows(setup.url, "SELECT count(*) FROM carrier_inbox") == 2
@@ -459,7 +468,9 @@ def test_an_unknown_carrier_code_is_kept_as_other(database_url: str) -> None:
         carrier = await _carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await _labelled(setup)
         assert shipment.tracking_number is not None
-        event = _fat("TE-NEW", shipment.tracking_number, code="weather_delay")
+        event = _fat(
+            CarrierEventId("TE-NEW"), shipment.tracking_number, code="weather_delay"
+        )
         assert await _post_carrier(setup, carrier, event) == 200
         await drain(setup)
         (received,) = await _received(setup)
@@ -478,7 +489,10 @@ def test_webhooks_for_no_pushing_account_or_badly_signed_are_refused(
         )
         assert unknown.status_code == 404
         polling = await _carrier(setup, CarrierTrackingMode.POLL)
-        assert await _post_carrier(setup, polling, _fat("TE-1", "TN-1")) == 404
+        assert (
+            await _post_carrier(setup, polling, _fat(CarrierEventId("TE-1"), "TN-1"))
+            == 404
+        )
         async with await connect(setup.url) as conn, transaction(conn):
             await conn.execute(
                 "UPDATE carrier_account SET tracking_mode = 'push_fat'"
@@ -486,7 +500,10 @@ def test_webhooks_for_no_pushing_account_or_badly_signed_are_refused(
                 {"account_id": polling.id},
             )
         wrong = await _post_carrier(
-            setup, polling, _fat("TE-1", "TN-1"), secret="not-the-secret"
+            setup,
+            polling,
+            _fat(CarrierEventId("TE-1"), "TN-1"),
+            secret="not-the-secret",
         )
         assert wrong == 401
         assert await count_rows(setup.url, "SELECT count(*) FROM carrier_inbox") == 0
@@ -537,7 +554,7 @@ def test_a_match_that_meets_an_undecodable_body_sends_none_of_its_events(
                 {"reference": str(booking.id)},
                 str,
             )
-        good = _fat("TE-1", tracking_number)
+        good = _fat(CarrierEventId("TE-1"), tracking_number)
         assert await _post_carrier(setup, carrier, good) == 200
         await drain_all_but_invoices(setup)
         later = setup.clock[0] + timedelta(seconds=1)

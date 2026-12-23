@@ -39,12 +39,13 @@ from mor.echo.port import (
     Page,
     ReportList,
 )
+from mor.ids import ActorId
 from mor.messaging.facts import EchoReportDueV1
 from mor.messaging.store import append_fact
 from mor.vendor_failures import OutcomeUnknown, Unavailable
 
 
-SCHEDULER = Actor(ActorKind.SYSTEM, "echo_report_fetch")
+SCHEDULER = Actor(ActorKind.SYSTEM, ActorId("echo_report_fetch"))
 
 
 @dataclass(frozen=True)

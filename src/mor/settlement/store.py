@@ -32,6 +32,7 @@ from psycopg.rows import class_row
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection
 from mor.ids import (
+    ActorId,
     OrderId,
     PaymentAttemptId,
     PspAccountId,
@@ -74,10 +75,10 @@ from mor.settlement.records import ExceptionKind, LineState, Reconciliation
 from mor.vendor_failures import UndecodableBody
 
 
-DECODER = Actor(ActorKind.SYSTEM, "psp_inbox_decode")
-LINE_BOOKER = Actor(ActorKind.SYSTEM, "settlement_line_book")
-PAYOUT_BOOKER = Actor(ActorKind.SYSTEM, "settlement_payout_book")
-RECONCILER = Actor(ActorKind.SYSTEM, "settlement_payout_reconcile")
+DECODER = Actor(ActorKind.SYSTEM, ActorId("psp_inbox_decode"))
+LINE_BOOKER = Actor(ActorKind.SYSTEM, ActorId("settlement_line_book"))
+PAYOUT_BOOKER = Actor(ActorKind.SYSTEM, ActorId("settlement_payout_book"))
+RECONCILER = Actor(ActorKind.SYSTEM, ActorId("settlement_payout_reconcile"))
 
 ENDED_OTHERWISE = (
     AttemptState.DECLINED,

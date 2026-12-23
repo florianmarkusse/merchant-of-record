@@ -50,9 +50,11 @@ from mor.carriers.records import (
 from mor.config import Environment
 from mor.db.connect import Connection
 from mor.ids import (
+    ActorId,
     CarrierCode,
     CountryCode,
     MarketLoadId,
+    RateCardCode,
     ServiceCode,
     ShippingPriceLookupId,
     new_uuid7,
@@ -72,7 +74,7 @@ from mor.quote.shipping import own_card_price
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 
 
-ACTOR = Actor(ActorKind.SYSTEM, "shipping_price_ask")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("shipping_price_ask"))
 
 
 @dataclass(frozen=True)
@@ -113,7 +115,7 @@ class _LookupRow:
     finished_at: datetime | None
     carrier_valid_until: datetime | None
     own_load_id: MarketLoadId | None
-    own_rate_card: str | None
+    own_rate_card: RateCardCode | None
     own_total_minor: int | None
     own_currency: Currency | None
 
@@ -454,7 +456,7 @@ async def _store_price(
     service, lane and parcel in the load in force (in the carrier's
     currency, rounded up as shipping is), when one can price it."""
     own_load_id: MarketLoadId | None = None
-    own_card: str | None = None
+    own_card: RateCardCode | None = None
     own_total: int | None = None
     load = await latest_load(conn)
     if load is not None:

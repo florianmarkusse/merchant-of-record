@@ -18,7 +18,7 @@ from postgresql_kit.rows import maybe_value, one_row
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection
-from mor.ids import ProbeId, new_uuid7
+from mor.ids import ActorId, ProbeId, new_uuid7
 from mor.messaging.facts import ProbeEchoedV1, ProbeStartedV1
 from mor.messaging.store import append_fact
 from mor.probe.records import ProbeState
@@ -99,7 +99,7 @@ async def echo(
             await append_fact(
                 conn,
                 ProbeEchoedV1(probe_id=probe_id),
-                Actor(ActorKind.SYSTEM, "probe_echo"),
+                Actor(ActorKind.SYSTEM, ActorId("probe_echo")),
                 now,
                 rng,
             )

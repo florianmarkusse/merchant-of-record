@@ -33,10 +33,12 @@ from mor.checkout.records import AfterPayment, Customs, SessionDraft, SoldLine
 from mor.checkout.sessions import create_session, session_by_id
 from mor.db.connect import connect
 from mor.ids import (
+    ActorId,
     CarrierCode,
     CheckoutSessionId,
     CountryCode,
     DialCode,
+    GoodsCategory,
     HsCode,
     MerchantSku,
     ShippingPriceLookupId,
@@ -56,7 +58,7 @@ from tests.races import until_blocked
 
 
 NOW = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
-ACTOR = Actor(ActorKind.SYSTEM, "test")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 PARCEL = Parcel(weight_g=1000, length_mm=200, width_mm=150, height_mm=100)
 SG = Address(
     name="Tan Mei Ling",
@@ -110,7 +112,7 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                 name="Linen shirt",
                 quantity=1,
                 unit_price=Money(2500, Currency.SGD),
-                category="apparel",
+                category=GoodsCategory("apparel"),
                 merchant_sku=sku,
                 customs=Customs(
                     description="Linen shirt",

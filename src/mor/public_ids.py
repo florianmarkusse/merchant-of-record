@@ -6,7 +6,18 @@ another kind of id."""
 
 import uuid
 
-from mor.ids import CheckoutSessionId, MerchantId, OrderId, QuoteId, ShipmentId
+from mor.ids import (
+    CheckoutSessionId,
+    MerchantId,
+    OrderId,
+    PublicMerchantId,
+    PublicOrderId,
+    PublicQuoteId,
+    PublicSessionId,
+    PublicShipmentId,
+    QuoteId,
+    ShipmentId,
+)
 
 
 _SESSION_PREFIX = "cs_"
@@ -16,24 +27,24 @@ _ORDER_PREFIX = "ord_"
 _SHIPMENT_PREFIX = "shp_"
 
 
-def session_public_id(session_id: CheckoutSessionId) -> str:
-    return f"{_SESSION_PREFIX}{session_id.hex}"
+def session_public_id(session_id: CheckoutSessionId) -> PublicSessionId:
+    return PublicSessionId(f"{_SESSION_PREFIX}{session_id.hex}")
 
 
-def merchant_public_id(merchant_id: MerchantId) -> str:
-    return f"{_MERCHANT_PREFIX}{merchant_id.hex}"
+def merchant_public_id(merchant_id: MerchantId) -> PublicMerchantId:
+    return PublicMerchantId(f"{_MERCHANT_PREFIX}{merchant_id.hex}")
 
 
-def quote_public_id(quote_id: QuoteId) -> str:
-    return f"{_QUOTE_PREFIX}{quote_id.hex}"
+def quote_public_id(quote_id: QuoteId) -> PublicQuoteId:
+    return PublicQuoteId(f"{_QUOTE_PREFIX}{quote_id.hex}")
 
 
-def order_public_id(order_id: OrderId) -> str:
-    return f"{_ORDER_PREFIX}{order_id.hex}"
+def order_public_id(order_id: OrderId) -> PublicOrderId:
+    return PublicOrderId(f"{_ORDER_PREFIX}{order_id.hex}")
 
 
-def shipment_public_id(shipment_id: ShipmentId) -> str:
-    return f"{_SHIPMENT_PREFIX}{shipment_id.hex}"
+def shipment_public_id(shipment_id: ShipmentId) -> PublicShipmentId:
+    return PublicShipmentId(f"{_SHIPMENT_PREFIX}{shipment_id.hex}")
 
 
 def parse_session_id(text: str) -> CheckoutSessionId | None:

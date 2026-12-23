@@ -27,7 +27,7 @@ from postgresql_kit.rows import has_row, one_row
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection
-from mor.ids import PspAccountId, PspEventId, PspInboxId, new_uuid7
+from mor.ids import ActorId, PspAccountId, PspEventId, PspInboxId, new_uuid7
 from mor.messaging.facts import (
     PaymentEventsWantedV1,
     PspEventReceivedV1,
@@ -54,9 +54,9 @@ from mor.vendor_inbox import (
 )
 
 
-RECEIVER = Actor(ActorKind.SYSTEM, "psp_inbox")
-DECODER = Actor(ActorKind.SYSTEM, "psp_inbox_decode")
-APPLIER = Actor(ActorKind.SYSTEM, "payment_event_apply")
+RECEIVER = Actor(ActorKind.SYSTEM, ActorId("psp_inbox"))
+DECODER = Actor(ActorKind.SYSTEM, ActorId("psp_inbox_decode"))
+APPLIER = Actor(ActorKind.SYSTEM, ActorId("payment_event_apply"))
 
 
 async def store_inbox(

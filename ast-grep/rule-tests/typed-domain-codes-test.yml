@@ -1,0 +1,43 @@
+id: typed-domain-codes
+valid:
+  - 'def request_duty_rate(vendor_name: DutyVendorName): ...'
+  - |
+    class CardZone:
+        rate_card: RateCardCode | None
+        zone: ZoneCode
+  - 'categories: set[GoodsCategory] = set()'
+  # What the merchant sent, before it is looked up.
+  - |
+    class LineIn:
+        category: Annotated[str, Meta(min_length=1)]
+  - 'def parse(raw_category: str) -> GoodsCategory | None: ...'
+  - 'def number_text(series: Series, number: int) -> str: ...'
+  - 'zone = _zone(market, card.code, destination)'
+  # Known misses: a name outside the list, and a dict keyed by one.
+  - 'def _card(market: MarketSet, code: str) -> RateCard: ...'
+  - 'rules: dict[str, Open] = {}'
+invalid:
+  - 'def request_duty_rate(vendor_name: str): ...'
+  - 'def offers(category: str = "apparel"): ...'
+  - 'def offers(category: str | None = None): ...'
+  - 'def offers(categories: frozenset[str]): ...'
+  - |
+    class DutySource:
+        vendor: str | None
+  - |
+    class CardRate:
+        rate_card: None | str
+  - |
+    class CardRate:
+        zone: str
+  - |
+    class Invoice:
+        series: str
+  - |
+    class SoldTo:
+        entity: str
+  - |
+    class BuyerView:
+        public_id: str
+  - 'categories: set[str] = set()'
+  - 'own_card: str | None = None'

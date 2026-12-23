@@ -24,6 +24,7 @@ from mor.echo.flow import (
 )
 from mor.echo.port import EchoProvider
 from mor.echo.records import EchoJobState
+from mor.ids import ActorId
 from mor.messaging.worker import drain_once, find_candidates
 from tests.helpers import (
     ENV,
@@ -36,7 +37,7 @@ from tests.helpers import (
 
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
 LATER = NOW + timedelta(seconds=3)  # past the first retry's backoff
-ACTOR = Actor(ActorKind.SYSTEM, "test")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 FLAVOUR = {
     EchoProvider.FAKE_KEYED: "keyed",
     EchoProvider.FAKE_CANCELLABLE: "cancellable",

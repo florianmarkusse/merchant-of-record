@@ -36,7 +36,13 @@ from mor.carriers.records import (
 )
 from mor.config import Environment
 from mor.db.connect import Connection, connect
-from mor.ids import CarrierCode, CountryCode, ServiceCode, ShippingPriceLookupId
+from mor.ids import (
+    ActorId,
+    CarrierCode,
+    CountryCode,
+    ServiceCode,
+    ShippingPriceLookupId,
+)
 from mor.markets.store import Loaded, load_market
 from mor.messaging.worker import drain_once
 from mor.money.amount import Money
@@ -48,7 +54,7 @@ from tests.quote.fixtures import quote_market
 
 NOW = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
 LATER = NOW + timedelta(seconds=3)  # past the first retry's backoff
-ACTOR = Actor(ActorKind.SYSTEM, "test")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 VALID_FOR = timedelta(hours=24)
 # 1 kg in a box that weighs less by volume: billed 1 kg at the fake, and at
 # our card's 1 kg break.

@@ -22,7 +22,7 @@ from mor.bank import registry
 from mor.bank.accounts import read_bank_account
 from mor.bank.entries import bank_entry
 from mor.db.connect import Connection
-from mor.ids import BankAccountId, BankEntryId, BankInboxId, new_uuid7
+from mor.ids import ActorId, BankAccountId, BankEntryId, BankInboxId, new_uuid7
 from mor.ledger.store import record_entry
 from mor.messaging.facts import BankEntryReceivedV1, BankInboxStoredV1
 from mor.messaging.store import append_fact
@@ -36,8 +36,8 @@ from mor.vendor_inbox import (
 )
 
 
-RECEIVER = Actor(ActorKind.SYSTEM, "bank_inbox")
-DECODER = Actor(ActorKind.SYSTEM, "bank_inbox_decode")
+RECEIVER = Actor(ActorKind.SYSTEM, ActorId("bank_inbox"))
+DECODER = Actor(ActorKind.SYSTEM, ActorId("bank_inbox_decode"))
 
 
 async def store_inbox(

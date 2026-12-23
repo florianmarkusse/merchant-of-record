@@ -36,7 +36,10 @@ from mor.duties.records import VendorLookup
 from mor.ids import (
     CountryCode,
     DutyLookupId,
+    DutyVendorName,
+    GoodsCategory,
     HsCode,
+    RateCardCode,
     ServiceCode,
     ShippingPriceLookupId,
 )
@@ -108,7 +111,7 @@ CHARGE_ROUNDING = RoundingMode.HALF_EVEN
 
 @dataclass(frozen=True, kw_only=True)
 class QuoteLine:
-    category: str
+    category: GoodsCategory
     hs_code: HsCode | None
     origin: CountryCode
     quantity: int
@@ -148,7 +151,7 @@ class TransitDays:
 @dataclass(frozen=True, kw_only=True)
 class ShippingOption:
     key: str  # the route's: its card, or `live:<service>`
-    rate_card: str | None  # None: priced by the carrier
+    rate_card: RateCardCode | None  # None: priced by the carrier
     live: FromCarrier | None  # the carrier's price it used
     service: ServiceCode
     service_name: str
@@ -175,7 +178,7 @@ class Quote:
 
 @dataclass(frozen=True)
 class CountryClosed:
-    category: str
+    category: GoodsCategory
     closed: Closed
 
 
@@ -220,7 +223,7 @@ type QuoteRefusal = (
 
 @dataclass(frozen=True)
 class VendorAsk:
-    vendor: str
+    vendor: DutyVendorName
     question: RateQuestion
 
 
@@ -250,7 +253,7 @@ def build_quote(
     from either, for any option, is gathered into one `InputsMissing`."""
     assert request.lines, "an order has lines: the edge checks this"
     destination = request.destination
-    rules: dict[str, Open] = {}
+    rules: dict[GoodsCategory, Open] = {}
     for line in request.lines:
         if line.category in rules:
             continue
@@ -396,7 +399,7 @@ def _option(
     market: MarketSet,
     request: QuoteRequest,
     lookups: dict[RateQuestion, VendorLookup],
-    rules: dict[str, Open],
+    rules: dict[GoodsCategory, Open],
     offer: Offer,
     currency: Currency,
     goods_parts: list[Part],
@@ -416,7 +419,7 @@ def _option(
     for ship in offer.parts:
         shipping.append(_ship_part(ship, ship_source, currency))
     freight = Money(sum(_rounded(shipping)), currency)
-    paths: dict[str, TaxPaths] = {}
+    paths: dict[GoodsCategory, TaxPaths] = {}
     at_border = False
     for category, open_rules in rules.items():
         found = tax_paths(
@@ -476,7 +479,7 @@ def _charges(
     market: MarketSet,
     request: QuoteRequest,
     lookups: dict[RateQuestion, VendorLookup],
-    paths: dict[str, TaxPaths],
+    paths: dict[GoodsCategory, TaxPaths],
     line_goods: list[Fraction],
     freight: Money,
     currency: Currency,

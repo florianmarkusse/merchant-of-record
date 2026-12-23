@@ -53,11 +53,13 @@ from mor.checkout.records import (
 from mor.checkout.sessions import create_session, session_by_id
 from mor.db.connect import Connection, connect
 from mor.ids import (
+    ActorId,
     CarrierCode,
     CheckoutAddressId,
     CheckoutSessionId,
     CountryCode,
     DialCode,
+    GoodsCategory,
     HsCode,
     MerchantSku,
     QuoteId,
@@ -119,7 +121,7 @@ class _AddressCount:
 
 
 T0 = RUN_START
-ACTOR = Actor(ActorKind.SYSTEM, "fuzz")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("fuzz"))
 PARCELS = (
     Parcel(weight_g=1000, length_mm=200, width_mm=150, height_mm=100),
     Parcel(weight_g=2500, length_mm=400, width_mm=300, height_mm=200),
@@ -511,7 +513,7 @@ class QuoteFlow(RuleBasedStateMachine):
                     name="Linen shirt",
                     quantity=1,
                     unit_price=Money(2500, Currency.SGD),
-                    category="apparel",
+                    category=GoodsCategory("apparel"),
                     merchant_sku=sku,
                     customs=Customs(
                         description="Linen shirt",

@@ -17,7 +17,14 @@ from mor.carriers.records import (
     PriceState,
     StoredPrice,
 )
-from mor.ids import CarrierCode, CountryCode, HsCode, ServiceCode, ShippingPriceLookupId
+from mor.ids import (
+    CarrierCode,
+    CountryCode,
+    GoodsCategory,
+    HsCode,
+    ServiceCode,
+    ShippingPriceLookupId,
+)
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.quote.build import (
@@ -60,7 +67,7 @@ CARD_LIKE = StoredPrice(
 
 def _request(minor: int, parcel: Parcel = BOX) -> QuoteRequest:
     line = QuoteLine(
-        category="apparel",
+        category=GoodsCategory("apparel"),
         hs_code=HsCode("610910"),
         origin=CountryCode("VN"),
         quantity=1,

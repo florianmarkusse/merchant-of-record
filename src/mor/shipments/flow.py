@@ -68,6 +68,7 @@ from mor.checkout.sessions import read_address, session_by_id
 from mor.config import Environment
 from mor.db.connect import Connection
 from mor.ids import (
+    ActorId,
     CarrierCode,
     CarrierIdempotencyKey,
     CarrierRequestId,
@@ -115,8 +116,8 @@ from mor.shipments.store import (
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 
 
-CREATE_ACTOR = Actor(ActorKind.SYSTEM, "shipment_create")
-BOOK_ACTOR = Actor(ActorKind.SYSTEM, "carrier_book")
+CREATE_ACTOR = Actor(ActorKind.SYSTEM, ActorId("shipment_create"))
+BOOK_ACTOR = Actor(ActorKind.SYSTEM, ActorId("carrier_book"))
 
 
 # --- pure rules -------------------------------------------------------------

@@ -30,7 +30,7 @@ from mor.duties.lookups import (
 )
 from mor.duties.port import DutyProvider, RateQuestion
 from mor.duties.records import LookupState, StoredAnswer, VendorLookup
-from mor.ids import CountryCode, DutyLookupId, HsCode
+from mor.ids import ActorId, CountryCode, DutyLookupId, DutyVendorName, HsCode
 from mor.markets.records import Charge
 from mor.markets.source import parse
 from mor.markets.store import load_market
@@ -42,7 +42,7 @@ from tests.markets.fixtures import SG_GST, TH_BORDER, market_texts
 
 NOW = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
 LATER = NOW + timedelta(seconds=3)  # past the first retry's backoff
-ACTOR = Actor(ActorKind.SYSTEM, "test")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 T_SHIRT = RateQuestion(CountryCode("TH"), CountryCode("VN"), HsCode("610910"))
 TH_HS = "TH,6109,duty,,,,30,,secondary,WTO,https://example.test,,,\n"
 
@@ -72,7 +72,7 @@ async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> Non
         async with await connect(url) as conn, transaction(conn):
             await create_vendor_account(
                 conn,
-                "acme",
+                DutyVendorName("acme"),
                 DutyProvider.FAKE,
                 ProviderAccountKind.FAKE,
                 "http://fake/_fake/duty/acct",
@@ -85,14 +85,16 @@ async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> Non
 
 async def _ask(setup: Setup, question: RateQuestion = T_SHIRT) -> DutyLookupId:
     async with await connect(setup.url) as conn, transaction(conn):
-        asked = await request_duty_rate(conn, "acme", question, ACTOR, NOW, setup.rng)
+        asked = await request_duty_rate(
+            conn, DutyVendorName("acme"), question, ACTOR, NOW, setup.rng
+        )
     assert not isinstance(asked, NoVendorAccount)
     return asked
 
 
 async def _lookup(setup: Setup, question: RateQuestion = T_SHIRT) -> VendorLookup:
     async with await connect(setup.url) as conn:
-        lookup = await read_lookup(conn, "acme", question)
+        lookup = await read_lookup(conn, DutyVendorName("acme"), question)
     assert lookup is not None
     return lookup
 
@@ -265,9 +267,9 @@ def test_a_vendor_without_an_account_here_cannot_be_asked(database_url: str) -> 
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn:
             asked = await request_duty_rate(
-                conn, "other", T_SHIRT, ACTOR, NOW, setup.rng
+                conn, DutyVendorName("other"), T_SHIRT, ACTOR, NOW, setup.rng
             )
-        assert asked == NoVendorAccount("other")
+        assert asked == NoVendorAccount(DutyVendorName("other"))
 
     asyncio.run(_with_setup(database_url, body))
 
@@ -275,7 +277,7 @@ def test_a_vendor_without_an_account_here_cannot_be_asked(database_url: str) -> 
 def test_the_fake_vendor_is_refused_in_prod(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn:
-            account = await vendor_account(conn, "acme")
+            account = await vendor_account(conn, DutyVendorName("acme"))
         assert account is not None
         with pytest.raises(AccountNotAllowed):
             await registry.ask_rates(setup.http, Environment.PROD, account, T_SHIRT)

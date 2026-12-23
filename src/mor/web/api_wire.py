@@ -34,9 +34,15 @@ from mor.checkout.records import (
 from mor.ids import (
     CarrierCode,
     CountryCode,
+    GoodsCategory,
     HsCode,
     MerchantSku,
     OrderId,
+    PublicMerchantId,
+    PublicOrderId,
+    PublicQuoteId,
+    PublicSessionId,
+    PublicShipmentId,
     ServiceCode,
     TrackingNumber,
 )
@@ -272,7 +278,7 @@ def sold_lines(
 ) -> tuple[SoldLine, ...] | ApiError:
     """The lines as our records: each category one of ours and offered,
     each SKU classified by us (docs/plan-shipments.md §4)."""
-    categories: set[str] = set()
+    categories: set[GoodsCategory] = set()
     for category in market.categories:
         categories.add(category.category)
     sold: list[SoldLine] = []
@@ -314,7 +320,7 @@ def sold_lines(
                 name=line.name,
                 quantity=line.quantity,
                 unit_price=Money(line.unit_price.amount_minor, currency),
-                category=line.category,
+                category=GoodsCategory(line.category),
                 merchant_sku=line.merchant_sku,
                 customs=Customs(
                     description=customs.description,
@@ -385,7 +391,7 @@ class LineOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=T
     name: str
     quantity: int
     unit_price: MoneyOut
-    category: str
+    category: GoodsCategory
     merchant_sku: MerchantSku
     customs: CustomsOut
     classification: ClassificationOut
@@ -415,7 +421,7 @@ class RefusalOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 class QuoteOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     """The buyer's quote, without its build-up (the estimate gives that)."""
 
-    id: str
+    id: PublicQuoteId
     state: QuoteState
     currency: Currency | None
     valid_until: str | None
@@ -457,9 +463,9 @@ def quote_out(stored: StoredQuote) -> QuoteOut:
 
 
 class SessionOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
-    id: str
+    id: PublicSessionId
     object: str
-    merchant: str
+    merchant: PublicMerchantId
     state: SessionState
     url: str
     created_at: str
@@ -472,7 +478,7 @@ class SessionOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_onl
     lines: list[LineOut]
     ship_to_country: str | None  # the full address comes with orders
     quote: QuoteOut | None
-    order_id: str | None  # once paid
+    order_id: PublicOrderId | None  # once paid
 
 
 def session_out(
@@ -568,7 +574,7 @@ class ShipmentOut(
     """The order's parcel (docs/plan-shipments.md §6): once `labelled`, its
     label is at `label_url` (a PDF, with the merchant's key)."""
 
-    id: str
+    id: PublicShipmentId
     booking: BookingState
     tracking: TrackingStatus
     carrier: CarrierCode
@@ -578,10 +584,10 @@ class ShipmentOut(
 
 
 class OrderOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
-    id: str
+    id: PublicOrderId
     object: str
-    merchant: str
-    checkout_session: str
+    merchant: PublicMerchantId
+    checkout_session: PublicSessionId
     merchant_reference: str | None
     state: OrderState
     paid_at: str
@@ -681,7 +687,7 @@ class SettingsIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 class MerchantOut(
     msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
 ):
-    id: str
+    id: PublicMerchantId
     object: str
     display_name: str
     kyb_state: KybState  # ours: only `approved` takes payments

@@ -28,13 +28,13 @@ from mor.bank.inbound import store_inbox
 from mor.bank.port import BankAccount, PageResult, TransactionsPage
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.ids import BankAccountId
+from mor.ids import ActorId, BankAccountId
 from mor.messaging.facts import BankStatementDueV1
 from mor.messaging.store import append_fact
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 
 
-SCHEDULER = Actor(ActorKind.SYSTEM, "bank_statement_fetch")
+SCHEDULER = Actor(ActorKind.SYSTEM, ActorId("bank_statement_fetch"))
 
 
 @dataclass(frozen=True)

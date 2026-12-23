@@ -11,7 +11,7 @@ order and takes the first whose band holds the value, as
 from dataclasses import dataclass
 from datetime import date
 
-from mor.ids import CountryCode
+from mor.ids import CountryCode, GoodsCategory
 from mor.markets.records import (
     USABLE_STATUSES,
     Charge,
@@ -50,7 +50,7 @@ class RatesMissing:
     "nothing due". A country that truly charges none has an explicit 0% row
     with its source (decided 18-Nov-2026: fail closed, as for Q1)."""
 
-    category: str
+    category: GoodsCategory
 
 
 type Closed = NotListed | NotOpen | RulesNotConfirmed | RatesMissing
@@ -64,7 +64,7 @@ class Open:
 
 
 def country_rules(
-    market: MarketSet, iso2: CountryCode, category: str, on: date
+    market: MarketSet, iso2: CountryCode, category: GoodsCategory, on: date
 ) -> Open | Closed:
     country = _country(market, iso2)
     if country is None:
@@ -88,7 +88,11 @@ def country_rules(
 
 
 def candidate_rates(
-    market: MarketSet, iso2: CountryCode, category: str, charge: Charge, on: date
+    market: MarketSet,
+    iso2: CountryCode,
+    category: GoodsCategory,
+    charge: Charge,
+    on: date,
 ) -> tuple[LandedRate, ...]:
     """The rates for a charge in force on `on`, most specific first: the
     country before its groups, and within each the category's own rows

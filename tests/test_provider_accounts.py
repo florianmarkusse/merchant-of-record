@@ -14,7 +14,7 @@ from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.db.connect import connect
 from mor.duties.lookups import create_vendor_account
 from mor.duties.port import DutyProvider
-from mor.ids import CarrierCode
+from mor.ids import CarrierCode, DutyVendorName
 from mor.provider_accounts import ProviderAccountKind
 
 
@@ -50,7 +50,7 @@ def test_a_fake_duty_vendor_cannot_be_a_sandbox_account(
         async with await connect(database_url) as conn, transaction(conn):
             await create_vendor_account(
                 conn,
-                "acme",
+                DutyVendorName("acme"),
                 DutyProvider.FAKE,
                 ProviderAccountKind.SANDBOX,
                 "http://mor/_fake/duty/acct",

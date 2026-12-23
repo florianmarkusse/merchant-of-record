@@ -13,10 +13,13 @@ from mor.db.connect import Connection
 from mor.ids import (
     CarrierCode,
     CountryCode,
+    GoodsCategory,
     GroupCode,
     HsCode,
     MarketLoadId,
+    RateCardCode,
     ServiceCode,
+    ZoneCode,
     new_uuid7,
 )
 from mor.markets.records import (
@@ -713,7 +716,7 @@ class _LandedRow:
     line_no: int
     country_iso2: CountryCode | None
     group_code: GroupCode | None
-    category: str | None
+    category: GoodsCategory | None
     charge: Charge
     collector: Collector
     band: Band
@@ -981,8 +984,8 @@ async def _read_services(
 
 @dataclass(frozen=True, kw_only=True)
 class _CardRateRow:
-    rate_card: str
-    zone: str
+    rate_card: RateCardCode
+    zone: ZoneCode
     weight_numerator: int
     weight_denominator: int
     amount_minor: int
@@ -1020,7 +1023,7 @@ async def _read_card_rates(
 class _SurchargeRow:
     line_no: int
     service: ServiceCode
-    rate_card: str | None
+    rate_card: RateCardCode | None
     name: str
     basis: SurchargeBasis
     rate_numerator: int | None
@@ -1111,7 +1114,7 @@ class _RouteRow:
     country_iso2: CountryCode | None
     group_code: GroupCode | None
     service: ServiceCode
-    rate_card: str | None
+    rate_card: RateCardCode | None
     source: PriceSource
     standing: Standing
 

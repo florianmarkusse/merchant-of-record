@@ -41,7 +41,7 @@ async def append_fact(
         created_at=now,
         not_before=deliver_at,
         actor_kind=actor.kind.value,
-        actor_ref=actor.id,
+        actor_ref=str(actor.id),
     )
     await messaging_kit.postgresql.append_fact(conn, entry)
     return message_id

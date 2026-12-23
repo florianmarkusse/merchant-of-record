@@ -31,6 +31,7 @@ from mor.echo.port import (
     EventMode,
 )
 from mor.echo.records import EchoEventSource
+from mor.ids import ActorId
 from mor.messaging.facts import (
     EchoEventsWantedV1,
     EchoInboxStoredV1,
@@ -51,9 +52,9 @@ from mor.vendor_inbox import (
 )
 
 
-DECODER = Actor(ActorKind.SYSTEM, "echo_inbox_decode")
-APPLIER = Actor(ActorKind.SYSTEM, "echo_event_apply")
-RECEIVER = Actor(ActorKind.SYSTEM, "echo_inbox")
+DECODER = Actor(ActorKind.SYSTEM, ActorId("echo_inbox_decode"))
+APPLIER = Actor(ActorKind.SYSTEM, ActorId("echo_event_apply"))
+RECEIVER = Actor(ActorKind.SYSTEM, ActorId("echo_inbox"))
 
 
 @dataclass(eq=False)

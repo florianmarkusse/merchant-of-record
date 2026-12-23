@@ -14,33 +14,39 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from mor.entity import SellingEntity
-from mor.ids import CountryCode
+from mor.ids import CountryCode, EntityCode, InvoiceSeriesCode
 from mor.invoices.records import Series
 
 
-SERIES: dict[str, Series] = {
-    "INV": Series(
-        code="INV", entity="placeholder", prefix="INV", with_year=True, pad_width=6
+_INV = InvoiceSeriesCode("INV")
+
+SERIES: dict[InvoiceSeriesCode, Series] = {
+    _INV: Series(
+        code=_INV,
+        entity=EntityCode("placeholder"),
+        prefix="INV",
+        with_year=True,
+        pad_width=6,
     ),
 }
 
 # Each entity's default series, by `SellingEntity.code`.
-DEFAULT_SERIES: dict[str, str] = {"placeholder": "INV"}
+DEFAULT_SERIES: dict[EntityCode, InvoiceSeriesCode] = {EntityCode("placeholder"): _INV}
 
 
 @dataclass(frozen=True)
 class SoldTo:
-    entity: str  # `SellingEntity.code`
+    entity: EntityCode  # `SellingEntity.code`
     buyer_country: CountryCode
 
 
 # Where an entity needs a series of its own for a country.
 # None yet (answered 19-Nov-2026: one series per entity until an adviser
 # says otherwise).
-SERIES_BY_COUNTRY: dict[SoldTo, str] = {}
+SERIES_BY_COUNTRY: dict[SoldTo, InvoiceSeriesCode] = {}
 
 
-def series_for(entity: SellingEntity, buyer_country: CountryCode) -> str:
+def series_for(entity: SellingEntity, buyer_country: CountryCode) -> InvoiceSeriesCode:
     """The one place a series is picked."""
     country_series = SERIES_BY_COUNTRY.get(SoldTo(entity.code, buyer_country))
     if country_series is not None:

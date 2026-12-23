@@ -40,9 +40,11 @@ from mor.duties.port import (
 )
 from mor.duties.records import LookupState, StoredAnswer, VendorLookup
 from mor.ids import (
+    ActorId,
     CountryCode,
     DutyLookupId,
     DutyVendorAccountId,
+    DutyVendorName,
     HsCode,
     MarketLoadId,
     new_uuid7,
@@ -62,7 +64,7 @@ from mor.tax.line_rates import Line, own_standard_row
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 
 
-ACTOR = Actor(ActorKind.SYSTEM, "duty_rate_ask")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("duty_rate_ask"))
 
 
 @dataclass(frozen=True)
@@ -70,7 +72,7 @@ class NoVendorAccount:
     """This environment has no account for the vendor the market data
     names: nothing can be asked."""
 
-    vendor: str
+    vendor: DutyVendorName
 
 
 @dataclass(frozen=True)
@@ -87,7 +89,7 @@ class AskCall:
 @dataclass(frozen=True, kw_only=True)
 class _LookupRow:
     id: DutyLookupId
-    vendor_name: str
+    vendor_name: DutyVendorName
     destination: CountryCode
     origin: CountryCode
     hs_code: HsCode
@@ -99,7 +101,7 @@ class _LookupRow:
 @dataclass(frozen=True, kw_only=True)
 class _AccountRow:
     id: DutyVendorAccountId
-    vendor_name: str
+    vendor_name: DutyVendorName
     provider: DutyProvider
     kind: ProviderAccountKind
     base_url: str
@@ -121,7 +123,7 @@ class _AnswerRow:
 
 async def create_vendor_account(
     conn: Connection,
-    vendor_name: str,
+    vendor_name: DutyVendorName,
     provider: DutyProvider,
     kind: ProviderAccountKind,
     base_url: str,
@@ -150,7 +152,7 @@ async def create_vendor_account(
 
 
 async def vendor_account(
-    conn: Connection, vendor_name: str
+    conn: Connection, vendor_name: DutyVendorName
 ) -> DutyVendorAccount | None:
     async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
         await cur.execute(
@@ -173,7 +175,7 @@ async def vendor_account(
 
 async def request_duty_rate(
     conn: Connection,
-    vendor_name: str,
+    vendor_name: DutyVendorName,
     question: RateQuestion,
     actor: Actor,
     now: datetime,
@@ -236,7 +238,7 @@ id, vendor_name, destination, origin, hs_code, state, calls, detail
 
 
 async def read_lookup(
-    conn: Connection, vendor_name: str, question: RateQuestion
+    conn: Connection, vendor_name: DutyVendorName, question: RateQuestion
 ) -> VendorLookup | None:
     """What we hold for a combination from a vendor, with its answers."""
     async with conn.cursor(row_factory=class_row(_LookupRow)) as cur:
@@ -533,7 +535,7 @@ type Comparison = Literal["differs", "not_a_rate", "own_none", "agrees"]
 class AnswerRow:
     """One vendor answer beside our own row in force when it came."""
 
-    vendor: str
+    vendor: DutyVendorName
     destination: CountryCode
     origin: CountryCode
     hs_code: HsCode
@@ -548,7 +550,7 @@ class AnswerRow:
 
 @dataclass(frozen=True, kw_only=True)
 class _VendorAnswerRow:
-    vendor_name: str
+    vendor_name: DutyVendorName
     destination: CountryCode
     origin: CountryCode
     hs_code: HsCode

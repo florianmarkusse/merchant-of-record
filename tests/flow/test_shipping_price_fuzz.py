@@ -54,7 +54,13 @@ from mor.carriers.records import (
     PriceState,
 )
 from mor.db.connect import Connection, connect
-from mor.ids import CarrierCode, CountryCode, ServiceCode, ShippingPriceLookupId
+from mor.ids import (
+    ActorId,
+    CarrierCode,
+    CountryCode,
+    ServiceCode,
+    ShippingPriceLookupId,
+)
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import AggregateType
 from mor.messaging.routing import ConsumerName, Effect, consumer_kind
@@ -112,7 +118,7 @@ class _CallCount:
 
 
 T0 = RUN_START
-ACTOR = Actor(ActorKind.SYSTEM, "fuzz")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("fuzz"))
 VALID_FOR = timedelta(hours=6)
 QUESTIONS = (
     PriceQuestion(

@@ -10,7 +10,14 @@ from fractions import Fraction
 from mor.carriers.records import Parcel
 from mor.duties.port import RateQuestion
 from mor.duties.records import LookupState, StoredAnswer, VendorLookup
-from mor.ids import CountryCode, DutyLookupId, HsCode
+from mor.ids import (
+    CountryCode,
+    DutyLookupId,
+    DutyVendorName,
+    GoodsCategory,
+    HsCode,
+    RateCardCode,
+)
 from mor.markets.records import Charge, Collector, FeeComponent
 from mor.markets.rules import NotOpen
 from mor.money.amount import Money
@@ -49,7 +56,7 @@ def _line(
     minor: int, currency: Currency = Currency.SGD, hs: HsCode | None = T_SHIRT_CODE
 ) -> QuoteLine:
     return QuoteLine(
-        category="apparel",
+        category=GoodsCategory("apparel"),
         hs_code=hs,
         origin=CountryCode("VN"),
         quantity=1,
@@ -62,7 +69,7 @@ def _quote(result: QuoteResult) -> Quote:
     return result
 
 
-def _amounts(quote: Quote, rate_card: str) -> dict[str, int]:
+def _amounts(quote: Quote, rate_card: RateCardCode) -> dict[str, int]:
     """The option's parts and the goods parts by kind, in minor units."""
     amounts: dict[str, int] = {}
     for part in quote.goods:
@@ -93,7 +100,7 @@ def test_an_order_above_the_border_limit_adds_tax_and_the_duty_paid_fee() -> Non
     # demand SGD 1.00, fuel 50% of 31.00; GST 9% of (540.00 + 46.50) is
     # 52.785, half to even 52.78; the duty-paid fee's 2% is 1.06, so its
     # minimum of SGD 10.00 applies.
-    assert _amounts(quote, "exp_card") == {
+    assert _amounts(quote, RateCardCode("exp_card")) == {
         "goods": 50000,
         "psp_fee": 1500,
         "fx": 0,
@@ -200,11 +207,11 @@ def test_a_card_offered_in_vendor_mode_waits_for_the_vendors_rate() -> None:
         now=NOW,
     )
     assert build_quote(market, request, {}, {}) == InputsMissing(
-        asks=(VendorAsk("acme", T_SHIRT),), waiting=()
+        asks=(VendorAsk(DutyVendorName("acme"), T_SHIRT),), waiting=()
     )
     asked = VendorLookup(
         id=DutyLookupId(uuid.UUID(int=1)),
-        vendor="acme",
+        vendor=DutyVendorName("acme"),
         state=LookupState.REQUESTED,
         calls=1,
         detail=None,
@@ -215,7 +222,7 @@ def test_a_card_offered_in_vendor_mode_waits_for_the_vendors_rate() -> None:
     )
     answered = VendorLookup(
         id=asked.id,
-        vendor="acme",
+        vendor=DutyVendorName("acme"),
         state=LookupState.ANSWERED,
         calls=1,
         detail=None,

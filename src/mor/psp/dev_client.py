@@ -509,13 +509,13 @@ async def fetch_payout_lines(
     http: httpx2.AsyncClient,
     account: PspAccount,
     payout_id: PspPayoutId,
-    after: str | None,
+    after: PspLineId | None,
 ) -> LinesResult | UndecodableBody:
     """A page of the payout's lines after the cursor, raw; only the cursor
     is read here."""
     params: dict[str, str] = {}
     if after is not None:
-        params["starting_after"] = after
+        params["starting_after"] = str(after)
     sent = await _get(http, account, f"/payouts/{payout_id}/lines", params)
     if not isinstance(sent, httpx2.Response):
         return sent
@@ -523,7 +523,7 @@ async def fetch_payout_lines(
         page = msgspec.json.decode(sent.content, type=_LineIds)
     except msgspec.DecodeError as error:
         return UndecodableBody(str(error))
-    last = page.data[-1].id if page.data else None
+    last = PspLineId(page.data[-1].id) if page.data else None
     return LinesPage(sent.content, last, page.has_more)
 
 

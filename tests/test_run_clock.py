@@ -19,6 +19,7 @@ from mor.audit import Actor, ActorKind
 from mor.carriers.port import ShipmentEventKind
 from mor.db.connect import connect
 from mor.ids import (
+    ActorId,
     CarrierEventId,
     CarrierInboxId,
     PaymentAttemptId,
@@ -40,7 +41,7 @@ from tests.run_clock import (
 )
 
 
-ACTOR = Actor(ActorKind.SYSTEM, "test")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 WALL_CLOCK_LIKE = datetime(2026, 12, 1, tzinfo=UTC)
 END = RUN_START + timedelta(hours=1)
 

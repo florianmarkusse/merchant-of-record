@@ -26,7 +26,7 @@ from mor.db.connect import connect
 from mor.dev_vendors.echo import make_app
 from mor.echo.flow import create_echo_account, create_echo_job
 from mor.echo.port import EchoProvider
-from mor.ids import PaymentAttemptId
+from mor.ids import ActorId, PaymentAttemptId
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import find_candidates, run_one
@@ -95,7 +95,7 @@ def test_many_workers_send_every_echo_once_across_the_call(
                         conn,
                         account_id,
                         "hello",
-                        Actor(ActorKind.SYSTEM, "test"),
+                        Actor(ActorKind.SYSTEM, ActorId("test")),
                         NOW,
                         rng,
                     )

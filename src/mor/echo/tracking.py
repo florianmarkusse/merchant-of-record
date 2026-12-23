@@ -42,6 +42,7 @@ from mor.echo.port import (
     FetchResult,
     Page,
 )
+from mor.ids import ActorId
 from mor.messaging.facts import (
     EchoEventsWantedV1,
     EchoPollDueV1,
@@ -50,7 +51,7 @@ from mor.messaging.store import append_fact
 from mor.vendor_failures import OutcomeUnknown, Unavailable
 
 
-SCHEDULER = Actor(ActorKind.SYSTEM, "echo_poll")
+SCHEDULER = Actor(ActorKind.SYSTEM, ActorId("echo_poll"))
 
 # The last status a job can reach: nothing is polled after it.
 FINAL = VendorStatus.ARCHIVED

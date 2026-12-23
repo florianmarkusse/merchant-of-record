@@ -10,6 +10,7 @@ from postgresql_kit.connection import transaction
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection, connect
 from mor.ids import (
+    ActorId,
     CarrierCode,
     CountryCode,
     JournalEntryId,
@@ -40,7 +41,7 @@ from tests.races import second_waits
 
 
 NOW = datetime(2026, 11, 16, 9, 30, tzinfo=UTC)
-SYSTEM = Actor(ActorKind.SYSTEM, "test")
+SYSTEM = Actor(ActorKind.SYSTEM, ActorId("test"))
 
 CLEARING = PspClearing(PspAccountId(uuid.UUID(int=1)))
 GST_SG = TaxPayable(CountryCode("SG"))

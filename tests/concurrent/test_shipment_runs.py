@@ -304,7 +304,7 @@ class _WaitingPayment:
     id: PspPaymentId
 
 
-async def _waiting_payments(conn: Connection) -> list[str]:
+async def _waiting_payments(conn: Connection) -> list[PspPaymentId]:
     payments = await fetch_all(
         conn,
         "SELECT id FROM fake_vendor.psp_fake_payment"
@@ -315,7 +315,9 @@ async def _waiting_payments(conn: Connection) -> list[str]:
     return [waiting.id for waiting in payments]
 
 
-async def _release_payment(state: _Shipments, payment_id: str, push: str) -> None:
+async def _release_payment(
+    state: _Shipments, payment_id: PspPaymentId, push: str
+) -> None:
     response = await state.control.post(
         f"http://mor/_fake/psp/acct/payments/{payment_id}/release",
         json={"outcome": "paid", "push": push},

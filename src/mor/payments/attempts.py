@@ -16,6 +16,7 @@ from mor.audit import Actor, ActorKind
 from mor.checkout.records import LockedSession
 from mor.db.connect import Connection
 from mor.ids import (
+    ActorId,
     CheckoutSessionId,
     PaymentAttemptId,
     PspAccountId,
@@ -44,7 +45,7 @@ from mor.payments.transitions import AttemptState
 from mor.psp.port import ActionKind, BuyerAction, PaymentMethod, PspAccount, StatusMode
 
 
-FLOW = Actor(ActorKind.SYSTEM, "payments")
+FLOW = Actor(ActorKind.SYSTEM, ActorId("payments"))
 
 
 @dataclass(frozen=True, kw_only=True)

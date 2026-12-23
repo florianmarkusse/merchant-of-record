@@ -15,15 +15,15 @@ from psycopg.rows import class_row
 
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection
-from mor.ids import CarrierAccountId
+from mor.ids import CarrierAccountId, CarrierEventId, ShipmentId, TrackingNumber
 
 
 @dataclass(frozen=True, kw_only=True)
 class _Misrouted:
-    shipment_id: str
-    shipment_tracking_number: str | None
-    carrier_event_id: str
-    event_tracking_number: str | None
+    shipment_id: ShipmentId
+    shipment_tracking_number: TrackingNumber | None
+    carrier_event_id: CarrierEventId
+    event_tracking_number: TrackingNumber | None
 
 
 async def check_events_routed(conn: Connection) -> None:
@@ -32,7 +32,7 @@ async def check_events_routed(conn: Connection) -> None:
     async with conn.cursor(row_factory=class_row(_Misrouted)) as cur:
         await cur.execute(
             """
-            SELECT o.payload->>'shipment_id' AS shipment_id,
+            SELECT s.id AS shipment_id,
                    s.tracking_number AS shipment_tracking_number,
                    o.payload->>'carrier_event_id' AS carrier_event_id,
                    e.tracking_number AS event_tracking_number
@@ -51,8 +51,8 @@ async def check_events_routed(conn: Connection) -> None:
 
 @dataclass(frozen=True)
 class _Missing:
-    carrier_event_id: str
-    tracking_number: str
+    carrier_event_id: CarrierEventId
+    tracking_number: TrackingNumber
 
 
 async def check_tracking_drained(

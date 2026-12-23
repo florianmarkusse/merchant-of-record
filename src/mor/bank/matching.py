@@ -34,6 +34,7 @@ from mor.bank.entries import (
 )
 from mor.db.connect import Connection
 from mor.ids import (
+    ActorId,
     BankAccountId,
     BankEntryId,
     BankTransactionId,
@@ -46,7 +47,7 @@ from mor.money.amount import Money
 from mor.money.currency import Currency
 
 
-MATCHER = Actor(ActorKind.SYSTEM, "bank_entry_match")
+MATCHER = Actor(ActorKind.SYSTEM, ActorId("bank_entry_match"))
 
 
 @dataclass(frozen=True)

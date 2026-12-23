@@ -45,7 +45,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
-from mor.ids import MerchantSku
+from mor.ids import ActorId, MerchantSku
 from mor.merchants.classifications import (
     SkuClassification,
     classifications_in_force,
@@ -60,7 +60,7 @@ from mor.web.staff_layout import staff_page
 
 
 PAGE = "/staff/classifications"
-PERSON = Actor(ActorKind.STAFF, "staff-classifications-page")
+PERSON = Actor(ActorKind.STAFF, ActorId("staff-classifications-page"))
 MAX_SKU = 200
 
 
@@ -130,7 +130,7 @@ def _form(sellers: list[Merchant]) -> Html:
     options: list[Child] = []
     for seller in sellers:
         options.append(
-            option({"value": merchant_public_id(seller.id)}, seller.display_name)
+            option({"value": str(merchant_public_id(seller.id))}, seller.display_name)
         )
     return form(
         {"method": "post", "action": PAGE},

@@ -23,7 +23,7 @@ from mor.checkout.quotes import StoredQuote, read_made_quote, read_quote
 from mor.checkout.sessions import create_session, read_address, read_session
 from mor.config import Settings
 from mor.db.connect import Connection, connect
-from mor.ids import ApiIdempotencyKey, CountryCode
+from mor.ids import ActorId, ApiIdempotencyKey, CountryCode
 from mor.invoices.store import invoice_for_order
 from mor.markets.fx import FxMissing
 from mor.markets.store import market_in_force
@@ -181,7 +181,7 @@ async def create_checkout_session(
         if isinstance(draft, ApiError):
             tx.force_rollback = True
             return error_response(draft)
-        actor = Actor(ActorKind.MERCHANT_API_KEY, auth.key_id)
+        actor = Actor(ActorKind.MERCHANT_API_KEY, ActorId(str(auth.key_id)))
         session = await create_session(conn, merchant_id, draft, actor, now, rng)
         body = session_out(session, settings.self_url, None, None, None)
         await store_response(conn, merchant_id, key, 201, body)
@@ -322,7 +322,7 @@ async def post_merchant_settings(
             decoded = decode(raw, SettingsIn)
             if isinstance(decoded, ApiError):
                 return error_response(decoded)
-            actor = Actor(ActorKind.MERCHANT_API_KEY, auth.key_id)
+            actor = Actor(ActorKind.MERCHANT_API_KEY, ActorId(str(auth.key_id)))
             await set_support_email(
                 conn, auth.merchant.id, decoded.support_email, actor, now
             )
@@ -436,7 +436,7 @@ async def _ask(
     if count == 0:
         return pending
     seller = auth.merchant
-    actor = Actor(ActorKind.MERCHANT_API_KEY, auth.key_id)
+    actor = Actor(ActorKind.MERCHANT_API_KEY, ActorId(str(auth.key_id)))
     async with transaction(conn) as tx:
         if not await take_vendor_asks(
             conn, seller.id, now.date(), count, seller.daily_vendor_asks

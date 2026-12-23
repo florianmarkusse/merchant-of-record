@@ -32,9 +32,11 @@ from mor.checkout.records import (
 from mor.checkout.sessions import create_session, session_by_id
 from mor.db.connect import connect
 from mor.ids import (
+    ActorId,
     CarrierCode,
     CheckoutSessionId,
     CountryCode,
+    GoodsCategory,
     HsCode,
     MerchantSku,
     SkuClassificationId,
@@ -55,7 +57,7 @@ from tests.quote.fixtures import WAREHOUSE, live_market, quote_market
 
 
 NOW = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
-ACTOR = Actor(ActorKind.SYSTEM, "test")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 PARCEL = Parcel(weight_g=1000, length_mm=200, width_mm=150, height_mm=100)
 SKU = MerchantSku("LIN-01")
 KNITTED_SHIRT = HsCode("610910")
@@ -66,7 +68,7 @@ def _line(classification_id: SkuClassificationId, hs_code: HsCode) -> SoldLine:
         name="Linen shirt",
         quantity=2,
         unit_price=Money(2500, Currency.SGD),
-        category="apparel",
+        category=GoodsCategory("apparel"),
         merchant_sku=SKU,
         customs=Customs(
             description="Men's linen shirt, woven",
@@ -230,7 +232,7 @@ def test_an_address_gets_a_stored_quote_and_the_page_shows_four_lines(
                 destination=CountryCode("SG"),
                 lines=(
                     QuoteLine(
-                        category="apparel",
+                        category=GoodsCategory("apparel"),
                         hs_code=HsCode("610910"),
                         origin=CountryCode("VN"),
                         quantity=2,

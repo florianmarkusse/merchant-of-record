@@ -32,7 +32,7 @@ from postgresql_kit.rows import has_row, one_row
 from mor.audit import Actor, ActorKind
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.ids import PspAccountId, PspPayoutId
+from mor.ids import ActorId, PspAccountId, PspLineId, PspPayoutId
 from mor.messaging.facts import PspSettlementDueV1
 from mor.messaging.store import append_fact
 from mor.payments.inbound import store_inbox
@@ -55,7 +55,7 @@ from mor.settlement.records import ReadPhase
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 
 
-SCHEDULER = Actor(ActorKind.SYSTEM, "psp_settlement_fetch")
+SCHEDULER = Actor(ActorKind.SYSTEM, ActorId("psp_settlement_fetch"))
 
 
 @dataclass(frozen=True)
@@ -80,7 +80,7 @@ class PayoutCall:
 class LinesCall:
     account: PspAccount
     payout_id: PspPayoutId
-    after: str | None
+    after: PspLineId | None
 
 
 type SettlementCall = ListCall | FileCall | PayoutCall | LinesCall
@@ -122,7 +122,7 @@ class _Cursor:
     last_read: str | None
     pending: str | None
     pending_phase: ReadPhase | None
-    pending_after: str | None
+    pending_after: PspLineId | None
 
 
 async def start_settlement_reading(

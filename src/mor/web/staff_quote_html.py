@@ -50,7 +50,7 @@ from html_builder import (
 )
 
 from mor.carriers.records import PriceQuestion
-from mor.ids import CarrierCode
+from mor.ids import CarrierCode, DutyVendorName
 from mor.markets.fx import FxMissing
 from mor.markets.records import Category, Collector, Country, Standing
 from mor.markets.rules import (
@@ -96,7 +96,7 @@ class Ask:
     """The vendor still to be asked about the order's product, and whether
     this environment has an account for it."""
 
-    vendor: str
+    vendor: DutyVendorName
     has_account: bool
 
 
@@ -305,7 +305,7 @@ def _form(view: QuoteView) -> Html:
         categories.append(
             option(
                 {
-                    "value": listed.category,
+                    "value": str(listed.category),
                     "selected": listed.category == chosen_category,
                 },
                 listed.label,

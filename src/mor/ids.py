@@ -10,9 +10,11 @@ file). Anywhere else it only passes through.
 
 A bare `uuid.UUID` is left to the generic messaging code (an aggregate or a
 message of any kind) and to the echo flow; the `typed-ids` ast-grep rule
-refuses it elsewhere. A string id or code has no such check, since nothing
-marks a `str` as one: name it here and annotate it. The fakes stay untyped,
-as the vendors they stand for speak plain strings.
+refuses it elsewhere, as it does a bare `str` named `…_id`. Nothing marks any
+other `str` as a code: name it here, annotate it, and add its name to
+`ast-grep/rules/typed-domain-codes.yml`, which refuses `str` for the names it
+lists. The fakes stay untyped, as the vendors they stand for speak plain
+strings.
 
 Each uuid id is named after its table, whatever a local calls it. Which of
 two came first is never read from an id: two made from one `now` sort by
@@ -99,6 +101,26 @@ ServiceCode = NewType("ServiceCode", str)  # a carrier's service
 HsCode = NewType("HsCode", str)  # digits only, 2 to 10: a code or a prefix
 MerchantSku = NewType("MerchantSku", str)  # the merchant's own product code
 DialCode = NewType("DialCode", str)  # a phone's country calling code: `+66`
+GoodsCategory = NewType("GoodsCategory", str)  # a category of goods: `apparel`
+RateCardCode = NewType("RateCardCode", str)  # one of a service's rate cards
+ZoneCode = NewType("ZoneCode", str)  # a zone, as its rate card names it
+DutyVendorName = NewType("DutyVendorName", str)  # who sells duty rates: `zonos`
+
+# Who made a change (`mor.audit`), and a merchant's API key: its public part
+ActorId = NewType("ActorId", str)
+ApiKeyId = NewType("ApiKeyId", str)
+
+# Our own company, as invoices name it
+EntityCode = NewType("EntityCode", str)  # `SellingEntity.code`
+InvoiceSeriesCode = NewType("InvoiceSeriesCode", str)  # `INV`
+TaxNumber = NewType("TaxNumber", str)  # what a tax authority registers us under
+
+# Ids as the API and the buyer's links show them (`mor.public_ids`)
+PublicMerchantId = NewType("PublicMerchantId", str)  # `mer_…`
+PublicSessionId = NewType("PublicSessionId", str)  # `cs_…`
+PublicQuoteId = NewType("PublicQuoteId", str)  # `qt_…`
+PublicOrderId = NewType("PublicOrderId", str)  # `ord_…`
+PublicShipmentId = NewType("PublicShipmentId", str)  # `shp_…`
 
 # The PSP's ids for what it reports
 PspPaymentId = NewType("PspPaymentId", str)

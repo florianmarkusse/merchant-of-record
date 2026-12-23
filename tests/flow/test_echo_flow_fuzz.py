@@ -53,6 +53,7 @@ from mor.echo.inbound import record_manual_event
 from mor.echo.port import EchoProvider, EventKind, EventMode
 from mor.echo.records import EchoJobState
 from mor.echo.reports import start_report_schedule
+from mor.ids import ActorId
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import AggregateType
 from mor.messaging.routing import ConsumerName, Effect, Local, consumer_kind
@@ -70,7 +71,7 @@ from tests.helpers import (
 
 
 T0 = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
-ACTOR = Actor(ActorKind.SYSTEM, "fuzz")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("fuzz"))
 FLAVOUR = {
     EchoProvider.FAKE_KEYED: "keyed",
     EchoProvider.FAKE_CANCELLABLE: "cancellable",
@@ -87,7 +88,7 @@ MODES = [
 ]
 LISTENING = {EventMode.PUSH, EventMode.PUSH_THIN, EventMode.POLL, EventMode.FILE}
 PUSHED = {EventMode.PUSH, EventMode.PUSH_THIN}
-PERSON = Actor(ActorKind.STAFF, "fuzz-person")
+PERSON = Actor(ActorKind.STAFF, ActorId("fuzz-person"))
 SECRET = "fuzz-secret"
 
 

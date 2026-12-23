@@ -27,6 +27,7 @@ from mor.ids import (
     CheckoutAddressId,
     CheckoutSessionId,
     CountryCode,
+    GoodsCategory,
     HsCode,
     MerchantId,
     MerchantSku,
@@ -168,7 +169,7 @@ class _LineRow:
     quantity: int
     unit_price_minor: int
     currency: Currency
-    category: str
+    category: GoodsCategory
     merchant_sku: MerchantSku
     customs_description: str
     origin_country: CountryCode

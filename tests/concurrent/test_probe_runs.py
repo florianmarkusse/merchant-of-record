@@ -21,6 +21,7 @@ from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
+from mor.ids import ActorId
 from mor.messaging.facts import ProbeStartedV1
 from mor.messaging.store import append_fact
 from mor.probe.flow import start_probe
@@ -32,7 +33,7 @@ from tests.races import work_until_idle
 from tests.run_clock import RUN_START, check_moments
 
 
-ACTOR = Actor(ActorKind.SYSTEM, "fuzz")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("fuzz"))
 WORKERS = ("worker 1", "worker 2")
 MILESTONES = ("a delivery skipped as busy", "a worker paused at a lock")
 

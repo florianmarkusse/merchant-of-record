@@ -12,7 +12,14 @@ from psycopg.rows import class_row
 
 from mor.audit import Actor
 from mor.db.connect import Connection
-from mor.ids import HsCode, MerchantId, MerchantSku, SkuClassificationId, new_uuid7
+from mor.ids import (
+    ActorId,
+    HsCode,
+    MerchantId,
+    MerchantSku,
+    SkuClassificationId,
+    new_uuid7,
+)
 from mor.merchants.store import lock_merchant
 
 
@@ -27,7 +34,7 @@ class SkuClassification:
     merchant_sku: MerchantSku
     hs_code: HsCode
     created_at: datetime
-    actor_id: str  # who set it
+    actor_id: ActorId  # who set it
 
 
 def parse_our_code(text: str) -> HsCode | None:

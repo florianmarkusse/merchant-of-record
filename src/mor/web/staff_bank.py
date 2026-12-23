@@ -68,7 +68,7 @@ from mor.bank.review import (
     linkable_payouts,
 )
 from mor.db.connect import connect
-from mor.ids import BankAccountId, BankEntryId, SettlementPayoutId
+from mor.ids import ActorId, BankAccountId, BankEntryId, SettlementPayoutId
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.web.forms import read_form, same_origin
@@ -76,7 +76,7 @@ from mor.web.staff_layout import money_text, staff_page
 
 
 PAGE = "/staff/bank"
-PERSON = Actor(ActorKind.STAFF, "staff-bank-page")
+PERSON = Actor(ActorKind.STAFF, ActorId("staff-bank-page"))
 ENTRIES_SHOWN = 100
 
 

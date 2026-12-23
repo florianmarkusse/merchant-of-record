@@ -16,6 +16,7 @@ from postgresql_kit.rows import has_row
 from mor.audit import Actor, ActorKind
 from mor.config import Settings
 from mor.db.connect import Connection, connect
+from mor.ids import ActorId
 from mor.messaging.facts import ProbeStartedV1
 from mor.messaging.store import append_fact
 from mor.messaging.worker import drain_once, run_worker
@@ -26,7 +27,7 @@ from tests.helpers import ENV, NO_HTTP
 
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
 LONG_AGO = datetime(2020, 1, 1, tzinfo=UTC)
-ACTOR = Actor(ActorKind.SYSTEM, "test")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 
 
 def test_next_retry_counts_only_deliveries_that_could_run_next(

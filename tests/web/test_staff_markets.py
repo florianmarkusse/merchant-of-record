@@ -20,7 +20,7 @@ from mor.config import Environment, Settings
 from mor.db.connect import connect
 from mor.duties.lookups import create_vendor_account
 from mor.duties.port import DutyProvider
-from mor.ids import CarrierCode
+from mor.ids import ActorId, CarrierCode, DutyVendorName
 from mor.markets.source import parse
 from mor.markets.store import load_market
 from mor.messaging.worker import drain_once
@@ -32,7 +32,7 @@ from tests.quote.fixtures import live_market, quote_market
 
 
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
-LOADER = Actor(ActorKind.SYSTEM, "test")
+LOADER = Actor(ActorKind.SYSTEM, ActorId("test"))
 AHEAD = (
     "SG,,import_tax,seller,up_to,40000,SGD,goods,percent,10,,,"
     "goods_freight_duty,2027-01-01,verified,IRAS,https://example.test/sg,,,,\n"
@@ -184,7 +184,7 @@ def test_a_vendor_country_is_asked_from_the_page_and_its_answer_shown(
         async with await connect(database_url) as conn, transaction(conn):
             await create_vendor_account(
                 conn,
-                "acme",
+                DutyVendorName("acme"),
                 DutyProvider.FAKE,
                 ProviderAccountKind.FAKE,
                 "http://mor/_fake/duty/acct",

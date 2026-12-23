@@ -36,6 +36,7 @@ from html_builder import (
 from mor.carriers.prices import LivePriceRow
 from mor.carriers.records import PriceState
 from mor.duties.lookups import Agreement, AnswerRow
+from mor.ids import GoodsCategory
 from mor.markets.changes import percent_text, value_text
 from mor.markets.records import LandedRate, MarketSet, MarketStatus
 from mor.markets.rules import Open, country_rules
@@ -56,11 +57,12 @@ COMPARISON_WORDS = {
 }
 
 
-def _filters(table_id: str, only_class: str, only_label: str) -> Html:
-    """A text filter and a "only these rows" box over a table; hidden until
+def _filters(filtered: str, only_class: str, only_label: str) -> Html:
+    """A text filter and a "only these rows" box over the table
+    whose HTML id is `filtered`; hidden until
     the script shows them, since they need it."""
     return div(
-        {"class": "filters", "hidden": True, "data-filters": table_id},
+        {"class": "filters", "hidden": True, "data-filters": filtered},
         input_(
             {
                 "type": "search",
@@ -293,7 +295,7 @@ class DataView:
     loads: list[LoadRow]
     market: MarketSet | None
     changes: list[str]
-    category: str
+    category: GoodsCategory
     on: date
 
 
@@ -385,7 +387,7 @@ def _filter_form(view: DataView) -> Html:
             options.append(
                 option(
                     {
-                        "value": category.category,
+                        "value": str(category.category),
                         "selected": category.category == view.category,
                     },
                     category.label,

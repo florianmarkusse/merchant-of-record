@@ -53,6 +53,7 @@ from mor.config import Environment
 from mor.db.connect import Connection
 from mor.duties.records import LookupState
 from mor.ids import (
+    ActorId,
     CheckoutAddressId,
     CheckoutSessionId,
     CountryCode,
@@ -108,7 +109,7 @@ QUOTE_VALID_FOR = timedelta(minutes=30)  # answered 19-Nov-2026
 # Builds in one step when a lookup finishes between building and waiting;
 # past this the step asks the worker to build again.
 MAX_BUILD_ROUNDS = 3
-FLOW = Actor(ActorKind.SYSTEM, "quote_flow")
+FLOW = Actor(ActorKind.SYSTEM, ActorId("quote_flow"))
 
 # The states a buyer may still give an address in, and that expire.
 LIVE_STATES = (

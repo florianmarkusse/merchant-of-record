@@ -1,0 +1,50 @@
+id: typed-domain-codes
+language: python
+severity: error
+message: >-
+  This name is one of our codes, with a NewType in `mor.ids`: a duty vendor's
+  name (DutyVendorName), a goods category (GoodsCategory), a rate card
+  (RateCardCode) and its zone (ZoneCode), an invoice series
+  (InvoiceSeriesCode) and its entity (EntityCode), an id as the API shows it
+  (Public…Id). Annotate it with that type, given where the value is made or
+  parsed; name text not checked yet for what it is (`raw_category`,
+  `card_text`).
+files:
+  - src/**/*.py
+  - tests/**/*.py
+utils:
+  annotated-slot:
+    any:
+      - kind: typed_parameter
+      - kind: typed_default_parameter
+      - kind: assignment
+  one-code:
+    kind: identifier
+    regex: ^((ask_)?vendor|vendor_name|(goods_)?category|(own_)?rate_card|own_card|zone|(invoice_)?series|entity|public_id)$
+  many-codes:
+    kind: identifier
+    regex: ^(vendors|vendor_names|(goods_)?categories|rate_cards|zones|entities|public_ids)$
+rule:
+  matches: annotated-slot
+  any:
+    - all:
+        - any:
+            - has: {field: name, matches: one-code}
+            - has: {field: left, matches: one-code}
+            # A typed_parameter's name is no field of it.
+            - all:
+                - kind: typed_parameter
+                - has: {matches: one-code}
+        - has:
+            field: type
+            regex: '^(str(\s*\|\s*None)?|None\s*\|\s*str)$'
+    - all:
+        - any:
+            - has: {field: name, matches: many-codes}
+            - has: {field: left, matches: many-codes}
+            - all:
+                - kind: typed_parameter
+                - has: {matches: many-codes}
+        - has:
+            field: type
+            regex: '^(list|set|frozenset|tuple|Sequence|Iterable|Collection)\[str(,\s*\.\.\.)?\](\s*\|\s*None)?$'

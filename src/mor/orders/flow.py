@@ -20,7 +20,7 @@ from mor.checkout.quotes import read_made_quote
 from mor.checkout.records import LockedSession, SessionState
 from mor.checkout.sessions import read_address, set_session_state
 from mor.db.connect import Connection
-from mor.ids import CarrierCode, MarketLoadId, OrderId, ServiceCode, new_uuid7
+from mor.ids import ActorId, CarrierCode, MarketLoadId, OrderId, ServiceCode, new_uuid7
 from mor.ledger.store import record_entry
 from mor.messaging.facts import (
     CheckoutSessionCompletedV1,
@@ -34,7 +34,7 @@ from mor.payments.attempts import read_attempt
 from mor.payments.transitions import AttemptState
 
 
-ACTOR = Actor(ActorKind.SYSTEM, "order_create")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("order_create"))
 
 
 async def _carrier(

@@ -27,6 +27,7 @@ from mor.ids import (
     OrderId,
     PaymentAttemptId,
     PspLineId,
+    PspPayoutId,
     SettlementPayoutId,
 )
 from mor.messaging import consumers
@@ -581,7 +582,7 @@ EXCEPTION_OF_FAULT = {
 
 @dataclass(frozen=True, kw_only=True)
 class _SettledLineRow:
-    id: str
+    id: PspLineId
     fault: str | None
     type: str
     reference: str
@@ -593,7 +594,7 @@ class _SettledLineRow:
 
 @dataclass(frozen=True, kw_only=True)
 class _BatchRow:
-    id: str
+    id: PspPayoutId
     fault: str | None
     booked: bool
     reconciliation: str | None

@@ -14,7 +14,7 @@ from psycopg.rows import class_row
 from mor.audit import Actor
 from mor.config import Environment
 from mor.db.connect import Connection
-from mor.ids import CountryCode, MerchantId, new_uuid7
+from mor.ids import ApiKeyId, CountryCode, MerchantId, new_uuid7
 from mor.merchants.records import (
     Authenticated,
     KeyEnv,
@@ -216,7 +216,7 @@ async def create_api_key(
 ) -> NewKey:
     """A new key for the merchant. Its text is returned once; only the
     SHA-256 of its secret is stored."""
-    key_id = _base32(rng.randbytes(KEY_ID_BYTES))
+    key_id = ApiKeyId(_base32(rng.randbytes(KEY_ID_BYTES)))
     secret = _base32(rng.randbytes(KEY_SECRET_BYTES))
     await conn.execute(
         """
@@ -235,7 +235,7 @@ async def create_api_key(
     return NewKey(key_id, f"{KEY_PREFIX}_{env.value}_{key_id}_{secret}")
 
 
-async def revoke_api_key(conn: Connection, key_id: str, now: datetime) -> bool:
+async def revoke_api_key(conn: Connection, key_id: ApiKeyId, now: datetime) -> bool:
     """False if there is no such active key."""
     return await has_row(
         conn,
@@ -275,7 +275,7 @@ async def authenticate(
     parts = authorization.removeprefix("Bearer ").strip().split("_")
     if len(parts) != 4 or parts[0] != KEY_PREFIX or parts[1] != env.value:
         return None
-    key_id = parts[2]
+    key_id = ApiKeyId(parts[2])
     secret = parts[3]
     async with conn.cursor(row_factory=class_row(_KeyRow)) as cur:
         await cur.execute(

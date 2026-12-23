@@ -9,7 +9,18 @@ from datetime import date
 from enum import StrEnum
 from fractions import Fraction
 
-from mor.ids import CarrierCode, CountryCode, GroupCode, HsCode, ServiceCode
+from mor.ids import (
+    CarrierCode,
+    CountryCode,
+    DutyVendorName,
+    GoodsCategory,
+    GroupCode,
+    HsCode,
+    RateCardCode,
+    ServiceCode,
+    TaxNumber,
+    ZoneCode,
+)
 from mor.money.amount import Money
 from mor.money.currency import Currency
 
@@ -103,7 +114,7 @@ class DutyMode(StrEnum):
 
 @dataclass(frozen=True)
 class Category:
-    category: str
+    category: GoodsCategory
     label: str
 
 
@@ -165,7 +176,7 @@ class Scope:
 class LandedRate:
     line_no: int  # the row in landed_rates.csv, 2 for the first
     scope: Scope
-    category: str | None  # None: every category
+    category: GoodsCategory | None  # None: every category
     charge: Charge
     collector: Collector
     band: Band
@@ -207,14 +218,16 @@ class HsRate:
 class DutySource:
     country: CountryCode
     mode: DutyMode
-    vendor: str | None  # the vendor's name (`zonos`); None exactly for own_only
+    vendor: (
+        DutyVendorName | None
+    )  # the vendor's name (`zonos`); None exactly for own_only
 
 
 @dataclass(frozen=True, kw_only=True)
 class Registration:
     country: CountryCode
     scheme: str
-    number: str
+    number: TaxNumber
     effective_from: date
 
 
@@ -331,7 +344,7 @@ class Service:
 
 @dataclass(frozen=True, kw_only=True)
 class RateCard:
-    code: str
+    code: RateCardCode
     service: ServiceCode
     currency: Currency
     effective_from: date | None
@@ -343,9 +356,9 @@ class RateCard:
 
 @dataclass(frozen=True, kw_only=True)
 class CardZone:
-    rate_card: str
+    rate_card: RateCardCode
     destination: CountryCode  # a country
-    zone: str
+    zone: ZoneCode
     status: ResearchStatus
 
 
@@ -354,8 +367,8 @@ class CardRate:
     """The price of one weight break in one zone, in the card's currency.
     With a maximum, the card gives a range: an estimate, not a price."""
 
-    rate_card: str
-    zone: str
+    rate_card: RateCardCode
+    zone: ZoneCode
     weight_kg: Fraction
     amount_minor: int
     amount_max_minor: int | None
@@ -365,7 +378,7 @@ class CardRate:
 class Surcharge:
     line_no: int  # the row in surcharges.csv
     service: ServiceCode
-    rate_card: str | None  # None: every card of the service
+    rate_card: RateCardCode | None  # None: every card of the service
     name: str
     basis: SurchargeBasis
     rate: Fraction | None  # for the percent bases, exact
@@ -392,7 +405,7 @@ class Transit:
 @dataclass(frozen=True, kw_only=True)
 class ServiceRestriction:
     service: ServiceCode
-    category: str
+    category: GoodsCategory
     rule: RestrictionRule
     status: ResearchStatus
 
@@ -404,7 +417,7 @@ class ShippingRoute:
 
     scope: Scope
     service: ServiceCode
-    rate_card: str | None  # set exactly when the source is own_table
+    rate_card: RateCardCode | None  # set exactly when the source is own_table
     source: PriceSource
     standing: Standing
 
@@ -412,7 +425,7 @@ class ShippingRoute:
 def route_key(route: ShippingRoute) -> str:
     """What names the option a route gives: the card, or the live service."""
     if route.rate_card is not None:
-        return route.rate_card
+        return str(route.rate_card)
     return f"live:{route.service}"
 
 

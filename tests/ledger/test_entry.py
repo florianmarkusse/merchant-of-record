@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from mor.audit import Actor, ActorKind
-from mor.ids import JournalKey, MerchantId, PspAccountId
+from mor.ids import ActorId, JournalKey, MerchantId, PspAccountId
 from mor.ledger.account import MerchantPayable, PspClearing
 from mor.ledger.entry import Line, UnbalancedEntry, build_entry, credit, debit
 from mor.money.amount import Money
@@ -13,7 +13,7 @@ from mor.money.currency import Currency
 
 
 NOW = datetime(2026, 11, 16, 9, 30, tzinfo=UTC)
-SYSTEM = Actor(ActorKind.SYSTEM, "test")
+SYSTEM = Actor(ActorKind.SYSTEM, ActorId("test"))
 CLEARING = PspClearing(PspAccountId(uuid.UUID(int=1)))
 MERCHANT = MerchantPayable(MerchantId(uuid.UUID(int=2)))
 

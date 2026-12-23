@@ -39,6 +39,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
+from mor.ids import ActorId
 from mor.public_ids import order_public_id, parse_shipment_id, shipment_public_id
 from mor.shipments.flow import (
     BookingRetried,
@@ -53,7 +54,7 @@ from mor.web.staff_layout import staff_page
 
 
 PAGE = "/staff/shipments"
-PERSON = Actor(ActorKind.STAFF, "staff-shipments-page")
+PERSON = Actor(ActorKind.STAFF, ActorId("staff-shipments-page"))
 SHOWN = 100
 
 

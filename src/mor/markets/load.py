@@ -23,6 +23,7 @@ from postgresql_kit.connection import transaction
 from mor.audit import Actor, ActorKind
 from mor.config import load_settings
 from mor.db.connect import Connection, connect
+from mor.ids import ActorId
 from mor.markets.changes import describe_changes
 from mor.markets.records import MarketSet
 from mor.markets.source import error_text, parse, read_texts
@@ -30,7 +31,7 @@ from mor.markets.store import Loaded, Unchanged, latest_load, load_market, read_
 
 
 MARKETS_DIR = Path(__file__).resolve().parents[3] / "docs" / "markets"
-LOADER = Actor(ActorKind.SYSTEM, "markets.load")
+LOADER = Actor(ActorKind.SYSTEM, ActorId("markets.load"))
 
 
 async def _git(directory: Path, *arguments: str) -> str | None:

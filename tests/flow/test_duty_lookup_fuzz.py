@@ -44,7 +44,7 @@ from mor.duties.lookups import (
     request_duty_rate,
 )
 from mor.duties.port import DutyProvider, RateQuestion
-from mor.ids import CountryCode, DutyLookupId, HsCode
+from mor.ids import ActorId, CountryCode, DutyLookupId, DutyVendorName, HsCode
 from mor.markets.source import parse
 from mor.markets.store import load_market
 from mor.messaging.delivery import Candidate
@@ -97,7 +97,7 @@ class _LookupCalls:
 
 
 T0 = RUN_START
-ACTOR = Actor(ActorKind.SYSTEM, "fuzz")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("fuzz"))
 QUESTIONS = (
     RateQuestion(CountryCode("TH"), CountryCode("VN"), HsCode("610910")),
     RateQuestion(CountryCode("TH"), CountryCode("CN"), HsCode("610910")),
@@ -162,7 +162,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
         async def step() -> DutyLookupId:
             async with await connect(TEST_URL) as conn, transaction(conn):
                 asked = await request_duty_rate(
-                    conn, "acme", question, ACTOR, self.now, self.rng
+                    conn, DutyVendorName("acme"), question, ACTOR, self.now, self.rng
                 )
             assert not isinstance(asked, NoVendorAccount)
             return asked
@@ -336,7 +336,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
             await load_market(conn, market, "fuzz", ACTOR, self.now, self.rng)
             await create_vendor_account(
                 conn,
-                "acme",
+                DutyVendorName("acme"),
                 DutyProvider.FAKE,
                 ProviderAccountKind.FAKE,
                 "http://mor/_fake/duty/acct",

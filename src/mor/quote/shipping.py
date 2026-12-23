@@ -41,7 +41,15 @@ from mor.carriers.records import (
     PriceQuestion,
     PriceState,
 )
-from mor.ids import CountryCode, GroupCode, ServiceCode, ShippingPriceLookupId
+from mor.ids import (
+    CountryCode,
+    GoodsCategory,
+    GroupCode,
+    RateCardCode,
+    ServiceCode,
+    ShippingPriceLookupId,
+    ZoneCode,
+)
 from mor.markets.changes import decimal_text, percent_text
 from mor.markets.fx import FxMissing, convert_minor
 from mor.markets.records import (
@@ -167,7 +175,7 @@ def offers(
     market: MarketSet,
     origin: CountryCode,
     destination: CountryCode,
-    categories: frozenset[str],
+    categories: frozenset[GoodsCategory],
     parcel: Parcel,
     line_count: int,
     goods_exact: Fraction,
@@ -259,7 +267,7 @@ def price_question(
 
 @dataclass(frozen=True)
 class OwnCardPrice:
-    rate_card: str
+    rate_card: RateCardCode
     exact: Fraction  # minor units of the currency asked for
 
 
@@ -276,7 +284,7 @@ def own_card_price(
     comparing a carrier's price with. Freight, the surcharges that always
     apply, and fuel; with no goods value and one line, so a surcharge on
     value counts as zero."""
-    codes: list[str] = []
+    codes: list[RateCardCode] = []
     for card in market.rate_cards:
         if card.service == service_code:
             codes.append(card.code)
@@ -336,7 +344,7 @@ def _offer(
     market: MarketSet,
     route: ShippingRoute,
     destination: CountryCode,
-    categories: frozenset[str],
+    categories: frozenset[GoodsCategory],
     parcel: Parcel,
     line_count: int,
     goods_exact: Fraction,
@@ -359,7 +367,7 @@ def _offer(
         restricted = _restriction(market, service.code, category)
         if restricted is not None:
             return NotOffered(code, NotOfferedReason.CATEGORY_RESTRICTED, restricted)
-    zone = _zone(market, code, destination)
+    zone = _zone(market, card.code, destination)
     if zone is None:
         return NotOffered(code, NotOfferedReason.NO_ZONE, str(destination))
     if zone.status not in USABLE_STATUSES:
@@ -368,7 +376,7 @@ def _offer(
     if service.max_weight_kg is not None and chargeable > service.max_weight_kg:
         detail = f"{_kg(chargeable)} kg over the service's {_kg(service.max_weight_kg)}"
         return NotOffered(code, NotOfferedReason.OVER_WEIGHT, detail)
-    rate = _weight_break(market, code, zone.zone, chargeable)
+    rate = _weight_break(market, card.code, zone.zone, chargeable)
     if rate is None:
         detail = f"{_kg(chargeable)} kg above the card's last weight break"
         return NotOffered(code, NotOfferedReason.OVER_WEIGHT, detail)
@@ -485,7 +493,7 @@ def _live_offer(
     market: MarketSet,
     route: ShippingRoute,
     destination: CountryCode,
-    categories: frozenset[str],
+    categories: frozenset[GoodsCategory],
     parcel: Parcel,
     currency: Currency,
     prices: dict[PriceQuestion, PriceHeld],
@@ -707,17 +715,17 @@ def _fuel_rate(card: RateCard, row: Surcharge | None) -> Fraction | NotOffered:
             return Fraction(0)
         case CardFuel.UNKNOWN:
             return NotOffered(
-                card.code, NotOfferedReason.FUEL_UNKNOWN, "the card does not say"
+                str(card.code), NotOfferedReason.FUEL_UNKNOWN, "the card does not say"
             )
         case CardFuel.EXTRA:
             pass
     if row is None:
         return NotOffered(
-            card.code, NotOfferedReason.FUEL_UNKNOWN, "no fuel row for the service"
+            str(card.code), NotOfferedReason.FUEL_UNKNOWN, "no fuel row for the service"
         )
     if row.status not in USABLE_STATUSES or row.rate is None:
         detail = f"fuel is {row.status.value} (surcharges.csv line {row.line_no})"
-        return NotOffered(card.code, NotOfferedReason.FUEL_UNKNOWN, detail)
+        return NotOffered(str(card.code), NotOfferedReason.FUEL_UNKNOWN, detail)
     return row.rate
 
 
@@ -803,7 +811,9 @@ def _at_least(value: Fraction, minimum: Fraction | None, how: str) -> _Taken:
     return _Taken(value, how)
 
 
-def _restriction(market: MarketSet, service: ServiceCode, category: str) -> str | None:
+def _restriction(
+    market: MarketSet, service: ServiceCode, category: GoodsCategory
+) -> str | None:
     """Why the service may not carry the category, or None. A row that is
     not a confirmed `allowed` keeps the service out (Q1)."""
     for row in market.restrictions:
@@ -826,7 +836,7 @@ def _card_dates(card: RateCard) -> str:
     return f"from {card.effective_from or 'any day'} to {card.effective_to or 'open'}"
 
 
-def _card(market: MarketSet, code: str) -> RateCard:
+def _card(market: MarketSet, code: RateCardCode) -> RateCard:
     for card in market.rate_cards:
         if card.code == code:
             return card
@@ -840,7 +850,9 @@ def _service(market: MarketSet, code: ServiceCode) -> Service:
     raise AssertionError(f"card of unknown service {code}: the loader checks this")
 
 
-def _zone(market: MarketSet, card: str, destination: CountryCode) -> CardZone | None:
+def _zone(
+    market: MarketSet, card: RateCardCode, destination: CountryCode
+) -> CardZone | None:
     for zone in market.zones:
         if zone.rate_card == card and zone.destination == destination:
             return zone
@@ -848,7 +860,7 @@ def _zone(market: MarketSet, card: str, destination: CountryCode) -> CardZone | 
 
 
 def _weight_break(
-    market: MarketSet, card: str, zone: str, chargeable: Fraction
+    market: MarketSet, card: RateCardCode, zone: ZoneCode, chargeable: Fraction
 ) -> CardRate | None:
     """The card's smallest weight break at or above the chargeable weight."""
     best: CardRate | None = None

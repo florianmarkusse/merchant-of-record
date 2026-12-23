@@ -10,7 +10,7 @@ from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
-from mor.ids import ProbeId
+from mor.ids import ActorId, ProbeId
 from mor.messaging.facts import ProbeStartedV1
 from mor.messaging.store import append_fact
 from mor.probe.flow import start_probe
@@ -18,7 +18,7 @@ from tests.helpers import empty_tables
 
 
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
-CLI = Actor(ActorKind.SYSTEM, "test")
+CLI = Actor(ActorKind.SYSTEM, ActorId("test"))
 
 
 async def _digests(url: str) -> list[TableDigest]:

@@ -45,6 +45,7 @@ from mor.echo.port import (
     Sent,
 )
 from mor.echo.records import EchoJobState, EchoOperation
+from mor.ids import ActorId
 from mor.messaging.facts import (
     EchoJobEchoedV1,
     EchoJobNeedsPersonV1,
@@ -57,7 +58,7 @@ from mor.provider_accounts import ProviderAccountKind
 from mor.vendor_failures import OutcomeUnknown, Unavailable
 
 
-ACTOR = Actor(ActorKind.SYSTEM, "echo_send")
+ACTOR = Actor(ActorKind.SYSTEM, ActorId("echo_send"))
 
 
 # --- calls: what prepare asks for, and call carries out -------------------

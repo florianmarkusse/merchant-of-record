@@ -260,7 +260,7 @@ class LinesPage:
     the next page, None on an empty page; `has_more` says one follows."""
 
     body: bytes
-    last_line_id: str | None
+    last_line_id: PspLineId | None
     has_more: bool
 
 
