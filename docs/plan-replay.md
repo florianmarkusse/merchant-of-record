@@ -10,20 +10,26 @@ and `postgresql.md`, Parallel Runs; this is how they are met here.
 
 The serial part is built, its ids and tokens drawn too (the echo flow's are
 not), and so is its check. The scheduler is built
-in the conventions, and three runs are on it: two workers on the probe flow
+in the conventions, and four runs are on it: two workers on the probe flow
 (`tests/concurrent/test_probe_runs.py`), shipments with tracking
-(`tests/concurrent/test_shipment_runs.py`) and settlement with the bank
-(`tests/concurrent/test_settlement_runs.py`). So are the payment fuzzer's double
+(`tests/concurrent/test_shipment_runs.py`), settlement with the bank
+(`tests/concurrent/test_settlement_runs.py`) and payments
+(`tests/concurrent/test_payment_runs.py`). So are the payment fuzzer's double
 submit and the short races beside their flow's tests (`tests/races.py`).
 Nothing is deployed; there is no server.
 
-**Next: step 2, the payment run.** It waits on nothing, and no decision is
+**Next: step 3, the order run.** It waits on nothing, and no decision is
 open. Before starting, read the last soak (`~/.local/state/mor-soak/logs`): what
 to look for in the first one on the current `main`, `shipment-runs` above all,
 is in `plan-conventions.md`, Where this stands. No full soak has
 run `settlement-runs` yet: 50 runs took 1.6 s each (23-Dec-2026), so its 500
 should take about 14 of its 60 minutes, less than the estimate in
 `deploy/soak.toml`. Look at its reach too, which has its floor from 500 runs on.
+Nor has one run `payment-runs`: its rarest milestones, "a buyer answered a payment
+that was over" and "the psp's news beat the create's answer", were reached by 3%
+and 4% of 150 runs (23-Dec-2026). The serial fuzzers check since then that each
+attempt moves once (`check_each_attempt_moves_once`): a failure of it in
+`payment-flow`, `order-flow` or `settlement-flow` is a finding about the flow.
 
 ## Where replay falls short today
 
@@ -154,6 +160,20 @@ a raise in a worker):
   seeds. Whether the locks on its lines make up for it is not known.
 - 210 runs of the code as it is found nothing.
 
+For the payment run (planted 23-Dec-2026, 40 seeds each):
+
+- The attempt's lock dropped (`lock_attempt`): 21. A cancel that trusts the state
+  it read before the lock: 14. Both only since `check_each_attempt_moves_once`:
+  before it neither was found, as the order's unique key hides a second capture.
+- The session's lock dropped (`lock_session`): 27, and none before a buyer pressed
+  in two tabs at once, as the driver alone is never two requests.
+- An earlier attempt's end not told from the newest's (`end_payment`): 23. The
+  effect's advisory lock dropped: all 40. Both before those two changes.
+- An attempt and its session locked in opposite orders: a deadlock in 2.
+- Two seeds of each but the third line's were run twice: the same steps and the
+  same failure each time.
+- 190 runs of the code as it is found nothing.
+
 ## Costs
 
 - A run is slower: statements no longer overlap. One at a time with real
@@ -184,7 +204,22 @@ Done.
 Tier: standard — the settlement run's pattern; escalate if a run finds a bug
 the pattern did not expect.
 
-With a soak target of its own. What the settlement run taught:
+Built in `tests/concurrent/test_payment_runs.py`.
+
+Done.
+
+### 3. Order
+Tier: standard — as step 2.
+
+With a soak target of its own. The payment run already takes payments up to the
+invoice, with the same consumers crashed and met again, so first say what this run
+adds: start as the serial machine does (`tests/flow/test_order_flow_fuzz.py`),
+every payment approved, and make many orders and invoices due at once, over one
+invoice series. Its drained check (each session completed with one order and one
+invoice, or its attempt with a person) is that machine's own. Locks to plant
+against: the invoice series' and the order's (`lock_order`).
+
+What the settlement and payment runs taught:
 
 - The actions drivers share are in `tests/concurrent/actions.py`.
 - First print what each driver action sees. A flow whose work is one chain of
@@ -196,8 +231,13 @@ With a soak target of its own. What the settlement run taught:
 - A model kept by the driver is behind the database until the request is
   answered, as closing a connection is a turn: the monitor allows for what is
   being sent.
-
-### 3. Order
-Tier: standard — as step 2.
-
-With a soak target of its own.
+- Plant a dropped lock before trusting a green run. If it is not found, ask first
+  whether a rule would see the damage (a unique key or `ON CONFLICT` may hide it),
+  then whether two tasks ever want that lock at once.
+- Two requests of people at once are tasks of their own, spawned through
+  `scheduler.tasks` (`_press_in_two_tabs`).
+- What must happen while a vendor's answer is on its way waits with `idle`, and the
+  run counts that answer as news (`_told`): looking every turn missed it.
+- A sweep of seeds beside each other: `pytest -n` with at most six workers on one
+  cluster, whose 100 connections ten used up; a planted bug in a copy of the tree,
+  which has a cluster of its own.
