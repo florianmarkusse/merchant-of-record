@@ -13,11 +13,10 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 5b are done and on `main`, here and in the conventions.
+Steps 1 to 5c are done and on `main`, here and in the conventions.
 
-**Next: step 5c.** It waits on nothing. Steps 5a to 5c come before 6b step 3, so
-that 6b is written under the rules; the rest runs beside the slices. One
-decision is open: D4 blocks step 16.
+**Next: step 6a.** It waits on nothing. What 6b step 3 needed from this plan is
+done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
 replay target (logs: `~/.local/state/mor-soak/logs`), and every milestone is
@@ -29,7 +28,12 @@ That soak ran `shipment-runs` with every turn drawn. No soak has run it with
 the seed as its only draw (`41a10b2`). In the first that does (the timer runs
 one on `main` each night at 02:00 CET) it should take about 17 of its 40
 minutes; look at its reach of "an extra label's event kept unmatched", the
-rarest there (0.8% of 500 runs before, floor 0.5%). It does not block step 5c.
+rarest there (0.8% of 500 runs before, floor 0.5%).
+
+No soak has run `payment-flow` with its double submit on the scheduler either.
+Over three seeds of 150 examples (23-Dec-2026) it took 5% longer, and
+`payment_captured` was reached by 6% of runs, 10% before; look at that and at
+`payment_needs_person`. Neither soak blocks step 6a.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -59,7 +63,8 @@ lasting rules are in `AGENTS.md`.
   --config ~/Desktop/conventions/ast-grep/candidates/sgconfig.yml src tests
   tests_browser scripts`, which leaves out no entry point and no `ignores`.
 - A planted bug a Hypothesis run finds takes up to five minutes a seed, spent
-  shrinking it: run the seeds in the background, one command each.
+  shrinking it: in the copy, leave `Phase.shrink` out of the test's phases, and a
+  find ends in seconds. A run cut off by a time limit says nothing.
 - Reach is compared over three seeds or more (`--hypothesis-seed`), old tree
   beside new: one more draw shifts a seed's whole stream.
 - A fuzzer that misses a planted bug is first asked whether its runs reach the
@@ -196,25 +201,17 @@ webhook. The cluster runs with `scheduler_reports_deadlocks`.
 Done.
 
 ### 5c. The other races
-Tier: standard — 5b's pattern; escalate if one needs the scheduler changed.
 
-11 places in 8 test files (`one-task-at-a-time`): three in
-`tests/flow/test_concurrent_workers.py`, two in `tests/messaging/test_wake.py`,
-one in each other, the payment fuzzer's double submit among them. A race of two
-web requests takes the scheduler's connections through `tests.helpers.wire`
-(`open_connection`, `open_at_fakes`), as `tests/concurrent/run.py` does; a
-short one draws each turn, as `tests/concurrent/test_probe_runs.py` does. The
-cluster reports no deadlock any more, so until a race is
-converted one that deadlocks hangs. Each goes onto the scheduler or
-becomes a two-connection test that waits on `pg_blocking_pids`, as
-`tests/db/test_newest.py` does. `test_many_workers_finish_every_probe_once`
-checks what `tests/concurrent/test_probe_runs.py` now does on the scheduler,
-so it can go. The fixed sleeps in `test_wake.py` and
-`test_quote_concurrency.py` become waits on a condition here too.
+`tests/races.py` holds the two forms. Steps that open connections of their own
+go onto the scheduler (`run_race`): the invoice workers, requests with one
+idempotency key, the double press on the page, and the payment fuzzer's double
+submit, each turn drawn. Steps that take a connection hold the first open until
+PostgreSQL says the second waits (`second_waits`, `until_blocked`). The echo
+workers run on plain `Tasks` until 6c, since echo's fake opens its own
+connections. On: `waits-through-tasks`; no file is left under
+`one-task-at-a-time`.
 
-Switch on: `waits-through-tasks` (0 left).
-Removes: every `one-task-at-a-time` entry the scheduler does not need.
-Done when: full checks pass with it on.
+Done.
 
 ### 6a. HTML through `html-builder`: the pattern
 Tier: heavy — a shared package, and the first step of a conversion.
@@ -275,8 +272,10 @@ Tier: standard — four rules, each a local fix over a few sites.
   the child, and a child that fails raises. `plan-payments.md` §6 names the
   thread and changes with it.
   `thread_audit_allowed` names `mypy` (`typed_checks/scan.py`).
-- `sleep-only-at-entry-points` (11): `fakes/hang.py` takes its sleeper from
-  `serve.py`; the tests wait on a condition. What 5b and 5c left is here.
+- `sleep-only-at-entry-points` (6): `fakes/hang.py` takes its sleeper from
+  `serve.py`. The other five pause between two looks at a condition another
+  process brings about: `tests/races.py`, `test_wake.py` (2), `helpers.crash`
+  and the browser suite's start.
 - `environment-only-at-entry-points` (21, all tests): `tests/conftest.py`
   reads the environment once; the fuzzers' `finish` calls, `cluster.py` and
   the concurrent runs take it as an argument.

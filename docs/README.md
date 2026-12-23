@@ -5,7 +5,7 @@ describe the design as it is now: when something changes, the plan it
 changes is rewritten and the decisions it overturns are updated, never
 amended by a newer page. Git holds the history.
 
-Status as of 22-Dec-2026.
+Status as of 23-Dec-2026.
 
 ## Built
 
@@ -29,11 +29,9 @@ The checks that run after every change (ruff, pyright strict, vulture,
 
 Slice 5 is done, 6a is built and 6b is being built.
 
-First, before 6b step 3: **the shared conventions**
-(`plan-conventions.md`), step 5c: the other races go onto the scheduler for
-parallel runs (`plan-replay.md`), which the probe flow and the shipment run
-are on. 6b's remaining steps are then written under
-these rules. The plan's steps from 6a on run beside the slices.
+Beside the slices: **the shared conventions** (`plan-conventions.md`), from
+step 6a on. What had to come before 6b step 3 is done: every race but echo's
+is on the scheduler for parallel runs (`plan-replay.md`) or pinned.
 
 With the scheduler, the **concurrent flow runs** go on
 (`plan-architecture.md` §10, layer 3, `tests/concurrent/`). They show what
