@@ -3,7 +3,7 @@
 
     python3 scripts/htpy_codemod.py src/mor/web/order_html.py …
 
-Transitional (docs/plan-conventions.md, steps 6b and 6d): it goes with the
+Transitional (docs/plan-conventions.md, steps 6b to 6e): it goes with the
 last import of `htpy`.
 
 Before a run, rename each local it names: one spelled like an element would

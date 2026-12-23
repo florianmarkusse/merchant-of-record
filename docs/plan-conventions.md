@@ -13,9 +13,11 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 5c are done and on `main`, here and in the conventions.
+Steps 1 to 6a are done and on `main`. The buyer, order and invoice pages are on
+`html-builder`; the staff pages, the sandbox, the fakes and the markets script
+are still on `htpy`.
 
-**Next: step 6a.** It waits on nothing. What 6b step 3 needed from this plan is
+**Next: step 6b.** It waits on nothing. What 6b step 3 needed from this plan is
 done; the rest runs beside the slices. One decision is open: D4 blocks step 16.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
@@ -33,7 +35,7 @@ rarest there (0.8% of 500 runs before, floor 0.5%).
 No soak has run `payment-flow` with its double submit on the scheduler either.
 Over three seeds of 150 examples (23-Dec-2026) it took 5% longer, and
 `payment_captured` was reached by 6% of runs, 10% before; look at that and at
-`payment_needs_person`. Neither soak blocks step 6a.
+`payment_needs_person`. Neither soak blocks step 6b.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
@@ -50,6 +52,9 @@ lasting rules are in `AGENTS.md`.
 - A step is a session of its own, ending with `/handoff`.
 - A check goes on in the step that converts what it covers. Files the step
   leaves failing go into that rule's `ignores`, which then only shrinks.
+- `agent_hook.py` called by hand names its command (`checks`, `ruff`): without
+  one it waits for a hook's JSON on stdin and never ends. Piped into `tail`, its
+  exit code is lost: `set -o pipefail`, or read its last line.
 - The echo flow (`src/mor/echo/`, `src/mor/fakes/echo.py`, its tests) goes
   into every such list and is not converted: 6c removes it, and its entries
   with it. It has to pass the suite throughout.
@@ -214,31 +219,57 @@ connections. On: `waits-through-tasks`; no file is left under
 Done.
 
 ### 6a. HTML through `html-builder`: the pattern
-Tier: heavy — a shared package, and the first step of a conversion.
-
-About 1,060 `htpy` calls in 15 files under `src/`, and 473 in
-`scripts/markets.py`. See what `htpy` gives these pages that `html-builder`
-lacks; a gap is closed in `html-builder`. Take it as an editable path while
-nothing is deployed, and convert `web/qr.py` and `web/staff_layout.py`.
-
-Switch on: `html-response-takes-html-markup` (26), the files left in
-`ignores`.
-Done when: both files are converted and the browser suite passes.
+Done.
 
 ### 6b. HTML: the staff pages
-Tier: light — 6a's pattern, about 740 calls; a codemod where shapes repeat.
+Tier: light — 6a's pattern, about 680 uses of `htpy`, by the codemod.
 
-`staff_*.py` and `sandbox.py`. Split again if a session cannot hold them.
+`staff_layout.py` and the eight staff pages it frames go in one change: the
+two libraries escape each other's markup, so a frame and its content convert
+together. Then `sandbox.py`, a page of its own. Split there if a session
+cannot hold both.
 
-Done when: none of them imports `htpy`.
+- `scripts/htpy_codemod.py` does the elements; its docstring says what is
+  done by hand before and after. It has been tried on every file left and
+  each result compiles.
+- The locals to rename first are named after an element: `table`, `form`,
+  `label`, `option`, `legend`, `span`, `title`, `script`, `body`.
+- Render every state of the pages from made-up records before and after, and
+  compare the two parsed, not as text: `html-builder` writes `<br />` and
+  `<path />`, and leaves quotes in text alone, where `htpy` writes `<br>`,
+  `<path></path>` and `&#39;` (`test_staff_markets.py` asserts one `&#39;`).
+- A `True` or `False` among the children is dropped by `htpy` and printed by
+  `html-builder`; none was found, and pyright does not refuse one.
 
-### 6d. HTML: buyer pages, invoice, fakes, the markets script
-Tier: light — 6a's pattern, about 295 calls, and 473 in the script.
+Done when: none of them imports `htpy`, and of `html-response-takes-html-markup`'s
+`ignores` only `fakes/psp.py` is left.
 
-With the last import, `htpy` leaves `pyproject.toml`, and the conventions'
-allowed list once no other project uses it.
+### 6d. HTML: the fakes
+Tier: light — 6a's pattern, about 60 uses in `fakes/psp.py` and `fakes/carrier.py`.
 
-Done when: no file imports `htpy` and the invoice PDF looks the same.
+Six of `psp.py`'s nine findings are plain sentences sent as HTML; the rule's
+message says what they become. The carrier's label and invoice go to WeasyPrint:
+compare the PDFs' bytes, which are the same from run to run.
+
+Done when: no file under `src/` imports `htpy`, and
+`html-response-takes-html-markup` has no `ignores`.
+
+### 6e. HTML: the markets script
+Tier: heavy — a shared package gets an element, then 6a's pattern, 450 uses.
+
+`scripts/markets.py` writes one self-contained file, so its CSS is inline, and
+`html-builder` has no `style`. Decided: add it there, in a borrowed worktree of
+the conventions (`planning.md`, Borrowing the Conventions). Still to design: a
+browser reads CSS unescaped, so the element cannot escape it, and has to say
+what it does with text that would close the tag. news-check's two report pages
+build theirs with `Html(...)` for want of one. The projects that vendor
+`html-builder` need its new wheel.
+
+The script's own dependencies (its PEP 723 header) name `htpy` too. With this
+last import, `htpy` leaves `pyproject.toml`, `scripts/htpy_codemod.py` goes, and
+the conventions' allowed list drops `htpy`.
+
+Done when: no file imports `htpy` and `docs/markets.html` looks the same.
 
 ### 7. The fakes are dev stand-ins
 Tier: standard — the renames of D1, and their `ignores` with them.

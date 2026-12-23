@@ -172,7 +172,7 @@ routes-in-route-table = ["src/mor/fakes/*.py"]
 # pytest exports no public type for its capture manager, which the run lock
 # narrows to so its waiting message reaches the terminal.
 allowed-imports = ["tests/cluster.py"]
-# Pages still built with htpy (docs/plan-conventions.md, steps 6b and 6d).
+# Pages still built with htpy (docs/plan-conventions.md, steps 6b to 6e).
 html-response-takes-html-markup = [
     "src/mor/fakes/psp.py",
     "src/mor/web/sandbox.py",
