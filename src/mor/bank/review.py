@@ -1,4 +1,4 @@
-"""What a person reviews of our bank accounts (docs/plan-payments.md §7,
+"""What a person reviews of our bank accounts (docs/design-payments.md §7,
 the bank statement): per account its `bank` balance beside the bank's own,
 what sits in suspense, and its entries, unmatched ones first with the
 payouts a person may link them to.

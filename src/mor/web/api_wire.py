@@ -1,5 +1,5 @@
-"""The merchant API's wire format (plan-merchant-surfaces §4;
-docs/plan-quote.md §5, 4d-1): what is decoded at the edge, what is sent
+"""The merchant API's wire format (design-merchant-surfaces §4;
+docs/design-quote.md §5, 4d-1): what is decoded at the edge, what is sent
 back, and the one error shape.
 
 Every body is decoded by msgspec into a frozen record with its limits
@@ -108,7 +108,7 @@ class SessionIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only
     return_url: Url
     cancel_url: Url
     merchant_reference: Annotated[str, Meta(min_length=1, max_length=200)] | None = None
-    # Where the buyer lands once paid (docs/plan-payments.md §6).
+    # Where the buyer lands once paid (docs/design-payments.md §6).
     after_payment: Literal["our_page", "merchant_page"] = "our_page"
 
 
@@ -541,7 +541,7 @@ def _lines_out(sold: tuple[SoldLine, ...]) -> list[LineOut]:
     return lines
 
 
-# --- orders and the merchant (docs/plan-payments.md §6) -------------------------
+# --- orders and the merchant (docs/design-payments.md §6) -------------------------
 
 
 class ShippingOut(

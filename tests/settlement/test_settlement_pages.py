@@ -1,5 +1,5 @@
-"""The Settlement staff pages and the sandbox's cut (docs/plan-payments.md
-§7.1, docs/plan-payments.md §7): a request in, the page
+"""The Settlement staff pages and the sandbox's cut (docs/design-payments.md
+§7.1, docs/design-payments.md §7): a request in, the page
 and the rows out. Every merchant, buyer and
 address here is made up."""
 

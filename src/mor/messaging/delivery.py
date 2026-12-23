@@ -1,7 +1,7 @@
 """One delivery: one fact for one consumer. `Candidate` identifies a delivery
 with this project's typed enums, and `run_steps` binds the HTTP client and
 environment around `messaging_kit.postgresql.run_steps` so no row lock can be
-held across a vendor call (plan-messaging.md §6)."""
+held across a vendor call (design-messaging.md §6)."""
 
 import random
 import uuid

@@ -1,4 +1,4 @@
-"""The quote with a service priced live by its carrier (docs/plan-quote.md
+"""The quote with a service priced live by its carrier (docs/design-quote.md
 §4, 4c-2), on the synthetic set of `tests/quote/fixtures.py` with the
 express service routed `carrier_api`: the quote waits for a usable price,
 then charges every part the carrier gave, and keeps the duty-paid fee,

@@ -1,5 +1,5 @@
 """Paying a quote through the buyer's page and the fake PSP
-(docs/plan-payments.md §4, §5): a request in, the page, the rows, the
+(docs/design-payments.md §4, §5): a request in, the page, the rows, the
 ledger and what the PSP did out. Every merchant, buyer and address here is
 made up."""
 

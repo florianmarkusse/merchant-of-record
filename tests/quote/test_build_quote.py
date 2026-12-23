@@ -1,4 +1,4 @@
-"""The quote for one order (docs/plan-quote.md §4, 4c-1), on the synthetic
+"""The quote for one order (docs/design-quote.md §4, 4c-1), on the synthetic
 shipping set of `tests/quote/fixtures.py`: one option per routed card,
 each with its full total; the parts sum to it, every part is rounded by
 its named mode, and a card is left out with its reason."""

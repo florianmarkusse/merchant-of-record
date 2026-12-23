@@ -1,6 +1,6 @@
 """What a quote reads besides the market data: the vendor lookups and
 carrier prices we hold for its questions, and asking for what is missing
-(docs/plan-quote.md §4 and §5). Asking only writes rows and facts; the
+(docs/design-quote.md §4 and §5). Asking only writes rows and facts; the
 worker makes the calls, so no handler calls a vendor."""
 
 import random

@@ -1,4 +1,4 @@
-"""Pure properties of payments (docs/plan-payments.md §8): the attempt's
+"""Pure properties of payments (docs/design-payments.md §8): the attempt's
 transition table answers every pair and only moves forward; the capture
 entry balances per currency and pays the merchant exactly its prices; the
 fake PSP's amounts round-trip, or are refused when not whole in ours; an

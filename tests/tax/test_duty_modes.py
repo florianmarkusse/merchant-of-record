@@ -1,5 +1,5 @@
 """Who decides a rate per HS code: our rows, the vendor, or our rows first
-(docs/plan-quote.md §3, 4b-2), on small synthetic market sets and lookups
+(docs/design-quote.md §3, 4b-2), on small synthetic market sets and lookups
 built in the test."""
 
 import uuid

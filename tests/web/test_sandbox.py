@@ -1,4 +1,4 @@
-"""The test setup's page (docs/plan-test-setup.md §4), through our app and
+"""The test setup's page (docs/design-test-setup.md §4), through our app and
 the fake in-process: the page shows the seeded accounts, each button does
 its work and comes back to the page, and a cross-site POST is refused."""
 

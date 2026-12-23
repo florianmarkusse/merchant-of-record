@@ -1,4 +1,4 @@
-"""Properties of the merchant API's edge and estimates (docs/plan-quote.md
+"""Properties of the merchant API's edge and estimates (docs/design-quote.md
 §5, 4d-1):
 
 - any bytes decode to a request record or an `invalid_request` error,

@@ -1,4 +1,4 @@
-"""Merchants and their API keys (docs/plan-quote.md §5, 4d-1)."""
+"""Merchants and their API keys (docs/design-quote.md §5, 4d-1)."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,7 +12,7 @@ DEFAULT_DAILY_VENDOR_ASKS = 100  # decided 19-Nov-2026
 
 class KybState(StrEnum):
     """Ours, never the merchant's: only `approved` may take a new payment
-    (docs/plan-payments.md §6). Matches the `merchant_kyb_state` enum
+    (docs/design-payments.md §6). Matches the `merchant_kyb_state` enum
     type."""
 
     PENDING = "pending"

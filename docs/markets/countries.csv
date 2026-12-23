@@ -11,7 +11,7 @@ AQ,ATA,Antarctica,Antarctica,,,,not_assessed,
 AR,ARG,Argentina,Argentina,Americas,South America,ARS,not_assessed,
 AS,ASM,American Samoa,American Samoa,Oceania,Polynesia,USD,not_assessed,
 AT,AUT,Austria,Austria,Europe,Western Europe,EUR,conditional,"EU product-safety representative and packaging registrations (DE before the first parcel; textile EPR in FR, NL)"
-AU,AUS,Australia,Australia,Oceania,Australia and New Zealand,AUD,open,plan-logistics.md §3 (draft)
+AU,AUS,Australia,Australia,Oceania,Australia and New Zealand,AUD,open,design-logistics.md §3 (draft)
 AW,ABW,Aruba,Aruba,Americas,Caribbean,AWG,not_assessed,
 AX,ALA,Åland Islands,Åland Islands,Europe,Northern Europe,EUR,not_assessed,
 AZ,AZE,Azerbaijan,Azerbaijan,Asia,Western Asia,AZN,not_assessed,
@@ -36,18 +36,18 @@ BV,BVT,Bouvet Island,Bouvet Island,Americas,South America,NOK,not_assessed,
 BW,BWA,Botswana,Botswana,Africa,Southern Africa,BWP,not_assessed,
 BY,BLR,Belarus,Belarus,Europe,Eastern Europe,BYN,not_assessed,
 BZ,BLZ,Belize,Belize,Americas,Central America,BZD,not_assessed,
-CA,CAN,Canada,Canada,Americas,Northern America,CAD,open,plan-logistics.md §3 (draft)
+CA,CAN,Canada,Canada,Americas,Northern America,CAD,open,design-logistics.md §3 (draft)
 CC,CCK,Cocos Islands,Cocos (Keeling) Islands,Oceania,Australia and New Zealand,AUD,not_assessed,
 CD,COD,Congo - Kinshasa,Democratic Republic of the Congo,Africa,Middle Africa,CDF,not_assessed,
 CF,CAF,Central African Republic,Central African Republic,Africa,Middle Africa,XAF,not_assessed,
 CG,COG,Congo - Brazzaville,Congo,Africa,Middle Africa,XAF,not_assessed,
-CH,CHE,Switzerland,Switzerland,Europe,Western Europe,CHF,open,plan-logistics.md §3 (draft)
+CH,CHE,Switzerland,Switzerland,Europe,Western Europe,CHF,open,design-logistics.md §3 (draft)
 CI,CIV,Côte d’Ivoire,Ivory Coast,Africa,Western Africa,XOF,not_assessed,
 CK,COK,Cook Islands,Cook Islands,Oceania,Polynesia,NZD,not_assessed,
 CL,CHL,Chile,Chile,Americas,South America,CLP,closed,"seller registration needed, later"
 CM,CMR,Cameroon,Cameroon,Africa,Middle Africa,XAF,not_assessed,
 CN,CHN,China,China,Asia,Eastern Asia,CNY,closed,local importer or partner needed
-CO,COL,Colombia,Colombia,Americas,South America,COP,undecided,"researched, not placed in plan-logistics.md §3"
+CO,COL,Colombia,Colombia,Americas,South America,COP,undecided,"researched, not placed in design-logistics.md §3"
 CR,CRI,Costa Rica,Costa Rica,Americas,Central America,CRC,not_assessed,
 CU,CUB,Cuba,Cuba,Americas,Caribbean,CUP,closed,comprehensively sanctioned
 CV,CPV,Cape Verde,Cabo Verde,Africa,Western Africa,CVE,not_assessed,
@@ -93,7 +93,7 @@ GT,GTM,Guatemala,Guatemala,Americas,Central America,GTQ,not_assessed,
 GU,GUM,Guam,Guam,Oceania,Micronesia,USD,not_assessed,
 GW,GNB,Guinea-Bissau,Guinea-Bissau,Africa,Western Africa,XOF,not_assessed,
 GY,GUY,Guyana,Guyana,Americas,South America,GYD,not_assessed,
-HK,HKG,Hong Kong,"China, Hong Kong Special Administrative Region",Asia,Eastern Asia,HKD,open,plan-logistics.md §3 (draft)
+HK,HKG,Hong Kong,"China, Hong Kong Special Administrative Region",Asia,Eastern Asia,HKD,open,design-logistics.md §3 (draft)
 HM,HMD,Heard & McDonald Islands,Heard Island and McDonald Islands,Oceania,Australia and New Zealand,AUD,not_assessed,
 HN,HND,Honduras,Honduras,Americas,Central America,HNL,not_assessed,
 HR,HRV,Croatia,Croatia,Europe,Southern Europe,EUR,conditional,"EU product-safety representative and packaging registrations (DE before the first parcel; textile EPR in FR, NL)"
@@ -112,19 +112,19 @@ IT,ITA,Italy,Italy,Europe,Southern Europe,EUR,conditional,"EU product-safety rep
 JE,JEY,Jersey,Jersey,Europe,Northern Europe,GBP,not_assessed,
 JM,JAM,Jamaica,Jamaica,Americas,Caribbean,JMD,not_assessed,
 JO,JOR,Jordan,Jordan,Asia,Western Asia,JOD,not_assessed,
-JP,JPN,Japan,Japan,Asia,Eastern Asia,JPY,open,plan-logistics.md §3 (draft)
+JP,JPN,Japan,Japan,Asia,Eastern Asia,JPY,open,design-logistics.md §3 (draft)
 KE,KEN,Kenya,Kenya,Africa,Eastern Africa,KES,not_assessed,
 KG,KGZ,Kyrgyzstan,Kyrgyzstan,Asia,Central Asia,KGS,not_assessed,
-KH,KHM,Cambodia,Cambodia,Asia,South-eastern Asia,KHR,open,plan-logistics.md §3 (draft)
+KH,KHM,Cambodia,Cambodia,Asia,South-eastern Asia,KHR,open,design-logistics.md §3 (draft)
 KI,KIR,Kiribati,Kiribati,Oceania,Micronesia,AUD,not_assessed,
 KM,COM,Comoros,Comoros,Africa,Eastern Africa,KMF,not_assessed,
 KN,KNA,St. Kitts & Nevis,Saint Kitts and Nevis,Americas,Caribbean,XCD,not_assessed,
 KP,PRK,North Korea,Democratic People's Republic of Korea,Asia,Eastern Asia,KPW,closed,comprehensively sanctioned
-KR,KOR,South Korea,Republic of Korea,Asia,Eastern Asia,KRW,open,plan-logistics.md §3 (draft)
+KR,KOR,South Korea,Republic of Korea,Asia,Eastern Asia,KRW,open,design-logistics.md §3 (draft)
 KW,KWT,Kuwait,Kuwait,Asia,Western Asia,KWD,not_assessed,
 KY,CYM,Cayman Islands,Cayman Islands,Americas,Caribbean,KYD,not_assessed,
 KZ,KAZ,Kazakhstan,Kazakhstan,Asia,Central Asia,KZT,not_assessed,
-LA,LAO,Laos,Lao People's Democratic Republic,Asia,South-eastern Asia,LAK,open,plan-logistics.md §3 (draft)
+LA,LAO,Laos,Lao People's Democratic Republic,Asia,South-eastern Asia,LAK,open,design-logistics.md §3 (draft)
 LB,LBN,Lebanon,Lebanon,Asia,Western Asia,LBP,not_assessed,
 LC,LCA,St. Lucia,Saint Lucia,Americas,Caribbean,XCD,not_assessed,
 LI,LIE,Liechtenstein,Liechtenstein,Europe,Western Europe,CHF,not_assessed,
@@ -156,7 +156,7 @@ MU,MUS,Mauritius,Mauritius,Africa,Eastern Africa,MUR,not_assessed,
 MV,MDV,Maldives,Maldives,Asia,Southern Asia,MVR,not_assessed,
 MW,MWI,Malawi,Malawi,Africa,Eastern Africa,MWK,not_assessed,
 MX,MEX,Mexico,Mexico,Americas,Central America,MXN,closed,local importer or partner needed
-MY,MYS,Malaysia,Malaysia,Asia,South-eastern Asia,MYR,open,plan-logistics.md §3 (draft)
+MY,MYS,Malaysia,Malaysia,Asia,South-eastern Asia,MYR,open,design-logistics.md §3 (draft)
 MZ,MOZ,Mozambique,Mozambique,Africa,Eastern Africa,MZN,not_assessed,
 NA,NAM,Namibia,Namibia,Africa,Southern Africa,NAD,not_assessed,
 NC,NCL,New Caledonia,New Caledonia,Oceania,Melanesia,XPF,not_assessed,
@@ -165,17 +165,17 @@ NF,NFK,Norfolk Island,Norfolk Island,Oceania,Australia and New Zealand,AUD,not_a
 NG,NGA,Nigeria,Nigeria,Africa,Western Africa,NGN,closed,garments on the import prohibition list
 NI,NIC,Nicaragua,Nicaragua,Americas,Central America,NIO,not_assessed,
 NL,NLD,Netherlands,Netherlands,Europe,Western Europe,EUR,conditional,"EU product-safety representative and packaging registrations (DE before the first parcel; textile EPR in FR, NL)"
-NO,NOR,Norway,Norway,Europe,Northern Europe,NOK,open,plan-logistics.md §3 (draft)
+NO,NOR,Norway,Norway,Europe,Northern Europe,NOK,open,design-logistics.md §3 (draft)
 NP,NPL,Nepal,Nepal,Asia,Southern Asia,NPR,not_assessed,
 NR,NRU,Nauru,Nauru,Oceania,Micronesia,AUD,not_assessed,
 NU,NIU,Niue,Niue,Oceania,Polynesia,NZD,not_assessed,
-NZ,NZL,New Zealand,New Zealand,Oceania,Australia and New Zealand,NZD,open,plan-logistics.md §3 (draft)
+NZ,NZL,New Zealand,New Zealand,Oceania,Australia and New Zealand,NZD,open,design-logistics.md §3 (draft)
 OM,OMN,Oman,Oman,Asia,Western Asia,OMR,not_assessed,
 PA,PAN,Panama,Panama,Americas,Central America,PAB,not_assessed,
 PE,PER,Peru,Peru,Americas,South America,PEN,not_assessed,
 PF,PYF,French Polynesia,French Polynesia,Oceania,Polynesia,XPF,not_assessed,
 PG,PNG,Papua New Guinea,Papua New Guinea,Oceania,Melanesia,PGK,not_assessed,
-PH,PHL,Philippines,Philippines,Asia,South-eastern Asia,PHP,open,plan-logistics.md §3 (draft)
+PH,PHL,Philippines,Philippines,Asia,South-eastern Asia,PHP,open,design-logistics.md §3 (draft)
 PK,PAK,Pakistan,Pakistan,Asia,Southern Asia,PKR,not_assessed,
 PL,POL,Poland,Poland,Europe,Eastern Europe,PLN,conditional,"EU product-safety representative and packaging registrations (DE before the first parcel; textile EPR in FR, NL)"
 PM,SPM,St. Pierre & Miquelon,Saint Pierre and Miquelon,Americas,Northern America,EUR,not_assessed,
@@ -191,12 +191,12 @@ RO,ROU,Romania,Romania,Europe,Eastern Europe,RON,conditional,"EU product-safety 
 RS,SRB,Serbia,Serbia,Europe,Southern Europe,RSD,not_assessed,
 RU,RUS,Russia,Russian Federation,Europe,Eastern Europe,RUB,not_assessed,
 RW,RWA,Rwanda,Rwanda,Africa,Eastern Africa,RWF,not_assessed,
-SA,SAU,Saudi Arabia,Saudi Arabia,Asia,Western Asia,SAR,undecided,"researched, not placed in plan-logistics.md §3"
+SA,SAU,Saudi Arabia,Saudi Arabia,Asia,Western Asia,SAR,undecided,"researched, not placed in design-logistics.md §3"
 SB,SLB,Solomon Islands,Solomon Islands,Oceania,Melanesia,SBD,not_assessed,
 SC,SYC,Seychelles,Seychelles,Africa,Eastern Africa,SCR,not_assessed,
 SD,SDN,Sudan,Sudan,Africa,Northern Africa,SDG,not_assessed,
 SE,SWE,Sweden,Sweden,Europe,Northern Europe,SEK,conditional,"EU product-safety representative and packaging registrations (DE before the first parcel; textile EPR in FR, NL)"
-SG,SGP,Singapore,Singapore,Asia,South-eastern Asia,SGD,open,plan-logistics.md §3 (draft)
+SG,SGP,Singapore,Singapore,Asia,South-eastern Asia,SGD,open,design-logistics.md §3 (draft)
 SH,SHN,St. Helena,Saint Helena,Africa,Western Africa,SHP,not_assessed,
 SI,SVN,Slovenia,Slovenia,Europe,Southern Europe,EUR,conditional,"EU product-safety representative and packaging registrations (DE before the first parcel; textile EPR in FR, NL)"
 SJ,SJM,Svalbard & Jan Mayen,Svalbard and Jan Mayen Islands,Europe,Northern Europe,NOK,not_assessed,
@@ -216,7 +216,7 @@ TC,TCA,Turks & Caicos Islands,Turks and Caicos Islands,Americas,Caribbean,USD,no
 TD,TCD,Chad,Chad,Africa,Middle Africa,XAF,not_assessed,
 TF,ATF,French Southern Territories,French Southern Territories,Africa,Eastern Africa,EUR,not_assessed,
 TG,TGO,Togo,Togo,Africa,Western Africa,XOF,not_assessed,
-TH,THA,Thailand,Thailand,Asia,South-eastern Asia,THB,open,plan-logistics.md §3 (draft)
+TH,THA,Thailand,Thailand,Asia,South-eastern Asia,THB,open,design-logistics.md §3 (draft)
 TJ,TJK,Tajikistan,Tajikistan,Asia,Central Asia,TJS,not_assessed,
 TK,TKL,Tokelau,Tokelau,Oceania,Polynesia,NZD,not_assessed,
 TL,TLS,Timor-Leste,Timor-Leste,Asia,South-eastern Asia,USD,not_assessed,
@@ -226,7 +226,7 @@ TO,TON,Tonga,Tonga,Oceania,Polynesia,TOP,not_assessed,
 TR,TUR,Türkiye,Türkiye,Asia,Western Asia,TRY,not_assessed,
 TT,TTO,Trinidad & Tobago,Trinidad and Tobago,Americas,Caribbean,TTD,not_assessed,
 TV,TUV,Tuvalu,Tuvalu,Oceania,Polynesia,AUD,not_assessed,
-TW,TWN,Taiwan,Taiwan,Asia,Eastern Asia,TWD,open,plan-logistics.md §3 (draft)
+TW,TWN,Taiwan,Taiwan,Asia,Eastern Asia,TWD,open,design-logistics.md §3 (draft)
 TZ,TZA,Tanzania,United Republic of Tanzania,Africa,Eastern Africa,TZS,not_assessed,
 UA,UKR,Ukraine,Ukraine,Europe,Eastern Europe,UAH,not_assessed,
 UG,UGA,Uganda,Uganda,Africa,Eastern Africa,UGX,not_assessed,

@@ -1,6 +1,6 @@
 """Inbound events through our app, the fake vendor and the worker, all
 in-process: push webhooks, the `none` mode, and events recorded by hand
-(docs/plan-messaging.md §7)."""
+(docs/design-messaging.md §7)."""
 
 import asyncio
 import random

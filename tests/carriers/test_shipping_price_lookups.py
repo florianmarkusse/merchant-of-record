@@ -1,5 +1,5 @@
 """Live carrier prices through the worker, against the fake carrier
-in-process (docs/plan-quote.md §4, 4c-2): one open request per
+in-process (docs/design-quote.md §4, 4c-2): one open request per
 combination, a price held while usable by the account's rule, every call
 counted, our own card's price stored beside the carrier's."""
 

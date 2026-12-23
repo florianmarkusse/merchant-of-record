@@ -1,5 +1,5 @@
 """What a new load changes against the one in force, for a person to read
-before it is written (docs/plan-quote.md §2). Pure. Rows are matched by
+before it is written (docs/design-quote.md §2). Pure. Rows are matched by
 their natural key; a landed rate by place, category, charge, collector,
 band and start date, never by its line in the file, which moves when rows
 are inserted above it. A changed row lists only the fields that changed,

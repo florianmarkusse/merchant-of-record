@@ -1,5 +1,5 @@
 """The test setup's page: walk the echo flow by hand in every mode
-(docs/plan-test-setup.md §4). Never part of the prod app.
+(docs/design-test-setup.md §4). Never part of the prod app.
 
     GET  /_fake/                     every account, its jobs and their events
     POST /_fake/sandbox/jobs         our side: create a job
@@ -10,7 +10,7 @@
     POST /_fake/sandbox/fault        vendor side: script a fault
     POST /_fake/sandbox/settlement   PSP side: cut a settlement, maybe with
                                      a fault, and a bank fault for its
-                                     credit (docs/plan-payments.md §7)
+                                     credit (docs/design-payments.md §7)
     POST /_fake/sandbox/bank-book    bank side: book what is pending
 
 Forms are plain POSTs answered with a redirect back to the page, which
@@ -82,7 +82,7 @@ from mor.web.forms import read_form, same_origin
 
 
 PAGE = "/_fake/"
-# No login yet (plan-test-setup §1): the page is reached on loopback only.
+# No login yet (design-test-setup §1): the page is reached on loopback only.
 PERSON = Actor(ActorKind.STAFF, ActorId("sandbox-page"))
 JOBS_SHOWN = 200
 

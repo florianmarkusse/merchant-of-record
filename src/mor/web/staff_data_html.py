@@ -1,4 +1,4 @@
-"""The staff pages beside the quote (docs/plan-quote.md §5b): how vendor
+"""The staff pages beside the quote (docs/design-quote.md §5b): how vendor
 answers compare with our own rows, and the market data in force (the
 loads, what the newest changed, each researched country's answer).
 `ts/table_filter.ts` adds a filter over their tables; without it every

@@ -1,4 +1,4 @@
-"""The tax path rule, rates per HS code and exact FX (docs/plan-quote.md §3),
+"""The tax path rule, rates per HS code and exact FX (docs/design-quote.md §3),
 on small synthetic market sets. A registration here is made up inside the
 test: real ones live in the registrations table."""
 

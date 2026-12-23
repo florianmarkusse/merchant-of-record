@@ -1,5 +1,5 @@
 """The fake PSP: takes a payment through a hosted page or a QR, captures
-it, cancels it, and reports what happens (docs/plan-payments.md §2).
+it, cancels it, and reports what happens (docs/design-payments.md §2).
 
 A made-up acquirer API, with PSP-side accounts as a path segment
 (`A` = /_fake/psp/{account}):
@@ -35,14 +35,14 @@ A made-up acquirer API, with PSP-side accounts as a path segment
     POST /_fake/psp/fields/{secret}   the card, to the PSP's top-level page:
                                  4242… approves, 4000…0002 declines,
                                  4000…3220 asks for 3-D Secure; then back to
-                                 return_url (docs/plan-payments.md §4)
+                                 return_url (docs/design-payments.md §4)
     POST /_fake/psp/faults       {"account", "operation", "fault"}: script
                                  the next call of an operation to fail, or
                                  the next create to be declined
     POST A/settlements           {"faults"?: [...], "bank_faults"?: [...]}:
                                  cut a batch now, one per currency, of every
                                  captured payment not settled yet
-                                 (docs/plan-payments.md §7); each payout
+                                 (docs/design-payments.md §7); each payout
                                  leaves a pending credit at the account's
                                  fake bank destination (mor.dev_vendors.bank)
     GET  A/settlement-files?after=      {"files": [...]}, oldest first

@@ -1,4 +1,4 @@
-"""The staff markets pages (docs/plan-quote.md §5b): what the market data
+"""The staff markets pages (docs/design-quote.md §5b): what the market data
 in force decides. Three pages under one menu, growing with slice 4:
 
 - Quote (4b, 4c): an order (country, category, price, HS code, origin)

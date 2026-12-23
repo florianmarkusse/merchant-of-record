@@ -1,5 +1,5 @@
 """What follows a payment the buyer approved, as a Hypothesis state machine
-against mor_test, the fake PSP and the worker (docs/plan-architecture.md §10):
+against mor_test, the fake PSP and the worker (docs/design-architecture.md §10):
 the PSP's news decoded, the capture, the order with its ledger entry, the
 invoice. Settlement, refunds and payouts join here as they are built.
 
@@ -356,7 +356,7 @@ class OrderFlow(RuleBasedStateMachine):
         for end in ends:
             # Every approved payment ends in its order and invoice, or, on
             # an account with no duplicate guard whose call may or may not
-            # have gone out, with a person (plan-architecture §5).
+            # have gone out, with a person (design-architecture §5).
             if end.state == "completed":
                 assert end.orders == 1 and end.invoices == 1, ends
                 assert end.attempts == "captured", ends

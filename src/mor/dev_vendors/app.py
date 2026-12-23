@@ -1,5 +1,5 @@
 """Every fake vendor in one app, mounted under `/_fake/` outside prod
-(plan-architecture.md §6)."""
+(design-architecture.md §6)."""
 
 from collections.abc import Callable
 from datetime import datetime

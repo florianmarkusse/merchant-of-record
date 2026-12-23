@@ -92,7 +92,7 @@ src/mor/
   messaging/    fact records with versions, the consumer table, the worker
   merchants/    merchant, users, API keys, KYB state
   checkout/     session, sold lines, quote (pure builder + store)
-  markets/      country rows, the tax path rule (plan-logistics.md §4)
+  markets/      country rows, the tax path rule (design-logistics.md §4)
   tax/          one module per jurisdiction, effective-dated rules
   duties/       port, registry, client per duty source
   payments/     attempt, refund, dispute (state machines)
@@ -141,7 +141,7 @@ Rules:
   own row, always in that order.
 - **A row that is changed was read under its lock, checked by type.** A
   function that changes a row takes it as its `Locked…` type, which only
-  the row's `lock_*` function makes (`plan-messaging.md` §5).
+  the row's `lock_*` function makes (`design-messaging.md` §5).
 - **Handlers never wait on a vendor.** A handler takes the row lock,
   changes state, writes facts, commits. The advisory lock is taken only
   by workers, so a buyer cancelling is never blocked by a carrier call in
@@ -173,7 +173,7 @@ What time is still used for, and only for:
 Facts only: past tense, immutable, versioned, one record type per fact and
 version. There are no command messages: "book the label" is the carrier
 consumer reacting to `shipment_created`. How facts are stored, routed,
-picked up and run is `plan-messaging.md`; the shape in short:
+picked up and run is `design-messaging.md`; the shape in short:
 
 - A fact is written to the `outbox` in the same transaction as the state
   change, with one `outbox_delivery` row per consumer. The worker picks
@@ -242,7 +242,7 @@ body in that port's inbox, commits and stops; a consumer decodes it into
 the same typed records whatever the mode and applies them under the
 aggregate's row lock. The duplicate guard for anything a vendor sends is
 the vendor's own id, never a hash of the bytes. Detail:
-`plan-messaging.md` §7.
+`design-messaging.md` §7.
 
 ## 6. Ports, provider choice and fakes
 
@@ -272,7 +272,7 @@ the account carries.
 **Which account is used** comes from data: account rows per port
 (`psp_account`, `carrier_account`, …) and effective-dated routing rows.
 For carriers the routing key is lane (origin, destination), service level
-and the order's tax paths (`plan-logistics.md` §4: a border-paid order may
+and the order's tax paths (`design-logistics.md` §4: a border-paid order may
 only use a duty-paid service). The routing version is stored on the quote
 and the shipment. Feature code never names a provider.
 
@@ -320,7 +320,7 @@ connection, as a real third party would.
   flag and no test payment can reach a live report or payout; and the
   fakes never ship to prod. The cost: the sandbox is something merchants
   rely on, so it must stay up, and the long fuzz runs use a database of
-  their own. The test setup is `plan-test-setup.md`.
+  their own. The test setup is `design-test-setup.md`.
 - Every account row says whether it is `fake`, `sandbox` (a vendor's own
   test API) or `live`, and the registry refuses an account whose kind the
   environment does not allow: `dev` takes fakes only, `test` fakes and
@@ -361,7 +361,7 @@ CarrierAccount   { id, carrier, provider, kind, base_url, credentials_ref,
                    billing_currency }
                  # one per carrier; capabilities as data (§5)
 CarrierService   { code, carrier, origin, tier, duties_paid,
-                   carries_scheme_number }   # market data (plan-quote.md §4)
+                   carries_scheme_number }   # market data (design-quote.md §4)
 RateCard         effective-dated: zones, weight breaks, fuel, surcharges
                  (the shape docs/markets/ already has, loaded into tables)
 
@@ -596,7 +596,7 @@ first reaches a milestone (picked up, held at customs, delivered, lost,
 returning, returned), a row in `shipment_milestone` is inserted and the
 fact emitted, once, by the unique constraint. Polling is a scheduled fact
 per shipment that fetches one page and schedules the next; it stops at a
-final status. The echo flow rehearses all of this (`plan-messaging.md`
+final status. The echo flow rehearses all of this (`design-messaging.md`
 §9).
 
 A carrier correcting itself (a "delivered" scan withdrawn) is a new event
@@ -669,7 +669,7 @@ VarianceCase { id, shipment_id, invoice_line, difference: Money, state }
 
 **Returns.** `return_request`: `requested → approved → label_issued →
 in_transit → received → refunded`, with `rejected` and
-`refunded_without_return` (`plan-logistics.md` §5). The return label is a
+`refunded_without_return` (`design-logistics.md` §5). The return label is a
 second shipment row through the same consumer and port (`book_return`).
 The refund amount is computed from the reason by a pure function.
 
@@ -715,7 +715,7 @@ next action from:
   work;
 - worker: run a due delivery, crash inside a local step, or crash around
   an effect's call (before the request is sent, or after its answer came
-  back, as a fault of the test network: `plan-messaging.md` §10); meet a
+  back, as a fault of the test network: `design-messaging.md` §10); meet a
   handled fact again past the inbox, as a broker's redelivery could;
 - clock: move `now` forward past a deadline.
 
@@ -837,7 +837,7 @@ connections against the same rows. Two parts:
   a fixed seed (`plan-replay.md`), so the same commit draws the same
   examples. Fast and repeatable.
 - `HYPOTHESIS_PROFILE=soak uv run pytest`: the same tests with a large
-  budget, nightly on the test setup (`plan-test-setup.md` §5), each night
+  budget, nightly on the test setup (`design-test-setup.md` §5), each night
   on a seed of its own, or on the laptop on demand
   (`--hypothesis-seed=<seed>` for another than the fixed one). A failure
   prints its blob, which replays it. A found failure is then pinned as an
@@ -853,7 +853,7 @@ connections against the same rows. Two parts:
   server and worker; card fields approved, declined then paid again, 3-D
   Secure, the hosted page without JavaScript, QR, and the staff pages;
   all under the CSP the app sends, failing on any "Refused to" in the
-  console or a page error (`plan-payments.md` §4, card fields). It runs
+  console or a page error (`design-payments.md` §4, card fields). It runs
   nightly beside the soak, not in every `uv run pytest`. A new page
   elsewhere is still driven once by hand with Playwright before review.
 
@@ -889,7 +889,7 @@ Notes on the rules:
 ## 11. Compliance touchpoints (named, not answered)
 
 - Whose name is shipper, exporter and seller on the waybill, and which
-  entity holds the carrier account (`plan-logistics.md` §6): the customs
+  entity holds the carrier account (`design-logistics.md` §6): the customs
   snapshot has a field for each and assumes no answer.
 - Buyer identifiers some countries want on the waybill (KR customs code)
   are personal data under local law: stored on the shipment only, never

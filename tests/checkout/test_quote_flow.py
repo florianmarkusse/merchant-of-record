@@ -1,4 +1,4 @@
-"""The quote flow through the buyer's page (docs/plan-quote.md §5, 4d-2):
+"""The quote flow through the buyer's page (docs/design-quote.md §5, 4d-2):
 an address posted, the page and the rows out; waiting on a carrier's
 price while the worker fetches it; refusals, expiry, refreshing a lapsed
 quote, and the staff and API views. Every merchant, buyer and address

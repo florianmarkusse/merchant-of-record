@@ -18,13 +18,14 @@ is done.
   current as it does.
 - Python with pyright strict.
 - Where to start: `docs/README.md` says what is built, what comes next
-  and which document holds what. `docs/plan-architecture.md` is the design
-  for the whole flow. A plan describes the design as it is now: a change
-  rewrites the plan it changes and updates the decisions it overturns;
-  there are no amendment pages, and what comes next lives only in the
-  README.
-- The design's decisions and their reasons are in the plans. Those that
-  shape everyday code (§ is `docs/plan-architecture.md`):
+  and which document holds what. `docs/design-architecture.md` is the design
+  for the whole flow. `docs/design-*.md` says how something is designed and
+  stays; `docs/plan-*.md` has `## Steps` still to do and goes once they are
+  done. Both describe the design as it is now: a change rewrites the
+  document it changes and updates the decisions it overturns; there are no
+  amendment pages, and what comes next lives only in the README.
+- The design's decisions and their reasons are in those documents. Those that
+  shape everyday code (§ is `docs/design-architecture.md`):
   - The merchant receives exactly the price it names. Named fee
     components (estimated PSP fee, FX, our margin), shipping, tax and
     duty are added on top; the buyer sees them inside the item price.
@@ -34,13 +35,13 @@ is done.
     alone and never a clock (§5).
   - The duplicate guard for anything a vendor sends is the vendor's own
     id (event id, notice id, file name), never a hash of the bytes
-    (`docs/plan-messaging.md` §7). Every inbox has one shape, its shared
+    (`docs/design-messaging.md` §7). Every inbox has one shape, its shared
     parts in `mor.vendor_inbox`.
   - An event naming nothing of ours is a row, never a raise. Two records
     that may arrive in either order (a bank credit and its payout, a
     carrier event and its label) are each stored with a fact that runs
     the match, so whichever commits second sees both; a pairing that must
-    be unique also takes a row lock (`docs/plan-messaging.md` §7).
+    be unique also takes a row lock (`docs/design-messaging.md` §7).
   - Every provider account is `fake`, `sandbox` or `live`, and the
     registry refuses a kind the environment does not allow. The fakes
     are fake vendors over HTTP inside the dev web server, under `/_fake/`
@@ -115,7 +116,7 @@ this project.
   convention that nginx sets it in prod): dev, the browser smoke suite and
   prod get the same header, so it cannot drift. No inline scripts or
   `style` attributes; a PSP's origins join the policy through the PSP
-  registry (`docs/plan-payments.md` §4, card fields).
+  registry (`docs/design-payments.md` §4, card fields).
 - Checks: the shared hooks run them, vulture (from `[tool.vulture]`) and
   `npx tsc` (from `tsconfig.json`) included; vulture's reviewed false
   positives are in `vulture_whitelist.py`. A rule ruff cannot say becomes an
@@ -168,7 +169,7 @@ or database setup, or managing ledger permissions and deployment.
   which refuses `str` for the names it lists: no check finds one it does
   not know. The fakes stay untyped, as the vendors they stand for.
 - The company that carries a parcel is a carrier, never a courier, in
-  code, schema and plans. "Courier" stays only in
+  code, schema and docs. "Courier" stays only in
   market data and research, where it is the customs term (a courier
   regime, courier consignments).
 - Name a value by its role (`seller`, `paid_invoice`), not with a `_row`

@@ -1,4 +1,4 @@
-"""The invoice as a PDF, through WeasyPrint (docs/plan-payments.md §6),
+"""The invoice as a PDF, through WeasyPrint (docs/design-payments.md §6),
 from the same HTML as the page.
 
 Rendering takes 16 ms for a short invoice and 159 ms for the longest a session

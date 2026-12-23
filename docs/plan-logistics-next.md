@@ -1,8 +1,8 @@
 # Carrier sourcing: findings and next steps
 
 Status: the carrier-sourcing worklist, until the first carrier is chosen
-(`plan-logistics.md` §2, §8b). The data is in `docs/markets/`
-(`plan-markets-data.md`): which rate cards are loaded and from what
+(`design-logistics.md` §2, §8b). The data is in `docs/markets/`
+(`design-markets-data.md`): which rate cards are loaded and from what
 source is `rate_cards.csv` and `providers.csv`, and every question sent
 to a provider, with its status, is `questions.csv`. Run
 `uv run scripts/markets.py build` and open `docs/markets.html` for the
@@ -37,10 +37,10 @@ Findings so far, all on list prices (no account discount yet):
     UPS's own VND 600,425, and DDP express stays at US$53-92 at 0.5 kg.
 - FedEx (q02) and UPS (q03) wait until we have business accounts.
 
-## Next steps
+## The user's own work
 
-Steps 1, 2 and 5 are the user's own work (decisions, accounts, replies),
-so they have no tier. The two a session can do say so.
+Decisions, accounts and replies, which no session can do, so they have no
+tier. They share one numbering with the steps below.
 
 ### 1. Decide which company holds the carrier accounts
 
@@ -50,7 +50,7 @@ The holder also decides whose EU IOSS and UK VAT numbers go on the
 shipments, and whether FedEx's 2.5% third-party billing surcharge
 applies (when a non-VN entity pays). Options: a VN entity, a SG entity
 paying through third-party billing, or none yet. It is part of the
-entity decision (`plan-psp-integration.md` §10).
+entity decision (`design-psp-integration.md` §10).
 
 ### 2. Open business accounts at DHL, FedEx and UPS
 
@@ -70,7 +70,19 @@ cards:
 
 Save every quote in `docs/markets/sources/<provider>/`.
 
-### 3. Build an all-in cost comparison (done)
+### 5. Follow up on the requests in flight
+
+About a week after sending (around 14-Nov-2026), follow up by WhatsApp,
+Zalo or phone where there is no reply. Contacts are in `questions.csv`
+and `providers.csv`. When a reply arrives: save it in
+`docs/markets/sources/<provider>/`, set the question to `answered`, and
+load the rates and answers. The answers that matter most are duty-paid
+delivery (who pays duties, under whose tax numbers), API and webhooks,
+pickup in Ho Chi Minh City, and returns.
+
+## Steps
+
+### 3. Build an all-in cost comparison
 
 `markets.html#all-in` and the `All-in` sheet: per reference parcel
 (`scenarios.csv`: 0.25, 0.5, 1, 2, 5 kg at US$25, 40, 60, 100, 200),
@@ -100,7 +112,9 @@ What it shows (list prices, fuel of 09-Nov-2026):
 Not modelled yet: volumetric weight (actual weight is assumed), remote
 areas, returns, discounts (no quotes yet).
 
-### 4. Check product rules per carrier (partly done)
+Done.
+
+### 4. Check product rules per carrier
 
 Tier: light — reading each carrier's terms into `service_restrictions.csv`
 in the shape the finished rows have.
@@ -137,16 +151,6 @@ terms, J&T Section II batteries, and Asendia's contracting entity,
 fragile-goods agreement and packing specifications. q35 now asks only
 these (draft, to send with the 14-Nov-2026 follow-ups); FedEx and UPS are
 in their drafts (q02, q03).
-
-### 5. Follow up on the requests in flight
-
-About a week after sending (around 14-Nov-2026), follow up by WhatsApp,
-Zalo or phone where there is no reply. Contacts are in `questions.csv`
-and `providers.csv`. When a reply arrives: save it in
-`docs/markets/sources/<provider>/`, set the question to `answered`, and
-load the rates and answers. The answers that matter most are duty-paid
-delivery (who pays duties, under whose tax numbers), API and webhooks,
-pickup in Ho Chi Minh City, and returns.
 
 ### 6. Keep weekly values current before any comparison
 

@@ -1,4 +1,4 @@
-"""The bank's journal entries and the matching rule (docs/plan-payments.md
+"""The bank's journal entries and the matching rule (docs/design-payments.md
 §7, the bank statement). Pure.
 
     an entry the bank shows, as it is stored, in its currency:

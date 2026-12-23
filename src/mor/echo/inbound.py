@@ -1,4 +1,4 @@
-"""Inbound events for the echo flow (docs/plan-messaging.md §7), one path
+"""Inbound events for the echo flow (docs/design-messaging.md §7), one path
 for every mode:
 
     raw bytes ─▶ store_inbox (unique per account + sha256) + echo_inbox_stored
@@ -61,7 +61,7 @@ RECEIVER = Actor(ActorKind.SYSTEM, ActorId("echo_inbox"))
 class UnknownReference(Exception):
     """An event for a job this account never sent. Only a vendor bug can
     cause it here; a real port turns it into an exception row for a person
-    (plan-architecture.md §9 does this for carrier invoice lines)."""
+    (design-architecture.md §9 does this for carrier invoice lines)."""
 
     detail: str
 

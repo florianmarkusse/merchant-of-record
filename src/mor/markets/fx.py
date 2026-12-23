@@ -1,5 +1,5 @@
 """Exact conversion between currencies with a load's FX rates
-(docs/plan-quote.md §2-3). Pure. Nothing is rounded here: the result is a
+(docs/design-quote.md §2-3). Pure. Nothing is rounded here: the result is a
 Fraction of the target's minor unit, for comparing with a limit or for a
 caller that names its rounding mode.
 

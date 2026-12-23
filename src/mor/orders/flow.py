@@ -1,4 +1,4 @@
-"""The order a capture makes (docs/plan-payments.md §5).
+"""The order a capture makes (docs/design-payments.md §5).
 
     payment_captured ─▶ order_create (local, the session's lock): the order,
         the capture's journal entry, the session `completed`, and

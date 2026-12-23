@@ -1,5 +1,5 @@
 """PSP accounts and the routing rows that pick one for a payment
-(docs/plan-payments.md §3). Feature code never names a provider: which
+(docs/design-payments.md §3). Feature code never names a provider: which
 account takes a payment is data."""
 
 import random

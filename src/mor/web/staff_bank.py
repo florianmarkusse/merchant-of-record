@@ -1,4 +1,4 @@
-"""The staff Bank pages (docs/plan-payments.md §7, the bank statement): per
+"""The staff Bank pages (docs/design-payments.md §7, the bank statement): per
 bank account our `bank` balance beside the bank's own and what sits in
 suspense; its entries, unexplained ones first, each credit with a form to
 link it to a payout no rule matched, and any entry with a form for a note.

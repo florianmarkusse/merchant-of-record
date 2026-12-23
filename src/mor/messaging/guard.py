@@ -3,7 +3,7 @@ from enum import StrEnum
 
 class DuplicateGuard(StrEnum):
     """What a vendor promises about a request sent twice, per provider and
-    operation (plan-architecture.md §5). It decides what to do after a
+    operation (design-architecture.md §5). It decides what to do after a
     request was marked `sent` and no answer was recorded.
 
     - VENDOR_CONSTRAINT: the vendor refuses or replays a second request with

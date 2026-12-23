@@ -1,4 +1,4 @@
-"""Properties of the bank's pure parts (docs/plan-payments.md §7, the bank
+"""Properties of the bank's pure parts (docs/design-payments.md §7, the bank
 statement): an entry and a match balance and move what they should, the
 matching rule pairs only by a whole reference with one candidate on each
 side, and the decoder turns any bytes into transactions or a typed error,

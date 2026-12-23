@@ -1,4 +1,4 @@
-"""Which PSP payout each bank credit is (docs/plan-payments.md §7, the bank
+"""Which PSP payout each bank credit is (docs/design-payments.md §7, the bank
 statement):
 
     bank_entry_match (on a new entry, and on a payout reported): under the

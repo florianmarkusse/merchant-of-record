@@ -1,4 +1,4 @@
-"""The invoice's PDF renders in a process of its own (docs/plan-payments.md
+"""The invoice's PDF renders in a process of its own (docs/design-payments.md
 §6): what it may not do holds there, and its failure is ours."""
 
 import asyncio

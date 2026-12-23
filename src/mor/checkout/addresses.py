@@ -1,5 +1,5 @@
 """A buyer's delivery address: parsed and checked by format, per country
-(docs/plan-quote.md §5, 4d-2, answered 19-Nov-2026). Pure; no lookup
+(docs/design-quote.md §5, 4d-2, answered 19-Nov-2026). Pure; no lookup
 service (none covers the region: Google's Address Validation API has SG
 and MY but not TH, ID, PH or VN).
 

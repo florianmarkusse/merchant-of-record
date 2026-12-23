@@ -1,5 +1,5 @@
 """Duty and VAT rates from vendors, asked once per combination
-(docs/plan-quote.md §3, 4b-2).
+(docs/design-quote.md §3, 4b-2).
 
     request_duty_rate ──duty_rate_needed──▶ duty_rate_ask (effect consumer)
         requested ──ask──▶ answered | unknown_code | needs_person

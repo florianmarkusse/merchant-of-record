@@ -1,5 +1,5 @@
 """The PSP port: our records and result unions, no provider words
-(docs/plan-payments.md §3).
+(docs/design-payments.md §3).
 
 A provider module translates these to and from its API, converts amounts
 to and from its own minor units, and never touches our database. Every
@@ -48,7 +48,7 @@ class StatusMode(StrEnum):
 
 class SettlementMode(StrEnum):
     """How settlement reaches us; matches `psp_settlement_mode`
-    (docs/plan-payments.md §7). Both are reads."""
+    (docs/design-payments.md §7). Both are reads."""
 
     FILE = "file"  # a report file per batch, its payout a row (Adyen)
     API = "api"  # a payout object, then its lines by cursor (Stripe)
@@ -133,7 +133,7 @@ class BuyerAction:
     url: str  # the PSP's page; a QR holds what the buyer's app opens
     expires_at: datetime | None
     # What the PSP's script mounts its card form with on our page; None for
-    # a QR, or a PSP without card fields (docs/plan-payments.md §4).
+    # a QR, or a PSP without card fields (docs/design-payments.md §4).
     fields_secret: str | None
 
 
@@ -228,7 +228,7 @@ class ThinNotice:
     reference: str
 
 
-# --- settlement (docs/plan-payments.md §7) ----------------------
+# --- settlement (docs/design-payments.md §7) ----------------------
 
 
 @dataclass(frozen=True)

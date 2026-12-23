@@ -4,7 +4,7 @@ Status: built (slice 3) on the laptop; the deploy waits for a
 VPS (§1). A running copy with `ENVIRONMENT=test`: web (with the fakes
 under `/_fake/`) and worker, its own database with synthetic data only,
 where every flow can be walked by hand in every mode and the long fuzz
-runs happen (`plan-architecture.md` §6).
+runs happen (`design-architecture.md` §6).
 
 ## 1. Where it runs
 
@@ -26,7 +26,7 @@ runs happen (`plan-architecture.md` §6).
   outside prod (refused in prod, as `make_app` already does).
 - Setting `SELF_URL` (e.g. `http://127.0.0.1:8741`): the fake's webhooks
   go there over real HTTP, and seeded accounts reach the fakes at
-  `SELF_URL/_fake/…`, as plan-architecture §6 says ("the worker reaches
+  `SELF_URL/_fake/…`, as design-architecture §6 says ("the worker reaches
   them at the dev server's own address").
 - Two processes, as in prod: the server and `python -m
   mor.messaging.worker`. On the laptop they run as systemd user units.

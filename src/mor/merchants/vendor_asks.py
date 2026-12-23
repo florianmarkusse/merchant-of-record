@@ -1,5 +1,5 @@
 """The daily cap on new vendor lookups a merchant's estimates start
-(decided 19-Nov-2026, docs/plan-quote.md §5, 4d-1): vendors bill per call,
+(decided 19-Nov-2026, docs/design-quote.md §5, 4d-1): vendors bill per call,
 so what costs money is counted, not requests. The count is a row per
 merchant and UTC day, read and raised under its lock in the estimate's
 transaction; the day is a business rule compared under that lock."""

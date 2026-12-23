@@ -1,4 +1,4 @@
-"""Properties of `build_quote` for any order (docs/plan-quote.md §4, 4c-1;
+"""Properties of `build_quote` for any order (docs/design-quote.md §4, 4c-1;
 conventions: fuzz every pure function with a property worth stating), on
 the synthetic set and on the research files themselves:
 

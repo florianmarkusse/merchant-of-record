@@ -13,7 +13,7 @@ class Currency(StrEnum):
     PHP = "PHP"
     USD = "USD"
     EUR = "EUR"
-    # Limits and FX rates of the destinations (docs/plan-quote.md §2).
+    # Limits and FX rates of the destinations (docs/design-quote.md §2).
     GBP = "GBP"
     AUD = "AUD"
     NZD = "NZD"

@@ -1,6 +1,6 @@
 """An invoice's lines from the stored quote option it was paid for. Pure.
 
-The lines are the four groups the buyer saw (plan-architecture §8), as
+The lines are the four groups the buyer saw (design-architecture §8), as
 whole minor units that sum to the option's total:
 
 - goods: one per order line, the merchant's price plus its share of our

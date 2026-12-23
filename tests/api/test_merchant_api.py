@@ -1,4 +1,4 @@
-"""The merchant API through its edge (docs/plan-quote.md §5, 4d-1):
+"""The merchant API through its edge (docs/design-quote.md §5, 4d-1):
 requests in, responses and rows out, on the synthetic quote market.
 Every merchant, key and line here is made up."""
 

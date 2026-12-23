@@ -1,4 +1,4 @@
-"""What the payment and order fuzzers share (docs/plan-architecture.md §10):
+"""What the payment and order fuzzers share (docs/design-architecture.md §10):
 the rules that must hold after every action, the rules after a drain, and
 the worker steps both machines take (catch up, crash inside a local step,
 crash around an effect's call). Each is a plain function on the test
@@ -258,8 +258,8 @@ class _SettledLine:
 
 
 async def check_settlement_is_booked_once(conn: Connection) -> None:
-    """Settlement's rows and the ledger agree (docs/plan-payments.md §7,
-    plan-payments.md §7): a booked line has its order and its
+    """Settlement's rows and the ledger agree (docs/design-payments.md §7,
+    design-payments.md §7): a booked line has its order and its
     one entry, taking its fee out of `psp_clearing`; a booked payout put
     its net on the way to the bank; the rounding entries hold exactly the
     rounding each payout says is booked, and only a balanced payout has
@@ -331,7 +331,7 @@ class _BankSumsRow:
 
 
 async def check_bank_is_booked_once(conn: Connection) -> None:
-    """The bank's rows and the ledger agree (docs/plan-payments.md §7, the
+    """The bank's rows and the ledger agree (docs/design-payments.md §7, the
     bank statement): every stored entry has its one entry in `bank`, every
     match its one entry out of suspense, no entry and no payout is matched
     twice, and suspense holds exactly the entries no payout explains. An
@@ -610,12 +610,12 @@ class _ClearingRow:
 
 async def check_settlement_drained(conn: Connection) -> None:
     """Everything the fake settled is in our books, each line once and as
-    its fault says (docs/plan-payments.md §7): a clean line booked, a
+    its fault says (docs/design-payments.md §7): a clean line booked, a
     faulty one its exception, a payment settled again booked by exactly one
     of its lines, a line whose payment went to a person (no
     guard) `not_captured`, a balance transfer counted; every batch's
     payout booked, and open exactly where the fake cut its net off, by
-    that much (plan-payments.md §7). `psp_clearing` then
+    that much (design-payments.md §7). `psp_clearing` then
     holds what the orders put in, less the fees booked and the nets the
     fake paid out, plus the rounding booked (in SGD, where the fake's
     units are ours)."""

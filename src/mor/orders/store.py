@@ -1,4 +1,4 @@
-"""Orders in the database (docs/plan-payments.md §5, §6.1). Persistence
+"""Orders in the database (docs/design-payments.md §5, §6.1). Persistence
 functions take the connection first and never commit."""
 
 from dataclasses import dataclass
@@ -34,7 +34,7 @@ class Order:
 # A row read under its row lock (`SELECT … FOR UPDATE`), made only by
 # the lock function: the functions that change the row take this type, so
 # pyright refuses a read-then-write on a row read without its lock
-# (docs/plan-messaging.md §5). It says the row was locked when
+# (docs/design-messaging.md §5). It says the row was locked when
 # read, not that the transaction holding the lock is still open.
 LockedOrder = NewType("LockedOrder", Order)
 

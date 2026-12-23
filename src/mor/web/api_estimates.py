@@ -1,4 +1,4 @@
-"""`POST /v1/estimates` answered from a quote (docs/plan-quote.md §5,
+"""`POST /v1/estimates` answered from a quote (docs/design-quote.md §5,
 4d-1): the landed price per shipping option with its build-up, or the
 refusal as an API error. Pure: the handler gathers the inputs.
 

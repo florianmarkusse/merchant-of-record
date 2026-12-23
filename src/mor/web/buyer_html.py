@@ -1,12 +1,12 @@
-"""The buyer's checkout page (`/c/{session}`, docs/plan-quote.md §5, 4d-2;
-docs/plan-payments.md §4): typed HTML, English first, mobile first, the
+"""The buyer's checkout page (`/c/{session}`, docs/design-quote.md §5, 4d-2;
+docs/design-payments.md §4): typed HTML, English first, mobile first, the
 merchant's name on top and ours only in the one line the law asks for.
 While a quote is worked out or a payment confirmed, `ts/waiting.ts` asks
 whether the state changed and reloads once it has; without the script the
 page refreshes itself (the <meta> refresh in its <noscript>).
 
 What the buyer sees of a price is the four lines decided in
-plan-architecture §8: items (our fee inside), shipping, duties and
+design-architecture §8: items (our fee inside), shipping, duties and
 taxes, and the total.
 """
 
@@ -78,7 +78,7 @@ from mor.web.qr import qr_svg
 from mor.web.staff_layout import money_text, static_url
 
 
-# Wording needs legal input per country (plan-merchant-surfaces §5): a
+# Wording needs legal input per country (design-merchant-surfaces §5): a
 # placeholder until then, and our name with it (src/mor/entity.py).
 OUR_NAME = ENTITY.legal_name
 REFRESH_SECONDS = 2
@@ -141,7 +141,7 @@ class BuyerView:
     takes_payments: bool  # the merchant's KYB is approved
     status: str  # what the waiting script compares (`buyer.status_text`)
     # The PSP's card form for the newest attempt's action, if it has one
-    # (docs/plan-payments.md §4, card fields).
+    # (docs/design-payments.md §4, card fields).
     card_fields: CardFields | None
 
 

@@ -1,4 +1,4 @@
-"""Seed the test setup with synthetic accounts (docs/plan-test-setup.md §3).
+"""Seed the test setup with synthetic accounts (docs/design-test-setup.md §3).
 
     ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox \\
         uv run python -m mor.seed
@@ -22,22 +22,22 @@ fake answers its own default prices.
 One fake PSP account per wiring (how news arrives, how it captures, its
 duplicate guard), each set up at the fake PSP as a merchant would on its
 dashboard, and a default route to the push / sale / keyed one
-(docs/plan-payments.md §2). Another wiring is tried by adding a route row.
+(docs/design-payments.md §2). Another wiring is tried by adding a route row.
 Each reads its settlement, keyed accounts by report file and the others
 through the API (§7.1).
 
 One fake bank account per currency, each read for its transactions, and
 every fake PSP account paying out each currency into it, on both sides
-(docs/plan-payments.md §7, the bank statement).
+(docs/design-payments.md §7, the bank statement).
 
 A synthetic merchant, "Sandbox Shop", with an API key for this
 environment: the key is printed when it is created, and only then
-(docs/plan-quote.md §5, 4d-1); a made-up ship-from address in VN and
+(docs/design-quote.md §5, 4d-1); a made-up ship-from address in VN and
 our codes for its SKUs SANDBOX-TEE and SANDBOX-SHIRT
 (docs/plan-shipments.md §4).
 
 Transitional with the echo flow: the seed grows a merchant per mode
-combination as the real ports arrive (plan-architecture.md §6).
+combination as the real ports arrive (design-architecture.md §6).
 """
 
 import asyncio
@@ -388,7 +388,7 @@ DEFAULT_PSP = "sandbox-push_fat-sale-vendor_constraint"
 
 
 # Short on the test setup, so a settlement cut on the sandbox page shows up
-# soon (docs/plan-payments.md §7).
+# soon (docs/design-payments.md §7).
 SETTLEMENT_INTERVAL = timedelta(minutes=1)
 
 
@@ -696,7 +696,7 @@ async def seed_merchant(
         )
         merchant_id = created.id
     if not approved:
-        # The sandbox's KYB is at once (docs/plan-payments.md §6).
+        # The sandbox's KYB is at once (docs/design-payments.md §6).
         await set_kyb_state(conn, merchant_id, KybState.APPROVED, SEEDER, now, rng)
     if await ship_from_in_force(conn, merchant_id) is None:
         await set_ship_from(conn, merchant_id, SANDBOX_SHIP_FROM, SEEDER, now, rng)

@@ -1,4 +1,4 @@
-"""Read `docs/markets/` into a `MarketSet` (docs/plan-quote.md §2). Every
+"""Read `docs/markets/` into a `MarketSet` (docs/design-quote.md §2). Every
 value is parsed and every reference checked here, so a load either gets a
 complete, consistent set or a list of errors naming file, line and
 problem. Nothing is guessed: a value that does not parse is an error.

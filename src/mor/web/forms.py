@@ -11,7 +11,7 @@ def same_origin(request: Request) -> bool:
     """The cross-site guard for every POST: the browser's Origin must name
     the host the request was sent to. No login or session cookie exists
     yet, so a SameSite cookie would guard nothing; it comes with the login
-    (plan-test-setup §1)."""
+    (design-test-setup §1)."""
     origin = request.headers.get("origin")
     host = request.headers.get("host")
     if origin is None or host is None:

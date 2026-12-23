@@ -1,7 +1,7 @@
 """Ledger accounts: one record per kind, holding exactly what narrows it
 (the merchant, the country, the carrier, the PSP account), so an account
 cannot be built with a scope its kind does not have. The postings that use
-them are in plan-architecture.md §9.
+them are in design-architecture.md §9.
 
 In the database an account is its kind and a text scope (`journal_line`),
 made by `kind_of` and `scope_of`; nothing reads an account back from them.
@@ -108,7 +108,7 @@ class Reserve:
 @dataclass(frozen=True)
 class Rounding:
     """A PSP's rounding of a payout's net to our units
-    (docs/plan-payments.md §7)."""
+    (docs/design-payments.md §7)."""
 
     psp_account_id: PspAccountId
 
@@ -116,13 +116,13 @@ class Rounding:
 @dataclass(frozen=True)
 class FxPosition:
     """The buyer's currency on one side, the merchant's on the other: a
-    capture converts through it (docs/plan-payments.md §5)."""
+    capture converts through it (docs/design-payments.md §5)."""
 
 
 @dataclass(frozen=True)
 class PayoutInTransit:
     """What a PSP says it paid out and our bank has not shown yet
-    (docs/plan-payments.md §7)."""
+    (docs/design-payments.md §7)."""
 
     psp_account_id: PspAccountId
 
@@ -130,7 +130,7 @@ class PayoutInTransit:
 @dataclass(frozen=True)
 class Bank:
     """Money in one of our bank accounts, as its statement shows it: the
-    only money merchants are paid from (docs/plan-payments.md §7)."""
+    only money merchants are paid from (docs/design-payments.md §7)."""
 
     bank_account_id: BankAccountId
 

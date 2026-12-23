@@ -1,6 +1,6 @@
 """Carrier accounts with their capabilities, what we ask a carrier for a
 price and what we hold of its answers, as plain records the pure quote
-reads (docs/plan-quote.md §4, 4c-2; docs/plan-shipments.md §2)."""
+reads (docs/design-quote.md §4, 4c-2; docs/plan-shipments.md §2)."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta

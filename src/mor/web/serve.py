@@ -1,4 +1,4 @@
-"""Serve the web app (docs/plan-test-setup.md §2).
+"""Serve the web app (docs/design-test-setup.md §2).
 
     ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox \\
         uv run python -m mor.web.serve

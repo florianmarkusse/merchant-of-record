@@ -1,4 +1,4 @@
-"""What the bank shows us, stored raw and then decoded (docs/plan-payments.md
+"""What the bank shows us, stored raw and then decoded (docs/design-payments.md
 §7, the bank statement):
 
     a page of transactions ─▶ store_inbox (unique per account and body

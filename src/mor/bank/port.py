@@ -1,5 +1,5 @@
 """The bank port: our records and result unions, no provider words
-(docs/plan-payments.md §7, the bank statement).
+(docs/design-payments.md §7, the bank statement).
 
 A bank account is one currency balance at one provider (an IBAN, a Wise
 balance, an Airwallex global account). A provider module reads its

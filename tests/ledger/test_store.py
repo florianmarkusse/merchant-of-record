@@ -59,7 +59,7 @@ def _sgd(amount_minor: int) -> Money:
 def _capture(
     key: str, rng: random.Random, merchant_account: Account = MERCHANT_1
 ) -> JournalEntry:
-    """A synthetic SGD capture shaped like plan-architecture.md §9: goods
+    """A synthetic SGD capture shaped like design-architecture.md §9: goods
     SGD 100.00 to the merchant, fee and margin on top, shipping, 9% GST."""
     return build_entry(
         idempotency_key=JournalKey(key),

@@ -1,5 +1,5 @@
-"""The browser smoke suite's setup (docs/plan-payments.md §4, card fields;
-docs/plan-architecture.md §10): a test setup of its own, the real server
+"""The browser smoke suite's setup (docs/design-payments.md §4, card fields;
+docs/design-architecture.md §10): a test setup of its own, the real server
 and worker against `mor_smoke` on the checkout's test cluster, on its own
 port, so it never touches `mor_sandbox` or `mor_test`. Not part of `uv run
 pytest` (testpaths is tests/); run it with `uv run pytest tests_browser`,

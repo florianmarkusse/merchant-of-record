@@ -1,4 +1,4 @@
-"""How far a fuzzer's runs go (docs/plan-architecture.md §10).
+"""How far a fuzzer's runs go (docs/design-architecture.md §10).
 
 Delegates to `fuzz_check.reach` with this repo's `.hypothesis/reach/`
 directory (git-ignored; the soak runner appends the tables to its log).

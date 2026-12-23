@@ -1,4 +1,4 @@
-"""Markets in the database (docs/plan-quote.md §2): the research files load
+"""Markets in the database (docs/design-quote.md §2): the research files load
 as a versioned set, an edit is a new load showing exactly that change,
 rows cannot be changed in place, and a country's rules follow its market
 status, the research status of its rates and their start dates."""

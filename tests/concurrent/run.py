@@ -1,4 +1,4 @@
-"""What every concurrent flow run shares (docs/plan-architecture.md §10,
+"""What every concurrent flow run shares (docs/design-architecture.md §10,
 layer 3; docs/plan-replay.md, Parallel runs): the workers, the monitor,
 waiting for the outbox to go quiet, and which task goes next.
 

@@ -2,8 +2,8 @@
 
 Every fuzzing run and every failure it finds can be run again exactly: the
 serial fuzzers (layers 1 and 2) and the concurrent flow runs (layer 3),
-from `uv run pytest` and from the nightly soak (`plan-architecture.md` §10,
-`plan-test-setup.md` §5). The rules are `~/Desktop/conventions/fuzzing.md`
+from `uv run pytest` and from the nightly soak (`design-architecture.md` §10,
+`design-test-setup.md` §5). The rules are `~/Desktop/conventions/fuzzing.md`
 and `postgresql.md`, Parallel Runs; this is how they are met here.
 
 Status (23-Dec-2026): the serial part is built, its ids and tokens drawn
@@ -146,14 +146,22 @@ gated class but a protocol implementation and a look into the event loop's
 ready queue to know when the process is idle; and rerunning a seed until
 it fails again, which neither replays nor shrinks.
 
-## After it
+## Steps
 
-The settlement-with-bank run on the scheduler, then payment and order, as
-`README.md` says. Each is a session of its own.
+What is left: the flow runs that are not on the scheduler yet, in the order of
+`README.md`.
 
-- Settlement with the bank. Tier: heavy — a concurrent run with a planted
-  bug (two locks in opposite order) the scheduler must find, and the
-  first run after the shipment's.
-- Payment, then order, each with its soak target. Tier: standard — the
-  settlement run's pattern; escalate if a run finds a bug the pattern
-  did not expect.
+### 1. Settlement with the bank
+Tier: heavy — a concurrent run with a planted bug (two locks in opposite
+order) the scheduler must find, and the first run after the shipment's.
+
+### 2. Payment
+Tier: standard — the settlement run's pattern; escalate if a run finds a bug
+the pattern did not expect.
+
+With a soak target of its own.
+
+### 3. Order
+Tier: standard — as step 2.
+
+With a soak target of its own.

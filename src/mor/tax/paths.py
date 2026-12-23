@@ -1,4 +1,4 @@
-"""The tax path rule (docs/plan-quote.md §3, plan-logistics.md §4): for one
+"""The tax path rule (docs/design-quote.md §3, design-logistics.md §4): for one
 order into one open country, who collects the indirect tax (VAT, GST) and
 whether duty is due at the border, decided separately. Pure.
 
@@ -73,7 +73,7 @@ class TaxPaths:
 
 def anything_at_border(paths: TaxPaths) -> bool:
     """Whether customs will charge something: then only duty-paid services
-    may carry the order (plan-logistics §4)."""
+    may carry the order (design-logistics §4)."""
     if isinstance(paths.indirect_tax, BorderPaid):
         return True
     if isinstance(paths.duty, BorderPaid):
@@ -131,7 +131,7 @@ def _indirect_path(
 
 
 def _duty_path(row: LandedRate | None) -> DutyPath:
-    # Duty has no seller scheme anywhere (plan-logistics §4): a row decides
+    # Duty has no seller scheme anywhere (design-logistics §4): a row decides
     # that it is due at the border, or no row does and it is not.
     if row is None:
         return NotDue("below_limits", None)

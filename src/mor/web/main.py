@@ -1,7 +1,7 @@
 """The route table: every route of the web app, in one place.
 
 Outside prod the fakes' routes (under `/_fake/`) and the test setup's page
-are part of the same app (plan-architecture.md §6, plan-test-setup.md §4),
+are part of the same app (design-architecture.md §6, design-test-setup.md §4),
 so local development is one web server.
 """
 
@@ -255,7 +255,7 @@ def make_app(
         ),
     ]
     # Staff pages: outside prod only until staff sign-in exists
-    # (plan-quote.md §5b); then mounted in prod behind it.
+    # (design-quote.md §5b); then mounted in prod behind it.
     if settings.environment != Environment.PROD:
         routes.extend(
             [

@@ -1,5 +1,5 @@
 """The duty vendor port: our records and result unions, no vendor words
-(docs/plan-quote.md §3, 4b-2).
+(docs/design-quote.md §3, 4b-2).
 
 A vendor is asked for one item's rates: (destination, origin, HS code) in,
 per charge the formula as the vendor wrote it, our exact rate when the

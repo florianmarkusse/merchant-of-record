@@ -1,6 +1,6 @@
 """The fake bank: our accounts at a made-up bank, in the shape of a bank's
 transactions API (ABN AMRO's Business Account Insight)
-(docs/plan-payments.md §7, the bank statement).
+(docs/design-payments.md §7, the bank statement).
 
 A bank account is one currency balance (`B` = /_fake/bank/{account}):
 

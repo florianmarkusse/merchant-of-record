@@ -6,7 +6,7 @@ from enum import StrEnum
 class Environment(StrEnum):
     """Which provider accounts may be used: fakes in `dev`, fakes and a
     vendor's sandbox in `test`, live accounts in `prod`
-    (plan-architecture.md §6, `mor.provider_accounts`)."""
+    (design-architecture.md §6, `mor.provider_accounts`)."""
 
     DEV = "dev"
     TEST = "test"
@@ -22,11 +22,11 @@ class Settings:
     database_url: str
     # Our own address as seen from this machine: where the server listens,
     # where seeded accounts reach the fakes, and where the fakes send their
-    # webhooks (docs/plan-test-setup.md §2).
+    # webhooks (docs/design-test-setup.md §2).
     self_url: str
     # Where a browser reaches the fake PSP's card fields: the same server
     # under another origin, so the CSP must allow it as it would a real
-    # PSP's (docs/plan-payments.md §4, card fields). Unused in prod.
+    # PSP's (docs/design-payments.md §4, card fields). Unused in prod.
     fake_psp_origin: str
 
 

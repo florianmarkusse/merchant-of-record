@@ -2,9 +2,9 @@
 
 Status: input for the shipment, returns and registrations slices and for
 launch (§8, §8b, §9). The country rows (§3) and the tax path rule (§4)
-are built (`plan-quote.md` §2, §3); the shipment's records, tables,
+are built (`design-quote.md` §2, §3); the shipment's records, tables,
 booking, tracking, carrier invoice and who bears a difference are in
-`plan-architecture.md` §7 to §9.
+`design-architecture.md` §7 to §9.
 
 Inputs: `docs/research-logistics.md`, `docs/research-product-compliance.md`
 (including `07-keycaps-ceramics-lacquer.md`) and
@@ -33,7 +33,7 @@ Example: a buyer in Singapore orders CNES shoes for US$350.
 | 8. Import | DHL | SG customs charges 9% GST. DHL pays it and delivers. The buyer pays nothing at the door |
 | 9. Tracking | us ← DHL | We poll DHL's tracking API (DHL Express has no tracking webhooks). The events move our shipment to `delivered` |
 | 10. Payout | us → merchant | After delivery plus the payout delay, the merchant's balance is released: its US$350 in full (our fee was charged on top) |
-| 11. Invoice | DHL → us | Monthly invoice per waybill: freight, the GST paid, the duty-paid fee. We match each line to its shipment. A difference from our estimate is ours until a person attributes it by cause (`plan-architecture.md` §9) |
+| 11. Invoice | DHL → us | Monthly invoice per waybill: freight, the GST paid, the duty-paid fee. We match each line to its shipment. A difference from our estimate is ours until a person attributes it by cause (`design-architecture.md` §9) |
 
 **The same order to the UK at £95 (keycaps)** differs in one step. Below
 £135, UK law makes the foreign seller charge VAT at checkout. In step 3 we
@@ -327,7 +327,7 @@ its own return rules. The merchant can be more generous, never less.
 ## 7. What the shipment slice adds beyond the architecture
 
 The port, tables, booking, tracking, carrier invoice and ledger entries
-are `plan-architecture.md` §7 to §9. On top of them:
+are `design-architecture.md` §7 to §9. On top of them:
 
 - **Line data**: as sessions carry it today, plus box size,
   `product_category` (the product gate, §2), `food_contact` and
@@ -355,7 +355,7 @@ are `plan-architecture.md` §7 to §9. On top of them:
 What we must register for to sell there legally, as found 06-Nov-2026.
 Compiled from the research files plus a short check; several are
 UNVERIFIED and all need an adviser before launch. Payment licences are in
-`plan-psp-integration.md` §9, not here.
+`design-psp-integration.md` §9, not here.
 
 **Once, for us:**
 

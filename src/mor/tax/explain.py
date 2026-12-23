@@ -1,7 +1,7 @@
 """The tax decision for one order, for a person: a short summary (who sets
 the rates, what is charged at the border and what that rules out), one row
 per charge (who collects it, its rate, who said so, what our own data
-says), and the data rows that decided it (docs/plan-quote.md §5b, the staff
+says), and the data rows that decided it (docs/design-quote.md §5b, the staff
 quote page). Pure: the same decisions as `tax_paths` and `line_rate`, in
 words."""
 

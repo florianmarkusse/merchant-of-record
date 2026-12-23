@@ -41,7 +41,7 @@ def thread_audit_allowed() -> frozenset[str]:
     return frozenset({"mypy"})
 
 
-# Hypothesis profiles (plan-architecture.md §10). "dev" is the small budget
+# Hypothesis profiles (design-architecture.md §10). "dev" is the small budget
 # inside every `uv run pytest`, on the fixed seed of pyproject.toml. "soak"
 # is the long run: `HYPOTHESIS_PROFILE=soak uv run pytest`. A failure it finds
 # is pinned as an @example in the test. All print a failure's
@@ -58,7 +58,7 @@ settings.register_profile(
 )
 # The nightly soak gives each target an example budget (SOAK_EXAMPLES), so
 # pytest ends by itself and reports; a time limit cut it off unreliably
-# (plan-test-setup §5).
+# (design-test-setup §5).
 settings.register_profile(
     "soak",
     max_examples=int(os.environ.get("SOAK_EXAMPLES", "100000")),

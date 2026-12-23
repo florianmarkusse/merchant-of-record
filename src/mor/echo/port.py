@@ -1,6 +1,6 @@
 """The echo port: our records and result unions, no vendor words.
 
-Transitional, like the whole echo flow (docs/plan-messaging.md §9): it
+Transitional, like the whole echo flow (docs/design-messaging.md §9): it
 proves the effect machinery and goes once the fake PSP exercises the same
 machinery (slice 5), unless it serves something else by then.
 """
@@ -17,7 +17,7 @@ from mor.vendor_failures import OutcomeUnknown, Unavailable
 
 class EchoProvider(StrEnum):
     """Matches the `echo_provider` enum type. One fake flavour per duplicate
-    guard, so every guard is exercised (plan-architecture.md §6)."""
+    guard, so every guard is exercised (design-architecture.md §6)."""
 
     FAKE_KEYED = "fake_keyed"
     FAKE_CANCELLABLE = "fake_cancellable"

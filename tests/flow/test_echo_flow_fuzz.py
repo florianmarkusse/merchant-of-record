@@ -1,5 +1,5 @@
 """Layer 2 for effect consumers: the echo flow as a Hypothesis state machine
-against mor_test and the fake echo vendor in-process (plan-messaging §10.6).
+against mor_test and the fake echo vendor in-process (design-messaging §10.6).
 
 Actions: create a job on any provider; run a delivery; the worker
 catches up (runs everything due, so "an event fully processed before the
@@ -423,7 +423,7 @@ class EchoFlow(RuleBasedStateMachine):
         """What the vendor released and pushed for a job, what reached us,
         and what the job recorded: enough to explain a wrong status from a
         failure message alone (one, a thin webhook's events lost, led to
-        the rule that the vendor's id is the guard: plan-messaging.md §7)."""
+        the rule that the vendor's id is the guard: design-messaging.md §7)."""
         parts = [f"mode {self.job_mode[job_id]}, provider {self.jobs[job_id]}"]
         queries: list[tuple[str, LiteralString]] = [
             (

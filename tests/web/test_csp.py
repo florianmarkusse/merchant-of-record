@@ -1,5 +1,5 @@
 """The Content-Security-Policy the app sends (decided 25-Nov-2026,
-AGENTS.md; docs/plan-payments.md §4, card fields): on every page of ours,
+AGENTS.md; docs/design-payments.md §4, card fields): on every page of ours,
 with the PSP's origin only where its fake may be used, and never on the
 fakes, which stand for vendors' own pages."""
 

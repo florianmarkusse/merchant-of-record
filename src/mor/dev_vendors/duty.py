@@ -1,5 +1,5 @@
 """The fake duty vendor: answers one item's duty and tax rates, the way a
-landed-cost vendor would for a one-item cart (docs/plan-quote.md §3, 4b-2).
+landed-cost vendor would for a one-item cart (docs/design-quote.md §3, 4b-2).
 
 A made-up API, with vendor-side accounts as a path segment
 (`A` = /_fake/duty/{account}):

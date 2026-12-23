@@ -1,4 +1,4 @@
-"""Markets as plain records: one complete set per load (docs/plan-quote.md
+"""Markets as plain records: one complete set per load (docs/design-quote.md
 §2). The enums match the PostgreSQL enum types of `0008_markets.sql`.
 Categories are strings that must name a row of the set's categories: they
 grow with the data, so they are not an enum."""
@@ -43,7 +43,7 @@ class ResearchStatus(StrEnum):
     NOT_APPLICABLE = "n/a"
 
 
-# What a quote may rely on (decided 17-Nov-2026, docs/plan-quote.md Q1).
+# What a quote may rely on (decided 17-Nov-2026, docs/design-quote.md Q1).
 USABLE_STATUSES = frozenset({ResearchStatus.VERIFIED, ResearchStatus.SECONDARY})
 
 
@@ -105,7 +105,7 @@ class PreferenceCondition(StrEnum):
 
 class DutyMode(StrEnum):
     """Who decides a country's rates per HS code (duty and import tax);
-    matches `duty_mode` (docs/plan-quote.md §3, 4b-2)."""
+    matches `duty_mode` (docs/design-quote.md §3, 4b-2)."""
 
     VENDOR = "vendor"  # the vendor's answer; our rows are compared with it
     OWN_FIRST = "own_first"  # our rows; the vendor fills the gaps
@@ -243,7 +243,7 @@ class FxRate:
     source: str
 
 
-# --- shipping and fees (4c, docs/plan-quote.md §4) ------------------------------
+# --- shipping and fees (4c, docs/design-quote.md §4) ------------------------------
 
 
 class ServiceTier(StrEnum):
@@ -283,7 +283,7 @@ class SurchargeBasis(StrEnum):
 class SurchargeTrigger(StrEnum):
     """When a surcharge is charged. A quote adds `always`, and
     `duties_paid` when something is paid at the border; the others are
-    not known at checkout (decided 18-Nov-2026, plan-quote §4)."""
+    not known at checkout (decided 18-Nov-2026, design-quote §4)."""
 
     ALWAYS = "always"
     DUTIES_PAID = "duties_paid"
@@ -315,14 +315,14 @@ class PriceSource(StrEnum):
 
 class Standing(StrEnum):
     """`placeholder`: a stand-in until a contract or a decision exists; prod
-    refuses to quote on one (decided 17-Nov-2026, plan-quote Q5)."""
+    refuses to quote on one (decided 17-Nov-2026, design-quote Q5)."""
 
     PLACEHOLDER = "placeholder"
     AGREED = "agreed"
 
 
 class FeeComponent(StrEnum):
-    """The named parts of our fee (plan-architecture §8)."""
+    """The named parts of our fee (design-architecture §8)."""
 
     PSP_FEE = "psp_fee"
     FX = "fx"
@@ -433,7 +433,7 @@ def route_key(route: ShippingRoute) -> str:
 class FeeRule:
     """One fee component for buyers in a country or group (None: the
     default), from a date. A percentage of the merchant's price plus an
-    optional fixed amount (decided 18-Nov-2026, plan-quote §4)."""
+    optional fixed amount (decided 18-Nov-2026, design-quote §4)."""
 
     line_no: int  # the row in fees.csv
     component: FeeComponent

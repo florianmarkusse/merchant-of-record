@@ -1,4 +1,4 @@
-"""What one load says about a country on a day (docs/plan-quote.md §2): is
+"""What one load says about a country on a day (docs/design-quote.md §2): is
 it open for checkout, and which landed rates may apply, most specific
 first. Pure: the set is passed in.
 

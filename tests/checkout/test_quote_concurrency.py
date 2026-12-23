@@ -1,5 +1,5 @@
 """The one race in the quote flow, with real concurrent connections
-(docs/plan-quote.md §5, 4d-2; conventions: a small suite of real
+(docs/design-quote.md §5, 4d-2; conventions: a small suite of real
 concurrent workers checks the locks themselves).
 
 A buyer's address step builds while the carrier's price it needs is open,

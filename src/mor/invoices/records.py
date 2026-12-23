@@ -1,5 +1,5 @@
 """The invoice: a snapshot of what was sold, issued in our name with the
-merchant named, never re-derived and never changed (docs/plan-payments.md
+merchant named, never re-derived and never changed (docs/design-payments.md
 §6, §6.1)."""
 
 from dataclasses import dataclass

@@ -1,5 +1,5 @@
 """The live carrier price flow as a Hypothesis state machine against
-mor_test and the fake carrier in-process (docs/plan-quote.md §4, 4c-2).
+mor_test and the fake carrier in-process (docs/design-quote.md §4, 4c-2).
 
 Actions: ask for a price (also one already open or held); run a delivery;
 the worker catches up; crash after `prepare` committed, with or without

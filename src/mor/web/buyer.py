@@ -1,5 +1,5 @@
-"""The buyer's checkout page handlers (`/c/{session}`, docs/plan-quote.md
-§5, 4d-2; paying, docs/plan-payments.md §4). The session link is its own
+"""The buyer's checkout page handlers (`/c/{session}`, docs/design-quote.md
+§5, 4d-2; paying, docs/design-payments.md §4). The session link is its own
 bearer token, for that cart only; there are no cookies. POSTs pass the
 same-origin check, and answer with a 303 back to the page, or the page
 with its errors.
@@ -234,7 +234,7 @@ async def _landing(
     conn: Connection, session: CheckoutSession, now: datetime
 ) -> str | None:
     """Where a paid session sends the buyer, by its `after_payment`
-    (docs/plan-payments.md §6); None: the plain "paid" page. `completed`
+    (docs/design-payments.md §6); None: the plain "paid" page. `completed`
     is only ever set after the PSP's capture, never on the browser's word.
     The order page only while the session would have lived, so a forwarded
     checkout link does not show the invoice and address for ever."""

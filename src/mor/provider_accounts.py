@@ -1,4 +1,4 @@
-"""Which provider accounts an environment may use (plan-architecture §6,
+"""Which provider accounts an environment may use (design-architecture §6,
 decided 19-Nov-2026): fakes outside prod, a vendor's sandbox on the test
 setup, live accounts in prod only. Every registry checks it before a call,
 so a wrong account row can never reach a real vendor, nor a live key run

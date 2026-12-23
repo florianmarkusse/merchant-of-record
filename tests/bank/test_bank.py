@@ -1,4 +1,4 @@
-"""The bank statement through its edges (docs/plan-payments.md §7, the bank
+"""The bank statement through its edges (docs/design-payments.md §7, the bank
 statement): the fake PSP pays out, the fake bank books the credit, the
 worker reads both, and the rows and the ledger come out. Every merchant,
 buyer and address here is made up."""

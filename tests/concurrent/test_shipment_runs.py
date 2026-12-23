@@ -1,4 +1,4 @@
-"""Shipments with tracking under real concurrency (docs/plan-architecture.md
+"""Shipments with tracking under real concurrency (docs/design-architecture.md
 §10, layer 3): what the serial shipment fuzzer cannot show, such as a
 missing lock, a match reading rows it does not lock, or a webhook landing
 inside a worker's step.

@@ -1,4 +1,4 @@
-"""The staff markets page (docs/plan-quote.md §5b): the loads, what the
+"""The staff markets page (docs/design-quote.md §5b): the loads, what the
 newest changed, each country's answer on a day (4a), and the order check
 with our own rows or a vendor's answer (4b). Not mounted in prod until
 staff sign-in exists."""

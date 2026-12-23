@@ -46,7 +46,7 @@ class ConsumerName(StrEnum):
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
-# and `prepare` only an effect one (plan-architecture §5). A new consumer
+# and `prepare` only an effect one (design-architecture §5). A new consumer
 # joins one of them and `consumer_kind`.
 type LocalConsumer = Literal[
     ConsumerName.PROBE_ECHO,
@@ -141,7 +141,7 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.QUOTE_BUILD,)
         case MessageType.CHECKOUT_SESSION_EXPIRY_DUE:
             return (ConsumerName.CHECKOUT_SESSION_EXPIRE,)
-        # Payments (docs/plan-payments.md §4).
+        # Payments (docs/design-payments.md §4).
         case MessageType.PAYMENT_ATTEMPT_CREATED:
             return (ConsumerName.PSP_PAYMENT_CREATE,)
         case MessageType.PAYMENT_AUTHORISED:
@@ -164,7 +164,7 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.ORDER_CREATE,)
         # A settled line waiting for its order is booked once the order
         # exists, or becomes an exception once its payment ended otherwise
-        # (docs/plan-payments.md §7).
+        # (docs/design-payments.md §7).
         # A paid order is invoiced and shipped (docs/plan-shipments.md §6).
         case MessageType.ORDER_PAID:
             return (
@@ -186,14 +186,14 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
         case MessageType.PSP_SETTLEMENT_DUE:
             return (ConsumerName.PSP_SETTLEMENT_FETCH,)
         # A line and its payout arrive in any order; each runs the payout's
-        # reconciliation (docs/plan-payments.md §7).
+        # reconciliation (docs/design-payments.md §7).
         case MessageType.SETTLEMENT_LINE_RECEIVED:
             return (
                 ConsumerName.SETTLEMENT_LINE_BOOK,
                 ConsumerName.SETTLEMENT_PAYOUT_RECONCILE,
             )
         # A payout may be reported after its credit is read: it runs the
-        # bank match too (docs/plan-payments.md §7, the bank statement).
+        # bank match too (docs/design-payments.md §7, the bank statement).
         case MessageType.SETTLEMENT_PAYOUT_REPORTED:
             return (
                 ConsumerName.SETTLEMENT_PAYOUT_BOOK,

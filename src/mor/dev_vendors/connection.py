@@ -1,5 +1,5 @@
 """How a fake vendor opens its own connection: on the schema `fake_vendor`,
-which stands for the vendor's side (plan-architecture.md §6)."""
+which stands for the vendor's side (design-architecture.md §6)."""
 
 import postgresql_kit.connection
 import psycopg

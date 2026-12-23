@@ -1,6 +1,6 @@
 """The fake carrier: answers a live price for one parcel and books
 labels, the way a carrier's rate and shipment calls would
-(docs/plan-quote.md §4, 4c-2; docs/plan-shipments.md §3).
+(docs/design-quote.md §4, 4c-2; docs/plan-shipments.md §3).
 
 A made-up API in three flavours, one per duplicate guard, with
 carrier-side accounts as a path segment

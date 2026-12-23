@@ -1,5 +1,5 @@
-"""Idempotency keys per merchant, kept for good (plan-architecture §4;
-docs/plan-quote.md §5, 4d-1).
+"""Idempotency keys per merchant, kept for good (design-architecture §4;
+docs/design-quote.md §5, 4d-1).
 
 The key's row is inserted first, in the transaction that does the work,
 and the response is stored on it before that transaction commits. A

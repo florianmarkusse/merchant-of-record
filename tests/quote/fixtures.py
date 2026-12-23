@@ -1,4 +1,4 @@
-"""A small synthetic shipping set for quote tests (docs/plan-quote.md §4):
+"""A small synthetic shipping set for quote tests (docs/design-quote.md §4):
 an express card in SGD that is duty-paid and adds fuel, and an economy
 card in VND that is not duty-paid and includes fuel, both into SG and TH.
 Built by text, as the files are; every number is made up."""

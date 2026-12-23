@@ -1,4 +1,4 @@
-"""The staff quote page's HTML (docs/plan-quote.md §5b): the order form,
+"""The staff quote page's HTML (docs/design-quote.md §5b): the order form,
 then every shipping option on one line each, how the chosen one's price
 comes to be (each part, what it is a share of, where it came from), and
 why the duties and taxes are what they are. Typed functions

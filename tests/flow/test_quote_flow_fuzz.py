@@ -1,5 +1,5 @@
 """The quote flow as a Hypothesis state machine against mor_test, the
-fake carrier and the worker (docs/plan-quote.md §5, 4d-2), on the
+fake carrier and the worker (docs/design-quote.md §5, 4d-2), on the
 synthetic set with express priced live by its carrier.
 
 Actions: a buyer gives an address (again, or another; also a step that

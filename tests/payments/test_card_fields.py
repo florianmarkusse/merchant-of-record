@@ -1,4 +1,4 @@
-"""Card fields on the buyer's page (docs/plan-payments.md §4, card fields):
+"""Card fields on the buyer's page (docs/design-payments.md §4, card fields):
 the page leaves room for the PSP's form and names its scripts, the card is
 typed in the PSP's frame and decided by the PSP, and the app's CSP allows
 exactly the PSP's origin. A request in, the page, the header and the rows

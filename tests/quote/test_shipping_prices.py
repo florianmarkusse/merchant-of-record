@@ -1,4 +1,4 @@
-"""Shipping prices from our own rate tables (docs/plan-quote.md §4, 4c-1),
+"""Shipping prices from our own rate tables (docs/design-quote.md §4, 4c-1),
 on the synthetic set of `tests/quote/fixtures.py`: billed weight, fuel on
 freight and surcharges, and every reason a card is not offered."""
 

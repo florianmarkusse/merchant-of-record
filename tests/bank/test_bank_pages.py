@@ -1,5 +1,5 @@
 """The staff Bank pages, the bank state on the Settlement page and the
-sandbox's bank button (docs/plan-payments.md §7, the bank statement): a
+sandbox's bank button (docs/design-payments.md §7, the bank statement): a
 request in, the page and the rows out. Every merchant, buyer and address
 here is made up."""
 

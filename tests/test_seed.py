@@ -1,4 +1,4 @@
-"""The test setup's seed (docs/plan-test-setup.md §3), through our app and
+"""The test setup's seed (docs/design-test-setup.md §3), through our app and
 the fake in-process: what it writes, that a second run changes nothing,
 and that a seeded push account really receives the vendor's events."""
 

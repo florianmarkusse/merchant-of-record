@@ -1,4 +1,4 @@
-"""The stored quote (docs/plan-quote.md §5, 4d-2; plan-architecture §8):
+"""The stored quote (docs/design-quote.md §5, 4d-2; design-architecture §8):
 immutable, with every part exact and rounded, and the inputs it used.
 
 `stored_from` is the pure projection of a built `Quote` into what is

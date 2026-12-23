@@ -1,5 +1,5 @@
 """What each routed service charges to carry one parcel to a destination
-(docs/plan-quote.md §4): from our own rate card (4c-1) or from a price the
+(docs/design-quote.md §4): from our own rate card (4c-1) or from a price the
 carrier gave (4c-2). Pure.
 
 A service is offered when its route names the destination (or a group it

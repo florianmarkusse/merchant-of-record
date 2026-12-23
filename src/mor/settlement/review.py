@@ -1,5 +1,5 @@
-"""What a person reviews of settlement (docs/plan-payments.md §7,
-docs/plan-payments.md §7): per PSP account its health
+"""What a person reviews of settlement (docs/design-payments.md §7,
+docs/design-payments.md §7): per PSP account its health
 figures, its payouts with whether each adds up yet, its exceptions, and
 the note a person writes on resolving one. A note books nothing (question 10
 of 20-Nov-2026): a correcting entry is made by hand.
@@ -129,7 +129,7 @@ class PayoutRow:
     """A payout and whether its lines add up yet. `difference` is its net
     less the exact sum of its lines arrived so far, in minor units; open
     since it was stored. `arrived_minor` and `arrived_on`: the bank credit
-    matched to it, if any (docs/plan-payments.md §7, the bank statement);
+    matched to it, if any (docs/design-payments.md §7, the bank statement);
     `note`: what a person found, once it was flagged."""
 
     id: SettlementPayoutId

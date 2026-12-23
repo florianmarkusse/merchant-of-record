@@ -1,4 +1,4 @@
-"""The buyer's address, checked by format per country (docs/plan-quote.md
+"""The buyer's address, checked by format per country (docs/design-quote.md
 §5, 4d-2). Every address here is made up."""
 
 from hypothesis import given, strategies

@@ -1,5 +1,5 @@
 """Our bank accounts and where each PSP account pays out
-(docs/plan-payments.md §7, the bank statement). Feature code never names a
+(docs/design-payments.md §7, the bank statement). Feature code never names a
 bank: which account a payout lands in is data."""
 
 import random

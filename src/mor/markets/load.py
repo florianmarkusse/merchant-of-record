@@ -1,5 +1,5 @@
 """Load `docs/markets/` into the database as a new versioned set
-(docs/plan-quote.md §2).
+(docs/design-quote.md §2).
 
     uv run python -m mor.markets.load            # show what would change
     uv run python -m mor.markets.load --write    # and write it

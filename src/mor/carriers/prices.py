@@ -1,5 +1,5 @@
 """Live prices from carriers, asked by the worker and held while usable
-(docs/plan-quote.md §4, 4c-2).
+(docs/design-quote.md §4, 4c-2).
 
     request_shipping_price ──shipping_price_needed──▶ shipping_price_ask
         requested ──quote_rate──▶ answered | not_served | needs_person

@@ -2,15 +2,15 @@
 
 Status: built, 5a to 5c-3 (§1).
 
-Applies `plan-architecture.md` §2 (stages 3 and 4), §4, §5, §6 and §9
+Applies `design-architecture.md` §2 (stages 3 and 4), §4, §5, §6 and §9
 (the capture entry) to payments against the fake PSP. Slice 4 left the
-buyer on a quote (`plan-quote.md` §5); this slice takes the payment,
+buyer on a quote (`design-quote.md` §5); this slice takes the payment,
 makes the order and its invoice, and books what the PSP settles.
 
 Out of scope (later slices): refunds and chargebacks (slice 8),
 payouts to merchants (slice 9), merchant webhooks and emails to buyers
 (§11), any real PSP (none is chosen until the entity is decided,
-`plan-psp-integration.md` §10).
+`design-psp-integration.md` §10).
 
 ## 1. Steps
 
@@ -33,7 +33,7 @@ payouts to merchants (slice 9), merchant webhooks and emails to buyers
   flagged on the staff settlement page (§7, the bank statement).
 - **5c-3: the browser side** (built): the fake's card
   fields (the first PSP JavaScript, under the CSP the app sends) and the
-  Playwright smoke suite (§4, card fields; `plan-architecture.md` §10).
+  Playwright smoke suite (§4, card fields; `design-architecture.md` §10).
 
 The echo flow stays until the shipment slice: it is the only flow that
 exercises the `compensable` guard (money is never `compensable`) and a
@@ -75,7 +75,7 @@ never a property of the amount (a real quote total ending in 51 was once
 declined by chance).
 
 **Modes**, each an account row of the fake and of ours, so the fuzzer and
-the seed can draw them (`plan-architecture.md` §6):
+the seed can draw them (`design-architecture.md` §6):
 
 | Capability | Values |
 |---|---|
@@ -115,7 +115,7 @@ verify_webhook, decode_events, decode_thin_webhook   (pure)
   status_mode, capture_mode, create_guard, capture_guard, methods,
   settlement_mode, settlement_interval_s)`: capability values are enum
   columns, never a branch on the provider in feature code. `kind` is
-  `fake`, `sandbox` or `live` (`plan-architecture.md` §6).
+  `fake`, `sandbox` or `live` (`design-architecture.md` §6).
 - `psp_route (id, number, merchant_id?, buyer_country?, currency?,
   psp_account_id, effective_from)`: append-only; the most specific row in
   force wins, as fee rules do, then the latest `effective_from`, then the
@@ -168,7 +168,7 @@ merchant that never ships, but holds expire in 7 days at several PSPs,
 and QR methods cannot hold at all.
 
 **Consumers** (effect consumers through `run_steps`,
-`plan-messaging.md` §6):
+`design-messaging.md` §6):
 
 | Fact | Consumer | Kind | Does |
 |---|---|---|---|
@@ -189,7 +189,7 @@ and QR methods cannot hold at all.
   expired by our clock.
 - A session in `paying` does not expire: `checkout_session_expire` leaves
   it alone, and `session_payment_ended` expires it if its time passed.
-  A captured payment is always honoured (`plan-architecture.md` §4).
+  A captured payment is always honoured (`design-architecture.md` §4).
 - `session_payment_ended` acts only on the newest attempt (the highest
   `number`, taken under the session's lock): an earlier attempt's end, met again, must not set a session back to `quoted`
   under its open second attempt.
@@ -255,7 +255,7 @@ capture". `buyer_token` is 32 random bytes for the order page's link; the
 session link alone must not show an invoice and address forever.
 
 The capture entry, keyed `capture:{attempt_id}`
-(`plan-architecture.md` §9), from the stored quote option's parts:
+(`design-architecture.md` §9), from the stored quote option's parts:
 
 ```
 quote currency (say SGD):
@@ -502,7 +502,7 @@ a type we do not know, a net that is not what the lines add up to, a
 that currency (which pays it with a transfer line), and the list or fetch
 answering 500 or timing out.
 
-**Reading** (the one inbound path, `plan-messaging.md` §7):
+**Reading** (the one inbound path, `design-messaging.md` §7):
 
 ```
 psp_settlement_due (scheduled, per account)
@@ -689,7 +689,7 @@ PSP is.
 - `bank_account (id, provider, kind, base_url, credentials_ref,
   external_ref, currency, statement_interval_s)`, `kind` `fake`,
   `sandbox` or `live`, refused by the registry where the environment
-  does not allow it (`plan-architecture.md` §6). `external_ref` is what
+  does not allow it (`design-architecture.md` §6). `external_ref` is what
   the bank calls the account (IBAN, balance id).
 - `psp_payout_destination (psp_account_id, currency, bank_account_id)`,
   one row per PSP account and currency, as a PSP account is configured
@@ -700,7 +700,7 @@ PSP is.
   `list_transactions(account, page_key) -> TransactionsPage | …` and
   `decode_transactions` (pure). Reads need no guard.
 
-**Reading**, the one inbound path (`plan-messaging.md` §7):
+**Reading**, the one inbound path (`design-messaging.md` §7):
 
 ```
 bank_statement_due (scheduled, per bank account)
@@ -820,7 +820,7 @@ and `bank_suspense`, scoped by bank account.
   person's link books once.
 - Concurrency: six workers issue invoices for 24 orders at once, numbers
   still 1…n; a webhook applied while the capture call is out.
-- Fuzzers (`plan-architecture.md` §10): the payment machine (up to the
+- Fuzzers (`design-architecture.md` §10): the payment machine (up to the
   capture, every wiring drawn), the order machine (from approved payments
   to the invoice) and the settlement machine (a deep start that fetches a
   first cut and decodes its documents in a drawn order). After every
@@ -859,7 +859,7 @@ and `bank_suspense`, scoped by bank account.
   or safeguarding account; whether the bank API's data (counterparty
   names) is personal data we must treat as such.
 - KYB before a live payment, beyond the minimal state of §6.
-- The statement descriptor `OURS*MERCHANT` (`plan-merchant-surfaces.md`
+- The statement descriptor `OURS*MERCHANT` (`design-merchant-surfaces.md`
   §5) is a PSP selection criterion; the fake takes one per payment.
 - Invoice wording, tax registration numbers, a per-country series or a
   local-date tax point; retention of the order, invoice and address.

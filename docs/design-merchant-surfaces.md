@@ -4,8 +4,8 @@ Status: input for what is not built: payment links and products, the
 rest of the merchant API (refunds, disputes, balance, payouts, webhook
 endpoints), returns on the order page, the dashboard, and other channels.
 What is built is described where it was built: checkout sessions, the API
-conventions, estimates and the buyer's checkout pages in `plan-quote.md`
-§5; the pay step, the order page and the orders API in `plan-payments.md`
+conventions, estimates and the buyer's checkout pages in `design-quote.md`
+§5; the pay step, the order page and the orders API in `design-payments.md`
 §4 and §6.
 
 ## 1. The surfaces
@@ -94,14 +94,14 @@ PaymentLink  { id, merchant_id, lines: [LineInput], quantity_rule, active,
 
 ## 4. The rest of the merchant API
 
-The conventions are built (`plan-quote.md` §5): JSON under `/v1/`,
+The conventions are built (`design-quote.md` §5): JSON under `/v1/`,
 additive changes only within v1 once the first merchant integrates
 (until then v1 may still break); secret keys per merchant and
 environment (`sk_{environment}_…`), stored hashed, shown once; a required
 `Idempotency-Key` on every POST, kept for good; money as
 `{ "amount_minor", "currency" }`; one error shape with a closed set of
 codes; cursor pagination. Test mode is the separate sandbox deployment,
-never test keys on prod (`plan-architecture.md` §6).
+never test keys on prod (`design-architecture.md` §6).
 
 Still to build:
 
@@ -118,7 +118,7 @@ Still to build:
   (`checkout_completed`, `order_paid`, `shipment_label_created`,
   `shipment_delivered`, `refund_succeeded`, `dispute_opened`,
   `payout_paid`), in any order and possibly twice
-  (`plan-psp-integration.md` §6).
+  (`design-psp-integration.md` §6).
 - Key scopes (a key for "products only") and rotation with a short
   overlap.
 
@@ -179,7 +179,7 @@ Still to build:
 
 ## 6. Shopify and other platforms
 
-What `plan-psp-integration.md` §8 found: Shopify payments apps are
+What `design-psp-integration.md` §8 found: Shopify payments apps are
 invitation-only, may use only the Payments Apps API, and receive a total
 that Shopify already computed. On a Shopify order the merchant is
 normally the seller.
@@ -197,7 +197,7 @@ Proposal: **no Shopify work in v1.** Payment links and the API cover the
 first merchants. Ask the first 10–20 prospective merchants where they
 sell today. Shopee, Lazada and TikTok Shop are closed marketplaces we
 can't plug into. If many use Shopify, have the Shopify call (questions in
-`plan-psp-integration.md` §8). If many use an open platform (WooCommerce,
+`design-psp-integration.md` §8). If many use an open platform (WooCommerce,
 or VN platforms such as Haravan and Sapo, to be verified), a redirect
 plugin there is cheap and needs nobody's approval. Whatever we build, a
 plugin only creates checkout sessions through our public API and reacts
@@ -232,7 +232,7 @@ a fresh sign-in. Keep credentials and session IDs out of reports. See
 
 - **Onboarding and KYB:** company details, documents, beneficial owners,
   the payout bank account, and the review state (today's `kyb_state` is
-  set by us, `plan-payments.md` §6). Nothing can be sold before approval.
+  set by us, `design-payments.md` §6). Nothing can be sold before approval.
   The exact KYB requirements are a compliance input (§8).
 - **Products (optional):** saved line data with the customs fields and a
   suggested HS code to confirm.
@@ -246,7 +246,7 @@ a fresh sign-in. Keep credentials and session IDs out of reports. See
   submit dispute evidence.
 - **Money:** balance (pending, available, reserve), payouts, the
   per-payout statement documents, and each deduction with its shipment
-  and invoice line (`plan-architecture.md` §9).
+  and invoice line (`design-architecture.md` §9).
 - **Developers:** API keys, webhook endpoints with delivery logs and
   resend.
 - **Settings:** support email (today through the API), branding, return

@@ -1,5 +1,5 @@
-"""Settlement's journal entries and the payout's check (docs/plan-payments.md
-§7.1, docs/plan-payments.md §7). Pure.
+"""Settlement's journal entries and the payout's check (docs/design-payments.md
+§7.1, docs/design-payments.md §7). Pure.
 
     a settled line, in its currency:
       Dr psp_fee_collected               the estimate the capture booked
@@ -13,7 +13,7 @@
       Cr/Dr rounding:{account}           the same
 
 A PSP may count finer than we do (IDR at 2 decimals): a fee is rounded
-here, half-even, the one place that rounds it (plan-payments.md §7),
+here, half-even, the one place that rounds it (design-payments.md §7),
 and its exact value is kept on the line. The payout's check is exact,
 never a tolerance: the reported net must be the lines' exact net rounded
 one way or the other to our units. Only then is the difference rounding;

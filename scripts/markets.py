@@ -3,7 +3,7 @@
     uv run scripts/markets.py check
     uv run scripts/markets.py build
 
-The CSV files in docs/markets/ are the source of truth (docs/plan-markets-data.md).
+The CSV files in docs/markets/ are the source of truth (docs/design-markets-data.md).
 `build` writes docs/markets.html and docs/markets/out/markets.xlsx from them.
 """
 
@@ -328,9 +328,9 @@ RELATIONSHIPS = (
 RATE_CARD_KINDS = ("list", "promo", "quote", "contract", "estimate")
 ACCOUNT_REQUIRED = ("yes", "no", "unknown")
 # A rate whose price falls as weight rises needs an ack: the question that asked
-# about it, or "confirmed" (docs/plan-markets-data.md, phase 3 E).
+# about it, or "confirmed" (docs/design-markets-data.md, phase 3 E).
 CONFIRMED = "confirmed"
-# What a card's prices include (docs/plan-markets-data.md, phase 1 B).
+# What a card's prices include (docs/design-markets-data.md, phase 1 B).
 type CardFuel = Literal["included", "extra", "unknown"]
 CARD_FUEL: tuple[CardFuel, ...] = ("included", "extra", "unknown")
 type CardVat = Literal["included", "excluded", "unknown"]
@@ -345,12 +345,12 @@ SURCHARGE_BASES = (
     "per_line",
 )
 RULES = ("allowed", "restricted", "prohibited", "unknown")
-# When a surcharge is charged (docs/plan-markets-data.md, all-in cost).
+# When a surcharge is charged (docs/design-markets-data.md, all-in cost).
 TRIGGERS = ("always", "duties_paid", "passthrough", "optional", "on_event")
 FUEL_APPLIES = ("yes", "no", "unknown")
 BORDER_RULES = ("always", "above", "never", "unknown")
 BORDER_BASES = ("goods", "goods_plus_freight")
-# Duties and taxes per destination (docs/plan-markets-data.md, phase 2).
+# Duties and taxes per destination (docs/design-markets-data.md, phase 2).
 # Duties and fees come first: the taxes' goods_freight_duty base includes them.
 type Charge = Literal["duty", "additional_duty", "fee", "import_tax", "other_tax"]
 DUTY_CHARGES: tuple[Charge, ...] = ("duty", "additional_duty", "fee")
@@ -399,7 +399,7 @@ class FxRates:
 def read_fx_rates() -> FxRates:
     """From fx_rates.csv (ECB reference rates per EUR, and rates per USD such
     as the State Bank of Vietnam's for VND), for display only; the same file
-    feeds the database (docs/plan-quote.md §2)."""
+    feeds the database (docs/design-quote.md §2)."""
     with (DATA / "fx_rates.csv").open(encoding="utf-8", newline="") as fh:
         rows = list(csv.DictReader(fh))
     per_eur: dict[str, Fraction] = {}
@@ -3623,7 +3623,7 @@ def build_html(data: Data, today: date) -> str:
                     f"Generated {nato_date(today)} from "
                     "docs/markets/*.csv by scripts/markets.py. "
                     "Do not edit this page; edit the CSVs. "
-                    "Origin: Vietnam. Plan: docs/plan-markets-data.md.",
+                    "Origin: Vietnam. Plan: docs/design-markets-data.md.",
                 ),
                 section_legend(data),
                 nav(

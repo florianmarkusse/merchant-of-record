@@ -1,4 +1,4 @@
-"""Shared setup for the bank tests (docs/plan-payments.md §7, the bank
+"""Shared setup for the bank tests (docs/design-payments.md §7, the bank
 statement): a shop paid through the fake PSP, an SGD account at the fake
 bank that the PSP account pays out into, on both sides, and the steps a day
 takes: cut, read the settlement, book at the bank, read the bank. Every

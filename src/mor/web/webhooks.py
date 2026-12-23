@@ -1,5 +1,5 @@
 """Webhook handlers: verify, store the raw body, answer. Nothing is decoded
-here, so a decoder bug never loses an event (docs/plan-messaging.md §7).
+here, so a decoder bug never loses an event (docs/design-messaging.md §7).
 
 Webhooks carry no cookies, so the cross-site rule for POSTs is met by the
 signature: a forged request has no valid one.
@@ -68,7 +68,7 @@ async def psp_webhook(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    """A PSP's webhook (docs/plan-payments.md §4): verify, store raw, 200."""
+    """A PSP's webhook (docs/design-payments.md §4): verify, store raw, 200."""
     try:
         account_id = PspAccountId(uuid.UUID(request.path_params["account_id"]))
     except ValueError:

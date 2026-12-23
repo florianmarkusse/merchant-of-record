@@ -1,5 +1,5 @@
 """The one place that picks a bank module by its provider
-(plan-architecture §6). Every call first checks that this environment may
+(design-architecture §6). Every call first checks that this environment may
 use the account's kind (`mor.provider_accounts`)."""
 
 import httpx2

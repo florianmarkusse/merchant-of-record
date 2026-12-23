@@ -1,5 +1,5 @@
-"""Which fee rule applies to a buyer's country on a day (docs/plan-quote.md
-§4, plan-architecture §8). Pure. Per merchant overrides come with
+"""Which fee rule applies to a buyer's country on a day (docs/design-quote.md
+§4, design-architecture §8). Pure. Per merchant overrides come with
 merchants (4d); until then the rows are per country, group or default."""
 
 from datetime import date

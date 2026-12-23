@@ -1,5 +1,5 @@
-"""The staff Settlement pages (docs/plan-payments.md §7,
-docs/plan-payments.md §7): per PSP account its health
+"""The staff Settlement pages (docs/design-payments.md §7,
+docs/design-payments.md §7): per PSP account its health
 figures (`psp_clearing` and `payout_in_transit` per currency), its payouts
 with whether each adds up to its lines yet (open ones first, with how long
 they have been open), its exceptions, each open one with a form to
@@ -13,7 +13,7 @@ that named no payment of ours. A note books nothing.
 
 Each payout shows whether its credit is in the bank yet. One whose credit
 arrived while its lines do not add up, or whose credit is not its net, is
-flagged and takes a note, which books nothing (docs/plan-payments.md §7,
+flagged and takes a note, which books nothing (docs/design-payments.md §7,
 the bank statement).
 
 Mounted outside prod only until staff sign-in exists, as the other staff

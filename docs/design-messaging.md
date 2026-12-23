@@ -2,7 +2,7 @@
 
 Status: built (slice 2, with the consumer table and unordered
 deliveries). How the outbox, the worker
-and every consumer work. `plan-architecture.md` §4 and §5 give the lock
+and every consumer work. `design-architecture.md` §4 and §5 give the lock
 design and the duplicate guards this builds on.
 
 ## 1. What it guarantees
@@ -12,7 +12,7 @@ design and the duplicate guards this builds on.
 - Every consumer gets every fact routed to it at least once, and acts on
   it once: a redelivery finds the inbox row and changes nothing.
 - No vendor is asked twice for the same thing unless its duplicate guard
-  makes that safe (`plan-architecture.md` §5).
+  makes that safe (`design-architecture.md` §5).
 - No order: every consumer takes facts in any order, late and twice. A
   consumer that gets several facts for one aggregate either only moves a
   state forward or re-checks under the row lock.
@@ -218,7 +218,7 @@ client, the environment, the delivery and `now`.
   from "the vendor answered", so a crash cannot be mistaken for a call
   never made. A `sent` request with no result is an earlier run that died
   mid-call or got no answer; the operation's duplicate guard decides what
-  happens next (`plan-architecture.md` §5).
+  happens next (`design-architecture.md` §5).
 - **The advisory lock spans the commits**: without it a second worker's
   `prepare` would see a `sent` request, take it for a dead run and ask
   again while the first call is still out. A local consumer may run on
@@ -405,13 +405,13 @@ One provider per duplicate guard:
   allows, no advisory lock held, no milestone fact twice. After draining
   with faults off: everything in an allowed end state and nothing
   unhandled. The fuzzers' depth and reach milestones are in
-  `plan-architecture.md` §10.
+  `design-architecture.md` §10.
 - **Layer 3** (`tests/flow/test_concurrent_workers.py`): worker tasks on
   their own connections drain the echo jobs at once,
   number invoices without a gap, and apply a webhook while a capture call
   is out. Concurrent runs of the whole flows (`tests/concurrent/`), for
   what serial orders cannot show (a missing lock, unlocked reads,
-  deadlocks, a webhook during a step), are in `plan-architecture.md`
+  deadlocks, a webhook during a step), are in `design-architecture.md`
   §10: shipments built, settlement and payment next.
 - **Each guard was checked by planting its bug**: no `handled_at` check,
   a consumer that is not idempotent, no advisory lock around an effect,

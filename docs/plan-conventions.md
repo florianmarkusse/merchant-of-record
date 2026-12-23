@@ -13,10 +13,11 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 15 are done and on `main`. All HTML is on `html-builder`.
+Steps 1 to 16 are done and on `main`. All HTML is on `html-builder`.
 
-**Next: step 16.** It waits on D4, the one open decision. What 6b step 3 needed
-from this plan is done; the rest runs beside the slices.
+**Next here: step 17**, which waits on 6c and `plan-row-order-complete.md`. No
+decision is open. The work goes on in those and the other plans, in the order of
+`README.md`.
 
 The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
 replay target (logs: `~/.local/state/mor-soak/logs`), and every milestone is
@@ -39,7 +40,7 @@ Nor has a soak run on step 9a: there the budgets come through
 `tests.budget.examples` (tried with 3 and 5 examples under the `replay` and
 `soak` profiles), and waits for a lock or a crashed backend look again without
 a pause. In the first that does, check that each target ran its full number of
-examples and that no guard came closer. No soak blocks step 16.
+examples and that no guard came closer.
 
 No soak has run on step 10 either: there the payment fuzzer draws a scripted
 fault as one record instead of two arguments. Compare its reach with the soak
@@ -186,17 +187,10 @@ Inline it would stop every other request for 16 ms at 5 lines and 159 ms at
 of them to import WeasyPrint (plain tables, 22-Dec-2026). The fake carrier's
 small labels (13 ms) render inline.
 
-D4. What are the nine design documents called? `plan-steps-name-tier`
-wants `## Steps` in every `docs/plan-*.md`, and nine of ours describe a design
-and have no steps to do. Recommendation: rename them `docs/design-*.md`, with
-the references (on `8fff708`: 203 in `src`, 83 in `tests`, to all plans) by
-codemod. The rest of the repo names them too (`deploy/`, `scripts/`,
-`static/css/`, `ts/`, `tests_browser/`, `ast-grep/`, `.ai/rules/`, `AGENTS.md`,
-`pyproject.toml`): search all of it, hidden files included. Applied migrations
-are not edited; `docs/README.md` already explains their old names. Against it:
-no other project has a `design-*.md`. Fruggals and recruitment delete a plan
-once it is built, its lasting rules moved, and give the rest `## Steps`; ours
-still guide slices being built. Open.
+D4. Decided: a document that describes a design and has no steps to do is
+`docs/design-*.md`; `docs/plan-*.md` is only what has `## Steps`. Fruggals and
+recruitment have no `design-*.md`: they delete a plan once it is built, its
+lasting rules moved. Ours still guide slices being built.
 
 D5. Decided: pyright checks `scripts/markets.py`, as profile-manager checks its
 `scripts` and fruggals its `dev` tools. The script runs in the project's own
@@ -404,14 +398,11 @@ padding, since a PDF breaks pages only in block flow.
 Done.
 
 ### 16. Plans that are plans
-Tier: light — renames by codemod, and three plans' steps in the shared form.
 
-As D4: nine `plan-*.md` become `design-*.md`. The three with open steps,
-`plan-shipments.md` §1, `plan-replay.md` (After it) and
-`plan-logistics-next.md`, get a `## Steps` section, so `handoff.py next`
-finds their next step.
+As D4. On: `plan-steps-name-tier`. A step a person does, not a session, stands
+outside `## Steps` (`plan-logistics-next.md`), since it has no tier.
 
-Switch on: `plan-steps-name-tier` (12). Done when: full checks pass.
+Done.
 
 ### 17. Close out
 Tier: standard — reading every list once more against Kept exemptions.

@@ -1,4 +1,4 @@
-"""A QR code as inline SVG, drawn on the server (docs/plan-payments.md §4):
+"""A QR code as inline SVG, drawn on the server (docs/design-payments.md §4):
 no image file, no script, no `data:` URL for the CSP to allow. segno
 makes the matrix; the SVG is built from elements like any markup of ours."""
 

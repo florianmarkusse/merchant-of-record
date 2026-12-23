@@ -2,9 +2,9 @@
 
 Status: 6a-1 and 6a-2 are built (§4, §6); 6b, tracking, is being built
 (steps 1 and 2, the fake's tracking and the carrier inbox, are done), then
-6c. Next is 6b step 3, tier heavy (§1).
+6c. Next is 6b step 3, tier heavy (Steps).
 
-Applies `plan-architecture.md` §5, §6, §7 and §9 (booking, tracking) to
+Applies `design-architecture.md` §5, §6, §7 and §9 (booking, tracking) to
 shipments against the fake carrier in every mode. Slice 5 left a paid
 order (`order_paid`); this slice books its label, follows the parcel and
 records each milestone once. The echo flow retires with it.
@@ -16,106 +16,132 @@ carrier module (slice 10), the merchant dashboard (merchant surfaces).
 Booking and tracking move no money, so this slice writes no journal
 entries.
 
-## 1. Steps
+## Steps
 
-- **6a-1: what checkout refuses (built).** Apparel only, our
-  classification per SKU with its staff page, the merchant's ship-from
-  address (§4). No messaging; it makes every sold line shippable before
-  6a-2 ships it.
-- **6a-2: booking (built).** Carrier account capabilities, the shipment
-  with its customs snapshot and the ship-from it was made with on
-  `order_paid`, quotes offering only services from the ship-from's
-  country, the `carrier_book` effect under each duplicate guard, label and
-  commercial invoice stored, a refused booking, cancelling the extra
-  labels a `compensable` resend made, a staff shipments page, the label
-  through the orders API.
-- **6b: tracking (next).** What 6a-2 left for it: `tracking_mode`,
-  `poll_interval_s` and `webhook_secret` are on every carrier account and
-  the seed spreads the modes, but nothing reads them; `tracking_status`
-  is on every shipment and stays `none`; `shipment_label_booked` has no
-  consumer yet. 6b builds, in this order:
-  1. The fake carrier's tracking (built): a script per label (delivered,
-     or `LOST` / `RETURN` / `WITHDRAW` from the request),
-     `A/events/release` (the next step, a named later one, or `all`),
-     `A/tracking?tracking_number`, webhook subscriptions with signed fat
-     and thin pushes, redelivery, and the tracking faults (§3).
-  2. The carrier inbox (built): `carrier_inbox` and the webhook route
-     per account; `carrier_inbox_decode`, one `carrier_event_received`
-     per event, a thin webhook as `shipment_events_wanted`; an event for
-     a tracking number no shipment has yet as a `carrier_event_unmatched`
-     row, matched by `carrier_event_match` once the label is ours (§7).
-     The seed subscribes each pushing account at the fake.
-  3. `shipment_event` (once per carrier event id), the pure
-     `derive_status` with its `delivery_withdrawn` rule, and
-     `shipment_event_apply` under the shipment lock (§7). Next, once
-     the concurrent flow runs exist (`README.md`). What it starts from:
-     - `carrier_event_received` has no consumer yet; its facts pile up as
-       records. It carries `shipment_id`, `carrier_event_id`, `kind`
-       (`ShipmentEventKind`), `carrier_code`, `occurred_at`, `inbox_id`.
-     - The same event comes more than once by design: a page fetched
-       again, a push and a page, both sides of the match
-       (`carrier_event_match`). `UNIQUE (shipment_id, carrier_event_id)`
-       is the guard, insert first and a conflict is `Stale`.
-     - Only a labelled shipment gets events: its tracking number is set
-       in the same transaction as `labelled` and `shipment_label_booked`
-       (`_labelled` in `mor.shipments.flow`), and the decoder matches by
-       it. The apply step may still assert the state under its lock.
-     - `ShipmentEventKind` is a Python `StrEnum` only so far; the
-       `shipment_event` table makes it a database enum (`mor.db.enums`,
-       `tests/db/test_enums.py`).
-     - `derive_status` must decide the open rule below (customs
-       release, `other`), takes our recorded events, not the port's
-       `CarrierEvent`, and writes `tracking_status` on `shipment`.
-     - The fuzzer's drain check grows: each status equals
-       `derive_status` of the released events (§9).
-     Tier: heavy — the open status rule is a design choice, the apply
-     step is a lock-guarded state change, and the drain check is fuzzer
-     work.
-  4. `shipment_milestone` (once per milestone) and the seven milestone
-     facts (§7, §8). Tier: standard — §7 and §8 design it; step 3's
-     apply step is the pattern.
-  5. Polling: `shipment_tracking_start` on `shipment_label_booked`,
-     `shipment_poll_due` and `carrier_poll` (which also takes
-     `shipment_events_wanted`), ending at `returned`, `lost`, or the
-     return window's close (§7). Tier: heavy — time starts work while a
-     lock decides it, and a stop condition is a state the fuzzer must
-     reach.
-  6. `return_window_days` per buyer country in market data, a
-     `placeholder` until the consumer law adviser answers (prod refuses
-     a placeholder), and `return_window_ends_at` on the shipment (§7).
-     Tier: standard — a data column and a field, with the placeholder
-     status pattern market data already has.
-  7. The order page and the orders API showing the tracking status and
-     milestones; the staff shipments page and the unmatched events whose
-     tracking number still names no shipment; the browser smoke suite
-     checking the order page (§9). Tier: standard — pages in the shapes
-     the earlier slices set; split the staff page from the order page
-     and API if one session cannot hold both.
-  8. The fuzzer's checks of statuses and milestones, and the
-     `derive_status` properties in a soak target (§9); its tracking
-     actions and the decoder properties came with step 2. Tier: heavy —
-     fuzzers and reach.
-  It adds tables and message shapes, so its design is confirmed first:
-  §7 is the draft.
-- **6c: the echo flow retired.** Its code, routes, fuzzer machine and
-  `typed-ids` ignores go; its tables are dropped, its enum values stay
-  (`plan-messaging.md` §9). The shipment machine takes over its reach
-  milestones (the `compensable` guard, a status from a set of events).
-  Tier: standard — removal that the plan fully designs; about 2,600
-  lines go, so it is deletion by directory, not by site. The reach
-  hand-over is fuzzer work: if it needs a design, escalate to heavy.
+6a and 6c are named as in the slice. 1 to 8 are the steps of 6b, tracking:
+"6b step 3" elsewhere is step 3 here. 6b adds tables and message shapes, so
+its design is confirmed first: §7 is the draft.
+
+### 6a. What checkout refuses, and booking
+
+- 6a-1: apparel only, our classification per SKU with its staff page, the
+  merchant's ship-from address (§4). No messaging; it makes every sold line
+  shippable before 6a-2 ships it.
+- 6a-2: carrier account capabilities, the shipment with its customs snapshot
+  and the ship-from it was made with on `order_paid`, quotes offering only
+  services from the ship-from's country, the `carrier_book` effect under each
+  duplicate guard, label and commercial invoice stored, a refused booking,
+  cancelling the extra labels a `compensable` resend made, a staff shipments
+  page, the label through the orders API.
+
+Done.
+
+### 1. The fake carrier's tracking
+
+A script per label (delivered, or `LOST` / `RETURN` / `WITHDRAW` from the
+request), `A/events/release` (the next step, a named later one, or `all`),
+`A/tracking?tracking_number`, webhook subscriptions with signed fat and thin
+pushes, redelivery, and the tracking faults (§3).
+
+Done.
+
+### 2. The carrier inbox
+
+`carrier_inbox` and the webhook route per account; `carrier_inbox_decode`, one
+`carrier_event_received` per event, a thin webhook as `shipment_events_wanted`;
+an event for a tracking number no shipment has yet as a
+`carrier_event_unmatched` row, matched by `carrier_event_match` once the label
+is ours (§7). The seed subscribes each pushing account at the fake.
+
+Done.
+
+### 3. Events and `derive_status`
+Tier: heavy — the open status rule is a design choice, the apply step is a
+lock-guarded state change, and the drain check is fuzzer work.
+
+`shipment_event` (once per carrier event id), the pure `derive_status` with its
+`delivery_withdrawn` rule, and `shipment_event_apply` under the shipment lock
+(§7). What it starts from:
+- `carrier_event_received` has no consumer yet; its facts pile up as
+  records. It carries `shipment_id`, `carrier_event_id`, `kind`
+  (`ShipmentEventKind`), `carrier_code`, `occurred_at`, `inbox_id`.
+- The same event comes more than once by design: a page fetched
+  again, a push and a page, both sides of the match
+  (`carrier_event_match`). `UNIQUE (shipment_id, carrier_event_id)`
+  is the guard, insert first and a conflict is `Stale`.
+- Only a labelled shipment gets events: its tracking number is set
+  in the same transaction as `labelled` and `shipment_label_booked`
+  (`_labelled` in `mor.shipments.flow`), and the decoder matches by
+  it. The apply step may still assert the state under its lock.
+- `ShipmentEventKind` is a Python `StrEnum` only so far; the
+  `shipment_event` table makes it a database enum (`mor.db.enums`,
+  `tests/db/test_enums.py`).
+- `derive_status` must decide the open rule of §7 (customs
+  release, `other`), takes our recorded events, not the port's
+  `CarrierEvent`, and writes `tracking_status` on `shipment`.
+- The fuzzer's drain check grows: each status equals
+  `derive_status` of the released events (§9).
+- `tracking_status` is on every shipment and stays `none` until this step.
+
+### 4. Milestones
+Tier: standard — §7 and §8 design it; step 3's apply step is the pattern.
+
+`shipment_milestone` (once per milestone) and the seven milestone facts (§7,
+§8).
+
+### 5. Polling
+Tier: heavy — time starts work while a lock decides it, and a stop condition is
+a state the fuzzer must reach.
+
+`shipment_tracking_start` on `shipment_label_booked`, `shipment_poll_due` and
+`carrier_poll` (which also takes `shipment_events_wanted`), ending at
+`returned`, `lost`, or the return window's close (§7). `poll_interval_s` is on
+every carrier account already, and nothing reads it yet.
+
+### 6. The return window
+Tier: standard — a data column and a field, with the placeholder status pattern
+market data already has.
+
+`return_window_days` per buyer country in market data, a `placeholder` until
+the consumer law adviser answers (prod refuses a placeholder), and
+`return_window_ends_at` on the shipment (§7).
+
+### 7. Tracking on the pages and in the API
+Tier: standard — pages in the shapes the earlier slices set; split the staff
+page from the order page and API if one session cannot hold both.
+
+The order page and the orders API showing the tracking status and milestones;
+the staff shipments page and the unmatched events whose tracking number still
+names no shipment; the browser smoke suite checking the order page (§9).
+
+### 8. The fuzzer's checks
+Tier: heavy — fuzzers and reach.
+
+The fuzzer's checks of statuses and milestones, and the `derive_status`
+properties in a soak target (§9); its tracking actions and the decoder
+properties came with step 2.
+
+### 6c. The echo flow retired
+Tier: standard — removal that the plan fully designs; about 2,600 lines go, so
+it is deletion by directory, not by site. The reach hand-over is fuzzer work:
+if it needs a design, escalate to heavy.
+
+Its code, routes, fuzzer machine and `typed-ids` ignores go; its tables are
+dropped, its enum values stay (`design-messaging.md` §9). The shipment machine
+takes over its reach milestones (the `compensable` guard, a status from a set
+of events).
 
 ## 2. Accounts and capabilities
 
 `carrier_account` gains the capability columns `psp_account` already has,
 so feature code switches on the account's values, never on a provider:
 
-- `book_guard duplicate_guard` (`plan-architecture.md` §5). Booking may be
+- `book_guard duplicate_guard` (`design-architecture.md` §5). Booking may be
   `compensable`: a label never handed over costs nothing and is
   cancelled. Cancel needs no guard: cancelling a label twice leaves it
   cancelled.
 - `tracking_mode carrier_tracking_mode`: `push_fat`, `push_thin`, `poll`
-  (DHL Express polls, FedEx pushes signed webhooks, `plan-logistics.md`
+  (DHL Express polls, FedEx pushes signed webhooks, `design-logistics.md`
   §1).
 - `poll_interval_s`, `webhook_secret` and `credentials_ref`, with the same
   CHECK as `psp_account` (a fake account has no `credentials_ref`).
@@ -126,7 +152,7 @@ every carrier a route names, and spreads the wirings over them in carrier
 order (`CARRIER_WIRINGS` in `mor.seed`), printing which carrier has which,
 so the test setup exercises every mode; the fuzzer makes its own account
 with a drawn guard. A routing row per merchant (`psp_route`'s shape) comes
-with the first vendor sandbox account, as `plan-architecture.md` §6 says.
+with the first vendor sandbox account, as `design-architecture.md` §6 says.
 
 ## 3. The fake carrier
 
@@ -135,7 +161,7 @@ echo fake's shape (flavour in the path, state in `fake_vendor`, events
 released only when told):
 
 ```
-POST A/rates                a live price (plan-quote.md §4)
+POST A/rates                a live price (design-quote.md §4)
 POST A/shipments            book: label PDF, commercial invoice PDF,
                             tracking number, export declaration number
 GET  A/shipments?reference  every label with our reference, live or
@@ -188,7 +214,7 @@ wait until the whole flow is built (§12).
 
 **Our classification.** Correct HS classification is the importer of
 record's responsibility, and as merchant of record that is our side
-(`plan-quote.md` decision 2), so we decide a code before a line is sold:
+(`design-quote.md` decision 2), so we decide a code before a line is sold:
 
 ```
 sku_classification  id, merchant_id, merchant_sku, number, hs_code,
@@ -216,7 +242,7 @@ sku_classification  id, merchant_id, merchant_sku, number, hs_code,
   SKUs.
 
 **The merchant's ship-from address.** The label needs one (the pickup
-and the shipper field, `plan-logistics.md` §6). A `merchant_ship_from` row
+and the shipper field, `design-logistics.md` §6). A `merchant_ship_from` row
 per change, append-only, the highest number in force (taken under the
 merchant's row lock); set by
 `python -m mor.merchants ship-from mer_… …` and by the seed. The shipment
@@ -268,7 +294,7 @@ shipment_document      shipment_id, kind (label | commercial_invoice),
 - A customs line's value is the sold line's unit price times its
   quantity, in its currency, under our HS code.
 
-Two closed sets, not the one list in `plan-logistics.md` §7, because they
+Two closed sets, not the one list in `design-logistics.md` §7, because they
 are two machines that change independently (a scan can arrive while we
 deduplicate labels):
 
@@ -280,7 +306,7 @@ deduplicate labels):
   `in_transit`, `held_at_customs`, `delivered`, `returning`, `returned`,
   `lost`.
 
-`plan-logistics.md` §7 is rewritten to match when this is built.
+`design-logistics.md` §7 is rewritten to match when this is built.
 
 ## 6. Booking
 
@@ -356,7 +382,7 @@ shipment_events_wanted ┴▶ carrier_poll (effect): fetch the shipment's
 ```
 
 **The inbox.** `carrier_inbox` has `psp_inbox`'s shape, and what every
-inbox shares is in `mor.vendor_inbox` (`plan-messaging.md` §7): the body
+inbox shares is in `mor.vendor_inbox` (`design-messaging.md` §7): the body
 hash only says "these bytes are stored", which saves a stored row and a
 decode for every unchanged poll page; the guard against a duplicate
 event is the carrier's event id. `mode` is the account's tracking mode
@@ -378,7 +404,7 @@ reference: an extra label a `compensable` resend made carries our
 reference too, and its events are not the shipment's. An event can name
 a label before we know it is ours: the booking's answer was lost, or
 extra labels are being sorted out. As a bank credit and its payout do
-(`plan-payments.md` §7, the bank statement), both sides run the match:
+(`design-payments.md` §7, the bank statement), both sides run the match:
 the unmatched row is committed with `carrier_event_unmatched`, the
 tracking number with `shipment_label_booked`, and each fact runs
 `carrier_event_match`, so whichever commits second sees both. Neither
@@ -410,7 +436,7 @@ withdrawal is a milestone of its own.
 Polling ends at `returned` or `lost`, and for a delivered shipment
 when the order's return window closes: a delivery withdrawn after the
 merchant's money is released costs us. The window's length per buyer
-country is legal input not yet given (`plan-merchant-surfaces.md` §9,
+country is legal input not yet given (`design-merchant-surfaces.md` §9,
 question 2), so it comes as `return_window_days` per country in market
 data, `placeholder` until answered (prod refuses a placeholder, as for
 fees). Reaching `delivered` stores `return_window_ends_at` on the
@@ -510,13 +536,13 @@ with it.
 
 - Whose names go in the shipper, exporter and seller fields, and whether
   our entity may hold the account for exports from VN
-  (`plan-logistics.md` §6, adviser and carrier).
+  (`design-logistics.md` §6, adviser and carrier).
 - The merchant's HS code is a hint; classification is ours (§4), and
   ours is the declared code.
 - The buyer's address goes to the carrier: the privacy notice names
   carriers as recipients (consumer law adviser).
 - The export declaration number is kept on every shipment for the duty
-  free re-import of a return (`plan-logistics.md` §5).
+  free re-import of a return (`design-logistics.md` §5).
 
 ## 11. Rules this applies
 
@@ -535,7 +561,7 @@ expected failures returned, a vendor's mistake never a raise.
   in its current API docs when slice 10 starts).
 - **Apparel only.** Checkout takes the `apparel` category alone; a line
   of any other category is refused at session creation with 422
-  `category_not_offered`. The product gate (`plan-logistics.md` §2, §7:
+  `category_not_offered`. The product gate (`design-logistics.md` §2, §7:
   `product_category` against the destination, `food_contact`,
   `wood_species`) and the other categories wait until the whole flow is
   built and we expand. The other categories stay in

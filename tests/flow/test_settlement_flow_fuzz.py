@@ -1,7 +1,7 @@
-"""Settlement (docs/plan-payments.md §7) as a Hypothesis state machine
+"""Settlement (docs/design-payments.md §7) as a Hypothesis state machine
 against mor_test, the fake PSP and the worker: the stage after the capture,
 in a machine of its own so it neither dilutes the order fuzzer's reach nor
-waits behind it (docs/plan-architecture.md §10).
+waits behind it (docs/design-architecture.md §10).
 
 The run starts deep: one to three sessions of one shop, each paid by card
 and approved at the PSP; for each the run draws whether our books have
@@ -14,7 +14,7 @@ payout reconciled against some of its lines; a line for a payment our
 books have not caught up with waits) or left for the actions, with the
 payments' own news.
 The PSP account pays out into an account at the fake bank, read from the
-start (docs/plan-payments.md §7, the bank statement); each cut's first
+start (docs/design-payments.md §7, the bank statement); each cut's first
 credit may carry drawn bank faults.
 Actions: run one delivery; the worker catches up; crash inside a local
 step before its commit (a settlement or bank step's above all, while one
@@ -188,7 +188,7 @@ MILESTONES = (
     "exception: amount_differs",
     "exception: settled_twice",
     "exception: unknown_type",
-    # The orders plan-payments.md §7 must take, seen while
+    # The orders design-payments.md §7 must take, seen while
     # they last, and what reconciling ends in.
     "a line stored before its payout",
     "an older page stored before a newer one",
@@ -196,7 +196,7 @@ MILESTONES = (
     "a payout balanced",
     "a payout open: its net is off",
     "a balance transfer counted",
-    # The bank (plan-payments.md §7, the bank statement).
+    # The bank (design-payments.md §7, the bank statement).
     "a credit matched to its payout",
     "a credit left for a person",
     "a credit in suspense before its payout",
@@ -293,7 +293,7 @@ class SettlementFlow(RuleBasedStateMachine):
         fetched whole and decoded in a drawn order, and booked as it is
         decoded if drawn so: the orders a payout and its pages arrive in
         come from the start, not from luck in the actions
-        (plan-payments.md §7). The bank books its day and is read (its
+        (design-payments.md §7). The bank books its day and is read (its
         pages stored, not decoded) before the PSP's report is fetched or
         after, as drawn: a credit can come before its payout. With `cut_apart`
         each session our books caught up with is cut on its own, so several

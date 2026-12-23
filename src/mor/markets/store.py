@@ -1,4 +1,4 @@
-"""Market loads in PostgreSQL (docs/plan-quote.md §2). Functions take the
+"""Market loads in PostgreSQL (docs/design-quote.md §2). Functions take the
 connection first and never commit."""
 
 import random

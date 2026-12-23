@@ -1,5 +1,5 @@
 """What we hold of a vendor lookup, as plain records the pure tax rule
-reads (docs/plan-quote.md §3, 4b-2)."""
+reads (docs/design-quote.md §3, 4b-2)."""
 
 from dataclasses import dataclass
 from enum import StrEnum

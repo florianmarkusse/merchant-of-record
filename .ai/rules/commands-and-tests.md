@@ -18,7 +18,7 @@ uv run pytest tests_browser              # the browser smoke suite: its own mor_
 uv run python -m tests.messaging.fact_schemas  # record a new fact version's shape (never rewrites an existing one)
 ```
 
-- The test setup (`docs/plan-test-setup.md`) runs on this laptop for now:
+- The test setup (`docs/design-test-setup.md`) runs on this laptop for now:
   `ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox` for the server,
   worker, seed and probe, on `127.0.0.1:8741`.
 - Tests: `tests/conftest.py` takes the run lock and recreates `mor_test` on
@@ -55,7 +55,7 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   thread started in a test fails it (`fuzz_check.thread_audit`).
 - A flow with a layer 2 machine that moves money or calls a vendor also
   gets a concurrent run in `tests/concurrent/` and its soak target
-  (`docs/plan-architecture.md` §10, layer 3), on the shared scheduler:
+  (`docs/design-architecture.md` §10, layer 3), on the shared scheduler:
   `tests/concurrent/run.py` holds what they share. Whatever opens a
   connection takes the kit's `Connect` beside the clock, so that a run can
   hand in its scheduler's.
@@ -71,7 +71,7 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   (`tests/flow/reach.py`); the soak fails a milestone reached by fewer than
   1 run in 200. Depth comes from structure (machines split by stage, a deep
   start, per-run fault plans, preconditioned rules), not from
-  `hypothesis.target` (`docs/plan-architecture.md` §10).
+  `hypothesis.target` (`docs/design-architecture.md` §10).
 - A new page, or a new state of one, joins `tests/web/page_states.py`: the
   accessibility test reads each, and fails on a page route it did not open.
   A color a stylesheet newly pairs is listed in `pairs_of`

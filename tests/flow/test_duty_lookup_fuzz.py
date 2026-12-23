@@ -1,5 +1,5 @@
 """The duty lookup flow as a Hypothesis state machine against mor_test and
-the fake duty vendor in-process (docs/plan-quote.md §3, 4b-2).
+the fake duty vendor in-process (docs/design-quote.md §3, 4b-2).
 
 Actions: ask about a combination (also one already asked); run a
 delivery; the worker catches up; crash after `prepare` committed, with or

@@ -1,4 +1,4 @@
-"""The four groups a buyer sees a price in (plan-architecture §8): items
+"""The four groups a buyer sees a price in (design-architecture §8): items
 (the merchant's price and our fees), shipping, and duties and taxes. The
 buyer page, the estimate API, the staff pages and the invoice all group
 quote parts by this one table, so the kinds of part live here too."""

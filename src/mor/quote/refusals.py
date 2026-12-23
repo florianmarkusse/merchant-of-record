@@ -1,5 +1,5 @@
 """Why a quote is not given, as a code and words, and what prod refuses
-(docs/plan-quote.md §5, 4d-1 and 4d-2). Pure. The API's estimates and the
+(docs/design-quote.md §5, 4d-1 and 4d-2). Pure. The API's estimates and the
 stored quote both use it, so a merchant and a buyer are told the same.
 
 `ours` says whose side the problem is on: True for something we must set
@@ -128,7 +128,7 @@ def refusal_of(refusal: QuoteRefusal, country: CountryCode) -> Refusal:
 
 def offered_in(quote: Quote, environment: Environment) -> Quote | Refusal:
     """The quote as this environment may give it. Prod never quotes on a
-    placeholder (decided 17-Nov-2026, plan-quote Q5): a placeholder fee
+    placeholder (decided 17-Nov-2026, design-quote Q5): a placeholder fee
     rule refuses the whole quote, and a placeholder service is left out,
     listed as not offered. Elsewhere the quote is given as built, its
     placeholders named."""

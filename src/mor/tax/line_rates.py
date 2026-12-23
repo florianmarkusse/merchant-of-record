@@ -1,4 +1,4 @@
-"""The rate for one line's product, per HS code (docs/plan-quote.md §3).
+"""The rate for one line's product, per HS code (docs/design-quote.md §3).
 Pure.
 
 Rows for the destination (its own before its groups') are matched by HS

@@ -1,5 +1,5 @@
 """Payment attempts in the database, and `move`: the one place an attempt
-changes state, writing the fact that says so (docs/plan-payments.md §4).
+changes state, writing the fact that says so (docs/design-payments.md §4).
 Every function runs under the caller's transaction and never commits;
 `move` expects the attempt's row lock to be held."""
 
@@ -69,7 +69,7 @@ class Attempt:
 # A row read under its row lock (`SELECT … FOR UPDATE`), made only by
 # the lock function: the functions that change the row take this type, so
 # pyright refuses a read-then-write on a row read without its lock
-# (docs/plan-messaging.md §5). It says the row was locked when
+# (docs/design-messaging.md §5). It says the row was locked when
 # read, not that the transaction holding the lock is still open.
 LockedAttempt = NewType("LockedAttempt", Attempt)
 

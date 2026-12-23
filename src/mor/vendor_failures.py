@@ -1,5 +1,5 @@
 """The ways a call to a vendor can fail, the same for every port
-(plan-architecture §5). Each port's result unions end in `CallFailure`.
+(design-architecture §5). Each port's result unions end in `CallFailure`.
 
 What a failure means is here; what to do about it (send again, look up,
 hand to a person) is the operation's duplicate guard, in its module."""

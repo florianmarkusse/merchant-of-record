@@ -1,4 +1,4 @@
-"""The one place that picks a PSP module by its provider (plan-architecture
+"""The one place that picks a PSP module by its provider (design-architecture
 §6). Every call first checks that this environment may use the account's
 kind (`mor.provider_accounts`)."""
 
@@ -39,7 +39,7 @@ def _check(environment: Environment, account: PspAccount) -> None:
 
 def card_fields(settings: Settings, account: PspAccount) -> CardFields | None:
     """The account's card form on our page, if its PSP offers one
-    (docs/plan-payments.md §4, card fields)."""
+    (docs/design-payments.md §4, card fields)."""
     match account.provider:
         case PspProvider.FAKE:
             return dev_client.card_fields(settings.fake_psp_origin)

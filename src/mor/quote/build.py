@@ -1,9 +1,9 @@
 """The quote for one order into one country: one option per shipping
-service, each with its full total (docs/plan-quote.md §4, 4c-1). Pure:
+service, each with its full total (docs/design-quote.md §4, 4c-1). Pure:
 every price and rate is a plain input, from the market load and the
 vendor lookups we hold.
 
-How a total is built (plan-architecture §8, decided 18-Nov-2026):
+How a total is built (design-architecture §8, decided 18-Nov-2026):
 
 1. The merchant's price per line, converted to the buyer's currency
    rounding up, so the merchant is never short.

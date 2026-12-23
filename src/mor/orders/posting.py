@@ -1,4 +1,4 @@
-"""The capture's journal entry (docs/plan-payments.md §5; plan-architecture
+"""The capture's journal entry (docs/design-payments.md §5; design-architecture
 §9), built from the stored quote option the buyer paid. Pure.
 
     quote currency:

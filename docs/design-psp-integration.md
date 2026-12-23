@@ -3,7 +3,7 @@
 Status: input for what is not built: choosing real PSPs, stored payment
 methods, refunds and disputes (slice 8), merchant webhooks, payouts
 (slice 9) and Shopify. The payment flow against the fake PSP is built
-(`plan-payments.md`); the port, the attempt, webhooks, settlement and the
+(`design-payments.md`); the port, the attempt, webhooks, settlement and the
 ledger entries are described there.
 
 ## 1. Context and decisions
@@ -31,7 +31,7 @@ ledger entries are described there.
     self-billed invoice or statement per payout) for its own VN export VAT
     and corporate income tax. Needs advice.
 - **No orchestration vendor or switching layer**: one
-  module per PSP behind one port, and routing rows (`plan-payments.md` §3).
+  module per PSP behind one port, and routing rows (`design-payments.md` §3).
 - **Saved cards and subscriptions**: probably in scope, with tokens bound
   to the PSP that issued them (§4).
 
@@ -58,7 +58,7 @@ entity limit and the volume figure come from a third-party summary and are
 UNVERIFIED. If they hold, small and mid-size Vietnamese sellers cannot
 take that route, and they are our market. What we buy from this space is
 only calculation (a duty source) and carrier DDP with duties billed to us
-(`plan-logistics.md` §2).
+(`design-logistics.md` §2).
 
 Consequences:
 
@@ -101,7 +101,7 @@ What shapes the design:
 - **A provider's key window decides its guard.** A key honoured for a
   window (Mollie 1 h, Checkout.com 72 h, Adyen 7–14 days) counts as guard
   `none`, and Nuvei rejects a duplicate instead of replaying it
-  (`plan-architecture.md` §5).
+  (`design-architecture.md` §5).
 - **Capture semantics differ by method, not only by provider.** Stripe
   PayNow and PromptPay support neither manual nor partial capture. QR and
   wallet methods are effectively a sale. Card holds expire (Checkout.com
@@ -193,12 +193,12 @@ Produced from our outbox, signed with HMAC-SHA256 over
 backoff for several days. Events are versioned (`payment_captured`,
 schema v1), arrive in any order and possibly twice: merchants dedupe on
 `event_id`, and we provide a resend endpoint. They come with buyer emails
-in one `notify` slice (`plan-payments.md` §11).
+in one `notify` slice (`design-payments.md` §11).
 
 ## 7. Merchant payouts
 
 The payable comes from the ledger; only money in `bank` is paid out
-(`plan-payments.md` §7). A payout run (`scheduled → instructed → paid |
+(`design-payments.md` §7). A payout run (`scheduled → instructed → paid |
 failed → reversed`) uses a payout rail behind its own port, with the same
 pattern as the PSP port: one module per rail, a fake, and an idempotency
 key per instruction. Reserves and rolling holds against chargebacks are
@@ -228,7 +228,7 @@ file generated from the ledger by a `bank_file` rail module.
   days, and returned wires need a manual process (returned → reversing
   ledger entry → merchant notified).
 - **Risk controls for physical goods**: payout eligibility starts N days
-  after delivery (`plan-architecture.md` §9), and a rolling reserve is
+  after delivery (`design-architecture.md` §9), and a rolling reserve is
   kept as a ledger account.
 - **Later**: a provider rail (Wise, Airwallex, Payoneer, or Xendit/2C2P
   if they reach VN) behind the same port, for many small merchants or for

@@ -1,4 +1,4 @@
-# The nightly soak on the laptop (docs/plan-test-setup.md §5). A user unit;
+# The nightly soak on the laptop (docs/design-test-setup.md §5). A user unit;
 # `uv run soak install` fills in @REPO@ and installs it.
 [Unit]
 Description=MoR nightly soak (property tests and fuzzers, large budget)

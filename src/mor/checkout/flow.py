@@ -1,4 +1,4 @@
-"""The quote flow (docs/plan-quote.md §5, 4d-2; plan-architecture §8,
+"""The quote flow (docs/design-quote.md §5, 4d-2; design-architecture §8,
 "Waiting"): a buyer's address in, a stored quote or refusal out, or the
 missing inputs asked for and waited on. Every step locks the session row
 and decides under that lock; no step calls a vendor.

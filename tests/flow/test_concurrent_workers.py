@@ -1,4 +1,4 @@
-"""Layer 3 (plan-architecture.md §10): real workers on their own connections
+"""Layer 3 (design-architecture.md §10): real workers on their own connections
 against the same rows, at once (echo jobs, invoice numbers, a webhook racing
 a capture). It checks that the locks do what the serial fuzzer assumes; the
 probes are in `tests/concurrent/test_probe_runs.py`."""
@@ -194,7 +194,7 @@ def test_a_webhook_is_applied_while_the_capture_call_is_out(
     database_url: str,
 ) -> None:
     """A local consumer does not wait for an effect's advisory lock
-    (plan-messaging.md §6): the PSP's `captured` webhook is applied
+    (design-messaging.md §6): the PSP's `captured` webhook is applied
     while our capture call is still out, and the capture's `complete` then
     finds the attempt captured and changes nothing more."""
     wiring = Wiring(

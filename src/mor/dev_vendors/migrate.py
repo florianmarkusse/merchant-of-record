@@ -30,7 +30,7 @@ FAKE_MIGRATIONS_DIR = Path(__file__).resolve().parents[3] / "migrations_fake"
 
 @dataclass(frozen=True)
 class FakesRefusedInProd:
-    """The fakes never exist in prod (plan-architecture.md §6)."""
+    """The fakes never exist in prod (design-architecture.md §6)."""
 
 
 async def migrate_fakes(

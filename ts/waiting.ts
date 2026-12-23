@@ -2,7 +2,7 @@
 // worked out or a payment confirmed, ask the server every 2 s whether the
 // page's state changed, and reload it once it has. Without this script the
 // page refreshes itself through the <meta> refresh in its <noscript>.
-// Agreed 19-Nov-2026 (docs/plan-quote.md, 4d-2's open list): no flicker,
+// Agreed 19-Nov-2026 (docs/design-quote.md, 4d-2's open list): no flicker,
 // and a screen reader is not sent back to the top every 2 s.
 
 export {}; // a module: its names stay out of the global scope

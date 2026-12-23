@@ -1,5 +1,5 @@
 """Duty and VAT rates from a vendor through the worker, against the fake
-duty vendor in-process (docs/plan-quote.md §3, 4b-2): asked once per
+duty vendor in-process (docs/design-quote.md §3, 4b-2): asked once per
 combination, every call counted, each answer stored beside our own row."""
 
 import asyncio

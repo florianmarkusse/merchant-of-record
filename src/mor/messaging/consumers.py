@@ -6,7 +6,7 @@ Each case narrows the fact to what the consumer needs (`expect`, or an
 `isinstance` over the facts of a consumer that gets several, so that a
 `match` after it lists them all), so consumer functions take ids and typed
 facts, never `Fact`. An effect consumer is three steps run by `run_steps`
-(plan-messaging.md §6)."""
+(design-messaging.md §6)."""
 
 import random
 from datetime import datetime
@@ -206,7 +206,7 @@ async def run_effect(
                 call=mor.shipments.flow.call_carrier,
                 complete=mor.shipments.flow.complete_book,
             )
-        # Transitional, with the echo flow (docs/plan-messaging.md §9).
+        # Transitional, with the echo flow (docs/design-messaging.md §9).
         case ConsumerName.ECHO_SEND:
             job_id = expect(fact, EchoJobRequestedV1).echo_job_id
             return await run_steps(
@@ -247,7 +247,7 @@ async def run_local(
 ) -> ConsumerOutcome:
     """A local consumer, in the worker's transaction, under the delivery's
     row lock. Each case locks the row the consumer changes before any of
-    its code runs and hands it over (plan-messaging.md §5), or
+    its code runs and hands it over (design-messaging.md §5), or
     says why it locks nothing. Never commits."""
     match consumer:
         case ConsumerName.PROBE_ECHO:

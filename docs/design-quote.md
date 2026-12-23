@@ -1,10 +1,10 @@
 # Markets, the tax path, prices, the quote and the checkout (slice 4)
 
-Status: built. Applies `plan-architecture.md` §8
-with the tax path rule of `plan-logistics.md` §4: market data in the
+Status: built. Applies `design-architecture.md` §8
+with the tax path rule of `design-logistics.md` §4: market data in the
 database, duty rates and carrier prices from switchable sources,
 `build_quote`, merchants and the API, and the buyer's checkout up to a
-quote it can pay (the pay step is `plan-payments.md` §4).
+quote it can pay (the pay step is `design-payments.md` §4).
 
 ## 1. Steps
 
@@ -17,8 +17,8 @@ quote it can pay (the pay step is `plan-payments.md` §4).
 
 ## 2. Markets in the database (4a)
 
-- `docs/markets/` stays the research source, edited by hand (plan-markets-
-  data). Quoting reads typed tables in PostgreSQL, filled by a loader:
+- `docs/markets/` stays the research source, edited by hand
+  (`design-markets-data.md`). Quoting reads typed tables in PostgreSQL, filled by a loader:
   `python -m mor.markets.load` reads the CSVs, and for each value that
   differs from the row in force writes a new effective-dated row. Rows are
   never updated; every row records the git commit it was loaded from, so a
@@ -57,7 +57,7 @@ quote it can pay (the pay step is `plan-payments.md` §4).
   hours; per-country (and per-region: AU, US) time zones come later.
 - `landed_rates.csv` is what quotes use for tax and duty, with each row's
   own band (always, up to or above a limit) and collector (border or
-  seller), as `plan-markets-data.md` sets out;
+  seller), as `design-markets-data.md` sets out;
   `border_charges.csv` stays a research view. Only countries with market
   status `open` quote; `conditional` ones (the UK, waiting on our VAT
   registration) stay closed with their reason until marked `open`.
@@ -94,7 +94,7 @@ quote it can pay (the pay step is `plan-payments.md` §4).
   - a change announced ahead is entered now with its future
     `effective_from` and takes effect by itself on that date;
   - a quote whose rule row is superseded is not paid on: the page quotes
-    afresh (plan-architecture §8, "Waiting");
+    afresh (design-architecture §8, "Waiting");
   - a property test checks that loading the same files twice writes
     nothing, and that any edit to a value writes exactly one new row.
 
@@ -300,7 +300,7 @@ meets an answered lookup.
   + fuel + the surcharges that apply. The `carrier_api` source calls
   `quote_rate` on a fake carrier; the carrier port grows the rest of its
   operations in slice 6.
-- Fee rules as plan-architecture §8: `psp_fee` (estimate per buyer country
+- Fee rules as design-architecture §8: `psp_fee` (estimate per buyer country
   and currency), `fx`, `mor_margin`; per merchant overriding the default,
   append-only, exact fractions, named rounding.
 - `build_quote(...) -> Quote | QuoteRefusal`, pure. Refusals a closed
@@ -318,7 +318,7 @@ stored with its expiry, like the duty lookups.
 
 1. **One option per routed service, each with its full total**: freight
    changes the duty, the tax and the duty-paid fee, so totals differ by
-   more than shipping (plan-logistics §2 already shows every service on
+   more than shipping (design-logistics §2 already shows every service on
    the lane). Cheapest first; the buyer picks.
 2. **What is offered** is `shipping_routes.csv`: a rate card per country
    or group. Until a carrier contract exists the routes are DHL Express
@@ -350,7 +350,7 @@ stored with its expiry, like the duty lookups.
    short), shipping parts round up (we never under-collect the carrier),
    fees, duties and taxes round half to even. Each part keeps its exact
    value, its rounded amount and its mode; the ledger books the rounded
-   amounts and the remainder stays on the part (`plan-payments.md` §5).
+   amounts and the remainder stays on the part (`design-payments.md` §5).
 
 **Code**: `mor.quote.shipping`, `mor.quote.fees`, `mor.quote.build`. One
 parcel per order for now (packed weight and box). Freight from our tables
@@ -373,7 +373,7 @@ bill. Neither documents how long a price stays valid, and fuel changes
 weekly. A rate call costs nothing per call on a carrier account, but we
 count calls anyway, as for duty vendors.
 
-**The port** (`src/mor/carriers/`, the carrier port of plan-architecture
+**The port** (`src/mor/carriers/`, the carrier port of design-architecture
 §7, which grows its other operations in slice 6): `quote_rate(account,
 PriceQuestion) -> CarrierPrice | NotServed | Unavailable | OutcomeUnknown
 | UndecodableBody`. `PriceQuestion` is the service code, origin,
@@ -534,18 +534,18 @@ cards. A live price is stored and shown beside our card's price, with no
 Built in two steps: **4d-1** merchants, API keys and the API with
 idempotency (sessions created and read, estimates priced); **4d-2** the
 stored quote, its waiting flow, the buyer pages and the staff view of
-sessions and quotes. The quote flow is `plan-architecture.md` §8: when
+sessions and quotes. The quote flow is `design-architecture.md` §8: when
 every input is stored the handler quotes in its transaction; otherwise
 `quote_requested`, workers fetch what is missing, and the page waits
 until `quote_made` or `quote_refused`. No handler calls a vendor.
 
 ### 4d-1: merchants, API keys, sessions and estimates
 
-Applies `plan-architecture.md` §4 and §8.
+Applies `design-architecture.md` §4 and §8.
 
 **Merchant.** `id` (uuid7), `legal_name`, `display_name` (what buyers
 see), `country` (VN for now), `daily_vendor_asks` (below), `created_at`,
-and the KYB state and settings of `plan-payments.md` §6. Created with
+and the KYB state and settings of `design-payments.md` §6. Created with
 `python -m mor.merchants create`, which prints the id; we create every
 merchant ourselves until the dashboard exists.
 
@@ -606,7 +606,7 @@ the operating system in prod).
 
 **`POST /v1/checkout_sessions`.**
 - Body: `lines`, `parcel`, `merchant_reference?`, `return_url`,
-  `cancel_url`, `after_payment?` (`plan-payments.md` §6).
+  `cancel_url`, `after_payment?` (`design-payments.md` §6).
 - Each line: `name`, `quantity`, `unit_price {amount_minor, currency}`,
   `category`, `merchant_sku`, and `customs {description, origin_country,
   weight_g, hs_code?}` (the merchant's code, a hint). Answered with each
@@ -691,7 +691,7 @@ not exist.
 1. **The parcel is required** on every session and estimate: prices
    depend on the volumetric weight, and a box we guessed would misprice.
    The line's `weight_g` stays required for customs. Lines will also
-   come by reference (`plan-merchant-surfaces.md` §3): the line shape
+   come by reference (`design-merchant-surfaces.md` §3): the line shape
    leaves room for `{product_id, quantity}` as a later, additive v1
    change, and a product can carry its own packaging, so an order of one
    product will need no parcel.
@@ -728,7 +728,7 @@ would have committed a key with no response.
 
 ### 4d-2: the stored quote, its waiting flow and the buyer pages
 
-Applies `plan-architecture.md` §2 (stage 2), §4 and §8 ("Waiting").
+Applies `design-architecture.md` §2 (stage 2), §4 and §8 ("Waiting").
 
 **The session as a state machine.** `checkout_session` is the aggregate.
 Every change takes its row lock, and facts carry the steps.
@@ -746,7 +746,7 @@ any state but completed ──expiry due, under the lock──▶ expired
   refusal.
 - `expired`: the buyer page sends the buyer to `cancel_url`, and the API
   shows `expired`.
-- `paying` and `completed` are `plan-payments.md` §4.
+- `paying` and `completed` are `design-payments.md` §4.
 
 **The buyer's address** is a new row, `checkout_address`, one per address
 given. They are never changed, and the session points at the newest.
@@ -758,7 +758,7 @@ given. They are never changed, and the session points at the newest.
 - A changed address makes a new quote; the old one stays as it was
   (immutable).
 
-**The stored quote** (plan-architecture §8, "the quote stores every
+**The stored quote** (design-architecture §8, "the quote stores every
 input's source and version").
 - Tables:
   - `quote`: session, address, `market_load_id`, currency, made at and
@@ -799,7 +799,7 @@ input's source and version").
    duplicate or late fact is harmless.
 4. While the session is `quoting`, the page says it is working out
    shipping and duties and waits as every waiting page does
-   (`plan-payments.md` §4).
+   (`design-payments.md` §4).
 
 `still_open` reads each lookup waited on with `FOR SHARE`: a completion
 that commits between the build and the wait would otherwise announce its
@@ -832,7 +832,7 @@ legal input; a placeholder until then).
   - waiting, refreshing itself;
   - the quote: one row per shipping option (name, delivery days, total;
     the cheapest chosen, others a plain link `?option=`), then the
-    four lines `plan-architecture.md` §8 decided (items with our fee
+    four lines `design-architecture.md` §8 decided (items with our fee
     inside, shipping, duties and taxes, total), the time it is valid
     until (in the `01-Jan-2027 14:35 UTC` format), and the pay step;
   - refused: the reason in buyer words, with the address form to try
@@ -851,7 +851,7 @@ legal input; a placeholder until then).
   total, the same shape as an estimate's options.
 
 The full address is not returned here; the order's endpoint carries it
-for fulfilment (`plan-payments.md` §6).
+for fulfilment (`design-payments.md` §6).
 
 **The staff page** gains **Sessions** (`/staff/markets/sessions`):
 - one row per session: merchant, state, country, the quote's total, the

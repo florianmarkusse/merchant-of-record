@@ -2,7 +2,7 @@
 
     uv run python -m mor.messaging.worker      # DATABASE_URL, default mor_dev
 
-docs/plan-messaging.md §4: pick due deliveries, lock the delivery row
+docs/design-messaging.md §4: pick due deliveries, lock the delivery row
 (skip it if another worker has it), run the consumer, mark it handled.
 An effect consumer also holds the session advisory lock on the fact's
 aggregate from `prepare` to `complete`, across its vendor call.

@@ -1,6 +1,6 @@
 """Booking labels for paid orders and taking in what the carrier says
 about them, as a Hypothesis state machine against mor_test, the fake
-carrier and the worker (docs/plan-shipments.md §9, docs/plan-architecture.md
+carrier and the worker (docs/plan-shipments.md §9, docs/design-architecture.md
 §10). Applying events and milestones join it in 6b steps 3 and 4.
 
 The run starts deep: one to three paid orders of one shop, with their
@@ -286,7 +286,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         address the carrier refuses if true. Everything after each payment
         has run but the shipment. `planned`: faults waiting at the carrier
         for their operation's first call, decided for the whole run
-        (docs/plan-architecture.md §10). `mode`: how the carrier tells us
+        (docs/design-architecture.md §10). `mode`: how the carrier tells us
         what happens to a label, its webhook subscribed if it pushes.
         `pushes_first`: the shipments are made, and the first booking the
         carrier labels has its answer lost and the carrier pushing first,

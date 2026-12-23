@@ -1,5 +1,5 @@
 """The payment attempt's states and what a PSP event does to each
-(docs/plan-payments.md §4). Pure: every (state, event) pair has an answer,
+(docs/design-payments.md §4). Pure: every (state, event) pair has an answer,
 a new state or `StaleEvent`, and a property checks the table is total.
 
 Events may arrive twice, late or out of order (a webhook racing the

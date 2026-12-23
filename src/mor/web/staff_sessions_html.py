@@ -1,6 +1,6 @@
-"""The staff Sessions pages (docs/plan-quote.md §5, 4d-2): the checkout
+"""The staff Sessions pages (docs/design-quote.md §5, 4d-2): the checkout
 sessions and every quote made for them, with each part's exact value,
-rounding and source, and its payment attempts (docs/plan-payments.md §4).
+rounding and source, and its payment attempts (docs/design-payments.md §4).
 The buyer's address shows as its country only: the rest is personal data,
 and nothing here needs it."""
 

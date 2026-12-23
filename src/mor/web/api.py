@@ -1,5 +1,5 @@
-"""The merchant API's handlers (plan-merchant-surfaces §4;
-docs/plan-quote.md §5, 4d-1).
+"""The merchant API's handlers (design-merchant-surfaces §4;
+docs/design-quote.md §5, 4d-1).
 
 Bearer keys, no cookies: a cross-site page cannot send one, so the
 cross-site rule for POSTs is met by the key itself.
@@ -229,7 +229,7 @@ async def get_order(
     request: Request, settings: Settings, open_connection: Connect
 ) -> Response:
     """The merchant's own order, with the full address for fulfilment
-    (docs/plan-payments.md §6); another merchant's is a 404."""
+    (docs/design-payments.md §6); another merchant's is a 404."""
     not_found = ApiError(
         status=404,
         type=ErrorType.NOT_FOUND,
@@ -308,7 +308,7 @@ async def get_merchant(
 async def post_merchant_settings(
     request: Request, settings: Settings, open_connection: Connect, now: datetime
 ) -> Response:
-    """The merchant's own settings (docs/plan-payments.md §6). No
+    """The merchant's own settings (docs/design-payments.md §6). No
     Idempotency-Key: setting the same values again changes nothing."""
     # A slow sender must not hold the transaction open.
     raw = await request.body()

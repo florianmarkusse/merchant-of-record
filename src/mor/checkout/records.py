@@ -1,5 +1,5 @@
-"""Checkout sessions and what was sold (plan-merchant-surfaces §3;
-docs/plan-quote.md §5, 4d-1)."""
+"""Checkout sessions and what was sold (design-merchant-surfaces §3;
+docs/design-quote.md §5, 4d-1)."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -29,8 +29,8 @@ OFFERED_CATEGORIES = frozenset({GoodsCategory("apparel")})
 
 
 class SessionState(StrEnum):
-    """Matches the `checkout_session_state` enum type (docs/plan-quote.md §5,
-    4d-2; docs/plan-payments.md §4)."""
+    """Matches the `checkout_session_state` enum type (docs/design-quote.md §5,
+    4d-2; docs/design-payments.md §4)."""
 
     OPEN = "open"  # no address yet
     QUOTING = "quoting"  # an address, and an input being fetched
@@ -51,7 +51,7 @@ class QuoteState(StrEnum):
 
 class AfterPayment(StrEnum):
     """Where the buyer lands once paid, as the merchant chose for the
-    session (docs/plan-payments.md §6). Matches the `after_payment` enum
+    session (docs/design-payments.md §6). Matches the `after_payment` enum
     type."""
 
     OUR_PAGE = "our_page"  # the order page, with the invoice
@@ -117,6 +117,6 @@ class CheckoutSession:
 # A row read under its row lock (`SELECT … FOR UPDATE`), made only by
 # the lock function: the functions that change the row take this type, so
 # pyright refuses a read-then-write on a row read without its lock
-# (docs/plan-messaging.md §5). It says the row was locked when
+# (docs/design-messaging.md §5). It says the row was locked when
 # read, not that the transaction holding the lock is still open.
 LockedSession = NewType("LockedSession", CheckoutSession)

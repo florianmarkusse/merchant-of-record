@@ -1,4 +1,4 @@
-"""What every vendor inbox shares (docs/plan-messaging.md §7): the PSP's,
+"""What every vendor inbox shares (docs/design-messaging.md §7): the PSP's,
 the bank's, the carrier's and the echo flow's.
 
 Each inbox keeps a vendor's raw bytes before anything decodes them, unique

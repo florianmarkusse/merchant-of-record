@@ -1,4 +1,4 @@
-"""Reading a bank account's transactions (docs/plan-payments.md §7, the
+"""Reading a bank account's transactions (docs/design-payments.md §7, the
 bank statement):
 
     start_reading ─▶ bank_statement_due (scheduled, per bank account)

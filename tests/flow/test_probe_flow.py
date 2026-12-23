@@ -1,4 +1,4 @@
-"""Layer 2 (plan-architecture.md §10): the probe flow as a Hypothesis state
+"""Layer 2 (design-architecture.md §10): the probe flow as a Hypothesis state
 machine against mor_test.
 
 Hypothesis picks the next action: start a probe, run a delivery, crash in

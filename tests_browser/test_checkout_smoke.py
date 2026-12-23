@@ -1,5 +1,5 @@
 """The buyer's checkout in a real browser, end to end against the smoke
-setup (tests_browser/conftest.py; docs/plan-payments.md §4, card fields):
+setup (tests_browser/conftest.py; docs/design-payments.md §4, card fields):
 under the CSP the app sends, each journey fails on any "Refused to …" in
 the console or any error on the page. Every buyer and address here is
 made up."""
