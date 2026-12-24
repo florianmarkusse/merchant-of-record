@@ -73,7 +73,7 @@ was off runs at the next start; niced and on idle I/O, since that start
 may be while it is in use; `uv run soak install` sets it up):
 
 - It tests the last commit on `main`, in a git worktree of its own under
-  `~/.local/state/mor-soak/`, never the working tree, so a half-edited
+  `~/.local/state/soak/mor/`, never the working tree, so a half-edited
   file is never what runs at night.
 - Its checkout has its own test cluster and `.hypothesis/`, so a pytest run
   by hand never drops a database under it. Two runs in one checkout take

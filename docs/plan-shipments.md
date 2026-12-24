@@ -11,7 +11,7 @@ migration 0042 and market data with the return window. **Next: step 5, polling.*
   how polling slows and stops is decided. The early-date column (step 7) and
   step 9 are proposals too, and block neither.
 - **Check before starting:** the first soak on a commit with
-  `shipment_milestone` (`~/.local/state/mor-soak/logs`): `shipment-flow`,
+  `shipment_milestone` (`~/.local/state/soak/mor/logs`): `shipment-flow`,
   `shipment-runs` and `properties` pass, and "crash in shipment_event_apply", "met
   again: shipment_event_apply", "an event dated ahead", "shipment_delivery_withdrawn",
   "shipment_returning" and "delivered again after a withdrawal" are over their floor.

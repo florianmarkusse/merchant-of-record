@@ -20,7 +20,7 @@ decision is open. The work goes on in those and the other plans, in the order of
 `README.md`.
 
 The last soak (24-Dec-2026, on `2acd1f8`) passed every target and every
-replay target (logs: `~/.local/state/mor-soak/logs`). Every target that counts
+replay target (logs: `~/.local/state/soak/mor/logs`). Every target that counts
 its runs ran its full number, with each milestone over its floor. It was the first with
 `settlement-runs` (21 of 60 minutes), `payment-runs` (13 of 40) and `order-runs`
 (13 of 60), with `shipment-runs` drawing its seed alone (17 of 40), and with
