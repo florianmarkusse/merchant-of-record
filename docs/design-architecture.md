@@ -675,11 +675,16 @@ second shipment row through the same consumer and port (`book_return`).
 The refund amount is computed from the reason by a pure function.
 
 **Payout.** `shipment_delivered` schedules `payout_delay_passed`. That
-consumer locks the merchant, checks under the lock that no return or
-dispute is open on the order, and moves the amount from pending to
-available with a ledger entry. The payout run locks the merchant, reads
-the balance from the ledger, and writes the payout and its entry in one
-transaction.
+consumer locks the merchant, checks under the lock that the parcel is still
+delivered, that the delay has passed since its latest delivery, and that no
+return or dispute is open on the order, and moves the amount from pending
+to available with a ledger entry. A parcel delivered again after a
+withdrawal sends `shipment_delivered` again and so schedules a check of its
+own; the earlier delivery's check then finds the delay not passed and does
+nothing. The delay is at least the order's return window, so that money is
+rarely paid out and then refunded; its length is not decided. The payout run
+locks the merchant, reads the balance from the ledger, and writes the
+payout and its entry in one transaction.
 
 ## 10. Testing and fuzzing
 

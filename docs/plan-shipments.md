@@ -15,20 +15,28 @@ status from its events, its milestones, and the fuzzers' checks of both) are on
   `shipment-runs` and `properties` pass, and "crash in shipment_event_apply", "met
   again: shipment_event_apply", "an event dated ahead", "shipment_delivery_withdrawn",
   "shipment_returning" and "delivered again after a withdrawal" are over their floor.
-- **How a step is checked:** `uv run pytest`, then the two shipment fuzzers on a
-  bigger budget (`HYPOTHESIS_PROFILE=soak SOAK_EXAMPLES=130`, about a minute for
-  130 of `shipment-flow`; 60 of `shipment-runs` take three): 300 of the first
-  found a wrong premise of step 3 that its own tests had not. Runs side by side
-  need a copy of the tree each, with `PYTHONPATH` on it, as one checkout's runs wait for
-  each other. Reach is in `.hypothesis/reach/`. A regression test is run on the
-  old code too, and has to fail there on its assertion.
+- **How a step is checked:** the full checks (`agent_hook.py checks`, which runs
+  pytest in parallel: 8 minutes on a busy machine, against over 15 for a plain
+  `uv run pytest`), then the two shipment fuzzers on a bigger budget:
+  `HYPOTHESIS_PROFILE=soak`, `SOAK_EXAMPLES=130` for `shipment-flow` and 40 for
+  `shipment-runs`, 5 to 7 minutes each on a busy machine. They find wrong
+  premises a step's own tests do not. Runs side by side need a copy of the tree
+  each, with `PYTHONPATH` on it, as one checkout's runs wait for each other, and
+  a `--hypothesis-seed` each, as `pyproject.toml` pins it to 0 and two runs
+  would draw the same examples. Reach is in `.hypothesis/reach/`; judge a rare
+  milestone on over 100 runs. A regression test is run on the old code too, and
+  has to fail there on its assertion.
+- **What a new consumer or query meets in the checks:** a function that sends
+  facts is listed in `tests/test_coverage_ledger.py`, and a fuzzer's query that
+  joins several tables orders by a unique key of each
+  (`tests/row_order/test_row_order.py`).
 
 ## What this covers
 
 Applies `design-architecture.md` §5, §6, §7 and §9 (booking, tracking) to
 shipments against the fake carrier in every mode. Slice 5 left a paid
 order (`order_paid`); this slice books its label, follows the parcel and
-records each milestone once. The echo flow retires with it.
+records its milestones. The echo flow retires with it.
 
 Out of scope (later slices): the carrier invoice and its ledger entries
 (slice 7), returns, refunds and cancelling a shipment for a refund
@@ -109,13 +117,19 @@ at once; any other shipment is polled less often the longer it has no news, and
 after a set time without any it stops and goes on the staff list for a person,
 who can start it again.
 
+The return window is step 6's: `return_window_ends_at` does not exist yet, so
+either step 6 is built first or this step leaves that stop to it.
+
 ### 6. The return window
 Tier: standard — a data column and a field, with the placeholder status pattern
 market data already has.
 
 `return_window_days` per buyer country in market data, a `placeholder` until
 the consumer law adviser answers (prod refuses a placeholder), and
-`return_window_ends_at` on the shipment (§7).
+`return_window_ends_at` on the shipment (§7), written by `apply_event` where it
+records the milestones: set by each `delivered`, emptied by
+`delivery_withdrawn`. So it always belongs to the latest delivery, which is what
+the payout check needs (slice 9, `design-architecture.md` §9).
 
 ### 7. Tracking on the pages and in the API
 Tier: standard — pages in the shapes the earlier slices set; split the staff
