@@ -6,7 +6,7 @@ requires-python = ">=3.14"
 dependencies = [
     "conventions-core",
     "html-builder",
-    "httpx2>=2.18.1",
+    "httpx2>=2.18.2",
     "messaging-kit[postgresql]",
     "msgspec>=0.23.0",
     "postgresql-kit",
@@ -71,7 +71,7 @@ pythonpath = ["."]
 dev = [
     "ast-grep-cli>=0.51.4",
     "fuzz-check[postgresql]",
-    "hypothesis>=6.177.3",
+    "hypothesis>=6.178.0",
     "module-state",
     "openpyxl>=3.1.5",
     "typed-checks",
