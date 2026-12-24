@@ -4,14 +4,12 @@
 
 6a and steps 1 to 4, 6 and 8 of 6b (the fake's tracking, the carrier inbox, the
 status from its events, its milestones, the return window, and the fuzzers'
-checks) are on `main`; nothing is deployed. The local `mor_dev` and `mor_sandbox`
-have migration 0040, not yet 0041 and 0042; after 0042 the market data is loaded
-again (`mor.markets.load --write`), as no quote is given without a return
-window. **Next: step 5, polling.**
+checks) are on `main`; nothing is deployed. The local `mor_dev` and `mor_sandbox` have
+migration 0042 and market data with the return window. **Next: step 5, polling.**
 
-- **To decide with the user:** when polling stops, with its times (step 5),
-  before it is built. The early-date column (step 7) and step 9 are proposals
-  too, and block neither.
+- **To decide with the user:** the times in step 5's table, before it is built;
+  how polling slows and stops is decided. The early-date column (step 7) and
+  step 9 are proposals too, and block neither.
 - **Check before starting:** the first soak on a commit with
   `shipment_milestone` (`~/.local/state/mor-soak/logs`): `shipment-flow`,
   `shipment-runs` and `properties` pass, and "crash in shipment_event_apply", "met
@@ -28,6 +26,10 @@ window. **Next: step 5, polling.**
   would draw the same examples. Reach is in `.hypothesis/reach/`; judge a rare
   milestone on over 100 runs. A regression test is run on the old code too, and
   has to fail there on its assertion.
+  A migration's backfill is tried on the rows a tracking test leaves in the
+  checkout's `mor_test`: in one transaction, undo the migration, run its file,
+  compare with what the code wrote, roll back. Run `agent_hook.py ruff` before the
+  full checks, which stop at its first finding, before pytest.
 - **What a new consumer or query meets in the checks:** a function that sends
   facts is listed in `tests/test_coverage_ledger.py`, and a fuzzer's query that
   joins several tables orders by a unique key of each
@@ -107,17 +109,29 @@ Tier: heavy — time starts work while a lock decides it, and a stop condition i
 a state the fuzzer must reach.
 
 `shipment_tracking_start` on `shipment_label_booked`, `shipment_poll_due` and
-`carrier_poll` (which also takes `shipment_events_wanted`), ending at
-`returned`, `lost`, or the return window's close (§7). `poll_interval_s` is on
+`carrier_poll` (which also takes `shipment_events_wanted`), ending as below (§7). `poll_interval_s` is on
 every carrier account already, and nothing reads it yet.
 
-To settle here, when polling stops. `lost` should not stop it: a polled account
-would never learn that the parcel turned up, though `derive_status` would follow
-it. And a parcel whose scans just cease reaches no end at all, so §7's rule polls
-it forever. Proposed: only `returned` and the return window's close end polling
-at once; any other shipment is polled less often the longer it has no news, and
-after a set time without any it stops and goes on the staff list for a person,
-who can start it again.
+When polling stops: only `returned` and the return window's close end it at once.
+`lost` does not: a polled account would never learn that the parcel turned up,
+though `derive_status` would follow it. Any other shipment is polled less often
+the longer it has no news, as a parcel whose scans just cease reaches no end; after
+a set time without any, polling stops and the shipment goes on the staff list for
+a person, who can start it again.
+
+The times, proposed and not yet decided ("news" is an event not recorded before;
+the clock starts at the label's booking):
+
+| Without news for | Polled every |
+|---|---|
+| under 3 days | the account's `poll_interval_s` |
+| 3 to 14 days | 12 hours |
+| 14 to 45 days | a day |
+| 45 days | no more: the staff list |
+
+A delivered parcel has no news to expect, so its return window, 15 days now,
+closes long before the 45. A window set longer than that must still be polled to
+its close.
 
 The return window's close is `shipment.return_window_ends_at` (step 6). It can
 move with no new milestone, so each poll reads it under the lock.
@@ -507,7 +521,8 @@ derived status (`milestones_reached`), never from an event alone:
   shipment lock. A milestone is never removed; its row names the carrier event
   that brought the shipment there.
 
-Polling ends at `returned` or `lost`, and for a delivered shipment
+Polling ends at `returned`, when a shipment has had no news for long (step 5;
+never at `lost`, as a lost parcel may turn up), and for a delivered shipment
 when the order's return window closes: a delivery withdrawn after the
 merchant's money is released costs us. The window's length per buyer
 country is legal input not yet given (`design-merchant-surfaces.md` §9,
