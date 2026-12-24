@@ -78,6 +78,7 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "shipments/inbound.py::_unmatched": "flow/test_shipment_flow_fuzz.py",
         "shipments/inbound.py::decode_inbox": "flow/test_shipment_flow_fuzz.py",
         "shipments/inbound.py::match_unmatched": "flow/test_shipment_flow_fuzz.py",
+        "shipments/tracking.py::apply_event": "flow/test_shipment_flow_fuzz.py",
     }
 )
 

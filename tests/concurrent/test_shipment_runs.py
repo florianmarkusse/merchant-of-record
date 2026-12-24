@@ -94,6 +94,7 @@ from tests.flow.payment_checks import (
 )
 from tests.flow.tracking_checks import (
     check_events_routed,
+    check_milestones,
     check_statuses,
     check_tracking_drained,
     tracking_reached,
@@ -209,6 +210,14 @@ MILESTONES = (
     "an extra label's event kept unmatched",
     "a due event met twice",
     "an event dated ahead",
+    "shipment_picked_up",
+    "shipment_held_at_customs",
+    "shipment_delivered",
+    "shipment_delivery_withdrawn",
+    "shipment_returning",
+    "shipment_returned",
+    "shipment_lost",
+    "delivered again after a withdrawal",
     "a worker died at its call",
     "a task paused at a lock",
 )
@@ -574,6 +583,7 @@ async def _every_moment(state: _Shipments, conn: Connection) -> None:
         await check_labels(conn, account.id, account.guard)
     await check_events_routed(conn)
     await check_statuses(conn)
+    await check_milestones(conn)
 
 
 async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
@@ -612,6 +622,7 @@ async def _check_drained(state: _Shipments) -> None:
         await check_every_action(conn)
         await check_drained(conn)
         await check_events_routed(conn)
+        await check_milestones(conn)
         shipments = 0
         failed = 0
         for account in state.accounts:

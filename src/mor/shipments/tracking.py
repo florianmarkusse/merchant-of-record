@@ -5,23 +5,49 @@ and derives the status from every event recorded for the shipment. The status
 depends on the set of events alone, so one that arrives late, twice or out of
 order changes nothing it should not, and a better rule can be run again over
 the same rows.
+
+Each change of the status that enters a milestone is recorded with its number
+and sent as a fact, in the same transaction.
 """
 
+import random
 from dataclasses import dataclass
 from datetime import datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 
+from mor.audit import Actor, ActorKind
 from mor.carriers.port import ShipmentEventKind
 from mor.db.connect import Connection
-from mor.messaging.facts import CarrierEventReceivedV1
+from mor.ids import ActorId
+from mor.messaging.facts import (
+    CarrierEventReceivedV1,
+    Fact,
+    ShipmentDeliveredV1,
+    ShipmentDeliveryWithdrawnV1,
+    ShipmentHeldAtCustomsV1,
+    ShipmentLostV1,
+    ShipmentPickedUpV1,
+    ShipmentReturnedV1,
+    ShipmentReturningV1,
+)
+from mor.messaging.store import append_fact
 from mor.shipments.records import (
     BookingState,
     LockedShipment,
     ShipmentEvent,
+    ShipmentMilestone,
     TrackingStatus,
 )
-from mor.shipments.store import insert_event, set_tracking_status, shipment_events
+from mor.shipments.store import (
+    insert_event,
+    insert_milestone,
+    set_tracking_status,
+    shipment_events,
+)
+
+
+APPLIER = Actor(ActorKind.SYSTEM, ActorId("shipment_event_apply"))
 
 
 def counted_at(event: ShipmentEvent) -> datetime:
@@ -144,16 +170,88 @@ def derive_status(events: frozenset[ShipmentEvent]) -> TrackingStatus:
     return status
 
 
+def _milestone_entered(status: TrackingStatus) -> ShipmentMilestone | None:
+    match status:
+        case TrackingStatus.NONE | TrackingStatus.IN_TRANSIT:
+            return None
+        case TrackingStatus.PICKED_UP:
+            return ShipmentMilestone.PICKED_UP
+        case TrackingStatus.HELD_AT_CUSTOMS:
+            return ShipmentMilestone.HELD_AT_CUSTOMS
+        case TrackingStatus.DELIVERED:
+            return ShipmentMilestone.DELIVERED
+        case TrackingStatus.RETURNING:
+            return ShipmentMilestone.RETURNING
+        case TrackingStatus.RETURNED:
+            return ShipmentMilestone.RETURNED
+        case TrackingStatus.LOST:
+            return ShipmentMilestone.LOST
+
+
+def milestones_reached(
+    before: TrackingStatus, after: TrackingStatus
+) -> tuple[ShipmentMilestone, ...]:
+    """What a change of the status reaches: the new status, each time it is
+    entered, and before it `delivery_withdrawn` when a delivery no longer
+    stands. A return after a delivery withdraws nothing: the parcel was
+    delivered, then came back. A status that late events passed over is
+    never reached."""
+    if before == after:
+        return ()
+    reached: list[ShipmentMilestone] = []
+    if before == TrackingStatus.DELIVERED and after != TrackingStatus.RETURNED:
+        reached.append(ShipmentMilestone.DELIVERY_WITHDRAWN)
+    entered = _milestone_entered(after)
+    if entered is not None:
+        reached.append(entered)
+    return tuple(reached)
+
+
+def _milestone_fact(
+    shipment: LockedShipment, milestone: ShipmentMilestone, number: int
+) -> Fact:
+    match milestone:
+        case ShipmentMilestone.PICKED_UP:
+            return ShipmentPickedUpV1(
+                shipment_id=shipment.id, order_id=shipment.order_id, number=number
+            )
+        case ShipmentMilestone.HELD_AT_CUSTOMS:
+            return ShipmentHeldAtCustomsV1(
+                shipment_id=shipment.id, order_id=shipment.order_id, number=number
+            )
+        case ShipmentMilestone.DELIVERED:
+            return ShipmentDeliveredV1(
+                shipment_id=shipment.id, order_id=shipment.order_id, number=number
+            )
+        case ShipmentMilestone.DELIVERY_WITHDRAWN:
+            return ShipmentDeliveryWithdrawnV1(
+                shipment_id=shipment.id, order_id=shipment.order_id, number=number
+            )
+        case ShipmentMilestone.RETURNING:
+            return ShipmentReturningV1(
+                shipment_id=shipment.id, order_id=shipment.order_id, number=number
+            )
+        case ShipmentMilestone.RETURNED:
+            return ShipmentReturnedV1(
+                shipment_id=shipment.id, order_id=shipment.order_id, number=number
+            )
+        case ShipmentMilestone.LOST:
+            return ShipmentLostV1(
+                shipment_id=shipment.id, order_id=shipment.order_id, number=number
+            )
+
+
 async def apply_event(
     conn: Connection,
     shipment: LockedShipment,
     received: CarrierEventReceivedV1,
     now: datetime,
+    rng: random.Random,
 ) -> ConsumerOutcome:
     """Consumer `shipment_event_apply`: record the event, then derive the
-    status from all of them. The lock makes two events applied at once see each
-    other: without it each derives from its own, and the last one written
-    stands."""
+    status from all of them and send the milestones its change reaches. The
+    lock makes two events applied at once see each other: without it each
+    derives from its own, and the last one written stands."""
     # Events are matched to labelled shipments only (mor.shipments.inbound), and
     # one stays labelled.
     assert shipment.booking_state == BookingState.LABELLED
@@ -162,4 +260,10 @@ async def apply_event(
     status = derive_status(frozenset(await shipment_events(conn, shipment.id)))
     if status != shipment.tracking_status:
         await set_tracking_status(conn, shipment, status, now)
+    for milestone in milestones_reached(shipment.tracking_status, status):
+        number = await insert_milestone(
+            conn, shipment, milestone, received.carrier_event_id, now
+        )
+        fact = _milestone_fact(shipment, milestone, number)
+        await append_fact(conn, fact, APPLIER, now, rng)
     return Applied()

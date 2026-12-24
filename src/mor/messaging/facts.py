@@ -136,6 +136,13 @@ class MessageType(StrEnum):
     CARRIER_EVENT_RECEIVED = "carrier_event_received"
     CARRIER_EVENT_UNMATCHED = "carrier_event_unmatched"
     SHIPMENT_EVENTS_WANTED = "shipment_events_wanted"
+    SHIPMENT_PICKED_UP = "shipment_picked_up"
+    SHIPMENT_HELD_AT_CUSTOMS = "shipment_held_at_customs"
+    SHIPMENT_DELIVERED = "shipment_delivered"
+    SHIPMENT_DELIVERY_WITHDRAWN = "shipment_delivery_withdrawn"
+    SHIPMENT_RETURNING = "shipment_returning"
+    SHIPMENT_RETURNED = "shipment_returned"
+    SHIPMENT_LOST = "shipment_lost"
 
 
 type AggregateId = (
@@ -773,6 +780,91 @@ class ShipmentEventsWantedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=
     shipment_id: ShipmentId
 
 
+class ShipmentPickedUpV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The carrier has the parcel.
+
+    Like every milestone fact, one per time the shipment's status entered it,
+    `number` counting them (docs/plan-shipments.md §7): a consumer that wants
+    only the first takes 1."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHIPMENT_PICKED_UP
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    order_id: OrderId
+    number: int
+
+
+class ShipmentHeldAtCustomsV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Customs holds the parcel."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHIPMENT_HELD_AT_CUSTOMS
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    order_id: OrderId
+    number: int
+
+
+class ShipmentDeliveredV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The parcel is delivered, or delivered again after a withdrawal. A
+    withdrawal may have followed: what releases money on this reads the status
+    under the shipment lock."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHIPMENT_DELIVERED
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    order_id: OrderId
+    number: int
+
+
+class ShipmentDeliveryWithdrawnV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True
+):
+    """The carrier took back its delivery scan: the parcel is not delivered."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHIPMENT_DELIVERY_WITHDRAWN
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    order_id: OrderId
+    number: int
+
+
+class ShipmentReturningV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The parcel is on its way back to the sender."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHIPMENT_RETURNING
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    order_id: OrderId
+    number: int
+
+
+class ShipmentReturnedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The parcel is back with the sender."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHIPMENT_RETURNED
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    order_id: OrderId
+    number: int
+
+
+class ShipmentLostV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The carrier gave the parcel up as lost; it may still turn up."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHIPMENT_LOST
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    order_id: OrderId
+    number: int
+
+
 type Fact = (
     ProbeStartedV1
     | ProbeEchoedV1
@@ -834,6 +926,13 @@ type Fact = (
     | CarrierEventReceivedV1
     | CarrierEventUnmatchedV1
     | ShipmentEventsWantedV1
+    | ShipmentPickedUpV1
+    | ShipmentHeldAtCustomsV1
+    | ShipmentDeliveredV1
+    | ShipmentDeliveryWithdrawnV1
+    | ShipmentReturningV1
+    | ShipmentReturnedV1
+    | ShipmentLostV1
 )
 
 
@@ -928,6 +1027,13 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | ShipmentBookingRetriedV1(shipment_id=shipment_id)
             | CarrierEventReceivedV1(shipment_id=shipment_id)
             | ShipmentEventsWantedV1(shipment_id=shipment_id)
+            | ShipmentPickedUpV1(shipment_id=shipment_id)
+            | ShipmentHeldAtCustomsV1(shipment_id=shipment_id)
+            | ShipmentDeliveredV1(shipment_id=shipment_id)
+            | ShipmentDeliveryWithdrawnV1(shipment_id=shipment_id)
+            | ShipmentReturningV1(shipment_id=shipment_id)
+            | ShipmentReturnedV1(shipment_id=shipment_id)
+            | ShipmentLostV1(shipment_id=shipment_id)
         ):
             return Aggregate(AggregateType.SHIPMENT, shipment_id)
         case (
@@ -1071,6 +1177,20 @@ def decode(
             decoded = decode_payload(payload, CarrierEventUnmatchedV1)
         case MessageType.SHIPMENT_EVENTS_WANTED:
             decoded = decode_payload(payload, ShipmentEventsWantedV1)
+        case MessageType.SHIPMENT_PICKED_UP:
+            decoded = decode_payload(payload, ShipmentPickedUpV1)
+        case MessageType.SHIPMENT_HELD_AT_CUSTOMS:
+            decoded = decode_payload(payload, ShipmentHeldAtCustomsV1)
+        case MessageType.SHIPMENT_DELIVERED:
+            decoded = decode_payload(payload, ShipmentDeliveredV1)
+        case MessageType.SHIPMENT_DELIVERY_WITHDRAWN:
+            decoded = decode_payload(payload, ShipmentDeliveryWithdrawnV1)
+        case MessageType.SHIPMENT_RETURNING:
+            decoded = decode_payload(payload, ShipmentReturningV1)
+        case MessageType.SHIPMENT_RETURNED:
+            decoded = decode_payload(payload, ShipmentReturnedV1)
+        case MessageType.SHIPMENT_LOST:
+            decoded = decode_payload(payload, ShipmentLostV1)
     if isinstance(decoded, str):
         return UndecodableFact(
             message_type=message_type,

@@ -390,7 +390,7 @@ Tables and the constraint that does each guarding job:
 | `carrier_inbox` | `(account_id, body_sha256)` | the same bytes stored twice (the event's guard is `shipment_event`) |
 | `carrier_event_unmatched` | `(account_id, carrier_event_id)` | an event for a label not yet ours kept twice |
 | `shipment_event` | `(shipment_id, carrier_event_id)` | an event applied twice |
-| `shipment_milestone` | `(shipment_id, milestone)` | `shipment_delivered` emitted twice |
+| `shipment_milestone` | `(shipment_id, milestone, number)` | one delivery's `shipment_delivered` emitted twice |
 | `carrier_invoice_line` | `(account_id, invoice_no, line_no)` | a bill line booked twice |
 | `return_request` | `(order_id, sequence)` | a double return on a double click |
 
@@ -591,17 +591,18 @@ derive_status(events: frozenset[ShipmentEvent]) -> TrackingStatus
 ```
 
 So duplicates and out-of-order delivery cannot corrupt it, and a webhook
-carrier and a polled carrier behave the same. When the derived status
-first reaches a milestone (picked up, held at customs, delivered, lost,
-returning, returned), a row in `shipment_milestone` is inserted and the
-fact emitted, once, by the unique constraint. Polling is a scheduled fact
-per shipment that fetches one page and schedules the next; it stops at a
-final status. The echo flow rehearses all of this (`design-messaging.md`
+carrier and a polled carrier behave the same. Each time the derived status
+enters a milestone (picked up, held at customs, delivered, lost,
+returning, returned), a row in `shipment_milestone` is inserted with the
+next number and the fact emitted with it, under the shipment lock.
+Polling is a scheduled fact per shipment that fetches one page and
+schedules the next; it stops at a final status. The echo flow rehearses all of this (`design-messaging.md`
 §9).
 
 A carrier correcting itself (a "delivered" scan withdrawn) is a new event
-and a new milestone, `delivery_withdrawn`. If the merchant's money was not
-released yet, it stays held; if it was, the amount becomes a deduction
+and a milestone of its own, `delivery_withdrawn`; a parcel delivered again
+sends `shipment_delivered` again (`plan-shipments.md` §7). If the
+merchant's money was not released yet, it stays held; if it was, the amount becomes a deduction
 like any other.
 
 **Carrier invoice.** A file is stored raw, decoded into lines, and each
@@ -725,7 +726,7 @@ aggregate may be in) runs beside it. After every action: no step raised
 aggregate is in a state the model allows; no advisory lock is left held.
 After draining with faults off: the fake PSP charged each paid order
 once, for exactly the quote total; each paid order has one invoice, with
-no gap in the numbers; each milestone exists once; nothing is left
+no gap in the numbers; each milestone has one fact; nothing is left
 unhandled; clearing accounts are zero where every bill has arrived. The
 rules the payment, order and settlement machines share live in
 `tests/flow/payment_checks.py`.

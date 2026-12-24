@@ -40,7 +40,7 @@ The **concurrent flow runs** (`design-architecture.md` §10, layer 3,
 `tests/concurrent/`) are built, each with its soak target. They show what
 the serial fuzzers cannot: a missing lock, a step reading rows it does not
 lock, a deadlock, a webhook landing inside a worker's step. So the next step is
-6b step 4 (`plan-shipments.md`).
+6b step 5 (`plan-shipments.md`).
 
 Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
@@ -48,9 +48,9 @@ designed first where it adds tables or message shapes:
 6. Shipments against the fake carrier in every mode
    (`plan-shipments.md`, Steps): 6a, what checkout refuses and booking a
    label on `order_paid`, is built; 6b, tracking and milestones, is
-   being built (its nine steps are in `plan-shipments.md`; steps 1 to 3,
-   the fake's tracking, the carrier inbox and the status from its events, are
-   done; step 4, milestones, is next);
+   being built (its nine steps are in `plan-shipments.md`; steps 1 to 4
+   and 8, the fake's tracking, the carrier inbox, the status from its events,
+   its milestones and the fuzzers' checks, are done; step 5, polling, is next);
    then 6c, the echo flow
    retired, and with it the echo ignores of the `typed-ids` ast-grep
    rule.

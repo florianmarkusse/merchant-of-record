@@ -244,6 +244,15 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             # A record until its consumer comes: fetching a shipment's
             # events (6b step 5).
             | MessageType.SHIPMENT_EVENTS_WANTED
+            # Records for now: the payout (slice 9) consumes the delivery ones,
+            # merchant webhooks and emails the rest.
+            | MessageType.SHIPMENT_PICKED_UP
+            | MessageType.SHIPMENT_HELD_AT_CUSTOMS
+            | MessageType.SHIPMENT_DELIVERED
+            | MessageType.SHIPMENT_DELIVERY_WITHDRAWN
+            | MessageType.SHIPMENT_RETURNING
+            | MessageType.SHIPMENT_RETURNED
+            | MessageType.SHIPMENT_LOST
         ):
             return ()
 

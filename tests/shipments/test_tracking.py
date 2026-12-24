@@ -2,16 +2,18 @@
 from the push to the row and the pages that show it."""
 
 import asyncio
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import pytest
 from messaging_kit.outcome import Applied, Stale
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import fetch_all, one_value
 
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection, connect
+from mor.dev_vendors.carrier import SCRIPTS
 from mor.ids import CarrierEventId, ShipmentId
 from mor.messaging.facts import CarrierEventReceivedV1
 from mor.shipments.inbound import store_inbox
@@ -104,6 +106,52 @@ async def _received(
     )
 
 
+@dataclass(frozen=True)
+class _SentMilestone:
+    message_type: str
+    number: int
+
+
+async def _sent_milestones(setup: Setup) -> list[_SentMilestone]:
+    """The milestone facts, in the order they were written."""
+    async with await connect(setup.url) as conn:
+        return await fetch_all(
+            conn,
+            """
+            SELECT message_type::text AS message_type,
+                   (payload->>'number')::int AS number
+            FROM outbox WHERE actor_id = 'shipment_event_apply' ORDER BY seq
+            """,
+            {},
+            _SentMilestone,
+        )
+
+
+def test_a_parcel_delivered_again_after_a_withdrawal_says_so_again(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
+        shipment = await labelled_shipment(setup)
+        for _ in SCRIPTS["withdrawn"]:
+            setup.clock[0] += timedelta(hours=1)
+            await _release(setup, carrier, shipment, push="twice")
+            await drain(setup)
+        assert await _sent_milestones(setup) == [
+            _SentMilestone("shipment_picked_up", 1),
+            _SentMilestone("shipment_delivered", 1),
+            _SentMilestone("shipment_delivery_withdrawn", 1),
+            _SentMilestone("shipment_delivered", 2),
+        ]
+
+    line1 = f"WITHDRAW {SG_ADDRESS['line1']}"
+    asyncio.run(
+        with_setup(
+            database_url, FAT_SALE_KEYED, body, buyer=SG_ADDRESS | {"line1": line1}
+        )
+    )
+
+
 def test_an_event_recorded_already_changes_nothing(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
@@ -122,10 +170,13 @@ def test_an_event_recorded_already_changes_nothing(database_url: str) -> None:
                 async with transaction(conn):
                     locked = await lock_shipment(conn, shipment.id)
                     outcomes.append(
-                        await apply_event(conn, locked, fact, setup.clock[0])
+                        await apply_event(conn, locked, fact, setup.clock[0], setup.rng)
                     )
         assert outcomes == [Applied(), Stale()]
         assert await count_rows(setup.url, "SELECT count(*) FROM shipment_event") == 1
+        assert await _sent_milestones(setup) == [
+            _SentMilestone("shipment_picked_up", 1)
+        ]
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
@@ -158,7 +209,7 @@ def test_two_events_applied_at_once_both_count(database_url: str) -> None:
 
         async def apply(conn: Connection, fact: CarrierEventReceivedV1) -> None:
             locked = await lock_shipment(conn, shipment.id)
-            await apply_event(conn, locked, fact, setup.clock[0])
+            await apply_event(conn, locked, fact, setup.clock[0], setup.rng)
 
         await second_waits(
             setup.url,
@@ -167,6 +218,10 @@ def test_two_events_applied_at_once_both_count(database_url: str) -> None:
         )
         both = await shipment_of_session(setup)
         assert both.tracking_status == TrackingStatus.DELIVERED
+        # Never picked up: the status passed it over.
+        assert await _sent_milestones(setup) == [
+            _SentMilestone("shipment_delivered", 1)
+        ]
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 

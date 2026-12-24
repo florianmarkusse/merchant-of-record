@@ -48,6 +48,19 @@ class TrackingStatus(StrEnum):
     LOST = "lost"
 
 
+class ShipmentMilestone(StrEnum):
+    """Matches `shipment_milestone_kind`: what a change of the tracking status
+    may reach (`mor.shipments.tracking.milestones_reached`)."""
+
+    PICKED_UP = "picked_up"
+    HELD_AT_CUSTOMS = "held_at_customs"
+    DELIVERED = "delivered"
+    DELIVERY_WITHDRAWN = "delivery_withdrawn"
+    RETURNING = "returning"
+    RETURNED = "returned"
+    LOST = "lost"
+
+
 class ShipmentFailure(StrEnum):
     """Matches `shipment_failure`: why a shipment is `label_failed`."""
 

@@ -449,5 +449,5 @@ async def run_local(
             received = expect(fact, CarrierEventReceivedV1)
             shipment = await lock_shipment(conn, received.shipment_id)
             return await mor.shipments.tracking.apply_event(
-                conn, shipment, received, now
+                conn, shipment, received, now, rng
             )

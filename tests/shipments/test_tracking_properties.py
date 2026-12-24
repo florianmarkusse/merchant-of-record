@@ -11,13 +11,14 @@ from mor.carriers.dev_client import EVENT_KINDS
 from mor.carriers.port import ShipmentEventKind
 from mor.dev_vendors.carrier import SCRIPTS, Script
 from mor.ids import CarrierEventId
-from mor.shipments.records import ShipmentEvent, TrackingStatus
-from mor.shipments.tracking import counted_at, derive_status
+from mor.shipments.records import ShipmentEvent, ShipmentMilestone, TrackingStatus
+from mor.shipments.tracking import counted_at, derive_status, milestones_reached
 from tests.run_clock import RUN_START
 
 
 KIND = ShipmentEventKind
 STATUS = TrackingStatus
+MILESTONE = ShipmentMilestone
 HOUR = timedelta(hours=1)
 LATER = RUN_START + timedelta(days=30)  # after every event below occurred
 
@@ -204,3 +205,82 @@ def test_an_event_dated_ahead_gives_way_to_one_received_after_it() -> None:
     held = _event(1, KIND.HELD_AT_CUSTOMS, RUN_START + 8 * HOUR, RUN_START)
     released = _event(2, KIND.CUSTOMS_RELEASED, RUN_START + HOUR, RUN_START + 2 * HOUR)
     assert derive_status(frozenset({held, released})) == STATUS.IN_TRANSIT
+
+
+def _milestones(events: list[ShipmentEvent]) -> list[ShipmentMilestone]:
+    """What the events reach, applied one by one in this order."""
+    reached: list[ShipmentMilestone] = []
+    status = STATUS.NONE
+    for count in range(1, len(events) + 1):
+        after = derive_status(frozenset(events[:count]))
+        reached.extend(milestones_reached(status, after))
+        status = after
+    return reached
+
+
+@given(events=EVENTS)
+def test_deliveries_and_withdrawals_take_turns_whatever_the_order(
+    events: list[ShipmentEvent],
+) -> None:
+    """So a consumer hears of every delivery that stands and of every one that
+    no longer does. After a delivery only a return ends without a withdrawal."""
+    delivered = False
+    for milestone in _milestones(events):
+        if milestone == MILESTONE.DELIVERED:
+            assert not delivered
+            delivered = True
+        if milestone == MILESTONE.DELIVERY_WITHDRAWN:
+            assert delivered
+            delivered = False
+    status = derive_status(frozenset(events))
+    if status != STATUS.RETURNED:
+        assert delivered == (status == STATUS.DELIVERED)
+
+
+@pytest.mark.parametrize(
+    ("kinds", "milestones"),
+    [
+        ([KIND.IN_TRANSIT, KIND.OTHER], []),
+        (
+            [KIND.HELD_AT_CUSTOMS, KIND.CUSTOMS_RELEASED, KIND.HELD_AT_CUSTOMS],
+            [MILESTONE.HELD_AT_CUSTOMS, MILESTONE.HELD_AT_CUSTOMS],
+        ),
+        (
+            [KIND.DELIVERED, KIND.DELIVERY_WITHDRAWN, KIND.DELIVERED],
+            [MILESTONE.DELIVERED, MILESTONE.DELIVERY_WITHDRAWN, MILESTONE.DELIVERED],
+        ),
+        # Lost again once the delivery that ended it is withdrawn.
+        (
+            [KIND.LOST, KIND.DELIVERED, KIND.DELIVERY_WITHDRAWN],
+            [
+                MILESTONE.LOST,
+                MILESTONE.DELIVERED,
+                MILESTONE.DELIVERY_WITHDRAWN,
+                MILESTONE.LOST,
+            ],
+        ),
+        # The parcel was delivered, then came back: nothing is withdrawn.
+        (
+            [KIND.DELIVERED, KIND.RETURNED, KIND.DELIVERY_WITHDRAWN],
+            [MILESTONE.DELIVERED, MILESTONE.RETURNED],
+        ),
+        # A withdrawal with no delivery to withdraw.
+        ([KIND.PICKED_UP, KIND.DELIVERY_WITHDRAWN], [MILESTONE.PICKED_UP]),
+    ],
+)
+def test_each_change_of_the_status_reaches_its_milestones(
+    kinds: list[ShipmentEventKind], milestones: list[ShipmentMilestone]
+) -> None:
+    assert _milestones(_hourly(kinds)) == milestones
+
+
+def test_a_withdrawal_that_comes_after_the_next_delivery_reaches_nothing() -> None:
+    first, withdrawn, second = _hourly(
+        [KIND.DELIVERED, KIND.DELIVERY_WITHDRAWN, KIND.DELIVERED]
+    )
+    assert _milestones([first, second, withdrawn]) == [MILESTONE.DELIVERED]
+
+
+def test_a_scan_that_comes_late_reaches_nothing() -> None:
+    picked_up, delivered = _hourly([KIND.PICKED_UP, KIND.DELIVERED])
+    assert _milestones([delivered, picked_up]) == [MILESTONE.DELIVERED]

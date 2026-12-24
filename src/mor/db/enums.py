@@ -101,6 +101,7 @@ from mor.shipments.records import (
     CarrierOperation,
     DocumentKind,
     ShipmentFailure,
+    ShipmentMilestone,
     TrackingStatus,
 )
 
@@ -186,6 +187,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("shipment_document_kind", DocumentKind),
     DatabaseEnum("shipment_event_kind", ShipmentEventKind),
     DatabaseEnum("shipment_failure", ShipmentFailure),
+    DatabaseEnum("shipment_milestone_kind", ShipmentMilestone),
     DatabaseEnum("shipment_tracking_status", TrackingStatus),
     DatabaseEnum("shipping_price_state", PriceState),
     DatabaseEnum("surcharge_basis", SurchargeBasis),

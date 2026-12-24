@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
-from postgresql_kit.rows import has_row, one_row
+from postgresql_kit.rows import has_row, one_row, one_value
 from psycopg.rows import class_row
 
 from mor.carriers.port import Incoterm, Label
@@ -16,6 +16,7 @@ from mor.db.connect import Connection
 from mor.ids import (
     CarrierAccountId,
     CarrierCode,
+    CarrierEventId,
     CarrierIdempotencyKey,
     CarrierRequestId,
     CheckoutAddressId,
@@ -43,6 +44,7 @@ from mor.shipments.records import (
     Shipment,
     ShipmentEvent,
     ShipmentFailure,
+    ShipmentMilestone,
     TrackingStatus,
 )
 
@@ -375,6 +377,36 @@ async def set_tracking_status(
         WHERE id = %(id)s
         """,
         {"status": status, "now": now, "id": shipment.id},
+    )
+
+
+async def insert_milestone(
+    conn: Connection,
+    shipment: LockedShipment,
+    milestone: ShipmentMilestone,
+    carrier_event_id: CarrierEventId,
+    now: datetime,
+) -> int:
+    """The milestone, reached once more: its number, the next one under the
+    shipment's lock."""
+    return await one_value(
+        conn,
+        """
+        INSERT INTO shipment_milestone
+          (shipment_id, milestone, number, carrier_event_id, reached_at)
+        SELECT %(shipment_id)s, %(milestone)s, coalesce(max(m.number), 0) + 1,
+               %(carrier_event_id)s, %(now)s
+        FROM shipment_milestone m
+        WHERE m.shipment_id = %(shipment_id)s AND m.milestone = %(milestone)s
+        RETURNING number
+        """,
+        {
+            "shipment_id": shipment.id,
+            "milestone": milestone,
+            "carrier_event_id": carrier_event_id,
+            "now": now,
+        },
+        int,
     )
 
 

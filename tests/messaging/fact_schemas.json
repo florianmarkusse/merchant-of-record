@@ -1273,6 +1273,62 @@
     },
     "$ref": "#/$defs/ShipmentCreatedV1"
   },
+  "shipment_delivered/v1": {
+    "$defs": {
+      "ShipmentDeliveredV1": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "order_id",
+          "number"
+        ],
+        "title": "ShipmentDeliveredV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShipmentDeliveredV1"
+  },
+  "shipment_delivery_withdrawn/v1": {
+    "$defs": {
+      "ShipmentDeliveryWithdrawnV1": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "order_id",
+          "number"
+        ],
+        "title": "ShipmentDeliveryWithdrawnV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShipmentDeliveryWithdrawnV1"
+  },
   "shipment_events_wanted/v1": {
     "$defs": {
       "ShipmentEventsWantedV1": {
@@ -1291,6 +1347,34 @@
       }
     },
     "$ref": "#/$defs/ShipmentEventsWantedV1"
+  },
+  "shipment_held_at_customs/v1": {
+    "$defs": {
+      "ShipmentHeldAtCustomsV1": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "order_id",
+          "number"
+        ],
+        "title": "ShipmentHeldAtCustomsV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShipmentHeldAtCustomsV1"
   },
   "shipment_label_booked/v1": {
     "$defs": {
@@ -1358,6 +1442,34 @@
     },
     "$ref": "#/$defs/ShipmentLabelFailedV1"
   },
+  "shipment_lost/v1": {
+    "$defs": {
+      "ShipmentLostV1": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "order_id",
+          "number"
+        ],
+        "title": "ShipmentLostV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShipmentLostV1"
+  },
   "shipment_needs_person/v1": {
     "$defs": {
       "ShipmentNeedsPersonV1": {
@@ -1381,6 +1493,90 @@
       }
     },
     "$ref": "#/$defs/ShipmentNeedsPersonV1"
+  },
+  "shipment_picked_up/v1": {
+    "$defs": {
+      "ShipmentPickedUpV1": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "order_id",
+          "number"
+        ],
+        "title": "ShipmentPickedUpV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShipmentPickedUpV1"
+  },
+  "shipment_returned/v1": {
+    "$defs": {
+      "ShipmentReturnedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "order_id",
+          "number"
+        ],
+        "title": "ShipmentReturnedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShipmentReturnedV1"
+  },
+  "shipment_returning/v1": {
+    "$defs": {
+      "ShipmentReturningV1": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "order_id",
+          "number"
+        ],
+        "title": "ShipmentReturningV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShipmentReturningV1"
   },
   "shipping_price_found/v1": {
     "$defs": {

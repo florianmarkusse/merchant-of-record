@@ -1,7 +1,7 @@
 """Booking labels for paid orders and taking in what the carrier says
 about them, as a Hypothesis state machine against mor_test, the fake
 carrier and the worker (docs/plan-shipments.md §9, docs/design-architecture.md
-§10). Applying events and milestones join it in 6b steps 3 and 4.
+§10), each event applied and each milestone sent.
 
 The run starts deep: one to three paid orders of one shop, with their
 shipments not made yet; everything else after the payment has run. Setup
@@ -88,6 +88,7 @@ from tests.flow.payment_checks import (
 from tests.flow.run_rng import run_rngs
 from tests.flow.tracking_checks import (
     check_events_routed,
+    check_milestones,
     check_statuses,
     check_tracking_drained,
     tracking_reached,
@@ -193,6 +194,14 @@ MILESTONES = (
     "met again: carrier_event_match",
     "met again: shipment_event_apply",
     "an event dated ahead",
+    "shipment_picked_up",
+    "shipment_held_at_customs",
+    "shipment_delivered",
+    "shipment_delivery_withdrawn",
+    "shipment_returning",
+    "shipment_returned",
+    "shipment_lost",
+    "delivered again after a withdrawal",
 )
 TALLY: Counter[str] = Counter()
 
@@ -588,6 +597,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.run(check_labels(self.worker, self._account(), self.guard))
         self.run(check_events_routed(self.worker))
         self.run(check_statuses(self.worker))
+        self.run(check_milestones(self.worker))
 
     # --- helpers ---------------------------------------------------------
 
@@ -904,6 +914,7 @@ class ShipmentFlow(RuleBasedStateMachine):
             self.now += timedelta(minutes=5)
             await self._catch_up()
         await check_events_routed(self.worker)
+        await check_milestones(self.worker)
         await check_tracking_drained(self.worker, self._account(), self.mode)
         await check_moments(self.worker, T0, self.now, dated_ahead=self.dates_ahead)
         await replay_postgresql.trace_state_async(self.worker)

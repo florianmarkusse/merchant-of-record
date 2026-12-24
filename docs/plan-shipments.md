@@ -2,19 +2,19 @@
 
 ## Where this stands
 
-6a and steps 1 to 3 of 6b (the fake's tracking, the carrier inbox, the status
-from its events) are on `main`; nothing is deployed. The local `mor_dev` and
-`mor_sandbox` have migration 0040. **Next: step 4, milestones**, which depends on
-nothing else.
+6a and steps 1 to 4 and 8 of 6b (the fake's tracking, the carrier inbox, the
+status from its events, its milestones, and the fuzzers' checks of both) are on
+`main`; nothing is deployed. The local `mor_dev` and `mor_sandbox` have migration
+0040, not yet 0041. **Next: step 5, polling.**
 
-- **To decide with the user:** when a milestone is reached (step 4), before it
-  is built; when polling stops, with its times (step 5). The early-date column
-  (step 7) and step 9 are proposals too, and block neither.
+- **To decide with the user:** when polling stops, with its times (step 5),
+  before it is built. The early-date column (step 7) and step 9 are proposals
+  too, and block neither.
 - **Check before starting:** the first soak on a commit with
-  `shipment_event_apply` (`~/.local/state/mor-soak/logs`): `shipment-flow`,
+  `shipment_milestone` (`~/.local/state/mor-soak/logs`): `shipment-flow`,
   `shipment-runs` and `properties` pass, and "crash in shipment_event_apply", "met
-  again: shipment_event_apply" and "an event dated ahead" are over their floor. On
-  small budgets each was over 3%.
+  again: shipment_event_apply", "an event dated ahead", "shipment_delivery_withdrawn",
+  "shipment_returning" and "delivered again after a withdrawal" are over their floor.
 - **How a step is checked:** `uv run pytest`, then the two shipment fuzzers on a
   bigger budget (`HYPOTHESIS_PROFILE=soak SOAK_EXAMPLES=130`, about a minute for
   130 of `shipment-flow`; 60 of `shipment-runs` take three): 300 of the first
@@ -85,24 +85,12 @@ its events up to their release, `dated_ahead` a drawn fault (§3).
 Done.
 
 ### 4. Milestones
-Tier: heavy — when a milestone is reached is an open choice, and slice 9 releases
-money on one.
 
-`shipment_milestone` (once per milestone) and the seven milestone facts (§7,
-§8), written by `apply_event` (`mor.shipments.tracking`) under the lock it holds.
+`shipment_milestone` and the seven milestone facts (§7, §8), written by
+`apply_event` (`mor.shipments.tracking`) under the lock it holds, each time the
+derived status enters one; their checks and reach in both shipment fuzzers.
 
-To settle first: reached by the derived status, or by the events recorded.
-`delivery_withdrawn` is no status, so the status alone cannot reach it. By the
-events alone, a delivery that arrives after its own withdrawal would send
-`shipment_delivered` for a parcel not delivered. Proposed: every other milestone
-when the derived status first is it, `delivery_withdrawn` when that event is
-recorded and voids a delivery whose milestone was sent. A parcel delivered again
-after a withdrawal sends no second `shipment_delivered`, as a milestone comes
-once: slice 9 must read the status under the lock, never the fact alone.
-
-A milestone the status passed over (an event that came late) is then never sent.
-The drain check compares milestones with the statuses the shipment had, not with
-the released events.
+Done.
 
 ### 5. Polling
 Tier: heavy — time starts work while a lock decides it, and a stop condition is
@@ -143,11 +131,11 @@ within minutes, so a shortest delay of whole hours means its dates are read too
 early. A polled carrier's says less, as it includes the wait for the poll.
 
 ### 8. The fuzzer's checks
-Tier: heavy — fuzzers and reach.
 
-The fuzzer's checks of statuses and milestones, and the `derive_status`
-properties in a soak target (§9); its tracking actions and the decoder
-properties came with step 2.
+The fuzzers' checks of statuses and milestones, and the `derive_status`
+properties in a soak target (§9); built with steps 2 to 4.
+
+Done.
 
 ### 9. Looking into a status and correcting it
 Tier: heavy — a person's correction is a new table and a rule over
@@ -415,8 +403,8 @@ shipment_label_booked   ┴▶ carrier_event_match (local): the stored
     sent on as the decoder would have
 shipment_event_apply (local, shipment lock): the event once
     (UNIQUE (shipment_id, carrier_event_id)), status = derive_status(all
-    events), each newly reached milestone inserted once
-    (UNIQUE (shipment_id, milestone)) with its fact
+    events), each milestone its change reaches inserted
+    (UNIQUE (shipment_id, milestone, number)) with its fact
 shipment_label_booked ─▶ shipment_tracking_start: on a `poll` account,
     the first shipment_poll_due
 shipment_poll_due ┐
@@ -488,8 +476,23 @@ whose moment we know (slice 10).
 Milestones: `picked_up`, `held_at_customs`, `delivered`,
 `delivery_withdrawn`, `returning`, `returned`, `lost`, one fact type each
 (`shipment_delivered`, …), so a consumer subscribes to the one it needs
-(slice 9 takes `shipment_delivered`). A milestone is never removed: a
-withdrawal is a milestone of its own.
+(slice 9 takes `shipment_delivered`). They follow from the change of the
+derived status (`milestones_reached`), never from an event alone:
+
+- A milestone is reached each time the status enters it, numbered from 1 per
+  shipment and milestone; its fact carries the number, and a consumer that
+  wants only the first takes 1. Were each sent once, a parcel delivered again
+  after a withdrawal would wake nobody, and the merchant's money would stay
+  held; a second withdrawal after the payout would never be deducted.
+- `delivery_withdrawn` is reached when the status leaves `delivered` for
+  anything but `returned`, before the milestone of the new status, if any. So
+  deliveries and withdrawals take turns. A withdrawal that arrives after the
+  next delivery changes no status and reaches nothing.
+- A status that late events passed over is never reached: a delivery scan that
+  comes after `returned` releases no money.
+- The facts may arrive in any order, so slice 9 also reads the status under the
+  shipment lock. A milestone is never removed; its row names the carrier event
+  that brought the shipment there.
 
 Polling ends at `returned` or `lost`, and for a delivered shipment
 when the order's return window closes: a delivery withdrawn after the
@@ -579,10 +582,13 @@ with it.
   script, and in one run in four the carrier may date events ahead. The
   concurrent run also hands one due event to two tasks. A dropped shipment lock
   fails it.
-- Steps 4 and 8 add: after draining, each milestone at most once; reach
-  milestones `delivered` and `delivery_withdrawn`; the decoder
-  properties are in the `properties` soak target already
-  (`tests/carriers/test_carrier_properties.py`).
+- Milestones (step 4, built), in the machine and the concurrent run, after
+  every action and after draining (`check_milestones`): each row has one fact,
+  numbers have no gap, deliveries and withdrawals take turns, the event that
+  brought a shipment to a milestone is one that can have, and the status is the
+  milestone it entered last. Reach: each of the seven, and a parcel delivered
+  again. The properties of the decoders and of `derive_status` are in the
+  `properties` soak target.
 - The browser smoke suite: the order page shows the tracking status.
 
 ## 10. Compliance touchpoints (named, not answered)

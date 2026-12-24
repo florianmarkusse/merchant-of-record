@@ -272,7 +272,7 @@ file            ─▶ effect consumer: fetch the file   ┘    + fact <port>_in
                                                                 │
                      local consumer, per aggregate: insert the event (unique
                      per aggregate + vendor event id); derive the status from
-                     all events; first time a status is reached: a milestone
+                     all events; each time it enters a milestone: a numbered
                      row (unique) and its fact
 ```
 

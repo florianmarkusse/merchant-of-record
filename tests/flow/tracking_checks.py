@@ -3,8 +3,9 @@
 
 After every action: an event reaches a shipment only if it is an event of
 that shipment's kept label, and a shipment's status is the one its recorded
-events give. After draining: the status is the one the released events give;
-every event the fake released
+events give; the milestones recorded are ones the status can have gone
+through, each sent once (`check_milestones`). After draining: the status is
+the one the released events give; every event the fake released
 for a kept label reached its shipment; under pushes, every event of a label
 no shipment kept (an extra label, cancelled) is kept unmatched; under
 polling, nothing is unmatched, as only our own labels are fetched.
@@ -21,7 +22,7 @@ from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection
 from mor.ids import CarrierAccountId, CarrierEventId, ShipmentId, TrackingNumber
-from mor.shipments.records import ShipmentEvent, TrackingStatus
+from mor.shipments.records import ShipmentEvent, ShipmentMilestone, TrackingStatus
 from mor.shipments.tracking import derive_status
 
 
@@ -98,6 +99,88 @@ async def check_statuses(conn: Connection) -> None:
     for shipment in shipments:
         derived = derive_status(frozenset(events.get(shipment.id, set())))
         assert shipment.tracking_status == derived, (shipment, events[shipment.id])
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Reached:
+    """A milestone fact, beside the row and the event it was written with."""
+
+    shipment_id: ShipmentId
+    message_type: str
+    number: int
+    milestone: ShipmentMilestone | None  # none: a fact without its row
+    kind: ShipmentEventKind | None
+
+
+async def check_milestones(conn: Connection) -> None:
+    """Every milestone has one fact; numbers count from 1 with no gap;
+    deliveries and withdrawals take turns; the event that brought a shipment
+    to a milestone is one of its kind, or the withdrawal that uncovered it;
+    and a shipment's status is the milestone it entered last."""
+    async with conn.cursor(row_factory=class_row(_Reached)) as cur:
+        await cur.execute(
+            """
+            SELECT s.id AS shipment_id, o.message_type::text AS message_type,
+                   (o.payload->>'number')::int AS number, m.milestone, e.kind
+            FROM outbox o
+            JOIN shipment s ON s.id = (o.payload->>'shipment_id')::uuid
+            LEFT JOIN shipment_milestone m
+              ON m.shipment_id = s.id
+             AND 'shipment_' || m.milestone::text = o.message_type::text
+             AND m.number = (o.payload->>'number')::int
+            LEFT JOIN shipment_event e
+              ON e.shipment_id = s.id AND e.carrier_event_id = m.carrier_event_id
+            WHERE o.actor_id = 'shipment_event_apply'
+            ORDER BY o.seq, m.shipment_id, m.milestone, m.number,
+                     e.shipment_id, e.carrier_event_id
+            """
+        )
+        reached = await cur.fetchall()
+    rows = await one_value(
+        conn, "SELECT count(*)::int FROM shipment_milestone", {}, int
+    )
+    assert len(reached) == rows, f"{rows} milestones, {len(reached)} facts"
+    paths: dict[ShipmentId, list[ShipmentMilestone]] = {}
+    for fact in reached:
+        assert fact.milestone is not None, f"a fact without its milestone: {fact}"
+        path = paths.setdefault(fact.shipment_id, [])
+        assert fact.number == path.count(fact.milestone) + 1, (fact, path)
+        assert fact.kind is not None
+        assert fact.kind in (fact.milestone.value, "delivery_withdrawn"), fact
+        path.append(fact.milestone)
+        ahead = path.count(ShipmentMilestone.DELIVERED) - path.count(
+            ShipmentMilestone.DELIVERY_WITHDRAWN
+        )
+        assert ahead in (0, 1), f"deliveries and withdrawals out of turn: {path}"
+    async with conn.cursor(row_factory=class_row(_Status)) as cur:
+        await cur.execute("SELECT id, tracking_status FROM shipment ORDER BY id")
+        shipments = await cur.fetchall()
+    for shipment in shipments:
+        path = paths.get(shipment.id, [])
+        match shipment.tracking_status:
+            case TrackingStatus.NONE:
+                assert path == [], (shipment, path)
+            case TrackingStatus.IN_TRANSIT:
+                # Any milestone may lie behind it but an end that wins over
+                # every scan.
+                assert not path or path[-1] not in (
+                    ShipmentMilestone.DELIVERED,
+                    ShipmentMilestone.RETURNED,
+                    ShipmentMilestone.LOST,
+                ), (shipment, path)
+            case (
+                TrackingStatus.PICKED_UP
+                | TrackingStatus.HELD_AT_CUSTOMS
+                | TrackingStatus.DELIVERED
+                | TrackingStatus.RETURNING
+                | TrackingStatus.RETURNED
+                | TrackingStatus.LOST
+            ):
+                assert path, f"no milestone for {shipment}"
+                assert path[-1].value == shipment.tracking_status.value, (
+                    shipment,
+                    path,
+                )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -261,4 +344,13 @@ async def tracking_reached(conn: Connection, mode: CarrierTrackingMode) -> set[s
     )
     if never_ours:
         reached.add("an extra label's event kept unmatched")
+    again = await one_value(
+        conn,
+        "SELECT count(*)::int FROM shipment_milestone"
+        " WHERE milestone = 'delivered' AND number > 1",
+        {},
+        int,
+    )
+    if again:
+        reached.add("delivered again after a withdrawal")
     return reached
