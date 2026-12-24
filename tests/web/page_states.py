@@ -10,13 +10,13 @@ import httpx2
 from postgresql_kit.connection import transaction
 
 from mor.carriers.accounts import create_carrier_account
-from mor.carriers.records import CarrierProvider, PriceExpiry
+from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.checkout import addresses
 from mor.checkout.flow import QUOTE_VALID_FOR
 from mor.checkout.records import SESSION_LIFETIME, AfterPayment, SessionDraft
 from mor.checkout.sessions import create_session
 from mor.db.connect import connect
-from mor.ids import HsCode
+from mor.ids import CarrierEventId, HsCode
 from mor.markets.store import load_market
 from mor.merchants.classifications import classify
 from mor.messaging.guard import DuplicateGuard
@@ -24,6 +24,7 @@ from mor.orders.store import order_by_session
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from mor.public_ids import shipment_public_id
+from mor.shipments.inbound import store_inbox
 from tests.bank.support import book_at_bank, look_again, open_bank
 from tests.helpers import VENDOR_TIMEOUT
 from tests.payments.support import (
@@ -44,7 +45,7 @@ from tests.payments.support import (
     release,
 )
 from tests.quote.fixtures import live_market
-from tests.shipments.support import CARRIER, shipment_of_session
+from tests.shipments.support import CARRIER, fat_body, shipment_of_session
 
 
 WIRING = Wiring(
@@ -300,7 +301,44 @@ async def _shipment_dated_ahead(setup: Setup) -> PageState:
         setup,
         "/staff/shipments",
         "events dated in the future",
-        "Events dated in the future",
+        "Some events are dated in the future",
+        "/staff/shipments",
+    )
+
+
+async def _order_of_the_parcel(setup: Setup) -> PageState:
+    """The buyer's page once the carrier has the parcel."""
+    async with await connect(setup.url) as conn:
+        order = await order_by_session(conn, setup.session_id)
+    assert order is not None
+    return await _open(
+        setup,
+        "/o/{token}",
+        "a parcel picked up",
+        "Picked up by the carrier",
+        f"/o/{order.buyer_token}",
+    )
+
+
+async def _events_of_no_shipment(setup: Setup) -> PageState:
+    """An event the carrier sent for a tracking number we do not know."""
+    account_id = (await shipment_of_session(setup)).carrier_account_id
+    assert account_id is not None
+    async with await connect(setup.url) as conn, transaction(conn):
+        await store_inbox(
+            conn,
+            account_id,
+            CarrierTrackingMode.PUSH_FAT,
+            fat_body(CarrierEventId("TE-NOT-OURS"), "NOT-OURS"),
+            setup.clock[0],
+            setup.rng,
+        )
+    await drain(setup)
+    return await _open(
+        setup,
+        "/staff/shipments",
+        "events of no shipment",
+        "NOT-OURS",
         "/staff/shipments",
     )
 
@@ -388,6 +426,8 @@ async def _quote_pages(setup: Setup) -> list[PageState]:
         )
     )
     pages.append(await _shipment_dated_ahead(setup))
+    pages.append(await _order_of_the_parcel(setup))
+    pages.append(await _events_of_no_shipment(setup))
     pages.append(await _shipment_polled_no_more(setup))
     pages.append(
         await _open(

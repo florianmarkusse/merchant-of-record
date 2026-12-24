@@ -136,6 +136,15 @@ class ShipmentEvent:
     received_at: datetime  # when the bytes that brought it reached us
 
 
+@dataclass(frozen=True, kw_only=True)
+class ReachedMilestone:
+    """One time the shipment's status entered a milestone, as a page shows it."""
+
+    milestone: ShipmentMilestone
+    number: int
+    occurred_at: datetime  # its event's date, never after we received it
+
+
 # A row read under its row lock (`SELECT … FOR UPDATE`), made only by
 # the lock function: the functions that change the row take this type, so
 # pyright refuses a read-then-write on a row read without its lock

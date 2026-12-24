@@ -2,14 +2,14 @@
 
 ## Where this stands
 
-6a and steps 1 to 6 and 8 of 6b (the fake's tracking, the carrier inbox, the
-status from its events, its milestones, polling, the return window, and the
-fuzzers' checks) are on `main`; nothing is deployed. The local `mor_dev` and
+6a and steps 1 to 8 of 6b (the fake's tracking, the carrier inbox, the status
+from its events, its milestones, polling, the return window, tracking on the
+pages, and the fuzzers' checks) are on `main`; nothing is deployed. The local `mor_dev` and
 `mor_sandbox` have migration 0043 and market data with the return window.
-**Next: step 7, tracking on the pages.**
+**Next: step 9, whose design is confirmed with the user before it is built.** 6c
+does not wait for it.
 
-- **To decide with the user:** the early-date column (step 7) and step 9 are
-  proposals; neither blocks the rest of step 7.
+- **To decide with the user:** step 9 is a proposal.
 - **Check before starting:** the first soak on a commit with polling
   (`~/.local/state/soak/mor/logs`): `shipment-flow`, `shipment-runs` and
   `properties` pass within their guards, and "crash in shipment_event_apply", "met
@@ -126,21 +126,12 @@ the days fixed on the quote; `return_window_ends_at` on the shipment, derived by
 Done.
 
 ### 7. Tracking on the pages and in the API
-Tier: standard — pages in the shapes the earlier slices set; split the staff
-page from the order page and API if one session cannot hold both.
 
-The order page and the orders API showing the tracking status and milestones
-(the API's `shipment` has the status already, `_shipment_out` in
-`mor.web.api_wire`; it lacks the milestones);
-the staff shipments page and the unmatched events whose tracking number still
-names no shipment; the browser smoke suite checking the order page (§9). Each new
-state of a page joins `tests/web/page_states.py`. The staff page lists stopped
-shipments with "Poll again" already.
+The order page, the orders API and the staff shipments page show where a parcel
+is and what looks wrong with a carrier's events (§7, The pages); the browser
+smoke suite follows a parcel to its delivery on the order page.
 
-Proposed for the staff page beside the events dated ahead: each pushing
-carrier's shortest delay between an event's date and its receipt. A push comes
-within minutes, so a shortest delay of whole hours means its dates are read too
-early. A polled carrier's says less, as it includes the wait for the poll.
+Done.
 
 ### 8. The fuzzer's checks
 
@@ -462,7 +453,7 @@ side locks: an event matched by both is sent on twice, and its id
 records it once. The match decodes the stored body again (the raw bytes
 stay the only source); a thin notice becomes one `shipment_events_wanted`.
 An unmatched row is never updated: whether its label became ours is read
-from `shipment`, and the staff page (step 7) lists those still naming no
+from `shipment`, and the staff page lists those still naming no
 shipment, such as a cancelled extra label's.
 
 **The status.** `derive_status(events: frozenset[ShipmentEvent]) ->
@@ -562,6 +553,25 @@ and 9 read the same end as the polls.
   last calendar day where the buyer is, and we do not know the buyer's time zone.
   So it may close up to a day late, never early.
 
+**The pages.**
+- The order page says in one sentence where the parcel is, then its tracking
+  number and its milestones. A booking that failed or waits on a person reads as
+  a parcel being prepared: that is ours to solve. The tracking number shows once
+  labelled. No refund is promised for a lost or returned parcel (slice 8). The
+  page waits for the invoice only, never for tracking.
+- The API's `shipment.milestones` has each with its number and `occurred_at`.
+- A milestone's date is its event's, never after its receipt (`counted_at`), not
+  when we processed it. They are listed in the order reached. The worker's batch
+  shares one `reached_at`, so the events of one polled page tie, and their place
+  in the journey decides (`reached_milestones` in `mor.shipments.store`).
+- The staff page lists the tracking numbers no labelled shipment has, those we
+  cannot explain before the extra labels we cancel; and per carrier the events
+  dated ahead beside its shortest delay between an event's date and its receipt.
+  A push comes within minutes, so a shortest delay of whole hours means its dates
+  are read too early. Only the last 30 days count, or older events would hide a
+  mistake that starts later. A polled event also waited for its poll, so a
+  polling carrier has no such figure.
+
 ## 8. Facts and consumers
 
 Facts: `shipment_created`, `shipment_label_booked`,
@@ -656,7 +666,8 @@ with it.
   The concurrent run lets the weeks pass once every label is booked, or the quotes
   would lapse, and hands one booked label to two tasks: without the lock, the start
   of polling makes two chains.
-- The browser smoke suite: the order page shows the tracking status.
+- The pages (step 7, built): `tests/web/test_tracking_pages.py`, and the browser
+  smoke suite follows a parcel to its delivery on the order page.
 
 ## 10. Compliance touchpoints (named, not answered)
 

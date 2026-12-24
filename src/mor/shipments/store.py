@@ -11,7 +11,7 @@ from postgresql_kit.rows import has_row, one_row, one_value
 from psycopg.rows import class_row
 
 from mor.carriers.port import Incoterm, Label
-from mor.carriers.records import Parcel
+from mor.carriers.records import CarrierTrackingMode, Parcel
 from mor.db.connect import Connection
 from mor.ids import (
     CarrierAccountId,
@@ -42,6 +42,7 @@ from mor.shipments.records import (
     DocumentKind,
     LockedShipment,
     PollingState,
+    ReachedMilestone,
     Shipment,
     ShipmentEvent,
     ShipmentFailure,
@@ -494,6 +495,34 @@ async def insert_milestone(
     )
 
 
+async def reached_milestones(
+    conn: Connection, shipment_id: ShipmentId
+) -> list[ReachedMilestone]:
+    """The shipment's milestones in the order it reached them. The worker's
+    whole batch shares one `reached_at`, so the events of one page tie: then
+    the events' own place decides (`mor.shipments.tracking`, whose order
+    `shipment_event_kind` is declared in), and a withdrawal comes before the
+    status the same event uncovered. Its date is `tracking.counted_at`."""
+    async with conn.cursor(row_factory=class_row(ReachedMilestone)) as cur:
+        await cur.execute(
+            """
+            SELECT m.milestone, m.number,
+                   least(e.occurred_at, e.received_at) AS occurred_at
+            FROM shipment_milestone m
+            JOIN shipment_event e
+              ON e.shipment_id = m.shipment_id
+             AND e.carrier_event_id = m.carrier_event_id
+            WHERE m.shipment_id = %(shipment_id)s
+            ORDER BY m.reached_at, least(e.occurred_at, e.received_at),
+                     e.occurred_at, e.kind, e.shipment_id, e.carrier_event_id,
+                     (m.milestone = 'delivery_withdrawn') DESC,
+                     m.shipment_id, m.milestone, m.number
+            """,
+            {"shipment_id": shipment_id},
+        )
+        return await cur.fetchall()
+
+
 async def store_documents(
     conn: Connection, shipment_id: ShipmentId, label: Label, now: datetime
 ) -> None:
@@ -704,30 +733,88 @@ async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary
 
 
 @dataclass(frozen=True, kw_only=True)
-class DatedAhead:
-    """A carrier whose events were dated after we received them."""
+class CarrierDates:
+    """How a carrier's event dates compare with when we received them."""
 
     carrier: CarrierCode
+    tracking_mode: CarrierTrackingMode
     events: int
     dated_ahead: int
-    furthest: timedelta
+    furthest_ahead: timedelta | None  # none: no event is dated ahead
+    shortest_delay: timedelta | None  # of late; none: no event since
 
 
-async def carriers_dating_ahead(conn: Connection) -> list[DatedAhead]:
-    """Each such carrier, with how many of its events and by how much: whole
-    hours on all of them mean we misread its time zone."""
-    async with conn.cursor(row_factory=class_row(DatedAhead)) as cur:
+async def carrier_dates(conn: Connection, since: datetime) -> list[CarrierDates]:
+    """Each carrier that pushes its events, and any that dated one ahead. The
+    shortest delay is of the events received after `since`, so that a mistake
+    that starts later is not hidden by the older ones; one dated ahead has no
+    delay."""
+    async with conn.cursor(row_factory=class_row(CarrierDates)) as cur:
         await cur.execute(
             """
-            SELECT s.carrier, count(*)::int AS events,
+            SELECT a.carrier, a.tracking_mode, count(*)::int AS events,
                    (count(*) FILTER (WHERE e.occurred_at > e.received_at))::int
                      AS dated_ahead,
-                   max(e.occurred_at - e.received_at) AS furthest
+                   max(e.occurred_at - e.received_at)
+                     FILTER (WHERE e.occurred_at > e.received_at) AS furthest_ahead,
+                   min(e.received_at - e.occurred_at)
+                     FILTER (WHERE e.occurred_at <= e.received_at
+                               AND e.received_at > %(since)s) AS shortest_delay
             FROM shipment_event e
             JOIN shipment s ON s.id = e.shipment_id
-            GROUP BY s.carrier
-            HAVING max(e.occurred_at - e.received_at) > interval '0'
-            ORDER BY s.carrier
+            JOIN carrier_account a ON a.id = s.carrier_account_id
+            GROUP BY a.id, a.carrier, a.tracking_mode
+            HAVING a.tracking_mode IN ('push_fat', 'push_thin')
+                OR max(e.occurred_at - e.received_at) > interval '0'
+            ORDER BY a.carrier, a.id
+            """,
+            {"since": since},
+        )
+        return await cur.fetchall()
+
+
+@dataclass(frozen=True, kw_only=True)
+class UnmatchedLabel:
+    """A tracking number a carrier sent events for that no label of ours has."""
+
+    carrier: CarrierCode
+    tracking_number: TrackingNumber
+    extra_label: bool  # a resend made it, and we cancel it
+    events: int
+    first_received_at: datetime
+    last_received_at: datetime
+
+
+async def unmatched_labels(conn: Connection, limit: int) -> list[UnmatchedLabel]:
+    """The unmatched events whose tracking number no labelled shipment has, as
+    the match reads it (`mor.shipments.inbound`), by number: those we cannot
+    explain first, then the extra labels we cancel, the newest first."""
+    async with conn.cursor(row_factory=class_row(UnmatchedLabel)) as cur:
+        await cur.execute(
             """
+            SELECT a.carrier, u.tracking_number,
+                   EXISTS (
+                     SELECT 1 FROM carrier_request r
+                     JOIN shipment s ON s.id = r.shipment_id
+                     WHERE r.operation = 'cancel'
+                       AND r.target_tracking_number = u.tracking_number
+                       AND s.carrier_account_id = u.account_id) AS extra_label,
+                   count(*)::int AS events,
+                   min(i.received_at) AS first_received_at,
+                   max(i.received_at) AS last_received_at
+            FROM carrier_event_unmatched u
+            JOIN carrier_inbox i ON i.id = u.inbox_id
+            JOIN carrier_account a ON a.id = u.account_id
+            WHERE NOT EXISTS (
+              SELECT 1 FROM shipment s
+              WHERE s.carrier_account_id = u.account_id
+                AND s.tracking_number = u.tracking_number
+                AND s.booking_state = 'labelled')
+            GROUP BY u.account_id, a.carrier, u.tracking_number
+            ORDER BY extra_label, last_received_at DESC, u.account_id,
+                     u.tracking_number
+            LIMIT %(limit)s
+            """,
+            {"limit": limit},
         )
         return await cur.fetchall()

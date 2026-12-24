@@ -326,6 +326,7 @@ def test_the_merchant_gets_its_label_and_no_other_merchant_does(
             "service": shipment.service,
             "tracking_number": shipment.tracking_number,
             "label_url": f"http://mor/v1/orders/{public}/label",
+            "milestones": [],
         }
         label = await setup.wired.control.get(
             f"http://mor/v1/orders/{public}/label", headers=auth

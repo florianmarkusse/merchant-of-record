@@ -234,12 +234,13 @@ def test_staff_see_which_carrier_dates_its_events_ahead(database_url: str) -> No
         await _release(setup, carrier, shipment)
         await drain(setup)
         page = await setup.wired.control.get("http://mor/staff/shipments")
-        assert "Events dated in the future" not in page.text
+        assert "Some events are dated in the future" not in page.text
+        assert "Event dates by carrier" in page.text  # its shortest delay
 
         await _release(setup, carrier, shipment, dated_ahead=True)
         await drain(setup)
         page = await setup.wired.control.get("http://mor/staff/shipments")
-        assert "Events dated in the future" in page.text
+        assert "Some events are dated in the future" in page.text
         assert "8 h 0 min" in page.text
         async with await connect(setup.url) as conn:
             kept = await one_value(

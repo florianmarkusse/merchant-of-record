@@ -19,7 +19,7 @@ pages are ours too, not the merchant's.
 | Merchant | **Dashboard** (server-rendered HTML) | merchant staff | not built (§7) |
 | Merchant | **Merchant API** (JSON) + webhooks | merchant developers | sessions, estimates, orders and settings built; the rest §4 |
 | Buyer | **Hosted checkout** | buyers | built |
-| Buyer | **Order page**: status, invoice, tracking, return request | buyers | status and invoice built; tracking and returns with their slices |
+| Buyer | **Order page**: status, invoice, tracking, return request | buyers | status, invoice and tracking built; returns with their slice |
 | Buyer | **Payment link pages** (a product page that leads to checkout) | buyers | not built (§3) |
 | Channel | **Shopify adapter** | Shopify merchants | later (§6) |
 | Channel | Other platform plugins (WooCommerce, Haravan, Sapo …) | merchants on them | later, from demand (§6) |
@@ -173,8 +173,8 @@ Still to build:
   mode for routes where the merchant's carrier can do DDP with our
   numbers: the merchant enters carrier and tracking number, and tracking
   comes from an aggregator (AfterShip, 17TRACK or similar).
-- **The order page** gains tracking from carrier events and a return or
-  refund request inside the policy window, with their slices; the buyer
+- **The order page** gains a return or refund request inside the policy
+  window, with its slice; the buyer
   gets its link by email with the `notify` slice.
 
 ## 6. Shopify and other platforms

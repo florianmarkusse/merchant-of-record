@@ -5,10 +5,12 @@ the console or any error on the page. Every buyer and address here is
 made up."""
 
 import re
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 import httpx2
+import playwright.sync_api
 import postgresql_kit.rows_sync
 import pytest
 from playwright.sync_api import (
@@ -55,12 +57,14 @@ SESSION = {
 }
 # Long enough for the worker, the PSP's webhook and the page's next look.
 DECIDED_WITHIN_MS = 30_000
+RELOAD_AFTER_MS = 500
+PUSHING_SERVICE = "DHL Express Worldwide"
 
 
 @pytest.fixture(scope="module")
 def browser() -> Iterator[Browser]:
-    with sync_playwright() as playwright:
-        launched = playwright.chromium.launch()
+    with sync_playwright() as driver:
+        launched = driver.chromium.launch()
         yield launched
         launched.close()
 
@@ -206,6 +210,60 @@ def test_a_qr_payment_ends_on_the_order_page(smoke: Smoke, browser: Browser) -> 
     _ends_on_the_order_page(watched)
 
 
+def test_the_order_page_follows_the_parcel_to_its_delivery(
+    smoke: Smoke, browser: Browser
+) -> None:
+    watched = _open(browser, _checkout(smoke, "smoke-parcel"))
+    page = watched.page
+    _quote(page)
+    # The seed's account of this carrier pushes its events, so no poll to wait
+    # for (src/mor/seed.py, CARRIER_WIRINGS).
+    expect(page.get_by_text(PUSHING_SERVICE).first).to_be_visible(
+        timeout=DECIDED_WITHIN_MS
+    )
+    choice = page.get_by_role("link", name=PUSHING_SERVICE)
+    if choice.count():
+        choice.click()
+    _pay(page, "Card")
+    _type_card(page, "4242424242424242")
+    _ends_on_the_order_page(watched)
+    _reload_until(page, "Tracking number:")
+    expect(page.get_by_text("is preparing your parcel.")).to_be_visible()
+
+    said = page.get_by_text("Tracking number:").inner_text()
+    tracking_number = said.removeprefix("Tracking number: ")
+    with connect_sync(DATABASE_URL) as conn:
+        carrier = postgresql_kit.rows_sync.one_value(
+            conn,
+            "SELECT a.base_url FROM carrier_account a"
+            " JOIN shipment s ON s.carrier_account_id = a.id"
+            " WHERE s.tracking_number = %(number)s",
+            {"number": tracking_number},
+            str,
+        )
+    released = httpx2.post(
+        f"{carrier}/events/release",
+        json={"tracking_number": tracking_number, "all": True},
+    )
+    assert released.status_code == 200, released.text
+    _reload_until(page, "Your parcel was delivered.")
+    expect(page.get_by_text("Picked up by the carrier:")).to_be_visible()
+    assert watched.refused == [], watched.refused
+
+
+def _reload_until(page: Page, text: str) -> None:
+    """The order page does not follow its parcel by itself."""
+    deadline = time.monotonic() + DECIDED_WITHIN_MS / 1000
+    while time.monotonic() < deadline:
+        try:
+            page.get_by_text(text).wait_for(timeout=RELOAD_AFTER_MS)
+        except playwright.sync_api.TimeoutError:
+            page.reload()
+        else:
+            return
+    raise AssertionError(f"never said {text!r}")
+
+
 def test_the_staff_pages_load_under_the_policy(smoke: Smoke, browser: Browser) -> None:
     """Each staff page, the quote's share bar among them, with rows from
     the journeys above."""
@@ -218,6 +276,7 @@ def test_the_staff_pages_load_under_the_policy(smoke: Smoke, browser: Browser) -
         "/staff/markets/sessions",
         "/staff/settlement",
         "/staff/bank",
+        "/staff/shipments",
     ):
         answer = watched.page.goto(f"{smoke.self_url}{link}")
         assert answer is not None and answer.status == 200, link

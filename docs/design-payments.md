@@ -405,7 +405,7 @@ installed on this laptop, and a line in the deploy script for the server.
   and transit days, the total, the delivery address, the invoice as a
   page (`/o/{token}/invoice`) and a PDF (`/o/{token}/invoice.pdf`), "what
   happens next" (the merchant ships it; nothing more is due on
-  delivery), the merchant's support email if it has one, our support,
+  delivery), where the parcel is (`plan-shipments.md` §7), the merchant's support email if it has one, our support,
   and "Back to <merchant>".
 - Until the invoice exists the page says "Your invoice is being
   prepared" and waits like the other waiting pages (`/o/{token}/status`).
@@ -427,7 +427,8 @@ installed on this laptop, and a line in the deploy script for the server.
   email and phone (for fulfilment), `invoice_number` (null until issued),
   and `order_url`: the order page's address, so a merchant on
   `merchant_page` can show the buyer "View your invoice" before emails
-  exist.
+  exist. Its `shipment`, with the parcel's status and milestones, is in
+  `plan-shipments.md` §6 and §7.
 
 **Staff.** The session page shows the order and its invoice number.
 

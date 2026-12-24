@@ -60,7 +60,13 @@ from mor.public_ids import (
     session_public_id,
     shipment_public_id,
 )
-from mor.shipments.records import BookingState, Shipment, TrackingStatus
+from mor.shipments.records import (
+    BookingState,
+    ReachedMilestone,
+    Shipment,
+    ShipmentMilestone,
+    TrackingStatus,
+)
 
 
 # --- what comes in -----------------------------------------------------------------
@@ -568,6 +574,14 @@ class AddressOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_onl
     country: CountryCode
 
 
+class MilestoneOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """One time the parcel reached a milestone (docs/plan-shipments.md §7)."""
+
+    milestone: ShipmentMilestone
+    number: int  # the first time is 1; delivered again is 2
+    occurred_at: str  # by the carrier's date
+
+
 class ShipmentOut(
     msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
 ):
@@ -581,6 +595,7 @@ class ShipmentOut(
     service: ServiceCode
     tracking_number: TrackingNumber | None
     label_url: str | None
+    milestones: list[MilestoneOut]  # in the order reached
 
 
 class OrderOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
@@ -600,7 +615,9 @@ class OrderOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=
     shipment: ShipmentOut | None  # made moments after payment
 
 
-def _shipment_out(shipment: Shipment, self_url: str) -> ShipmentOut:
+def _shipment_out(
+    shipment: Shipment, reached: list[ReachedMilestone], self_url: str
+) -> ShipmentOut:
     label_url: str | None = None
     match shipment.booking_state:
         case BookingState.LABELLED:
@@ -614,6 +631,11 @@ def _shipment_out(shipment: Shipment, self_url: str) -> ShipmentOut:
             | BookingState.NEEDS_PERSON
         ):
             pass
+    milestones: list[MilestoneOut] = []
+    for each in reached:
+        milestones.append(
+            MilestoneOut(each.milestone, each.number, rfc3339_seconds(each.occurred_at))
+        )
     return ShipmentOut(
         id=shipment_public_id(shipment.id),
         booking=shipment.booking_state,
@@ -622,6 +644,7 @@ def _shipment_out(shipment: Shipment, self_url: str) -> ShipmentOut:
         service=shipment.service,
         tracking_number=shipment.tracking_number,
         label_url=label_url,
+        milestones=milestones,
     )
 
 
@@ -632,6 +655,7 @@ def order_out(
     address: Address,
     invoice_number: str | None,
     shipment: Shipment | None,
+    reached: list[ReachedMilestone],
     self_url: str,
 ) -> bytes:
     option = quote.options[order.option_no]
@@ -670,7 +694,9 @@ def order_out(
         ),
         invoice_number=invoice_number,
         order_url=f"{self_url}/o/{order.buyer_token}",
-        shipment=None if shipment is None else _shipment_out(shipment, self_url),
+        shipment=(
+            None if shipment is None else _shipment_out(shipment, reached, self_url)
+        ),
     )
     return msgspec.json.encode(out)
 

@@ -212,7 +212,7 @@ def make_app(
         )
 
     async def staff_shipments_page(request: Request) -> Response:
-        return await staff_shipments.page(request, url, open_connection)
+        return await staff_shipments.page(request, url, open_connection, clock())
 
     async def staff_book_again(request: Request) -> Response:
         return await staff_shipments.book(

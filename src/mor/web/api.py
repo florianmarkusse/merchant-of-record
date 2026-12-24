@@ -68,8 +68,8 @@ from mor.quote.inputs import (
     new_asks,
 )
 from mor.quote.refusals import Refusal, offered_in, refusal_of
-from mor.shipments.records import DocumentKind
-from mor.shipments.store import merchant_document, order_shipment
+from mor.shipments.records import DocumentKind, ReachedMilestone
+from mor.shipments.store import merchant_document, order_shipment, reached_milestones
 from mor.web.api_estimates import estimate_out, refusal_error
 from mor.web.api_wire import (
     SHIP_FROM_MISSING,
@@ -257,10 +257,22 @@ async def get_order(
         assert address is not None
         tax_invoice = await invoice_for_order(conn, order.id)
         shipment = await order_shipment(conn, order.id)
+        reached: list[ReachedMilestone] = []
+        if shipment is not None:
+            reached = await reached_milestones(conn, shipment.id)
     number = None if tax_invoice is None else tax_invoice.number_text
     return json_response(
         200,
-        order_out(order, session, quote, address, number, shipment, settings.self_url),
+        order_out(
+            order,
+            session,
+            quote,
+            address,
+            number,
+            shipment,
+            reached,
+            settings.self_url,
+        ),
     )
 
 

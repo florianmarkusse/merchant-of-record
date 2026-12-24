@@ -66,7 +66,7 @@ section, form.address, details {
   padding: 12px 16px;
 }
 
-.cart ul { padding-left: 1.1rem; }
+.cart ul, .delivery ul { padding-left: 1.1rem; }
 
 form.address label, form.address fieldset {
   display: grid;

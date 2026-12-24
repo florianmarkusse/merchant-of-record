@@ -2,6 +2,7 @@
 quote set names, an account of it subscribed at the fake, a fault scripted
 there, and the session's shipment."""
 
+import json
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -10,7 +11,7 @@ from postgresql_kit.connection import transaction
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.db.connect import connect
-from mor.ids import CarrierAccountId, CarrierCode
+from mor.ids import CarrierAccountId, CarrierCode, CarrierEventId
 from mor.messaging.guard import DuplicateGuard
 from mor.orders.store import order_by_session
 from mor.provider_accounts import ProviderAccountKind
@@ -97,3 +98,25 @@ async def labelled_shipment(setup: Setup) -> Shipment:
     shipment = await shipment_of_session(setup)
     assert shipment.booking_state == BookingState.LABELLED
     return shipment
+
+
+def fat_body(
+    event_id: CarrierEventId,
+    tracking_number: str,
+    code: str = "picked_up",
+    occurred_at: str = "2043-11-18T12:00:00Z",
+) -> bytes:
+    """A push of one event, as the fake carrier writes it."""
+    return json.dumps(
+        {
+            "events": [
+                {
+                    "id": event_id,
+                    "tracking_number": tracking_number,
+                    "reference": "not-ours",
+                    "code": code,
+                    "occurred_at": occurred_at,
+                }
+            ]
+        }
+    ).encode()

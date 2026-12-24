@@ -18,13 +18,21 @@ from starlette.responses import HTMLResponse, Response
 from mor.checkout.quotes import read_made_quote
 from mor.checkout.sessions import read_address, session_by_id
 from mor.config import Settings
-from mor.db.connect import connect
+from mor.db.connect import Connection, connect
+from mor.ids import OrderId, TrackingNumber
 from mor.invoices.store import invoice_for_order
 from mor.merchants.store import read_merchant
 from mor.orders.store import order_by_token
+from mor.shipments.records import BookingState, TrackingStatus
+from mor.shipments.store import order_shipment, reached_milestones
 from mor.web.invoice_html import invoice_document
 from mor.web.invoice_pdf import invoice_pdf
-from mor.web.order_html import OrderView, order_status, render_order_page
+from mor.web.order_html import (
+    OrderView,
+    ParcelView,
+    order_status,
+    render_order_page,
+)
 from mor.web.status_wire import status_response
 
 
@@ -39,6 +47,28 @@ PRIVATE: Final = MappingProxyType[str, str](
 
 def _not_found() -> Response:
     return Response("This order link is not valid.", status_code=404, headers=PRIVATE)
+
+
+async def _parcel(conn: Connection, order_id: OrderId) -> ParcelView:
+    """Where the parcel is. A booking that waits on a person is ours to solve:
+    the buyer reads that the parcel is being prepared, as before it. The
+    tracking number shows once its label is the one we keep."""
+    shipment = await order_shipment(conn, order_id)
+    if shipment is None:
+        return ParcelView(TrackingStatus.NONE, None, ())
+    tracking_number: TrackingNumber | None = None
+    match shipment.booking_state:
+        case BookingState.LABELLED:
+            tracking_number = shipment.tracking_number
+        case (
+            BookingState.BOOKING
+            | BookingState.DEDUPLICATING
+            | BookingState.LABEL_FAILED
+            | BookingState.NEEDS_PERSON
+        ):
+            pass
+    reached = await reached_milestones(conn, shipment.id)
+    return ParcelView(shipment.tracking_status, tracking_number, tuple(reached))
 
 
 async def order_page(
@@ -59,6 +89,7 @@ async def order_page(
         address = await read_address(conn, order.address_id)
         assert address is not None
         tax_invoice = await invoice_for_order(conn, order.id)
+        parcel = await _parcel(conn, order.id)
     number = None if tax_invoice is None else tax_invoice.number_text
     view = OrderView(
         token=order.buyer_token,
@@ -69,6 +100,7 @@ async def order_page(
         option=quote.options[order.option_no],
         currency=quote.currency,
         address=address,
+        parcel=parcel,
         invoice_number=number,
         status=order_status(number),
     )

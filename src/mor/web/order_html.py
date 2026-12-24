@@ -1,5 +1,6 @@
 """The buyer's order page (`/o/{token}`, docs/design-payments.md §6;
-design-merchant-surfaces §5): what was bought, where it goes, the total, the
+design-merchant-surfaces §5): what was bought, where it goes, where the parcel
+is (docs/plan-shipments.md §7), the total, the
 invoice as a page and a PDF, what happens next, and whom to ask. Until the
 invoice is issued, moments after payment, the page waits for it like the
 checkout page waits (`ts/waiting.ts`, or a <meta> refresh without
@@ -7,6 +8,7 @@ JavaScript)."""
 
 from dataclasses import dataclass
 
+from conventions_core.dates import nato_minute
 from html_builder import (
     Child,
     Html,
@@ -38,12 +40,25 @@ from mor.checkout.addresses import Address
 from mor.checkout.quotes import StoredOption
 from mor.checkout.records import SoldLine
 from mor.entity import ENTITY
+from mor.ids import TrackingNumber
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.shipments.records import (
+    ReachedMilestone,
+    ShipmentMilestone,
+    TrackingStatus,
+)
 from mor.web.staff_layout import money_text, static_url
 
 
 REFRESH_SECONDS = 2
+
+
+@dataclass(frozen=True)
+class ParcelView:
+    status: TrackingStatus
+    tracking_number: TrackingNumber | None  # none until labelled
+    reached: tuple[ReachedMilestone, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -56,6 +71,7 @@ class OrderView:
     option: StoredOption
     currency: Currency
     address: Address
+    parcel: ParcelView
     invoice_number: str | None  # None until issued
     status: str  # what the waiting script compares
 
@@ -87,6 +103,90 @@ def _address(ship_to: Address) -> Html:
         if text:
             shown.append(span({}, text))
     return address({}, shown)
+
+
+def _where(status: TrackingStatus, merchant_name: str) -> str:
+    match status:
+        case TrackingStatus.NONE:
+            return f"{merchant_name} is preparing your parcel."
+        case TrackingStatus.PICKED_UP:
+            return "The carrier has your parcel."
+        case TrackingStatus.IN_TRANSIT:
+            return "Your parcel is on its way."
+        case TrackingStatus.HELD_AT_CUSTOMS:
+            return "Your parcel is being held at customs."
+        case TrackingStatus.DELIVERED:
+            return "Your parcel was delivered."
+        case TrackingStatus.RETURNING:
+            return (
+                f"Your parcel is on its way back to {merchant_name}."
+                " Contact them about your order."
+            )
+        case TrackingStatus.RETURNED:
+            return (
+                f"Your parcel was returned to {merchant_name}."
+                " Contact them about your order."
+            )
+        case TrackingStatus.LOST:
+            return (
+                "The carrier reports your parcel lost."
+                f" Contact {merchant_name} about your order."
+            )
+
+
+def _reached(milestone: ShipmentMilestone) -> str:
+    match milestone:
+        case ShipmentMilestone.PICKED_UP:
+            return "Picked up by the carrier"
+        case ShipmentMilestone.HELD_AT_CUSTOMS:
+            return "Held at customs"
+        case ShipmentMilestone.DELIVERED:
+            return "Delivered"
+        case ShipmentMilestone.DELIVERY_WITHDRAWN:
+            return "Delivery corrected by the carrier"
+        case ShipmentMilestone.RETURNING:
+            return "On its way back"
+        case ShipmentMilestone.RETURNED:
+            return "Returned"
+        case ShipmentMilestone.LOST:
+            return "Reported lost"
+
+
+def _parcel(view: OrderView) -> list[Child]:
+    parcel = view.parcel
+    shown: list[Child] = [p({}, strong({}, _where(parcel.status, view.merchant_name)))]
+    if parcel.tracking_number is not None:
+        shown.append(p({}, f"Tracking number: {parcel.tracking_number}"))
+    if parcel.reached:
+        items: list[Child] = []
+        for each in parcel.reached:
+            items.append(
+                li({}, f"{_reached(each.milestone)}: {nato_minute(each.occurred_at)}")
+            )
+        shown.append(ul({}, items))
+    return shown
+
+
+def _next(view: OrderView) -> str:
+    match view.parcel.status:
+        case TrackingStatus.NONE:
+            return (
+                f"{view.merchant_name} prepares and sends your order. Duties and"
+                " taxes are paid: nothing more is due on delivery."
+            )
+        case (
+            TrackingStatus.PICKED_UP
+            | TrackingStatus.IN_TRANSIT
+            | TrackingStatus.HELD_AT_CUSTOMS
+        ):
+            return "Duties and taxes are paid: nothing more is due on delivery."
+        case (
+            TrackingStatus.DELIVERED
+            | TrackingStatus.RETURNING
+            | TrackingStatus.RETURNED
+            | TrackingStatus.LOST
+        ):
+            return "Duties and taxes are paid: nothing more is due."
 
 
 def _invoice(view: OrderView) -> Html:
@@ -194,6 +294,7 @@ def render_order_page(view: OrderView) -> Html:
                 section(
                     {"class": "delivery"},
                     h2({}, "Delivery"),
+                    _parcel(view),
                     p({}, f"{option.service_name}{_days(option)}, to:"),
                     _address(view.address),
                 ),
@@ -201,12 +302,7 @@ def render_order_page(view: OrderView) -> Html:
                 section(
                     {"class": "next"},
                     h2({}, "What happens next"),
-                    p(
-                        {},
-                        f"{view.merchant_name} prepares and sends your order."
-                        " Duties and taxes are paid: nothing more is due on"
-                        " delivery.",
-                    ),
+                    p({}, _next(view)),
                 ),
                 _help(view),
                 p(

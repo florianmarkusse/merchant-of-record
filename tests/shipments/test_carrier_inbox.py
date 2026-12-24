@@ -6,7 +6,6 @@ up."""
 import asyncio
 import hashlib
 import hmac
-import json
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -49,6 +48,7 @@ from tests.payments.support import (
 from tests.shipments.support import (
     CARRIER_SECRET,
     Carrier,
+    fat_body,
     fault,
     labelled_shipment,
     make_carrier,
@@ -125,24 +125,6 @@ async def _post_carrier(
         headers={SIGNATURE_HEADER: _signed(body, secret)},
     )
     return response.status_code
-
-
-def _fat(
-    event_id: CarrierEventId, tracking_number: str, code: str = "picked_up"
-) -> bytes:
-    return json.dumps(
-        {
-            "events": [
-                {
-                    "id": event_id,
-                    "tracking_number": tracking_number,
-                    "reference": "not-ours",
-                    "code": code,
-                    "occurred_at": "2043-11-18T12:00:00Z",
-                }
-            ]
-        }
-    ).encode()
 
 
 def test_fat_pushes_become_one_fact_per_event_for_the_shipment(
@@ -430,12 +412,12 @@ def test_an_event_for_a_label_never_ours_is_kept_once_for_a_person(
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         assert (
             await _post_carrier(
-                setup, carrier, _fat(CarrierEventId("TE-1"), "TN-NOT-OURS")
+                setup, carrier, fat_body(CarrierEventId("TE-1"), "TN-NOT-OURS")
             )
             == 200
         )
         # The same event again, in another body (a page of it).
-        again = _fat(CarrierEventId("TE-1"), "TN-NOT-OURS").replace(
+        again = fat_body(CarrierEventId("TE-1"), "TN-NOT-OURS").replace(
             b"not-ours", b"still-not-ours"
         )
         assert await _post_carrier(setup, carrier, again) == 200
@@ -455,7 +437,7 @@ def test_an_unknown_carrier_code_is_kept_as_other(database_url: str) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
         assert shipment.tracking_number is not None
-        event = _fat(
+        event = fat_body(
             CarrierEventId("TE-NEW"), shipment.tracking_number, code="weather_delay"
         )
         assert await _post_carrier(setup, carrier, event) == 200
@@ -477,7 +459,9 @@ def test_webhooks_for_no_pushing_account_or_badly_signed_are_refused(
         assert unknown.status_code == 404
         polling = await make_carrier(setup, CarrierTrackingMode.POLL)
         assert (
-            await _post_carrier(setup, polling, _fat(CarrierEventId("TE-1"), "TN-1"))
+            await _post_carrier(
+                setup, polling, fat_body(CarrierEventId("TE-1"), "TN-1")
+            )
             == 404
         )
         async with await connect(setup.url) as conn, transaction(conn):
@@ -489,7 +473,7 @@ def test_webhooks_for_no_pushing_account_or_badly_signed_are_refused(
         wrong = await _post_carrier(
             setup,
             polling,
-            _fat(CarrierEventId("TE-1"), "TN-1"),
+            fat_body(CarrierEventId("TE-1"), "TN-1"),
             secret="not-the-secret",
         )
         assert wrong == 401
@@ -541,7 +525,7 @@ def test_a_match_that_meets_an_undecodable_body_sends_none_of_its_events(
                 {"reference": str(booking.id)},
                 str,
             )
-        good = _fat(CarrierEventId("TE-1"), tracking_number)
+        good = fat_body(CarrierEventId("TE-1"), tracking_number)
         assert await _post_carrier(setup, carrier, good) == 200
         await drain_all_but_invoices(setup)
         later = setup.clock[0] + timedelta(seconds=1)

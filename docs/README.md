@@ -19,7 +19,7 @@ Status as of 24-Dec-2026.
 | 5a–5c-3 | Payments against the fake PSP in every mode, the order, the invoice, settlement with each payout reconciled, the bank: every entry booked, each payout matched to its credit; card fields, the CSP the app sends, the browser smoke suite | `design-payments.md` |
 | 6a-1 | What checkout refuses: apparel only, our classification per SKU and its staff page, the merchant's ship-from address | `plan-shipments.md` |
 | 6a-2 | Booking a paid order's label against the fake carrier under each duplicate guard, quotes from the ship-from's country, the staff shipments page, the label through the orders API | `plan-shipments.md` |
-| 6b, steps 1–6 and 8 | The fake's tracking, the carrier inbox, each shipment's status from its events, its milestones and return window, polling until it is over or a person takes it, the staff page's count of events dated ahead | `plan-shipments.md` |
+| 6b, steps 1–8 | The fake's tracking, the carrier inbox, each shipment's status from its events, its milestones and return window, polling until it is over or a person takes it, tracking on the order page and in the orders API, the staff page's checks of event dates and of events no shipment has | `plan-shipments.md` |
 | Layer 3 | Concurrent flow runs: shipments with tracking, settlement with the bank, payment, the order with its invoice (up to eight workers, a driver and a monitor on the shared scheduler, so a finding replays) | `design-architecture.md` §10 |
 | 6b-1, 6b-2 | The fake carrier's tracking; the carrier inbox: webhooks stored raw, decoded into our event kinds, an event before its label is ours matched once it is; every inbox on one shared shape, and a PSP event naming no payment kept as a row | `plan-shipments.md`, `design-messaging.md` §7 |
 
@@ -40,7 +40,7 @@ The **concurrent flow runs** (`design-architecture.md` §10, layer 3,
 `tests/concurrent/`) are built, each with its soak target. They show what
 the serial fuzzers cannot: a missing lock, a step reading rows it does not
 lock, a deadlock, a webhook landing inside a worker's step. So the next step is
-6b step 7 (`plan-shipments.md`).
+6b step 9 (`plan-shipments.md`), its design confirmed first.
 
 Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
@@ -48,10 +48,11 @@ designed first where it adds tables or message shapes:
 6. Shipments against the fake carrier in every mode
    (`plan-shipments.md`, Steps): 6a, what checkout refuses and booking a
    label on `order_paid`, is built; 6b, tracking and milestones, is
-   being built (its nine steps are in `plan-shipments.md`; steps 1 to 6
-   and 8, the fake's tracking, the carrier inbox, the status from its events,
-   its milestones, polling, the return window and the fuzzers' checks, are done;
-   step 7, tracking on the pages and in the API, is next);
+   being built (its nine steps are in `plan-shipments.md`; steps 1 to 8,
+   the fake's tracking, the carrier inbox, the status from its events, its
+   milestones, polling, the return window, tracking on the pages and in the API,
+   and the fuzzers' checks, are done; step 9, looking into a status and
+   correcting it, is next);
    then 6c, the echo flow
    retired, and with it the echo ignores of the `typed-ids` ast-grep
    rule.
