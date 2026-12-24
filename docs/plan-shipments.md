@@ -4,19 +4,19 @@
 
 6a and steps 1 to 9a of 6b (the fake's tracking, the carrier inbox, the status
 from its events, its milestones, polling, the return window, tracking on the
-pages, the fuzzers' checks, and a person's corrections) are on `main`; nothing is deployed. The local
-`mor_dev` and `mor_sandbox` have migration 0043 and market data with the return
-window, not migration 0044.
-**Next: step 9b, whose design (§7, A changed rule) the user confirmed.** 6c does not
-wait for it.
+pages, the fuzzers' checks, and a person's corrections) are on `main`; nothing is
+deployed. The local `mor_dev` and `mor_sandbox` have migration 0043 and market
+data with the return window; migration 0044 is not on them yet.
+**Next: step 9b, whose design (§7, A changed rule) the user confirmed.** 6c does
+not wait for it.
 
-- **Check before starting:** the first soak on a commit with polling
-  (96e5667 or later; the one of 24-Dec-2026 21:57 UTC ran on 22b9c40, before it)
+- **Check before starting:** the first nightly soak on a commit with corrections
   (`~/.local/state/soak/mor/logs`): `shipment-flow`, `shipment-runs` and
-  `properties` pass within their guards, and "crash in shipment_event_apply", "met
-  again: shipment_event_apply", "an event dated ahead", "shipment_delivery_withdrawn",
-  "shipment_returning", "delivered again after a withdrawal", "polled until
-  returned" and "polled again" are over their floor.
+  `properties` pass within their guards. The rarest milestones are "polled again
+  after a correction" (about 4% of `shipment-flow`, 2% of `shipment-runs`),
+  "polled until returned" and, in `shipment-runs`, "a correction refused as
+  outdated". The two shipment fuzzers passed by hand on 25-Dec-2026, with
+  corrections and on 74d113a without; their time against the guards is not known.
 - **How a step is checked:** the full checks (`agent_hook.py checks`, which runs
   pytest in parallel: 8 minutes on a busy machine, against over 15 for a plain
   `uv run pytest`), then the two shipment fuzzers on a bigger budget:
@@ -30,7 +30,8 @@ wait for it.
   has to fail there on its assertion.
   A new check is tried on planted bugs, one per copy, before it is trusted: a
   passing run says nothing of a check whose case hardly ever comes up. One that
-  misses its bug gets a rule or a pinned race that walks to the case
+  misses its bug gets a sharper check, or a rule or a pinned race that walks to
+  the case
   (`a_polled_label_booked_is_met_again`, `tests/shipments/test_polling.py`).
   A migration's backfill is tried on the rows a tracking test leaves in the
   checkout's `mor_test`: in one transaction, undo the migration, run its file,
@@ -163,6 +164,15 @@ Tier: heavy — it writes statuses and sends milestones for many shipments at on
 
 The command that lists which shipments a changed rule would change and, with
 `--write`, changes them, reading the stored bytes again (§7, A changed rule).
+
+Build on `move_tracking` (`mor.shipments.tracking`), which writes the status, the
+window and the milestones for any cause, and `mor.shipments.correction_store`:
+the run needs an action of its own in `shipment_correction_action`, whose rows name
+no event, so both CHECKs of migration 0044 change. `shipment_events` is the one
+place that reads events for the status, so the readings join there. An event's bytes are
+those of its `inbox_id`; a page holds other events too, so match by the carrier's
+id. In both fuzzers a run of the unchanged rule changes nothing, checked after
+every action.
 
 ### 6c. The echo flow retired
 Tier: standard — removal that the plan fully designs; about 2,600 lines go, so
@@ -633,7 +643,7 @@ Facts: `shipment_created`, `shipment_label_booked`,
 `shipment_label_failed`, `shipment_needs_person`,
 `shipment_booking_retried`, `carrier_inbox_stored`,
 `carrier_event_received`, `carrier_event_unmatched`,
-`shipment_events_wanted`, `shipment_poll_due` and the seven milestone
+`shipment_events_wanted`, `shipment_poll_due` and the eight milestone
 facts. Consumers: `shipment_create`, `carrier_book`,
 `carrier_inbox_decode`, `carrier_event_match`, `shipment_event_apply`,
 `shipment_tracking_start`, `carrier_poll`. `carrier_inbox_stored` and
@@ -723,6 +733,12 @@ with it.
   of polling makes two chains.
 - The pages (step 7, built): `tests/web/test_tracking_pages.py`, and the browser
   smoke suite follows a parcel to its delivery on the order page.
+- Corrections (step 9a, built), in the machine and the concurrent run
+  (`tests/flow/correction_actions.py`): a person states an event, turns one that
+  counts into one that does not or back, or undoes the event that gives the status,
+  which by chance is hardly ever drawn. What was shown is what happens. In the
+  concurrent run it is confirmed some turns later, and refused if an event came
+  between. Polling that ended was polled since the last correction.
 
 ## 10. Compliance touchpoints (named, not answered)
 
