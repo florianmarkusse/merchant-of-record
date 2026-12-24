@@ -18,7 +18,7 @@ as a bank credit and its payout do (mor.bank.matching): the unmatched row
 and the label's tracking number are each committed with the fact that runs
 the match, so whichever commits second sees both. Neither side locks: an
 event matched by both is sent twice, and the carrier's event id records it
-once (`shipment_event`, step 3).
+once (`shipment_event`, mor.shipments.tracking).
 
 The guard against a duplicate event is the carrier's event id; the body
 hash only means "these bytes are stored already". Matching is by tracking
@@ -57,6 +57,7 @@ from mor.messaging.facts import (
     ShipmentEventsWantedV1,
 )
 from mor.messaging.store import append_fact
+from mor.shipments.records import BookingState
 from mor.vendor_failures import UndecodableBody
 from mor.vendor_inbox import (
     AlreadyStored,
@@ -143,15 +144,23 @@ class _Labelled:
 async def _shipment_of_label(
     conn: Connection, account_id: CarrierAccountId, tracking_number: TrackingNumber
 ) -> ShipmentId | None:
-    """The shipment whose kept label has this tracking number, if any yet."""
+    """The labelled shipment with this tracking number, if any yet. One still
+    sorting out extra labels has the number it means to keep, but a person may
+    yet book another in its place: its events wait for `shipment_label_booked`,
+    as those of a lost answer do."""
     async with conn.cursor(row_factory=class_row(_Labelled)) as cur:
         await cur.execute(
             """
             SELECT id FROM shipment
             WHERE carrier_account_id = %(account_id)s
               AND tracking_number = %(tracking_number)s
+              AND booking_state = %(labelled)s
             """,
-            {"account_id": account_id, "tracking_number": tracking_number},
+            {
+                "account_id": account_id,
+                "tracking_number": tracking_number,
+                "labelled": BookingState.LABELLED,
+            },
         )
         found = await cur.fetchone()
     return None if found is None else found.id

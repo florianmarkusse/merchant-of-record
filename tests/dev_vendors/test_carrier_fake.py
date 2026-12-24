@@ -2,6 +2,7 @@
 and the tracking page per label (docs/plan-shipments.md §3)."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import httpx2
@@ -10,6 +11,7 @@ import msgspec
 import mor.dev_vendors.connection
 from mor.dates import parse_instant
 from mor.dev_vendors.carrier import (
+    AHEAD,
     SIGNATURE_HEADER,
     FatWebhook,
     ThinWebhook,
@@ -25,7 +27,9 @@ SECRET = "whsec-test"
 
 
 def _client(
-    database_url: str, outgoing: httpx2.AsyncClient = NO_HTTP
+    database_url: str,
+    outgoing: httpx2.AsyncClient = NO_HTTP,
+    clock: Callable[[], datetime] = lambda: NOW,
 ) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(
         transport=httpx2.ASGITransport(
@@ -33,7 +37,7 @@ def _client(
                 database_url,
                 mor.dev_vendors.connection.connect,
                 outgoing,
-                lambda: NOW,
+                clock,
                 never_answer,
             )
         ),
@@ -118,10 +122,13 @@ async def _codes(http: httpx2.AsyncClient, tracking_number: str) -> list[str]:
 
 
 def test_a_label_plays_its_script_one_event_at_a_time(database_url: str) -> None:
+    now = [NOW]
+
     async def scenario() -> None:
-        async with _client(database_url) as http:
+        async with _client(database_url, clock=lambda: now[0]) as http:
             tracking_number = await _book(http)
             for _ in range(6):
+                now[0] += timedelta(hours=2)
                 released = await _release(http, tracking_number)
                 assert released.status_code == 200
                 assert released.json()["released"][0]["push"] == "not_subscribed"
@@ -144,9 +151,8 @@ def test_a_label_plays_its_script_one_event_at_a_time(database_url: str) -> None
             "out_for_delivery",
             "delivered",
         ]
-        # When it happened is fixed by the script, not by the release.
-        assert occurred[0] - timedelta(hours=2) == occurred[1] - timedelta(hours=4)
-        assert occurred == sorted(occurred)
+        # Each happened as it was released.
+        assert occurred == [NOW + timedelta(hours=2 * n) for n in range(1, 7)]
 
     asyncio.run(scenario())
 
@@ -181,23 +187,65 @@ def test_the_address_line_picks_the_script(database_url: str) -> None:
     }
 
 
+async def _occurred(
+    http: httpx2.AsyncClient, tracking_number: str
+) -> dict[str, datetime]:
+    page = await http.get(f"{A}/tracking?tracking_number={tracking_number}")
+    found: dict[str, datetime] = {}
+    for event in page.json()["events"]:
+        moment = parse_instant(event["occurred_at"])
+        assert moment is not None, event
+        found[event["code"]] = moment
+    return found
+
+
 def test_a_step_released_out_of_turn_arrives_before_earlier_ones(
     database_url: str,
 ) -> None:
+    now = [NOW]
+
     async def scenario() -> None:
-        async with _client(database_url) as http:
+        async with _client(database_url, clock=lambda: now[0]) as http:
             tracking_number = await _book(http)
+            now[0] += timedelta(hours=3)
             await _release(http, tracking_number, step=2)
             again = await _release(http, tracking_number, step=2)
-            await _release(http, tracking_number)
-            page = await http.get(f"{A}/tracking?tracking_number={tracking_number}")
+            now[0] += timedelta(hours=3)
+            await _release(http, tracking_number, all=True)
+            codes = await _codes(http, tracking_number)
+            occurred = await _occurred(http, tracking_number)
         assert again.status_code == 409
         assert again.json()["error"] == "already_released"
-        held, picked = page.json()["events"]
-        assert (held["code"], picked["code"]) == ("customs_hold", "picked_up")
-        assert held["occurred_at"] > picked["occurred_at"]
+        assert codes[:3] == ["customs_hold", "picked_up", "in_transit"]
+        # Between booking and the hold, and between the hold and the release.
+        assert occurred == {
+            "picked_up": NOW + timedelta(hours=1),
+            "in_transit": NOW + timedelta(hours=2),
+            "customs_hold": NOW + timedelta(hours=3),
+            "customs_released": NOW + timedelta(hours=4),
+            "out_for_delivery": NOW + timedelta(hours=5),
+            "delivered": NOW + timedelta(hours=6),
+        }
 
     asyncio.run(scenario())
+
+
+def test_a_release_dated_ahead_moves_only_its_own_events(database_url: str) -> None:
+    now = [NOW]
+
+    async def scenario() -> dict[str, datetime]:
+        async with _client(database_url, clock=lambda: now[0]) as http:
+            tracking_number = await _book(http)
+            now[0] += timedelta(hours=1)
+            await _release(http, tracking_number, dated_ahead=True)
+            now[0] += timedelta(hours=1)
+            await _release(http, tracking_number)
+            return await _occurred(http, tracking_number)
+
+    assert asyncio.run(scenario()) == {
+        "picked_up": NOW + timedelta(hours=1) + AHEAD,
+        "in_transit": NOW + timedelta(hours=2),
+    }
 
 
 def test_a_cancelled_or_unknown_label_releases_nothing(database_url: str) -> None:

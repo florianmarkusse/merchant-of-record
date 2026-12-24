@@ -7,11 +7,12 @@ from datetime import datetime
 from enum import StrEnum
 from typing import NewType
 
-from mor.carriers.port import Incoterm
+from mor.carriers.port import Incoterm, ShipmentEventKind
 from mor.carriers.records import Parcel
 from mor.ids import (
     CarrierAccountId,
     CarrierCode,
+    CarrierEventId,
     CheckoutAddressId,
     ExportDeclarationNo,
     MarketLoadId,
@@ -35,7 +36,7 @@ class BookingState(StrEnum):
 
 class TrackingStatus(StrEnum):
     """Matches `shipment_tracking_status`: derived from the carrier's
-    events from 6b on, `none` until then."""
+    events (`mor.shipments.tracking`), `none` until the first."""
 
     NONE = "none"
     PICKED_UP = "picked_up"
@@ -96,6 +97,16 @@ class Shipment:
     export_declaration_no: ExportDeclarationNo | None
     created_at: datetime
     updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class ShipmentEvent:
+    """What a carrier said happened to the parcel, as recorded."""
+
+    carrier_event_id: CarrierEventId
+    kind: ShipmentEventKind
+    occurred_at: datetime  # as the carrier dates it
+    received_at: datetime  # when the bytes that brought it reached us
 
 
 # A row read under its row lock (`SELECT … FOR UPDATE`), made only by

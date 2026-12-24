@@ -1,0 +1,199 @@
+"""A shipment's status from what its carrier says (docs/plan-shipments.md §7),
+from the push to the row and the pages that show it."""
+
+import asyncio
+from datetime import datetime, timedelta
+
+import pytest
+from messaging_kit.outcome import Applied, Stale
+from postgresql_kit.connection import transaction
+from postgresql_kit.rows import one_value
+
+from mor.carriers.port import ShipmentEventKind
+from mor.carriers.records import CarrierTrackingMode
+from mor.db.connect import Connection, connect
+from mor.ids import CarrierEventId, ShipmentId
+from mor.messaging.facts import CarrierEventReceivedV1
+from mor.shipments.inbound import store_inbox
+from mor.shipments.records import Shipment, TrackingStatus
+from mor.shipments.store import lock_shipment
+from mor.shipments.tracking import apply_event
+from mor.vendor_inbox import Stored
+from tests.helpers import count_rows
+from tests.payments.support import FAT_SALE_KEYED, SG_ADDRESS, Setup, drain, with_setup
+from tests.races import second_waits
+from tests.shipments.support import (
+    Carrier,
+    labelled_shipment,
+    make_carrier,
+    shipment_of_session,
+)
+
+
+async def _release(
+    setup: Setup, carrier: Carrier, shipment: Shipment, **extra: object
+) -> None:
+    released = await setup.wired.control.post(
+        f"{carrier.base}/events/release",
+        json={"tracking_number": shipment.tracking_number, **extra},
+    )
+    assert released.status_code == 200, released.text
+
+
+@pytest.mark.parametrize(
+    ("prefix", "status"),
+    [
+        ("", TrackingStatus.DELIVERED),
+        ("LOST ", TrackingStatus.LOST),
+        ("RETURN ", TrackingStatus.RETURNED),
+        ("WITHDRAW ", TrackingStatus.DELIVERED),
+    ],
+)
+def test_a_journey_ends_in_its_status_though_a_step_came_early(
+    database_url: str, prefix: str, status: TrackingStatus
+) -> None:
+    async def body(setup: Setup) -> None:
+        carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
+        shipment = await labelled_shipment(setup)
+        assert shipment.tracking_status == TrackingStatus.NONE
+        setup.clock[0] += timedelta(hours=6)
+        await _release(setup, carrier, shipment, step=1)
+        await drain(setup)
+        moving = await shipment_of_session(setup)
+        assert moving.tracking_status == TrackingStatus.IN_TRANSIT
+        setup.clock[0] += timedelta(hours=6)
+        await _release(setup, carrier, shipment, all=True, push="twice")
+        await drain(setup)
+        ended = await shipment_of_session(setup)
+        assert ended.tracking_status == status
+
+    line1 = f"{prefix}{SG_ADDRESS['line1']}"
+    asyncio.run(
+        with_setup(
+            database_url, FAT_SALE_KEYED, body, buyer=SG_ADDRESS | {"line1": line1}
+        )
+    )
+
+
+async def _received(
+    setup: Setup,
+    carrier: Carrier,
+    shipment_id: ShipmentId,
+    event_id: CarrierEventId,
+    kind: ShipmentEventKind,
+    occurred_at: datetime,
+) -> CarrierEventReceivedV1:
+    """The fact of an event whose bytes arrived just now."""
+    async with await connect(setup.url) as conn, transaction(conn):
+        stored = await store_inbox(
+            conn,
+            carrier.id,
+            CarrierTrackingMode.PUSH_FAT,
+            event_id.encode(),
+            setup.clock[0],
+            setup.rng,
+        )
+    assert isinstance(stored, Stored)
+    return CarrierEventReceivedV1(
+        shipment_id=shipment_id,
+        carrier_event_id=event_id,
+        kind=kind,
+        carrier_code=kind.value,
+        occurred_at=occurred_at,
+        inbox_id=stored.inbox_id,
+    )
+
+
+def test_an_event_recorded_already_changes_nothing(database_url: str) -> None:
+    async def body(setup: Setup) -> None:
+        carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
+        shipment = await labelled_shipment(setup)
+        fact = await _received(
+            setup,
+            carrier,
+            shipment.id,
+            CarrierEventId("TE-1"),
+            ShipmentEventKind.PICKED_UP,
+            setup.clock[0],
+        )
+        outcomes: list[object] = []
+        async with await connect(setup.url) as conn:
+            for _ in range(2):
+                async with transaction(conn):
+                    locked = await lock_shipment(conn, shipment.id)
+                    outcomes.append(
+                        await apply_event(conn, locked, fact, setup.clock[0])
+                    )
+        assert outcomes == [Applied(), Stale()]
+        assert await count_rows(setup.url, "SELECT count(*) FROM shipment_event") == 1
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+def test_two_events_applied_at_once_both_count(database_url: str) -> None:
+    """The later event is applied first and holds the lock; the earlier one
+    waits, then sees it and leaves the status as it is."""
+
+    async def body(setup: Setup) -> None:
+        carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
+        shipment = await labelled_shipment(setup)
+        now = setup.clock[0]
+        setup.clock[0] += timedelta(hours=2)
+        delivered = await _received(
+            setup,
+            carrier,
+            shipment.id,
+            CarrierEventId("TE-2"),
+            ShipmentEventKind.DELIVERED,
+            now + timedelta(hours=1),
+        )
+        picked_up = await _received(
+            setup,
+            carrier,
+            shipment.id,
+            CarrierEventId("TE-1"),
+            ShipmentEventKind.PICKED_UP,
+            now,
+        )
+
+        async def apply(conn: Connection, fact: CarrierEventReceivedV1) -> None:
+            locked = await lock_shipment(conn, shipment.id)
+            await apply_event(conn, locked, fact, setup.clock[0])
+
+        await second_waits(
+            setup.url,
+            lambda conn: apply(conn, delivered),
+            lambda conn: apply(conn, picked_up),
+        )
+        both = await shipment_of_session(setup)
+        assert both.tracking_status == TrackingStatus.DELIVERED
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+def test_staff_see_which_carrier_dates_its_events_ahead(database_url: str) -> None:
+    async def body(setup: Setup) -> None:
+        carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
+        shipment = await labelled_shipment(setup)
+        setup.clock[0] += timedelta(hours=1)
+        await _release(setup, carrier, shipment)
+        await drain(setup)
+        page = await setup.wired.control.get("http://mor/staff/shipments")
+        assert "Events dated in the future" not in page.text
+
+        await _release(setup, carrier, shipment, dated_ahead=True)
+        await drain(setup)
+        page = await setup.wired.control.get("http://mor/staff/shipments")
+        assert "Events dated in the future" in page.text
+        assert "8 h 0 min" in page.text
+        async with await connect(setup.url) as conn:
+            kept = await one_value(
+                conn,
+                "SELECT occurred_at > received_at FROM shipment_event"
+                " WHERE shipment_id = %(shipment)s AND kind = 'in_transit'",
+                {"shipment": shipment.id},
+                bool,
+            )
+        assert kept, "the carrier's own date is stored as it gave it"
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))

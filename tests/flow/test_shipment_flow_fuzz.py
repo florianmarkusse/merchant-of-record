@@ -88,6 +88,7 @@ from tests.flow.payment_checks import (
 from tests.flow.run_rng import run_rngs
 from tests.flow.tracking_checks import (
     check_events_routed,
+    check_statuses,
     check_tracking_drained,
     tracking_reached,
 )
@@ -123,7 +124,19 @@ FAULTS = (
     PlannedFault("cancel", "fail_500_after_work"),
     PlannedFault("cancel", "timeout_after_work"),
 )
-REFUSED_ADDRESS = SG_ADDRESS | {addresses.LINE1: "REFUSE 1 Example Road"}
+REFUSED_LINE = "REFUSE 1 Example Road"
+# The buyers' first address lines: the carrier refuses one in four, and the
+# others pick what happens to the parcel (mor.dev_vendors.carrier, SCRIPTS).
+ADDRESS_LINES = (
+    "1 Example Road",
+    "1 Example Road",
+    "WITHDRAW 1 Example Road",
+    "WITHDRAW 1 Example Road",
+    "RETURN 1 Example Road",
+    "LOST 1 Example Road",
+    REFUSED_LINE,
+    REFUSED_LINE,
+)
 TRACKING_MODES = (
     CarrierTrackingMode.PUSH_FAT,
     CarrierTrackingMode.PUSH_THIN,
@@ -175,8 +188,11 @@ MILESTONES = (
     "a page fetched",
     "crash in carrier_inbox_decode",
     "crash in carrier_event_match",
+    "crash in shipment_event_apply",
     "met again: carrier_inbox_decode",
     "met again: carrier_event_match",
+    "met again: shipment_event_apply",
+    "an event dated ahead",
 )
 TALLY: Counter[str] = Counter()
 
@@ -230,6 +246,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.guard = DuplicateGuard.VENDOR_CONSTRAINT
         self.mode = CarrierTrackingMode.POLL
         self.account_id: CarrierAccountId | None = None
+        self.dates_ahead = False
         self.base = ""
         self.orders = 0
         self.refused = 0
@@ -262,38 +279,40 @@ class ShipmentFlow(RuleBasedStateMachine):
                 DuplicateGuard.NONE,
             )
         ),
-        refused=strategies.lists(
-            strategies.sampled_from((False, False, False, True)),
-            min_size=1,
-            max_size=3,
+        lines=strategies.lists(
+            strategies.sampled_from(ADDRESS_LINES), min_size=1, max_size=3
         ),
         planned=strategies.lists(strategies.sampled_from(FAULTS), max_size=2),
         mode=strategies.sampled_from(TRACKING_MODES),
         pushes_first=strategies.sampled_from((False, False, True)),
         then=strategies.sampled_from(THEN),
+        dates_ahead=strategies.sampled_from((False, False, False, True)),
     )
     def paid_orders(
         self,
         rng: random.Random,
         guard: DuplicateGuard,
-        refused: list[bool],
+        lines: list[str],
         planned: list[PlannedFault],
         mode: CarrierTrackingMode,
         pushes_first: bool,
         then: Then,
+        dates_ahead: bool,
     ) -> None:
-        """One paid order per entry of `refused`, whose buyer gave an
-        address the carrier refuses if true. Everything after each payment
+        """One paid order per entry of `lines`, its buyer's first address
+        line. Everything after each payment
         has run but the shipment. `planned`: faults waiting at the carrier
         for their operation's first call, decided for the whole run
         (docs/design-architecture.md §10). `mode`: how the carrier tells us
         what happens to a label, its webhook subscribed if it pushes.
         `pushes_first`: the shipments are made, and the first booking the
         carrier labels has its answer lost and the carrier pushing first,
-        followed by `then`, before the planned faults wait."""
+        followed by `then`, before the planned faults wait. `dates_ahead`:
+        the carrier may date an event hours after it happened."""
         self.rng = rng
         self.guard = guard
         self.mode = mode
+        self.dates_ahead = dates_ahead
         self.base = f"http://mor/_fake/carrier/{carrier_flavour(guard)}/acct"
 
         async def step() -> None:
@@ -340,8 +359,8 @@ class ShipmentFlow(RuleBasedStateMachine):
                     assert subscribed.status_code == 204, subscribed.text
                 case CarrierTrackingMode.POLL:
                     pass
-            for refuse in refused:
-                buyer = REFUSED_ADDRESS if refuse else SG_ADDRESS
+            for line1 in lines:
+                buyer = SG_ADDRESS | {addresses.LINE1: line1}
                 quoted = await quoted_session(
                     TEST_URL,
                     shop.merchant_id,
@@ -377,8 +396,8 @@ class ShipmentFlow(RuleBasedStateMachine):
                 )
                 assert response.status_code == 200, response.text
                 await self._catch_up_but_shipping()
-            self.orders = len(refused)
-            self.refused = sum(refused)
+            self.orders = len(lines)
+            self.refused = lines.count(REFUSED_LINE)
             if pushes_first:
                 await self._run_only(ConsumerName.SHIPMENT_CREATE)
                 labelled = await self._bookings_the_carrier_labels()
@@ -501,6 +520,9 @@ class ShipmentFlow(RuleBasedStateMachine):
                 self.met.add("a push sent twice")
             if push == "bad_signature":
                 self.met.add("a badly signed push")
+        if self.dates_ahead and data.draw(strategies.booleans()):
+            body["dated_ahead"] = True
+            self.met.add("an event dated ahead")
         self.run(self._release(body))
 
     @precondition(lambda self: self.mode != CarrierTrackingMode.POLL)
@@ -554,7 +576,7 @@ class ShipmentFlow(RuleBasedStateMachine):
 
     @invariant()
     def every_stored_moment_lies_within_the_run(self) -> None:
-        self.run(check_moments(self.worker, T0, self.now))
+        self.run(check_moments(self.worker, T0, self.now, dated_ahead=self.dates_ahead))
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
@@ -565,6 +587,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.run(check_every_action(self.worker))
         self.run(check_labels(self.worker, self._account(), self.guard))
         self.run(check_events_routed(self.worker))
+        self.run(check_statuses(self.worker))
 
     # --- helpers ---------------------------------------------------------
 
@@ -673,7 +696,7 @@ class ShipmentFlow(RuleBasedStateMachine):
                 "   AND a.line1 <> %(refused)s",
                 {
                     "shipment": candidate.aggregate_id,
-                    "refused": REFUSED_ADDRESS[addresses.LINE1],
+                    "refused": REFUSED_LINE,
                 },
                 int,
             )
@@ -801,11 +824,12 @@ class ShipmentFlow(RuleBasedStateMachine):
         return numbers
 
     async def _tracked(self) -> list[str]:
-        """The tracking numbers of our kept labels."""
+        """The tracking numbers of our labelled shipments: polling starts with
+        the label (step 5)."""
         async with self.worker.cursor(row_factory=class_row(_Tracked)) as cur:
             await cur.execute(
                 "SELECT tracking_number FROM shipment"
-                " WHERE tracking_number IS NOT NULL ORDER BY tracking_number"
+                " WHERE booking_state = 'labelled' ORDER BY tracking_number"
             )
             found = await cur.fetchall()
         numbers: list[str] = []
@@ -881,7 +905,7 @@ class ShipmentFlow(RuleBasedStateMachine):
             await self._catch_up()
         await check_events_routed(self.worker)
         await check_tracking_drained(self.worker, self._account(), self.mode)
-        await check_moments(self.worker, T0, self.now)
+        await check_moments(self.worker, T0, self.now, dated_ahead=self.dates_ahead)
         await replay_postgresql.trace_state_async(self.worker)
 
 

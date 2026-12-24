@@ -1,8 +1,8 @@
 # Shipments: booking, tracking and milestones (slice 6)
 
 Status: 6a-1 and 6a-2 are built (§4, §6); 6b, tracking, is being built
-(steps 1 and 2, the fake's tracking and the carrier inbox, are done), then
-6c. Next is 6b step 3, tier heavy (Steps).
+(steps 1 to 3, the fake's tracking, the carrier inbox and the status from its
+events, are done), then 6c. Next is 6b step 4, tier standard (Steps).
 
 Applies `design-architecture.md` §5, §6, §7 and §9 (booking, tracking) to
 shipments against the fake carrier in every mode. Slice 5 left a paid
@@ -18,9 +18,8 @@ entries.
 
 ## Steps
 
-6a and 6c are named as in the slice. 1 to 8 are the steps of 6b, tracking:
-"6b step 3" elsewhere is step 3 here. 6b adds tables and message shapes, so
-its design is confirmed first: §7 is the draft.
+6a and 6c are named as in the slice. 1 to 9 are the steps of 6b, tracking:
+"6b step 3" elsewhere is step 3 here.
 
 ### 6a. What checkout refuses, and booking
 
@@ -56,39 +55,13 @@ is ours (§7). The seed subscribes each pushing account at the fake.
 Done.
 
 ### 3. Events and `derive_status`
-Tier: heavy — the open status rule is a design choice, the apply step is a
-lock-guarded state change, and the drain check is fuzzer work.
 
-`shipment_event` (once per carrier event id), the pure `derive_status` with its
-`delivery_withdrawn` rule, and `shipment_event_apply` under the shipment lock
-(§7). What it starts from:
-- `carrier_event_received` has no consumer yet; its facts pile up as
-  records. It carries `shipment_id`, `carrier_event_id`, `kind`
-  (`ShipmentEventKind`), `carrier_code`, `occurred_at`, `inbox_id`.
-- The same event comes more than once by design: a page fetched
-  again, a push and a page, both sides of the match
-  (`carrier_event_match`). `UNIQUE (shipment_id, carrier_event_id)`
-  is the guard, insert first and a conflict is `Stale`.
-- Only a labelled shipment gets events: its tracking number is set
-  in the same transaction as `labelled` and `shipment_label_booked`
-  (`_labelled` in `mor.shipments.flow`), and the decoder matches by
-  it. The apply step may still assert the state under its lock.
-- The apply step joins the shipment run (`tests/concurrent/test_shipment_runs.py`,
-  its `CONSUMERS`): plant its lock dropped before trusting a green run.
-  `a_due_fact_is_met_twice` (`tests/concurrent/actions.py`) puts one fact at two
-  tasks at once, and `design-replay.md`, Writing a concurrent run, says the rest.
-- Before starting, read the first soak with `order-runs` in it
-  (`~/.local/state/mor-soak/logs`): what to look for is in
-  `plan-conventions.md`, Where this stands.
-- `ShipmentEventKind` is a Python `StrEnum` only so far; the
-  `shipment_event` table makes it a database enum (`mor.db.enums`,
-  `tests/db/test_enums.py`).
-- `derive_status` must decide the open rule of §7 (customs
-  release, `other`), takes our recorded events, not the port's
-  `CarrierEvent`, and writes `tracking_status` on `shipment`.
-- The fuzzer's drain check grows: each status equals
-  `derive_status` of the released events (§9).
-- `tracking_status` is on every shipment and stays `none` until this step.
+`shipment_event` (once per carrier event id), the pure `derive_status`, and
+`shipment_event_apply` under the shipment lock (§7); an event dated ahead
+counted from its receipt and shown on the staff shipments page; the fake dating
+its events up to their release, `dated_ahead` a drawn fault (§3).
+
+Done.
 
 ### 4. Milestones
 Tier: standard — §7 and §8 design it; step 3's apply step is the pattern.
@@ -104,6 +77,14 @@ a state the fuzzer must reach.
 `carrier_poll` (which also takes `shipment_events_wanted`), ending at
 `returned`, `lost`, or the return window's close (§7). `poll_interval_s` is on
 every carrier account already, and nothing reads it yet.
+
+To settle here, when polling stops. `lost` should not stop it: a polled account
+would never learn that the parcel turned up, though `derive_status` would follow
+it. And a parcel whose scans just cease reaches no end at all, so §7's rule polls
+it forever. Proposed: only `returned` and the return window's close end polling
+at once; any other shipment is polled less often the longer it has no news, and
+after a set time without any it stops and goes on the staff list for a person,
+who can start it again.
 
 ### 6. The return window
 Tier: standard — a data column and a field, with the placeholder status pattern
@@ -121,12 +102,31 @@ The order page and the orders API showing the tracking status and milestones;
 the staff shipments page and the unmatched events whose tracking number still
 names no shipment; the browser smoke suite checking the order page (§9).
 
+Proposed for the staff page beside the events dated ahead: each pushing
+carrier's shortest delay between an event's date and its receipt. A push comes
+within minutes, so a shortest delay of whole hours means its dates are read too
+early. A polled carrier's says less, as it includes the wait for the poll.
+
 ### 8. The fuzzer's checks
 Tier: heavy — fuzzers and reach.
 
 The fuzzer's checks of statuses and milestones, and the `derive_status`
 properties in a soak target (§9); its tracking actions and the decoder
 properties came with step 2.
+
+### 9. Looking into a status and correcting it
+Tier: heavy — a person's correction is a new table and a rule over
+`derive_status`, before slice 9 releases money on `delivered`.
+
+No rule fits every carrier, so a wrong status must be easy to look into and to
+put right. The design is confirmed before it is built:
+- The staff page of one shipment: every event with the carrier's code, its own
+  date, when we received it, and the stored bytes it came from.
+- A person's correction: a record of its own, append-only, with who and why.
+  The carrier's events stay as they came, and `derive_status` takes both.
+- A changed rule run again over the recorded events, showing which statuses
+  would change before writing any. A milestone already sent is a fact and stays:
+  what a changed status means for it is part of this design.
 
 ### 6c. The echo flow retired
 Tier: standard — removal that the plan fully designs; about 2,600 lines go, so
@@ -177,7 +177,8 @@ POST A/shipments/{tn}/cancel   `cancellable` only
 POST /_fake/carrier/faults  {"operation", "fault"}: script the next call
                             of `rate`, `book`, `find` or `cancel` to fail
 POST A/webhooks             {"url", "secret", "payload": fat | thin}
-POST A/events/release       {"tracking_number", "step"?, "all"?, "push"?}:
+POST A/events/release       {"tracking_number", "step"?, "all"?, "push"?,
+                            "dated_ahead"?}:
                             the label's next event, a named later step
                             (out of order) or the rest of its script
                             (dev page, fuzzer), pushed at once if
@@ -197,9 +198,10 @@ picks the label's tracking script: `LOST`, `RETURN`, `WITHDRAW` (a
 delivery corrected, then delivered again), anything else delivered
 (`SCRIPTS` in `mor.dev_vendors.carrier`). The events carry the carrier's own
 codes (`customs_hold`, `customs_released`, `delivery_corrected`, …),
-which the provider module maps to our event kinds (§7). Each step
-occurred a fixed time after booking whenever it is released, so a step
-released out of turn arrives out of order. A fat push carries the event, a thin one its id and
+which the provider module maps to our event kinds (§7). A step
+occurred between booking and its release, in script order, so a step released
+out of turn arrives out of order. `dated_ahead` dates a release 8 hours after
+it occurred, as a time zone misread would. A fat push carries the event, a thin one its id and
 tracking number; both are signed (HMAC-SHA256 over the body,
 `Carrier-Signature`). Polling is per tracking number, as a shipment is
 polled on its own, never through an account-wide cursor. Faults: a 500
@@ -408,7 +410,9 @@ beside it. `derive_status` ignores `other`.
 
 **Matching.** An event names its label by tracking number, never by our
 reference: an extra label a `compensable` resend made carries our
-reference too, and its events are not the shipment's. An event can name
+reference too, and its events are not the shipment's. Only a `labelled`
+shipment is matched: one still sorting out extra labels has the number it means
+to keep, but a person may yet book another in its place. An event can name
 a label before we know it is ours: the booking's answer was lost, or
 extra labels are being sorted out. As a bank credit and its payout do
 (`design-payments.md` §7, the bank statement), both sides run the match:
@@ -422,19 +426,31 @@ An unmatched row is never updated: whether its label became ours is read
 from `shipment`, and the staff page (step 7) lists those still naming no
 shipment, such as a cancelled extra label's.
 
-`derive_status(events: frozenset[ShipmentEvent]) -> TrackingStatus`, pure,
-over the events recorded for the shipment:
-the highest-ranked status among the events wins, except that a
-`delivery_withdrawn` event voids every `delivered` event that occurred
-before it. Open, to settle when step 3 is designed: a rank alone keeps
-a shipment `held_at_customs` after customs release it, and cannot follow
-a hold, a release and a second hold. The candidate rule: the terminal
-statuses (`delivered`, `returned`, `lost`) win by rank, otherwise the
-latest event by occurrence time decides, ties broken by the carrier's
-event id, so the result still depends on the set alone. Under it
-`customs_released` maps to `in_transit`, and `other` is never the latest
-event that decides (it is skipped, so a weather note never moves a
-status). Milestones: `picked_up`, `held_at_customs`, `delivered`,
+**The status.** `derive_status(events: frozenset[ShipmentEvent]) ->
+TrackingStatus` (`mor.shipments.tracking`), pure, over the events recorded for
+the shipment, so it depends on the set alone:
+
+- A journey's end wins over any scan: `returned`, then `delivered`, then
+  `lost`, as a lost parcel may turn up and be delivered. A delivery with a
+  `delivery_withdrawn` at or after it is void; at one date with it, void too,
+  which holds the merchant's money rather than releasing it.
+- Otherwise the latest event decides, so a second hold shows after a release.
+  `customs_released` and `delivery_withdrawn` mean `in_transit`; `other` is
+  skipped.
+- "Latest" goes by the date an event counts from, then the carrier's own date,
+  then how far along its journey the parcel was: never by the event id, which
+  says nothing of order.
+
+**An event dated ahead** of its receipt counts from when we received it, so no
+return window stays open too long and no wrong date holds a status. The
+carrier's own date is stored beside it. The likely cause is ours, a time zone
+misread, so the staff shipments page counts such events per carrier, and by how
+much. When a whole page is hours ahead its events all count from one moment, and
+the carrier's own dates still order them. Dates hours too early look like any
+others: the first real carrier's module checks its time zone against events
+whose moment we know (slice 10).
+
+Milestones: `picked_up`, `held_at_customs`, `delivered`,
 `delivery_withdrawn`, `returning`, `returned`, `lost`, one fact type each
 (`shipment_delivered`, …), so a consumer subscribes to the one it needs
 (slice 9 takes `shipment_delivered`). A milestone is never removed: a
@@ -451,18 +467,6 @@ shipment; a withdrawal and a later delivery move it. The poll compares
 it under the shipment lock; slices 8 and 9 read the same value. A
 return is a shipment of its own (slice 8), followed by its own polls. Time only starts a
 poll; what the poll finds is decided under the shipment lock.
-
-Open, to settle when step 3 is designed: an event dated after now. A
-carrier sends one by mistake (a wrong time zone), and a return window
-counted from a delivery dated ahead stays open too long. Our answer is a
-product decision: refuse it, count from when it was received, or accept
-it. The fake does it all the time, since a run's clock moves only minutes
-between actions, so the fuzzers hardly meet the normal case. With step 3
-it dates an event at or before its release, still in script order (a step
-released late still arrives out of order), and "dated ahead" becomes a
-drawn fault. Then `carrier_track_event.occurred_at` and the
-`carrier_event_received` fact leave `AHEAD` and `AHEAD_FACTS`
-(`tests/run_clock.py`), except in runs that drew the fault.
 
 ## 8. Facts and consumers
 
@@ -482,7 +486,8 @@ with it.
 ## 9. Testing and fuzzing
 
 - Properties: `derive_status` gives the same status for every order and
-  duplication of a set of events; the decoders give a typed record or a
+  duplication of a set of events, and for a page whose dates are all hours
+  ahead, and takes each of the fake's scripts through its known statuses; the decoders give a typed record or a
   typed error for any bytes.
 - Booking tests (`tests/shipments/test_booking.py`): the customs lines
   carry every sold line at its value, a lost answer under each guard, a
@@ -532,9 +537,15 @@ with it.
   only; `tests/shipments/test_carrier_inbox.py` holds the decoder's
   transaction open on a second connection for the third. A planted bug
   on each side fails the test for its case.
-- Steps 3, 4 and 8 add: after draining, each milestone at most once and
-  each status equal to `derive_status` of the events the fake released;
-  reach milestones `delivered` and `delivery_withdrawn`; the decoder
+- Statuses (step 3, built), in the machine and the concurrent run: after
+  every action each status is `derive_status` of the recorded events; after
+  draining, every event the fake released for a kept label is recorded and the
+  status is the one the fake's own rows give. Buyers' addresses draw every
+  script, and in one run in four the carrier may date events ahead. The
+  concurrent run also hands one due event to two tasks. A dropped shipment lock
+  fails it.
+- Steps 4 and 8 add: after draining, each milestone at most once; reach
+  milestones `delivered` and `delivery_withdrawn`; the decoder
   properties are in the `properties` soak target already
   (`tests/carriers/test_carrier_properties.py`).
 - The browser smoke suite: the order page shows the tracking status.

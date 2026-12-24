@@ -1,16 +1,28 @@
 """Shared setup for the shipment tests: the carrier every service of the
-quote set names, a fault scripted at the fake carrier, and the session's
-shipment."""
+quote set names, an account of it subscribed at the fake, a fault scripted
+there, and the session's shipment."""
 
+from dataclasses import dataclass
+from datetime import timedelta
+
+from postgresql_kit.connection import transaction
+
+from mor.carriers.accounts import create_carrier_account
+from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.db.connect import connect
-from mor.ids import CarrierCode
+from mor.ids import CarrierAccountId, CarrierCode
+from mor.messaging.guard import DuplicateGuard
 from mor.orders.store import order_by_session
-from mor.shipments.records import Shipment
+from mor.provider_accounts import ProviderAccountKind
+from mor.seed import carrier_flavour
+from mor.shipments.records import BookingState, Shipment
 from mor.shipments.store import order_shipment
-from tests.payments.support import Setup
+from tests.helpers import VENDOR_TIMEOUT
+from tests.payments.support import Setup, approve_at_the_psp, drain
 
 
 CARRIER = CarrierCode("carrier")  # every service of the quote set's
+CARRIER_SECRET = "whsec-carrier-test"
 
 
 async def fault(setup: Setup, script: str, operation: str = "book") -> None:
@@ -29,4 +41,59 @@ async def shipment_of_session(setup: Setup) -> Shipment:
         assert order is not None
         shipment = await order_shipment(conn, order.id)
     assert shipment is not None
+    return shipment
+
+
+@dataclass(frozen=True)
+class Carrier:
+    id: CarrierAccountId
+    base: str  # the fake's path for this account
+
+
+async def make_carrier(
+    setup: Setup,
+    mode: CarrierTrackingMode,
+    guard: DuplicateGuard = DuplicateGuard.VENDOR_CONSTRAINT,
+) -> Carrier:
+    """A carrier account in the mode asked for, its webhook subscribed at
+    the fake as on the carrier's dashboard."""
+    base = f"http://mor/_fake/carrier/{carrier_flavour(guard)}/acct"
+    async with await connect(setup.url) as conn, transaction(conn):
+        account_id = await create_carrier_account(
+            conn,
+            CARRIER,
+            CarrierProvider.FAKE,
+            ProviderAccountKind.FAKE,
+            base,
+            VENDOR_TIMEOUT,
+            timedelta(hours=24),
+            PriceExpiry.CARRIER_FIRST,
+            setup.clock[0],
+            setup.rng,
+            book_guard=guard,
+            tracking_mode=mode,
+            webhook_secret=CARRIER_SECRET,
+        )
+    match mode:
+        case CarrierTrackingMode.PUSH_FAT | CarrierTrackingMode.PUSH_THIN:
+            payload = "fat" if mode == CarrierTrackingMode.PUSH_FAT else "thin"
+            subscribed = await setup.wired.control.post(
+                f"{base}/webhooks",
+                json={
+                    "url": f"http://mor/webhooks/carrier/{account_id}",
+                    "secret": CARRIER_SECRET,
+                    "payload": payload,
+                },
+            )
+            assert subscribed.status_code == 204, subscribed.text
+        case CarrierTrackingMode.POLL:
+            pass
+    return Carrier(account_id, base)
+
+
+async def labelled_shipment(setup: Setup) -> Shipment:
+    await approve_at_the_psp(setup)
+    await drain(setup)
+    shipment = await shipment_of_session(setup)
+    assert shipment.booking_state == BookingState.LABELLED
     return shipment

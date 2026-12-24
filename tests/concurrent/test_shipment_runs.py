@@ -10,11 +10,12 @@ address the carrier refuses. Then up to eight workers, a monitor and the driver
 run at once. The driver's actions, drawn from the seed: a buyer pays (or
 presses pay again); the PSP releases a payment; the carrier releases a
 label's next events, the rest, or a later step out of turn, pushed once,
-twice or badly signed; failed pushes redelivered; a tracking page fetched;
-a carrier fault scripted; the next connection refused; the next worker to
-call out dies; a local step crashes before its commit; a handled fact met
-again by its consumer, beside the workers; a person books a stuck shipment
-again; the clock moves.
+twice or badly signed, in some runs dated hours ahead; failed pushes
+redelivered; a tracking page fetched; a carrier fault scripted; the next
+connection refused; the next worker to call out dies; a local step crashes
+before its commit; a handled fact met again by its consumer, or a due event met
+by two tasks, beside the workers; a person books a stuck shipment again; the
+clock moves.
 
 The monitor checks, one snapshot at a time, the payment rules
 (payment_checks.py), the label rules per account (label_checks.py) and the
@@ -64,6 +65,7 @@ from mor.shipments.flow import book_again
 from mor.shipments.inbound import store_inbox
 from tests.budget import Profile, examples
 from tests.concurrent.actions import (
+    a_due_fact_is_met_twice,
     a_fact_is_met_again,
     a_local_step_crashes,
     all_paid,
@@ -92,6 +94,7 @@ from tests.flow.payment_checks import (
 )
 from tests.flow.tracking_checks import (
     check_events_routed,
+    check_statuses,
     check_tracking_drained,
     tracking_reached,
 )
@@ -126,7 +129,14 @@ REPLAYED = (0, 1)
 # How often the driver looks for a label that is not ours before it gives up.
 LABEL_LOOKS = 30
 WEBHOOK_SECRET = "whsec-carrier-concurrent"
-REFUSED_ADDRESS = SG_ADDRESS | {addresses.LINE1: "REFUSE 1 Example Road"}
+# What happens to a parcel, by its buyer's first address line.
+ADDRESS_LINES = (
+    "1 Example Road",
+    "WITHDRAW 1 Example Road",
+    "RETURN 1 Example Road",
+    "LOST 1 Example Road",
+)
+REFUSED_LINE = "REFUSE 1 Example Road"
 # The quote set's two services, each carried by a carrier of its own.
 CARRIERS = (
     (CarrierCode("carrier"), ServiceCode("exp")),
@@ -184,6 +194,7 @@ ACTIONS = (
     "a worker dies at its call",
     "a local step crashes",
     "a fact met again",
+    "a due event met twice",
     "a person books again",
     "the clock moves",
     "the clock moves",
@@ -196,6 +207,8 @@ MILESTONES = (
     "an event before its label was ours, matched",
     "matched by both sides",
     "an extra label's event kept unmatched",
+    "a due event met twice",
+    "an event dated ahead",
     "a worker died at its call",
     "a task paused at a lock",
 )
@@ -231,6 +244,8 @@ class _Shipments:
     rng: random.Random
     accounts: list[_Account]
     sessions: list[_Session]
+    dates_ahead: bool  # the carriers may date an event hours too late
+    met: set[str]
 
 
 # --- the deep start -------------------------------------------------------------
@@ -380,8 +395,12 @@ async def _the_carrier_releases_events(state: _Shipments) -> None:
         body["step"] = state.rng.choice(steps[1:])
     if account.mode != CarrierTrackingMode.POLL:
         body["push"] = state.rng.choice(EARLY_PUSHES if early else PUSHES)
+    if state.dates_ahead and state.rng.randrange(2) == 0:
+        body["dated_ahead"] = True
     response = await state.control.post(f"{account.base}/events/release", json=body)
     assert response.status_code in (200, 409), response.text
+    if response.status_code == 200 and "dated_ahead" in body:
+        state.met.add("an event dated ahead")
 
 
 async def _redeliver(state: _Shipments) -> None:
@@ -411,7 +430,7 @@ async def _fetchable(state: _Shipments) -> list[_Fetchable]:
         async with conn.cursor(row_factory=class_row(_Tracked)) as cur:
             await cur.execute(
                 "SELECT tracking_number, carrier_account_id FROM shipment"
-                " WHERE tracking_number IS NOT NULL"
+                " WHERE booking_state = 'labelled'"
                 " ORDER BY tracking_number, carrier_account_id"
             )
             tracked = await cur.fetchall()
@@ -514,6 +533,11 @@ async def _act(state: _Shipments, action: str) -> None:
             await a_local_step_crashes(state.run, rng, CONSUMERS)
         case "a fact met again":
             await a_fact_is_met_again(state.run, rng, CONSUMERS)
+        case "a due event met twice":
+            if await a_due_fact_is_met_twice(
+                state.run, rng, ConsumerName.SHIPMENT_EVENT_APPLY
+            ):
+                state.met.add("a due event met twice")
         case "a person books again":
             stuck = await _stuck(state)
             if stuck:
@@ -549,6 +573,7 @@ async def _every_moment(state: _Shipments, conn: Connection) -> None:
     for account in state.accounts:
         await check_labels(conn, account.id, account.guard)
     await check_events_routed(conn)
+    await check_statuses(conn)
 
 
 async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
@@ -624,7 +649,9 @@ async def _check_drained(state: _Shipments) -> None:
             int,
         )
         assert due == 0, f"{due} deliveries left due"
-        await check_moments(conn, RUN_START, state.run.clock[0])
+        await check_moments(
+            conn, RUN_START, state.run.clock[0], dated_ahead=state.dates_ahead
+        )
 
 
 async def _reached(state: _Shipments) -> set[str]:
@@ -635,7 +662,7 @@ async def _reached(state: _Shipments) -> set[str]:
         reached.add("a task paused at a lock")
     if state.run.crashes:
         reached.add("a worker died at its call")
-    return reached & set(MILESTONES)
+    return (reached | state.met) & set(MILESTONES)
 
 
 async def _one_run(seed: int) -> ShipmentRun:
@@ -671,6 +698,7 @@ async def _one_run(seed: int) -> ShipmentRun:
         sessions: list[_Session] = []
         for _ in range(SESSIONS):
             refuse = rng.randrange(4) == 3
+            line1 = REFUSED_LINE if refuse else rng.choice(ADDRESS_LINES)
             _, service = rng.choice(CARRIERS)
             quoted = await quoted_session(
                 TEST_URL,
@@ -678,7 +706,7 @@ async def _one_run(seed: int) -> ShipmentRun:
                 SGD_PRICE,
                 ids,
                 clock[0],
-                buyer=REFUSED_ADDRESS if refuse else SG_ADDRESS,
+                buyer=SG_ADDRESS | {addresses.LINE1: line1},
                 service=service,
             )
             sessions.append(_Session(quoted=quoted, refused=refuse))
@@ -689,6 +717,8 @@ async def _one_run(seed: int) -> ShipmentRun:
             rng=rng,
             accounts=accounts,
             sessions=sessions,
+            dates_ahead=rng.randrange(4) == 0,
+            met=set(),
         )
         await _start_with_orders(state, wired.http)
 

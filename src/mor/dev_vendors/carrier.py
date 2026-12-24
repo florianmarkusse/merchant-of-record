@@ -49,11 +49,13 @@ address line starts with `REFUSE` is a refused address, an item whose
 description starts with `REFUSE` refused customs data. The first address
 line also picks the script of tracking events the label plays (`SCRIPTS`):
 `LOST`, `RETURN` or `WITHDRAW` (a delivery corrected, then delivered
-again), anything else delivered. Each step occurred a fixed time after
-booking (`STEP_GAP`), whenever it is released, so a step released out of
-turn arrives out of order. Events are released by a call, never by a
-timer. A fat push carries the event, a thin one its id and tracking
-number, signed with HMAC-SHA256 over the body in `Carrier-Signature`.
+again), anything else delivered. A step occurred between booking and its
+release, in script order (`occurred_when`), so a step released out of turn
+arrives out of order. `dated_ahead` dates a release `AHEAD` later than it
+occurred, as a mistaken time zone, the carrier's or ours, would. Events are
+released by a call, never by a timer. A fat push carries the event, a thin
+one its id and tracking number, signed with HMAC-SHA256 over the body in
+`Carrier-Signature`.
 
 The billed weight is the greater of the actual and the volumetric weight
 (L x W x H / 5000 in cm³), rounded up to the next half kilo. Every rate
@@ -207,8 +209,8 @@ SCRIPT_PREFIXES: tuple[ScriptPrefix, ...] = (
     ScriptPrefix("RETURN", "return"),
     ScriptPrefix("WITHDRAW", "withdrawn"),
 )
-# Step i of a script occurred (i + 1) gaps after the label was booked.
-STEP_GAP = timedelta(hours=2)
+# A `dated_ahead` event's date: Singapore's local time read as UTC.
+AHEAD = timedelta(hours=8)
 SIGNATURE_HEADER = "Carrier-Signature"
 type PushHow = Literal["once", "twice", "bad_signature"]
 type Push = Literal["not_subscribed", "delivered", "failed"]
@@ -351,6 +353,7 @@ class ReleaseBody(
     step: int | None = None
     all: bool = False
     push: PushHow = "once"
+    dated_ahead: bool = False
 
 
 class RedeliverBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -1003,7 +1006,6 @@ class _LabelRow:
     state: str
     script: str
     created_at: datetime
-    released: list[int]
 
 
 def _script(text: str) -> Script:
@@ -1032,6 +1034,39 @@ def _event(row: _EventRow) -> TrackEvent:
         reference=row.reference,
         code=row.code,
         occurred_at=row.occurred_at,
+    )
+
+
+@dataclass(frozen=True)
+class ReleasedStep:
+    step: int
+    occurred_at: datetime  # never after its release
+
+
+def occurred_when(
+    step: int,
+    last_step: int,
+    released: list[ReleasedStep],
+    booked_at: datetime,
+    now: datetime,
+) -> datetime:
+    """When `step`, released now, occurred: after every earlier step released
+    and before every later one, between booking and now, in whole seconds as
+    the carrier writes them. The steps up to `last_step`, the last of this
+    release, share that time evenly. No time passed, no time between them."""
+    before = ReleasedStep(-1, booked_at)
+    after = ReleasedStep(last_step, now)
+    for other in sorted(released, key=lambda one: one.step):
+        if other.step < step:
+            before = other
+        elif other.step > step:
+            after = other
+            break
+    if after.occurred_at <= before.occurred_at:
+        return after.occurred_at.replace(microsecond=0)
+    share = (after.occurred_at - before.occurred_at) * (step - before.step)
+    return (before.occurred_at + share // (after.step - before.step)).replace(
+        microsecond=0
     )
 
 
@@ -1081,11 +1116,7 @@ async def handle_release(
                 await cur.execute(
                     """
                     SELECT s.reference, s.state::text AS state,
-                           s.script::text AS script, s.created_at,
-                           array(SELECT step FROM carrier_track_event e
-                                 WHERE e.tracking_number = s.tracking_number
-                                 ORDER BY e.seq)
-                             AS released
+                           s.script::text AS script, s.created_at
                     FROM carrier_shipment s
                     WHERE s.flavour = %(flavour)s AND s.account = %(account)s
                       AND s.tracking_number = %(tracking_number)s
@@ -1103,18 +1134,35 @@ async def handle_release(
             if label.state == "cancelled":
                 return _error(409, "label_cancelled")
             script = _script(label.script)
-            steps = _steps_to_release(asked, script, label.released)
+            released_steps = await fetch_all(
+                conn,
+                """
+                SELECT step, least(occurred_at, released_at) AS occurred_at
+                FROM carrier_track_event
+                WHERE tracking_number = %(tracking_number)s ORDER BY step
+                """,
+                {"tracking_number": asked.tracking_number},
+                ReleasedStep,
+            )
+            steps = _steps_to_release(asked, script, [s.step for s in released_steps])
             if isinstance(steps, Response):
                 return steps
             webhook = await _webhook(conn, flavour, account)
+            now = clock()
             events: list[TrackEvent] = []
             for step in steps:
+                occurred_at = occurred_when(
+                    step, steps[-1], released_steps, label.created_at, now
+                )
+                released_steps.append(ReleasedStep(step, occurred_at))
                 event = TrackEvent(
                     id=await _new_id(conn, "TE"),
                     tracking_number=asked.tracking_number,
                     reference=label.reference,
                     code=SCRIPTS[script][step],
-                    occurred_at=label.created_at + STEP_GAP * (step + 1),
+                    occurred_at=occurred_at + AHEAD
+                    if asked.dated_ahead
+                    else occurred_at,
                 )
                 # `failed` until pushed, so a crash before the push leaves
                 # it to a redelivery.
@@ -1132,7 +1180,7 @@ async def handle_release(
                         "step": step,
                         "code": event.code,
                         "occurred_at": event.occurred_at,
-                        "released_at": clock(),
+                        "released_at": now,
                         "push": "not_subscribed" if webhook is None else "failed",
                     },
                 )

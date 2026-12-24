@@ -1,0 +1,206 @@
+"""`derive_status` (docs/plan-shipments.md §7): the status depends on the set
+of events alone, and on their order as the carrier dates them."""
+
+import itertools
+from datetime import datetime, timedelta
+
+import pytest
+from hypothesis import given, strategies
+
+from mor.carriers.dev_client import EVENT_KINDS
+from mor.carriers.port import ShipmentEventKind
+from mor.dev_vendors.carrier import SCRIPTS, Script
+from mor.ids import CarrierEventId
+from mor.shipments.records import ShipmentEvent, TrackingStatus
+from mor.shipments.tracking import counted_at, derive_status
+from tests.run_clock import RUN_START
+
+
+KIND = ShipmentEventKind
+STATUS = TrackingStatus
+HOUR = timedelta(hours=1)
+LATER = RUN_START + timedelta(days=30)  # after every event below occurred
+
+
+def _event(
+    number: int,
+    kind: ShipmentEventKind,
+    occurred_at: datetime,
+    received_at: datetime = LATER,
+) -> ShipmentEvent:
+    return ShipmentEvent(
+        carrier_event_id=CarrierEventId(f"TE-{number}"),
+        kind=kind,
+        occurred_at=occurred_at,
+        received_at=received_at,
+    )
+
+
+def _hourly(kinds: list[ShipmentEventKind]) -> list[ShipmentEvent]:
+    events: list[ShipmentEvent] = []
+    for number, kind in enumerate(kinds):
+        events.append(_event(number, kind, RUN_START + HOUR * number))
+    return events
+
+
+# Few moments, so that many events share one.
+EVENTS = strategies.lists(
+    strategies.builds(
+        _event,
+        number=strategies.integers(0, 5),
+        kind=strategies.sampled_from(KIND),
+        occurred_at=strategies.integers(0, 3).map(lambda n: RUN_START + HOUR * n),
+        received_at=strategies.integers(0, 3).map(lambda n: RUN_START + HOUR * n),
+    ),
+    max_size=8,
+)
+
+
+@given(events=EVENTS, data=strategies.data())
+def test_any_order_and_repetition_gives_one_status(
+    events: list[ShipmentEvent], data: strategies.DataObject
+) -> None:
+    again = data.draw(strategies.permutations(events + events[:3]))
+    assert derive_status(frozenset(again)) == derive_status(frozenset(events))
+
+
+@given(events=EVENTS)
+def test_an_unknown_code_never_moves_a_status(events: list[ShipmentEvent]) -> None:
+    known: list[ShipmentEvent] = []
+    for event in events:
+        if event.kind != KIND.OTHER:
+            known.append(event)
+    assert derive_status(frozenset(events)) == derive_status(frozenset(known))
+
+
+@given(events=EVENTS)
+def test_an_event_never_counts_from_after_its_receipt(
+    events: list[ShipmentEvent],
+) -> None:
+    for event in events:
+        assert counted_at(event) <= event.received_at
+
+
+@given(
+    kinds=strategies.lists(strategies.sampled_from(KIND), max_size=8),
+    hours=strategies.integers(0, 14),
+)
+def test_a_page_whose_dates_are_all_hours_ahead_gives_the_same_status(
+    kinds: list[ShipmentEventKind], hours: int
+) -> None:
+    """The mistake to expect, a time zone misread: every event counts from the
+    page's receipt, and the carrier's own dates still order them."""
+    received_at = RUN_START + HOUR * len(kinds)
+    right: list[ShipmentEvent] = []
+    ahead: list[ShipmentEvent] = []
+    for event in _hourly(kinds):
+        number = len(right)
+        right.append(_event(number, event.kind, event.occurred_at, received_at))
+        ahead.append(
+            _event(number, event.kind, event.occurred_at + HOUR * hours, received_at)
+        )
+    assert derive_status(frozenset(ahead)) == derive_status(frozenset(right))
+
+
+@pytest.mark.parametrize(
+    ("script", "statuses"),
+    [
+        (
+            "delivered",
+            [
+                STATUS.PICKED_UP,
+                STATUS.IN_TRANSIT,
+                STATUS.HELD_AT_CUSTOMS,
+                STATUS.IN_TRANSIT,
+                STATUS.IN_TRANSIT,
+                STATUS.DELIVERED,
+            ],
+        ),
+        ("lost", [STATUS.PICKED_UP, STATUS.IN_TRANSIT, STATUS.LOST]),
+        (
+            "return",
+            [
+                STATUS.PICKED_UP,
+                STATUS.IN_TRANSIT,
+                STATUS.HELD_AT_CUSTOMS,
+                STATUS.RETURNING,
+                STATUS.RETURNED,
+            ],
+        ),
+        (
+            "withdrawn",
+            [
+                STATUS.PICKED_UP,
+                STATUS.IN_TRANSIT,
+                STATUS.DELIVERED,
+                STATUS.IN_TRANSIT,
+                STATUS.IN_TRANSIT,
+                STATUS.DELIVERED,
+            ],
+        ),
+    ],
+)
+def test_a_script_goes_through_its_statuses(
+    script: Script, statuses: list[TrackingStatus]
+) -> None:
+    kinds: list[ShipmentEventKind] = []
+    for code in SCRIPTS[script]:
+        kinds.append(EVENT_KINDS[code])
+    events = _hourly(kinds)
+    seen: list[TrackingStatus] = []
+    for count in range(1, len(events) + 1):
+        seen.append(derive_status(frozenset(events[:count])))
+    assert seen == statuses
+
+
+@pytest.mark.parametrize(
+    ("kinds", "status"),
+    [
+        ([], STATUS.NONE),
+        ([KIND.OTHER], STATUS.NONE),
+        # A second hold after a release.
+        (
+            [KIND.HELD_AT_CUSTOMS, KIND.CUSTOMS_RELEASED, KIND.HELD_AT_CUSTOMS],
+            STATUS.HELD_AT_CUSTOMS,
+        ),
+        # A stray scan after the end.
+        ([KIND.DELIVERED, KIND.IN_TRANSIT], STATUS.DELIVERED),
+        ([KIND.RETURNED, KIND.IN_TRANSIT], STATUS.RETURNED),
+        # A lost parcel turned up.
+        ([KIND.LOST, KIND.IN_TRANSIT, KIND.DELIVERED], STATUS.DELIVERED),
+        # Sent back after a delivery nobody corrected.
+        ([KIND.DELIVERED, KIND.RETURNING], STATUS.DELIVERED),
+        ([KIND.DELIVERED, KIND.RETURNING, KIND.RETURNED], STATUS.RETURNED),
+        ([KIND.LOST, KIND.DELIVERED, KIND.DELIVERY_WITHDRAWN], STATUS.LOST),
+    ],
+)
+def test_the_end_of_a_journey_wins_and_else_the_latest_event(
+    kinds: list[ShipmentEventKind], status: TrackingStatus
+) -> None:
+    assert derive_status(frozenset(_hourly(kinds))) == status
+
+
+def test_a_withdrawal_dated_with_its_delivery_voids_it() -> None:
+    delivered = _event(1, KIND.DELIVERED, RUN_START)
+    withdrawn = _event(2, KIND.DELIVERY_WITHDRAWN, RUN_START)
+    assert derive_status(frozenset({delivered, withdrawn})) == STATUS.IN_TRANSIT
+
+
+def test_scans_of_one_moment_go_by_how_far_along_the_parcel_was() -> None:
+    along = [
+        KIND.PICKED_UP,
+        KIND.IN_TRANSIT,
+        KIND.HELD_AT_CUSTOMS,
+        KIND.CUSTOMS_RELEASED,
+        KIND.RETURNING,
+    ]
+    for earlier, later in itertools.pairwise(along):
+        both = frozenset({_event(2, earlier, RUN_START), _event(1, later, RUN_START)})
+        alone = frozenset({_event(1, later, RUN_START)})
+        assert derive_status(both) == derive_status(alone)
+
+
+def test_an_event_dated_ahead_gives_way_to_one_received_after_it() -> None:
+    held = _event(1, KIND.HELD_AT_CUSTOMS, RUN_START + 8 * HOUR, RUN_START)
+    released = _event(2, KIND.CUSTOMS_RELEASED, RUN_START + HOUR, RUN_START + 2 * HOUR)
+    assert derive_status(frozenset({held, released})) == STATUS.IN_TRANSIT

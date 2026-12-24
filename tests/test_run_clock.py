@@ -34,6 +34,7 @@ from mor.probe.flow import start_probe
 from mor.psp.port import PspEventKind
 from tests.run_clock import (
     AHEAD,
+    CARRIER_DATES,
     GIVEN,
     RUN_START,
     WHOLE_DAYS,
@@ -90,11 +91,13 @@ def _carrier_event(occurred_at: datetime) -> CarrierEventReceivedV1:
     )
 
 
-async def _check_after_fact(url: str, fact: Fact, rng: random.Random) -> None:
+async def _check_after_fact(
+    url: str, fact: Fact, rng: random.Random, *, dated_ahead: bool = False
+) -> None:
     async with await connect(url) as conn:
         async with transaction(conn):
             await append_fact(conn, fact, ACTOR, RUN_START, rng)
-        await check_moments(conn, RUN_START, END)
+        await check_moments(conn, RUN_START, END, dated_ahead=dated_ahead)
 
 
 def test_times_within_the_run_pass_inside_facts_too(
@@ -114,13 +117,19 @@ def test_a_wall_clock_time_inside_a_fact_is_named(
         asyncio.run(_check_after_fact(database_url, planted, rng))
 
 
-def test_only_a_carriers_event_may_lie_ahead_of_the_run(
+def test_a_carriers_event_lies_ahead_only_in_a_run_that_dated_it_so(
     database_url: str, rng: random.Random
 ) -> None:
     ahead = END + timedelta(hours=2)
-    asyncio.run(_check_after_fact(database_url, _carrier_event(ahead), rng))
+    with pytest.raises(AssertionError, match=r"\(carrier_event_received\) holds"):
+        asyncio.run(_check_after_fact(database_url, _carrier_event(ahead), rng))
+    asyncio.run(
+        _check_after_fact(database_url, _carrier_event(ahead), rng, dated_ahead=True)
+    )
     with pytest.raises(AssertionError, match=r"\(psp_event_received\) holds"):
-        asyncio.run(_check_after_fact(database_url, _psp_event(ahead), rng))
+        asyncio.run(
+            _check_after_fact(database_url, _psp_event(ahead), rng, dated_ahead=True)
+        )
 
 
 def test_every_excused_column_exists(database_url: str) -> None:
@@ -130,7 +139,7 @@ def test_every_excused_column_exists(database_url: str) -> None:
 
     assert_excused_columns_exist(
         asyncio.run(scenario()),
-        ahead=AHEAD,
+        ahead=AHEAD | CARRIER_DATES,
         whole_days=WHOLE_DAYS,
         given=GIVEN,
     )

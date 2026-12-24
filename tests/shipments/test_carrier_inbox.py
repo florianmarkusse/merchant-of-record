@@ -18,12 +18,11 @@ from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
-from mor.carriers.accounts import create_carrier_account
 from mor.carriers.dev_client import SIGNATURE_HEADER
 from mor.carriers.port import ShipmentEventKind
-from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
+from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import connect
-from mor.ids import CarrierAccountId, CarrierEventId, CarrierInboxId, TrackingNumber
+from mor.ids import CarrierEventId, CarrierInboxId, TrackingNumber
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import (
     CarrierEventReceivedV1,
@@ -35,12 +34,10 @@ from mor.messaging.facts import (
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import find_candidates, run_one
-from mor.provider_accounts import ProviderAccountKind
-from mor.seed import carrier_flavour
 from mor.shipments.inbound import decode_inbox, store_inbox
-from mor.shipments.records import BookingState, Shipment
+from mor.shipments.records import BookingState, TrackingStatus
 from mor.vendor_inbox import Stored, UndecodableKind
-from tests.helpers import ENV, VENDOR_TIMEOUT, count_rows
+from tests.helpers import ENV, count_rows
 from tests.payments.support import (
     FAT_SALE_KEYED,
     Setup,
@@ -49,70 +46,19 @@ from tests.payments.support import (
     drain_all_but_invoices,
     with_setup,
 )
-from tests.shipments.support import CARRIER, fault, shipment_of_session
+from tests.shipments.support import (
+    CARRIER_SECRET,
+    Carrier,
+    fault,
+    labelled_shipment,
+    make_carrier,
+    shipment_of_session,
+)
 from tests.undecodable import assert_failed_undecodable, rows_written
 
 
-CARRIER_SECRET = "whsec-carrier-test"
-
-
-@dataclass(frozen=True)
-class _Carrier:
-    id: CarrierAccountId
-    base: str  # the fake's path for this account
-
-
-async def _carrier(
-    setup: Setup,
-    mode: CarrierTrackingMode,
-    guard: DuplicateGuard = DuplicateGuard.VENDOR_CONSTRAINT,
-) -> _Carrier:
-    """A carrier account in the mode asked for, its webhook subscribed at
-    the fake as on the carrier's dashboard."""
-    base = f"http://mor/_fake/carrier/{carrier_flavour(guard)}/acct"
-    async with await connect(setup.url) as conn, transaction(conn):
-        account_id = await create_carrier_account(
-            conn,
-            CARRIER,
-            CarrierProvider.FAKE,
-            ProviderAccountKind.FAKE,
-            base,
-            VENDOR_TIMEOUT,
-            timedelta(hours=24),
-            PriceExpiry.CARRIER_FIRST,
-            setup.clock[0],
-            setup.rng,
-            book_guard=guard,
-            tracking_mode=mode,
-            webhook_secret=CARRIER_SECRET,
-        )
-    match mode:
-        case CarrierTrackingMode.PUSH_FAT | CarrierTrackingMode.PUSH_THIN:
-            payload = "fat" if mode == CarrierTrackingMode.PUSH_FAT else "thin"
-            subscribed = await setup.wired.control.post(
-                f"{base}/webhooks",
-                json={
-                    "url": f"http://mor/webhooks/carrier/{account_id}",
-                    "secret": CARRIER_SECRET,
-                    "payload": payload,
-                },
-            )
-            assert subscribed.status_code == 204, subscribed.text
-        case CarrierTrackingMode.POLL:
-            pass
-    return _Carrier(account_id, base)
-
-
-async def _labelled(setup: Setup) -> Shipment:
-    await approve_at_the_psp(setup)
-    await drain(setup)
-    shipment = await shipment_of_session(setup)
-    assert shipment.booking_state == BookingState.LABELLED
-    return shipment
-
-
 async def _release(
-    setup: Setup, carrier: _Carrier, tracking_number: str, push: str = "once"
+    setup: Setup, carrier: Carrier, tracking_number: str, push: str = "once"
 ) -> list[str]:
     """Release the label's whole script at the fake: how each push went."""
     released = await setup.wired.control.post(
@@ -171,7 +117,7 @@ def _signed(body: bytes, secret: str) -> str:
 
 
 async def _post_carrier(
-    setup: Setup, carrier: _Carrier, body: bytes, secret: str = CARRIER_SECRET
+    setup: Setup, carrier: Carrier, body: bytes, secret: str = CARRIER_SECRET
 ) -> int:
     response = await setup.wired.control.post(
         f"http://mor/webhooks/carrier/{carrier.id}",
@@ -203,8 +149,8 @@ def test_fat_pushes_become_one_fact_per_event_for_the_shipment(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        carrier = await _carrier(setup, CarrierTrackingMode.PUSH_FAT)
-        shipment = await _labelled(setup)
+        carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
+        shipment = await labelled_shipment(setup)
         assert shipment.tracking_number is not None
         assert (
             await _release(setup, carrier, shipment.tracking_number)
@@ -235,8 +181,8 @@ def test_fat_pushes_become_one_fact_per_event_for_the_shipment(
 
 def test_a_push_sent_twice_is_stored_once(database_url: str) -> None:
     async def body(setup: Setup) -> None:
-        carrier = await _carrier(setup, CarrierTrackingMode.PUSH_FAT)
-        shipment = await _labelled(setup)
+        carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
+        shipment = await labelled_shipment(setup)
         assert shipment.tracking_number is not None
         await setup.wired.control.post(
             f"{carrier.base}/events/release",
@@ -253,8 +199,8 @@ def test_a_badly_signed_push_is_refused_and_redelivered_later(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        carrier = await _carrier(setup, CarrierTrackingMode.PUSH_FAT)
-        shipment = await _labelled(setup)
+        carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
+        shipment = await labelled_shipment(setup)
         assert shipment.tracking_number is not None
         pushes = await _release(
             setup, carrier, shipment.tracking_number, push="bad_signature"
@@ -271,8 +217,8 @@ def test_a_badly_signed_push_is_refused_and_redelivered_later(
 
 def test_a_thin_push_asks_for_the_shipments_events(database_url: str) -> None:
     async def body(setup: Setup) -> None:
-        carrier = await _carrier(setup, CarrierTrackingMode.PUSH_THIN)
-        shipment = await _labelled(setup)
+        carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_THIN)
+        shipment = await labelled_shipment(setup)
         assert shipment.tracking_number is not None
         released = await setup.wired.control.post(
             f"{carrier.base}/events/release",
@@ -291,7 +237,7 @@ def test_an_event_before_the_label_is_ours_is_matched_once_it_is(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        carrier = await _carrier(setup, CarrierTrackingMode.PUSH_FAT)
+        carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         # The carrier books, the answer is lost: the label exists at the
         # carrier, we do not know its tracking number yet.
         await fault(setup, "timeout_after_work")
@@ -354,6 +300,45 @@ async def _run_only(setup: Setup, consumer: ConsumerName) -> None:
     raise AssertionError(f"{consumer} never caught up")
 
 
+def test_an_event_waits_while_extra_labels_are_sorted_out(database_url: str) -> None:
+    """The shipment has the number it means to keep already, but only a
+    labelled one is sure to keep it: a person may still book another."""
+
+    async def body(setup: Setup) -> None:
+        carrier = await make_carrier(
+            setup, CarrierTrackingMode.PUSH_FAT, DuplicateGuard.COMPENSABLE
+        )
+        # The first answer is lost, the resend makes a second label, and the
+        # lookup that would sort them out fails.
+        await fault(setup, "timeout_after_work")
+        await fault(setup, "fail_500", "find")
+        await approve_at_the_psp(setup)
+        await drain_all_but_invoices(setup)
+        setup.clock[0] += timedelta(minutes=10)
+        await _run_only(setup, ConsumerName.CARRIER_BOOK)
+        sorting = await shipment_of_session(setup)
+        assert sorting.booking_state == BookingState.DEDUPLICATING
+        assert sorting.tracking_number is not None
+
+        released = await setup.wired.control.post(
+            f"{carrier.base}/events/release",
+            json={"tracking_number": sorting.tracking_number},
+        )
+        assert released.status_code == 200
+        await _run_only(setup, ConsumerName.CARRIER_INBOX_DECODE)
+        await _run_only(setup, ConsumerName.CARRIER_EVENT_MATCH)
+        assert await _received(setup) == []
+
+        await drain(setup)
+        labelled = await shipment_of_session(setup)
+        assert labelled.booking_state == BookingState.LABELLED
+        assert labelled.tracking_number == sorting.tracking_number
+        assert await _matched_by_the_match(setup) == 1
+        assert labelled.tracking_status == TrackingStatus.PICKED_UP
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
 async def _matched_by_the_match(setup: Setup) -> int:
     """Events the match sent on, not the decoder."""
     return await count_rows(
@@ -371,7 +356,7 @@ def test_an_event_decoded_while_its_label_commits_is_matched_by_its_own_fact(
     label's own match finds nothing and the stored event's fact must."""
 
     async def body(setup: Setup) -> None:
-        carrier = await _carrier(setup, CarrierTrackingMode.POLL)
+        carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
         await fault(setup, "timeout_after_work")
         await approve_at_the_psp(setup)
         await drain_all_but_invoices(setup)
@@ -440,7 +425,7 @@ def test_an_event_for_a_label_never_ours_is_kept_once_for_a_person(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        carrier = await _carrier(setup, CarrierTrackingMode.PUSH_FAT)
+        carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         assert (
             await _post_carrier(
                 setup, carrier, _fat(CarrierEventId("TE-1"), "TN-NOT-OURS")
@@ -465,8 +450,8 @@ def test_an_event_for_a_label_never_ours_is_kept_once_for_a_person(
 
 def test_an_unknown_carrier_code_is_kept_as_other(database_url: str) -> None:
     async def body(setup: Setup) -> None:
-        carrier = await _carrier(setup, CarrierTrackingMode.PUSH_FAT)
-        shipment = await _labelled(setup)
+        carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
+        shipment = await labelled_shipment(setup)
         assert shipment.tracking_number is not None
         event = _fat(
             CarrierEventId("TE-NEW"), shipment.tracking_number, code="weather_delay"
@@ -488,7 +473,7 @@ def test_webhooks_for_no_pushing_account_or_badly_signed_are_refused(
             f"http://mor/webhooks/carrier/{uuid.UUID(int=1)}", content=b"{}"
         )
         assert unknown.status_code == 404
-        polling = await _carrier(setup, CarrierTrackingMode.POLL)
+        polling = await make_carrier(setup, CarrierTrackingMode.POLL)
         assert (
             await _post_carrier(setup, polling, _fat(CarrierEventId("TE-1"), "TN-1"))
             == 404
@@ -522,7 +507,7 @@ def test_an_undecodable_body_is_kept_and_its_delivery_fails_visibly(
     database_url: str, mode: CarrierTrackingMode, kind: UndecodableKind
 ) -> None:
     async def body(setup: Setup) -> None:
-        carrier = await _carrier(setup, mode)
+        carrier = await make_carrier(setup, mode)
         assert await _post_carrier(setup, carrier, b'{"not": "events"}') == 200
         await drain(setup)
         async with await connect(setup.url) as conn:
@@ -541,7 +526,7 @@ def test_a_match_that_meets_an_undecodable_body_sends_none_of_its_events(
     second one's bytes: the first, already sent on by then, rolls back."""
 
     async def body(setup: Setup) -> None:
-        carrier = await _carrier(setup, CarrierTrackingMode.PUSH_FAT)
+        carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         await fault(setup, "timeout_after_work")
         await approve_at_the_psp(setup)
         await drain_all_but_invoices(setup)

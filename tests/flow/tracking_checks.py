@@ -2,20 +2,27 @@
 §7, §9), against what the fake carrier released.
 
 After every action: an event reaches a shipment only if it is an event of
-that shipment's kept label. After draining: every event the fake released
+that shipment's kept label, and a shipment's status is the one its recorded
+events give. After draining: the status is the one the released events give;
+every event the fake released
 for a kept label reached its shipment; under pushes, every event of a label
 no shipment kept (an extra label, cancelled) is kept unmatched; under
 polling, nothing is unmatched, as only our own labels are fetched.
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
 
+from mor.carriers.dev_client import EVENT_KINDS
+from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection
 from mor.ids import CarrierAccountId, CarrierEventId, ShipmentId, TrackingNumber
+from mor.shipments.records import ShipmentEvent, TrackingStatus
+from mor.shipments.tracking import derive_status
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -50,6 +57,97 @@ async def check_events_routed(conn: Connection) -> None:
 
 
 @dataclass(frozen=True)
+class _Status:
+    id: ShipmentId
+    tracking_status: TrackingStatus
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Recorded:
+    shipment_id: ShipmentId
+    carrier_event_id: CarrierEventId
+    kind: ShipmentEventKind
+    occurred_at: datetime
+    received_at: datetime
+
+
+async def check_statuses(conn: Connection) -> None:
+    """Every shipment's status is the one its recorded events give: two events
+    applied at once without the lock would each leave the other out."""
+    async with conn.cursor(row_factory=class_row(_Recorded)) as cur:
+        await cur.execute(
+            """
+            SELECT shipment_id, carrier_event_id, kind, occurred_at, received_at
+            FROM shipment_event ORDER BY shipment_id, carrier_event_id
+            """
+        )
+        recorded = await cur.fetchall()
+    async with conn.cursor(row_factory=class_row(_Status)) as cur:
+        await cur.execute("SELECT id, tracking_status FROM shipment ORDER BY id")
+        shipments = await cur.fetchall()
+    events: dict[ShipmentId, set[ShipmentEvent]] = {}
+    for row in recorded:
+        events.setdefault(row.shipment_id, set()).add(
+            ShipmentEvent(
+                carrier_event_id=row.carrier_event_id,
+                kind=row.kind,
+                occurred_at=row.occurred_at,
+                received_at=row.received_at,
+            )
+        )
+    for shipment in shipments:
+        derived = derive_status(frozenset(events.get(shipment.id, set())))
+        assert shipment.tracking_status == derived, (shipment, events[shipment.id])
+
+
+@dataclass(frozen=True, kw_only=True)
+class _ReleasedEvent:
+    shipment_id: ShipmentId
+    tracking_status: TrackingStatus
+    carrier_event_id: CarrierEventId
+    code: str
+    occurred_at: datetime
+    received_at: datetime | None  # none: never recorded
+
+
+async def _check_released_statuses(
+    conn: Connection, account_id: CarrierAccountId
+) -> None:
+    """Every event the fake released for a kept label is recorded, and the
+    shipment's status is the one the fake's own rows give. Only when each was
+    received comes from us: it counts for one the carrier dated ahead."""
+    async with conn.cursor(row_factory=class_row(_ReleasedEvent)) as cur:
+        await cur.execute(
+            """
+            SELECT s.id AS shipment_id, s.tracking_status, e.id AS carrier_event_id,
+                   e.code, e.occurred_at, r.received_at
+            FROM fake_vendor.carrier_track_event e
+            JOIN shipment s ON s.tracking_number = e.tracking_number
+            LEFT JOIN shipment_event r
+              ON r.shipment_id = s.id AND r.carrier_event_id = e.id
+            WHERE s.carrier_account_id = %(account_id)s
+            ORDER BY e.seq
+            """,
+            {"account_id": account_id},
+        )
+        released = await cur.fetchall()
+    events: dict[ShipmentId, set[ShipmentEvent]] = {}
+    for row in released:
+        assert row.received_at is not None, f"never recorded: {row}"
+        events.setdefault(row.shipment_id, set()).add(
+            ShipmentEvent(
+                carrier_event_id=row.carrier_event_id,
+                kind=EVENT_KINDS[row.code],
+                occurred_at=row.occurred_at,
+                received_at=row.received_at,
+            )
+        )
+    for row in released:
+        derived = derive_status(frozenset(events[row.shipment_id]))
+        assert row.tracking_status == derived, (row, events[row.shipment_id])
+
+
+@dataclass(frozen=True)
 class _Missing:
     carrier_event_id: CarrierEventId
     tracking_number: TrackingNumber
@@ -78,6 +176,7 @@ async def check_tracking_drained(
         )
         unreached = await cur.fetchall()
     assert unreached == [], f"kept labels' events never reached: {unreached}"
+    await _check_released_statuses(conn, account_id)
     match mode:
         case CarrierTrackingMode.PUSH_FAT | CarrierTrackingMode.PUSH_THIN:
             async with conn.cursor(row_factory=class_row(_Missing)) as cur:

@@ -34,6 +34,7 @@ import mor.settlement.fetch
 import mor.settlement.store
 import mor.shipments.flow
 import mor.shipments.inbound
+import mor.shipments.tracking
 from mor.checkout.sessions import lock_session
 from mor.config import Environment
 from mor.db.connect import Connection
@@ -42,6 +43,7 @@ from mor.messaging.facts import (
     BankEntryReceivedV1,
     BankInboxStoredV1,
     BankStatementDueV1,
+    CarrierEventReceivedV1,
     CarrierEventUnmatchedV1,
     CarrierInboxStoredV1,
     CheckoutSessionExpiryDueV1,
@@ -92,6 +94,7 @@ from mor.messaging.routing import (
 from mor.orders.store import lock_order
 from mor.payments.attempts import lock_attempt
 from mor.settlement.store import AlreadyBooked, PendingFor, Unmatched
+from mor.shipments.store import lock_shipment
 
 
 async def run_effect(
@@ -441,4 +444,10 @@ async def run_local(
                     )
             return await mor.shipments.inbound.match_unmatched(
                 conn, carrier_account_id, tracking_number, now, rng
+            )
+        case ConsumerName.SHIPMENT_EVENT_APPLY:
+            received = expect(fact, CarrierEventReceivedV1)
+            shipment = await lock_shipment(conn, received.shipment_id)
+            return await mor.shipments.tracking.apply_event(
+                conn, shipment, received, now
             )

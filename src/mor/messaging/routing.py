@@ -43,6 +43,7 @@ class ConsumerName(StrEnum):
     CARRIER_BOOK = "carrier_book"
     CARRIER_INBOX_DECODE = "carrier_inbox_decode"
     CARRIER_EVENT_MATCH = "carrier_event_match"
+    SHIPMENT_EVENT_APPLY = "shipment_event_apply"
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
@@ -70,6 +71,7 @@ type LocalConsumer = Literal[
     ConsumerName.SHIPMENT_CREATE,
     ConsumerName.CARRIER_INBOX_DECODE,
     ConsumerName.CARRIER_EVENT_MATCH,
+    ConsumerName.SHIPMENT_EVENT_APPLY,
 ]
 type EffectConsumer = Literal[
     ConsumerName.ECHO_SEND,
@@ -214,6 +216,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
         # event and the label each run the match (docs/plan-shipments.md §7).
         case MessageType.CARRIER_EVENT_UNMATCHED | MessageType.SHIPMENT_LABEL_BOOKED:
             return (ConsumerName.CARRIER_EVENT_MATCH,)
+        case MessageType.CARRIER_EVENT_RECEIVED:
+            return (ConsumerName.SHIPMENT_EVENT_APPLY,)
         case (
             MessageType.ECHO_JOB_REFUSED
             | MessageType.ECHO_JOB_NEEDS_PERSON
@@ -237,9 +241,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             # the staff page.
             | MessageType.SHIPMENT_LABEL_FAILED
             | MessageType.SHIPMENT_NEEDS_PERSON
-            # Records until their consumers come: applying an event (6b
-            # step 3) and fetching a shipment's events (step 5).
-            | MessageType.CARRIER_EVENT_RECEIVED
+            # A record until its consumer comes: fetching a shipment's
+            # events (6b step 5).
             | MessageType.SHIPMENT_EVENTS_WANTED
         ):
             return ()
@@ -270,6 +273,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.SHIPMENT_CREATE
             | ConsumerName.CARRIER_INBOX_DECODE
             | ConsumerName.CARRIER_EVENT_MATCH
+            | ConsumerName.SHIPMENT_EVENT_APPLY
         ):
             return Local(consumer)
         case (

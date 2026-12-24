@@ -13,7 +13,7 @@ pages; until then the actor is this page, not a person.
 """
 
 import random
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
 from conventions_core.dates import nato_minute
@@ -24,6 +24,7 @@ from html_builder import (
     div,
     form,
     h1,
+    h2,
     p,
     strong,
     table,
@@ -48,7 +49,12 @@ from mor.shipments.flow import (
     book_again,
 )
 from mor.shipments.records import BookingState
-from mor.shipments.store import ShipmentSummary, recent_shipments
+from mor.shipments.store import (
+    DatedAhead,
+    ShipmentSummary,
+    carriers_dating_ahead,
+    recent_shipments,
+)
 from mor.web.forms import same_origin
 from mor.web.staff_layout import staff_page
 
@@ -63,8 +69,9 @@ async def page(
 ) -> Response:
     async with await connect(database_url, open_connection=open_connection) as conn:
         shipments = await recent_shipments(conn, SHOWN)
+        ahead = await carriers_dating_ahead(conn)
     note = request.query_params.get("note")
-    return HTMLResponse(render(shipments, note).markup)
+    return HTMLResponse(render(shipments, ahead, note).markup)
 
 
 def _back(note: str) -> Response:
@@ -180,7 +187,52 @@ def _table(shipments: list[ShipmentSummary]) -> Html:
     )
 
 
-def render(shipments: list[ShipmentSummary], note: str | None) -> Html:
+def _ahead(carriers: list[DatedAhead]) -> list[Child]:
+    if not carriers:
+        return []
+    rows: list[Child] = []
+    for carrier in carriers:
+        minutes = carrier.furthest // timedelta(minutes=1)
+        rows.append(
+            tr(
+                {},
+                td({}, carrier.carrier),
+                td({"class": "num"}, str(carrier.dated_ahead)),
+                td({"class": "num"}, str(carrier.events)),
+                td({"class": "num"}, f"{minutes // 60} h {minutes % 60} min"),
+            )
+        )
+    return [
+        h2({}, "Events dated in the future"),
+        p(
+            {"class": "muted"},
+            "These carriers dated events after we received them, which counts them"
+            " from when we did. Whole hours, on every event, mean we misread the"
+            " carrier's time zone.",
+        ),
+        div(
+            {"class": "scroll"},
+            table(
+                {"class": "data"},
+                thead(
+                    {},
+                    tr(
+                        {},
+                        th({}, "Carrier"),
+                        th({}, "Dated ahead"),
+                        th({}, "Events"),
+                        th({}, "Furthest"),
+                    ),
+                ),
+                tbody({}, rows),
+            ),
+        ),
+    ]
+
+
+def render(
+    shipments: list[ShipmentSummary], ahead: list[DatedAhead], note: str | None
+) -> Html:
     return staff_page(
         "Shipments",
         PAGE,
@@ -195,5 +247,6 @@ def render(shipments: list[ShipmentSummary], note: str | None) -> Html:
             " carrier that keeps no keys: check with the carrier first, as it"
             " may hold a label already.",
         ),
+        _ahead(ahead),
         _table(shipments),
     )

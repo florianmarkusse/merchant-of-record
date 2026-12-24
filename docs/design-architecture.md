@@ -587,7 +587,7 @@ Pickup is its own request and state.
 events, not of the order they arrived in:
 
 ```
-derive_status(events: frozenset[CarrierEvent]) -> ShipmentStatus
+derive_status(events: frozenset[ShipmentEvent]) -> TrackingStatus
 ```
 
 So duplicates and out-of-order delivery cannot corrupt it, and a webhook

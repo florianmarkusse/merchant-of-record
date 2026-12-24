@@ -1,0 +1,165 @@
+"""Where a parcel is, from what its carrier said (docs/plan-shipments.md §7).
+
+`shipment_event_apply` records each carrier event once, by the carrier's id,
+and derives the status from every event recorded for the shipment. The status
+depends on the set of events alone, so one that arrives late, twice or out of
+order changes nothing it should not, and a better rule can be run again over
+the same rows.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
+
+from mor.carriers.port import ShipmentEventKind
+from mor.db.connect import Connection
+from mor.messaging.facts import CarrierEventReceivedV1
+from mor.shipments.records import (
+    BookingState,
+    LockedShipment,
+    ShipmentEvent,
+    TrackingStatus,
+)
+from mor.shipments.store import insert_event, set_tracking_status, shipment_events
+
+
+def counted_at(event: ShipmentEvent) -> datetime:
+    """When we take an event to have happened: the carrier's date, but never
+    after we received it. A date ahead of its receipt is a mistake, most likely
+    ours in reading the carrier's time zone; the staff page counts them."""
+    return min(event.occurred_at, event.received_at)
+
+
+@dataclass(frozen=True, order=True, kw_only=True)
+class _Place:
+    """Where an event stands among a shipment's, compared field by field.
+
+    The carrier's own date breaks a tie of the counted ones: when all its dates
+    are hours ahead, the events of one page all count from its receipt, and
+    their own dates still say which came first. `step`, how far along its
+    journey the parcel was, breaks a tie of coarse carrier dates."""
+
+    counted_at: datetime
+    occurred_at: datetime
+    step: int
+
+
+def _step(kind: ShipmentEventKind) -> int:
+    match kind:
+        case ShipmentEventKind.OTHER:
+            return 0
+        case ShipmentEventKind.PICKED_UP:
+            return 1
+        case ShipmentEventKind.IN_TRANSIT:
+            return 2
+        case ShipmentEventKind.HELD_AT_CUSTOMS:
+            return 3
+        case ShipmentEventKind.CUSTOMS_RELEASED:
+            return 4
+        case ShipmentEventKind.DELIVERED:
+            return 5
+        # After the delivery it corrects: when both carry one date the delivery
+        # is void, which holds the merchant's money rather than releasing it.
+        case ShipmentEventKind.DELIVERY_WITHDRAWN:
+            return 6
+        case ShipmentEventKind.RETURNING:
+            return 7
+        case ShipmentEventKind.RETURNED:
+            return 8
+        case ShipmentEventKind.LOST:
+            return 9
+
+
+def _place(event: ShipmentEvent) -> _Place:
+    return _Place(
+        counted_at=counted_at(event),
+        occurred_at=event.occurred_at,
+        step=_step(event.kind),
+    )
+
+
+def _status_while_moving(kind: ShipmentEventKind) -> TrackingStatus | None:
+    """What an event says of a parcel still on its way: none for one that
+    ends the journey, and for a code we do not know."""
+    match kind:
+        case ShipmentEventKind.PICKED_UP:
+            return TrackingStatus.PICKED_UP
+        case (
+            ShipmentEventKind.IN_TRANSIT
+            | ShipmentEventKind.CUSTOMS_RELEASED
+            | ShipmentEventKind.DELIVERY_WITHDRAWN
+        ):
+            return TrackingStatus.IN_TRANSIT
+        case ShipmentEventKind.HELD_AT_CUSTOMS:
+            return TrackingStatus.HELD_AT_CUSTOMS
+        case ShipmentEventKind.RETURNING:
+            return TrackingStatus.RETURNING
+        case (
+            ShipmentEventKind.DELIVERED
+            | ShipmentEventKind.RETURNED
+            | ShipmentEventKind.LOST
+            | ShipmentEventKind.OTHER
+        ):
+            return None
+
+
+def _delivery_stands(events: frozenset[ShipmentEvent]) -> bool:
+    """Whether a delivery has no withdrawal after it."""
+    delivered: _Place | None = None
+    withdrawn: _Place | None = None
+    for event in events:
+        place = _place(event)
+        if event.kind == ShipmentEventKind.DELIVERED:
+            delivered = place if delivered is None else max(delivered, place)
+        if event.kind == ShipmentEventKind.DELIVERY_WITHDRAWN:
+            withdrawn = place if withdrawn is None else max(withdrawn, place)
+    if delivered is None:
+        return False
+    return withdrawn is None or delivered > withdrawn
+
+
+def derive_status(events: frozenset[ShipmentEvent]) -> TrackingStatus:
+    """A journey's end wins over any scan, whenever dated: returned, then a
+    delivery that stands, then lost (a lost parcel may turn up and be
+    delivered). Otherwise the latest event decides, so a second customs hold
+    shows after a release."""
+    kinds: set[ShipmentEventKind] = set()
+    for event in events:
+        kinds.add(event.kind)
+    if ShipmentEventKind.RETURNED in kinds:
+        return TrackingStatus.RETURNED
+    if _delivery_stands(events):
+        return TrackingStatus.DELIVERED
+    if ShipmentEventKind.LOST in kinds:
+        return TrackingStatus.LOST
+    status = TrackingStatus.NONE
+    latest: _Place | None = None
+    for event in events:
+        moving = _status_while_moving(event.kind)
+        place = _place(event)
+        if moving is not None and (latest is None or place > latest):
+            status = moving
+            latest = place
+    return status
+
+
+async def apply_event(
+    conn: Connection,
+    shipment: LockedShipment,
+    received: CarrierEventReceivedV1,
+    now: datetime,
+) -> ConsumerOutcome:
+    """Consumer `shipment_event_apply`: record the event, then derive the
+    status from all of them. The lock makes two events applied at once see each
+    other: without it each derives from its own, and the last one written
+    stands."""
+    # Events are matched to labelled shipments only (mor.shipments.inbound), and
+    # one stays labelled.
+    assert shipment.booking_state == BookingState.LABELLED
+    if not await insert_event(conn, received):
+        return Stale()
+    status = derive_status(frozenset(await shipment_events(conn, shipment.id)))
+    if status != shipment.tracking_status:
+        await set_tracking_status(conn, shipment, status, now)
+    return Applied()

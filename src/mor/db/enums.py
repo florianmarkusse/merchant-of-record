@@ -27,7 +27,7 @@ from psycopg.types.enum import EnumInfo, register_enum
 
 from mor.audit import ActorKind
 from mor.bank.port import BankProvider
-from mor.carriers.port import Incoterm
+from mor.carriers.port import Incoterm, ShipmentEventKind
 from mor.carriers.records import (
     CarrierProvider,
     CarrierTrackingMode,
@@ -184,6 +184,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("settlement_reconciliation", Reconciliation),
     DatabaseEnum("shipment_booking_state", BookingState),
     DatabaseEnum("shipment_document_kind", DocumentKind),
+    DatabaseEnum("shipment_event_kind", ShipmentEventKind),
     DatabaseEnum("shipment_failure", ShipmentFailure),
     DatabaseEnum("shipment_tracking_status", TrackingStatus),
     DatabaseEnum("shipping_price_state", PriceState),

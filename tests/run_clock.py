@@ -24,7 +24,8 @@ from mor.messaging.facts import MessageType
 
 __all__ = [
     "AHEAD",
-    "AHEAD_FACTS",
+    "CARRIER_DATES",
+    "CARRIER_DATE_FACTS",
     "GIVEN",
     "RUN_START",
     "WHOLE_DAYS",
@@ -34,14 +35,19 @@ __all__ = [
     "stored_moments",
 ]
 
-# Set from the run's clock to a moment after it: deadlines and promises, and
-# the carrier fake's events, two hours apart from the label on, whenever a
-# test releases them, with the one fact that carries them (docs/plan-shipments.md
-# §7 says what becomes of that).
-AHEAD_FACTS = frozenset({MessageType.CARRIER_EVENT_RECEIVED})
-AHEAD = frozenset(
+# Where a carrier's date goes, which lies after the run only when the run had
+# the carrier date events ahead (`dated_ahead`, docs/plan-shipments.md §3).
+CARRIER_DATES = frozenset(
     {
         "fake_vendor.carrier_track_event.occurred_at",
+        "public.shipment_event.occurred_at",
+    }
+)
+CARRIER_DATE_FACTS = frozenset({MessageType.CARRIER_EVENT_RECEIVED})
+
+# Set from the run's clock to a moment after it: deadlines and promises.
+AHEAD = frozenset(
+    {
         "fake_vendor.psp_fake_payment.qr_expires_at",
         "fake_vendor.psp_fake_settlement_batch.reconciled_at",
         "public.checkout_session.expires_at",
@@ -91,15 +97,18 @@ async def stored_moments(conn: Connection) -> list[Moments]:
     return await stored_moments_async(conn)
 
 
-async def check_moments(conn: Connection, first: datetime, last: datetime) -> None:
+async def check_moments(
+    conn: Connection, first: datetime, last: datetime, *, dated_ahead: bool = False
+) -> None:
     """Every moment stored lies within the run, from `first` to `last`. A
-    date is some place's local one, so it may be a day off in UTC."""
+    date is some place's local one, so it may be a day off in UTC.
+    `dated_ahead`: the carrier dated events ahead in this run."""
     assert_moments_in_run(
         await stored_moments_async(conn),
         first,
         last,
-        ahead=AHEAD,
-        ahead_facts=AHEAD_FACTS,
+        ahead=AHEAD | CARRIER_DATES if dated_ahead else AHEAD,
+        ahead_facts=CARRIER_DATE_FACTS if dated_ahead else frozenset(),
         whole_days=WHOLE_DAYS,
         given=GIVEN,
     )

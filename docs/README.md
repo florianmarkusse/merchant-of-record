@@ -32,14 +32,14 @@ Slice 5 is done, 6a is built and 6b is being built.
 
 Beside the slices: **the shared conventions** (`plan-conventions.md`), of
 which only the close-out is left, after 6c and `plan-row-order-complete.md`.
-What had to come before 6b step 3 is done: every race but echo's is on the
-scheduler for parallel runs (`design-replay.md`) or pinned.
+Every race but echo's is on the scheduler for parallel runs
+(`design-replay.md`) or pinned.
 
 The **concurrent flow runs** (`design-architecture.md` §10, layer 3,
 `tests/concurrent/`) are built, each with its soak target. They show what
 the serial fuzzers cannot: a missing lock, a step reading rows it does not
 lock, a deadlock, a webhook landing inside a worker's step. So the next step is
-6b step 3 (`plan-shipments.md`).
+6b step 4 (`plan-shipments.md`).
 
 Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
@@ -47,10 +47,9 @@ designed first where it adds tables or message shapes:
 6. Shipments against the fake carrier in every mode
    (`plan-shipments.md`, Steps): 6a, what checkout refuses and booking a
    label on `order_paid`, is built; 6b, tracking and milestones, is
-   being built (its eight steps are in `plan-shipments.md`; steps 1
-   and 2, the fake's tracking and the carrier inbox, are done; step 3,
-   events and `derive_status`, is next, its starting context and the open status rule in `plan-shipments.md`,
-   step 3 and §7);
+   being built (its nine steps are in `plan-shipments.md`; steps 1 to 3,
+   the fake's tracking, the carrier inbox and the status from its events, are
+   done; step 4, milestones, is next);
    then 6c, the echo flow
    retired, and with it the echo ignores of the `typed-ids` ast-grep
    rule.

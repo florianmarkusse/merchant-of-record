@@ -4,7 +4,7 @@ Persistence functions take the connection first and never commit."""
 
 import random
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from postgresql_kit.rows import has_row, one_row
@@ -31,6 +31,7 @@ from mor.ids import (
     TrackingNumber,
     new_uuid7,
 )
+from mor.messaging.facts import CarrierEventReceivedV1
 from mor.messaging.guard import VendorRequestState
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -40,6 +41,7 @@ from mor.shipments.records import (
     DocumentKind,
     LockedShipment,
     Shipment,
+    ShipmentEvent,
     ShipmentFailure,
     TrackingStatus,
 )
@@ -319,6 +321,63 @@ async def set_booking(
     )
 
 
+# --- what the carrier said ------------------------------------------------
+
+
+async def insert_event(conn: Connection, received: CarrierEventReceivedV1) -> bool:
+    """The event, once by the carrier's id: false when it is recorded
+    already. It was received when the bytes that brought it were."""
+    return await has_row(
+        conn,
+        """
+        INSERT INTO shipment_event
+          (shipment_id, carrier_event_id, kind, carrier_code, occurred_at,
+           received_at, inbox_id)
+        SELECT %(shipment_id)s, %(carrier_event_id)s, %(kind)s, %(carrier_code)s,
+               %(occurred_at)s, i.received_at, i.id
+        FROM carrier_inbox i WHERE i.id = %(inbox_id)s
+        ON CONFLICT (shipment_id, carrier_event_id) DO NOTHING
+        RETURNING carrier_event_id
+        """,
+        {
+            "shipment_id": received.shipment_id,
+            "carrier_event_id": received.carrier_event_id,
+            "kind": received.kind,
+            "carrier_code": received.carrier_code,
+            "occurred_at": received.occurred_at,
+            "inbox_id": received.inbox_id,
+        },
+    )
+
+
+async def shipment_events(
+    conn: Connection, shipment_id: ShipmentId
+) -> list[ShipmentEvent]:
+    """Every event recorded for the shipment, by the carrier's id."""
+    async with conn.cursor(row_factory=class_row(ShipmentEvent)) as cur:
+        await cur.execute(
+            """
+            SELECT carrier_event_id, kind, occurred_at, received_at
+            FROM shipment_event WHERE shipment_id = %(shipment_id)s
+            ORDER BY carrier_event_id
+            """,
+            {"shipment_id": shipment_id},
+        )
+        return await cur.fetchall()
+
+
+async def set_tracking_status(
+    conn: Connection, shipment: LockedShipment, status: TrackingStatus, now: datetime
+) -> None:
+    await conn.execute(
+        """
+        UPDATE shipment SET tracking_status = %(status)s, updated_at = %(now)s
+        WHERE id = %(id)s
+        """,
+        {"status": status, "now": now, "id": shipment.id},
+    )
+
+
 async def store_documents(
     conn: Connection, shipment_id: ShipmentId, label: Label, now: datetime
 ) -> None:
@@ -521,5 +580,35 @@ async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary
                      s.created_at DESC, s.id DESC
             """,
             {"limit": limit},
+        )
+        return await cur.fetchall()
+
+
+@dataclass(frozen=True, kw_only=True)
+class DatedAhead:
+    """A carrier whose events were dated after we received them."""
+
+    carrier: CarrierCode
+    events: int
+    dated_ahead: int
+    furthest: timedelta
+
+
+async def carriers_dating_ahead(conn: Connection) -> list[DatedAhead]:
+    """Each such carrier, with how many of its events and by how much: whole
+    hours on all of them mean we misread its time zone."""
+    async with conn.cursor(row_factory=class_row(DatedAhead)) as cur:
+        await cur.execute(
+            """
+            SELECT s.carrier, count(*)::int AS events,
+                   (count(*) FILTER (WHERE e.occurred_at > e.received_at))::int
+                     AS dated_ahead,
+                   max(e.occurred_at - e.received_at) AS furthest
+            FROM shipment_event e
+            JOIN shipment s ON s.id = e.shipment_id
+            GROUP BY s.carrier
+            HAVING max(e.occurred_at - e.received_at) > interval '0'
+            ORDER BY s.carrier
+            """
         )
         return await cur.fetchall()
