@@ -4,13 +4,17 @@
 
 6a and steps 1 to 8 of 6b (the fake's tracking, the carrier inbox, the status
 from its events, its milestones, polling, the return window, tracking on the
-pages, and the fuzzers' checks) are on `main`; nothing is deployed. The local `mor_dev` and
-`mor_sandbox` have migration 0043 and market data with the return window.
+pages, and the fuzzers' checks) are on `main`; nothing is deployed. The local
+`mor_dev` and `mor_sandbox` have migration 0043 and market data with the return
+window.
 **Next: step 9, whose design is confirmed with the user before it is built.** 6c
 does not wait for it.
 
-- **To decide with the user:** step 9 is a proposal.
+- **To decide with the user:** step 9's design; it blocks step 9 only. Also
+  whether the staff tables get styles: their classes `data` and `scroll` have
+  none in `static/css/staff.css` (shipments, settlement, bank).
 - **Check before starting:** the first soak on a commit with polling
+  (96e5667 or later; the one of 24-Dec-2026 21:57 UTC ran on 22b9c40, before it)
   (`~/.local/state/soak/mor/logs`): `shipment-flow`, `shipment-runs` and
   `properties` pass within their guards, and "crash in shipment_event_apply", "met
   again: shipment_event_apply", "an event dated ahead", "shipment_delivery_withdrawn",
@@ -33,8 +37,14 @@ does not wait for it.
   (`a_polled_label_booked_is_met_again`, `tests/shipments/test_polling.py`).
   A migration's backfill is tried on the rows a tracking test leaves in the
   checkout's `mor_test`: in one transaction, undo the migration, run its file,
-  compare with what the code wrote, roll back. Run `agent_hook.py ruff` before the
-  full checks, which stop at its first finding, before pytest.
+  compare with what the code wrote, roll back. Run `uv run ruff format`, then
+  `agent_hook.py ruff`, `scan` and `project-shape` before the full checks, which
+  stop at the first finding, before pytest. The browser suite is not in them: `uv
+  run pytest tests_browser` runs beside them, as it has its own database.
+- **Time in tests and in the worker:** `drain` (`tests/payments/support.py`) moves
+  the clock on by 2 minutes, so a test reads `setup.clock[0]` again after it. The
+  worker's batch shares one `now`, so rows it writes tie on their time and an
+  order by it needs more than that.
 - **What a new consumer or query meets in the checks:** a function that sends
   facts is listed in `tests/test_coverage_ledger.py`, and a fuzzer's query that
   joins several tables orders by a unique key of each
@@ -145,7 +155,8 @@ Tier: heavy — a person's correction is a new table and a rule over
 `derive_status`, before slice 9 releases money on `delivered`.
 
 No rule fits every carrier, so a wrong status must be easy to look into and to
-put right. The design is confirmed before it is built:
+put right. The design is confirmed before it is built. It builds on the staff list
+(`mor.web.staff_shipments`) and `tests/web/test_tracking_pages.py`:
 - The staff page of one shipment: every event with the carrier's code, its own
   date, when we received it, and the stored bytes it came from.
 - A person's correction: a record of its own, append-only, with who and why.
@@ -156,6 +167,10 @@ put right. The design is confirmed before it is built:
 - What a correction does to polling: `returned` and the window's close end it for
   good (`next_poll`), and "Poll again" takes only a `stopped` shipment, so one
   corrected away from either is never asked about again unless this says so.
+- What a milestone a correction reaches is dated by: `shipment_milestone` names a
+  carrier event by a foreign key, and `reached_milestones` takes both its date
+  and its order from that event, which a person's correction does not have. The
+  order page and the API show what comes of it.
 
 ### 6c. The echo flow retired
 Tier: standard — removal that the plan fully designs; about 2,600 lines go, so
