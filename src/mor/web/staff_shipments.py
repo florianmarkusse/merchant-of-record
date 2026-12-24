@@ -1,10 +1,12 @@
 """The staff Shipments page (docs/plan-shipments.md §6): every paid
 order's shipment, those waiting on a person first. A shipment whose label
 failed, or whose booking was lost on a carrier that promises nothing
-about a resend, can be booked again: the next request to the carrier.
+about a resend, can be booked again: the next request to the carrier. One
+whose polling stopped for want of news can be polled again.
 
     GET  /staff/shipments                      the list
     POST /staff/shipments/{shipment_id}/book   book again
+    POST /staff/shipments/{shipment_id}/poll   poll again
 
 Correcting the merchant's data waits for the merchant surfaces; until then
 it is fixed with the carrier and the merchant by hand, then booked again.
@@ -48,7 +50,8 @@ from mor.shipments.flow import (
     NotRetryableReason,
     book_again,
 )
-from mor.shipments.records import BookingState
+from mor.shipments.polling import PolledAgain, PollingNotStopped, poll_again
+from mor.shipments.records import BookingState, PollingState
 from mor.shipments.store import (
     DatedAhead,
     ShipmentSummary,
@@ -102,6 +105,30 @@ async def book(
                 return _back(f"not booked again: {_not_retryable(reason)}")
 
 
+async def poll(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    shipment_id = parse_shipment_id(request.path_params["shipment_id"])
+    if shipment_id is None:
+        return Response("no such shipment", status_code=404)
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        polled = await poll_again(conn, shipment_id, PERSON, now, rng)
+        match polled:
+            case PolledAgain():
+                return _back(f"{shipment_public_id(shipment_id)} is polled again")
+            case PollingNotStopped():
+                return _back("not polled again: its polling has not stopped")
+
+
 def _not_retryable(reason: NotRetryableReason) -> str:
     match reason:
         case "not_stuck":
@@ -125,7 +152,20 @@ def _action(shipment: ShipmentSummary) -> Html | None:
                 },
                 button({"type": "submit"}, "Book again"),
             )
-        case BookingState.BOOKING | BookingState.DEDUPLICATING | BookingState.LABELLED:
+        case BookingState.BOOKING | BookingState.DEDUPLICATING:
+            return None
+        case BookingState.LABELLED:
+            pass
+    match shipment.polling_state:
+        case PollingState.STOPPED:
+            return form(
+                {
+                    "method": "post",
+                    "action": f"{PAGE}/{shipment_public_id(shipment.id)}/poll",
+                },
+                button({"type": "submit"}, "Poll again"),
+            )
+        case PollingState.NOT_POLLED | PollingState.POLLING | PollingState.OVER:
             return None
 
 
@@ -135,6 +175,8 @@ def _why(shipment: ShipmentSummary) -> str:
         parts.append(shipment.failure.value)
     if shipment.detail is not None:
         parts.append(shipment.detail)
+    if shipment.polling_state == PollingState.STOPPED:
+        parts.append("no news from the carrier for long, no longer polled")
     return ": ".join(parts)
 
 
@@ -245,7 +287,9 @@ def render(
             f" the newest {SHOWN}. Book again sends the next request to the"
             " carrier. A shipment that needs a person lost its answer on a"
             " carrier that keeps no keys: check with the carrier first, as it"
-            " may hold a label already.",
+            " may hold a label already. A parcel its carrier has said nothing"
+            " new about for long is no longer polled: ask the carrier where it"
+            " is, then poll it again.",
         ),
         _ahead(ahead),
         _table(shipments),

@@ -44,6 +44,8 @@ class ConsumerName(StrEnum):
     CARRIER_INBOX_DECODE = "carrier_inbox_decode"
     CARRIER_EVENT_MATCH = "carrier_event_match"
     SHIPMENT_EVENT_APPLY = "shipment_event_apply"
+    SHIPMENT_TRACKING_START = "shipment_tracking_start"
+    CARRIER_POLL = "carrier_poll"
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
@@ -72,6 +74,7 @@ type LocalConsumer = Literal[
     ConsumerName.CARRIER_INBOX_DECODE,
     ConsumerName.CARRIER_EVENT_MATCH,
     ConsumerName.SHIPMENT_EVENT_APPLY,
+    ConsumerName.SHIPMENT_TRACKING_START,
 ]
 type EffectConsumer = Literal[
     ConsumerName.ECHO_SEND,
@@ -87,6 +90,7 @@ type EffectConsumer = Literal[
     ConsumerName.PSP_SETTLEMENT_FETCH,
     ConsumerName.BANK_STATEMENT_FETCH,
     ConsumerName.CARRIER_BOOK,
+    ConsumerName.CARRIER_POLL,
 ]
 
 
@@ -214,8 +218,15 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.CARRIER_INBOX_DECODE,)
         # An event may name a label before we know it is ours: the stored
         # event and the label each run the match (docs/plan-shipments.md §7).
-        case MessageType.CARRIER_EVENT_UNMATCHED | MessageType.SHIPMENT_LABEL_BOOKED:
+        case MessageType.CARRIER_EVENT_UNMATCHED:
             return (ConsumerName.CARRIER_EVENT_MATCH,)
+        case MessageType.SHIPMENT_LABEL_BOOKED:
+            return (
+                ConsumerName.CARRIER_EVENT_MATCH,
+                ConsumerName.SHIPMENT_TRACKING_START,
+            )
+        case MessageType.SHIPMENT_POLL_DUE | MessageType.SHIPMENT_EVENTS_WANTED:
+            return (ConsumerName.CARRIER_POLL,)
         case MessageType.CARRIER_EVENT_RECEIVED:
             return (ConsumerName.SHIPMENT_EVENT_APPLY,)
         case (
@@ -241,9 +252,6 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             # the staff page.
             | MessageType.SHIPMENT_LABEL_FAILED
             | MessageType.SHIPMENT_NEEDS_PERSON
-            # A record until its consumer comes: fetching a shipment's
-            # events (6b step 5).
-            | MessageType.SHIPMENT_EVENTS_WANTED
             # Records for now: the payout (slice 9) consumes the delivery ones,
             # merchant webhooks and emails the rest.
             | MessageType.SHIPMENT_PICKED_UP
@@ -283,6 +291,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.CARRIER_INBOX_DECODE
             | ConsumerName.CARRIER_EVENT_MATCH
             | ConsumerName.SHIPMENT_EVENT_APPLY
+            | ConsumerName.SHIPMENT_TRACKING_START
         ):
             return Local(consumer)
         case (
@@ -299,5 +308,6 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.PSP_SETTLEMENT_FETCH
             | ConsumerName.BANK_STATEMENT_FETCH
             | ConsumerName.CARRIER_BOOK
+            | ConsumerName.CARRIER_POLL
         ):
             return Effect(consumer)

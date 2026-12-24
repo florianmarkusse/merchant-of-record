@@ -164,7 +164,7 @@ What time is still used for, and only for:
 | Use | Kind | How |
 |---|---|---|
 | Retry a failed call later | trigger | `not_before` on the delivery (§5) |
-| Poll tracking; fetch reports | trigger | a scheduled fact (`tracking_poll_due`) |
+| Poll tracking; fetch reports | trigger | a scheduled fact (`shipment_poll_due`) |
 | Quote validity, return window, payout delay | business fact | stored on the record, compared under the row lock; a scheduled fact (`payout_delay_passed`) starts the step |
 | HTTP client timeout | gives up waiting | the result is `OutcomeUnknown`, a value; it decides nothing |
 

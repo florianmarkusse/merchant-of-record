@@ -215,7 +215,7 @@ def test_a_badly_signed_push_is_refused_and_redelivered_later(
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
 
-def test_a_thin_push_asks_for_the_shipments_events(database_url: str) -> None:
+def test_a_thin_push_fetches_the_shipments_events(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_THIN)
         shipment = await labelled_shipment(setup)
@@ -228,7 +228,9 @@ def test_a_thin_push_asks_for_the_shipments_events(database_url: str) -> None:
         await drain(setup)
         wanted = await _facts(setup, MessageType.SHIPMENT_EVENTS_WANTED)
         assert wanted == [ShipmentEventsWantedV1(shipment_id=shipment.id)]
-        assert await _received(setup) == []
+        received = await _received(setup)
+        assert len(received) == 1
+        assert received[0].kind == ShipmentEventKind.PICKED_UP
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 

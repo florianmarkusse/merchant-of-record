@@ -1,0 +1,258 @@
+"""What the shipment fuzzers check about polling (docs/plan-shipments.md §7).
+The times are written out again here, never read from the code under test.
+
+After every action: a polled shipment has one poll due, the last of its
+numbers, each of which was used once; any other has none. The poll due comes no
+later than its quiet time allows. A shipment whose polling is over is returned,
+or was polled at or after its return window's close; a stopped one was polled
+when its carrier had said nothing for 45 days. A shipment of a carrier that
+pushes is never polled, and a polling carrier's label is once its start ran.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from postgresql_kit.rows import fetch_all
+
+from mor.carriers.records import CarrierTrackingMode
+from mor.db.connect import Connection
+from mor.ids import ShipmentId, TrackingNumber
+from mor.shipments.records import PollingState, TrackingStatus
+
+
+# The fuzzed accounts' own interval: long, so that a run of months has few polls.
+POLL_INTERVAL = timedelta(hours=6)
+# Time that passes while a carrier is polled: within each row of the table
+# (docs/plan-shipments.md §7, Polling), and past its end.
+PASSING = (
+    timedelta(hours=6),
+    timedelta(hours=6),
+    timedelta(days=1),
+    timedelta(days=4),
+    timedelta(days=15),
+    timedelta(days=46),
+)
+POLLING_REACHED = (
+    "polled until returned",
+    "polled until the return window closed",
+    "stopped for want of news",
+    "polled again",
+    "a withdrawal found by the last look",
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Followed:
+    id: ShipmentId
+    tracking_mode: CarrierTrackingMode
+    tracking_status: TrackingStatus
+    return_window_ends_at: datetime | None
+    polling_state: PollingState
+    polling_since: datetime | None
+    poll_number: int
+    started: bool  # its shipment_tracking_start ran
+    last_event_at: datetime | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Poll:
+    shipment_id: ShipmentId
+    number: int
+    created_at: datetime
+    not_before: datetime
+    attempts: int
+    handled_at: datetime | None
+
+
+def _longest_wait(quiet: timedelta) -> timedelta:
+    if quiet < timedelta(days=3):
+        return timedelta(hours=6)
+    if quiet < timedelta(days=14):
+        return timedelta(hours=12)
+    return timedelta(days=1)
+
+
+def _last_news(shipment: _Followed) -> datetime:
+    assert shipment.polling_since is not None, shipment
+    if shipment.last_event_at is None:
+        return shipment.polling_since
+    return max(shipment.polling_since, shipment.last_event_at)
+
+
+async def _followed(conn: Connection) -> list[_Followed]:
+    return await fetch_all(
+        conn,
+        """
+        SELECT s.id, a.tracking_mode, s.tracking_status, s.return_window_ends_at,
+               s.polling_state, s.polling_since, s.poll_number,
+               EXISTS (
+                 SELECT 1 FROM outbox o
+                 JOIN outbox_delivery d ON d.message_id = o.id
+                 WHERE o.aggregate_id = s.id
+                   AND d.consumer = 'shipment_tracking_start'
+                   AND d.handled_at IS NOT NULL) AS started,
+               (SELECT max(e.received_at) FROM shipment_event e
+                WHERE e.shipment_id = s.id) AS last_event_at
+        FROM shipment s
+        JOIN carrier_account a ON a.id = s.carrier_account_id
+        ORDER BY s.id, a.id
+        """,
+        {},
+        _Followed,
+    )
+
+
+async def _polls(conn: Connection) -> dict[ShipmentId, list[_Poll]]:
+    """Every poll scheduled, by shipment, in the order they were."""
+    polls = await fetch_all(
+        conn,
+        """
+        SELECT o.aggregate_id AS shipment_id, (o.payload->>'number')::int AS number,
+               o.created_at, d.not_before, d.attempts, d.handled_at
+        FROM outbox o
+        JOIN outbox_delivery d ON d.message_id = o.id
+        WHERE o.message_type = 'shipment_poll_due'
+        ORDER BY o.seq, d.message_id, d.consumer
+        """,
+        {},
+        _Poll,
+    )
+    by_shipment: dict[ShipmentId, list[_Poll]] = {}
+    for poll in polls:
+        by_shipment.setdefault(poll.shipment_id, []).append(poll)
+    return by_shipment
+
+
+def _check_due(shipment: _Followed, poll: _Poll) -> None:
+    """The poll due is the shipment's last, and not too late."""
+    assert poll.number == shipment.poll_number, (shipment, poll)
+    if poll.attempts:
+        return  # deferred by a failed fetch, to its retry
+    wait = poll.not_before - poll.created_at
+    if poll.created_at == shipment.polling_since:
+        assert wait <= timedelta(hours=6), (shipment, poll)
+        return
+    assert wait > timedelta(), f"polled without a pause: {shipment}, {poll}"
+    quiet = max(poll.created_at - _last_news(shipment), timedelta())
+    assert wait <= _longest_wait(quiet), (shipment, poll)
+
+
+async def check_polling(conn: Connection) -> None:
+    polls = await _polls(conn)
+    for shipment in await _followed(conn):
+        scheduled = polls.get(shipment.id, [])
+        numbers: list[int] = []
+        due: list[_Poll] = []
+        looked_at: datetime | None = None
+        for poll in scheduled:
+            numbers.append(poll.number)
+            if poll.handled_at is None:
+                due.append(poll)
+            else:
+                looked_at = poll.handled_at
+        assert numbers == list(range(1, shipment.poll_number + 1)), (shipment, numbers)
+        match shipment.polling_state:
+            case PollingState.NOT_POLLED:
+                assert scheduled == [], (shipment, scheduled)
+                polled = shipment.tracking_mode == CarrierTrackingMode.POLL
+                assert not (polled and shipment.started), f"never polled: {shipment}"
+                continue
+            case PollingState.POLLING:
+                assert len(due) == 1, (shipment, due)
+                _check_due(shipment, due[0])
+            case PollingState.OVER:
+                assert due == [], (shipment, due)
+                assert looked_at is not None, shipment
+                closes_at = shipment.return_window_ends_at
+                assert shipment.tracking_status == TrackingStatus.RETURNED or (
+                    closes_at is not None and closes_at <= looked_at
+                ), f"over too soon, at {looked_at}: {shipment}"
+            case PollingState.STOPPED:
+                assert due == [], (shipment, due)
+                assert looked_at is not None, shipment
+                assert shipment.return_window_ends_at is None, shipment
+                quiet = looked_at - _last_news(shipment)
+                assert quiet >= timedelta(days=45), (shipment, looked_at)
+        assert shipment.tracking_mode == CarrierTrackingMode.POLL, shipment
+
+
+async def check_polling_ended(conn: Connection) -> None:
+    """After a drain of months with nothing new: no carrier is asked for
+    ever."""
+    for shipment in await _followed(conn):
+        assert shipment.polling_state != PollingState.POLLING, shipment
+
+
+async def stopped(conn: Connection) -> list[ShipmentId]:
+    """The shipments a person may poll again, in the order they were made."""
+    found: list[ShipmentId] = []
+    for shipment in await _followed(conn):
+        if shipment.polling_state == PollingState.STOPPED:
+            found.append(shipment.id)
+    return found
+
+
+@dataclass(frozen=True, kw_only=True)
+class Delivering:
+    """A polled parcel on its way whose delivery the carrier will withdraw."""
+
+    id: ShipmentId
+    tracking_number: TrackingNumber
+
+
+async def delivering_to_withdraw(conn: Connection) -> list[Delivering]:
+    """Those the fake said nothing about yet beyond the scans before the
+    delivery."""
+    return await fetch_all(
+        conn,
+        """
+        SELECT s.id, s.tracking_number
+        FROM shipment s
+        JOIN fake_vendor.carrier_shipment c ON c.tracking_number = s.tracking_number
+        WHERE s.polling_state = 'polling' AND c.script = 'withdrawn'
+          AND NOT EXISTS (SELECT 1 FROM fake_vendor.carrier_track_event e
+                          WHERE e.tracking_number = s.tracking_number AND e.step >= 2)
+        ORDER BY s.id, c.tracking_number
+        """,
+        {},
+        Delivering,
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Withdrawal:
+    shipment_id: ShipmentId
+
+
+async def polling_reached(conn: Connection) -> set[str]:
+    """The polling milestones the rows show."""
+    reached: set[str] = set()
+    for shipment in await _followed(conn):
+        match shipment.polling_state:
+            case PollingState.NOT_POLLED | PollingState.POLLING:
+                pass
+            case PollingState.OVER:
+                if shipment.tracking_status == TrackingStatus.RETURNED:
+                    reached.add("polled until returned")
+                else:
+                    reached.add("polled until the return window closed")
+            case PollingState.STOPPED:
+                reached.add("stopped for want of news")
+    late = await fetch_all(
+        conn,
+        """
+        SELECT w.shipment_id
+        FROM shipment_event w
+        WHERE w.kind = 'delivery_withdrawn' AND EXISTS (
+          SELECT 1 FROM shipment_event d
+          WHERE d.shipment_id = w.shipment_id AND d.kind = 'delivered'
+            AND least(d.occurred_at, d.received_at) + interval '360 hours'
+                <= w.received_at)
+        ORDER BY w.shipment_id, w.carrier_event_id
+        """,
+        {},
+        _Withdrawal,
+    )
+    if late:
+        reached.add("a withdrawal found by the last look")
+    return reached

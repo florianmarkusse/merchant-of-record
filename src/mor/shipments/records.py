@@ -48,6 +48,16 @@ class TrackingStatus(StrEnum):
     LOST = "lost"
 
 
+class PollingState(StrEnum):
+    """Matches `shipment_polling_state`: whether we fetch the shipment's
+    events on a schedule (`mor.shipments.polling`)."""
+
+    NOT_POLLED = "not_polled"  # no label yet, or its carrier pushes
+    POLLING = "polling"  # the poll of `poll_number` is due, now or later
+    OVER = "over"  # nothing the carrier may still say changes anything
+    STOPPED = "stopped"  # no news for long: a person looks into it
+
+
 class ShipmentMilestone(StrEnum):
     """Matches `shipment_milestone_kind`: what a change of the tracking status
     may reach (`mor.shipments.tracking.milestones_reached`)."""
@@ -107,6 +117,9 @@ class Shipment:
     detail: str | None
     tracking_status: TrackingStatus
     return_window_ends_at: datetime | None  # none: no delivery stands
+    polling_state: PollingState
+    polling_since: datetime | None  # when polling started, or started again
+    poll_number: int  # the last poll scheduled
     tracking_number: TrackingNumber | None
     export_declaration_no: ExportDeclarationNo | None
     created_at: datetime

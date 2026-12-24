@@ -30,7 +30,12 @@ from mor.ids import (
 )
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.vendor_failures import CallFailure, UndecodableBody
+from mor.vendor_failures import (
+    CallFailure,
+    OutcomeUnknown,
+    Unavailable,
+    UndecodableBody,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -211,6 +216,17 @@ class CarrierEvent:
     kind: ShipmentEventKind
     carrier_code: str  # as the carrier names it
     occurred_at: datetime
+
+
+@dataclass(frozen=True)
+class Page:
+    """A fetched page of a label's events, stored raw like a webhook."""
+
+    body: bytes
+
+
+# A read, so asking again is always safe.
+type FetchResult = Page | Unavailable | OutcomeUnknown
 
 
 @dataclass(frozen=True)

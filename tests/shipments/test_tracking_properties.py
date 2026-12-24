@@ -11,6 +11,13 @@ from mor.carriers.dev_client import EVENT_KINDS
 from mor.carriers.port import ShipmentEventKind
 from mor.dev_vendors.carrier import SCRIPTS, Script
 from mor.ids import CarrierEventId
+from mor.shipments.polling import (
+    PollAt,
+    Polled,
+    PollingOver,
+    PollingStopped,
+    next_poll,
+)
 from mor.shipments.records import ShipmentEvent, ShipmentMilestone, TrackingStatus
 from mor.shipments.tracking import (
     counted_at,
@@ -319,3 +326,42 @@ def test_a_withdrawal_that_comes_after_the_next_delivery_reaches_nothing() -> No
 def test_a_scan_that_comes_late_reaches_nothing() -> None:
     picked_up, delivered = _hourly([KIND.PICKED_UP, KIND.DELIVERED])
     assert _milestones([delivered, picked_up]) == [MILESTONE.DELIVERED]
+
+
+@given(
+    interval=strategies.integers(1, 72).map(lambda hours: HOUR * hours),
+    window=strategies.none() | strategies.integers(1, 100 * 24),
+)
+def test_the_polls_of_a_silent_parcel_come_to_an_end(
+    interval: timedelta, window: int | None
+) -> None:
+    """However long the account's interval: each poll is later than the one
+    before, and the last is at the return window's close, or, without one, once
+    45 days passed."""
+    closes_at = None if window is None else RUN_START + HOUR * window
+    now = RUN_START
+    while True:
+        following = next_poll(
+            Polled(
+                status=STATUS.IN_TRANSIT if closes_at is None else STATUS.DELIVERED,
+                return_window_ends_at=closes_at,
+                last_news_at=RUN_START,
+                has_news=False,
+                interval=interval,
+            ),
+            now,
+        )
+        match following:
+            case PollAt(moment=moment):
+                assert now < moment <= now + max(interval, timedelta(days=1))
+                now = moment
+            case PollingOver():
+                assert now == closes_at
+                return
+            case PollingStopped():
+                assert closes_at is None
+                quiet = timedelta(days=45)
+                assert (
+                    quiet <= now - RUN_START < quiet + max(interval, timedelta(days=1))
+                )
+                return

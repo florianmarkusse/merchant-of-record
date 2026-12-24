@@ -32,6 +32,7 @@ class _AccountRow:
     price_expiry: PriceExpiry
     book_guard: DuplicateGuard
     tracking_mode: CarrierTrackingMode
+    poll_interval_s: int
     webhook_secret: str
 
 
@@ -47,6 +48,7 @@ def _account(row: _AccountRow) -> CarrierAccount:
         price_expiry=row.price_expiry,
         book_guard=row.book_guard,
         tracking_mode=row.tracking_mode,
+        poll_interval=timedelta(seconds=row.poll_interval_s),
         webhook_secret=row.webhook_secret,
     )
 
@@ -100,7 +102,7 @@ async def create_carrier_account(
 
 _ACCOUNT_COLUMNS = """
 id, carrier, provider, kind, base_url, timeout_ms, price_valid_for_s,
-price_expiry, book_guard, tracking_mode, webhook_secret
+price_expiry, book_guard, tracking_mode, poll_interval_s, webhook_secret
 """
 
 

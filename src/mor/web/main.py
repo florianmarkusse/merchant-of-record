@@ -219,6 +219,11 @@ def make_app(
             request, url, open_connection, clock(), make_rng()
         )
 
+    async def staff_poll_again(request: Request) -> Response:
+        return await staff_shipments.poll(
+            request, url, open_connection, clock(), make_rng()
+        )
+
     routes: list[BaseRoute] = [
         Route("/webhooks/echo/{account_id}", echo_webhook, methods=["POST"]),
         Route("/webhooks/psp/{account_id}", psp_webhook, methods=["POST"]),
@@ -302,6 +307,11 @@ def make_app(
                 Route(
                     "/staff/shipments/{shipment_id}/book",
                     staff_book_again,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/shipments/{shipment_id}/poll",
+                    staff_poll_again,
                     methods=["POST"],
                 ),
                 Route("/staff/bank", staff_bank_accounts, methods=["GET"]),

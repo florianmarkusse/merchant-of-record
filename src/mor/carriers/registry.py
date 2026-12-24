@@ -10,6 +10,7 @@ from mor.carriers.port import (
     BookResult,
     CancelResult,
     CarrierEvent,
+    FetchResult,
     FindResult,
     QuoteRateResult,
     ThinNotice,
@@ -67,6 +68,18 @@ async def cancel(
     match account.provider:
         case CarrierProvider.FAKE:
             return await dev_client.cancel(http, account, tracking_number)
+
+
+async def fetch_events(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    account: CarrierAccount,
+    tracking_number: TrackingNumber,
+) -> FetchResult:
+    require_allowed(environment, account.kind, f"carrier account {account.carrier}")
+    match account.provider:
+        case CarrierProvider.FAKE:
+            return await dev_client.fetch_events(http, account, tracking_number)
 
 
 # Tracking: what a carrier sends us is decoded on one path, whatever the

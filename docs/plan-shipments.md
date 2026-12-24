@@ -2,19 +2,21 @@
 
 ## Where this stands
 
-6a and steps 1 to 4, 6 and 8 of 6b (the fake's tracking, the carrier inbox, the
-status from its events, its milestones, the return window, and the fuzzers'
-checks) are on `main`; nothing is deployed. The local `mor_dev` and `mor_sandbox` have
-migration 0042 and market data with the return window. **Next: step 5, polling.**
+6a and steps 1 to 6 and 8 of 6b (the fake's tracking, the carrier inbox, the
+status from its events, its milestones, polling, the return window, and the
+fuzzers' checks) are on `main`; nothing is deployed. The local `mor_dev` and `mor_sandbox` have
+market data with the return window but only migration 0042: run
+`uv run python -m mor.db.migrate` on each in the main checkout. It puts labels
+already booked at a polling carrier on the staff list, to be polled from there. **Next: step 7, tracking on the pages.**
 
-- **To decide with the user:** the times in step 5's table, before it is built;
-  how polling slows and stops is decided. The early-date column (step 7) and
-  step 9 are proposals too, and block neither.
-- **Check before starting:** the first soak on a commit with
-  `shipment_milestone` (`~/.local/state/soak/mor/logs`): `shipment-flow`,
-  `shipment-runs` and `properties` pass, and "crash in shipment_event_apply", "met
+- **To decide with the user:** the early-date column (step 7) and step 9 are
+  proposals; neither blocks the rest of step 7.
+- **Check before starting:** the first soak on a commit with polling
+  (`~/.local/state/soak/mor/logs`): `shipment-flow`, `shipment-runs` and
+  `properties` pass within their guards, and "crash in shipment_event_apply", "met
   again: shipment_event_apply", "an event dated ahead", "shipment_delivery_withdrawn",
-  "shipment_returning" and "delivered again after a withdrawal" are over their floor.
+  "shipment_returning", "delivered again after a withdrawal", "polled until
+  returned" and "polled again" are over their floor.
 - **How a step is checked:** the full checks (`agent_hook.py checks`, which runs
   pytest in parallel: 8 minutes on a busy machine, against over 15 for a plain
   `uv run pytest`), then the two shipment fuzzers on a bigger budget:
@@ -105,36 +107,12 @@ derived status enters one; their checks and reach in both shipment fuzzers.
 Done.
 
 ### 5. Polling
-Tier: heavy — time starts work while a lock decides it, and a stop condition is
-a state the fuzzer must reach.
 
 `shipment_tracking_start` on `shipment_label_booked`, `shipment_poll_due` and
-`carrier_poll` (which also takes `shipment_events_wanted`), ending as below (§7). `poll_interval_s` is on
-every carrier account already, and nothing reads it yet.
+`carrier_poll`, which also takes `shipment_events_wanted` (§7, Polling); a
+stopped shipment on the staff list, where a person polls it again.
 
-When polling stops: only `returned` and the return window's close end it at once.
-`lost` does not: a polled account would never learn that the parcel turned up,
-though `derive_status` would follow it. Any other shipment is polled less often
-the longer it has no news, as a parcel whose scans just cease reaches no end; after
-a set time without any, polling stops and the shipment goes on the staff list for
-a person, who can start it again.
-
-The times, proposed and not yet decided ("news" is an event not recorded before;
-the clock starts at the label's booking):
-
-| Without news for | Polled every |
-|---|---|
-| under 3 days | the account's `poll_interval_s` |
-| 3 to 14 days | 12 hours |
-| 14 to 45 days | a day |
-| 45 days | no more: the staff list |
-
-A delivered parcel has no news to expect, so its return window, 15 days now,
-closes long before the 45. A window set longer than that must still be polled to
-its close.
-
-The return window's close is `shipment.return_window_ends_at` (step 6). It can
-move with no new milestone, so each poll reads it under the lock.
+Done.
 
 ### 6. The return window
 
@@ -326,7 +304,8 @@ shipment               id, order_id, sequence (0 outbound; slice 8 adds
                        market_load_id (the routing version), parcel
                        columns, ship_from_id, receiver_address_id,
                        incoterm, booking_state, failure, detail,
-                       tracking_status, tracking_number,
+                       tracking_status, polling_state, polling_since,
+                       poll_number, tracking_number,
                        export_declaration_no, created_at, updated_at
                        UNIQUE (order_id, sequence)
 shipment_customs_line  shipment_id, line_no, description, hs_code,
@@ -436,8 +415,8 @@ shipment_label_booked ─▶ shipment_tracking_start: on a `poll` account,
     the first shipment_poll_due
 shipment_poll_due ┐
 shipment_events_wanted ┴▶ carrier_poll (effect): fetch the shipment's
-    events by its tracking number into the inbox; on a scheduled poll,
-    schedule the next unless polling is over
+    events by its tracking number into the inbox; a poll schedules the
+    next, or ends the polling
 ```
 
 **The inbox.** `carrier_inbox` has `psp_inbox`'s shape, and what every
@@ -521,15 +500,43 @@ derived status (`milestones_reached`), never from an event alone:
   shipment lock. A milestone is never removed; its row names the carrier event
   that brought the shipment there.
 
-Polling ends at `returned`, when a shipment has had no news for long (step 5;
-never at `lost`, as a lost parcel may turn up), and for a delivered shipment
-when the order's return window closes: a delivery withdrawn after the
-merchant's money is released costs us. The window's length per buyer
-country is legal input not yet given (`design-merchant-surfaces.md` §9,
-question 2), so it is market data, `return_windows.csv`: 14 days everywhere,
-`placeholder` until answered. The poll compares its end under the shipment lock;
-slices 8 and 9 read the same value. A return is a shipment of its own (slice 8),
-followed by its own polls. Time only starts a poll; what the poll finds is decided under the shipment lock.
+**Polling** (`mor.shipments.polling`), of a labelled shipment on a `poll`
+account. How long it has had no news decides when it is polled next. News is an
+event not recorded before; the time runs from the latest one's receipt, or from
+when polling started:
+
+| Without news for | Polled every |
+|---|---|
+| under 3 days | the account's `poll_interval_s` |
+| 3 to 14 days | 12 hours, or the account's interval if longer |
+| 14 to 45 days | a day, or the account's interval if longer |
+| 45 days | no more: the staff list |
+
+- `polling_state` is `not_polled`, `polling`, `over` or `stopped`. A shipment has
+  one poll due at a time, the one that carries its `poll_number`; any other does
+  nothing, so a fact met again starts no second chain.
+- The page just fetched is not applied yet when the next poll is scheduled. An
+  event in it not recorded yet counts as news, so the next poll comes after the
+  account's interval and decides with it. By the events, not the bytes: a
+  carrier may put the time on every page.
+- `over`: at `returned`, or when the return window closes. The window can move
+  with no new milestone, so each poll reads it under the lock. A delivered parcel
+  has no news to expect, so it never stops for want of it, however long the
+  window. Its last poll is at the close itself: a delivery withdrawn after the
+  merchant's money is released costs us. So slice 9 waits for `over` on a polled
+  account before it releases any.
+- `stopped`: a parcel whose scans just cease reaches no end. It goes on the staff
+  list, and a person who has asked the carrier polls it again, from the top of
+  the table. `lost` ends nothing, as a lost parcel may turn up.
+- A failed fetch is tried again and is not silence: only an answered one ends the
+  polling. What a thin webhook announced is always fetched, and schedules nothing.
+- A return is a shipment of its own (slice 8), followed by its own polls. Time
+  only starts a poll; what follows is decided under the shipment's lock.
+
+The window's length per buyer country is legal input not yet given
+(`design-merchant-surfaces.md` §9, question 2), so it is market data,
+`return_windows.csv`: 14 days everywhere, `placeholder` until answered. Slices 8
+and 9 read the same end as the polls.
 
 **The return window.**
 - `build_quote` picks the window (`mor.quote.return_windows`): the country's, else
@@ -586,9 +593,7 @@ with it.
 - Tracking in the machine (6b step 2, built): setup draws the account's
   tracking mode too; actions release a live label's next events, the
   rest of its script or a later step out of turn, pushed once, twice or
-  badly signed; failed pushes are redelivered; a page is fetched for a
-  labelled shipment (thin and poll accounts, standing in for
-  `carrier_poll` until step 5); a booking's answer is lost and the
+  badly signed; failed pushes are redelivered; a booking's answer is lost and the
   carrier pushes the label's first event before we know it, then either
   nothing, the event decoded (its match still due), decoded and its
   match run before the label, or decoded and the booking sent again
@@ -598,13 +603,13 @@ with it.
   shipments made first, so its orders come in many runs. After every
   action an event reaches a shipment only if it is its kept label's
   (`tests/flow/tracking_checks.py`).
-  After draining, failed pushes redelivered and every kept label's page
-  fetched: every event the fake released for a kept label reached its
+  After draining, failed pushes redelivered and every stopped shipment polled
+  again: every event the fake released for a kept label reached its
   shipment, and under pushes every other label's event is kept
   unmatched. Reach milestones: each tracking mode, an event pushed
   before its label was ours, matched, a match before the label, both
   sides matching, an extra label's event kept unmatched, the push
-  faults, a page, and crashes and redelivery in both new consumers.
+  faults, and crashes and redelivery in both new consumers.
   The match has three cases, by when the decoder looks up the tracking
   number and when each side commits: it looks after the label committed
   (it matches directly); it looks and commits before the label (the
@@ -628,6 +633,19 @@ with it.
   milestone it entered last. Reach: each of the seven, and a parcel delivered
   again. The properties of the decoders and of `derive_status` are in the
   `properties` soak target.
+- Polling (step 5, built), in the machine and the concurrent run, after every
+  action (`tests/flow/polling_checks.py`, the times written out again there): a
+  polled shipment has one poll due, its numbers used once each, no later than its
+  quiet time allows, and any other has none; `over` and `stopped` are only
+  reached for their reason. Hours to weeks pass in one action. After draining,
+  46 more days without news end every polling. What the carrier released once the
+  polling was over is the only event that may never reach us. One rule walks a
+  delivery withdrawn as its window closes, and one has a polled label's booking met
+  again: alone, their steps hardly ever line up, and a planted second chain of
+  polls went unseen for 65 runs.
+  The concurrent run lets the weeks pass once every label is booked, or the quotes
+  would lapse, and hands one booked label to two tasks: without the lock, the start
+  of polling makes two chains.
 - The browser smoke suite: the order page shows the tracking status.
 
 ## 10. Compliance touchpoints (named, not answered)

@@ -34,6 +34,7 @@ import mor.settlement.fetch
 import mor.settlement.store
 import mor.shipments.flow
 import mor.shipments.inbound
+import mor.shipments.polling
 import mor.shipments.tracking
 from mor.checkout.sessions import lock_session
 from mor.config import Environment
@@ -80,7 +81,9 @@ from mor.messaging.facts import (
     SettlementPayoutReportedV1,
     ShipmentBookingRetriedV1,
     ShipmentCreatedV1,
+    ShipmentEventsWantedV1,
     ShipmentLabelBookedV1,
+    ShipmentPollDueV1,
     ShippingPriceFoundV1,
     ShippingPriceNeededV1,
     ShippingPriceNeedsPersonV1,
@@ -208,6 +211,16 @@ async def run_effect(
                 prepare=mor.shipments.flow.prepare_book,
                 call=mor.shipments.flow.call_carrier,
                 complete=mor.shipments.flow.complete_book,
+            )
+        case ConsumerName.CARRIER_POLL:
+            if not isinstance(fact, ShipmentPollDueV1 | ShipmentEventsWantedV1):
+                raise WrongFact(expected="carrier_poll", actual=fact)
+            return await run_steps(
+                run,
+                fact,
+                prepare=mor.shipments.polling.prepare_poll,
+                call=mor.shipments.polling.fetch_page,
+                complete=mor.shipments.polling.complete_poll,
             )
         # Transitional, with the echo flow (docs/design-messaging.md §9).
         case ConsumerName.ECHO_SEND:
@@ -451,3 +464,7 @@ async def run_local(
             return await mor.shipments.tracking.apply_event(
                 conn, shipment, received, now, rng
             )
+        case ConsumerName.SHIPMENT_TRACKING_START:
+            shipment_id = expect(fact, ShipmentLabelBookedV1).shipment_id
+            shipment = await lock_shipment(conn, shipment_id)
+            return await mor.shipments.polling.start_tracking(conn, shipment, now, rng)

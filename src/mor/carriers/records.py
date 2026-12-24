@@ -82,6 +82,7 @@ class CarrierAccount:
     price_expiry: PriceExpiry
     book_guard: DuplicateGuard
     tracking_mode: CarrierTrackingMode
+    poll_interval: timedelta  # between polls while a parcel has news
     webhook_secret: str  # what its pushes are signed with; "" when it polls
 
 

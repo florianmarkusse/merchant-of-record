@@ -6,8 +6,9 @@
 # - quote-flow (19-Nov-2026): ~0.17 s/example (~17m)
 # - payment-flow, order-flow (23-Dec-2026): ~0.26 s, ~0.36 s/example (~26m, ~36m)
 # - settlement-flow (23-Dec-2026): ~0.43 s/example (~43m, guard 60m)
-# - shipment-flow (26-Nov-2026): ~0.3 s/example (~20m)
-# - shipment-runs (23-Dec-2026): ~2 s/run (~17m)
+# - shipment-flow (24-Dec-2026): ~0.4 s/example (~27m)
+# - shipment-runs (24-Dec-2026): ~2.6 s/run (~22m), estimated: 1.27 times the
+#   run without polling beside it on a busy machine
 # - settlement-runs (23-Dec-2026): ~2.6 s/run (~22m), estimated: 1.27 times a
 #   shipment run beside it on a busy machine
 # - payment-runs (23-Dec-2026): ~1.3 s/run (~11m), estimated: 0.8 times a

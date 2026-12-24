@@ -11,19 +11,22 @@ run at once. The driver's actions, drawn from the seed: a buyer pays (or
 presses pay again); the PSP releases a payment; the carrier releases a
 label's next events, the rest, or a later step out of turn, pushed once,
 twice or badly signed, in some runs dated hours ahead; failed pushes
-redelivered; a tracking page fetched; a carrier fault scripted; the next
+redelivered; a carrier fault scripted; the next
 connection refused; the next worker to call out dies; a local step crashes
 before its commit; a handled fact met again by its consumer, or a due event met
-by two tasks, beside the workers; a person books a stuck shipment again; the
-clock moves.
+by two tasks, beside the workers; a label booked met by two tasks, each about to
+start its polling; a person books a stuck shipment again; the clock moves.
 
 The monitor checks, one snapshot at a time, the payment rules
-(payment_checks.py), the label rules per account (label_checks.py) and the
-tracking rule (tracking_checks.py). After the driver, faults off: every
+(payment_checks.py), the label rules per account (label_checks.py), the
+tracking rule (tracking_checks.py) and the polling rules (polling_checks.py).
+After the driver, faults off: every
 buyer pays (one whose quote lapsed is refused) and every payment is
 released; drained; every stuck shipment
-booked again and drained; failed pushes redelivered and every kept label's
-page fetched; drained. Then the fuzzer's drained checks, per account, and
+booked again and drained; then hours to weeks pass while the carriers go on, a
+person polling the stopped shipments again; failed pushes redelivered, every
+stopped shipment polled again; drained; and months without news. Then the
+fuzzer's drained checks, per account, and
 no delivery raised (a deadlock, a serialization failure or an unexpected
 unique violation raises) and no advisory lock held.
 """
@@ -62,7 +65,7 @@ from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, StatusMode
 from mor.seed import carrier_flavour
 from mor.shipments.flow import book_again
-from mor.shipments.inbound import store_inbox
+from mor.shipments.polling import poll_again
 from tests.budget import Profile, examples
 from tests.concurrent.actions import (
     a_due_fact_is_met_twice,
@@ -84,6 +87,7 @@ from tests.concurrent.run import (
     open_ours,
     run_concurrently,
     stream,
+    until_quiet,
 )
 from tests.flow import reach
 from tests.flow.label_checks import check_labels, label_counts
@@ -91,6 +95,14 @@ from tests.flow.payment_checks import (
     check_drained,
     check_every_action,
     check_every_moment,
+)
+from tests.flow.polling_checks import (
+    PASSING,
+    POLL_INTERVAL,
+    check_polling,
+    check_polling_ended,
+    polling_reached,
+    stopped,
 )
 from tests.flow.tracking_checks import (
     check_events_routed,
@@ -156,6 +168,8 @@ FAULTS = (
     ("cancel", "fail_500"),
     ("cancel", "fail_500_after_work"),
     ("cancel", "timeout_after_work"),
+    ("track", "fail_500"),
+    ("track", "timeout_after_work"),
 )
 GUARDS = (
     DuplicateGuard.VENDOR_CONSTRAINT,
@@ -187,8 +201,6 @@ ACTIONS = (
     "the carrier releases events",
     "the carrier releases events",
     "failed pushes redelivered",
-    "a page fetched",
-    "a page fetched",
     "a fault scripted",
     "a fault scripted",
     "a connection refused",
@@ -196,10 +208,27 @@ ACTIONS = (
     "a local step crashes",
     "a fact met again",
     "a due event met twice",
+    "a label booked met twice",
+    "a label booked met twice",
+    "a label booked met twice",
     "a person books again",
     "the clock moves",
     "the clock moves",
 )
+# Once every label is booked: what the carriers do while weeks pass.
+FOLLOWING = (
+    "the carrier releases events",
+    "the carrier releases events",
+    "time passes",
+    "time passes",
+    "time passes",
+    "a person polls again",
+    "a fact met again",
+    "a local step crashes",
+    "a worker dies at its call",
+)
+LEAST_FOLLOWING = 6
+MOST_FOLLOWING = 12
 MILESTONES = (
     "shipment_label_booked",
     "shipment_label_failed",
@@ -209,6 +238,11 @@ MILESTONES = (
     "matched by both sides",
     "an extra label's event kept unmatched",
     "a due event met twice",
+    "a label booked met twice",
+    "polled until returned",
+    "polled until the return window closed",
+    "stopped for want of news",
+    "polled again",
     "an event dated ahead",
     "shipment_picked_up",
     "shipment_held_at_customs",
@@ -283,6 +317,7 @@ async def _make_accounts(
                 ids,
                 book_guard=guard,
                 tracking_mode=mode,
+                poll_interval=POLL_INTERVAL,
                 webhook_secret=WEBHOOK_SECRET,
             )
         match mode:
@@ -421,59 +456,6 @@ async def _redeliver(state: _Shipments) -> None:
             assert response.status_code == 200, response.text
 
 
-@dataclass(frozen=True, kw_only=True)
-class _Tracked:
-    tracking_number: str
-    carrier_account_id: CarrierAccountId
-
-
-@dataclass(frozen=True)
-class _Fetchable:
-    label: _Tracked
-    account: _Account
-
-
-async def _fetchable(state: _Shipments) -> list[_Fetchable]:
-    """Our kept labels on accounts that fetch pages (thin and poll)."""
-    async with await open_ours(state.run) as conn:
-        async with conn.cursor(row_factory=class_row(_Tracked)) as cur:
-            await cur.execute(
-                "SELECT tracking_number, carrier_account_id FROM shipment"
-                " WHERE booking_state = 'labelled'"
-                " ORDER BY tracking_number, carrier_account_id"
-            )
-            tracked = await cur.fetchall()
-    found: list[_Fetchable] = []
-    for label in tracked:
-        for account in state.accounts:
-            if (
-                account.id == label.carrier_account_id
-                and account.mode != CarrierTrackingMode.PUSH_FAT
-            ):
-                found.append(_Fetchable(label, account))
-    return found
-
-
-async def _fetch_page(state: _Shipments, chosen: _Fetchable) -> None:
-    """A kept label's events fetched by its tracking number, as
-    `carrier_poll` will (6b step 5) on a poll and on a thin notice."""
-    account = chosen.account
-    page = await state.control.get(
-        f"{account.base}/tracking",
-        params={"tracking_number": chosen.label.tracking_number},
-    )
-    assert page.status_code == 200, page.text
-    async with await open_ours(state.run) as conn, transaction(conn):
-        await store_inbox(
-            conn,
-            account.id,
-            CarrierTrackingMode.POLL,
-            page.content,
-            state.run.clock[0],
-            stream(state.run),
-        )
-
-
 async def _a_fault_is_scripted(state: _Shipments) -> None:
     async with await open_ours(state.run) as conn:
         waiting = await one_value(
@@ -517,6 +499,19 @@ async def _book_again(state: _Shipments, shipment_id: ShipmentId) -> None:
         )
 
 
+async def _poll_again(state: _Shipments) -> None:
+    """Every stopped shipment."""
+    async with await open_ours(state.run) as conn:
+        found = await stopped(conn)
+        for shipment_id in found:
+            state.met.add("stopped for want of news")
+            state.met.add("polled again")
+            async with transaction(conn):
+                await poll_again(
+                    conn, shipment_id, ACTOR, state.run.clock[0], stream(state.run)
+                )
+
+
 async def _act(state: _Shipments, action: str) -> None:
     rng = state.rng
     match action:
@@ -528,10 +523,6 @@ async def _act(state: _Shipments, action: str) -> None:
             await _the_carrier_releases_events(state)
         case "failed pushes redelivered":
             await _redeliver(state)
-        case "a page fetched":
-            fetchable = await _fetchable(state)
-            if fetchable:
-                await _fetch_page(state, rng.choice(fetchable))
         case "a fault scripted":
             await _a_fault_is_scripted(state)
         case "a connection refused":
@@ -547,6 +538,15 @@ async def _act(state: _Shipments, action: str) -> None:
                 state.run, rng, ConsumerName.SHIPMENT_EVENT_APPLY
             ):
                 state.met.add("a due event met twice")
+        case "a label booked met twice":
+            if await a_due_fact_is_met_twice(
+                state.run, rng, ConsumerName.SHIPMENT_TRACKING_START
+            ):
+                state.met.add("a label booked met twice")
+        case "time passes":
+            move_clock(state.run, rng.choice(PASSING))
+        case "a person polls again":
+            await _poll_again(state)
         case "a person books again":
             stuck = await _stuck(state)
             if stuck:
@@ -584,6 +584,7 @@ async def _every_moment(state: _Shipments, conn: Connection) -> None:
     await check_events_routed(conn)
     await check_statuses(conn)
     await check_milestones(conn)
+    await check_polling(conn)
 
 
 async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
@@ -604,12 +605,34 @@ async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
     for shipment_id in await _stuck(state):
         await _book_again(state, shipment_id)
     await drain(state.run, 10)
-    # What the carrier said reaches us: pushes that failed are sent again,
-    # and every kept label's page is fetched.
+    # Weeks pass while the carriers go on, the workers beside them; some of it
+    # is awaited, and some finds them behind.
+    for action in state.rng.choices(
+        FOLLOWING, k=state.rng.randint(LEAST_FOLLOWING, MOST_FOLLOWING)
+    ):
+        await postgresql_scheduler.gate(state.run.schedule, f"turn: {action}")
+        await _act(state, action)
+        if state.rng.randrange(2) == 0:
+            await until_quiet(state.run)
+    state.network.crash_next = None
+    # What the carrier said reaches us: pushes that failed are sent again, and
+    # a person has every stopped shipment polled again. A poll reads the page,
+    # and the next one what came of it.
     await _redeliver(state)
-    for fetchable in await _fetchable(state):
-        await _fetch_page(state, fetchable)
-    await drain(state.run, 3)
+    await until_quiet(state.run)
+    await _poll_again(state)
+    for _ in range(3):
+        move_clock(state.run, timedelta(days=1))
+        await until_quiet(state.run)
+    # Months pass without news: every polling ends.
+    state.met |= await _polling_reached(state)
+    move_clock(state.run, timedelta(days=46))
+    await until_quiet(state.run)
+
+
+async def _polling_reached(state: _Shipments) -> set[str]:
+    async with await open_ours(state.run) as conn:
+        return await polling_reached(conn)
 
 
 @dataclass(frozen=True)
@@ -623,6 +646,8 @@ async def _check_drained(state: _Shipments) -> None:
         await check_drained(conn)
         await check_events_routed(conn)
         await check_milestones(conn)
+        await check_polling(conn)
+        await check_polling_ended(conn)
         shipments = 0
         failed = 0
         for account in state.accounts:

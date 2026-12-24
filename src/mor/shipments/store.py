@@ -41,6 +41,7 @@ from mor.shipments.records import (
     CarrierOperation,
     DocumentKind,
     LockedShipment,
+    PollingState,
     Shipment,
     ShipmentEvent,
     ShipmentFailure,
@@ -73,6 +74,9 @@ class _ShipmentRow:
     detail: str | None
     tracking_status: TrackingStatus
     return_window_ends_at: datetime | None
+    polling_state: PollingState
+    polling_since: datetime | None
+    poll_number: int
     tracking_number: TrackingNumber | None
     export_declaration_no: ExportDeclarationNo | None
     created_at: datetime
@@ -102,6 +106,9 @@ def _shipment(row: _ShipmentRow) -> Shipment:
         detail=row.detail,
         tracking_status=row.tracking_status,
         return_window_ends_at=row.return_window_ends_at,
+        polling_state=row.polling_state,
+        polling_since=row.polling_since,
+        poll_number=row.poll_number,
         tracking_number=row.tracking_number,
         export_declaration_no=row.export_declaration_no,
         created_at=row.created_at,
@@ -151,12 +158,14 @@ async def insert_shipment(
           (id, order_id, sequence, carrier, carrier_account_id, service,
            market_load_id, weight_g, length_mm, width_mm, height_mm,
            ship_from_id, receiver_address_id, incoterm, booking_state, failure,
-           detail, tracking_status, created_at, updated_at)
+           detail, tracking_status, polling_state, poll_number, created_at,
+           updated_at)
         VALUES (%(id)s, %(order_id)s, %(sequence)s, %(carrier)s,
                 %(account_id)s, %(service)s, %(load_id)s, %(weight_g)s,
                 %(length_mm)s, %(width_mm)s, %(height_mm)s, %(ship_from_id)s,
                 %(address_id)s, %(incoterm)s, %(booking_state)s, %(failure)s,
-                %(detail)s, %(tracking_status)s, %(now)s, %(now)s)
+                %(detail)s, %(tracking_status)s, %(polling_state)s, 0, %(now)s,
+                %(now)s)
         ON CONFLICT (order_id, sequence) DO NOTHING
         RETURNING id
         """,
@@ -179,6 +188,7 @@ async def insert_shipment(
             "failure": new.failure,
             "detail": new.detail,
             "tracking_status": TrackingStatus.NONE,
+            "polling_state": PollingState.NOT_POLLED,
             "now": now,
         },
     )
@@ -251,8 +261,8 @@ _SHIPMENT_COLUMNS = """
 id, order_id, sequence, carrier, carrier_account_id, service,
 market_load_id, weight_g, length_mm, width_mm, height_mm, ship_from_id,
 receiver_address_id, incoterm, booking_state, failure, detail,
-tracking_status, return_window_ends_at, tracking_number,
-export_declaration_no, created_at, updated_at
+tracking_status, return_window_ends_at, polling_state, polling_since,
+poll_number, tracking_number, export_declaration_no, created_at, updated_at
 """
 
 
@@ -391,6 +401,52 @@ async def set_tracking(
             "now": now,
             "id": shipment.id,
         },
+    )
+
+
+async def start_polls(conn: Connection, shipment: LockedShipment, now: datetime) -> int:
+    """The shipment polled from now on: the number of its next poll."""
+    number = shipment.poll_number + 1
+    await conn.execute(
+        """
+        UPDATE shipment
+        SET polling_state = %(polling)s, polling_since = %(now)s,
+            poll_number = %(number)s, updated_at = %(now)s
+        WHERE id = %(id)s
+        """,
+        {
+            "polling": PollingState.POLLING,
+            "number": number,
+            "now": now,
+            "id": shipment.id,
+        },
+    )
+    return number
+
+
+async def count_poll(conn: Connection, shipment: LockedShipment) -> int:
+    """The number of the poll after this one. Not a change of the shipment a
+    person reads, so `updated_at` stays."""
+    number = shipment.poll_number + 1
+    await conn.execute(
+        "UPDATE shipment SET poll_number = %(number)s WHERE id = %(id)s",
+        {"number": number, "id": shipment.id},
+    )
+    return number
+
+
+async def end_polls(
+    conn: Connection,
+    shipment: LockedShipment,
+    state: Literal[PollingState.OVER, PollingState.STOPPED],
+    now: datetime,
+) -> None:
+    await conn.execute(
+        """
+        UPDATE shipment SET polling_state = %(state)s, updated_at = %(now)s
+        WHERE id = %(id)s
+        """,
+        {"state": state, "now": now, "id": shipment.id},
     )
 
 
@@ -612,6 +668,7 @@ class ShipmentSummary:
     failure: ShipmentFailure | None
     detail: str | None
     tracking_status: TrackingStatus
+    polling_state: PollingState
     tracking_number: TrackingNumber | None
     book_requests: int
     updated_at: datetime
@@ -625,7 +682,7 @@ async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary
             """
             SELECT s.id, s.order_id, m.display_name AS merchant_name, s.carrier,
                    s.service, s.incoterm, s.booking_state, s.failure, s.detail,
-                   s.tracking_status, s.tracking_number,
+                   s.tracking_status, s.polling_state, s.tracking_number,
                    (SELECT count(*) FROM carrier_request r
                     WHERE r.shipment_id = s.id AND r.operation = 'book')::int
                      AS book_requests,
@@ -634,9 +691,11 @@ async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary
             JOIN order_ o ON o.id = s.order_id
             JOIN merchant m ON m.id = o.merchant_id
             WHERE s.booking_state IN ('label_failed', 'needs_person')
+               OR s.polling_state = 'stopped'
                OR s.id IN (SELECT id FROM shipment
                            ORDER BY created_at DESC, id DESC LIMIT %(limit)s)
-            ORDER BY (s.booking_state IN ('label_failed', 'needs_person')) DESC,
+            ORDER BY (s.booking_state IN ('label_failed', 'needs_person')
+                      OR s.polling_state = 'stopped') DESC,
                      s.created_at DESC, s.id DESC
             """,
             {"limit": limit},

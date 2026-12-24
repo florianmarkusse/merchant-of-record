@@ -30,12 +30,14 @@ from mor.carriers.port import (
     Cancelled,
     CancelResult,
     CarrierEvent,
+    FetchResult,
     FindResult,
     Found,
     FoundLabel,
     Label,
     LabelState,
     NotServed,
+    Page,
     Party,
     QuoteRateResult,
     ShipmentEventKind,
@@ -371,6 +373,26 @@ class _Thin(msgspec.Struct, frozen=True):
 
 def verify_webhook(account: CarrierAccount, body: bytes, signature: str | None) -> bool:
     return hmac_sha256_signed(account.webhook_secret, body, signature)
+
+
+async def fetch_events(
+    http: httpx2.AsyncClient, account: CarrierAccount, tracking_number: TrackingNumber
+) -> FetchResult:
+    """Every event of one label, raw: stored like a webhook and decoded on
+    the same path."""
+    try:
+        async with asyncio.timeout(account.timeout.total_seconds()):
+            response = await http.get(
+                f"{account.base_url}/tracking",
+                params={"tracking_number": tracking_number},
+            )
+    except httpx2.ConnectError as error:
+        return Unavailable(repr(error))
+    except (TimeoutError, httpx2.TransportError) as error:
+        return OutcomeUnknown(repr(error))
+    if response.status_code != 200:
+        return OutcomeUnknown(f"status {response.status_code}")
+    return Page(response.content)
 
 
 def decode_events(body: bytes) -> tuple[CarrierEvent, ...] | UndecodableBody:

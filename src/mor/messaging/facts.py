@@ -136,6 +136,7 @@ class MessageType(StrEnum):
     CARRIER_EVENT_RECEIVED = "carrier_event_received"
     CARRIER_EVENT_UNMATCHED = "carrier_event_unmatched"
     SHIPMENT_EVENTS_WANTED = "shipment_events_wanted"
+    SHIPMENT_POLL_DUE = "shipment_poll_due"
     SHIPMENT_PICKED_UP = "shipment_picked_up"
     SHIPMENT_HELD_AT_CUSTOMS = "shipment_held_at_customs"
     SHIPMENT_DELIVERED = "shipment_delivered"
@@ -780,6 +781,17 @@ class ShipmentEventsWantedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=
     shipment_id: ShipmentId
 
 
+class ShipmentPollDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Time to fetch the shipment's events. `number` is the shipment's
+    `poll_number` when it was scheduled: any other poll is past."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHIPMENT_POLL_DUE
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    number: int
+
+
 class ShipmentPickedUpV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """The carrier has the parcel.
 
@@ -926,6 +938,7 @@ type Fact = (
     | CarrierEventReceivedV1
     | CarrierEventUnmatchedV1
     | ShipmentEventsWantedV1
+    | ShipmentPollDueV1
     | ShipmentPickedUpV1
     | ShipmentHeldAtCustomsV1
     | ShipmentDeliveredV1
@@ -1027,6 +1040,7 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | ShipmentBookingRetriedV1(shipment_id=shipment_id)
             | CarrierEventReceivedV1(shipment_id=shipment_id)
             | ShipmentEventsWantedV1(shipment_id=shipment_id)
+            | ShipmentPollDueV1(shipment_id=shipment_id)
             | ShipmentPickedUpV1(shipment_id=shipment_id)
             | ShipmentHeldAtCustomsV1(shipment_id=shipment_id)
             | ShipmentDeliveredV1(shipment_id=shipment_id)
@@ -1177,6 +1191,8 @@ def decode(
             decoded = decode_payload(payload, CarrierEventUnmatchedV1)
         case MessageType.SHIPMENT_EVENTS_WANTED:
             decoded = decode_payload(payload, ShipmentEventsWantedV1)
+        case MessageType.SHIPMENT_POLL_DUE:
+            decoded = decode_payload(payload, ShipmentPollDueV1)
         case MessageType.SHIPMENT_PICKED_UP:
             decoded = decode_payload(payload, ShipmentPickedUpV1)
         case MessageType.SHIPMENT_HELD_AT_CUSTOMS:

@@ -1522,6 +1522,29 @@
     },
     "$ref": "#/$defs/ShipmentPickedUpV1"
   },
+  "shipment_poll_due/v1": {
+    "$defs": {
+      "ShipmentPollDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "number"
+        ],
+        "title": "ShipmentPollDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShipmentPollDueV1"
+  },
   "shipment_returned/v1": {
     "$defs": {
       "ShipmentReturnedV1": {

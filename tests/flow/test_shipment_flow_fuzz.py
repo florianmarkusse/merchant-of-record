@@ -17,10 +17,12 @@ handled fact met again by its consumer; script a carrier fault; a
 booking's answer lost while the worker runs on; a booking's answer lost
 and the carrier pushing the label's first event before we know it; the
 carrier releasing a label's next events, the rest, or a later step out of
-turn, pushed once, twice or badly signed; failed pushes redelivered; a
-tracking page fetched (thin and poll accounts, standing in for
-`carrier_poll`, step 5); refuse the next connection; a person books a
-failed or stuck shipment again; the clock moves.
+turn, pushed once, twice or badly signed; failed pushes redelivered; refuse
+the next connection; a person books a failed or stuck shipment again; the
+clock moves. Where the carrier is polled: hours to weeks pass; a delivery is
+withdrawn just as its return window closes; a polled label's booking met again,
+which must start no second chain of polls; a person polls a stopped shipment
+again.
 
 After every action, the payment rules (payment_checks.py) and the label
 rules: a carrier that keeps keys, or none, never holds two labels for one
@@ -28,12 +30,14 @@ shipment; only a `compensable` one may hold extras, and only while the
 shipment is booking or sorting them out; a labelled shipment's label is
 live at the carrier, with both documents stored; a failed or stuck one has
 no live label; and the tracking rule (tracking_checks.py): an event
-reaches a shipment only if it is its kept label's. After draining with
+reaches a shipment only if it is its kept label's; and the polling rules
+(polling_checks.py). After draining with
 faults off, and a person booking every stuck shipment again: every
 shipment is labelled with exactly one live label, or its address was
-refused; then, failed pushes redelivered and a page fetched for every
-label, every event the carrier released for a kept label reached its
-shipment, and under pushes every other label's event is kept unmatched.
+refused; then, failed pushes redelivered and every stopped shipment polled
+again, every event the carrier released for a kept label reached its
+shipment, and under pushes every other label's event is kept unmatched; and
+when months pass without news, no shipment is polled any more.
 """
 
 import asyncio
@@ -73,17 +77,29 @@ from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, StatusMode
 from mor.seed import carrier_flavour
 from mor.shipments.flow import book_again
-from mor.shipments.inbound import store_inbox
+from mor.shipments.polling import PolledAgain, poll_again
+from mor.shipments.store import lock_shipment
 from tests.budget import Profile, examples
 from tests.flow import reach
 from tests.flow.label_checks import check_labels, label_counts
 from tests.flow.payment_checks import (
     PlannedFault,
+    StoredDelivery,
     check_drained,
     check_every_action,
     crash_in_a_local_step,
     handled_locally,
     meet_again,
+)
+from tests.flow.polling_checks import (
+    PASSING,
+    POLL_INTERVAL,
+    POLLING_REACHED,
+    check_polling,
+    check_polling_ended,
+    delivering_to_withdraw,
+    polling_reached,
+    stopped,
 )
 from tests.flow.run_rng import run_rngs
 from tests.flow.tracking_checks import (
@@ -124,6 +140,8 @@ FAULTS = (
     PlannedFault("cancel", "fail_500"),
     PlannedFault("cancel", "fail_500_after_work"),
     PlannedFault("cancel", "timeout_after_work"),
+    PlannedFault("track", "fail_500"),
+    PlannedFault("track", "timeout_after_work"),
 )
 REFUSED_LINE = "REFUSE 1 Example Road"
 # The buyers' first address lines: the carrier refuses one in four, and the
@@ -138,9 +156,11 @@ ADDRESS_LINES = (
     REFUSED_LINE,
     REFUSED_LINE,
 )
+# Polling twice: it has rules of its own, of weeks without news.
 TRACKING_MODES = (
     CarrierTrackingMode.PUSH_FAT,
     CarrierTrackingMode.PUSH_THIN,
+    CarrierTrackingMode.POLL,
     CarrierTrackingMode.POLL,
 )
 PUSHES = ("once", "twice", "bad_signature")
@@ -186,13 +206,16 @@ MILESTONES = (
     "a push sent twice",
     "a badly signed push",
     "a step released out of turn",
-    "a page fetched",
     "crash in carrier_inbox_decode",
     "crash in carrier_event_match",
     "crash in shipment_event_apply",
     "met again: carrier_inbox_decode",
     "met again: carrier_event_match",
     "met again: shipment_event_apply",
+    "crash in shipment_tracking_start",
+    "met again: shipment_tracking_start",
+    "a polled label booked met again",
+    *POLLING_REACHED,
     "an event dated ahead",
     "shipment_picked_up",
     "shipment_held_at_customs",
@@ -349,6 +372,7 @@ class ShipmentFlow(RuleBasedStateMachine):
                     self.rng,
                     book_guard=guard,
                     tracking_mode=mode,
+                    poll_interval=POLL_INTERVAL,
                     webhook_secret=WEBHOOK_SECRET,
                 )
             match mode:
@@ -539,16 +563,60 @@ class ShipmentFlow(RuleBasedStateMachine):
     def the_carrier_redelivers_failed_pushes(self) -> None:
         self.run(self._redeliver())
 
-    @precondition(lambda self: self.mode != CarrierTrackingMode.PUSH_FAT)
+    @precondition(lambda self: self.mode == CarrierTrackingMode.POLL)
+    @rule(time=strategies.sampled_from(PASSING), looked=strategies.booleans())
+    def time_passes(self, time: timedelta, looked: bool) -> None:
+        """While a carrier is polled. `looked`: the worker does what is then
+        due; without, it is late."""
+        self.now += time
+        if looked:
+            self.run(self._catch_up())
+
+    @precondition(lambda self: self.run(delivering_to_withdraw(self.worker)) != [])
     @rule(data=strategies.data())
-    def a_tracking_page_is_fetched(self, data: strategies.DataObject) -> None:
-        """A labelled shipment's events fetched by its tracking number, as
-        `carrier_poll` will (step 5) on a poll and on a thin notice."""
-        tracked = self.run(self._tracked())
-        if not tracked:
-            return
-        self.met.add("a page fetched")
-        self.run(self._fetch_page(data.draw(strategies.sampled_from(tracked))))
+    def a_delivery_is_withdrawn_as_its_window_closes(
+        self, data: strategies.DataObject
+    ) -> None:
+        """A parcel delivered, polled until its return window closes, and the
+        delivery corrected just before that last look. One rule walks it all:
+        apart, its steps hardly ever line up."""
+        parcel = data.draw(
+            strategies.sampled_from(self.run(delivering_to_withdraw(self.worker)))
+        )
+
+        async def step() -> None:
+            tracking_number = parcel.tracking_number
+            await self._release({"tracking_number": tracking_number, "step": 2})
+            self.now += POLL_INTERVAL
+            await self._catch_up()
+            async with await connect(TEST_URL) as conn, transaction(conn):
+                shipment = await lock_shipment(conn, parcel.id)
+            closes_at = shipment.return_window_ends_at
+            if closes_at is None:
+                return  # its fetch failed, or an event it stored waits
+            self.now = max(self.now, closes_at)
+            await self._release({"tracking_number": tracking_number, "step": 3})
+            await self._catch_up()
+
+        self.run(step())
+
+    @precondition(lambda self: self.run(self._polls_started()) != [])
+    @rule(data=strategies.data())
+    def a_polled_label_booked_is_met_again(self, data: strategies.DataObject) -> None:
+        """A rule of its own: among all handled facts it hardly ever came up."""
+        started = self.run(self._polls_started())
+        self.met.add("a polled label booked met again")
+        self.run(
+            meet_again(data.draw(strategies.sampled_from(started)), self.now, self.rng)
+        )
+
+    @precondition(lambda self: self.run(stopped(self.worker)) != [])
+    @rule(data=strategies.data())
+    def a_person_polls_again(self, data: strategies.DataObject) -> None:
+        chosen = data.draw(strategies.sampled_from(self.run(stopped(self.worker))))
+        self.met.add("stopped for want of news")
+        self.met.add("polled again")
+        self.run(self._poll_again(chosen))
 
     @rule(data=strategies.data())
     def a_consumer_meets_its_fact_again(self, data: strategies.DataObject) -> None:
@@ -598,6 +666,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.run(check_events_routed(self.worker))
         self.run(check_statuses(self.worker))
         self.run(check_milestones(self.worker))
+        self.run(check_polling(self.worker))
 
     # --- helpers ---------------------------------------------------------
 
@@ -662,6 +731,21 @@ class ShipmentFlow(RuleBasedStateMachine):
     async def _book_again(self, shipment_id: ShipmentId) -> None:
         async with await connect(TEST_URL) as conn, transaction(conn):
             await book_again(conn, shipment_id, ACTOR, self.now, self.rng)
+
+    async def _polls_started(self) -> list[StoredDelivery]:
+        """The handled bookings of labels on a carrier we poll."""
+        if self.mode != CarrierTrackingMode.POLL:
+            return []
+        found: list[StoredDelivery] = []
+        for delivery in await handled_locally(self.worker):
+            if delivery.consumer == ConsumerName.SHIPMENT_TRACKING_START:
+                found.append(delivery)
+        return found
+
+    async def _poll_again(self, shipment_id: ShipmentId) -> None:
+        async with await connect(TEST_URL) as conn, transaction(conn):
+            again = await poll_again(conn, shipment_id, ACTOR, self.now, self.rng)
+        assert again == PolledAgain()
 
     def _draw(
         self, data: strategies.DataObject, kind: type[Local] | type[Effect] | None
@@ -773,22 +857,6 @@ class ShipmentFlow(RuleBasedStateMachine):
         response = await self.control.post(f"{self.base}/events/redeliver", json={})
         assert response.status_code == 200, response.text
 
-    async def _fetch_page(self, tracking_number: str) -> None:
-        page = await self.control.get(
-            f"{self.base}/tracking", params={"tracking_number": tracking_number}
-        )
-        assert page.status_code == 200, page.text
-        assert self.account_id is not None
-        async with await connect(TEST_URL) as conn, transaction(conn):
-            await store_inbox(
-                conn,
-                self.account_id,
-                CarrierTrackingMode.POLL,
-                page.content,
-                self.now,
-                self.rng,
-            )
-
     async def _labels_with_news(self) -> list[_FakeLabel]:
         """Live labels at the fake with steps not released yet, ours or not
         (an extra label, one whose booking answer was lost)."""
@@ -833,20 +901,6 @@ class ShipmentFlow(RuleBasedStateMachine):
             numbers.append(label.tracking_number)
         return numbers
 
-    async def _tracked(self) -> list[str]:
-        """The tracking numbers of our labelled shipments: polling starts with
-        the label (step 5)."""
-        async with self.worker.cursor(row_factory=class_row(_Tracked)) as cur:
-            await cur.execute(
-                "SELECT tracking_number FROM shipment"
-                " WHERE booking_state = 'labelled' ORDER BY tracking_number"
-            )
-            found = await cur.fetchall()
-        numbers: list[str] = []
-        for shipment in found:
-            numbers.append(shipment.tracking_number)
-        return numbers
-
     async def _reached(self) -> set[str]:
         reached = await reach.facts_sent(self.worker) & set(MILESTONES)
         labelled = await one_value(
@@ -869,6 +923,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         if self.orders >= 2:
             reached.add("several shipments")
         reached |= await tracking_reached(self.worker, self.mode)
+        reached |= await polling_reached(self.worker)
         return reached | (self.met & set(MILESTONES))
 
     async def _drain_and_check(self) -> None:
@@ -904,17 +959,24 @@ class ShipmentFlow(RuleBasedStateMachine):
         assert failed == self.refused, counts
 
         # What the carrier said reaches us: pushes that failed are sent
-        # again, and every kept label's page is fetched.
+        # again, and a person has every stopped shipment polled again. Two
+        # rounds: a poll reads the page, and the next one what came of it.
         if self.mode != CarrierTrackingMode.POLL:
             await self._redeliver()
-        if self.mode != CarrierTrackingMode.PUSH_FAT:
-            for tracking_number in await self._tracked():
-                await self._fetch_page(tracking_number)
+        for shipment_id in await stopped(self.worker):
+            await self._poll_again(shipment_id)
         for _ in range(3):
-            self.now += timedelta(minutes=5)
+            self.now += timedelta(days=1)
             await self._catch_up()
         await check_events_routed(self.worker)
         await check_milestones(self.worker)
+        await check_tracking_drained(self.worker, self._account(), self.mode)
+        await check_polling(self.worker)
+        # Months pass without news: every polling ends.
+        self.now += timedelta(days=46)
+        await self._catch_up()
+        await check_polling(self.worker)
+        await check_polling_ended(self.worker)
         await check_tracking_drained(self.worker, self._account(), self.mode)
         await check_moments(self.worker, T0, self.now, dated_ahead=self.dates_ahead)
         await replay_postgresql.trace_state_async(self.worker)

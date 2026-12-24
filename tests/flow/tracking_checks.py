@@ -6,7 +6,8 @@ that shipment's kept label, and a shipment's status is the one its recorded
 events give; the milestones recorded are ones the status can have gone
 through, each sent once (`check_milestones`). After draining: the status is
 the one the released events give; every event the fake released
-for a kept label reached its shipment; under pushes, every event of a label
+for a kept label reached its shipment, but for those a polled carrier released
+once the polling was over; under pushes, every event of a label
 no shipment kept (an extra label, cancelled) is kept unmatched; under
 polling, nothing is unmatched, as only our own labels are fetched.
 """
@@ -211,6 +212,7 @@ class _ReleasedEvent:
     code: str
     occurred_at: datetime
     received_at: datetime | None  # none: never recorded
+    unasked: bool  # released when the polling was over: nobody asked for it
 
 
 async def _check_released_statuses(
@@ -218,12 +220,21 @@ async def _check_released_statuses(
 ) -> None:
     """Every event the fake released for a kept label is recorded, and the
     shipment's status is the one the fake's own rows give. Only when each was
-    received comes from us: it counts for one the carrier dated ahead."""
+    received comes from us: it counts for one the carrier dated ahead. What the
+    carrier said once the polling was over changes no `returned`, and after the
+    return window's close is nothing we act on."""
     async with conn.cursor(row_factory=class_row(_ReleasedEvent)) as cur:
         await cur.execute(
             """
             SELECT s.id AS shipment_id, s.tracking_status, e.id AS carrier_event_id,
-                   e.code, e.occurred_at, r.received_at
+                   e.code, e.occurred_at, r.received_at,
+                   (s.polling_state = 'over'
+                     AND (s.tracking_status = 'returned'
+                          OR e.released_at >= (
+                            SELECT max(d.handled_at) FROM outbox p
+                            JOIN outbox_delivery d ON d.message_id = p.id
+                            WHERE p.aggregate_id = s.id
+                              AND p.message_type = 'shipment_poll_due'))) AS unasked
             FROM fake_vendor.carrier_track_event e
             JOIN shipment s ON s.tracking_number = e.tracking_number
             LEFT JOIN shipment_event r
@@ -235,17 +246,23 @@ async def _check_released_statuses(
         )
         released = await cur.fetchall()
     events: dict[ShipmentId, set[ShipmentEvent]] = {}
+    not_followed: set[ShipmentId] = set()
     for row in released:
-        assert row.received_at is not None, f"never recorded: {row}"
+        if row.received_at is None:
+            assert row.unasked, f"never recorded: {row}"
+            if row.tracking_status != TrackingStatus.RETURNED:
+                not_followed.add(row.shipment_id)
         events.setdefault(row.shipment_id, set()).add(
             ShipmentEvent(
                 carrier_event_id=row.carrier_event_id,
                 kind=EVENT_KINDS[row.code],
                 occurred_at=row.occurred_at,
-                received_at=row.received_at,
+                received_at=row.received_at or row.occurred_at,
             )
         )
     for row in released:
+        if row.shipment_id in not_followed:
+            continue
         derived = derive_status(frozenset(events[row.shipment_id]))
         assert row.tracking_status == derived, (row, events[row.shipment_id])
 
@@ -268,6 +285,13 @@ async def check_tracking_drained(
             FROM fake_vendor.carrier_track_event e
             JOIN shipment s ON s.tracking_number = e.tracking_number
             WHERE s.carrier_account_id = %(account_id)s
+              AND NOT (s.polling_state = 'over'
+                     AND (s.tracking_status = 'returned'
+                          OR e.released_at >= (
+                            SELECT max(d.handled_at) FROM outbox p
+                            JOIN outbox_delivery d ON d.message_id = p.id
+                            WHERE p.aggregate_id = s.id
+                              AND p.message_type = 'shipment_poll_due')))
               AND NOT EXISTS (
                 SELECT 1 FROM outbox o
                 WHERE o.message_type = 'carrier_event_received'

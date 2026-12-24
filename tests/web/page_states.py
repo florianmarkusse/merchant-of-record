@@ -10,13 +10,13 @@ import httpx2
 from postgresql_kit.connection import transaction
 
 from mor.carriers.accounts import create_carrier_account
-from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
+from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.checkout import addresses
 from mor.checkout.flow import QUOTE_VALID_FOR
 from mor.checkout.records import SESSION_LIFETIME, AfterPayment, SessionDraft
 from mor.checkout.sessions import create_session
 from mor.db.connect import connect
-from mor.ids import CarrierAccountId, HsCode
+from mor.ids import HsCode
 from mor.markets.store import load_market
 from mor.merchants.classifications import classify
 from mor.messaging.guard import DuplicateGuard
@@ -24,7 +24,6 @@ from mor.orders.store import order_by_session
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from mor.public_ids import shipment_public_id
-from mor.shipments.inbound import store_inbox
 from tests.bank.support import book_at_bank, look_again, open_bank
 from tests.helpers import VENDOR_TIMEOUT
 from tests.payments.support import (
@@ -278,9 +277,7 @@ async def _shop_pages(setup: Setup) -> list[PageState]:
     ]
 
 
-async def _shipment_dated_ahead(
-    setup: Setup, account_id: CarrierAccountId
-) -> PageState:
+async def _shipment_dated_ahead(setup: Setup) -> PageState:
     """The paid order's shipment, booked again now that its carrier has an
     account, with an event the carrier dates hours ahead."""
     shipment = await shipment_of_session(setup)
@@ -297,24 +294,26 @@ async def _shipment_dated_ahead(
         json={"tracking_number": tracking_number, "dated_ahead": True},
     )
     assert released.status_code == 200, released.text
-    page = await setup.wired.control.get(
-        f"{CARRIER_BASE}/tracking", params={"tracking_number": tracking_number}
-    )
-    async with await connect(setup.url) as conn, transaction(conn):
-        await store_inbox(
-            conn,
-            account_id,
-            CarrierTrackingMode.POLL,
-            page.content,
-            setup.clock[0],
-            setup.rng,
-        )
+    setup.clock[0] += timedelta(hours=1)  # past the next poll
     await drain(setup)
     return await _open(
         setup,
         "/staff/shipments",
         "events dated in the future",
         "Events dated in the future",
+        "/staff/shipments",
+    )
+
+
+async def _shipment_polled_no_more(setup: Setup) -> PageState:
+    """Its carrier says nothing for 45 days: a person may poll it again."""
+    setup.clock[0] += timedelta(days=45)
+    await drain(setup)
+    return await _open(
+        setup,
+        "/staff/shipments",
+        "a parcel without news for long",
+        "Poll again</button>",
         "/staff/shipments",
     )
 
@@ -351,7 +350,7 @@ async def _quote_pages(setup: Setup) -> list[PageState]:
     now = setup.clock[0]
     async with await connect(setup.url) as conn, transaction(conn):
         await load_market(conn, live_market(), "live", ACTOR, now, setup.rng)
-        account_id = await create_carrier_account(
+        await create_carrier_account(
             conn,
             CARRIER,
             CarrierProvider.FAKE,
@@ -388,7 +387,8 @@ async def _quote_pages(setup: Setup) -> list[PageState]:
             "/staff/markets/answers",
         )
     )
-    pages.append(await _shipment_dated_ahead(setup, account_id))
+    pages.append(await _shipment_dated_ahead(setup))
+    pages.append(await _shipment_polled_no_more(setup))
     pages.append(
         await _open(
             setup,
