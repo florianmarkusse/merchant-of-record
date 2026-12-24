@@ -180,7 +180,7 @@ def _table(classifications: dict[MerchantSku, SkuClassification]) -> Html:
     return div(
         {"class": "scroll"},
         table(
-            {"class": "data"},
+            {"class": "grid"},
             thead(
                 {},
                 tr(

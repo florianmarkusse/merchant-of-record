@@ -31,6 +31,7 @@ from mor.web import (
     staff_classifications,
     staff_markets,
     staff_settlement,
+    staff_shipment,
     staff_shipments,
     webhooks,
 )
@@ -214,6 +215,17 @@ def make_app(
     async def staff_shipments_page(request: Request) -> Response:
         return await staff_shipments.page(request, url, open_connection, clock())
 
+    async def staff_one_shipment(request: Request) -> Response:
+        return await staff_shipment.page(request, url, open_connection, clock())
+
+    async def staff_preview_correction(request: Request) -> Response:
+        return await staff_shipment.preview(request, url, open_connection, clock())
+
+    async def staff_correct_shipment(request: Request) -> Response:
+        return await staff_shipment.post_correction(
+            request, url, open_connection, clock(), make_rng()
+        )
+
     async def staff_book_again(request: Request) -> Response:
         return await staff_shipments.book(
             request, url, open_connection, clock(), make_rng()
@@ -304,6 +316,21 @@ def make_app(
                 ),
                 Route("/staff/classifications", staff_classify, methods=["POST"]),
                 Route("/staff/shipments", staff_shipments_page, methods=["GET"]),
+                Route(
+                    "/staff/shipments/{shipment_id}",
+                    staff_one_shipment,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/staff/shipments/{shipment_id}/correct",
+                    staff_preview_correction,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/staff/shipments/{shipment_id}/correct",
+                    staff_correct_shipment,
+                    methods=["POST"],
+                ),
                 Route(
                     "/staff/shipments/{shipment_id}/book",
                     staff_book_again,

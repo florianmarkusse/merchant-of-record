@@ -99,6 +99,7 @@ from mor.settlement.records import (
 from mor.shipments.records import (
     BookingState,
     CarrierOperation,
+    CorrectionAction,
     DocumentKind,
     PollingState,
     ShipmentFailure,
@@ -185,6 +186,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("settlement_line_type", LineType),
     DatabaseEnum("settlement_reconciliation", Reconciliation),
     DatabaseEnum("shipment_booking_state", BookingState),
+    DatabaseEnum("shipment_correction_action", CorrectionAction),
     DatabaseEnum("shipment_document_kind", DocumentKind),
     DatabaseEnum("shipment_event_kind", ShipmentEventKind),
     DatabaseEnum("shipment_failure", ShipmentFailure),

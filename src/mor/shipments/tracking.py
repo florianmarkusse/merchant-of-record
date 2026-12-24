@@ -6,11 +6,16 @@ depends on the set of events alone, so one that arrives late, twice or out of
 order changes nothing it should not, and a better rule can be run again over
 the same rows.
 
+A person may put them right (mor.shipments.corrections): what counts is the
+events in force, the carrier's and those a person stated, but for the ones a
+person disregarded.
+
 Each change of the status that enters a milestone is recorded with its number
 and sent as a fact, in the same transaction.
 """
 
 import random
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -19,7 +24,7 @@ from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from mor.audit import Actor, ActorKind
 from mor.carriers.port import ShipmentEventKind
 from mor.db.connect import Connection
-from mor.ids import ActorId
+from mor.ids import ActorId, CarrierEventId, CorrectionNumber
 from mor.messaging.facts import (
     CarrierEventReceivedV1,
     Fact,
@@ -30,13 +35,24 @@ from mor.messaging.facts import (
     ShipmentPickedUpV1,
     ShipmentReturnedV1,
     ShipmentReturningV1,
+    ShipmentReturnWithdrawnV1,
 )
 from mor.messaging.store import append_fact
+from mor.shipments.correction_store import shipment_corrections
 from mor.shipments.records import (
     BookingState,
+    CarrierTarget,
+    Correction,
+    CountAgain,
+    Disregard,
+    EventInForce,
     LockedShipment,
     ShipmentEvent,
     ShipmentMilestone,
+    State,
+    StatedEvent,
+    StatedTarget,
+    Target,
     TrackingStatus,
 )
 from mor.shipments.store import (
@@ -51,7 +67,39 @@ from mor.shipments.store import (
 APPLIER = Actor(ActorKind.SYSTEM, ActorId("shipment_event_apply"))
 
 
-def counted_at(event: ShipmentEvent) -> datetime:
+def events_in_force(
+    events: Sequence[ShipmentEvent], corrections: Sequence[Correction]
+) -> frozenset[EventInForce]:
+    """What the status is derived from. `corrections` in their order: the last
+    one about an event decides whether it counts."""
+    disregarded: set[Target] = set()
+    stated: list[StatedEvent] = []
+    for correction in corrections:
+        match correction.change:
+            case State(kind=kind, occurred_at=occurred_at):
+                stated.append(
+                    StatedEvent(
+                        number=correction.number,
+                        kind=kind,
+                        occurred_at=occurred_at,
+                        received_at=correction.created_at,
+                    )
+                )
+            case Disregard(target=target):
+                disregarded.add(target)
+            case CountAgain(target=target):
+                disregarded.discard(target)
+    in_force: set[EventInForce] = set()
+    for event in events:
+        if CarrierTarget(event.carrier_event_id) not in disregarded:
+            in_force.add(event)
+    for event in stated:
+        if StatedTarget(event.number) not in disregarded:
+            in_force.add(event)
+    return frozenset(in_force)
+
+
+def counted_at(event: EventInForce) -> datetime:
     """When we take an event to have happened: the carrier's date, but never
     after we received it. A date ahead of its receipt is a mistake, most likely
     ours in reading the carrier's time zone; the staff page counts them."""
@@ -98,7 +146,7 @@ def _step(kind: ShipmentEventKind) -> int:
             return 9
 
 
-def _place(event: ShipmentEvent) -> _Place:
+def _place(event: EventInForce) -> _Place:
     return _Place(
         counted_at=counted_at(event),
         occurred_at=event.occurred_at,
@@ -131,7 +179,7 @@ def _status_while_moving(kind: ShipmentEventKind) -> TrackingStatus | None:
             return None
 
 
-def _standing_delivery(events: frozenset[ShipmentEvent]) -> _Place | None:
+def _standing_delivery(events: frozenset[EventInForce]) -> _Place | None:
     """The latest delivery, unless a withdrawal came after it."""
     delivered: _Place | None = None
     withdrawn: _Place | None = None
@@ -147,7 +195,7 @@ def _standing_delivery(events: frozenset[ShipmentEvent]) -> _Place | None:
 
 
 def derive_return_window_end(
-    events: frozenset[ShipmentEvent], days: int
+    events: frozenset[EventInForce], days: int
 ) -> datetime | None:
     """When the buyer's return window closes: none while no delivery stands.
     From the events, not from a milestone: a second delivery heard of before
@@ -160,20 +208,39 @@ def derive_return_window_end(
     return delivered.counted_at + timedelta(days=days + 1)
 
 
-def derive_status(events: frozenset[ShipmentEvent]) -> TrackingStatus:
+@dataclass(frozen=True)
+class Derived:
+    """What the events in force say."""
+
+    status: TrackingStatus
+    since: datetime | None  # the date of the event that gives it; none for `none`
+
+
+def _latest(
+    events: frozenset[EventInForce], kind: ShipmentEventKind
+) -> datetime | None:
+    latest: _Place | None = None
+    for event in events:
+        if event.kind == kind:
+            place = _place(event)
+            latest = place if latest is None else max(latest, place)
+    return None if latest is None else latest.counted_at
+
+
+def derive(events: frozenset[EventInForce]) -> Derived:
     """A journey's end wins over any scan, whenever dated: returned, then a
     delivery that stands, then lost (a lost parcel may turn up and be
     delivered). Otherwise the latest event decides, so a second customs hold
     shows after a release."""
-    kinds: set[ShipmentEventKind] = set()
-    for event in events:
-        kinds.add(event.kind)
-    if ShipmentEventKind.RETURNED in kinds:
-        return TrackingStatus.RETURNED
-    if _standing_delivery(events) is not None:
-        return TrackingStatus.DELIVERED
-    if ShipmentEventKind.LOST in kinds:
-        return TrackingStatus.LOST
+    returned = _latest(events, ShipmentEventKind.RETURNED)
+    if returned is not None:
+        return Derived(TrackingStatus.RETURNED, returned)
+    delivered = _standing_delivery(events)
+    if delivered is not None:
+        return Derived(TrackingStatus.DELIVERED, delivered.counted_at)
+    lost = _latest(events, ShipmentEventKind.LOST)
+    if lost is not None:
+        return Derived(TrackingStatus.LOST, lost)
     status = TrackingStatus.NONE
     latest: _Place | None = None
     for event in events:
@@ -182,7 +249,11 @@ def derive_status(events: frozenset[ShipmentEvent]) -> TrackingStatus:
         if moving is not None and (latest is None or place > latest):
             status = moving
             latest = place
-    return status
+    return Derived(status, None if latest is None else latest.counted_at)
+
+
+def derive_status(events: frozenset[EventInForce]) -> TrackingStatus:
+    return derive(events).status
 
 
 def _milestone_entered(status: TrackingStatus) -> ShipmentMilestone | None:
@@ -208,18 +279,40 @@ def milestones_reached(
 ) -> tuple[ShipmentMilestone, ...]:
     """What a change of the status reaches: the new status, each time it is
     entered, and before it `delivery_withdrawn` when a delivery no longer
-    stands. A return after a delivery withdraws nothing: the parcel was
-    delivered, then came back. A status that late events passed over is
-    never reached."""
+    stands, or `return_withdrawn` when a correction undid the return. A return
+    after a delivery withdraws nothing: the parcel was delivered, then came
+    back. A status that late events passed over is never reached."""
     if before == after:
         return ()
     reached: list[ShipmentMilestone] = []
     if before == TrackingStatus.DELIVERED and after != TrackingStatus.RETURNED:
         reached.append(ShipmentMilestone.DELIVERY_WITHDRAWN)
+    if before == TrackingStatus.RETURNED:
+        reached.append(ShipmentMilestone.RETURN_WITHDRAWN)
     entered = _milestone_entered(after)
     if entered is not None:
         reached.append(entered)
     return tuple(reached)
+
+
+def _milestone_date(
+    milestone: ShipmentMilestone, derived: Derived, caused_at: datetime
+) -> datetime:
+    """The date of the event that gives the status; a withdrawal's is that of
+    what withdrew it."""
+    match milestone:
+        case ShipmentMilestone.DELIVERY_WITHDRAWN | ShipmentMilestone.RETURN_WITHDRAWN:
+            return caused_at
+        case (
+            ShipmentMilestone.PICKED_UP
+            | ShipmentMilestone.HELD_AT_CUSTOMS
+            | ShipmentMilestone.DELIVERED
+            | ShipmentMilestone.RETURNING
+            | ShipmentMilestone.RETURNED
+            | ShipmentMilestone.LOST
+        ):
+            assert derived.since is not None  # only `none` has no event
+            return derived.since
 
 
 def _milestone_fact(
@@ -250,10 +343,44 @@ def _milestone_fact(
             return ShipmentReturnedV1(
                 shipment_id=shipment.id, order_id=shipment.order_id, number=number
             )
+        case ShipmentMilestone.RETURN_WITHDRAWN:
+            return ShipmentReturnWithdrawnV1(
+                shipment_id=shipment.id, order_id=shipment.order_id, number=number
+            )
         case ShipmentMilestone.LOST:
             return ShipmentLostV1(
                 shipment_id=shipment.id, order_id=shipment.order_id, number=number
             )
+
+
+async def move_tracking(
+    conn: Connection,
+    shipment: LockedShipment,
+    events: frozenset[EventInForce],
+    cause: CarrierEventId | CorrectionNumber,
+    caused_at: datetime,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """The status and the return window as the events in force now give them,
+    and the milestones the status's change reaches, each with its fact."""
+    derived = derive(events)
+    window_end = derive_return_window_end(
+        events, await return_window_days(conn, shipment)
+    )
+    if (
+        derived.status != shipment.tracking_status
+        or window_end != shipment.return_window_ends_at
+    ):
+        await set_tracking(conn, shipment, derived.status, window_end, now)
+    for milestone in milestones_reached(shipment.tracking_status, derived.status):
+        occurred_at = _milestone_date(milestone, derived, caused_at)
+        number = await insert_milestone(
+            conn, shipment, milestone, occurred_at, cause, now
+        )
+        fact = _milestone_fact(shipment, milestone, number)
+        await append_fact(conn, fact, actor, now, rng)
 
 
 async def apply_event(
@@ -264,7 +391,7 @@ async def apply_event(
     rng: random.Random,
 ) -> ConsumerOutcome:
     """Consumer `shipment_event_apply`: record the event, then derive the
-    status and the return window from all of them, and send the milestones the
+    status and the return window from all in force, and send the milestones the
     status's change reaches. The lock makes two events applied at once see each
     other: without it each derives from its own, and the last one written stands."""
     # Events are matched to labelled shipments only (mor.shipments.inbound), and
@@ -272,20 +399,20 @@ async def apply_event(
     assert shipment.booking_state == BookingState.LABELLED
     if not await insert_event(conn, received):
         return Stale()
-    events = frozenset(await shipment_events(conn, shipment.id))
-    status = derive_status(events)
-    window_end = derive_return_window_end(
-        events, await return_window_days(conn, shipment)
+    events = await shipment_events(conn, shipment.id)
+    caused_at = now
+    for event in events:
+        if event.carrier_event_id == received.carrier_event_id:
+            caused_at = counted_at(event)
+    in_force = events_in_force(events, await shipment_corrections(conn, shipment.id))
+    await move_tracking(
+        conn,
+        shipment,
+        in_force,
+        received.carrier_event_id,
+        caused_at,
+        APPLIER,
+        now,
+        rng,
     )
-    if (
-        status != shipment.tracking_status
-        or window_end != shipment.return_window_ends_at
-    ):
-        await set_tracking(conn, shipment, status, window_end, now)
-    for milestone in milestones_reached(shipment.tracking_status, status):
-        number = await insert_milestone(
-            conn, shipment, milestone, received.carrier_event_id, now
-        )
-        fact = _milestone_fact(shipment, milestone, number)
-        await append_fact(conn, fact, APPLIER, now, rng)
     return Applied()

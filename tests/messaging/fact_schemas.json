@@ -1545,6 +1545,34 @@
     },
     "$ref": "#/$defs/ShipmentPollDueV1"
   },
+  "shipment_return_withdrawn/v1": {
+    "$defs": {
+      "ShipmentReturnWithdrawnV1": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "order_id",
+          "number"
+        ],
+        "title": "ShipmentReturnWithdrawnV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShipmentReturnWithdrawnV1"
+  },
   "shipment_returned/v1": {
     "$defs": {
       "ShipmentReturnedV1": {

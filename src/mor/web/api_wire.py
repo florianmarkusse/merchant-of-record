@@ -579,7 +579,7 @@ class MilestoneOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
     milestone: ShipmentMilestone
     number: int  # the first time is 1; delivered again is 2
-    occurred_at: str  # by the carrier's date
+    occurred_at: str  # when it happened, or was withdrawn
 
 
 class ShipmentOut(

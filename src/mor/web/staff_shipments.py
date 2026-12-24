@@ -4,7 +4,8 @@ failed, or whose booking was lost on a carrier that promises nothing
 about a resend, can be booked again: the next request to the carrier. One
 whose polling stopped for want of news can be polled again. Beside them, what
 may be wrong with the carriers' events (§7): dates that look misread, and
-tracking numbers no shipment has.
+tracking numbers no shipment has. One shipment's events and corrections are
+`mor.web.staff_shipment`.
 
     GET  /staff/shipments                      the list
     POST /staff/shipments/{shipment_id}/book   book again
@@ -24,6 +25,7 @@ from conventions_core.dates import nato_minute
 from html_builder import (
     Child,
     Html,
+    a,
     button,
     div,
     form,
@@ -195,7 +197,13 @@ def _table(shipments: list[ShipmentSummary]) -> Html:
         rows.append(
             tr(
                 {},
-                td({}, shipment_public_id(shipment.id)),
+                td(
+                    {},
+                    a(
+                        {"href": f"{PAGE}/{shipment_public_id(shipment.id)}"},
+                        shipment_public_id(shipment.id),
+                    ),
+                ),
                 td({}, order_public_id(shipment.order_id)),
                 td({}, shipment.merchant_name),
                 td({}, f"{shipment.carrier} {shipment.service}"),
@@ -212,7 +220,7 @@ def _table(shipments: list[ShipmentSummary]) -> Html:
     return div(
         {"class": "scroll"},
         table(
-            {"class": "data"},
+            {"class": "grid"},
             thead(
                 {},
                 tr(
@@ -290,7 +298,7 @@ def _dates(carriers: list[CarrierDates]) -> list[Child]:
         div(
             {"class": "scroll"},
             table(
-                {"class": "data"},
+                {"class": "grid"},
                 thead(
                     {},
                     tr(
@@ -336,7 +344,7 @@ def _unmatched(labels: list[UnmatchedLabel]) -> list[Child]:
         div(
             {"class": "scroll"},
             table(
-                {"class": "data"},
+                {"class": "grid"},
                 thead(
                     {},
                     tr(
@@ -375,7 +383,8 @@ def render(
             " carrier that keeps no keys: check with the carrier first, as it"
             " may hold a label already. A parcel its carrier has said nothing"
             " new about for long is no longer polled: ask the carrier where it"
-            " is, then poll it again.",
+            " is, then poll it again. A shipment's own page shows what its"
+            " carrier said, and corrects it.",
         ),
         _dates(dates),
         _unmatched(unmatched),

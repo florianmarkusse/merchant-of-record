@@ -78,10 +78,9 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "shipments/inbound.py::_unmatched": "flow/test_shipment_flow_fuzz.py",
         "shipments/inbound.py::decode_inbox": "flow/test_shipment_flow_fuzz.py",
         "shipments/inbound.py::match_unmatched": "flow/test_shipment_flow_fuzz.py",
-        "shipments/polling.py::start_tracking": "flow/test_shipment_flow_fuzz.py",
-        "shipments/polling.py::poll_again": "flow/test_shipment_flow_fuzz.py",
+        "shipments/polling.py::_poll_now": "flow/test_shipment_flow_fuzz.py",
         "shipments/polling.py::complete_poll": "flow/test_shipment_flow_fuzz.py",
-        "shipments/tracking.py::apply_event": "flow/test_shipment_flow_fuzz.py",
+        "shipments/tracking.py::move_tracking": "flow/test_shipment_flow_fuzz.py",
     }
 )
 
@@ -125,6 +124,7 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
             "one settlement_payout_note, booking nothing: its primary key"
             " (payout_id) keeps the first note"
         ),
+        "web/staff_shipment.py::post_correction": HTTP_DELEGATES,
         "web/staff_shipments.py::book": HTTP_DELEGATES,
         "web/staff_shipments.py::poll": HTTP_DELEGATES,
         "web/webhooks.py::echo_webhook": HTTP_DELEGATES,

@@ -121,7 +121,7 @@ def render_accounts(summaries: list[BankSummary]) -> Html:
         listing = div(
             {"class": "scroll"},
             table(
-                {"class": "data"},
+                {"class": "grid"},
                 thead(
                     {},
                     tr(
@@ -221,7 +221,7 @@ def render_account(
         listing = div(
             {"class": "scroll"},
             table(
-                {"class": "data"},
+                {"class": "grid"},
                 thead(
                     {},
                     tr(

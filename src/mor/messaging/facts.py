@@ -144,6 +144,7 @@ class MessageType(StrEnum):
     SHIPMENT_RETURNING = "shipment_returning"
     SHIPMENT_RETURNED = "shipment_returned"
     SHIPMENT_LOST = "shipment_lost"
+    SHIPMENT_RETURN_WITHDRAWN = "shipment_return_withdrawn"
 
 
 type AggregateId = (
@@ -866,6 +867,20 @@ class ShipmentReturnedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True
     number: int
 
 
+class ShipmentReturnWithdrawnV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True
+):
+    """The parcel did not come back after all: a person corrected it, as no
+    carrier event can."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHIPMENT_RETURN_WITHDRAWN
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    order_id: OrderId
+    number: int
+
+
 class ShipmentLostV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """The carrier gave the parcel up as lost; it may still turn up."""
 
@@ -945,6 +960,7 @@ type Fact = (
     | ShipmentDeliveryWithdrawnV1
     | ShipmentReturningV1
     | ShipmentReturnedV1
+    | ShipmentReturnWithdrawnV1
     | ShipmentLostV1
 )
 
@@ -1047,6 +1063,7 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | ShipmentDeliveryWithdrawnV1(shipment_id=shipment_id)
             | ShipmentReturningV1(shipment_id=shipment_id)
             | ShipmentReturnedV1(shipment_id=shipment_id)
+            | ShipmentReturnWithdrawnV1(shipment_id=shipment_id)
             | ShipmentLostV1(shipment_id=shipment_id)
         ):
             return Aggregate(AggregateType.SHIPMENT, shipment_id)
@@ -1205,6 +1222,8 @@ def decode(
             decoded = decode_payload(payload, ShipmentReturningV1)
         case MessageType.SHIPMENT_RETURNED:
             decoded = decode_payload(payload, ShipmentReturnedV1)
+        case MessageType.SHIPMENT_RETURN_WITHDRAWN:
+            decoded = decode_payload(payload, ShipmentReturnWithdrawnV1)
         case MessageType.SHIPMENT_LOST:
             decoded = decode_payload(payload, ShipmentLostV1)
     if isinstance(decoded, str):

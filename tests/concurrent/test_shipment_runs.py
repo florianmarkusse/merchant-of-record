@@ -15,7 +15,8 @@ redelivered; a carrier fault scripted; the next
 connection refused; the next worker to call out dies; a local step crashes
 before its commit; a handled fact met again by its consumer, or a due event met
 by two tasks, beside the workers; a label booked met by two tasks, each about to
-start its polling; a person books a stuck shipment again; the clock moves.
+start its polling; a person books a stuck shipment again, or corrects
+what a carrier said, shown first and confirmed a turn later; the clock moves.
 
 The monitor checks, one snapshot at a time, the payment rules
 (payment_checks.py), the label rules per account (label_checks.py), the
@@ -64,8 +65,19 @@ from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, StatusMode
 from mor.seed import carrier_flavour
+from mor.shipments.corrections import (
+    STATABLE,
+    Corrected,
+    NotCorrectable,
+    Outcome,
+    correct,
+    preview_correction,
+    shown_as,
+)
 from mor.shipments.flow import book_again
 from mor.shipments.polling import poll_again
+from mor.shipments.records import Change, State
+from mor.shipments.store import read_shipment
 from tests.budget import Profile, examples
 from tests.concurrent.actions import (
     a_due_fact_is_met_twice,
@@ -90,6 +102,17 @@ from tests.concurrent.run import (
     until_quiet,
 )
 from tests.flow import reach
+from tests.flow.correction_actions import (
+    CORRECTION_REACHED,
+    HOW_CORRECTED,
+    Correctable,
+    HowCorrected,
+    check_outcome,
+    correctable,
+    reached_by,
+    turns,
+    undoing,
+)
 from tests.flow.label_checks import check_labels, label_counts
 from tests.flow.payment_checks import (
     check_drained,
@@ -184,6 +207,9 @@ TRACKING_MODES = (
 PUSHES = ("once", "once", "twice", "bad_signature")
 EARLY_PUSHES = ("once", "twice")
 CONSUMERS = tuple(ConsumerName)
+# How long a person reads what a correction changes: at once, or while the
+# workers take in whole events.
+READING_TURNS = (1, 1, 60)
 # What the driver does, the likelier the more often it is listed.
 ACTIONS = (
     "a buyer pays",
@@ -212,6 +238,8 @@ ACTIONS = (
     "a label booked met twice",
     "a label booked met twice",
     "a person books again",
+    "a person corrects",
+    "a person corrects",
     "the clock moves",
     "the clock moves",
 )
@@ -223,6 +251,8 @@ FOLLOWING = (
     "time passes",
     "time passes",
     "a person polls again",
+    "a person corrects",
+    "a person corrects",
     "a fact met again",
     "a local step crashes",
     "a worker dies at its call",
@@ -243,6 +273,8 @@ MILESTONES = (
     "polled until the return window closed",
     "stopped for want of news",
     "polled again",
+    *CORRECTION_REACHED,
+    "a correction refused as outdated",
     "an event dated ahead",
     "shipment_picked_up",
     "shipment_held_at_customs",
@@ -475,6 +507,12 @@ class _StuckShipment:
     id: ShipmentId
 
 
+@dataclass(frozen=True)
+class _Correction:
+    shipment_id: ShipmentId
+    change: Change
+
+
 async def _stuck(state: _Shipments) -> list[ShipmentId]:
     async with await open_ours(state.run) as conn:
         shipments = await fetch_all(
@@ -510,6 +548,64 @@ async def _poll_again(state: _Shipments) -> None:
                 await poll_again(
                     conn, shipment_id, ACTOR, state.run.clock[0], stream(state.run)
                 )
+
+
+async def _correction(state: _Shipments, conn: Connection) -> _Correction | None:
+    """What a person finds to correct, if anything."""
+    shipments = await correctable(conn)
+    if not shipments:
+        return None
+    shipment: Correctable = state.rng.choice(shipments)
+    how: HowCorrected = state.rng.choice(HOW_CORRECTED)
+    match how:
+        case "state":
+            ago = timedelta(hours=state.rng.choice((0, 1, 24, 24 * 20)))
+            occurred_at = max(state.run.clock[0] - ago, shipment.created_at)
+            return _Correction(
+                shipment.id, State(state.rng.choice(STATABLE), occurred_at)
+            )
+        case "turn":
+            changes = await turns(conn, shipment.id)
+        case "undo":
+            changes = await undoing(conn, shipment.id)
+    if not changes:
+        return None
+    return _Correction(shipment.id, state.rng.choice(changes))
+
+
+async def _a_person_corrects(state: _Shipments) -> None:
+    """Shown, then confirmed some turns later: the workers may have taken in an event
+    between the two, and may take one in beside the confirmation."""
+    async with await open_ours(state.run) as conn:
+        found = await _correction(state, conn)
+        if found is None:
+            return
+        shipment = await read_shipment(conn, found.shipment_id)
+        assert shipment is not None
+        outcome = await preview_correction(
+            conn, shipment, found.change, ACTOR, state.run.clock[0]
+        )
+        assert isinstance(outcome, Outcome), (found, outcome)
+        for _ in range(state.rng.choice(READING_TURNS)):
+            await postgresql_scheduler.gate(state.run.schedule, "turn: confirms")
+        async with transaction(conn):
+            corrected = await correct(
+                conn,
+                found.shipment_id,
+                found.change,
+                "the carrier called",
+                shown_as(outcome),
+                ACTOR,
+                state.run.clock[0],
+                stream(state.run),
+            )
+            match corrected:
+                case Corrected():
+                    await check_outcome(conn, found.shipment_id, outcome)
+                    state.met |= reached_by(found.change, outcome)
+                case NotCorrectable(reason=reason):
+                    assert reason == "outcome_changed", (found, reason)
+                    state.met.add("a correction refused as outdated")
 
 
 async def _act(state: _Shipments, action: str) -> None:
@@ -551,6 +647,8 @@ async def _act(state: _Shipments, action: str) -> None:
             stuck = await _stuck(state)
             if stuck:
                 await _book_again(state, rng.choice(stuck))
+        case "a person corrects":
+            await _a_person_corrects(state)
         case "the clock moves":
             move_clock(state.run, timedelta(seconds=rng.randint(0, 120)))
         case _:

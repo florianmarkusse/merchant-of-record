@@ -2,17 +2,14 @@
 
 ## Where this stands
 
-6a and steps 1 to 8 of 6b (the fake's tracking, the carrier inbox, the status
+6a and steps 1 to 9a of 6b (the fake's tracking, the carrier inbox, the status
 from its events, its milestones, polling, the return window, tracking on the
-pages, and the fuzzers' checks) are on `main`; nothing is deployed. The local
+pages, the fuzzers' checks, and a person's corrections) are on `main`; nothing is deployed. The local
 `mor_dev` and `mor_sandbox` have migration 0043 and market data with the return
-window.
-**Next: step 9, whose design is confirmed with the user before it is built.** 6c
-does not wait for it.
+window, not migration 0044.
+**Next: step 9b, whose design (§7, A changed rule) the user confirmed.** 6c does not
+wait for it.
 
-- **To decide with the user:** step 9's design; it blocks step 9 only. Also
-  whether the staff tables get styles: their classes `data` and `scroll` have
-  none in `static/css/staff.css` (shipments, settlement, bank).
 - **Check before starting:** the first soak on a commit with polling
   (96e5667 or later; the one of 24-Dec-2026 21:57 UTC ran on 22b9c40, before it)
   (`~/.local/state/soak/mor/logs`): `shipment-flow`, `shipment-runs` and
@@ -66,7 +63,7 @@ entries.
 
 ## Steps
 
-6a and 6c are named as in the slice. 1 to 9 are the steps of 6b, tracking:
+6a and 6c are named as in the slice. 1 to 9b are the steps of 6b, tracking:
 "6b step 3" elsewhere is step 3 here.
 
 ### 6a. What checkout refuses, and booking
@@ -150,27 +147,22 @@ properties in a soak target (§9); built with steps 2 to 4.
 
 Done.
 
-### 9. Looking into a status and correcting it
-Tier: heavy — a person's correction is a new table and a rule over
-`derive_status`, before slice 9 releases money on `delivered`.
+### 9a. Looking into a status and correcting it
+Tier: heavy — a new table, a rule over `derive_status` and a second way to send
+milestones, before slice 9 releases money on `delivered`.
 
-No rule fits every carrier, so a wrong status must be easy to look into and to
-put right. The design is confirmed before it is built. It builds on the staff list
-(`mor.web.staff_shipments`) and `tests/web/test_tracking_pages.py`:
-- The staff page of one shipment: every event with the carrier's code, its own
-  date, when we received it, and the stored bytes it came from.
-- A person's correction: a record of its own, append-only, with who and why.
-  The carrier's events stay as they came, and `derive_status` takes both.
-- A changed rule run again over the recorded events, showing which statuses
-  would change before writing any. A milestone already sent is a fact and stays:
-  what a changed status means for it is part of this design.
-- What a correction does to polling: `returned` and the window's close end it for
-  good (`next_poll`), and "Poll again" takes only a `stopped` shipment, so one
-  corrected away from either is never asked about again unless this says so.
-- What a milestone a correction reaches is dated by: `shipment_milestone` names a
-  carrier event by a foreign key, and `reached_milestones` takes both its date
-  and its order from that event, which a person's correction does not have. The
-  order page and the API show what comes of it.
+The staff page of one shipment, a person's corrections with a preview, the
+milestones' cause, date and place, `return_withdrawn`, and polling after a
+correction (§7, Corrections); corrections in both shipment fuzzers. The staff
+tables take the `grid` class, as `data` has no style.
+
+Done.
+
+### 9b. A changed rule run again
+Tier: heavy — it writes statuses and sends milestones for many shipments at once.
+
+The command that lists which shipments a changed rule would change and, with
+`--write`, changes them, reading the stored bytes again (§7, A changed rule).
 
 ### 6c. The echo flow retired
 Tier: standard — removal that the plan fully designs; about 2,600 lines go, so
@@ -513,8 +505,7 @@ derived status (`milestones_reached`), never from an event alone:
 - A status that late events passed over is never reached: a delivery scan that
   comes after `returned` releases no money.
 - The facts may arrive in any order, so slice 9 also reads the status under the
-  shipment lock. A milestone is never removed; its row names the carrier event
-  that brought the shipment there.
+  shipment lock. A milestone is never removed.
 
 **Polling** (`mor.shipments.polling`), of a labelled shipment on a `poll`
 account. How long it has had no news decides when it is polled next. News is an
@@ -576,9 +567,8 @@ and 9 read the same end as the polls.
   page waits for the invoice only, never for tracking.
 - The API's `shipment.milestones` has each with its number and `occurred_at`.
 - A milestone's date is its event's, never after its receipt (`counted_at`), not
-  when we processed it. They are listed in the order reached. The worker's batch
-  shares one `reached_at`, so the events of one polled page tie, and their place
-  in the journey decides (`reached_milestones` in `mor.shipments.store`).
+  when we processed it. They are listed in the order reached (`place`): the
+  worker's batch shares one `reached_at`, so that does not tell them apart.
 - The staff page lists the tracking numbers no labelled shipment has, those we
   cannot explain before the extra labels we cancel; and per carrier the events
   dated ahead beside its shortest delay between an event's date and its receipt.
@@ -586,6 +576,56 @@ and 9 read the same end as the polls.
   are read too early. Only the last 30 days count, or older events would hide a
   mistake that starts later. A polled event also waited for its poll, so a
   polling carrier has no such figure.
+
+**Corrections.** No rule fits every carrier, so a person can put a status right
+(`mor.shipments.corrections`). A correction is about events, never about the
+status: a pinned status would have to say what the carrier's next scan does to it.
+
+```
+shipment_correction    shipment_id, number (PK together), action,
+                       kind + occurred_at (state), or the event it is about:
+                       carrier_event_id | stated_number,
+                       reason, actor_kind, actor_id, created_at; append-only
+```
+
+- A person may `state` an event (any kind but `other`, `customs_released` and
+  `delivery_withdrawn`, which the other actions cover), `disregard` one, the
+  carrier's or a stated one, and `count_again` one disregarded. A stated moment
+  lies between the shipment's making and now: a wrong year would close the return
+  window and release the merchant's money.
+- `derive_status` and the return window read the *events in force*
+  (`events_in_force`): the carrier's but for those disregarded, and the stated.
+  The carrier's own rows never change, and its next event counts as ever. A page
+  fetched again brings a disregarded event under its own id, so it stays so.
+- The staff page of one shipment, `/staff/shipments/{id}`, has every event, the
+  bytes it came from, the corrections and the milestones. A correction is first
+  shown with what it would change; confirming it takes the shipment's lock and is
+  refused if the outcome is no longer the one shown. That holds the next number
+  too, so a form sent twice corrects once.
+- One person is enough, with a reason. Whether a stated delivery, which starts the
+  clock that releases money, needs a second one is decided with staff sign-in.
+- It sends the milestones its change reaches, as a carrier's event does, so no
+  consumer knows a correction. A milestone already sent stays: facts only wake a
+  consumer, which reads the status under the lock.
+- `return_withdrawn` is reached when the status leaves `returned`, which no
+  carrier event can do; slice 8 may have refunded by then. `delivered` may be
+  reached again after it. A `lost` corrected away sends nothing of its own, as a
+  lost parcel may turn up at any time.
+- A milestone row names its cause, a carrier event or a correction, and stores
+  its own date and its place among the shipment's milestones. The date is that of
+  the event that gives the status, and for a withdrawal that of what withdrew it.
+- After a correction, a shipment whose polling is `over` or `stopped` is polled at
+  once, and that poll decides what follows. A stopped parcel stated as delivered so
+  still reaches `over`, which slice 9 waits for.
+- The buyer and the merchant see the milestones, never the reason or the person.
+
+**A changed rule** (step 9b). The likelier mistakes are in how we read a carrier's
+events (a code we did not know, a time zone), so running a rule again decodes the
+stored bytes again. A command lists the shipments whose status, window or
+milestones would change; `--write --reason …` applies it, one transaction each,
+under its lock. An event read otherwise gets a row in `shipment_event_reading`
+(append-only, the last one counts), and the run is a row in `shipment_correction`,
+so every milestone keeps a cause.
 
 ## 8. Facts and consumers
 

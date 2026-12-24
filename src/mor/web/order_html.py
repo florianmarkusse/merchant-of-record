@@ -143,11 +143,13 @@ def _reached(milestone: ShipmentMilestone) -> str:
         case ShipmentMilestone.DELIVERED:
             return "Delivered"
         case ShipmentMilestone.DELIVERY_WITHDRAWN:
-            return "Delivery corrected by the carrier"
+            return "Delivery corrected"
         case ShipmentMilestone.RETURNING:
             return "On its way back"
         case ShipmentMilestone.RETURNED:
             return "Returned"
+        case ShipmentMilestone.RETURN_WITHDRAWN:
+            return "Return corrected"
         case ShipmentMilestone.LOST:
             return "Reported lost"
 

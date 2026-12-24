@@ -20,6 +20,7 @@ from mor.ids import (
     CarrierIdempotencyKey,
     CarrierRequestId,
     CheckoutAddressId,
+    CorrectionNumber,
     CountryCode,
     ExportDeclarationNo,
     HsCode,
@@ -282,6 +283,17 @@ async def lock_shipment(conn: Connection, shipment_id: ShipmentId) -> LockedShip
     return LockedShipment(_shipment(row))
 
 
+async def read_shipment(conn: Connection, shipment_id: ShipmentId) -> Shipment | None:
+    """The shipment as it is now, for a page: a link may name none."""
+    async with conn.cursor(row_factory=class_row(_ShipmentRow)) as cur:
+        await cur.execute(
+            f"SELECT {_SHIPMENT_COLUMNS} FROM shipment WHERE id = %(shipment)s",
+            {"shipment": shipment_id},
+        )
+        row = await cur.fetchone()
+    return None if row is None else _shipment(row)
+
+
 async def order_shipment(conn: Connection, order_id: OrderId) -> Shipment | None:
     """The order's outbound shipment, once it exists."""
     async with conn.cursor(row_factory=class_row(_ShipmentRow)) as cur:
@@ -451,7 +463,7 @@ async def end_polls(
     )
 
 
-async def return_window_days(conn: Connection, shipment: LockedShipment) -> int:
+async def return_window_days(conn: Connection, shipment: Shipment) -> int:
     """The return window of the quote the order was bought on: only a made
     quote, which has one, is ever ordered."""
     return await one_value(
@@ -469,26 +481,39 @@ async def insert_milestone(
     conn: Connection,
     shipment: LockedShipment,
     milestone: ShipmentMilestone,
-    carrier_event_id: CarrierEventId,
+    occurred_at: datetime,
+    cause: CarrierEventId | CorrectionNumber,
     now: datetime,
 ) -> int:
     """The milestone, reached once more: its number, the next one under the
-    shipment's lock."""
+    shipment's lock. `cause`: the carrier's event or the correction that brought
+    the shipment there."""
+    match cause:
+        case str():
+            carrier_event_id, correction_number = cause, None
+        case int():
+            carrier_event_id, correction_number = None, cause
     return await one_value(
         conn,
         """
         INSERT INTO shipment_milestone
-          (shipment_id, milestone, number, carrier_event_id, reached_at)
-        SELECT %(shipment_id)s, %(milestone)s, coalesce(max(m.number), 0) + 1,
-               %(carrier_event_id)s, %(now)s
+          (shipment_id, milestone, number, place, carrier_event_id,
+           correction_number, occurred_at, reached_at)
+        SELECT %(shipment_id)s, %(milestone)s,
+               coalesce(max(m.number) FILTER (WHERE m.milestone = %(milestone)s), 0)
+                 + 1,
+               coalesce(max(m.place), 0) + 1, %(carrier_event_id)s,
+               %(correction_number)s, %(occurred_at)s, %(now)s
         FROM shipment_milestone m
-        WHERE m.shipment_id = %(shipment_id)s AND m.milestone = %(milestone)s
+        WHERE m.shipment_id = %(shipment_id)s
         RETURNING number
         """,
         {
             "shipment_id": shipment.id,
             "milestone": milestone,
             "carrier_event_id": carrier_event_id,
+            "correction_number": correction_number,
+            "occurred_at": occurred_at,
             "now": now,
         },
         int,
@@ -498,25 +523,14 @@ async def insert_milestone(
 async def reached_milestones(
     conn: Connection, shipment_id: ShipmentId
 ) -> list[ReachedMilestone]:
-    """The shipment's milestones in the order it reached them. The worker's
-    whole batch shares one `reached_at`, so the events of one page tie: then
-    the events' own place decides (`mor.shipments.tracking`, whose order
-    `shipment_event_kind` is declared in), and a withdrawal comes before the
-    status the same event uncovered. Its date is `tracking.counted_at`."""
+    """The shipment's milestones in the order it reached them. By their place:
+    the worker's whole batch shares one `reached_at`."""
     async with conn.cursor(row_factory=class_row(ReachedMilestone)) as cur:
         await cur.execute(
             """
-            SELECT m.milestone, m.number,
-                   least(e.occurred_at, e.received_at) AS occurred_at
-            FROM shipment_milestone m
-            JOIN shipment_event e
-              ON e.shipment_id = m.shipment_id
-             AND e.carrier_event_id = m.carrier_event_id
-            WHERE m.shipment_id = %(shipment_id)s
-            ORDER BY m.reached_at, least(e.occurred_at, e.received_at),
-                     e.occurred_at, e.kind, e.shipment_id, e.carrier_event_id,
-                     (m.milestone = 'delivery_withdrawn') DESC,
-                     m.shipment_id, m.milestone, m.number
+            SELECT milestone, number, occurred_at, correction_number
+            FROM shipment_milestone WHERE shipment_id = %(shipment_id)s
+            ORDER BY place
             """,
             {"shipment_id": shipment_id},
         )

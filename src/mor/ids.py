@@ -76,6 +76,8 @@ InvoiceId = NewType("InvoiceId", uuid.UUID)
 ShipmentId = NewType("ShipmentId", uuid.UUID)
 CarrierRequestId = NewType("CarrierRequestId", uuid.UUID)
 CarrierInboxId = NewType("CarrierInboxId", uuid.UUID)
+# From 1 per shipment
+CorrectionNumber = NewType("CorrectionNumber", int)
 
 # Settlement
 SettlementLineId = NewType("SettlementLineId", uuid.UUID)

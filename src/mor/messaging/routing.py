@@ -260,6 +260,7 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             | MessageType.SHIPMENT_DELIVERY_WITHDRAWN
             | MessageType.SHIPMENT_RETURNING
             | MessageType.SHIPMENT_RETURNED
+            | MessageType.SHIPMENT_RETURN_WITHDRAWN
             | MessageType.SHIPMENT_LOST
         ):
             return ()

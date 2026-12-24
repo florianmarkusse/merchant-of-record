@@ -172,7 +172,7 @@ def test_milestones_of_one_page_are_listed_in_the_order_reached(
             "Your parcel was delivered.",
             "Picked up by the carrier:",
             "Delivered:",
-            "Delivery corrected by the carrier:",
+            "Delivery corrected:",
             "Delivered:",
         )
 

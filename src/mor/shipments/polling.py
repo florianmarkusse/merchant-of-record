@@ -13,6 +13,8 @@
                                   │     └─▶ stopped: no news for long
                                   └── a person polls again ◀┘
 
+A person's correction starts it again from either end (mor.shipments.corrections).
+
 A shipment has one poll due at a time, the one with its `poll_number`, so a
 fact met again starts no second chain. Time only starts a poll: whether there
 is another is decided under the shipment's lock, after a page was read. A
@@ -150,9 +152,7 @@ async def start_tracking(
             return Stale()
         case CarrierTrackingMode.POLL:
             pass
-    number = await start_polls(conn, shipment, now)
-    fact = ShipmentPollDueV1(shipment_id=shipment.id, number=number)
-    await append_fact(conn, fact, POLLER, now, rng)
+    await _poll_now(conn, shipment, POLLER, now, rng)
     return Applied()
 
 
@@ -164,6 +164,18 @@ class PolledAgain:
 @dataclass(frozen=True)
 class PollingNotStopped:
     """It is polled already, or has no poll to start again."""
+
+
+async def _poll_now(
+    conn: Connection,
+    shipment: LockedShipment,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    number = await start_polls(conn, shipment, now)
+    fact = ShipmentPollDueV1(shipment_id=shipment.id, number=number)
+    await append_fact(conn, fact, actor, now, rng)
 
 
 async def poll_again(
@@ -181,10 +193,30 @@ async def poll_again(
             pass
         case PollingState.NOT_POLLED | PollingState.POLLING | PollingState.OVER:
             return PollingNotStopped()
-    number = await start_polls(conn, shipment, now)
-    fact = ShipmentPollDueV1(shipment_id=shipment.id, number=number)
-    await append_fact(conn, fact, actor, now, rng)
+    await _poll_now(conn, shipment, actor, now, rng)
     return PolledAgain()
+
+
+def polled_after_correction(state: PollingState) -> bool:
+    """Whether a correction has the carrier asked at once. A shipment polled no
+    more may have a reason to be again, or, `stopped`, one to be `over`: the
+    poll finds out. One still polled has its next poll coming."""
+    match state:
+        case PollingState.OVER | PollingState.STOPPED:
+            return True
+        case PollingState.NOT_POLLED | PollingState.POLLING:
+            return False
+
+
+async def poll_after_correction(
+    conn: Connection,
+    shipment: LockedShipment,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    if polled_after_correction(shipment.polling_state):
+        await _poll_now(conn, shipment, actor, now, rng)
 
 
 # --- carrier_poll -------------------------------------------------------------

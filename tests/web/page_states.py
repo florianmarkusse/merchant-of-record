@@ -5,16 +5,19 @@ they left behind. Every merchant, buyer and address here is made up."""
 
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from urllib.parse import urlencode
 
 import httpx2
 from postgresql_kit.connection import transaction
 
 from mor.carriers.accounts import create_carrier_account
+from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.checkout import addresses
 from mor.checkout.flow import QUOTE_VALID_FOR
 from mor.checkout.records import SESSION_LIFETIME, AfterPayment, SessionDraft
 from mor.checkout.sessions import create_session
+from mor.dates import utc_minute_text
 from mor.db.connect import connect
 from mor.ids import CarrierEventId, HsCode
 from mor.markets.store import load_market
@@ -24,7 +27,14 @@ from mor.orders.store import order_by_session
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from mor.public_ids import shipment_public_id
+from mor.shipments.corrections import (
+    Outcome,
+    correct,
+    preview_correction,
+    shown_as,
+)
 from mor.shipments.inbound import store_inbox
+from mor.shipments.records import State
 from tests.bank.support import book_at_bank, look_again, open_bank
 from tests.helpers import VENDOR_TIMEOUT
 from tests.payments.support import (
@@ -320,6 +330,54 @@ async def _order_of_the_parcel(setup: Setup) -> PageState:
     )
 
 
+async def _one_shipment(setup: Setup) -> list[PageState]:
+    """Its events, and one of them being corrected, before and after."""
+    shipment = await shipment_of_session(setup)
+    address = f"/staff/shipments/{shipment_public_id(shipment.id)}"
+    route = "/staff/shipments/{shipment_id}"
+    state = {
+        "action": "state",
+        "kind": "in_transit",
+        "occurred_at": utc_minute_text(setup.clock[0]),
+    }
+    pages = [
+        await _open(setup, route, "a shipment", "See what it changes", address),
+        await _open(
+            setup,
+            f"{route}/correct",
+            "a correction to confirm",
+            "Correct it</button>",
+            f"{address}/correct?{urlencode(state)}",
+        ),
+    ]
+    async with await connect(setup.url) as conn, transaction(conn):
+        change = State(ShipmentEventKind.IN_TRANSIT, setup.clock[0])
+        outcome = await preview_correction(
+            conn, shipment, change, ACTOR, setup.clock[0]
+        )
+        assert isinstance(outcome, Outcome)
+        await correct(
+            conn,
+            shipment.id,
+            change,
+            "the carrier called",
+            shown_as(outcome),
+            ACTOR,
+            setup.clock[0],
+            setup.rng,
+        )
+    pages.append(
+        await _open(
+            setup,
+            route,
+            "corrected, after a note",
+            "the carrier called",
+            f"{address}?note=done",
+        )
+    )
+    return pages
+
+
 async def _events_of_no_shipment(setup: Setup) -> PageState:
     """An event the carrier sent for a tracking number we do not know."""
     account_id = (await shipment_of_session(setup)).carrier_account_id
@@ -427,6 +485,7 @@ async def _quote_pages(setup: Setup) -> list[PageState]:
     )
     pages.append(await _shipment_dated_ahead(setup))
     pages.append(await _order_of_the_parcel(setup))
+    pages.extend(await _one_shipment(setup))
     pages.append(await _events_of_no_shipment(setup))
     pages.append(await _shipment_polled_no_more(setup))
     pages.append(

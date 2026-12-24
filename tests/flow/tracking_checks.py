@@ -15,7 +15,7 @@ polling, nothing is unmatched, as only our own labels are fetched.
 from dataclasses import dataclass
 from datetime import datetime
 
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import fetch_all, one_value
 from psycopg.rows import class_row
 
 from mor.carriers.dev_client import EVENT_KINDS
@@ -23,8 +23,13 @@ from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection
 from mor.ids import CarrierAccountId, CarrierEventId, ShipmentId, TrackingNumber
+from mor.shipments.correction_store import shipment_corrections
 from mor.shipments.records import ShipmentEvent, ShipmentMilestone, TrackingStatus
-from mor.shipments.tracking import derive_return_window_end, derive_status
+from mor.shipments.tracking import (
+    derive_return_window_end,
+    derive_status,
+    events_in_force,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -82,9 +87,10 @@ class _Recorded:
 
 
 async def check_statuses(conn: Connection) -> None:
-    """Every shipment's status and return window are the ones its recorded
-    events give, the window's length the one of its order's quote: two events
-    applied at once without the lock would each leave the other out."""
+    """Every shipment's status and return window are the ones its events in
+    force give, the recorded ones as a person corrected them, the window's
+    length the one of its order's quote: two events applied at once without the
+    lock would each leave the other out."""
     async with conn.cursor(row_factory=class_row(_Recorded)) as cur:
         await cur.execute(
             """
@@ -116,7 +122,12 @@ async def check_statuses(conn: Connection) -> None:
             )
         )
     for shipment in shipments:
-        said = frozenset(events.get(shipment.id, set()))
+        said = events_in_force(
+            sorted(
+                events.get(shipment.id, set()), key=lambda event: event.carrier_event_id
+            ),
+            await shipment_corrections(conn, shipment.id),
+        )
         assert shipment.tracking_status == derive_status(said), (shipment, said)
         window_end = derive_return_window_end(said, shipment.return_window_days)
         assert shipment.return_window_ends_at == window_end, (shipment, said)
@@ -130,19 +141,72 @@ class _Reached:
     message_type: str
     number: int
     milestone: ShipmentMilestone | None  # none: a fact without its row
-    kind: ShipmentEventKind | None
+    kind: ShipmentEventKind | None  # none: a correction brought it
+    correction_number: int | None
+    place: int | None
+
+
+@dataclass(frozen=True)
+class _CorrectedShipment:
+    shipment_id: ShipmentId
+
+
+async def corrected_shipments(conn: Connection) -> frozenset[ShipmentId]:
+    rows = await fetch_all(
+        conn,
+        "SELECT DISTINCT shipment_id FROM shipment_correction ORDER BY shipment_id",
+        {},
+        _CorrectedShipment,
+    )
+    found: set[ShipmentId] = set()
+    for row in rows:
+        found.add(row.shipment_id)
+    return frozenset(found)
+
+
+def _check_turns(path: list[ShipmentMilestone]) -> None:
+    """A delivery is reached again only once the last one was withdrawn or the
+    parcel came back, and a withdrawal follows what it withdraws."""
+    delivered = False
+    returned = False
+    for milestone in path:
+        match milestone:
+            case ShipmentMilestone.DELIVERED:
+                assert not delivered, f"delivered twice: {path}"
+                delivered = True
+            case ShipmentMilestone.DELIVERY_WITHDRAWN:
+                assert delivered, f"nothing to withdraw: {path}"
+                delivered = False
+            case ShipmentMilestone.RETURNED:
+                assert not returned, f"returned twice: {path}"
+                returned = True
+                delivered = False
+            case ShipmentMilestone.RETURN_WITHDRAWN:
+                assert returned, f"no return to withdraw: {path}"
+                returned = False
+            case (
+                ShipmentMilestone.PICKED_UP
+                | ShipmentMilestone.HELD_AT_CUSTOMS
+                | ShipmentMilestone.RETURNING
+                | ShipmentMilestone.LOST
+            ):
+                assert not delivered, f"a delivery not withdrawn: {path}"
+                assert not returned, f"a return not withdrawn: {path}"
 
 
 async def check_milestones(conn: Connection) -> None:
     """Every milestone has one fact; numbers count from 1 with no gap;
-    deliveries and withdrawals take turns; the event that brought a shipment
-    to a milestone is one of its kind, or the withdrawal that uncovered it;
-    and a shipment's status is the milestone it entered last."""
+    their places are the order they were sent in; deliveries and withdrawals
+    take turns, as do returns and theirs, and a return ends a delivery too; the
+    event that brought a shipment to a milestone is one of its kind, or the
+    withdrawal that uncovered it, unless a correction did; only a correction
+    undoes a return; and a shipment's status is the milestone it entered last."""
     async with conn.cursor(row_factory=class_row(_Reached)) as cur:
         await cur.execute(
             """
             SELECT s.id AS shipment_id, o.message_type::text AS message_type,
-                   (o.payload->>'number')::int AS number, m.milestone, e.kind
+                   (o.payload->>'number')::int AS number, m.milestone, e.kind,
+                   m.correction_number, m.place
             FROM outbox o
             JOIN shipment s ON s.id = (o.payload->>'shipment_id')::uuid
             LEFT JOIN shipment_milestone m
@@ -151,7 +215,10 @@ async def check_milestones(conn: Connection) -> None:
              AND m.number = (o.payload->>'number')::int
             LEFT JOIN shipment_event e
               ON e.shipment_id = s.id AND e.carrier_event_id = m.carrier_event_id
-            WHERE o.actor_id = 'shipment_event_apply'
+            WHERE o.message_type IN (
+              'shipment_picked_up', 'shipment_held_at_customs', 'shipment_delivered',
+              'shipment_delivery_withdrawn', 'shipment_returning',
+              'shipment_returned', 'shipment_return_withdrawn', 'shipment_lost')
             ORDER BY o.seq, m.shipment_id, m.milestone, m.number,
                      e.shipment_id, e.carrier_event_id
             """
@@ -161,18 +228,23 @@ async def check_milestones(conn: Connection) -> None:
         conn, "SELECT count(*)::int FROM shipment_milestone", {}, int
     )
     assert len(reached) == rows, f"{rows} milestones, {len(reached)} facts"
+    corrected_ids = await corrected_shipments(conn)
     paths: dict[ShipmentId, list[ShipmentMilestone]] = {}
     for fact in reached:
         assert fact.milestone is not None, f"a fact without its milestone: {fact}"
         path = paths.setdefault(fact.shipment_id, [])
         assert fact.number == path.count(fact.milestone) + 1, (fact, path)
-        assert fact.kind is not None
-        assert fact.kind in (fact.milestone.value, "delivery_withdrawn"), fact
+        if fact.correction_number is None:
+            assert fact.kind is not None
+            corrected = fact.shipment_id in corrected_ids
+            assert corrected or fact.kind in (
+                fact.milestone.value,
+                "delivery_withdrawn",
+            ), fact
+            assert fact.milestone != ShipmentMilestone.RETURN_WITHDRAWN, fact
         path.append(fact.milestone)
-        ahead = path.count(ShipmentMilestone.DELIVERED) - path.count(
-            ShipmentMilestone.DELIVERY_WITHDRAWN
-        )
-        assert ahead in (0, 1), f"deliveries and withdrawals out of turn: {path}"
+        assert fact.place == len(path), (fact, path)
+        _check_turns(path)
     async with conn.cursor(row_factory=class_row(_Status)) as cur:
         await cur.execute("SELECT id, tracking_status FROM shipment ORDER BY id")
         shipments = await cur.fetchall()
@@ -180,14 +252,23 @@ async def check_milestones(conn: Connection) -> None:
         path = paths.get(shipment.id, [])
         match shipment.tracking_status:
             case TrackingStatus.NONE:
-                assert path == [], (shipment, path)
+                assert path == [] or shipment.id in corrected_ids, (shipment, path)
+                assert not path or path[-1] not in (
+                    ShipmentMilestone.DELIVERED,
+                    ShipmentMilestone.RETURNED,
+                ), (shipment, path)
             case TrackingStatus.IN_TRANSIT:
                 # Any milestone may lie behind it but an end that wins over
                 # every scan.
                 assert not path or path[-1] not in (
                     ShipmentMilestone.DELIVERED,
                     ShipmentMilestone.RETURNED,
-                    ShipmentMilestone.LOST,
+                ), (shipment, path)
+                # A loss corrected away sends nothing of its own.
+                assert (
+                    shipment.id in corrected_ids
+                    or not path
+                    or path[-1] != ShipmentMilestone.LOST
                 ), (shipment, path)
             case (
                 TrackingStatus.PICKED_UP
@@ -263,7 +344,14 @@ async def _check_released_statuses(
     for row in released:
         if row.shipment_id in not_followed:
             continue
-        derived = derive_status(frozenset(events[row.shipment_id]))
+        derived = derive_status(
+            events_in_force(
+                sorted(
+                    events[row.shipment_id], key=lambda event: event.carrier_event_id
+                ),
+                await shipment_corrections(conn, row.shipment_id),
+            )
+        )
         assert row.tracking_status == derived, (row, events[row.shipment_id])
 
 

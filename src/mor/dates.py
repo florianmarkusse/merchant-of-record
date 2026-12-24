@@ -22,6 +22,25 @@ def to_utc(moment: datetime) -> datetime:
     return moment.astimezone(UTC)
 
 
+def parse_utc_minute(text: str) -> datetime | None:
+    """What a person typed into a form's date and time field, which asks for
+    UTC, or None if it is no such moment. The browser sends no offset; one sent
+    by hand is refused."""
+    try:
+        typed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if typed.tzinfo is not None:
+        return None
+    return typed.replace(tzinfo=UTC)
+
+
+def utc_minute_text(moment: datetime) -> str:
+    """A moment as a form's date and time field holds it, in UTC: what
+    `parse_utc_minute` reads."""
+    return to_utc(moment).replace(tzinfo=None).isoformat(timespec="minutes")
+
+
 def parse_instant(text: str) -> datetime | None:
     """An ISO 8601 moment from text a vendor wrote (a CSV cell), in UTC, or
     None if it is not one or names no offset."""

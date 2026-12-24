@@ -128,7 +128,7 @@ def render_accounts(summaries: list[AccountSummary]) -> Html:
         listing = div(
             {"class": "scroll"},
             table(
-                {"class": "data"},
+                {"class": "grid"},
                 thead(
                     {},
                     tr(
@@ -235,7 +235,7 @@ def _payout_rows(
     return div(
         {"class": "scroll"},
         table(
-            {"class": "data"},
+            {"class": "grid"},
             thead(
                 {},
                 tr(
@@ -299,7 +299,7 @@ def _exception_rows(account_id: PspAccountId, found: list[ExceptionRow]) -> Html
     return div(
         {"class": "scroll"},
         table(
-            {"class": "data"},
+            {"class": "grid"},
             thead(
                 {},
                 tr(
@@ -332,7 +332,7 @@ def _unmatched_rows(unmatched: list[UnmatchedEvent]) -> Html:
     return div(
         {"class": "scroll"},
         table(
-            {"class": "data"},
+            {"class": "grid"},
             thead(
                 {},
                 tr(

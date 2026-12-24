@@ -65,7 +65,7 @@ def render_sessions_page(rows: list[SessionSummary], now: datetime) -> Html:
         listing = div(
             {"class": "scroll"},
             table(
-                {"class": "data"},
+                {"class": "grid"},
                 thead(
                     {},
                     tr(
@@ -130,7 +130,7 @@ def _made(quote: MadeQuote) -> Html:
             div(
                 {"class": "scroll"},
                 table(
-                    {"class": "data"},
+                    {"class": "grid"},
                     thead(
                         {},
                         tr(
@@ -193,7 +193,7 @@ def _attempts(attempts: list[Attempt], account_names: dict[str, str]) -> Html:
     return div(
         {"class": "scroll"},
         table(
-            {"class": "data"},
+            {"class": "grid"},
             thead(
                 {},
                 tr(

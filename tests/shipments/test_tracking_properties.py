@@ -10,7 +10,7 @@ from hypothesis import given, strategies
 from mor.carriers.dev_client import EVENT_KINDS
 from mor.carriers.port import ShipmentEventKind
 from mor.dev_vendors.carrier import SCRIPTS, Script
-from mor.ids import CarrierEventId
+from mor.ids import CarrierEventId, CorrectionNumber
 from mor.shipments.polling import (
     PollAt,
     Polled,
@@ -18,13 +18,26 @@ from mor.shipments.polling import (
     PollingStopped,
     next_poll,
 )
-from mor.shipments.records import ShipmentEvent, ShipmentMilestone, TrackingStatus
+from mor.shipments.records import (
+    CarrierTarget,
+    Change,
+    Correction,
+    CountAgain,
+    Disregard,
+    ShipmentEvent,
+    ShipmentMilestone,
+    State,
+    StatedTarget,
+    TrackingStatus,
+)
 from mor.shipments.tracking import (
     counted_at,
     derive_return_window_end,
     derive_status,
+    events_in_force,
     milestones_reached,
 )
+from tests.payments.support import ACTOR
 from tests.run_clock import RUN_START
 
 
@@ -365,3 +378,79 @@ def test_the_polls_of_a_silent_parcel_come_to_an_end(
                     quiet <= now - RUN_START < quiet + max(interval, timedelta(days=1))
                 )
                 return
+
+
+# --- which events are in force ------------------------------------------------
+
+RECORDED = (
+    ShipmentEvent(
+        carrier_event_id=CarrierEventId("TE-1"),
+        kind=KIND.PICKED_UP,
+        occurred_at=RUN_START,
+        received_at=RUN_START,
+    ),
+    ShipmentEvent(
+        carrier_event_id=CarrierEventId("TE-2"),
+        kind=KIND.DELIVERED,
+        occurred_at=RUN_START + timedelta(hours=1),
+        received_at=RUN_START + timedelta(hours=1),
+    ),
+)
+
+
+def _corrected(changes: list[Change]) -> list[Correction]:
+    corrections: list[Correction] = []
+    for change in changes:
+        corrections.append(
+            Correction(
+                number=CorrectionNumber(len(corrections) + 1),
+                change=change,
+                reason="made up",
+                actor=ACTOR,
+                created_at=RUN_START + timedelta(hours=2),
+            )
+        )
+    return corrections
+
+
+DELIVERY = CarrierTarget(CarrierEventId("TE-2"))
+RETURN = State(KIND.RETURNED, RUN_START + timedelta(hours=2))
+
+
+@pytest.mark.parametrize(
+    ("changes", "status"),
+    [
+        ([], TrackingStatus.DELIVERED),
+        ([Disregard(DELIVERY)], TrackingStatus.PICKED_UP),
+        ([Disregard(DELIVERY), CountAgain(DELIVERY)], TrackingStatus.DELIVERED),
+        ([RETURN], TrackingStatus.RETURNED),
+        (
+            [RETURN, Disregard(StatedTarget(CorrectionNumber(1)))],
+            TrackingStatus.DELIVERED,
+        ),
+    ],
+)
+def test_the_status_follows_the_events_in_force(
+    changes: list[Change], status: TrackingStatus
+) -> None:
+    assert derive_status(events_in_force(RECORDED, _corrected(changes))) == status
+
+
+@given(turns=strategies.lists(strategies.sampled_from(("TE-1", "TE-2")), max_size=6))
+def test_an_event_counts_as_its_last_correction_says(turns: list[str]) -> None:
+    """Each turn disregards the event if it counts, else counts it again."""
+    changes: list[Change] = []
+    counted = {"TE-1", "TE-2"}
+    for turn in turns:
+        target = CarrierTarget(CarrierEventId(turn))
+        if turn in counted:
+            counted.remove(turn)
+            changes.append(Disregard(target))
+        else:
+            counted.add(turn)
+            changes.append(CountAgain(target))
+    in_force: set[ShipmentEvent] = set()
+    for event in RECORDED:
+        if event.carrier_event_id in counted:
+            in_force.add(event)
+    assert events_in_force(RECORDED, _corrected(changes)) == in_force

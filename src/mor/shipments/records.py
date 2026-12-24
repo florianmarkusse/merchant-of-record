@@ -7,6 +7,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import NewType
 
+from mor.audit import Actor
 from mor.carriers.port import Incoterm, ShipmentEventKind
 from mor.carriers.records import Parcel
 from mor.ids import (
@@ -14,6 +15,7 @@ from mor.ids import (
     CarrierCode,
     CarrierEventId,
     CheckoutAddressId,
+    CorrectionNumber,
     ExportDeclarationNo,
     MarketLoadId,
     MerchantShipFromId,
@@ -69,6 +71,7 @@ class ShipmentMilestone(StrEnum):
     RETURNING = "returning"
     RETURNED = "returned"
     LOST = "lost"
+    RETURN_WITHDRAWN = "return_withdrawn"  # by a correction only
 
 
 class ShipmentFailure(StrEnum):
@@ -79,6 +82,14 @@ class ShipmentFailure(StrEnum):
     ADDRESS_REFUSED = "address_refused"
     CUSTOMS_REFUSED = "customs_refused"
     REFUSED = "refused"
+
+
+class CorrectionAction(StrEnum):
+    """Matches `shipment_correction_action`."""
+
+    STATE = "state"
+    DISREGARD = "disregard"
+    COUNT_AGAIN = "count_again"
 
 
 class CarrierOperation(StrEnum):
@@ -143,6 +154,64 @@ class ReachedMilestone:
     milestone: ShipmentMilestone
     number: int
     occurred_at: datetime  # its event's date, never after we received it
+    correction_number: (
+        CorrectionNumber | None
+    )  # none: a carrier's event brought it there
+
+
+@dataclass(frozen=True, kw_only=True)
+class StatedEvent:
+    """What a person said happened to the parcel."""
+
+    number: CorrectionNumber  # its correction's
+    kind: ShipmentEventKind
+    occurred_at: datetime
+    received_at: datetime  # when it was stated
+
+
+type EventInForce = ShipmentEvent | StatedEvent
+
+
+@dataclass(frozen=True)
+class CarrierTarget:
+    carrier_event_id: CarrierEventId
+
+
+@dataclass(frozen=True)
+class StatedTarget:
+    number: CorrectionNumber  # of the one that stated it
+
+
+type Target = CarrierTarget | StatedTarget
+
+
+@dataclass(frozen=True)
+class State:
+    kind: ShipmentEventKind
+    occurred_at: datetime
+
+
+@dataclass(frozen=True)
+class Disregard:
+    target: Target
+
+
+@dataclass(frozen=True)
+class CountAgain:
+    target: Target
+
+
+# What a person may do to a shipment's events (docs/plan-shipments.md §7).
+type Change = State | Disregard | CountAgain
+
+
+@dataclass(frozen=True, kw_only=True)
+class Correction:
+    number: CorrectionNumber
+    change: Change
+    reason: str
+    actor: Actor
+    created_at: datetime
 
 
 # A row read under its row lock (`SELECT … FOR UPDATE`), made only by

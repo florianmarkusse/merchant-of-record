@@ -391,6 +391,7 @@ Tables and the constraint that does each guarding job:
 | `carrier_event_unmatched` | `(account_id, carrier_event_id)` | an event for a label not yet ours kept twice |
 | `shipment_event` | `(shipment_id, carrier_event_id)` | an event applied twice |
 | `shipment_milestone` | `(shipment_id, milestone, number)` | one delivery's `shipment_delivered` emitted twice |
+| `shipment_correction` | `(shipment_id, number)`, the number in the form | a person's correction sent twice |
 | `carrier_invoice_line` | `(account_id, invoice_no, line_no)` | a bill line booked twice |
 | `return_request` | `(order_id, sequence)` | a double return on a double click |
 
@@ -593,7 +594,7 @@ derive_status(events: frozenset[ShipmentEvent]) -> TrackingStatus
 So duplicates and out-of-order delivery cannot corrupt it, and a webhook
 carrier and a polled carrier behave the same. Each time the derived status
 enters a milestone (picked up, held at customs, delivered, lost,
-returning, returned), a row in `shipment_milestone` is inserted with the
+returning, returned) or leaves a delivery or a return, a row in `shipment_milestone` is inserted with the
 next number and the fact emitted with it, under the shipment lock.
 Polling is a scheduled fact per shipment that fetches one page and
 schedules the next; it stops at a final status. The echo flow rehearses all of this (`design-messaging.md`
@@ -601,7 +602,9 @@ schedules the next; it stops at a final status. The echo flow rehearses all of t
 
 A carrier correcting itself (a "delivered" scan withdrawn) is a new event
 and a milestone of its own, `delivery_withdrawn`; a parcel delivered again
-sends `shipment_delivered` again (`plan-shipments.md` §7). If the
+sends `shipment_delivered` again (`plan-shipments.md` §7). A person can put
+the events right too: the status is then derived from the events in force
+(`shipment_correction`), and the same facts are sent. If the
 merchant's money was not released yet, it stays held; if it was, the amount becomes a deduction
 like any other.
 

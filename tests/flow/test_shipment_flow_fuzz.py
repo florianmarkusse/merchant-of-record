@@ -22,7 +22,8 @@ the next connection; a person books a failed or stuck shipment again; the
 clock moves. Where the carrier is polled: hours to weeks pass; a delivery is
 withdrawn just as its return window closes; a polled label's booking met again,
 which must start no second chain of polls; a person polls a stopped shipment
-again.
+again. A person states what happened to a parcel, disregards an event or counts
+one again.
 
 After every action, the payment rules (payment_checks.py) and the label
 rules: a carrier that keeps keys, or none, never holds two labels for one
@@ -76,11 +77,31 @@ from mor.payments.flow import Paying, pay
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, StatusMode
 from mor.seed import carrier_flavour
+from mor.shipments.corrections import (
+    STATABLE,
+    Corrected,
+    Outcome,
+    correct,
+    preview_correction,
+    shown_as,
+)
 from mor.shipments.flow import book_again
 from mor.shipments.polling import PolledAgain, poll_again
-from mor.shipments.store import lock_shipment
+from mor.shipments.records import Change, State
+from mor.shipments.store import lock_shipment, read_shipment
 from tests.budget import Profile, examples
 from tests.flow import reach
+from tests.flow.correction_actions import (
+    CORRECTION_REACHED,
+    HOW_CORRECTED,
+    Correctable,
+    HowCorrected,
+    check_outcome,
+    correctable,
+    reached_by,
+    turns,
+    undoing,
+)
 from tests.flow.label_checks import check_labels, label_counts
 from tests.flow.payment_checks import (
     PlannedFault,
@@ -216,6 +237,7 @@ MILESTONES = (
     "met again: shipment_tracking_start",
     "a polled label booked met again",
     *POLLING_REACHED,
+    *CORRECTION_REACHED,
     "an event dated ahead",
     "shipment_picked_up",
     "shipment_held_at_customs",
@@ -618,6 +640,18 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.met.add("polled again")
         self.run(self._poll_again(chosen))
 
+    @precondition(lambda self: self.run(correctable(self.worker)) != [])
+    @rule(data=strategies.data(), how=strategies.sampled_from(HOW_CORRECTED))
+    def a_person_corrects(self, data: strategies.DataObject, how: HowCorrected) -> None:
+        """What the carrier got wrong, as the staff page does it: shown first,
+        then confirmed (docs/plan-shipments.md §7, Corrections)."""
+        shipment = data.draw(
+            strategies.sampled_from(self.run(correctable(self.worker)))
+        )
+        change = self._draw_correction(data, shipment, how)
+        if change is not None:
+            self.run(self._correct(shipment.id, change))
+
     @rule(data=strategies.data())
     def a_consumer_meets_its_fact_again(self, data: strategies.DataObject) -> None:
         """See payment_checks.meet_again."""
@@ -731,6 +765,44 @@ class ShipmentFlow(RuleBasedStateMachine):
     async def _book_again(self, shipment_id: ShipmentId) -> None:
         async with await connect(TEST_URL) as conn, transaction(conn):
             await book_again(conn, shipment_id, ACTOR, self.now, self.rng)
+
+    def _draw_correction(
+        self, data: strategies.DataObject, shipment: Correctable, how: HowCorrected
+    ) -> Change | None:
+        match how:
+            case "state":
+                ago = data.draw(strategies.sampled_from((0, 1, 24, 24 * 20)))
+                return State(
+                    data.draw(strategies.sampled_from(STATABLE)),
+                    max(self.now - timedelta(hours=ago), shipment.created_at),
+                )
+            case "turn":
+                changes = self.run(turns(self.worker, shipment.id))
+            case "undo":
+                changes = self.run(undoing(self.worker, shipment.id))
+        if not changes:
+            return None
+        return data.draw(strategies.sampled_from(changes))
+
+    async def _correct(self, shipment_id: ShipmentId, change: Change) -> None:
+        async with await connect(TEST_URL) as conn, transaction(conn):
+            shipment = await read_shipment(conn, shipment_id)
+            assert shipment is not None
+            outcome = await preview_correction(conn, shipment, change, ACTOR, self.now)
+            assert isinstance(outcome, Outcome), (change, outcome)
+            corrected = await correct(
+                conn,
+                shipment_id,
+                change,
+                "the carrier called",
+                shown_as(outcome),
+                ACTOR,
+                self.now,
+                self.rng,
+            )
+            assert corrected == Corrected(outcome.number)
+            await check_outcome(conn, shipment_id, outcome)
+        self.met |= reached_by(change, outcome)
 
     async def _polls_started(self) -> list[StoredDelivery]:
         """The handled bookings of labels on a carrier we poll."""
