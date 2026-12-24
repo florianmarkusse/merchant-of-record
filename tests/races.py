@@ -122,10 +122,7 @@ async def run_race(
 
 
 def waited_at_a_lock(race: Race) -> bool:
-    for step in race.schedule["core"]["steps"]:
-        if " blocked by " in step:
-            return True
-    return False
+    return postgresql_scheduler.waited_at_a_lock(race.schedule["core"]["steps"])
 
 
 async def work_until_idle(

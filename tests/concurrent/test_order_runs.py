@@ -33,7 +33,7 @@ from datetime import timedelta
 
 import httpx2
 import psycopg
-from fuzz_check import postgresql_scheduler
+from fuzz_check import parallel_run, postgresql_scheduler
 from hypothesis import Phase, given, settings, strategies
 from postgresql_kit.rows import fetch_all, one_value
 
@@ -59,13 +59,10 @@ from tests.concurrent.run import (
     answered,
     drain,
     idle,
-    last_steps,
     move_clock,
     new_run,
     open_ours,
-    paused_at_a_lock,
     run_concurrently,
-    seeded,
     stream,
 )
 from tests.flow import reach
@@ -361,7 +358,7 @@ async def _reached(state: _Orders) -> set[str]:
     # `lock_order`: a step shows the start of its statement only.
     if _waited_for(state.run, ": SELECT id, session_id, attempt_id"):
         reached.add("a step waited for the order")
-    if paused_at_a_lock(state.run):
+    if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
         reached.add("a task paused at a lock")
     if state.run.crashes:
         reached.add("a worker died at its call")
@@ -380,7 +377,7 @@ def _drawn_actions(rng: random.Random) -> list[str]:
 async def _one_run(seed: int) -> OrderRun:
     """The seed decides every step: the wiring, the driver's actions and what
     each picks, the turns and the ids."""
-    rng = seeded(seed, "picks")
+    rng = parallel_run.seeded(seed, "picks")
     actions = _drawn_actions(rng)
     await empty_tables(TEST_URL)
     clock = [RUN_START]
@@ -433,7 +430,7 @@ async def _one_run(seed: int) -> OrderRun:
         await _check_drained(state)
         return OrderRun(run.schedule["core"]["steps"], await _reached(state))
     except (AssertionError, psycopg.Error) as error:
-        error.add_note(last_steps(run))
+        error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
         raise
     finally:
         await wired.http.aclose()

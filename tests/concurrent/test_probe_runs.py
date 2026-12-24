@@ -14,7 +14,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 import postgresql_kit.connection
-from fuzz_check import postgresql_scheduler, scheduler
+from fuzz_check import parallel_run, postgresql_scheduler, scheduler
+from fuzz_check.independent import independent
 from hypothesis import given, settings, strategies
 from messaging_kit.outcome import Failed, Ran, RunResult, Skipped
 from postgresql_kit.connection import transaction
@@ -26,7 +27,6 @@ from mor.messaging.facts import ProbeStartedV1
 from mor.messaging.store import append_fact
 from mor.probe.flow import start_probe
 from tests.budget import Profile, examples
-from tests.concurrent.run import seeded
 from tests.flow import reach
 from tests.helpers import NO_HTTP, advisory_locks_held, count_rows, empty_tables
 from tests.races import work_until_idle
@@ -78,7 +78,7 @@ async def _check(url: str, facts: list[int], results: list[RunResult]) -> None:
 
 async def _run(url: str, facts: list[int], seed: int, pick: scheduler.Pick) -> ProbeRun:
     await empty_tables(url)
-    await _start_probes(url, facts, seeded(seed, "start"))
+    await _start_probes(url, facts, parallel_run.seeded(seed, "start"))
     schedule = postgresql_scheduler.new_schedule(pick)
     gated = postgresql_scheduler.gated_connect(schedule)
     results: list[RunResult] = []
@@ -89,7 +89,7 @@ async def _run(url: str, facts: list[int], seed: int, pick: scheduler.Pick) -> P
             {
                 "name": name,
                 "coroutine": work_until_idle(
-                    conn, NO_HTTP, RUN_START, seeded(seed, name), results
+                    conn, NO_HTTP, RUN_START, parallel_run.seeded(seed, name), results
                 ),
             }
         )
@@ -104,20 +104,13 @@ async def _run(url: str, facts: list[int], seed: int, pick: scheduler.Pick) -> P
     return ProbeRun(steps, results)
 
 
-def _paused(steps: list[str]) -> bool:
-    for step in steps:
-        if " blocked by " in step:
-            return True
-    return False
-
-
 def test_two_workers_finish_every_probe_once_in_any_order(
     migrated_test_database: str,
     hypothesis_profile: Profile,
 ) -> None:
     tally: Counter[str] = Counter()
 
-    @settings(max_examples=examples(hypothesis_profile, 40))
+    @independent(settings(max_examples=examples(hypothesis_profile, 40)))
     @given(
         facts=strategies.lists(strategies.integers(1, 2), min_size=1, max_size=2),
         seed=strategies.integers(0, 2**32 - 1),
@@ -132,7 +125,7 @@ def test_two_workers_finish_every_probe_once_in_any_order(
         for result in ended.results:
             if result == Skipped("busy"):
                 reached.add("a delivery skipped as busy")
-        if _paused(ended.steps):
+        if postgresql_scheduler.waited_at_a_lock(ended.steps):
             reached.add("a worker paused at a lock")
         reach.record(tally, reached)
 
@@ -154,7 +147,7 @@ def test_a_run_with_a_worker_paused_replays_the_same_steps_twice(
             return drawn[-1]
 
         first = asyncio.run(_run(migrated_test_database, [2, 1], seed, draw))
-        if _paused(first.steps):
+        if postgresql_scheduler.waited_at_a_lock(first.steps):
             paused += 1
         for _ in range(2):
             left = iter(picks)

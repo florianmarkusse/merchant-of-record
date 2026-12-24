@@ -78,7 +78,9 @@ step, pause, pick and deadlocks. What is particular here:
   (`tests/concurrent/run.py`, `new_run`), which for the fakes also sets their
   `search_path`. Echo's fake opens its own until it goes (6c), so no
   scheduled run may call it.
-- **Tasks.** Up to eight workers, the driver and the monitor. A web request
+- **Tasks.** The shared `fuzz_check.parallel_run`, with the roles in
+  `tests/concurrent/run.py`: a driver that leads, three, five or eight workers and
+  the monitor, which looks once more when the run is over. A web request
   or a fake runs inside the task that called it (in-process HTTP), with its
   own connection; a task whose own two connections block each other is a
   deadlock and reported as one, which is why a fake commits before it pushes
@@ -88,19 +90,18 @@ step, pause, pick and deadlocks. What is particular here:
   look again only after a commit that made a delivery or a move of the clock,
   as a worker that a NOTIFY wakes. When no task has anything to do, the one
   that waited longest looks.
-- **Pick.** A task goes on for a drawn number of turns, then another is
-  drawn; the number is drawn anew when its transaction begins or ends, else one
-  drawn not to give way works off everything due alone. One that gives way inside a transaction, or at the turn between a
-  vendor's answer and our code reading it, stands aside for a drawn number of
-  steps, so that others commit between its read and its write. Each run draws
-  its pace first (workers, and the longest of each: `Pace`), so runs differ in
-  kind. The monitor's snapshot is of one moment, so nothing goes in between.
+- **Pick.** The shared `fuzz_check.turns`. What this project gives it is in
+  `tests/concurrent/run.py`: the paces each run draws from (`PACES`), the idle
+  gate, a vendor's answer as the gate at which a task stands aside, and the
+  monitor as an observer. `turns.tell_news` says that an idle task may find
+  something.
 - **Draws.** The shipment run draws its seed and nothing else. The wiring, the
   driver's actions and what each picks, the turns and the ids come from it, each
   task's ids from a stream of its own, so a switch does not change another
   task's. A failure names the seed, `_one_run(seed)` is that run again, and an
   `@example(seed=...)` pins it. Nothing shrinks. The probe run is short and
-  draws each turn, so there a failure shrinks.
+  draws each turn, so there a failure shrinks; it draws each example by itself
+  (`fuzz_check.independent`).
 - **The test cluster** reports no deadlock itself
   (`scheduler_reports_deadlocks`, `tests/cluster.py`): one in a test off the
   scheduler hangs instead of failing. A second run, the browser suite and
@@ -133,6 +134,12 @@ the same seeds (23-Dec-2026):
 - The payment session's lock dropped: 27 of 40, now 29.
 - The payment attempt's lock dropped: 21 of 40, now 14.
 - 60 runs of each as the code is found nothing.
+
+Two locks taken in opposite order, with the shared pick (24-Dec-2026):
+
+- An attempt and its session: a deadlock in 50 of 1,000 seeds.
+- A settlement line and its attempt: 136 of 3,000.
+- An order and the invoice series: 399 of 400.
 
 For the settlement run (planted 23-Dec-2026, each finding from the scheduler or
 a raise in a worker):
@@ -210,9 +217,9 @@ What the four flow runs taught:
 - Two requests of people at once are tasks of their own, spawned through
   `scheduler.tasks` (`_press_in_two_tabs`).
 - What must happen while a vendor's answer is on its way waits with `idle`, and the
-  run counts that answer as news (`_told`): looking every turn missed it.
+  run tells the pick of that answer as news (`_told`): looking every turn missed it.
 - A sweep of seeds beside each other: `pytest -n` with at most six workers on one
   cluster, whose 100 connections ten used up; a planted bug in a copy of the tree,
   which has a cluster of its own (leave `.env` out of the copy).
-- A change to the pick (`tests/concurrent/run.py`) is measured on the planted bugs
-  of every run, old and new on the same seeds.
+- A change to `PACES`, or to what is news, is measured on the planted bugs of every
+  run, old and new on the same seeds.
