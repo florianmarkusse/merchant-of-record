@@ -4,10 +4,9 @@
 
 6a and steps 1 to 6 and 8 of 6b (the fake's tracking, the carrier inbox, the
 status from its events, its milestones, polling, the return window, and the
-fuzzers' checks) are on `main`; nothing is deployed. The local `mor_dev` and `mor_sandbox` have
-market data with the return window but only migration 0042: run
-`uv run python -m mor.db.migrate` on each in the main checkout. It puts labels
-already booked at a polling carrier on the staff list, to be polled from there. **Next: step 7, tracking on the pages.**
+fuzzers' checks) are on `main`; nothing is deployed. The local `mor_dev` and
+`mor_sandbox` have migration 0043 and market data with the return window.
+**Next: step 7, tracking on the pages.**
 
 - **To decide with the user:** the early-date column (step 7) and step 9 are
   proposals; neither blocks the rest of step 7.
@@ -28,6 +27,10 @@ already booked at a polling carrier on the staff list, to be polled from there. 
   would draw the same examples. Reach is in `.hypothesis/reach/`; judge a rare
   milestone on over 100 runs. A regression test is run on the old code too, and
   has to fail there on its assertion.
+  A new check is tried on planted bugs, one per copy, before it is trusted: a
+  passing run says nothing of a check whose case hardly ever comes up. One that
+  misses its bug gets a rule or a pinned race that walks to the case
+  (`a_polled_label_booked_is_met_again`, `tests/shipments/test_polling.py`).
   A migration's backfill is tried on the rows a tracking test leaves in the
   checkout's `mor_test`: in one transaction, undo the migration, run its file,
   compare with what the code wrote, roll back. Run `agent_hook.py ruff` before the
@@ -126,9 +129,13 @@ Done.
 Tier: standard — pages in the shapes the earlier slices set; split the staff
 page from the order page and API if one session cannot hold both.
 
-The order page and the orders API showing the tracking status and milestones;
+The order page and the orders API showing the tracking status and milestones
+(the API's `shipment` has the status already, `_shipment_out` in
+`mor.web.api_wire`; it lacks the milestones);
 the staff shipments page and the unmatched events whose tracking number still
-names no shipment; the browser smoke suite checking the order page (§9).
+names no shipment; the browser smoke suite checking the order page (§9). Each new
+state of a page joins `tests/web/page_states.py`. The staff page lists stopped
+shipments with "Poll again" already.
 
 Proposed for the staff page beside the events dated ahead: each pushing
 carrier's shortest delay between an event's date and its receipt. A push comes
@@ -155,6 +162,9 @@ put right. The design is confirmed before it is built:
 - A changed rule run again over the recorded events, showing which statuses
   would change before writing any. A milestone already sent is a fact and stays:
   what a changed status means for it is part of this design.
+- What a correction does to polling: `returned` and the window's close end it for
+  good (`next_poll`), and "Poll again" takes only a `stopped` shipment, so one
+  corrected away from either is never asked about again unless this says so.
 
 ### 6c. The echo flow retired
 Tier: standard — removal that the plan fully designs; about 2,600 lines go, so
