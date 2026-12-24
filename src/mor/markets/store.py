@@ -55,6 +55,7 @@ from mor.markets.records import (
     RateCard,
     Registration,
     ResearchStatus,
+    ReturnWindow,
     Scope,
     Service,
     ServiceRestriction,
@@ -530,6 +531,30 @@ async def _insert_shipping(
             " %(source)s)",
             fee_rows,
         )
+        window_rows: list[dict[str, object]] = []
+        for window in market.return_windows:
+            country = window.scope.country if window.scope is not None else None
+            group = window.scope.group if window.scope is not None else None
+            window_rows.append(
+                {
+                    "load_id": load_id,
+                    "line_no": window.line_no,
+                    "country_iso2": country,
+                    "group_code": group,
+                    "days": window.days,
+                    "effective_from": window.effective_from,
+                    "standing": window.standing.value,
+                    "source": window.source,
+                }
+            )
+        await cur.executemany(
+            "INSERT INTO return_window"
+            " (load_id, line_no, country_iso2, group_code, days, effective_from,"
+            "  standing, source)"
+            " VALUES (%(load_id)s, %(line_no)s, %(country_iso2)s, %(group_code)s,"
+            " %(days)s, %(effective_from)s, %(standing)s, %(source)s)",
+            window_rows,
+        )
 
 
 def _hs_params(load_id: MarketLoadId, hs: HsRate) -> dict[str, object]:
@@ -668,6 +693,7 @@ async def read_market(conn: Connection, load_id: MarketLoadId) -> MarketSet:
         restrictions=shipping.restrictions,
         routes=shipping.routes,
         fees=shipping.fees,
+        return_windows=await _read_return_windows(conn, load_id),
     )
 
 
@@ -1191,3 +1217,43 @@ async def _read_fees(conn: Connection, load_id: MarketLoadId) -> tuple[FeeRule, 
             )
         )
     return tuple(fees)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _ReturnWindowRow:
+    line_no: int
+    country_iso2: CountryCode | None
+    group_code: GroupCode | None
+    days: int
+    effective_from: date
+    standing: Standing
+    source: str
+
+
+async def _read_return_windows(
+    conn: Connection, load_id: MarketLoadId
+) -> tuple[ReturnWindow, ...]:
+    async with conn.cursor(row_factory=class_row(_ReturnWindowRow)) as cur:
+        await cur.execute(
+            "SELECT line_no, country_iso2, group_code, days, effective_from,"
+            " standing, source FROM return_window WHERE load_id = %(load_id)s"
+            " ORDER BY line_no",
+            {"load_id": load_id},
+        )
+        rows = await cur.fetchall()
+    windows: list[ReturnWindow] = []
+    for row in rows:
+        scope: Scope | None = None
+        if row.country_iso2 is not None or row.group_code is not None:
+            scope = Scope(country=row.country_iso2, group=row.group_code)
+        windows.append(
+            ReturnWindow(
+                line_no=row.line_no,
+                scope=scope,
+                days=row.days,
+                effective_from=row.effective_from,
+                standing=row.standing,
+                source=row.source,
+            )
+        )
+    return tuple(windows)

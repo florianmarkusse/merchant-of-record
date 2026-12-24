@@ -48,9 +48,10 @@ designed first where it adds tables or message shapes:
 6. Shipments against the fake carrier in every mode
    (`plan-shipments.md`, Steps): 6a, what checkout refuses and booking a
    label on `order_paid`, is built; 6b, tracking and milestones, is
-   being built (its nine steps are in `plan-shipments.md`; steps 1 to 4
-   and 8, the fake's tracking, the carrier inbox, the status from its events,
-   its milestones and the fuzzers' checks, are done; step 5, polling, is next);
+   being built (its nine steps are in `plan-shipments.md`; steps 1 to 4,
+   6 and 8, the fake's tracking, the carrier inbox, the status from its events,
+   its milestones, the return window and the fuzzers' checks, are done;
+   step 5, polling, is next);
    then 6c, the echo flow
    retired, and with it the echo ignores of the `typed-ids` ast-grep
    rule.

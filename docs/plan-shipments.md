@@ -2,10 +2,12 @@
 
 ## Where this stands
 
-6a and steps 1 to 4 and 8 of 6b (the fake's tracking, the carrier inbox, the
-status from its events, its milestones, and the fuzzers' checks of both) are on
-`main`; nothing is deployed. The local `mor_dev` and `mor_sandbox` have migration
-0040, not yet 0041. **Next: step 5, polling.**
+6a and steps 1 to 4, 6 and 8 of 6b (the fake's tracking, the carrier inbox, the
+status from its events, its milestones, the return window, and the fuzzers'
+checks) are on `main`; nothing is deployed. The local `mor_dev` and `mor_sandbox`
+have migration 0040, not yet 0041 and 0042; after 0042 the market data is loaded
+again (`mor.markets.load --write`), as no quote is given without a return
+window. **Next: step 5, polling.**
 
 - **To decide with the user:** when polling stops, with its times (step 5),
   before it is built. The early-date column (step 7) and step 9 are proposals
@@ -117,19 +119,16 @@ at once; any other shipment is polled less often the longer it has no news, and
 after a set time without any it stops and goes on the staff list for a person,
 who can start it again.
 
-The return window is step 6's: `return_window_ends_at` does not exist yet, so
-either step 6 is built first or this step leaves that stop to it.
+The return window's close is `shipment.return_window_ends_at` (step 6). It can
+move with no new milestone, so each poll reads it under the lock.
 
 ### 6. The return window
-Tier: standard — a data column and a field, with the placeholder status pattern
-market data already has.
 
-`return_window_days` per buyer country in market data, a `placeholder` until
-the consumer law adviser answers (prod refuses a placeholder), and
-`return_window_ends_at` on the shipment (§7), written by `apply_event` where it
-records the milestones: set by each `delivered`, emptied by
-`delivery_withdrawn`. So it always belongs to the latest delivery, which is what
-the payout check needs (slice 9, `design-architecture.md` §9).
+`return_windows.csv`, a `placeholder` until the consumer law adviser answers;
+the days fixed on the quote; `return_window_ends_at` on the shipment, derived by
+`apply_event` from all its events (§7). Both shipment fuzzers check it.
+
+Done.
 
 ### 7. Tracking on the pages and in the API
 Tier: standard — pages in the shapes the earlier slices set; split the staff
@@ -512,13 +511,24 @@ Polling ends at `returned` or `lost`, and for a delivered shipment
 when the order's return window closes: a delivery withdrawn after the
 merchant's money is released costs us. The window's length per buyer
 country is legal input not yet given (`design-merchant-surfaces.md` §9,
-question 2), so it comes as `return_window_days` per country in market
-data, `placeholder` until answered (prod refuses a placeholder, as for
-fees). Reaching `delivered` stores `return_window_ends_at` on the
-shipment; a withdrawal and a later delivery move it. The poll compares
-it under the shipment lock; slices 8 and 9 read the same value. A
-return is a shipment of its own (slice 8), followed by its own polls. Time only starts a
-poll; what the poll finds is decided under the shipment lock.
+question 2), so it is market data, `return_windows.csv`: 14 days everywhere,
+`placeholder` until answered. The poll compares its end under the shipment lock;
+slices 8 and 9 read the same value. A return is a shipment of its own (slice 8),
+followed by its own polls. Time only starts a poll; what the poll finds is decided under the shipment lock.
+
+**The return window.**
+- `build_quote` picks the window (`mor.quote.return_windows`): the country's, else
+  the longest of its groups', else the default. The quote stores its days, so
+  what was sold never changes with the data. Prod refuses a placeholder at the
+  quote, as for fees, and no quote is given without a window.
+- `shipment.return_window_ends_at` is derived from the recorded events
+  (`derive_return_window_end`), never set by a milestone: it counts from the
+  latest delivery that no withdrawal follows, and is empty without one. A second
+  delivery heard of before the withdrawal between them reaches no milestone, yet
+  the window has to run from it. A return after a delivery keeps it.
+- It ends one day after `days` whole days: a period in law runs to the end of its
+  last calendar day where the buyer is, and we do not know the buyer's time zone.
+  So it may close up to a day late, never early.
 
 ## 8. Facts and consumers
 

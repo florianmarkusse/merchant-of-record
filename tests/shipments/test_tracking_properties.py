@@ -12,7 +12,12 @@ from mor.carriers.port import ShipmentEventKind
 from mor.dev_vendors.carrier import SCRIPTS, Script
 from mor.ids import CarrierEventId
 from mor.shipments.records import ShipmentEvent, ShipmentMilestone, TrackingStatus
-from mor.shipments.tracking import counted_at, derive_status, milestones_reached
+from mor.shipments.tracking import (
+    counted_at,
+    derive_return_window_end,
+    derive_status,
+    milestones_reached,
+)
 from tests.run_clock import RUN_START
 
 
@@ -63,6 +68,36 @@ def test_any_order_and_repetition_gives_one_status(
 ) -> None:
     again = data.draw(strategies.permutations(events + events[:3]))
     assert derive_status(frozenset(again)) == derive_status(frozenset(events))
+    assert derive_return_window_end(frozenset(again), 14) == derive_return_window_end(
+        frozenset(events), 14
+    )
+
+
+@given(events=EVENTS)
+def test_a_return_window_is_open_only_from_a_delivery_that_stands(
+    events: list[ShipmentEvent],
+) -> None:
+    ends_at = derive_return_window_end(frozenset(events), 14)
+    match derive_status(frozenset(events)):
+        case STATUS.DELIVERED:
+            assert ends_at is not None
+        case STATUS.RETURNED:
+            pass  # delivered first, or never
+        case (
+            STATUS.NONE
+            | STATUS.PICKED_UP
+            | STATUS.IN_TRANSIT
+            | STATUS.HELD_AT_CUSTOMS
+            | STATUS.RETURNING
+            | STATUS.LOST
+        ):
+            assert ends_at is None
+    if ends_at is not None:
+        delivered: list[datetime] = []
+        for event in events:
+            if event.kind == KIND.DELIVERED:
+                delivered.append(counted_at(event))
+        assert ends_at == max(delivered) + timedelta(days=15)
 
 
 @given(events=EVENTS)

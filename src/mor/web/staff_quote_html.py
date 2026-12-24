@@ -72,6 +72,7 @@ from mor.quote.build import (
     LineRateRefused,
     NoCurrency,
     NoFeeRule,
+    NoReturnWindow,
     NoServiceForLane,
     Part,
     PartKind,
@@ -573,6 +574,8 @@ def _refusal(view: QuoteView, quote: QuoteResult) -> Child:
             return _notice("bad", f"No currency we can charge in ({currency}).")
         case NoFeeRule(component=component):
             return _notice("bad", f"No fee rule for {component.value} in fees.csv.")
+        case NoReturnWindow():
+            return _notice("bad", "No return window for it in return_windows.csv.")
         case LineRateRefused(charge=charge, problem=problem):
             return _notice(
                 "bad",

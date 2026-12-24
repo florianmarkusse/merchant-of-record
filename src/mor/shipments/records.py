@@ -106,6 +106,7 @@ class Shipment:
     failure: ShipmentFailure | None
     detail: str | None
     tracking_status: TrackingStatus
+    return_window_ends_at: datetime | None  # none: no delivery stands
     tracking_number: TrackingNumber | None
     export_declaration_no: ExportDeclarationNo | None
     created_at: datetime

@@ -36,6 +36,7 @@ from mor.markets.records import (
     Preference,
     RateCard,
     Registration,
+    ReturnWindow,
     Scope,
     Service,
     ServiceRestriction,
@@ -56,7 +57,8 @@ def describe_changes(old: MarketSet | None, new: MarketSet) -> list[str]:
             f" {len(new.duty_sources)} duty sources, {len(new.services)} services,"
             f" {len(new.rate_cards)} rate cards, {len(new.rates)} weight rates,"
             f" {len(new.surcharges)} surcharges, {len(new.routes)} shipping routes,"
-            f" {len(new.fees)} fee rules"
+            f" {len(new.fees)} fee rules,"
+            f" {len(new.return_windows)} return windows"
         ]
     lines: list[str] = []
     lines.extend(
@@ -132,6 +134,15 @@ def describe_changes(old: MarketSet | None, new: MarketSet) -> list[str]:
         _table("shipping route", old.routes, new.routes, _route_key, _route_fields)
     )
     lines.extend(_table("fee rule", old.fees, new.fees, _fee_key, _fee_fields))
+    lines.extend(
+        _table(
+            "return window",
+            old.return_windows,
+            new.return_windows,
+            _return_window_key,
+            _return_window_fields,
+        )
+    )
     return lines
 
 
@@ -174,6 +185,13 @@ def _fee_key(row: FeeRule) -> Hashable:
     if row.scope is not None:
         place = row.scope.country or row.scope.group or ""
     return f"{row.component.value} {place} from {nato_date(row.effective_from)}"
+
+
+def _return_window_key(row: ReturnWindow) -> Hashable:
+    place = "default"
+    if row.scope is not None:
+        place = row.scope.country or row.scope.group or ""
+    return f"{place} from {nato_date(row.effective_from)}"
 
 
 def _category_key(row: Category) -> Hashable:
@@ -429,6 +447,16 @@ def _fee_fields(row: FeeRule) -> list[_Field]:
         _f("scope", row.scope),
         _percent("rate", row.rate),
         _f("fixed", row.fixed),
+        _f("effective_from", row.effective_from),
+        _f("standing", row.standing),
+        _f("source", row.source),
+    ]
+
+
+def _return_window_fields(row: ReturnWindow) -> list[_Field]:
+    return [
+        _f("scope", row.scope),
+        _f("days", row.days),
         _f("effective_from", row.effective_from),
         _f("standing", row.standing),
         _f("source", row.source),

@@ -67,6 +67,7 @@ from mor.markets.records import (
     Registration,
     ResearchStatus,
     RestrictionRule,
+    ReturnWindow,
     Scope,
     Service,
     ServiceRestriction,
@@ -100,6 +101,7 @@ FILES = (
     "service_restrictions",
     "shipping_routes",
     "fees",
+    "return_windows",
 )
 
 _ISO2 = re.compile(r"[A-Z]{2}")
@@ -175,6 +177,9 @@ def parse(texts: Mapping[str, str]) -> MarketSet | list[SourceError]:
         restrictions=tuple(_restrictions(texts["service_restrictions"], errors)),
         routes=tuple(_routes(texts["shipping_routes"], country_codes, errors)),
         fees=tuple(_fees(texts["fees"], country_codes, errors)),
+        return_windows=tuple(
+            _return_windows(texts["return_windows"], country_codes, errors)
+        ),
     )
     _check_references(market, errors)
     if errors:
@@ -1004,6 +1009,40 @@ def _fees(
     return parsed
 
 
+def _return_windows(
+    text: str, country_codes: set[CountryCode], errors: list[SourceError]
+) -> list[ReturnWindow]:
+    parsed: list[ReturnWindow] = []
+    for at in _rows("return_windows", text, errors):
+        scope: Scope | None | Unparsed = None
+        if at.row.get("country", ""):
+            scope = _place(errors, at, "country", country_codes)
+        days = _minor(errors, at, "days")
+        if days == 0:
+            _fail(errors, at, "days is at least 1")
+        effective_from = _day(errors, at, "effective_from")
+        standing = _choice(errors, at, "standing", Standing)
+        source = _required(errors, at, "source")
+        if (
+            not isinstance(scope, Unparsed)
+            and isinstance(days, int)
+            and isinstance(effective_from, date)
+            and isinstance(standing, Standing)
+            and isinstance(source, str)
+        ):
+            parsed.append(
+                ReturnWindow(
+                    line_no=at.line_no,
+                    scope=scope,
+                    days=days,
+                    effective_from=effective_from,
+                    standing=standing,
+                    source=source,
+                )
+            )
+    return parsed
+
+
 # --- references -----------------------------------------------------------------
 
 
@@ -1068,6 +1107,15 @@ def _check_references(market: MarketSet, errors: list[SourceError]) -> None:
     for fx in market.fx_rates:
         _once(errors, "fx_rates", pairs, f"{fx.base}/{fx.quote}")
     _check_shipping(market, countries, groups, categories, errors)
+    windows: set[str] = set()
+    for window in market.return_windows:
+        place = "default"
+        if window.scope is not None:
+            place = window.scope.country or window.scope.group or ""
+            if place not in groups_and_countries:
+                problem = f"{place} is neither a country code nor a group"
+                errors.append(SourceError("return_windows", window.line_no, problem))
+        _once(errors, "return_windows", windows, f"{place} {window.effective_from}")
 
 
 def _once[Key: str](

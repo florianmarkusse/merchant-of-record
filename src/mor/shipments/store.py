@@ -72,6 +72,7 @@ class _ShipmentRow:
     failure: ShipmentFailure | None
     detail: str | None
     tracking_status: TrackingStatus
+    return_window_ends_at: datetime | None
     tracking_number: TrackingNumber | None
     export_declaration_no: ExportDeclarationNo | None
     created_at: datetime
@@ -100,6 +101,7 @@ def _shipment(row: _ShipmentRow) -> Shipment:
         failure=row.failure,
         detail=row.detail,
         tracking_status=row.tracking_status,
+        return_window_ends_at=row.return_window_ends_at,
         tracking_number=row.tracking_number,
         export_declaration_no=row.export_declaration_no,
         created_at=row.created_at,
@@ -249,8 +251,8 @@ _SHIPMENT_COLUMNS = """
 id, order_id, sequence, carrier, carrier_account_id, service,
 market_load_id, weight_g, length_mm, width_mm, height_mm, ship_from_id,
 receiver_address_id, incoterm, booking_state, failure, detail,
-tracking_status, tracking_number, export_declaration_no, created_at,
-updated_at
+tracking_status, return_window_ends_at, tracking_number,
+export_declaration_no, created_at, updated_at
 """
 
 
@@ -368,15 +370,41 @@ async def shipment_events(
         return await cur.fetchall()
 
 
-async def set_tracking_status(
-    conn: Connection, shipment: LockedShipment, status: TrackingStatus, now: datetime
+async def set_tracking(
+    conn: Connection,
+    shipment: LockedShipment,
+    status: TrackingStatus,
+    return_window_ends_at: datetime | None,
+    now: datetime,
 ) -> None:
+    """What the shipment's events say of it."""
     await conn.execute(
         """
-        UPDATE shipment SET tracking_status = %(status)s, updated_at = %(now)s
+        UPDATE shipment
+        SET tracking_status = %(status)s,
+            return_window_ends_at = %(return_window_ends_at)s, updated_at = %(now)s
         WHERE id = %(id)s
         """,
-        {"status": status, "now": now, "id": shipment.id},
+        {
+            "status": status,
+            "return_window_ends_at": return_window_ends_at,
+            "now": now,
+            "id": shipment.id,
+        },
+    )
+
+
+async def return_window_days(conn: Connection, shipment: LockedShipment) -> int:
+    """The return window of the quote the order was bought on: only a made
+    quote, which has one, is ever ordered."""
+    return await one_value(
+        conn,
+        """
+        SELECT q.return_window_days FROM order_ o JOIN quote q ON q.id = o.quote_id
+        WHERE o.id = %(order_id)s
+        """,
+        {"order_id": shipment.order_id},
+        int,
     )
 
 

@@ -645,8 +645,8 @@ not exist.
   the existing guards. It answers 503 `estimate_pending` with
   `Retry-After: 2`. The merchant repeats the call; no handler calls a
   vendor.
-- Placeholder fee rules: in prod an estimate that used one is refused
-  (503 `pricing_unavailable`); elsewhere it is answered and lists them.
+- Placeholder fee rules and return windows: in prod an estimate that used one
+  is refused (503 `pricing_unavailable`); elsewhere it is answered and lists them.
   A service whose route is a placeholder is left out in prod, listed as
   not offered.
 
@@ -762,8 +762,8 @@ given. They are never changed, and the session points at the newest.
 input's source and version").
 - Tables:
   - `quote`: session, address, `market_load_id`, currency, made at and
-    `valid_until` (30 minutes, §6), placeholders, and state `made` or
-    `refused`;
+    `valid_until` (30 minutes, §6), the return window's days (`plan-shipments.md`
+    §7), placeholders, and state `made` or `refused`;
   - `quote_option`: key, service, tier, transit and total per option;
   - `quote_part`: kind, line, exact value as numerator and denominator,
     amount, rounding mode, collector and source per part;

@@ -88,6 +88,7 @@ from mor.quote.build import (
     LineRateRefused,
     NoCurrency,
     NoFeeRule,
+    NoReturnWindow,
     NoServiceForLane,
     Quote,
     QuoteLine,
@@ -368,6 +369,7 @@ async def _attempt(
                 | NoCurrency()
                 | FxMissing()
                 | NoFeeRule()
+                | NoReturnWindow()
                 | LineRateRefused()
                 | NoServiceForLane()
             ):

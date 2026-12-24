@@ -72,6 +72,7 @@ class MadeQuote:
     currency: Currency
     goods: tuple[Part, ...]  # each line's price, then the fees
     options: tuple[StoredOption, ...]  # cheapest first
+    return_window_days: int
     placeholders: tuple[str, ...]
     not_offered: tuple[StoredNotOffered, ...]
     inputs: QuoteInputs
@@ -141,6 +142,7 @@ def stored_from(
         currency=quote.currency,
         goods=tuple(goods),
         options=tuple(options),
+        return_window_days=quote.return_window_days,
         placeholders=quote.placeholders,
         not_offered=tuple(not_offered),
         inputs=inputs,
@@ -187,9 +189,10 @@ async def store_made(conn: Connection, made: MadeQuote) -> None:
         """
         INSERT INTO quote
           (id, session_id, address_id, market_load_id, state, made_at, currency,
-           valid_until)
+           valid_until, return_window_days)
         VALUES (%(id)s, %(session_id)s, %(address_id)s, %(market_load_id)s, %(state)s,
-                %(made_at)s, %(currency)s, %(valid_until)s)
+                %(made_at)s, %(currency)s, %(valid_until)s,
+                %(return_window_days)s)
         """,
         {
             "id": made.id,
@@ -200,6 +203,7 @@ async def store_made(conn: Connection, made: MadeQuote) -> None:
             "made_at": made.made_at,
             "currency": made.currency.value,
             "valid_until": made.valid_until,
+            "return_window_days": made.return_window_days,
         },
     )
     for part_no, part in enumerate(made.goods):
@@ -312,6 +316,7 @@ class _QuoteRow:
     made_at: datetime
     currency: Currency | None
     valid_until: datetime | None
+    return_window_days: int | None
     refusal_code: str | None
     refusal_message: str | None
 
@@ -384,8 +389,8 @@ async def read_quote(conn: Connection, quote_id: QuoteId) -> StoredQuote | None:
         await cur.execute(
             """
             SELECT id, session_id, address_id, market_load_id, state,
-                   made_at, currency, valid_until, refusal_code,
-                   refusal_message
+                   made_at, currency, valid_until, return_window_days,
+                   refusal_code, refusal_message
             FROM quote WHERE id = %(quote_id)s
             """,
             {"quote_id": quote_id},
@@ -405,6 +410,7 @@ async def read_quote(conn: Connection, quote_id: QuoteId) -> StoredQuote | None:
             message=row.refusal_message,
         )
     assert row.currency is not None and row.valid_until is not None
+    assert row.return_window_days is not None
     async with conn.cursor(row_factory=class_row(_PartRow)) as cur:
         await cur.execute(
             """
@@ -501,6 +507,7 @@ async def read_quote(conn: Connection, quote_id: QuoteId) -> StoredQuote | None:
         currency=row.currency,
         goods=tuple(goods),
         options=tuple(options),
+        return_window_days=row.return_window_days,
         placeholders=tuple(placeholders),
         not_offered=tuple(not_offered),
         inputs=QuoteInputs(tuple(duty_lookups), tuple(price_lookups)),

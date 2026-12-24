@@ -117,6 +117,7 @@ def test_the_research_files_load_once_and_read_back_as_loaded(
         assert set(stored.restrictions) == set(market.restrictions)
         assert set(stored.routes) == set(market.routes)
         assert set(stored.fees) == set(market.fees)
+        assert set(stored.return_windows) == set(market.return_windows)
 
     asyncio.run(body())
 
@@ -185,6 +186,19 @@ def test_editing_one_rate_changes_the_hash_and_reports_one_line(
     else:
         assert content_sha256(after) != content_sha256(before)
         assert len(report) == 1
+
+
+def test_a_return_window_of_no_days_or_nowhere_is_refused() -> None:
+    texts = market_texts(SG_GST)
+    header = texts["return_windows"]
+    row = ",0,2026-01-01,agreed,made up,\n"
+    assert parse(texts | {"return_windows": header + row}) == [
+        SourceError("return_windows", 2, "days is at least 1")
+    ]
+    row = ",14,2026-01-01,agreed,made up,\n"
+    assert parse(texts | {"return_windows": header + row + row}) == [
+        SourceError("return_windows", 0, "default 2026-01-01 twice")
+    ]
 
 
 # --- what a country's rules are -------------------------------------------------

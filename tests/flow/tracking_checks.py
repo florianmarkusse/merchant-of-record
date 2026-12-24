@@ -23,7 +23,7 @@ from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection
 from mor.ids import CarrierAccountId, CarrierEventId, ShipmentId, TrackingNumber
 from mor.shipments.records import ShipmentEvent, ShipmentMilestone, TrackingStatus
-from mor.shipments.tracking import derive_status
+from mor.shipments.tracking import derive_return_window_end, derive_status
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -64,6 +64,14 @@ class _Status:
 
 
 @dataclass(frozen=True, kw_only=True)
+class _Tracked:
+    id: ShipmentId
+    tracking_status: TrackingStatus
+    return_window_ends_at: datetime | None
+    return_window_days: int
+
+
+@dataclass(frozen=True, kw_only=True)
 class _Recorded:
     shipment_id: ShipmentId
     carrier_event_id: CarrierEventId
@@ -73,7 +81,8 @@ class _Recorded:
 
 
 async def check_statuses(conn: Connection) -> None:
-    """Every shipment's status is the one its recorded events give: two events
+    """Every shipment's status and return window are the ones its recorded
+    events give, the window's length the one of its order's quote: two events
     applied at once without the lock would each leave the other out."""
     async with conn.cursor(row_factory=class_row(_Recorded)) as cur:
         await cur.execute(
@@ -83,8 +92,17 @@ async def check_statuses(conn: Connection) -> None:
             """
         )
         recorded = await cur.fetchall()
-    async with conn.cursor(row_factory=class_row(_Status)) as cur:
-        await cur.execute("SELECT id, tracking_status FROM shipment ORDER BY id")
+    async with conn.cursor(row_factory=class_row(_Tracked)) as cur:
+        await cur.execute(
+            """
+            SELECT s.id, s.tracking_status, s.return_window_ends_at,
+                   q.return_window_days
+            FROM shipment s
+            JOIN order_ o ON o.id = s.order_id
+            JOIN quote q ON q.id = o.quote_id
+            ORDER BY s.id, o.id, q.id
+            """
+        )
         shipments = await cur.fetchall()
     events: dict[ShipmentId, set[ShipmentEvent]] = {}
     for row in recorded:
@@ -97,8 +115,10 @@ async def check_statuses(conn: Connection) -> None:
             )
         )
     for shipment in shipments:
-        derived = derive_status(frozenset(events.get(shipment.id, set())))
-        assert shipment.tracking_status == derived, (shipment, events[shipment.id])
+        said = frozenset(events.get(shipment.id, set()))
+        assert shipment.tracking_status == derive_status(said), (shipment, said)
+        window_end = derive_return_window_end(said, shipment.return_window_days)
+        assert shipment.return_window_ends_at == window_end, (shipment, said)
 
 
 @dataclass(frozen=True, kw_only=True)

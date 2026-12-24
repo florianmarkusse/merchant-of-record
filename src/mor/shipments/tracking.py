@@ -12,7 +12,7 @@ and sent as a fact, in the same transaction.
 
 import random
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 
@@ -42,7 +42,8 @@ from mor.shipments.records import (
 from mor.shipments.store import (
     insert_event,
     insert_milestone,
-    set_tracking_status,
+    return_window_days,
+    set_tracking,
     shipment_events,
 )
 
@@ -130,8 +131,8 @@ def _status_while_moving(kind: ShipmentEventKind) -> TrackingStatus | None:
             return None
 
 
-def _delivery_stands(events: frozenset[ShipmentEvent]) -> bool:
-    """Whether a delivery has no withdrawal after it."""
+def _standing_delivery(events: frozenset[ShipmentEvent]) -> _Place | None:
+    """The latest delivery, unless a withdrawal came after it."""
     delivered: _Place | None = None
     withdrawn: _Place | None = None
     for event in events:
@@ -140,9 +141,23 @@ def _delivery_stands(events: frozenset[ShipmentEvent]) -> bool:
             delivered = place if delivered is None else max(delivered, place)
         if event.kind == ShipmentEventKind.DELIVERY_WITHDRAWN:
             withdrawn = place if withdrawn is None else max(withdrawn, place)
+    if delivered is None or (withdrawn is not None and delivered <= withdrawn):
+        return None
+    return delivered
+
+
+def derive_return_window_end(
+    events: frozenset[ShipmentEvent], days: int
+) -> datetime | None:
+    """When the buyer's return window closes: none while no delivery stands.
+    From the events, not from a milestone: a second delivery heard of before
+    the withdrawal between them changes no status, yet moves the window. One
+    day more than `days`, as a period in law runs to the end of its last
+    calendar day where the buyer is, which is less than a day later."""
+    delivered = _standing_delivery(events)
     if delivered is None:
-        return False
-    return withdrawn is None or delivered > withdrawn
+        return None
+    return delivered.counted_at + timedelta(days=days + 1)
 
 
 def derive_status(events: frozenset[ShipmentEvent]) -> TrackingStatus:
@@ -155,7 +170,7 @@ def derive_status(events: frozenset[ShipmentEvent]) -> TrackingStatus:
         kinds.add(event.kind)
     if ShipmentEventKind.RETURNED in kinds:
         return TrackingStatus.RETURNED
-    if _delivery_stands(events):
+    if _standing_delivery(events) is not None:
         return TrackingStatus.DELIVERED
     if ShipmentEventKind.LOST in kinds:
         return TrackingStatus.LOST
@@ -249,17 +264,24 @@ async def apply_event(
     rng: random.Random,
 ) -> ConsumerOutcome:
     """Consumer `shipment_event_apply`: record the event, then derive the
-    status from all of them and send the milestones its change reaches. The
-    lock makes two events applied at once see each other: without it each
-    derives from its own, and the last one written stands."""
+    status and the return window from all of them, and send the milestones the
+    status's change reaches. The lock makes two events applied at once see each
+    other: without it each derives from its own, and the last one written stands."""
     # Events are matched to labelled shipments only (mor.shipments.inbound), and
     # one stays labelled.
     assert shipment.booking_state == BookingState.LABELLED
     if not await insert_event(conn, received):
         return Stale()
-    status = derive_status(frozenset(await shipment_events(conn, shipment.id)))
-    if status != shipment.tracking_status:
-        await set_tracking_status(conn, shipment, status, now)
+    events = frozenset(await shipment_events(conn, shipment.id))
+    status = derive_status(events)
+    window_end = derive_return_window_end(
+        events, await return_window_days(conn, shipment)
+    )
+    if (
+        status != shipment.tracking_status
+        or window_end != shipment.return_window_ends_at
+    ):
+        await set_tracking(conn, shipment, status, window_end, now)
     for milestone in milestones_reached(shipment.tracking_status, status):
         number = await insert_milestone(
             conn, shipment, milestone, received.carrier_event_id, now

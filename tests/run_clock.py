@@ -54,6 +54,7 @@ AHEAD = frozenset(
         "public.outbox_delivery.not_before",
         "public.payment_attempt.action_expires_at",
         "public.quote.valid_until",
+        "public.shipment.return_window_ends_at",
     }
 )
 
@@ -71,6 +72,7 @@ GIVEN = frozenset(
         "public.market_registration.effective_from",
         "public.rate_card.effective_from",
         "public.rate_card.effective_to",
+        "public.return_window.effective_from",
         "public.shipping_price_lookup.carrier_valid_until",
         "public.shipping_surcharge.valid_until",
     }

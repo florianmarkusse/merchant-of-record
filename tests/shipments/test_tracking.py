@@ -252,3 +252,49 @@ def test_staff_see_which_carrier_dates_its_events_ahead(database_url: str) -> No
         assert kept, "the carrier's own date is stored as it gave it"
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+def test_the_return_window_follows_the_delivery_that_stands(database_url: str) -> None:
+    """The second delivery is heard of before the withdrawal between them: the
+    status never leaves `delivered`, yet the window runs from the second."""
+
+    async def body(setup: Setup) -> None:
+        carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
+        shipment = await labelled_shipment(setup)
+        assert shipment.return_window_ends_at is None
+        start = setup.clock[0]
+        setup.clock[0] += timedelta(days=3)
+        window = timedelta(days=15)  # the quote's 14, and the last calendar day
+        kind = ShipmentEventKind
+        steps = (
+            ("TE-1", kind.DELIVERED, start, start + window),
+            (
+                "TE-3",
+                kind.DELIVERED,
+                start + timedelta(days=2),
+                start + timedelta(days=2) + window,
+            ),
+            (
+                "TE-2",
+                kind.DELIVERY_WITHDRAWN,
+                start + timedelta(days=1),
+                start + timedelta(days=2) + window,
+            ),
+            ("TE-4", kind.DELIVERY_WITHDRAWN, start + timedelta(days=3), None),
+        )
+        for event_id, event_kind, occurred_at, ends_at in steps:
+            fact = await _received(
+                setup,
+                carrier,
+                shipment.id,
+                CarrierEventId(event_id),
+                event_kind,
+                occurred_at,
+            )
+            async with await connect(setup.url) as conn, transaction(conn):
+                locked = await lock_shipment(conn, shipment.id)
+                await apply_event(conn, locked, fact, setup.clock[0], setup.rng)
+            after = await shipment_of_session(setup)
+            assert after.return_window_ends_at == ends_at, event_id
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))

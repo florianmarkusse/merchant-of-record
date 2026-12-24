@@ -82,6 +82,7 @@ SHIPPING_HEADERS = {
         "component,country,percent,fixed_minor,currency,effective_from,standing,"
         "source,notes\n"
     ),
+    "return_windows": "country,days,effective_from,standing,source,notes\n",
 }
 
 

@@ -67,6 +67,7 @@ from mor.money.currency import Currency
 from mor.money.rounding import RoundingMode, round_fraction
 from mor.quote.fees import fee_rule_for
 from mor.quote.groups import PartKind
+from mor.quote.return_windows import return_window_for
 from mor.quote.shipping import (
     FromCard,
     FromCarrier,
@@ -172,7 +173,9 @@ class Quote:
     goods: tuple[Part, ...]  # each line's price, then the fee components
     options: tuple[ShippingOption, ...]  # cheapest first
     not_offered: tuple[NotOffered, ...]
-    placeholders: tuple[str, ...]  # fee rules standing in; prod refuses (4d)
+    return_window_days: int  # whole days after the day of delivery
+    # Fee rules and the return window standing in; prod refuses (4d).
+    placeholders: tuple[str, ...]
 
 
 # --- refusals and missing inputs ---------------------------------------------------
@@ -194,6 +197,11 @@ class NoCurrency:
 @dataclass(frozen=True)
 class NoFeeRule:
     component: FeeComponent
+
+
+@dataclass(frozen=True)
+class NoReturnWindow:
+    """No row says how long a buyer there may return an order."""
 
 
 type LineRateProblem = (
@@ -218,6 +226,7 @@ type QuoteRefusal = (
     | NoCurrency
     | FxMissing
     | NoFeeRule
+    | NoReturnWindow
     | LineRateRefused
     | NoServiceForLane
 )
@@ -318,6 +327,11 @@ def build_quote(
         fee_total += part.amount.amount_minor
         if rule.standing == Standing.PLACEHOLDER:
             placeholders.append(f"fees.csv line {rule.line_no} ({component.value})")
+    window = return_window_for(market, destination, request.on)
+    if window is None:
+        return NoReturnWindow()
+    if window.standing == Standing.PLACEHOLDER:
+        placeholders.append(f"return_windows.csv line {window.line_no}")
 
     # The goods value per line as the buyer pays it: the merchant's price
     # plus its share of our fees.
@@ -393,6 +407,7 @@ def build_quote(
         goods=tuple(goods_parts),
         options=tuple(options),
         not_offered=tuple(not_offered),
+        return_window_days=window.days,
         placeholders=tuple(placeholders),
     )
 

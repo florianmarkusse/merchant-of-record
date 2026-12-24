@@ -85,6 +85,7 @@ SHIPPING = {
         "fx,,0,,,2026-01-01,agreed,made up,\n"
         "mor_margin,,5,,,2026-01-01,placeholder,made up,\n"
     ),
+    "return_windows": ",14,2026-01-01,placeholder,made up,\n",
 }
 
 

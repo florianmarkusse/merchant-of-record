@@ -21,6 +21,7 @@ from mor.quote.build import (
     LineRateRefused,
     NoCurrency,
     NoFeeRule,
+    NoReturnWindow,
     NoServiceForLane,
     Quote,
     QuoteRefusal,
@@ -96,6 +97,8 @@ def refusal_of(refusal: QuoteRefusal, country: CountryCode) -> Refusal:
             return _ours(f"no exchange rate from {base} to {quote}")
         case NoFeeRule(component=component):
             return _ours(f"no {component.value} rule for {country}")
+        case NoReturnWindow():
+            return _ours(f"no return window for {country}")
         case LineRateRefused(line=line, charge=charge, problem=problem):
             match problem:
                 case RateNeeded(reason="no_hs_code"):
@@ -129,9 +132,9 @@ def refusal_of(refusal: QuoteRefusal, country: CountryCode) -> Refusal:
 def offered_in(quote: Quote, environment: Environment) -> Quote | Refusal:
     """The quote as this environment may give it. Prod never quotes on a
     placeholder (decided 17-Nov-2026, design-quote Q5): a placeholder fee
-    rule refuses the whole quote, and a placeholder service is left out,
-    listed as not offered. Elsewhere the quote is given as built, its
-    placeholders named."""
+    rule or return window refuses the whole quote, and a placeholder service
+    is left out, listed as not offered. Elsewhere the quote is given as built,
+    its placeholders named."""
     if environment != Environment.PROD:
         return quote
     if quote.placeholders:

@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx2
 import postgresql_kit.connection
+import pytest
 from conventions_core.json_utils import get_nested_safe, loads
 from postgresql_kit.connection import Connect, transaction
 
@@ -39,7 +40,7 @@ from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import merchant_public_id
 from mor.web.main import make_app
 from tests.helpers import ENV, VENDOR_TIMEOUT, count_rows, wire
-from tests.quote.fixtures import WAREHOUSE, live_market, quote_market
+from tests.quote.fixtures import SHIPPING, WAREHOUSE, live_market, quote_market
 from tests.races import new_race, run_race, turns_from, waited_at_a_lock
 
 
@@ -539,6 +540,36 @@ def test_prod_does_not_estimate_on_a_placeholder_fee(
         )
         assert response.status_code == 503
         assert _error(response)["code"] == "pricing_unavailable"
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize(
+    ("standing", "status"), [("placeholder", 503), ("agreed", 200)]
+)
+def test_prod_estimates_only_on_an_agreed_return_window(
+    database_url: str, rng: random.Random, standing: str, status: int
+) -> None:
+    async def body() -> None:
+        market = quote_market(
+            {
+                "fees": SHIPPING["fees"].replace("placeholder", "agreed"),
+                "return_windows": f",14,2026-01-01,{standing},made up,\n",
+            }
+        )
+        shop = await _shop(database_url, rng, market)
+        async with await connect(database_url) as conn, transaction(conn):
+            live = await create_api_key(conn, shop.merchant.id, KeyEnv.LIVE, NOW, rng)
+        response = await _call(
+            database_url,
+            "POST",
+            "/v1/estimates",
+            live.text,
+            rng,
+            _estimate(CountryCode("SG")),
+            environment=Environment.PROD,
+        )
+        assert response.status_code == status, response.text
 
     asyncio.run(body())
 

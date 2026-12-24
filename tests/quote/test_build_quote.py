@@ -20,6 +20,7 @@ from mor.ids import (
 )
 from mor.markets.records import Charge, Collector, FeeComponent
 from mor.markets.rules import NotOpen
+from mor.markets.source import parse
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.quote.build import (
@@ -27,6 +28,7 @@ from mor.quote.build import (
     InputsMissing,
     LineRateRefused,
     NoFeeRule,
+    NoReturnWindow,
     PartKind,
     Quote,
     QuoteLine,
@@ -36,8 +38,10 @@ from mor.quote.build import (
     VendorAsk,
     build_quote,
 )
+from mor.quote.return_windows import return_window_for
 from mor.quote.shipping import NotOffered, NotOfferedReason
 from mor.tax.line_rates import RateNeeded
+from tests.markets.fixtures import SG_GST, market_texts, shipping_texts
 from tests.quote.fixtures import SHIPPING, quote_market
 
 
@@ -302,7 +306,7 @@ def test_a_closed_country_or_a_missing_fee_rule_is_refused() -> None:
     assert build_quote(no_margin, request, {}, {}) == NoFeeRule(FeeComponent.MOR_MARGIN)
 
 
-def test_a_quote_names_the_placeholder_fee_rules_it_used() -> None:
+def test_a_quote_names_the_placeholders_it_used() -> None:
     quote = _quote(
         build_quote(
             quote_market(),
@@ -321,4 +325,51 @@ def test_a_quote_names_the_placeholder_fee_rules_it_used() -> None:
     assert quote.placeholders == (
         "fees.csv line 2 (psp_fee)",
         "fees.csv line 4 (mor_margin)",
+        "return_windows.csv line 2",
     )
+
+
+def _to_singapore(windows: str) -> QuoteResult:
+    request = QuoteRequest(
+        origin=CountryCode("VN"),
+        destination=CountryCode("SG"),
+        lines=(_line(5000),),
+        parcel=BOX,
+        on=ON,
+        now=NOW,
+    )
+    return build_quote(quote_market({"return_windows": windows}), request, {}, {})
+
+
+def test_a_quote_takes_the_return_window_in_force_where_the_buyer_is() -> None:
+    default = ",14,2026-01-01,agreed,made up,\n"
+    assert _quote(_to_singapore(default)).return_window_days == 14
+    # The country's own wins though shorter; a later one is not in force yet.
+    own = (
+        "SG,7,2026-01-01,agreed,made up,\n"
+        "SG,9,2026-11-18,agreed,made up,\n"
+        "SG,30,2026-11-19,agreed,made up,\n"
+    )
+    assert _quote(_to_singapore(default + own)).return_window_days == 9
+
+
+def test_no_quote_without_a_return_window() -> None:
+    assert _to_singapore("") == NoReturnWindow()
+    elsewhere = "TH,7,2026-01-01,agreed,made up,\n"
+    assert _to_singapore(elsewhere) == NoReturnWindow()
+
+
+def test_a_country_in_two_groups_takes_the_longer_window() -> None:
+    for near, far in ((7, 10), (10, 7)):
+        texts = market_texts(SG_GST) | shipping_texts(
+            {
+                "return_windows": f"NEAR,{near},2026-01-01,agreed,made up,\n"
+                f"FAR,{far},2026-02-01,agreed,made up,\n"
+                ",14,2026-01-01,agreed,made up,\n"
+            }
+        )
+        texts["groups"] += "NEAR,Near,region,SG\nFAR,Far,region,SG TH\n"
+        market = parse(texts)
+        assert not isinstance(market, list), market
+        window = return_window_for(market, CountryCode("SG"), ON)
+        assert window is not None and window.days == 10

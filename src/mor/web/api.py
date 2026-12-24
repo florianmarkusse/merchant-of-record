@@ -52,6 +52,7 @@ from mor.quote.build import (
     LineRateRefused,
     NoCurrency,
     NoFeeRule,
+    NoReturnWindow,
     NoServiceForLane,
     Quote,
     QuoteLine,
@@ -407,6 +408,7 @@ async def create_estimate(
                 | NoCurrency()
                 | FxMissing()
                 | NoFeeRule()
+                | NoReturnWindow()
                 | LineRateRefused()
                 | NoServiceForLane()
             ):

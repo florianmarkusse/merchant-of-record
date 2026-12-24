@@ -446,6 +446,20 @@ class FeeRule:
 
 
 @dataclass(frozen=True, kw_only=True)
+class ReturnWindow:
+    """How long buyers in a country or group (None: the default) may return an
+    order, from a date: whole days after the day of delivery, as the law
+    counts them (docs/plan-shipments.md §7)."""
+
+    line_no: int  # the row in return_windows.csv
+    scope: Scope | None
+    days: int
+    effective_from: date
+    standing: Standing
+    source: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class MarketSet:
     """Everything one load holds. Tuples in file order."""
 
@@ -466,6 +480,7 @@ class MarketSet:
     restrictions: tuple[ServiceRestriction, ...]
     routes: tuple[ShippingRoute, ...]
     fees: tuple[FeeRule, ...]
+    return_windows: tuple[ReturnWindow, ...]
 
 
 def _canonical_lines(market: MarketSet) -> list[str]:
@@ -575,6 +590,13 @@ def _canonical_lines(market: MarketSet) -> list[str]:
             f"fee|{fee.line_no}|{fee.component.value}|{country}|{group}"
             f"|{_fraction_text(fee.rate)}|{fixed}|{fee.effective_from}"
             f"|{fee.standing.value}|{fee.source}"
+        )
+    for window in market.return_windows:
+        country = window.scope.country if window.scope is not None else None
+        group = window.scope.group if window.scope is not None else None
+        lines.append(
+            f"return_window|{window.line_no}|{country}|{group}|{window.days}"
+            f"|{window.effective_from}|{window.standing.value}|{window.source}"
         )
     return lines
 

@@ -196,6 +196,7 @@ def _paid_quotes(draw: strategies.DrawFn) -> _Paid:
         currency=Currency.SGD,
         goods=tuple(goods),
         options=(option,),
+        return_window_days=14,
         placeholders=(),
         not_offered=(),
         inputs=QuoteInputs((), ()),
