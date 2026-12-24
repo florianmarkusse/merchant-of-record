@@ -6,7 +6,7 @@ describe the design as it is now: when something changes, the document it
 changes is rewritten and the decisions it overturns are updated, never
 amended by a newer page. Git holds the history.
 
-Status as of 23-Dec-2026.
+Status as of 24-Dec-2026.
 
 ## Built
 

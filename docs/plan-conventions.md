@@ -19,46 +19,18 @@ Steps 1 to 16 are done and on `main`. All HTML is on `html-builder`.
 decision is open. The work goes on in those and the other plans, in the order of
 `README.md`.
 
-The last soak (23-Dec-2026, on `3f4e19b`) passed every target and every
-replay target (logs: `~/.local/state/mor-soak/logs`), and every milestone is
-over its floor. Closest to its guard: `order-flow`, 36 of 45 minutes, up from
-33 on 20-Dec-2026; at the next rise it needs fewer examples or a longer guard.
-`settlement-flow` took 43 of 60.
-
-That soak ran `shipment-runs` with every turn drawn. No soak has run it with
-the seed as its only draw (`41a10b2`). In the first that does (the timer runs
-one on `main` each night at 02:00 CET) it should take about 17 of its 40
-minutes; look at its reach of "an extra label's event kept unmatched", the
-rarest there (0.8% of 500 runs before, floor 0.5%).
-
-No soak has run `payment-flow` with its double submit on the scheduler either.
-Over three seeds of 150 examples (23-Dec-2026) it took 5% longer, and
-`payment_captured` was reached by 6% of runs, 10% before; look at that and at
-`payment_needs_person`.
-
-Nor has a soak run on step 9a: there the budgets come through
-`tests.budget.examples` (tried with 3 and 5 examples under the `replay` and
-`soak` profiles), and waits for a lock or a crashed backend look again without
-a pause. In the first that does, check that each target ran its full number of
-examples and that no guard came closer.
-
-Nor have `settlement-runs`, `payment-runs` and `order-runs` run in one, nor any
-flow run with its turns drawn anew at a transaction's end (`design-replay.md`,
-Parallel runs). Look at their time against their guards (`deploy/soak.toml`) and
-at the rarest milestones: "a buyer answered a payment that was over" (3% of 60
-runs) and `payment_needs_person` in `order-runs` (3% of 150). A failure of
-`check_each_attempt_moves_once` in `payment-flow`, `order-flow` or
-`settlement-flow` is a finding about the flow.
-
-No soak has run on step 10 either: there the payment fuzzer draws a scripted
-fault as one record instead of two arguments. Compare its reach with the soak
-before.
-
-Nor on step 12b, where the fuzzers' checks read their rows through the typed
-helpers. A read that took the first of several rows now raises on a second
-(`expected at most 1 row`): in `payment-flow` the fake's open payment for one
-reference, which should never be two. Such a failure is a finding about the
-flow, not about the read.
+The last soak (24-Dec-2026, on `2acd1f8`) passed every target and every
+replay target (logs: `~/.local/state/mor-soak/logs`). Every target that counts
+its runs ran its full number, with each milestone over its floor. It was the first with
+`settlement-runs` (21 of 60 minutes), `payment-runs` (13 of 40) and `order-runs`
+(13 of 60), with `shipment-runs` drawing its seed alone (17 of 40), and with
+steps 9a, 10 and 12b. Closest to its guard: `order-flow`, 36 of 45 minutes, as
+the night before; at the next rise it needs fewer examples or a longer guard.
+`settlement-flow` took 42 of 60. The rarest milestones: `payment_needs_person` in
+`payment-flow` (1.3% of runs, 1.6% the night before), "a buyer answered a payment
+that was over" in `payment-runs` (2.4%) and "an extra label's event kept
+unmatched" in `shipment-runs` (3.2%, 0.8% before). `payment_captured` in
+`payment-flow` fell from 8.1% to 5.3%, as expected of its double submit.
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).
