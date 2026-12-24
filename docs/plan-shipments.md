@@ -1,8 +1,29 @@
 # Shipments: booking, tracking and milestones (slice 6)
 
-Status: 6a-1 and 6a-2 are built (§4, §6); 6b, tracking, is being built
-(steps 1 to 3, the fake's tracking, the carrier inbox and the status from its
-events, are done), then 6c. Next is 6b step 4, tier standard (Steps).
+## Where this stands
+
+6a and steps 1 to 3 of 6b (the fake's tracking, the carrier inbox, the status
+from its events) are on `main`; nothing is deployed. The local `mor_dev` and
+`mor_sandbox` have migration 0040. **Next: step 4, milestones**, which depends on
+nothing else.
+
+- **To decide with the user:** when a milestone is reached (step 4), before it
+  is built; when polling stops, with its times (step 5). The early-date column
+  (step 7) and step 9 are proposals too, and block neither.
+- **Check before starting:** the first soak on a commit with
+  `shipment_event_apply` (`~/.local/state/mor-soak/logs`): `shipment-flow`,
+  `shipment-runs` and `properties` pass, and "crash in shipment_event_apply", "met
+  again: shipment_event_apply" and "an event dated ahead" are over their floor. On
+  small budgets each was over 3%.
+- **How a step is checked:** `uv run pytest`, then the two shipment fuzzers on a
+  bigger budget (`HYPOTHESIS_PROFILE=soak SOAK_EXAMPLES=130`, about a minute for
+  130 of `shipment-flow`; 60 of `shipment-runs` take three): 300 of the first
+  found a wrong premise of step 3 that its own tests had not. Runs side by side
+  need a copy of the tree each, with `PYTHONPATH` on it, as one checkout's runs wait for
+  each other. Reach is in `.hypothesis/reach/`. A regression test is run on the
+  old code too, and has to fail there on its assertion.
+
+## What this covers
 
 Applies `design-architecture.md` §5, §6, §7 and §9 (booking, tracking) to
 shipments against the fake carrier in every mode. Slice 5 left a paid
@@ -64,10 +85,24 @@ its events up to their release, `dated_ahead` a drawn fault (§3).
 Done.
 
 ### 4. Milestones
-Tier: standard — §7 and §8 design it; step 3's apply step is the pattern.
+Tier: heavy — when a milestone is reached is an open choice, and slice 9 releases
+money on one.
 
 `shipment_milestone` (once per milestone) and the seven milestone facts (§7,
-§8).
+§8), written by `apply_event` (`mor.shipments.tracking`) under the lock it holds.
+
+To settle first: reached by the derived status, or by the events recorded.
+`delivery_withdrawn` is no status, so the status alone cannot reach it. By the
+events alone, a delivery that arrives after its own withdrawal would send
+`shipment_delivered` for a parcel not delivered. Proposed: every other milestone
+when the derived status first is it, `delivery_withdrawn` when that event is
+recorded and voids a delivery whose milestone was sent. A parcel delivered again
+after a withdrawal sends no second `shipment_delivered`, as a milestone comes
+once: slice 9 must read the status under the lock, never the fact alone.
+
+A milestone the status passed over (an event that came late) is then never sent.
+The drain check compares milestones with the statuses the shipment had, not with
+the released events.
 
 ### 5. Polling
 Tier: heavy — time starts work while a lock decides it, and a stop condition is
