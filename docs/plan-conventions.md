@@ -15,8 +15,8 @@ Steps 1 to 17 are done. All HTML is on `html-builder`. The ledger shows no
 live finding but those of `css-size-token` (99), and nothing unexplained. The
 row-order check exempts no file.
 
-**Next here: step 18**, the last one: type sizes and spacing on a scale. **It
-waits on D6.**
+**Next here: step 18**, the last one: type sizes and spacing on a scale.
+It waits on nothing: D6 gives the scale, and no decision is open.
 
 The last soak that ran in full (24-Dec-2026, on `2acd1f8`) passed every target and every
 replay target (logs: `~/.local/state/soak/mor/logs`). Every target that counts
@@ -109,7 +109,7 @@ D5. Decided: pyright checks `scripts/markets.py`, as profile-manager checks its
 environment, without a PEP 723 header, so the `openpyxl` that runs is the one in
 the `dev` group that the stubs in `typings/` stand for.
 
-D6. Open: the scale the stylesheets use. Recommended: one scale for
+D6. Decided: the stylesheets use one scale, the same for
 `buyer.css`, `staff.css` and `invoice.css`, written in each file's `:root` as the
 colors are, since a page links one stylesheet.
 
@@ -124,8 +124,8 @@ colors are, since a page links one stylesheet.
   15px, 11pt) and the invoice's page margin (`--page-margin`: 18mm 16mm).
   WeasyPrint resolves `var()` from `:root` inside `@page` (tried on 25-Dec-2026).
 
-The other way is a step for every value there is, which moves nothing but is
-no scale: `web.md` asks that a new value become a step, not a one-off.
+Not a step for every value there is, which would move nothing but is no
+scale: `web.md` asks that a new value become a step, not a one-off.
 
 ## Steps
 
