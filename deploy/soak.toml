@@ -128,6 +128,7 @@ paths = [
     "tests/bank/test_bank_properties.py",
     "tests/carriers/test_carrier_properties.py",
     "tests/carriers/test_carrier_invoice_properties.py",
+    "tests/carrier_invoices/test_clearing_properties.py",
     "tests/shipments/test_tracking_properties.py",
     "tests/test_ids.py",
 ]

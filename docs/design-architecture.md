@@ -397,7 +397,9 @@ Tables and the constraint that does each guarding job:
 | `carrier_invoice_inbox` | `(account_id, body_sha256)` | the same file stored twice (the invoice's guard is `carrier_invoice`) |
 | `carrier_invoice` | `(account_id, vendor_invoice_no)` | an invoice booked twice |
 | `carrier_invoice_line` | `(invoice_id, line_no)` | a bill line booked twice |
-| the clearing rows | `(shipment_id, group)` | what we held for a shipment cleared twice |
+| `carrier_invoice_line_match` | `(line_id)` | a bill line matched and booked out of suspense twice |
+| `carrier_invoice_clearing` | `(shipment_id, charge_group)` | what we held for a shipment cleared twice |
+| `variance_case` | `(line_id, charge_group)` | one difference opened twice |
 | `variance_decision` | `(case_id, number)` | two people deciding one difference |
 | `return_request` | `(order_id, sequence)` | a double return on a double click |
 

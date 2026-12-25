@@ -83,6 +83,7 @@ CorrectionNumber = NewType("CorrectionNumber", int)
 CarrierInvoiceInboxId = NewType("CarrierInvoiceInboxId", uuid.UUID)
 CarrierInvoiceId = NewType("CarrierInvoiceId", uuid.UUID)
 CarrierInvoiceLineId = NewType("CarrierInvoiceLineId", uuid.UUID)
+VarianceCaseId = NewType("VarianceCaseId", uuid.UUID)
 
 # Settlement
 SettlementLineId = NewType("SettlementLineId", uuid.UUID)

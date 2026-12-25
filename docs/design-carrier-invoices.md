@@ -1,7 +1,9 @@
 # Carrier invoices: import, matching and differences (slice 7)
 
-Status: decided. Built: the fake's invoices (§8), and the import with its entry
-and its page (§3, §4; `mor.carrier_invoices`, `mor.web.staff_carrier_invoices`).
+Status: decided. Built: the fake's invoices (§8), the import with its entry and
+its page (§3, §4; `mor.carrier_invoices`, `mor.web.staff_carrier_invoices`), and
+the match with its clearing and open cases (§5, §6;
+`mor.carrier_invoices.matching`).
 The other steps are in `plan-carrier-invoices.md`.
 
 ## 1. What this covers
@@ -142,6 +144,9 @@ A line belongs to the shipment whose tracking number it names, or whose
 cancelled extra label it names (`carrier_request.target_tracking_number`). No
 match leaves it in `carrier_suspense`, on the staff list. As with a tracking
 event, both sides run the match, so a label recorded late still finds its line.
+Only a labelled shipment is matched: from then on its label and the extra ones
+are settled, so both sides give the same answer. An extra label of a shipment that
+never got one of its own is on the staff list.
 
 **What we held** for a shipment is read from the parts of the quote option the
 buyer paid, as the capture booked them, per group: `carriage` and
@@ -153,7 +158,8 @@ difference in full. A unique index on (shipment, group) of the clearing rows
 holds this besides the lock. A cancelled label's line, a credit and the group
 `other` clear nothing.
 
-The entry, keyed `carrier-line:{line id}`, for each group on the line:
+The entry, keyed `carrier-line:{line id}` and dated by the invoice, for each group
+on the line:
 
 ```
 currency we held it in (say SGD):
@@ -168,19 +174,37 @@ the carrier's currency (say VND):
 In one currency the two `fx_position` lines are left out.
 `shipping_payable` holds `carriage`; `duties_payable` holds the other two.
 
+**What we held is converted from its exact amount**, before each part was rounded
+for the buyer. A price the carrier gave then comes back as it gave it. From the
+booked amount, rounded up to a cent per part, every parcel would leave a small
+difference. That rounding stays in `fx_position`, as the capture's does. In one
+currency the booked amount is what clears.
+
 **The rate is the quote's**, from the market load the buyer was priced with, not
 the invoice day's. The difference then says only whether we estimated the
 service right. A move in the exchange rate stays in `fx_position`, which is
-ours, and never reaches a merchant's deduction. The exact rate, its load and the
-rounding (half-even) are stored with the clearing.
+ours, and never reaches a merchant's deduction. The exact rate, its load, the
+exact amount and the rounding (half-even) are stored with the clearing. A line in a
+currency that no confirmed rate of that load links to the buyer's stays in
+`carrier_suspense`, on the staff list.
+
+```
+carrier_invoice_line_match  line_id (PK), shipment_id, matched_at, actor
+carrier_invoice_clearing    shipment_id, charge_group (PK together), line_id,
+                            what we held (booked and exact), what it cleared,
+                            the rate, market_load_id, rounding
+```
+
+Both are append-only, and a clearing or a case names a line matched to its own
+shipment, by a foreign key.
 
 ## 6. Who bears a difference
 
 Each group of a matched line that leaves a difference opens a case:
 
 ```
-variance_case      id, line_id, group, shipment_id, difference_minor,
-                   currency, opened_at           UNIQUE (line_id, group)
+variance_case      id, line_id, charge_group, shipment_id, difference_minor,
+                   currency, opened_at           UNIQUE (line_id, charge_group)
 variance_decision  case_id, number (PK together), bearer (ours | merchant),
                    cause, note, merchant_amount_minor, merchant_currency,
                    actor, decided_at             append-only
@@ -246,7 +270,8 @@ page cuts one and hands over the file to upload.
 
 - **Properties**: the decoder gives a typed record or a typed error for any
   bytes; every entry balances per currency for any amounts and rate; clearing
-  gives the same account totals whatever order a shipment's lines come in.
+  gives the same account totals whatever order a shipment's lines of one currency
+  come in; what we say we held is what the capture booked.
 - **A flow machine** (`carrier-invoice-flow`), starting from labelled shipments:
   cut with drawn faults, upload once, twice or in another order, crash inside a
   step, book a label late, decide, change a decision. After every action:

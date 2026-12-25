@@ -114,13 +114,14 @@ async def book_label(desk: Desk, incoterm: str = "ddp") -> None:
     assert booked.status_code == 201, booked.text
 
 
-async def cut(desk: Desk, *faults: str) -> list[bytes]:
-    """The files of one cut, one invoice each."""
-    made = await desk.wired.control.post(f"{BASE}/invoices", json={"faults": faults})
+async def cut(desk: Desk, *faults: str, base: str = BASE) -> list[bytes]:
+    """The files of one cut, one invoice each. `base`: the account's path at the
+    fake."""
+    made = await desk.wired.control.post(f"{base}/invoices", json={"faults": faults})
     assert made.status_code == 201, made.text
     files: list[bytes] = []
     for bill in made.json()["invoices"]:
-        file = await desk.wired.control.get(f"{BASE}/invoices/{bill['number']}")
+        file = await desk.wired.control.get(f"{base}/invoices/{bill['number']}")
         assert file.status_code == 200, file.text
         files.append(file.content)
     return files
@@ -180,8 +181,10 @@ def fake_line(tracking_number: str | None, *charges: FakeCharge) -> FakeLine:
     )
 
 
-def fake_invoice(number: str, *lines: FakeLine) -> FakeInvoice:
-    """In dong, its total the sum of its lines."""
+def fake_invoice(
+    number: str, *lines: FakeLine, currency: Currency = Currency.VND
+) -> FakeInvoice:
+    """Its total is the sum of its lines."""
     total = 0
     for line in lines:
         for charge in line.charges:
@@ -191,7 +194,7 @@ def fake_invoice(number: str, *lines: FakeLine) -> FakeInvoice:
         version=1,
         kind="transport",
         original_number=None,
-        currency="VND",
+        currency=currency.value,
         total_hundredths=total,
         invoiced_on=date(2027, 1, 5),
         due_on=date(2027, 2, 4),

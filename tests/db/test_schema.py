@@ -34,6 +34,10 @@ ALLOWED_FLOATS: Final = MappingProxyType[str, str](
         "carrier_invoice.stated_numerator": "exact numerator",
         "carrier_invoice_charge.exact_denominator": "exact denominator",
         "carrier_invoice_charge.exact_numerator": "exact numerator",
+        "carrier_invoice_clearing.exact_denominator": "exact denominator",
+        "carrier_invoice_clearing.exact_numerator": "exact numerator",
+        "carrier_invoice_clearing.rate_denominator": "exact rate's denominator",
+        "carrier_invoice_clearing.rate_numerator": "exact rate's numerator",
         "quote_part.exact_denominator": "exact rational denominator for quote parts",
         "quote_part.exact_numerator": "exact rational numerator for quote parts",
     }

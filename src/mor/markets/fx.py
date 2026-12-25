@@ -10,7 +10,7 @@ Bank of Vietnam per USD)."""
 from dataclasses import dataclass
 from fractions import Fraction
 
-from mor.markets.records import USABLE_STATUSES, MarketSet
+from mor.markets.records import USABLE_STATUSES, FxRate, MarketSet
 from mor.money.amount import Money
 from mor.money.currency import Currency, exponent
 
@@ -24,6 +24,13 @@ class FxMissing:
 
 
 def rate(market: MarketSet, base: Currency, quote: Currency) -> Fraction | FxMissing:
+    """`chained_rate` over a whole load."""
+    return chained_rate(market.fx_rates, base, quote)
+
+
+def chained_rate(
+    fx_rates: tuple[FxRate, ...], base: Currency, quote: Currency
+) -> Fraction | FxMissing:
     """Units of `quote` per unit of `base`, in major units: the shortest
     chain of confirmed rates, each used directly or inverted (VND to SGD
     runs VND-USD-EUR-SGD). Exact, so every chain gives the same value only
@@ -31,7 +38,7 @@ def rate(market: MarketSet, base: Currency, quote: Currency) -> Fraction | FxMis
     order, so the answer is the same every time."""
     if base == quote:
         return Fraction(1)
-    edges = _edges(market)
+    edges = _edges(fx_rates)
     reached: dict[Currency, Fraction] = {base: Fraction(1)}
     frontier: list[Currency] = [base]
     while frontier:
@@ -55,11 +62,11 @@ class _Edge:
     factor: Fraction  # units of `to` per unit of the edge's start
 
 
-def _edges(market: MarketSet) -> dict[Currency, list[_Edge]]:
+def _edges(fx_rates: tuple[FxRate, ...]) -> dict[Currency, list[_Edge]]:
     """Each confirmed rate as two edges, sorted by currency for a stable
     search order."""
     edges: dict[Currency, list[_Edge]] = {}
-    for fx in market.fx_rates:
+    for fx in fx_rates:
         if fx.status not in USABLE_STATUSES:
             continue
         edges.setdefault(fx.base, []).append(_Edge(fx.quote, fx.rate))

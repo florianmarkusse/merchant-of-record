@@ -77,6 +77,7 @@ UNFUZZED = (
     "carrier_invoices/inbound.py::store_inbox",
     "carrier_invoices/inbound.py::_insert_lines",
     "carrier_invoices/inbound.py::_store_invoice",
+    "carrier_invoices/matching.py::_book_line",
     "web/staff_carrier_invoices.py::upload",
 )
 

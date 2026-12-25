@@ -192,6 +192,30 @@
     },
     "$ref": "#/$defs/CarrierInvoiceInboxStoredV1"
   },
+  "carrier_invoice_line_matched/v1": {
+    "$defs": {
+      "CarrierInvoiceLineMatchedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "carrier_invoice_line_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "carrier_invoice_line_id"
+        ],
+        "title": "CarrierInvoiceLineMatchedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/CarrierInvoiceLineMatchedV1"
+  },
   "carrier_invoice_line_received/v1": {
     "$defs": {
       "CarrierInvoiceLineReceivedV1": {

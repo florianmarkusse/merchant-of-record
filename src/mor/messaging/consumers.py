@@ -19,6 +19,7 @@ import mor.bank.fetch
 import mor.bank.inbound
 import mor.bank.matching
 import mor.carrier_invoices.inbound
+import mor.carrier_invoices.matching
 import mor.carriers.prices
 import mor.checkout.flow
 import mor.duties.lookups
@@ -45,6 +46,7 @@ from mor.messaging.facts import (
     CarrierEventUnmatchedV1,
     CarrierInboxStoredV1,
     CarrierInvoiceInboxStoredV1,
+    CarrierInvoiceLineReceivedV1,
     CheckoutSessionExpiryDueV1,
     DutyRateFoundV1,
     DutyRateNeededV1,
@@ -419,4 +421,26 @@ async def run_local(
             stored_invoices = expect(fact, CarrierInvoiceInboxStoredV1)
             return await mor.carrier_invoices.inbound.decode_inbox(
                 conn, stored_invoices, now, rng
+            )
+        case ConsumerName.CARRIER_INVOICE_LINE_MATCH:
+            # Under the shipment's lock, which a label names and a line reaches
+            # through its tracking number (none: it stays in suspense, and
+            # nothing is locked).
+            if not isinstance(
+                fact, CarrierInvoiceLineReceivedV1 | ShipmentLabelBookedV1
+            ):
+                raise WrongFact(expected="carrier_invoice_line_match", actual=fact)
+            match fact:
+                case CarrierInvoiceLineReceivedV1(carrier_invoice_line_id=bill_line_id):
+                    billed = await mor.carrier_invoices.matching.billed_shipment(
+                        conn, bill_line_id
+                    )
+                    if billed is None:
+                        return Stale()
+                    shipment_id = billed
+                case ShipmentLabelBookedV1(shipment_id=shipment_id):
+                    pass
+            shipment = await lock_shipment(conn, shipment_id)
+            return await mor.carrier_invoices.matching.match_shipment(
+                conn, shipment, now, rng
             )

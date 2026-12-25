@@ -40,6 +40,7 @@ class ConsumerName(StrEnum):
     SHIPMENT_TRACKING_START = "shipment_tracking_start"
     CARRIER_POLL = "carrier_poll"
     CARRIER_INVOICE_DECODE = "carrier_invoice_decode"
+    CARRIER_INVOICE_LINE_MATCH = "carrier_invoice_line_match"
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
@@ -67,6 +68,7 @@ type LocalConsumer = Literal[
     ConsumerName.SHIPMENT_EVENT_APPLY,
     ConsumerName.SHIPMENT_TRACKING_START,
     ConsumerName.CARRIER_INVOICE_DECODE,
+    ConsumerName.CARRIER_INVOICE_LINE_MATCH,
 ]
 type EffectConsumer = Literal[
     ConsumerName.DUTY_RATE_ASK,
@@ -197,10 +199,12 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
         # event and the label each run the match (docs/design-shipments.md §7).
         case MessageType.CARRIER_EVENT_UNMATCHED:
             return (ConsumerName.CARRIER_EVENT_MATCH,)
+        # So may a line of the carrier's bill (docs/design-carrier-invoices.md §5).
         case MessageType.SHIPMENT_LABEL_BOOKED:
             return (
                 ConsumerName.CARRIER_EVENT_MATCH,
                 ConsumerName.SHIPMENT_TRACKING_START,
+                ConsumerName.CARRIER_INVOICE_LINE_MATCH,
             )
         case MessageType.SHIPMENT_POLL_DUE | MessageType.SHIPMENT_EVENTS_WANTED:
             return (ConsumerName.CARRIER_POLL,)
@@ -208,6 +212,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.SHIPMENT_EVENT_APPLY,)
         case MessageType.CARRIER_INVOICE_INBOX_STORED:
             return (ConsumerName.CARRIER_INVOICE_DECODE,)
+        case MessageType.CARRIER_INVOICE_LINE_RECEIVED:
+            return (ConsumerName.CARRIER_INVOICE_LINE_MATCH,)
         case (
             MessageType.DUTY_RATE_DISAGREED
             # Records for now; payments (slice 5) and merchant webhooks
@@ -237,9 +243,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             | MessageType.SHIPMENT_RETURNED
             | MessageType.SHIPMENT_RETURN_WITHDRAWN
             | MessageType.SHIPMENT_LOST
-            # A record until lines are matched (docs/plan-carrier-invoices.md,
-            # step 3).
-            | MessageType.CARRIER_INVOICE_LINE_RECEIVED
+            # A record for now: the merchant's statement consumes it.
+            | MessageType.CARRIER_INVOICE_LINE_MATCHED
         ):
             return ()
 
@@ -269,6 +274,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.SHIPMENT_EVENT_APPLY
             | ConsumerName.SHIPMENT_TRACKING_START
             | ConsumerName.CARRIER_INVOICE_DECODE
+            | ConsumerName.CARRIER_INVOICE_LINE_MATCH
         ):
             return Local(consumer)
         case (

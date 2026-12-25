@@ -132,6 +132,7 @@ class MessageType(StrEnum):
     SHIPMENT_RETURN_WITHDRAWN = "shipment_return_withdrawn"
     CARRIER_INVOICE_INBOX_STORED = "carrier_invoice_inbox_stored"
     CARRIER_INVOICE_LINE_RECEIVED = "carrier_invoice_line_received"
+    CARRIER_INVOICE_LINE_MATCHED = "carrier_invoice_line_matched"
 
 
 type AggregateId = (
@@ -800,6 +801,20 @@ class CarrierInvoiceLineReceivedV1(
     carrier_invoice_line_id: CarrierInvoiceLineId
 
 
+class CarrierInvoiceLineMatchedV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True
+):
+    """A line of a carrier's invoice is explained by a shipment: what we held for
+    it is cleared, and a case is open for each difference
+    (docs/design-carrier-invoices.md §5, §6)."""
+
+    message_type: ClassVar[MessageType] = MessageType.CARRIER_INVOICE_LINE_MATCHED
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    carrier_invoice_line_id: CarrierInvoiceLineId
+
+
 type Fact = (
     ProbeStartedV1
     | ProbeEchoedV1
@@ -861,6 +876,7 @@ type Fact = (
     | ShipmentLostV1
     | CarrierInvoiceInboxStoredV1
     | CarrierInvoiceLineReceivedV1
+    | CarrierInvoiceLineMatchedV1
 )
 
 
@@ -947,6 +963,7 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | ShipmentReturnedV1(shipment_id=shipment_id)
             | ShipmentReturnWithdrawnV1(shipment_id=shipment_id)
             | ShipmentLostV1(shipment_id=shipment_id)
+            | CarrierInvoiceLineMatchedV1(shipment_id=shipment_id)
         ):
             return Aggregate(AggregateType.SHIPMENT, shipment_id)
         case (
@@ -1092,6 +1109,8 @@ def decode(
             decoded = decode_payload(payload, CarrierInvoiceInboxStoredV1)
         case MessageType.CARRIER_INVOICE_LINE_RECEIVED:
             decoded = decode_payload(payload, CarrierInvoiceLineReceivedV1)
+        case MessageType.CARRIER_INVOICE_LINE_MATCHED:
+            decoded = decode_payload(payload, CarrierInvoiceLineMatchedV1)
     if isinstance(decoded, str):
         return UndecodableFact(
             message_type=message_type,

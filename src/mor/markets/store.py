@@ -681,7 +681,7 @@ async def read_market(conn: Connection, load_id: MarketLoadId) -> MarketSet:
         groups=await _read_groups(conn, load_id),
         landed_rates=await _read_landed(conn, load_id),
         registrations=tuple(registrations),
-        fx_rates=await _read_fx_rates(conn, load_id),
+        fx_rates=await read_fx_rates(conn, load_id),
         hs_rates=await _read_hs_rates(conn, load_id),
         duty_sources=tuple(duty_sources),
         services=shipping.services,
@@ -834,7 +834,8 @@ class _FxRow:
     source: str
 
 
-async def _read_fx_rates(conn: Connection, load_id: MarketLoadId) -> tuple[FxRate, ...]:
+async def read_fx_rates(conn: Connection, load_id: MarketLoadId) -> tuple[FxRate, ...]:
+    """A load's exchange rates alone, for a step that needs no more of it."""
     async with conn.cursor(row_factory=class_row(_FxRow)) as cur:
         await cur.execute(
             "SELECT base_currency, quote_currency, rate_numerator,"
