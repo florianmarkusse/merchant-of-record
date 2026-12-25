@@ -350,6 +350,13 @@ page before and after, the invoice also as a PDF with 1 and 100 lines: does a
 table of the staff pages still fit at 390 pixels, and does the invoice break its
 pages where it did?
 
+The nearest step is never a tie. One value does not take the nearest: the buyer
+page's `h2` (1.05rem) goes to `--text-xl`, or it would be the size of the body
+text. A tag's 0.05rem goes up to 0.125rem, so look at the pills. The phone rules at
+the end of `staff.css` override paddings set above them: convert both. The check
+reads only fonts, margins, paddings and gaps, so widths, borders and radii stay.
+`python3 ~/Desktop/conventions/hooks/ledger.py` counts what is left (48 seconds).
+
 Switch on: `css-size-token`. Then delete this plan, its lines in `AGENTS.md` and
 `docs/README.md`, and take what "Where this stands" still holds (the soak to
 check, the line for a conventions session) to where it is acted on.
