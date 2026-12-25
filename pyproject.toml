@@ -111,6 +111,7 @@ postgresql-test-kit = { path = "/home/florian/Desktop/conventions/postgresql-tes
 
 [tool.conventions]
 candidates = [
+    "css-size-token",
     "dataclass-projections",
     "environment-only-at-entry-points",
     "fromisoformat-only-in-dates",

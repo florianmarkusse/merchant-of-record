@@ -3,9 +3,6 @@
 Shared conventions for all projects live in
 `~/Desktop/conventions/house-rules.md` (loaded in every session). This file
 holds what is particular to merchant-of-record, and wins where the two differ.
-`docs/plan-conventions.md` lists what does not follow them yet, and the
-order it is converted in; new code follows the conventions where its step
-is done.
 
 ## Project Rules
 
@@ -117,6 +114,10 @@ this project.
   the other projects). Run `npm install` once; the Stop hook runs `npx
   tsc` from then on. Every page works without them: a script only
   improves a form or table the server already handles.
+  The stylesheets (`staff.css`, `buyer.css`, `invoice.css`) share one scale of
+  spacing (`--space-*`) and type sizes (`--text-*`), written in each `:root`,
+  since a page links one stylesheet: a change to a step is made in every file
+  that has it. The invoice's text sizes are in `em`, so it has no type steps.
 - The app sends the Content-Security-Policy itself, in every environment,
   from `src/mor/web/csp.py` (overriding the shared
   convention that nginx sets it in prod): dev, the browser smoke suite and

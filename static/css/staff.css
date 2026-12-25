@@ -24,6 +24,26 @@
   --radius: 8px;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   color-scheme: light;
+  /* one scale of spacing and type sizes, the same in every stylesheet here */
+  --space-1: 0.125rem;
+  --space-2: 0.25rem;
+  --space-3: 0.375rem;
+  --space-4: 0.5rem;
+  --space-5: 0.625rem;
+  --space-6: 0.75rem;
+  --space-7: 1rem;
+  --space-8: 1.25rem;
+  --space-9: 1.5rem;
+  --space-10: 2rem;
+  --space-11: 3rem;
+  --space-12: 4rem;
+  --text-s: 0.8rem;
+  --text-m: 0.875rem;
+  --text-l: 1rem;
+  --text-xl: 1.125rem;
+  --text-2xl: 1.25rem;
+  --text-3xl: 1.5rem;
+  --text-body: 15px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -58,14 +78,15 @@
 body {
   background: var(--bg);
   color: var(--text);
-  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: var(--text-body)/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 a { color: var(--accent); }
 code { font-family: var(--mono); font-size: 0.9em; }
-h1 { font-size: 1.5rem; }
-h2 { font-size: 1.15rem; }
-h3 { font-size: 1rem; }
+h1, h2, h3 { overflow-wrap: anywhere; } /* one may hold a long id */
+h1 { font-size: var(--text-3xl); }
+h2 { font-size: var(--text-xl); }
+h3 { font-size: var(--text-l); }
 .muted { color: var(--muted); }
 
 /* --- frame ------------------------------------------------------------ */
@@ -73,8 +94,8 @@ h3 { font-size: 1rem; }
 .top {
   display: flex;
   align-items: center;
-  gap: 1.5rem;
-  padding: 0.6rem 16px;
+  gap: var(--space-9);
+  padding: var(--space-5) var(--space-7);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   position: sticky;
@@ -82,50 +103,50 @@ h3 { font-size: 1rem; }
   z-index: 1;
 }
 .brand { font-weight: 600; white-space: nowrap; }
-.top nav { display: flex; gap: 0.25rem; flex-wrap: wrap; }
+.top nav { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .top nav a {
-  padding: 0.3rem 0.7rem;
-  border-radius: 6px;
+  padding: var(--space-2) var(--space-6);
+  border-radius: var(--radius);
   text-decoration: none;
   color: var(--muted);
 }
 .top nav a:hover { background: var(--accent-soft); color: var(--text); }
 .top nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 
-main { max-width: 1200px; margin: 0 auto; padding: 1.25rem 16px 4rem; }
+main { max-width: 1200px; margin: 0 auto; padding: var(--space-8) var(--space-7) var(--space-12); }
 main, section, section > div:not([class]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.5rem;
+  gap: var(--space-4);
 }
-main { gap: 0.75rem; }
+main { gap: var(--space-6); }
 /* A part of the page stands off further than what opens it. */
-main > section { padding-top: 0.75rem; }
-#result { gap: 1rem; }
+main > section { padding-top: var(--space-6); }
+#result { gap: var(--space-7); }
 
 .panel {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 1rem;
+  padding: var(--space-7);
 }
-section.panel { gap: 0.75rem; }
+section.panel { gap: var(--space-6); }
 
 /* --- forms ------------------------------------------------------------ */
 
-form.order { display: grid; gap: 1rem; }
+form.order { display: grid; gap: var(--space-7); }
 .fields {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 0.75rem 1rem;
+  gap: var(--space-6) var(--space-7);
 }
 fieldset { border: 0; padding: 0; min-width: 0; }
-legend { font-weight: 600; padding: 0 0 0.4rem; }
-.field { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
-.field .label { font-size: 0.85rem; color: var(--muted); }
+legend { font-weight: 600; padding: 0 0 var(--space-3); }
+.field { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.field .label { font-size: var(--text-m); color: var(--muted); }
 .field.wide { grid-column: span 2; }
-.field .error { color: var(--bad); font-size: 0.85rem; }
-.field .hint { color: var(--muted); font-size: 0.8rem; }
+.field .error { color: var(--bad); font-size: var(--text-m); }
+.field .hint { color: var(--muted); font-size: var(--text-s); }
 .field:has(.error:not(:empty)) :is(input, select) { border-color: var(--bad); }
 input, select, button {
   font: inherit;
@@ -133,46 +154,46 @@ input, select, button {
 }
 input, select {
   width: 100%;
-  padding: 0.4rem 0.5rem;
+  padding: var(--space-3) var(--space-4);
   background: var(--bg);
   border: 1px solid var(--edge);
-  border-radius: 6px;
+  border-radius: var(--radius);
 }
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0; }
-.pair { display: flex; gap: 0.4rem; }
+.pair { display: flex; gap: var(--space-3); }
 .pair input { flex: 1 1 auto; min-width: 0; }
 .pair select { flex: 0 0 5.5rem; }
-.day { display: flex; align-items: center; gap: 0.5rem; }
+.day { display: flex; align-items: center; gap: var(--space-4); }
 .day input { min-width: 0; }
 .day-text { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .filters .day input { width: auto; }
-.box { display: flex; align-items: center; gap: 0.3rem; }
+.box { display: flex; align-items: center; gap: var(--space-2); }
 .box input { min-width: 0; }
-.actions { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.actions { display: flex; align-items: center; gap: var(--space-7); flex-wrap: wrap; }
 button {
-  padding: 0.45rem 1rem;
+  padding: var(--space-4) var(--space-7);
   border: 1px solid var(--accent);
   background: var(--accent);
   color: var(--on-accent);
-  border-radius: 6px;
+  border-radius: var(--radius);
   cursor: pointer;
 }
 button.quiet { background: transparent; color: var(--accent); }
-.live-status { font-size: 0.85rem; color: var(--muted); }
+.live-status { font-size: var(--text-m); color: var(--muted); }
 
 /* --- notices and tags ------------------------------------------------- */
 
-.notice { border-radius: var(--radius); padding: 0.75rem 1rem; border: 1px solid; }
+.notice { border-radius: var(--radius); padding: var(--space-6) var(--space-7); border: 1px solid; }
 .notice.info { background: var(--accent-soft); border-color: var(--accent); }
 .notice.warn { background: var(--warn-soft); border-color: var(--warn); }
 .notice.bad { background: var(--bad-soft); border-color: var(--bad); }
-.notice form { padding-top: 0.5rem; }
+.notice form { padding-top: var(--space-4); }
 
 .tag {
   display: inline-block;
-  padding: 0.05rem 0.5rem;
+  padding: var(--space-1) var(--space-4);
   border-radius: 999px;
-  font-size: 0.78rem;
+  font-size: var(--text-s);
   background: var(--accent-soft);
   color: var(--accent);
   white-space: nowrap;
@@ -184,18 +205,18 @@ button.quiet { background: transparent; color: var(--accent); }
 /* --- quote: the options and how one price is built ------------------- */
 
 .options-table td { vertical-align: middle; }
-.options-table td:first-child { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.options-table td:first-child { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
 .options-table tr.chosen td { background: var(--accent-soft); }
 .options-table a[aria-current] { font-weight: 650; text-decoration: none; }
 .options-table a[aria-current]::before { content: "▸ "; }
-tr.not-offered td { color: var(--muted); font-size: 0.9rem; }
-table.sources td { font-size: 0.88rem; }
+tr.not-offered td { color: var(--muted); font-size: var(--text-m); }
+table.sources td { font-size: var(--text-m); }
 table.sources td:first-child { white-space: nowrap; }
 
-.shares { display: grid; gap: 0.5rem; }
+.shares { display: grid; gap: var(--space-4); }
 .bar { display: block; width: 100%; height: 14px; border-radius: 7px; overflow: hidden; background: var(--line); }
-.legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; list-style: none; padding: 0; font-size: 0.85rem; color: var(--muted); }
-.legend li { display: flex; align-items: center; gap: 0.4rem; }
+.legend { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-8); list-style: none; padding: 0; font-size: var(--text-m); color: var(--muted); }
+.legend li { display: flex; align-items: center; gap: var(--space-3); }
 .swatch { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px; vertical-align: baseline; }
 .s-goods { background: var(--s-goods); fill: var(--s-goods); }
 .s-fees { background: var(--s-fees); fill: var(--s-fees); }
@@ -203,22 +224,22 @@ table.sources td:first-child { white-space: nowrap; }
 .s-tax { background: var(--s-tax); fill: var(--s-tax); }
 
 table.build { width: 100%; border-collapse: collapse; }
-table.build th, table.build td { padding: 0.35rem 0.6rem; text-align: left; vertical-align: top; }
-table.build thead th { font-size: 0.82rem; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); }
+table.build th, table.build td { padding: var(--space-3) var(--space-5); text-align: left; vertical-align: top; }
+table.build thead th { font-size: var(--text-s); color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); }
 table.build .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-table.build tr.group th, table.build tr.group td { padding-top: 0.9rem; font-weight: 650; border-bottom: 1px solid var(--line); }
-table.build tr.part td:first-child { padding-left: 1.7rem; }
+table.build tr.group th, table.build tr.group td { padding-top: var(--space-7); font-weight: 650; border-bottom: 1px solid var(--line); }
+table.build tr.part td:first-child { padding-left: var(--space-9); }
 table.build tr.part td { border-bottom: 1px dashed var(--line); }
 table.build .what { font-weight: 550; }
 table.build .how { color: var(--text); }
 table.build tr.group .how { font-weight: 400; }
 table.build tr.group .note { font-weight: 400; }
 table.build tr > :first-child { overflow-wrap: anywhere; }
-table.build .note { display: block; font-size: 0.8rem; color: var(--muted); }
-table.build tfoot th, table.build tfoot td { font-size: 1.25rem; font-weight: 700; padding-top: 0.9rem; border-top: 2px solid var(--text); }
+table.build .note { display: block; font-size: var(--text-s); color: var(--muted); }
+table.build tfoot th, table.build tfoot td { font-size: var(--text-2xl); font-weight: 700; padding-top: var(--space-7); border-top: 2px solid var(--text); }
 
 details > summary { cursor: pointer; color: var(--accent); }
-details[open]::details-content { padding-top: 0.5rem; }
+details[open]::details-content { padding-top: var(--space-4); }
 
 /* --- tables ------------------------------------------------------------- */
 
@@ -227,32 +248,32 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--surface);
 table.grid th, table.grid td {
   text-align: left;
   vertical-align: top;
-  padding: 0.4rem 0.6rem;
+  padding: var(--space-3) var(--space-5);
   border-bottom: 1px solid var(--line);
 }
-table.grid th { font-size: 0.82rem; color: var(--muted); font-weight: 600; background: var(--bg); position: sticky; top: 0; }
+table.grid th { font-size: var(--text-s); color: var(--muted); font-weight: 600; background: var(--bg); position: sticky; top: 0; }
 table.grid td.num, table.grid th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-table.grid td.source { color: var(--muted); font-size: 0.85rem; }
-table.grid ul { padding-left: 1.1rem; }
+table.grid td.source { color: var(--muted); font-size: var(--text-m); }
+table.grid ul { padding-left: var(--space-7); }
 table.grid tr.differs td { background: var(--warn-soft); }
 
-.filters { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
+.filters { display: flex; gap: var(--space-6); align-items: center; flex-wrap: wrap; }
 /* Hidden until its script shows it, whatever `display` says above. */
 .filters[hidden] { display: none; }
 .filters input[type="search"] { max-width: 18rem; }
-.filters label { display: flex; align-items: center; gap: 0.35rem; }
+.filters label { display: flex; align-items: center; gap: var(--space-3); }
 .filters label input { width: auto; }
 
-.duties-summary { display: grid; gap: 0.6rem; max-width: 70ch; }
-table.duties .note { display: block; font-size: 0.82rem; color: var(--muted); }
+.duties-summary { display: grid; gap: var(--space-5); max-width: 70ch; }
+table.duties .note { display: block; font-size: var(--text-s); color: var(--muted); }
 table.duties .note.bad { color: var(--bad); }
 
 @media (max-width: 600px) {
   .field.wide { grid-column: auto; }
-  table.build tr.part td:first-child { padding-left: 0.6rem; }
+  table.build tr.part td:first-child { padding-left: var(--space-5); }
   /* room for the amounts: the ≈ column goes, the options table keeps it */
   table.build :is(th, td):nth-child(3) { display: none; }
-  table.build :is(th, td) { padding-left: 0.3rem; padding-right: 0.3rem; }
-  .buildup { padding: 0.75rem; }
-  .top { gap: 0.75rem; }
+  table.build :is(th, td) { padding-left: var(--space-2); padding-right: var(--space-2); }
+  .buildup { padding: var(--space-6); }
+  .top { gap: var(--space-6); }
 }

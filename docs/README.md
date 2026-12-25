@@ -31,10 +31,16 @@ The checks that run after every change (ruff, pyright strict, vulture,
 
 Slices 5 and 6 are done.
 
-Beside the slices: **the shared conventions** (`plan-conventions.md`), of
-which only a scale of type sizes and spacing for the stylesheets is left.
 Every race is on the scheduler for parallel runs
 (`design-replay.md`) or pinned.
+
+**To check first**: the first nightly soak on `53601c0` or later
+(`~/.local/state/soak/mor/logs`). That of 25-Dec-2026 lost every target after
+`echo-flow` to its hang guard; the cause is fixed and the guards are raised. It
+is also the first to run the shipment fuzzers with a person's corrections and
+rule runs. Their rarest milestones in a trial: "polled until the return window
+closed" and "polled until returned" (1.5% each of 538 runs of `shipment-flow`),
+"an event counted again" (2% of 60 runs of `shipment-runs`).
 
 The **concurrent flow runs** (`design-architecture.md` §10, layer 3,
 `tests/concurrent/`) are built, each with its soak target. They show what
@@ -112,11 +118,6 @@ Slices of their own, placed when needed:
 
 - `design-test-setup.md`, `design-quote.md`, `design-markets-data.md`,
   `design-payments.md`, `design-shipments.md`.
-
-**Designed, being built**:
-
-- `plan-conventions.md`: what still differs from the shared conventions,
-  and the order it is changed in.
 
 **Input for slices not built yet**:
 
