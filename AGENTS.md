@@ -54,6 +54,12 @@ is done.
   cluster, reached over peer auth as the developer's own role
   (`postgresql:///mor_dev`), no dedicated role locally. Tests never touch
   that cluster: each checkout has its own (`tests/cluster.py`).
+  A session that adds a migration applies it to both itself, without being
+  asked, once `handoff.py push` has landed it: from the main checkout,
+  `uv run python -m mor.db.migrate` (`mor.dev_vendors.migrate` for
+  `migrations_fake/`) with `DATABASE_URL=postgresql:///mor_dev`, then with
+  `postgresql:///mor_sandbox`. It asks first only when that would lose data,
+  and says in the closing message what was applied.
 - Ids are uuid7, made in code by `mor.ids.new_uuid7(now, rng)`, so code
   knows an id before inserting. No decision reads an order from one.
   `rng` is passed down beside `now`; an entry point makes it per step (a
