@@ -40,7 +40,7 @@ window closed" and "polled until returned" (1.5% each); on 60 of
 `shipment-runs`: "an event counted again" (2%).
 
 Also open, in a plan of its own: the last views of the row-order proof
-(`plan-row-order-complete.md`, steps 5 and 6).
+(`plan-row-order-complete.md`, step 6).
 
 To correct in a conventions session: their `docs/plan-fuzzing.md` twice says echo
 waits for `docs/plan-shipments.md`, 6c. The echo flow is retired and that plan is
