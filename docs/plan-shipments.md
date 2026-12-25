@@ -5,8 +5,8 @@
 6a and steps 1 to 9a of 6b (the fake's tracking, the carrier inbox, the status
 from its events, its milestones, polling, the return window, tracking on the
 pages, the fuzzers' checks, and a person's corrections) are on `main`; nothing is
-deployed. The local `mor_dev` and `mor_sandbox` have migration 0043 and market
-data with the return window; migration 0044 is not on them yet.
+deployed. The local `mor_dev` and `mor_sandbox` have migration 0044 and market
+data with the return window.
 **Next: step 9b, whose design (§7, A changed rule) the user confirmed.** 6c does
 not wait for it.
 
