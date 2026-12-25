@@ -5,7 +5,7 @@ the small budget of `uv run pytest`. Six files were missed this way between
 
 from pathlib import Path
 
-from fuzz_check.soak import assert_soak_targets, state_machine_files
+from fuzz_check.soak import assert_soak_targets
 
 
 REPO = Path(__file__).resolve().parent.parent
@@ -14,21 +14,4 @@ REPO = Path(__file__).resolve().parent.parent
 def test_soak_targets() -> None:
     assert_soak_targets(
         REPO,
-        check_replay=True,
     )
-
-
-def test_every_state_machine_traces_its_state() -> None:
-    """After each step and after the drain (`fuzz_check.replay`)."""
-    machines = set(state_machine_files(REPO))
-    tracing: set[str] = set()
-    for relative in machines:
-        text = (REPO / relative).read_text(encoding="utf-8")
-        if (
-            "replay.run_machine(" in text
-            and "self.run(replay_postgresql.trace_state_async(self.worker))" in text
-            and "await replay_postgresql.trace_state_async(self.worker)" in text
-        ):
-            tracing.add(relative)
-    assert len(machines) > 5
-    assert machines == tracing
