@@ -5,13 +5,15 @@ document), in order. One step per session.
 
 ## Where this stands
 
-Steps 1 and 2 are built: a file uploaded on `/staff/carrier-invoices` is stored,
-read by `carrier_invoice_decode` and booked whole as owed. No line is matched yet,
-so all of it sits in `carrier_suspense`. **Next: step 3.** No decision is open.
+Steps 1 to 3 are built: a file uploaded on `/staff/carrier-invoices` is stored,
+read and booked whole as owed; each line that names a label of ours is matched,
+clears what we held, and leaves an open `variance_case` per difference. No page
+shows matches or cases yet, and nobody can decide one. **Next: step 4.** No
+decision is open.
 
-Before step 3, look at the first nightly soak on `53601c0` or later
-(`docs/README.md`, "To check first"): steps 3 and 5 build on the shipment
-fuzzers.
+Before step 4, look at the first nightly soak on `53601c0` or later
+(`docs/README.md`, "To check first"): step 5 builds on the shipment fuzzers. It
+had not run yet when step 3 was built.
 
 ## How a step is done
 
@@ -57,25 +59,13 @@ Done.
 
 Tier: heavy — concurrency and money.
 
-- `carrier_invoice_line_received` names the account and the line, and has no
-  consumer yet (`consumers_for`). A line read before this step has no delivery, so
-  the migration appends one for each, or such a line is never matched.
-- A line can have no charges, or charges that sum to zero: no entry then.
-- `carrier_invoice_line` has no index on `tracking_number` yet; the match from
-  the label's side needs one.
-- `carrier_invoice_line_match`, a consumer of `carrier_invoice_line_received` and
-  `shipment_label_booked`, under the shipment lock; the clearing rows with their
-  unique index; the entry per line at the quote's rate (§5).
-- What we held, per group, is a pure function of the paid quote option. It must
-  agree with what `src/mor/orders/posting.py` booked at capture: a test compares
-  the two for drawn quotes.
-- The fake's freight, fuel and demand surcharge are what its rate call answers, so
-  a clean cut leaves no `carriage` difference for a quote priced by that call. Its
-  duty, import tax and fee for paying duties are its own and will differ.
-- `variance_case` is opened in the same transaction (§6). Nothing decides one yet.
-- `carrier_invoice_line_matched` is sent.
-- Tests: the properties of §9, a second bill, a cancelled label, a line before its
-  label, two currencies and one.
+`mor.carrier_invoices.clearing` says what a line clears (pure), `matching` finds
+the shipment and books it, `entries.line_entry` is the entry. The tests that start
+from a paid order and end in the ledger are in
+`tests/carrier_invoices/test_line_matching.py`; drawn paid quotes are in
+`tests/payments/paid_quotes.py`.
+
+Done.
 
 ### 4. Decide who bears a difference
 
@@ -85,6 +75,16 @@ Tier: heavy — entries on a merchant's balance.
   before, the cap on credits, the CHECK on causes (§6).
 - A line without a shipment: linked to one, which runs step 3's match, or taken as
   ours.
+- `match_shipment` finds a shipment's lines by tracking number and asserts it is
+  `labelled`. A linked line may name no number, or an extra label of a shipment
+  that never got one of its own: it needs a way in of its own to `_book_line`,
+  which takes the actor already, and a rule for whether it clears.
+- A line can also be unmatched because no rate of the quote's load links its
+  currency to the buyer's. Linking it cannot work, so the page says why.
+- The merchant's entry uses the rate of §5. `carrier_invoice_clearing` has it only
+  when the line cleared something: otherwise ask `chained_rate` as `match_shipment`
+  does, from the invoice's currency, then inverted.
+- `variance_case` and `carrier_invoice_line_match` have no index for the pages yet.
 - The pages of §7: one invoice, the open cases with the single and the bulk form,
   held and never billed, the balances per carrier. The sandbox page cuts an
   invoice and hands over the file.
@@ -102,6 +102,9 @@ Tier: heavy — a flow machine and a concurrent run.
 - `carrier-invoice-flow` and `carrier-invoice-runs` with the invariants of §9,
   each with a milestone floor and a soak target, the flow with a replay target
   too.
+- Without the shipment lock, the primary keys turn a double match into a failed
+  delivery that is tried again, so the ledger still comes out right: the concurrent
+  run has to fail on a `Failed` result, as the race in `test_line_matching.py` does.
 - Each invariant is seen to fail on a planted bug, no shipment lock and no unique
   index among them.
 - Then the slice is built: `design-carrier-invoices.md` describes what exists,
