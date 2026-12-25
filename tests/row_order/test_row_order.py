@@ -1,12 +1,14 @@
 """Every statement's row order is proven, and its write order (the
 conventions' fuzzing.md, Checks), in `src/mor`, in the tests a fuzzer runs and
-in the migrated schema's functions and triggers. The check is the conventions'
-`row_order` package; this hands it what is particular to here."""
+in the migrated schema's functions, triggers and views. The check is the
+conventions' `row_order` package; this hands it what is particular to here."""
 
 from pathlib import Path
 
+import fuzz_check.replay_postgresql
 import postgresql_test_kit.reset
 import pytest
+from postgresql_kit.rows_sync import has_row
 from row_order.code import (
     Code,
     code_refusals,
@@ -24,7 +26,7 @@ REPO = Path(__file__).resolve().parent.parent.parent
 
 # As the connection of whoever runs the file's SQL sets it.
 SEARCH_PATHS = {"src/mor/dev_vendors": ("fake_vendor",)}
-SCHEMAS = ("public", "fake_vendor")
+SCHEMAS = ("public", "fake_vendor", "test_support")
 
 
 @pytest.fixture
@@ -79,10 +81,45 @@ def test_the_shared_reset_gives_and_touches_its_rows_in_one_order(
     assert outcome.proven == 4
 
 
+def test_the_view_installers_give_and_touch_their_rows_in_one_order(
+    schema: Schema,
+) -> None:
+    """The views' own queries are proven in the database, below."""
+    folder = Path(fuzz_check.replay_postgresql.__file__).parent
+    outcome = code_refusals(
+        Code(
+            root=folder,
+            files=[
+                folder / "replay_postgresql.py",
+                folder / "run_clock_postgresql.py",
+            ],
+            driver="psycopg",
+            ignored=frozenset(),
+            search_path=("public",),
+            search_paths={},
+            builds_views={
+                "replay_postgresql.py": ("test_support.table_digest",),
+                "run_clock_postgresql.py": ("test_support.moment",),
+            },
+        ),
+        schema,
+    )
+    assert outcome.refusals == [], "\n".join(outcome.refusals)
+    assert outcome.proven == 14
+
+
 def test_the_schema_holds_no_sql_with_another_order(
     migrated_test_database: str, schema: Schema
 ) -> None:
     with connect_sync(migrated_test_database) as conn:
+        # An absent view is no refusal.
+        for view in ("table_digest", "moment"):
+            assert has_row(
+                conn,
+                "SELECT FROM pg_views"
+                " WHERE schemaname = 'test_support' AND viewname = %(view)s",
+                {"view": view},
+            ), f"no view test_support.{view}"
         outcome = database_refusals(conn, schema, SCHEMAS)
     assert outcome.refusals == [], "\n".join(outcome.refusals)
     assert outcome.proven > 60, "the check reads nothing"

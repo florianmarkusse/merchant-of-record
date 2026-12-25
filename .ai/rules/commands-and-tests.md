@@ -37,13 +37,16 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 - A state machine runs through `fuzz_check.replay.run_machine`, calls
   `fuzz_check.replay_postgresql.trace_state_async` after each step and after
   its drain, and is in a replay target of `deploy/soak.toml` (`docs/design-replay.md`).
-- Every query of `src/mor`, of the tests a fuzzer runs and of the
-  migrations' functions is proven to give its rows in one order, or
-  refused: the conventions' `row_order` package, wired in by
+- Every query of `src/mor`, of the tests a fuzzer runs, of the migrations
+  and of the migrated test database's functions and views (the
+  `test_support` ones too) is proven to give its rows in one order, or
+  refused, with no file exempt: the conventions' `row_order` package, wired in by
   `tests/row_order/test_row_order.py` (what counts as proof in the
   package's `proof.py`). A
   refused query gets an `ORDER BY` that ends in a unique key; SQL the
-  check cannot read (built at runtime, an f-string) is refused too. So
+  check cannot read (built at runtime, an f-string) is refused too; a view
+  built that way is named in `Code.builds_views` and proven in the
+  database. So
   is the order of writes: a lock that may take several rows sorts them
   without ties; an `UPDATE` or `DELETE` of several rows joins them by a
   unique key to a `WITH` query that locks them `FOR UPDATE`, sorted
