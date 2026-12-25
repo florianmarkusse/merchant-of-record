@@ -1,9 +1,8 @@
 # Complete row-order verification (zero `UNREADABLE`)
 
 Eliminate every `UNREADABLE` entry in `tests/row_order/test_row_order.py` so
-every non-echo SQL statement in `src/mor`, `migrations/`, `migrations_fake/`
-and the fuzzer harness is parsed by `pglast` and proven by `row_order`. The
-echo flow stays in `IGNORED` until slice 6c removes it.
+every SQL statement in `src/mor`, `migrations/`, `migrations_fake/`
+and the fuzzer harness is parsed by `pglast` and proven by `row_order`.
 
 Status as of 03-Dec-2026. When step 6 is done, this plan file goes and the
 rules that stay live in `~/Desktop/conventions/fuzzing.md` and `AGENTS.md`.

@@ -1,34 +1,37 @@
 """The test setup's page (docs/design-test-setup.md §4), through our app and
-the fake in-process: the page shows the seeded accounts, each button does
-its work and comes back to the page, and a cross-site POST is refused."""
+the fakes in-process: it shows the seeded accounts, and a cross-site or
+malformed POST is refused. What its buttons do is in
+`tests/settlement/test_settlement_pages.py` and `tests/bank/test_bank_pages.py`."""
 
 import asyncio
 import random
-import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime
 
-import httpx2
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_row, one_value
 
 from mor.config import Settings
 from mor.db.connect import connect
-from mor.echo.port import EchoProvider, EventMode
-from mor.messaging.worker import drain_once
-from mor.seed import SeedInProd, base_url, seed_accounts, subscribe_webhooks
+from mor.psp.port import PspAccount
+from mor.seed import (
+    SeedInProd,
+    seed_bank_accounts,
+    seed_psp_accounts,
+    set_up_fake_psp,
+)
 from tests.helpers import ENV, Wired, count_rows, wire
 
 
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
 SELF_URL = "http://mor"
-SAME_ORIGIN = {"Origin": SELF_URL}
+CUT = f"{SELF_URL}/_fake/sandbox/settlement"
 
 
-async def _with_seed(url: str, body: Callable[[Wired], Awaitable[None]]) -> None:
-    rng = random.Random(1)
+async def _with_seed(
+    url: str,
+    rng: random.Random,
+    body: Callable[[Wired, list[PspAccount]], Awaitable[None]],
+) -> None:
     wired = wire(url, lambda: NOW, lambda: rng)
     async with wired.http, wired.control:
         settings = Settings(
@@ -38,145 +41,65 @@ async def _with_seed(url: str, body: Callable[[Wired], Awaitable[None]]) -> None
             fake_psp_origin="http://psp.mor",
         )
         async with await connect(url) as conn, transaction(conn):
-            seeded = await seed_accounts(conn, settings, NOW, rng)
-            assert not isinstance(seeded, SeedInProd)
-        assert await subscribe_webhooks(wired.control, settings, seeded) is None
-        await body(wired)
+            psps = await seed_psp_accounts(conn, settings, NOW, rng)
+            assert not isinstance(psps, SeedInProd)
+            banks = await seed_bank_accounts(conn, settings, psps, NOW, rng)
+            assert not isinstance(banks, SeedInProd)
+        assert await set_up_fake_psp(wired.control, settings, psps) is None
+        await body(wired, psps)
 
 
-async def _account_id(url: str, provider: EchoProvider, mode: EventMode) -> uuid.UUID:
-    async with await connect(url) as conn:
-        return await one_value(
-            conn,
-            "SELECT id FROM echo_account WHERE base_url = %(url)s",
-            {"url": base_url(SELF_URL, provider, mode)},
-            uuid.UUID,
-        )
-
-
-async def _post(wired: Wired, path: str, form: dict[str, str]) -> httpx2.Response:
-    return await wired.control.post(f"{SELF_URL}{path}", data=form, headers=SAME_ORIGIN)
-
-
-async def _drain(url: str, wired: Wired, rng: random.Random) -> None:
-    async with await connect(url) as worker:
-        for _ in range(10):
-            for result in await drain_once(worker, wired.http, ENV, NOW, rng):
-                assert not isinstance(result, Failed), result
-
-
-@dataclass(frozen=True)
-class _Job:
-    id: uuid.UUID
-    vendor_status: str
-
-
-async def _job(url: str) -> _Job:
-    async with await connect(url) as conn:
-        return await one_row(
-            conn,
-            "SELECT id, vendor_status::text AS vendor_status FROM echo_job",
-            {},
-            _Job,
-        )
-
-
-def test_the_page_lists_every_seeded_account(database_url: str) -> None:
-    async def body(wired: Wired) -> None:
+def test_the_page_lists_every_seeded_account(
+    database_url: str, rng: random.Random
+) -> None:
+    async def body(wired: Wired, psps: list[PspAccount]) -> None:
         response = await wired.control.get(f"{SELF_URL}/_fake/")
         assert response.status_code == 200
-        for provider in EchoProvider:
-            for mode in EventMode:
-                assert f"{provider.value}, {mode.value}" in response.text
+        for account in psps:
+            assert account.name in response.text
+        assert "sandbox-bank-sgd" in response.text
+        assert "No accounts" not in response.text
 
-    asyncio.run(_with_seed(database_url, body))
+    asyncio.run(_with_seed(database_url, rng, body))
 
 
-def test_a_job_created_and_released_on_the_page_reaches_its_status(
-    database_url: str,
-    rng: random.Random,
+def test_the_page_of_an_empty_database_says_to_seed_it(
+    database_url: str, rng: random.Random
 ) -> None:
-    async def body(wired: Wired) -> None:
-        account_id = await _account_id(
-            database_url, EchoProvider.FAKE_KEYED, EventMode.PUSH
-        )
-        created = await _post(
-            wired, "/_fake/sandbox/jobs", {"account_id": str(account_id)}
-        )
-        assert created.status_code == 303
-        await _drain(database_url, wired, rng)
-        job_id = (await _job(database_url)).id
+    async def body() -> None:
+        wired = wire(database_url, lambda: NOW, lambda: rng)
+        async with wired.http, wired.control:
+            response = await wired.control.get(f"{SELF_URL}/_fake/")
+        assert response.status_code == 200
+        assert "No accounts" in response.text
 
-        released = await _post(
-            wired, "/_fake/sandbox/release", {"job_id": str(job_id), "push": "once"}
-        )
-        assert released.status_code == 303
-        await _drain(database_url, wired, rng)
-        assert await _job(database_url) == _Job(job_id, "confirmed")
-
-        page = await wired.control.get(f"{SELF_URL}{released.headers['location']}")
-        assert "vendor answered 200" in page.text
-        assert "confirmed (vendor)" in page.text
-
-    asyncio.run(_with_seed(database_url, body))
+    asyncio.run(body())
 
 
-def test_an_event_recorded_by_hand_on_the_page_moves_the_status(
-    database_url: str,
-    rng: random.Random,
+def test_a_cross_site_post_is_refused_and_changes_nothing(
+    database_url: str, rng: random.Random
 ) -> None:
-    async def body(wired: Wired) -> None:
-        account_id = await _account_id(
-            database_url, EchoProvider.FAKE_PLAIN, EventMode.NONE
-        )
-        await _post(wired, "/_fake/sandbox/jobs", {"account_id": str(account_id)})
-        job_id = (await _job(database_url)).id
-        recorded = await _post(
-            wired, "/_fake/sandbox/manual", {"job_id": str(job_id), "kind": "archived"}
-        )
-        assert recorded.status_code == 303
-        await _drain(database_url, wired, rng)
-        assert await _job(database_url) == _Job(job_id, "archived")
-
-    asyncio.run(_with_seed(database_url, body))
-
-
-def test_a_report_cut_on_the_page_exists_at_the_vendor(database_url: str) -> None:
-    async def body(wired: Wired) -> None:
-        account_id = await _account_id(
-            database_url, EchoProvider.FAKE_KEYED, EventMode.FILE
-        )
-        cut = await _post(wired, "/_fake/sandbox/cut", {"account_id": str(account_id)})
-        assert cut.status_code == 303
-        page = await wired.control.get(f"{SELF_URL}{cut.headers['location']}")
-        assert "vendor answered 200" in page.text
-        listed = await wired.control.get(
-            f"{base_url(SELF_URL, EchoProvider.FAKE_KEYED, EventMode.FILE)}/reports"
-        )
-        assert len(listed.json()["reports"]) == 1
-
-    asyncio.run(_with_seed(database_url, body))
-
-
-def test_a_cross_site_post_is_refused_and_changes_nothing(database_url: str) -> None:
-    async def body(wired: Wired) -> None:
-        account_id = await _account_id(
-            database_url, EchoProvider.FAKE_KEYED, EventMode.PUSH
-        )
-        form = {"account_id": str(account_id)}
+    async def body(wired: Wired, psps: list[PspAccount]) -> None:
+        form = {"account_id": str(psps[0].id), "fault": "unknown_type"}
         for headers in ({"Origin": "http://evil.example"}, {}):
-            response = await wired.control.post(
-                f"{SELF_URL}/_fake/sandbox/jobs", data=form, headers=headers
-            )
+            response = await wired.control.post(CUT, data=form, headers=headers)
             assert response.status_code == 403
-        assert await count_rows(database_url, "SELECT count(*) FROM echo_job") == 0
+        cuts = "SELECT count(*) FROM fake_vendor.psp_fake_settlement_batch"
+        assert await count_rows(database_url, cuts) == 0
 
-    asyncio.run(_with_seed(database_url, body))
+    asyncio.run(_with_seed(database_url, rng, body))
 
 
-def test_a_malformed_form_is_answered_400(database_url: str) -> None:
-    async def body(wired: Wired) -> None:
-        response = await _post(wired, "/_fake/sandbox/jobs", {"account_id": "nope"})
-        assert response.status_code == 400
+def test_a_malformed_form_is_answered_400(
+    database_url: str, rng: random.Random
+) -> None:
+    async def body(wired: Wired, psps: list[PspAccount]) -> None:
+        headers = {"Origin": SELF_URL}
+        for form in (
+            {"account_id": "nope"},
+            {"account_id": str(psps[0].id), "fault": "no such fault"},
+        ):
+            response = await wired.control.post(CUT, data=form, headers=headers)
+            assert response.status_code == 400
 
-    asyncio.run(_with_seed(database_url, body))
+    asyncio.run(_with_seed(database_url, rng, body))

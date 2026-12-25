@@ -6,12 +6,6 @@ from `uv run pytest` and from the nightly soak (`design-architecture.md` §10,
 `design-test-setup.md` §5). The rules are `~/Desktop/conventions/fuzzing.md`
 and `postgresql.md`, Parallel Runs; this is how they are met here.
 
-## Where replay falls short today
-
-- The echo workers of `tests/flow/test_concurrent_workers.py` overlap in an
-  order asyncio decides, until the echo flow goes (6c): its fake opens its own
-  connections.
-
 ## Serial fuzzers
 
 1. `addopts` has `--hypothesis-seed=0`; every profile `print_blob=True`,
@@ -37,7 +31,7 @@ the machine's class fails the same way in one run.
 ### The replay check
 
 The shared `fuzz_check.replay` and `fuzz_check.replay_postgresql`, and the
-`replay_targets` in `deploy/soak.toml`: each flow fuzzer but echo's runs
+`replay_targets` in `deploy/soak.toml`: each flow fuzzer runs
 twice on the soak's seed, and the two traces must be equal.
 
 - **The trace** holds what Hypothesis prints at its debug verbosity (the
@@ -76,8 +70,7 @@ step, pause, pick and deadlocks. What is particular here:
   `Connect` beside the clock: both `make_app`s, each handler and each fake.
   An entry point passes the plain one, a run the scheduler's
   (`tests/concurrent/run.py`, `new_run`), which for the fakes also sets their
-  `search_path`. Echo's fake opens its own until it goes (6c), so no
-  scheduled run may call it.
+  `search_path`.
 - **Tasks.** The shared `fuzz_check.parallel_run`, with the roles in
   `tests/concurrent/run.py`: a driver that leads, three, five or eight workers and
   the monitor, which looks once more when the run is over. A web request

@@ -22,16 +22,6 @@ from tests.cluster import connect_sync
 
 REPO = Path(__file__).resolve().parent.parent.parent
 
-# Not held to it: the echo flow, until it goes (6c).
-IGNORED = frozenset(
-    {
-        "src/mor/echo",
-        "src/mor/dev_vendors/echo.py",
-        "tests/echo",
-        "tests/flow/test_echo_flow_fuzz.py",
-    }
-)
-
 # As the connection of whoever runs the file's SQL sets it.
 SEARCH_PATHS = {"src/mor/dev_vendors": ("fake_vendor",)}
 SCHEMAS = ("public", "fake_vendor")
@@ -60,8 +50,8 @@ def test_every_statement_gives_and_touches_its_rows_in_one_order(
         root=REPO,
         files=[*python_files(REPO / "src"), *_fuzzer_files()],
         driver="psycopg",
-        ignored=IGNORED,
         search_path=("public",),
+        ignored=frozenset(),
         search_paths=SEARCH_PATHS,
         module_roots=("src", "."),
     )

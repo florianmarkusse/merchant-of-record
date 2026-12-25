@@ -35,10 +35,9 @@ payouts to merchants (slice 9), merchant webhooks and emails to buyers
   fields (the first PSP JavaScript, under the CSP the app sends) and the
   Playwright smoke suite (§4, card fields; `design-architecture.md` §10).
 
-The echo flow stays until the shipment slice: it is the only flow that
-exercises the `compensable` guard (money is never `compensable`) and a
-status derived from a set of events, both of which come back with carrier
-booking and tracking.
+Two parts of the shared machinery run only in carrier booking and tracking
+(`plan-shipments.md`): the `compensable` guard (money is never `compensable`)
+and a status derived from a set of events.
 
 ## 2. The fake PSP
 

@@ -194,102 +194,25 @@ msgspec-structs-are-frozen-and-closed = [
     "src/mor/bank/dev_client.py",
     "src/mor/carriers/dev_client.py",
     "src/mor/duties/dev_client.py",
-    "src/mor/echo/fake_client.py",
     "src/mor/dev_vendors/bank.py",
     "src/mor/dev_vendors/carrier.py",
-    "src/mor/dev_vendors/echo.py",
     "src/mor/dev_vendors/psp.py",
     "src/mor/psp/dev_client.py",
 ]
-postgresql-connections-are-autocommit = [
-    # Its fake keeps psycopg's default until it goes with the echo flow (6c).
-    "src/mor/dev_vendors/echo.py",
-]
-environment-only-at-entry-points = [
-    "tests/flow/test_echo_flow_fuzz.py", # goes with the echo flow (6c)
-]
-no-fake-in-src = [
-    "src/mor/echo/fake_client.py", # goes with the echo flow (6c)
-]
-isoformat-only-in-dates = [
-    "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
-]
-no-structured-tuple = [
-    "tests/echo/test_inbound.py", # goes with the echo flow (6c)
-    "tests/flow/test_echo_flow_fuzz.py", # goes with the echo flow (6c)
-]
-no-wildcard-over-closed-set = [
-    "src/mor/echo/flow.py", # goes with the echo flow (6c)
-]
-one-clock-in-python = [
-    "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
-]
-one-random-source = [
-    "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
-]
-one-json-writer = [
-    "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
-]
-one-postgresql-connect = [
-    "src/mor/dev_vendors/echo.py", # goes with the echo flow (6c)
-]
-only-transaction-begins-or-commits = [
-    # Its fake commits by hand until it goes with the echo flow (6c).
-    "src/mor/dev_vendors/echo.py",
-]
-# Ids from `uuid.uuid7()`, until they go with the echo flow (6c).
-no-uuid7-from-the-wall-clock = [
-    "src/mor/echo/flow.py",
-    "src/mor/echo/inbound.py",
-    "src/mor/dev_vendors/echo.py",
-    "tests/echo/test_inbound.py",
-]
-# Rows fetched off a plain cursor, not through postgresql_kit's typed fetch
-# helpers or a class_row cursor (the conventions' storage.md); what is left
-# goes with the echo flow (6c).
-rows-through-one-place = [
-    "tests/echo/test_echo_flow.py",
-    "tests/echo/test_inbound.py",
-    "tests/flow/test_echo_flow_fuzz.py",
-]
 # The ids module, the public id parser before a kind is known, generic
-# messaging and the fakes' wire types: exempt for good. The echo flow and what
-# shows or seeds it go with 6c.
+# messaging and the fakes' wire types: exempt for good.
 typed-ids = [
     "src/mor/bank/dev_client.py",
     "src/mor/carriers/dev_client.py",
-    "src/mor/echo/fake_client.py",
-    "src/mor/echo/flow.py",
-    "src/mor/echo/inbound.py",
-    "src/mor/echo/port.py",
-    "src/mor/echo/registry.py",
-    "src/mor/echo/reports.py",
-    "src/mor/echo/tracking.py",
     "src/mor/dev_vendors/bank.py",
     "src/mor/dev_vendors/carrier.py",
-    "src/mor/dev_vendors/echo.py",
     "src/mor/dev_vendors/psp.py",
     "src/mor/ids.py",
     "src/mor/messaging/facts.py",
     "src/mor/messaging/store.py",
     "src/mor/psp/dev_client.py",
     "src/mor/public_ids.py",
-    "src/mor/seed.py", # goes with the echo flow (6c)
-    "src/mor/web/sandbox.py", # goes with the echo flow (6c)
-    "tests/echo/test_echo_flow.py",
-    "tests/echo/test_inbound.py",
-    "tests/flow/test_echo_flow_fuzz.py",
-    "tests/web/test_sandbox.py", # goes with the echo flow (6c)
 ]
-# Positional `%s` with a tuple, until it goes with the echo flow (6c).
-named-placeholders = [
-    "src/mor/echo/flow.py",
-    "src/mor/echo/inbound.py",
-    "src/mor/echo/reports.py",
-    "tests/echo/test_echo_flow.py",
-    "tests/echo/test_inbound.py",
-]
-
 [tool.vulture]
 # src only: a name used only by tests is reported, then whitelisted with a
 # reason if it is meant to stay.

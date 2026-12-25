@@ -146,15 +146,11 @@ def test_every_excused_column_exists(database_url: str) -> None:
 
 
 REPO = Path(__file__).resolve().parent.parent
-# Goes with the echo flow (docs/plan-conventions.md, 6c): its fake reads the
-# wall clock.
-NOT_CONVERTED = frozenset({"flow/test_echo_flow_fuzz.py"})
 
 
 def test_every_fuzzer_checks_its_stored_times() -> None:
     assert_fuzzers_check_moments(
         REPO,
         extra_fuzzer_marks=("run_concurrently",),
-        not_converted=NOT_CONVERTED,
         min_fuzzers=6,
     )

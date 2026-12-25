@@ -39,25 +39,20 @@ runs happen (`design-architecture.md` §6).
 
 ## 3. Seed
 
-`python -m mor.seed`, refused in prod, with the server running: one echo
-account per provider and event mode (push accounts subscribe their
-webhooks at the fake), an account at the fake duty vendor and the fake
-carrier for every vendor the market data names, one fake PSP account per
-wiring with a default route, and the Sandbox Shop merchant with its API
+`python -m mor.seed`, refused in prod, with the server running: an
+account at the fake duty vendor and the fake carrier for every vendor the
+market data names (pushing carriers subscribe their webhooks at the fake), one
+fake PSP account per wiring with a default route, one fake bank account per
+currency, and the Sandbox Shop merchant with its API
 key. Synthetic data only. Running it again changes nothing: insert, and a
 conflict means it was done.
 
 ## 4. The page
 
 One HTML page under `/_fake/`, built with html-builder, working without
-JavaScript. Per echo account (provider, mode) its jobs, each job's state,
-vendor status and recorded events, and per PSP account a settlement cut,
-with form buttons:
-
-- vendor side (under `/_fake/`): release the next event, release twice,
-  release with a bad signature, redeliver failed webhooks, cut a report,
-  cut a settlement with a chosen fault, script a fault;
-- our side: create a job, record an event by hand (as a staff actor).
+JavaScript, for the vendors' side of what a person tries by hand: per fake PSP
+account, cut a settlement with a chosen fault and bank fault; per fake bank
+account, book its day.
 
 Every POST is guarded against cross-site forgery: its `Origin` must name
 the host it was sent to. There is no login or session cookie yet, so a

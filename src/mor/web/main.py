@@ -69,11 +69,6 @@ def make_app(
     or in a parallel fuzzer its scheduler's."""
     url = settings.database_url
 
-    async def echo_webhook(request: Request) -> Response:
-        return await webhooks.echo_webhook(
-            request, url, open_connection, clock(), make_rng()
-        )
-
     async def psp_webhook(request: Request) -> Response:
         return await webhooks.psp_webhook(
             request, url, open_connection, clock(), make_rng()
@@ -237,7 +232,6 @@ def make_app(
         )
 
     routes: list[BaseRoute] = [
-        Route("/webhooks/echo/{account_id}", echo_webhook, methods=["POST"]),
         Route("/webhooks/psp/{account_id}", psp_webhook, methods=["POST"]),
         Route("/webhooks/carrier/{account_id}", carrier_webhook, methods=["POST"]),
         # The merchant API, in every environment: each has its own keys.
@@ -363,28 +357,6 @@ def make_app(
         async def sandbox_page(request: Request) -> Response:
             return await sandbox.show(request, url, open_connection)
 
-        async def sandbox_job(request: Request) -> Response:
-            return await sandbox.create_job(
-                request, url, open_connection, clock, make_rng
-            )
-
-        async def sandbox_manual(request: Request) -> Response:
-            return await sandbox.record_by_hand(
-                request, url, open_connection, clock, make_rng
-            )
-
-        async def sandbox_release(request: Request) -> Response:
-            return await sandbox.release(request, url, open_connection, http)
-
-        async def sandbox_redeliver(request: Request) -> Response:
-            return await sandbox.redeliver(request, url, open_connection, http)
-
-        async def sandbox_cut(request: Request) -> Response:
-            return await sandbox.cut(request, url, open_connection, http)
-
-        async def sandbox_fault(request: Request) -> Response:
-            return await sandbox.fault(request, settings.self_url, http)
-
         async def sandbox_settlement(request: Request) -> Response:
             return await sandbox.cut_settlement(request, url, open_connection, http)
 
@@ -394,12 +366,6 @@ def make_app(
         routes.extend(
             [
                 Route("/_fake/", sandbox_page, methods=["GET"]),
-                Route("/_fake/sandbox/jobs", sandbox_job, methods=["POST"]),
-                Route("/_fake/sandbox/manual", sandbox_manual, methods=["POST"]),
-                Route("/_fake/sandbox/release", sandbox_release, methods=["POST"]),
-                Route("/_fake/sandbox/redeliver", sandbox_redeliver, methods=["POST"]),
-                Route("/_fake/sandbox/cut", sandbox_cut, methods=["POST"]),
-                Route("/_fake/sandbox/fault", sandbox_fault, methods=["POST"]),
                 Route(
                     "/_fake/sandbox/settlement", sandbox_settlement, methods=["POST"]
                 ),

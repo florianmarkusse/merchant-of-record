@@ -3,11 +3,9 @@
     ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox \\
         uv run python -m mor.seed
 
-One echo account per provider and event mode, each its own vendor-side
-account at the fake under SELF_URL. The server must be running: push
-accounts subscribe their webhooks at the fake over HTTP. Refused in prod.
-Running it again creates nothing and subscribes again, which the fake
-treats as an update.
+The server must be running: the fakes are set up over HTTP, their webhooks
+under SELF_URL included. Refused in prod. Running it again creates nothing and
+sets the fakes up again, which they treat as an update.
 
 Every duty vendor the market data in force names (`zonos`) gets an account
 pointing at the fake duty vendor, which is given a few rates
@@ -35,22 +33,18 @@ environment: the key is printed when it is created, and only then
 (docs/design-quote.md §5, 4d-1); a made-up ship-from address in VN and
 our codes for its SKUs SANDBOX-TEE and SANDBOX-SHIRT
 (docs/plan-shipments.md §4).
-
-Transitional with the echo flow: the seed grows a merchant per mode
-combination as the real ports arrive (design-architecture.md §6).
 """
 
 import asyncio
 import os
 import random
 import sys
-import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import httpx2
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_one, has_row
+from postgresql_kit.rows import has_row
 
 from mor.audit import Actor, ActorKind
 from mor.bank.accounts import (
@@ -76,9 +70,6 @@ from mor.config import Environment, Settings, load_settings
 from mor.db.connect import Connection, connect
 from mor.duties.lookups import create_vendor_account, vendor_account
 from mor.duties.port import DutyProvider
-from mor.echo.flow import create_echo_account
-from mor.echo.port import EchoProvider, EventMode
-from mor.echo.reports import start_report_schedule
 from mor.ids import (
     ActorId,
     CarrierCode,
@@ -122,7 +113,7 @@ POLL_INTERVAL = timedelta(minutes=1)
 PRICE_VALID_FOR = timedelta(hours=24)
 # One seed at a time: a second waits for the first to commit, then finds
 # its accounts. Released with the transaction.
-SEED_LOCK = "seed:echo_accounts"
+SEED_LOCK = "seed:accounts"
 
 # (destination, HS prefix, duty, tax) as the fake writes them. TH 6109
 # duty differs from our hs_rates.csv on purpose.
@@ -146,95 +137,16 @@ class FakeUnreachable:
     detail: str
 
 
-@dataclass(frozen=True, kw_only=True)
-class SeededEchoAccount:
-    account_id: uuid.UUID
-    base_url: str
-    event_mode: EventMode
-    webhook_secret: str
-    created: bool
-
-
-@dataclass(frozen=True)
-class _EchoAccountRow:
-    id: uuid.UUID
-    webhook_secret: str
-
-
-def _flavour(provider: EchoProvider) -> str:
-    match provider:
-        case EchoProvider.FAKE_KEYED:
-            return "keyed"
-        case EchoProvider.FAKE_CANCELLABLE:
-            return "cancellable"
-        case EchoProvider.FAKE_PLAIN:
-            return "plain"
-
-
-def base_url(self_url: str, provider: EchoProvider, mode: EventMode) -> str:
-    return f"{self_url}/_fake/echo/{_flavour(provider)}/sandbox-{mode.value}"
-
-
-async def _seed_account(
-    conn: Connection,
-    url: str,
-    provider: EchoProvider,
-    mode: EventMode,
-    now: datetime,
-    rng: random.Random,
-) -> SeededEchoAccount:
-    row = await fetch_one(
-        conn,
-        "SELECT id, webhook_secret FROM echo_account WHERE base_url = %(url)s"
-        " ORDER BY id",
-        {"url": url},
-        _EchoAccountRow,
-    )
-    if row is not None:
-        return SeededEchoAccount(
-            account_id=row.id,
-            base_url=url,
-            event_mode=mode,
-            webhook_secret=row.webhook_secret,
-            created=False,
-        )
-    secret = rng.randbytes(16).hex()
-    account_id = await create_echo_account(
-        conn,
-        provider,
-        url,
-        TIMEOUT,
-        event_mode=mode,
-        webhook_secret=secret,
-        poll_interval=POLL_INTERVAL,
-    )
-    if mode == EventMode.FILE:
-        await start_report_schedule(conn, account_id, SEEDER, now, rng)
-    return SeededEchoAccount(
-        account_id=account_id,
-        base_url=url,
-        event_mode=mode,
-        webhook_secret=secret,
-        created=True,
-    )
-
-
-async def seed_accounts(
-    conn: Connection, settings: Settings, now: datetime, rng: random.Random
-) -> list[SeededEchoAccount] | SeedInProd:
-    """Our side of the seed, in the caller's transaction. Never commits."""
+async def lock_seed(conn: Connection, settings: Settings) -> SeedInProd | None:
+    """The first step of a seed, in the caller's transaction: one runs at a
+    time, and never in prod. Never commits."""
     if settings.environment == Environment.PROD:
         return SeedInProd()
     await conn.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended(%(seed_lock)s, 0))",
         {"seed_lock": SEED_LOCK},
     )
-    seeded: list[SeededEchoAccount] = []
-    for provider in EchoProvider:
-        for mode in EventMode:
-            url = base_url(settings.self_url, provider, mode)
-            seeded.append(await _seed_account(conn, url, provider, mode, now, rng))
-    return seeded
+    return None
 
 
 async def seed_duty_vendors(
@@ -566,42 +478,12 @@ async def set_fake_duty_rates(
     return None
 
 
-async def subscribe_webhooks(
-    http: httpx2.AsyncClient, settings: Settings, seeded: list[SeededEchoAccount]
-) -> FakeUnreachable | None:
-    """The vendor side: register each push account's webhook at the fake,
-    as one would on a vendor's dashboard."""
-    for account in seeded:
-        match account.event_mode:
-            case EventMode.PUSH:
-                payload = "full"
-            case EventMode.PUSH_THIN:
-                payload = "thin"
-            case EventMode.POLL | EventMode.FILE | EventMode.NONE:
-                continue
-        try:
-            response = await http.post(
-                f"{account.base_url}/webhooks",
-                json={
-                    "url": f"{settings.self_url}/webhooks/echo/{account.account_id}",
-                    "secret": account.webhook_secret,
-                    "payload": payload,
-                },
-            )
-        except httpx2.TransportError as error:
-            return FakeUnreachable(repr(error))
-        if response.status_code != 204:
-            return FakeUnreachable(f"status {response.status_code}")
-    return None
-
-
 async def _main() -> int:
     settings = load_settings(os.environ)
     now = datetime.now(UTC)
     rng = random.SystemRandom()
     async with await connect(settings.database_url) as conn, transaction(conn):
-        seeded = await seed_accounts(conn, settings, now, rng)
-        if isinstance(seeded, SeedInProd):
+        if await lock_seed(conn, settings) is not None:
             print("refused: the seed never runs in prod")
             return 1
         vendors = await seed_duty_vendors(conn, settings, now, rng)
@@ -615,9 +497,7 @@ async def _main() -> int:
         banks = await seed_bank_accounts(conn, settings, psps, now, rng)
         assert not isinstance(banks, SeedInProd)
     async with httpx2.AsyncClient() as http:
-        unreachable = await subscribe_webhooks(http, settings, seeded)
-        if unreachable is None:
-            unreachable = await subscribe_carrier_webhooks(http, settings, carriers)
+        unreachable = await subscribe_carrier_webhooks(http, settings, carriers)
         if unreachable is None:
             unreachable = await set_fake_duty_rates(http, settings)
         if unreachable is None:
@@ -625,14 +505,9 @@ async def _main() -> int:
         if unreachable is None:
             unreachable = await set_up_fake_bank(http, banks, psps)
     if unreachable is not None:
-        print(f"accounts seeded, webhooks not subscribed: {unreachable.detail}")
+        print(f"accounts seeded, the fakes not set up: {unreachable.detail}")
         print(f"is the server running at {settings.self_url}? Then seed again.")
         return 1
-    created = 0
-    for account in seeded:
-        if account.created:
-            created += 1
-    print(f"{len(seeded)} echo accounts, {created} new; webhooks subscribed")
     print(f"duty vendor accounts created: {', '.join(vendors) or 'none'}")
     for seeded_carrier in carriers:
         made = "new" if seeded_carrier.created else "kept"

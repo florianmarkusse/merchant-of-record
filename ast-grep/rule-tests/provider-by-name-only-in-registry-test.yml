@@ -15,5 +15,5 @@ invalid:
             pass
   - |
     match provider:
-        case EchoProvider.FAKE_KEYED:
+        case CarrierProvider.FAKE:
             return DuplicateGuard.VENDOR_CONSTRAINT

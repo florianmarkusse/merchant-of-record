@@ -5,7 +5,6 @@
 # of 25-Dec-2026 are from samples of 20 to 200 examples with five targets side by
 # side, so a night should be quicker; each guard is about twice the estimate, as
 # one that is hit loses the target and finds no bug.
-# - echo-flow (25-Dec-2026): ~0.42 s/example (42m, beside other soaks)
 # - probe-flow (25-Dec-2026, alone): ~0.19 s/example (~26m)
 # - duty-flow, shipping-price-flow (25-Dec-2026): ~0.33 s, ~0.38 s/example (~54m, ~64m)
 # - quote-flow (25-Dec-2026): ~0.5 s/example (~50m)
@@ -19,19 +18,13 @@
 # - properties (25-Dec-2026): ~22 ms for each example of all its tests (~36m)
 # - replay targets (01-Dec-2026): 50 examples took 26-54 s (~3m per target at 100x2)
 #
-# Every test file using Hypothesis must be in a target, and every state machine
-# except echo's in a replay target (tests/test_soak_targets.py).
+# Every test file using Hypothesis must be in a target, and every state
+# machine in a replay target (tests/test_soak_targets.py).
 
 name = "mor"
 alert_prefix = "MoR soak"
 database = "postgresql_cluster"
 prepare_npm = true
-
-[[targets]]
-name = "echo-flow"
-examples = 6000
-guard_minutes = 75
-paths = ["tests/flow/test_echo_flow_fuzz.py"]
 
 [[targets]]
 name = "probe-flow"
@@ -123,7 +116,6 @@ examples = 100000
 guard_minutes = 75
 paths = [
     "tests/money",
-    "tests/echo/test_events.py",
     "tests/messaging/test_facts.py",
     "tests/markets/test_markets.py",
     "tests/tax/test_tax_paths.py",

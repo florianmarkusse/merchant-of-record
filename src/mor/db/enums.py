@@ -38,9 +38,6 @@ from mor.carriers.records import (
 from mor.checkout.records import AfterPayment, QuoteState, SessionState
 from mor.duties.port import DutyProvider
 from mor.duties.records import LookupState
-from mor.echo.events import VendorStatus
-from mor.echo.port import EchoProvider, EventKind, EventMode
-from mor.echo.records import EchoEventSource, EchoJobState, EchoOperation
 from mor.invoices.records import InvoiceSection
 from mor.ledger.account import AccountKind
 from mor.markets.records import (
@@ -112,19 +109,45 @@ from mor.shipments.records import (
 class DatabaseEnum:
     name: str  # the PostgreSQL type's
     members: type[StrEnum]
+    # Labels no code names any more: PostgreSQL cannot drop a value, and old
+    # rows hold them. Reading one is refused (psycopg's DataError).
+    retired: tuple[str, ...] = ()
 
+
+# The echo flow's, retired by migration 0046.
+ECHO_CONSUMERS = (
+    "echo_send",
+    "echo_inbox_decode",
+    "echo_event_apply",
+    "echo_tracking_start",
+    "echo_poll",
+    "echo_report_fetch",
+)
+ECHO_FACTS = (
+    "echo_job_requested",
+    "echo_job_echoed",
+    "echo_job_refused",
+    "echo_job_needs_person",
+    "echo_inbox_stored",
+    "echo_vendor_event_received",
+    "echo_job_confirmed",
+    "echo_job_archived",
+    "echo_poll_due",
+    "echo_events_wanted",
+    "echo_report_due",
+)
 
 DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("account_kind", AccountKind),
     DatabaseEnum("actor_kind", ActorKind),
     DatabaseEnum("after_payment", AfterPayment),
-    DatabaseEnum("aggregate_type", AggregateType),
+    DatabaseEnum("aggregate_type", AggregateType, retired=("echo_account", "echo_job")),
     DatabaseEnum("api_key_env", KeyEnv),
     DatabaseEnum("api_key_state", KeyState),
     DatabaseEnum("card_fuel", CardFuel),
     DatabaseEnum("carrier_price_part", PricePartKind),
     DatabaseEnum("checkout_session_state", SessionState),
-    DatabaseEnum("consumer_name", ConsumerName),
+    DatabaseEnum("consumer_name", ConsumerName, retired=ECHO_CONSUMERS),
     DatabaseEnum("carrier_operation", CarrierOperation),
     DatabaseEnum("carrier_provider", CarrierProvider),
     DatabaseEnum("carrier_tracking_mode", CarrierTrackingMode),
@@ -134,13 +157,6 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("duty_lookup_state", LookupState),
     DatabaseEnum("duty_mode", DutyMode),
     DatabaseEnum("duty_provider", DutyProvider),
-    DatabaseEnum("echo_event_kind", EventKind),
-    DatabaseEnum("echo_event_mode", EventMode),
-    DatabaseEnum("echo_event_source", EchoEventSource),
-    DatabaseEnum("echo_job_state", EchoJobState),
-    DatabaseEnum("echo_operation", EchoOperation),
-    DatabaseEnum("echo_provider", EchoProvider),
-    DatabaseEnum("echo_vendor_status", VendorStatus),
     DatabaseEnum("fee_component", FeeComponent),
     DatabaseEnum("fuel_applies", FuelApplies),
     DatabaseEnum("incoterm", Incoterm),
@@ -154,7 +170,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("market_group_kind", GroupKind),
     DatabaseEnum("market_status", MarketStatus),
     DatabaseEnum("merchant_kyb_state", KybState),
-    DatabaseEnum("message_type", MessageType),
+    DatabaseEnum("message_type", MessageType, retired=ECHO_FACTS),
     DatabaseEnum("not_offered_reason", NotOfferedReason),
     DatabaseEnum("order_state", OrderState),
     DatabaseEnum("payment_action_kind", ActionKind),

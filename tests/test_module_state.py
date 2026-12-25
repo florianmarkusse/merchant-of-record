@@ -13,11 +13,8 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 # A subclass psycopg's API requires: on the list for good.
 LIBRARY_CLASSES = frozenset({"mor.db.numeric.WholeNumericLoader"})
 
-# Goes with the echo flow (6c); the list only shrinks.
-KEPT = frozenset({"mor.echo.fake_client.REPORT_HEADER"})
 
-
-def test_no_module_keeps_state_beyond_the_kept_list() -> None:
+def test_no_module_keeps_state_but_the_library_classes() -> None:
     found = findings(
         project=REPO,
         roots=(
@@ -27,7 +24,7 @@ def test_no_module_keeps_state_beyond_the_kept_list() -> None:
         not_importable=(),
         environment={"ENVIRONMENT": "dev"},
     )
-    assert unlisted(found, KEPT | LIBRARY_CLASSES) == []
+    assert unlisted(found, LIBRARY_CLASSES) == []
 
 
 def test_no_record_in_the_tests_takes_four_or_more_fields_by_position() -> None:

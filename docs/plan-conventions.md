@@ -3,9 +3,7 @@
 What this project must still change to follow `~/Desktop/conventions/`, in
 the order it is done. Counts are from the ledger (`python3
 ~/Desktop/conventions/hooks/ledger.py`) and a search of the code, on
-`e8f6fec` with the conventions at `f1447aa` (22-Dec-2026). "6c" is always
-the echo flow's removal (`plan-shipments.md`, Steps), so no step here has that
-number.
+`e8f6fec` with the conventions at `f1447aa` (22-Dec-2026).
 
 ## Where this stands
 
@@ -15,7 +13,7 @@ the row-order check are built. Nothing is deployed; there is no server.
 
 Steps 1 to 16 are done and on `main`. All HTML is on `html-builder`.
 
-**Next here: step 17**, which waits on 6c and `plan-row-order-complete.md`. No
+**Next here: step 17**, which waits on `plan-row-order-complete.md`. No
 decision is open. The work goes on in those and the other plans, in the order of
 `README.md`.
 
@@ -54,9 +52,6 @@ lasting rules are in `AGENTS.md`.
   until they end. `agent_hook.py project-shape` takes seconds and goes first. It
   names one graduated candidate a run, so repeat it until it is quiet; the opt-in
   of a graduated rule is removed, since the rule then runs everywhere.
-- The echo flow (`src/mor/echo/`, `src/mor/dev_vendors/echo.py`, its tests) goes
-  into every such list and is not converted: 6c removes it, and its entries
-  with it. It has to pass the suite throughout.
 - `git mv` takes an `ignores` entry with it, a file's or a folder's glob. A
   rename changes line lengths and import order: `uv run ruff check --fix`, then
   `uv run ruff format`.
@@ -137,19 +132,18 @@ lasting rules are in `AGENTS.md`.
 
 | Entry | Reason (checked against) |
 |---|---|
-| `msgspec-structs-are-frozen-and-closed`: the fakes and their client files (`dev_client.py`, echo's `fake_client.py`) | Wire records whose schema is the vendor's, which may add a field at any time. All 73 are frozen; only `forbid_unknown_fields` is missing (read) |
+| `msgspec-structs-are-frozen-and-closed`: the fakes and their client files (`dev_client.py`) | Wire records whose schema is the vendor's, which may add a field at any time. All 73 are frozen; only `forbid_unknown_fields` is missing (read) |
 | `routes-in-route-table`: `src/mor/dev_vendors/*.py` | Each fake is a vendor's own server, joined to the app only outside prod (`main.py`) |
 | `locked-row-made-by-its-lock`: three `lock_*` functions and `record_payment` | They are the functions the rule names; `record_payment` returns the row it was handed locked (read) |
 | `nets`: `messaging/worker.py::run_one` | The worker's one net: it records the failure on its own delivery |
 | `allowed-imports`: `tests/cluster.py` | pytest exports no public type for its capture manager |
 | `inline-suppression`: `test_money_refuses_a_float_amount` | The test hands in the wrong type on purpose; the runtime check is what it tests |
-| `typed-ids`: `ids.py`, `public_ids.py`, `messaging/store.py`, `messaging/facts.py` | The module that makes the ids, the parser before a kind is known, and messages about an aggregate of any kind (`AGENTS.md`). The 15 echo ids in `facts.py` go with 6c |
+| `typed-ids`: `ids.py`, `public_ids.py`, `messaging/store.py`, `messaging/facts.py` | The module that makes the ids, the parser before a kind is known, and messages about an aggregate of any kind (`AGENTS.md`). |
 | `typed-ids`: the fakes and their client files | They speak the vendor's plain strings (`AGENTS.md`) |
 | `KEPT`: `mor.db.numeric.WholeNumericLoader` | psycopg's loader API requires a subclass |
 | `allowed_blobs`, `allowed_floats`, the run clock's `ahead` and `given` lists | Each carries its reason, or names a deadline or a researched date |
 
-Everything else on a list is debt, and a step below removes it, or it goes
-with 6c.
+Everything else on a list is debt, and a step below removes it.
 
 ## Decisions
 
@@ -206,8 +200,7 @@ Done.
 
 ### 3. Rules that pass, or nearly
 
-On: `fromisoformat-only-in-dates`, `isoformat-only-in-dates` (echo's fake in
-`ignores`), `no-any-annotation`, `one-database-connect`, `one-json-reader`,
+On: `fromisoformat-only-in-dates`, `isoformat-only-in-dates`, `no-any-annotation`, `one-database-connect`, `one-json-reader`,
 `rows-converted-in-persistence`, `subprocess-through-asyncio`, `typed-codes`.
 Days and moments are written by `conventions_core.dates`, a prod dependency;
 `mor.dates` keeps what reads a vendor's moment.
@@ -250,9 +243,7 @@ Done.
 go onto the scheduler (`run_race`): the invoice workers, requests with one
 idempotency key, the double press on the page, and the payment fuzzer's double
 submit, each turn drawn. Steps that take a connection hold the first open until
-PostgreSQL says the second waits (`second_waits`, `until_blocked`). The echo
-workers run on plain `Tasks` until 6c, since echo's fake opens its own
-connections. On: `waits-through-tasks`; no file is left under
+PostgreSQL says the second waits (`second_waits`, `until_blocked`). On: `waits-through-tasks`; no file is left under
 `one-task-at-a-time`.
 
 Done.
@@ -271,15 +262,13 @@ Done.
 
 ### 7. The fakes are dev stand-ins
 
-As D1. On: `no-fake-in-src`, echo's client in `ignores`. `web/webhooks.py`
-imports its signature header from that client, in code prod runs; that goes with
-6c. The fake carrier renders its PDFs inline (D3).
+As D1. On: `no-fake-in-src`. The fake carrier renders its PDFs inline (D3).
 
 Done.
 
 ### 8. One JSON writer, one PostgreSQL connect
 
-On: `one-json-writer`, `one-postgresql-connect`, echo in `ignores`. The first
+On: `one-json-writer`, `one-postgresql-connect`. The first
 cannot see a dict handed to `msgspec.json.encode`; for the fakes, the type of
 `json_answer` refuses it. The two status routes answer through
 `mor.web.status_wire`. Tests connect with `tests.cluster.connect_sync`, or
@@ -290,7 +279,7 @@ Done.
 ### 9a. Threads, sleeps, the environment, reads before writes
 
 On: `no-thread-start`, `thread-audit-loaded`, `sleep-only-at-entry-points`,
-`environment-only-at-entry-points` (echo's fuzzer in `ignores`),
+`environment-only-at-entry-points`,
 `reads-inside-transaction`. The invoice PDF renders in a child process (D3).
 Both conftests and `tests/cluster.py` are entry points, as in fruggals and
 recruitment: the cluster module runs on its own, and its database names are
@@ -303,7 +292,7 @@ Done.
 
 ### 9b. No wildcard over a closed set
 
-On: `no-wildcard-over-closed-set` (echo's flow in `ignores`), which reads `src`.
+On: `no-wildcard-over-closed-set`, which reads `src`.
 A consumer that gets several facts narrows with `isinstance` and raises
 `WrongFact`, then matches them all. The check cannot see a closed set typed
 `str`.
@@ -312,7 +301,7 @@ Done.
 
 ### 10. Structured tuples
 
-On: `no-structured-tuple`, echo's two test files in `ignores`. The check reads
+On: `no-structured-tuple`. The check reads
 annotations only: a tuple whose type is inferred (`key = (a, b)`) passes. A
 numeric tuple keeps its shape under a `type` alias (`_Rank`, `Place`). A fuzzer
 draws a record with `strategies.builds` where it drew `strategies.tuples`.
@@ -323,7 +312,7 @@ Done.
 
 As D2, in `mor.vendor_inbox`: `UndecodableInbox` holds an `UndecodableKind`, the
 inbox row's id under its own type, and the decoder's words. A kind names the
-inbox and what its bytes should have held; echo's two go with 6c. Each port's
+inbox and what its bytes should have held. Each port's
 tests show, through `tests/undecodable.py`, that the delivery fails with the kind
 and that nothing was written; for the carrier's match, that an event already
 sent on rolls back.
@@ -332,7 +321,7 @@ Done.
 
 ### 12a. Named placeholders
 
-On: `named-placeholders`, echo's five files in `ignores`. An insert names each
+On: `named-placeholders`. An insert names each
 placeholder after its column, any other statement after the value passed. The
 `%s` in `tests/payments/test_payment_properties.py` and
 `tests/settlement/test_settlement_properties.py` fills in a JSON body, not SQL.
@@ -341,7 +330,7 @@ Done.
 
 ### 12b. Rows through one place
 
-On: `rows-through-one-place`, echo's three files in `ignores`. A list of one
+On: `rows-through-one-place`. A list of one
 column is `fetch_all` with a record of one field. The fact types a run sent
 come from `tests.flow.reach.facts_sent`.
 
@@ -354,7 +343,7 @@ for the names it lists, and only for those: a new code adds its name there. It
 does not see a code under another name (`code`, `card`) or a dict keyed by one;
 pyright and the typed checks follow those from the slots that are typed. The
 merchant's category is a `str` until it is found among ours (`LineIn`). In
-`typed-ids`, only the kept entries and echo's are left. Two fact fields keep
+`typed-ids`, only the kept entries are left. Two fact fields keep
 `str` until that fact's next version (`messaging.md`):
 `PspEventReceivedV1.currency` and `QuoteRefusedV1.code`.
 
@@ -370,7 +359,7 @@ Done.
 
 ### 15. Module containers and CSS
 
-`KEPT` holds only echo's name. A module dict is `Final =
+A module dict is `Final =
 MappingProxyType[K, V]({...})`; an object a module kept is made where it is used.
 
 `tests/web/test_accessibility.py` reads every page state of
@@ -391,7 +380,7 @@ Done.
 ### 17. Close out
 Tier: standard — reading every list once more against Kept exemptions.
 
-After 6c and `plan-row-order-complete.md`. Run `/audit`'s ledger; every
+After `plan-row-order-complete.md`. Run `/audit`'s ledger; every
 candidate is on and only kept exemptions are left, each with its reason
 beside it in `pyproject.toml`. Report which candidates every project passes
 and can graduate (a graduated one leaves the list in `pyproject.toml`).

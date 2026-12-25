@@ -1,16 +1,11 @@
 """Layer 3 (design-architecture.md §10): real workers on their own connections
-against the same rows, at once (echo jobs, invoice numbers, a webhook racing
+against the same rows, at once (invoice numbers, a webhook racing
 a capture). It checks that the locks do what the serial fuzzer assumes; the
 probes are in `tests/concurrent/test_probe_runs.py`."""
 
 import asyncio
-import random
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 
-import conventions_core.tasks
-import httpx2
-from conventions_core.tasks import Handle
 from messaging_kit.outcome import Done, Failed, Ran, RunResult
 from messaging_kit.postgresql import (
     finish_delivery,
@@ -21,19 +16,15 @@ from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
 
 import mor.payments.flow
-from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
-from mor.dev_vendors.echo import make_app
-from mor.echo.flow import create_echo_account, create_echo_job
-from mor.echo.port import EchoProvider
-from mor.ids import ActorId, PaymentAttemptId
+from mor.ids import PaymentAttemptId
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import find_candidates, run_one
 from mor.payments.flow import CaptureCall
 from mor.payments.transitions import AttemptState
 from mor.psp.port import CaptureMode, StatusMode
-from tests.helpers import ENV, NO_HTTP, advisory_locks_held, count_rows, never_answer
+from tests.helpers import ENV, NO_HTTP, advisory_locks_held, count_rows
 from tests.payments.support import (
     FAT_SALE_KEYED,
     SGD_PRICE,
@@ -67,73 +58,7 @@ class _DueDelivery:
     consumer: ConsumerName
 
 
-NOW = datetime(2026, 11, 16, 9, 30, tzinfo=UTC)
 WORKERS = 6
-ECHO_JOBS_PER_PROVIDER = 30
-
-
-def test_many_workers_send_every_echo_once_across_the_call(
-    database_url: str, rng: random.Random
-) -> None:
-    # The advisory lock is held across the vendor call, between two commits.
-    # Without it a second worker sees a `sent` request with no answer and,
-    # on `plain`, hands a job that is being sent to a person.
-    # Off the scheduler until the echo flow goes (6c): its fake opens its own
-    # connections, so asyncio decides the order here.
-    async def scenario() -> list[RunResult]:
-        async with await connect(database_url) as conn, transaction(conn):
-            for provider in EchoProvider:
-                flavour = provider.value.removeprefix("fake_")
-                account_id = await create_echo_account(
-                    conn,
-                    provider,
-                    f"http://fake/_fake/echo/{flavour}/acct",
-                    timedelta(seconds=5),
-                )
-                for _ in range(ECHO_JOBS_PER_PROVIDER):
-                    await create_echo_job(
-                        conn,
-                        account_id,
-                        "hello",
-                        Actor(ActorKind.SYSTEM, ActorId("test")),
-                        NOW,
-                        rng,
-                    )
-        results: list[RunResult] = []
-
-        async def work(http: httpx2.AsyncClient) -> None:
-            async with await connect(database_url) as conn:
-                await work_until_idle(conn, http, NOW, rng, results, limit=20)
-
-        tasks = conventions_core.tasks.plain()
-        transport = httpx2.ASGITransport(
-            app=make_app(database_url, NO_HTTP, never_answer)
-        )
-        async with httpx2.AsyncClient(transport=transport) as http:
-            workers: list[Handle[None]] = []
-            for number in range(1, WORKERS + 1):
-                workers.append(tasks["spawn"](f"worker {number}", work(http)))
-            for worker in workers:
-                await tasks["wait_any"]("a worker's end", [worker])
-                tasks["result"](worker)
-        return results
-
-    results = asyncio.run(scenario())
-
-    for result in results:
-        assert not isinstance(result, Failed), result
-
-    async def checks() -> None:
-        jobs = 3 * ECHO_JOBS_PER_PROVIDER
-        echoed = "SELECT count(*) FROM echo_job WHERE state = 'echoed'"
-        assert await count_rows(database_url, echoed) == jobs
-        made = "SELECT count(*) FROM fake_vendor.echo"
-        assert await count_rows(database_url, made) == jobs
-        assert await advisory_locks_held(database_url) == 0
-
-    asyncio.run(checks())
-
-
 INVOICED_ORDERS = 24
 
 

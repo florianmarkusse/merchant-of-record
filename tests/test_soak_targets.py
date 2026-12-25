@@ -9,15 +9,12 @@ from fuzz_check.soak import assert_soak_targets, state_machine_files
 
 
 REPO = Path(__file__).resolve().parent.parent
-# Goes with the echo flow (docs/plan-conventions.md, 6c): its ids are not drawn.
-NOT_REPLAYED = frozenset({"tests/flow/test_echo_flow_fuzz.py"})
 
 
 def test_soak_targets() -> None:
     assert_soak_targets(
         REPO,
         check_replay=True,
-        not_replayed=NOT_REPLAYED,
     )
 
 
@@ -34,4 +31,4 @@ def test_every_state_machine_traces_its_state() -> None:
         ):
             tracing.add(relative)
     assert len(machines) > 5
-    assert machines - NOT_REPLAYED == tracing
+    assert machines == tracing

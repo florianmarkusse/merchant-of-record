@@ -6,14 +6,14 @@ describe the design as it is now: when something changes, the document it
 changes is rewritten and the decisions it overturns are updated, never
 amended by a newer page. Git holds the history.
 
-Status as of 24-Dec-2026.
+Status as of 25-Dec-2026.
 
 ## Built
 
 | Slice | What | Document |
 |---|---|---|
 | 1 | Skeleton: `money`, `db` and migrations, `ledger` | (no document of its own; `AGENTS.md`, Money and Ledger) |
-| 2 | Messaging: outbox, deliveries, the worker, the consumer table, effect consumers, inbound on one path; the probe and the echo flow | `design-messaging.md` |
+| 2 | Messaging: outbox, deliveries, the worker, the consumer table, effect consumers, inbound on one path; the probe | `design-messaging.md` |
 | 3 | The test setup on the laptop and the nightly soak | `design-test-setup.md` |
 | 4 | Market data, the tax path, duty rates and carrier prices from switchable sources, `build_quote`, merchants and the API, the buyer's checkout up to a quote | `design-quote.md`, `design-markets-data.md` |
 | 5a–5c-3 | Payments against the fake PSP in every mode, the order, the invoice, settlement with each payout reconciled, the bank: every entry booked, each payout matched to its credit; card fields, the CSP the app sends, the browser smoke suite | `design-payments.md` |
@@ -29,28 +29,21 @@ The checks that run after every change (ruff, pyright strict, vulture,
 
 ## Next, in this order
 
-Slice 5 is done, 6a and 6b are built.
+Slices 5 and 6 are done.
 
 Beside the slices: **the shared conventions** (`plan-conventions.md`), of
-which only the close-out is left, after 6c and `plan-row-order-complete.md`.
-Every race but echo's is on the scheduler for parallel runs
+which only the close-out is left, after `plan-row-order-complete.md`.
+Every race is on the scheduler for parallel runs
 (`design-replay.md`) or pinned.
 
 The **concurrent flow runs** (`design-architecture.md` §10, layer 3,
 `tests/concurrent/`) are built, each with its soak target. They show what
 the serial fuzzers cannot: a missing lock, a step reading rows it does not
-lock, a deadlock, a webhook landing inside a worker's step. So the next step is
-6c (`plan-shipments.md`).
+lock, a deadlock, a webhook landing inside a worker's step.
 
 Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
 
-6. Shipments against the fake carrier in every mode
-   (`plan-shipments.md`, Steps): 6a, what checkout refuses and booking a
-   label on `order_paid`, and 6b, tracking and milestones, are built;
-   then 6c, the echo flow
-   retired, and with it the echo ignores of the `typed-ids` ast-grep
-   rule.
 7. Carrier invoice import and its ledger entries.
 8. Returns and refunds, chargebacks (`design-psp-integration.md` §5).
 9. Payout release and payout runs against the fake rail

@@ -9,7 +9,7 @@ the parse at an edge (a path parameter, `mor.public_ids`, a market data
 file). Anywhere else it only passes through.
 
 A bare `uuid.UUID` is left to the generic messaging code (an aggregate or a
-message of any kind) and to the echo flow; the `typed-ids` ast-grep rule
+message of any kind); the `typed-ids` ast-grep rule
 refuses it elsewhere, as it does a bare `str` named `…_id`. Nothing marks any
 other `str` as a code: name it here, annotate it, and add its name to
 `ast-grep/rules/typed-domain-codes.yml`, which refuses `str` for the names it

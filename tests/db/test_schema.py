@@ -18,7 +18,6 @@ ALLOWED_BLOBS: Final = MappingProxyType[str, str](
         "api_key.secret_sha256": "SHA-256 digest of the API key secret",
         "bank_inbox.body": "raw inbound bank payload bytes",
         "carrier_inbox.body": "raw inbound carrier webhook bytes",
-        "echo_inbox.body": "raw inbound echo webhook bytes",
         "fake_vendor.carrier_shipment.commercial_invoice": "generated PDF bytes",
         "fake_vendor.carrier_shipment.label": "generated shipping label PDF bytes",
         "outbox.payload": "versioned JSON fact payload (messaging.md)",
@@ -37,7 +36,9 @@ ALLOWED_FLOATS: Final = MappingProxyType[str, str](
 def test_migrated_schema_holds_storage_rules(database_url: str) -> None:
     expected_enums: list[ExpectedEnum] = []
     for enum in DATABASE_ENUMS:
-        expected_enums.append(ExpectedEnum(name=enum.name, values=enum.members))
+        expected_enums.append(
+            ExpectedEnum(name=enum.name, values=[*enum.members, *enum.retired])
+        )
 
     async def body() -> None:
         async with await connect(database_url) as conn:

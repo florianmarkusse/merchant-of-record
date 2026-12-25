@@ -598,8 +598,7 @@ enters a milestone (picked up, held at customs, delivered, lost,
 returning, returned) or leaves a delivery or a return, a row in `shipment_milestone` is inserted with the
 next number and the fact emitted with it, under the shipment lock.
 Polling is a scheduled fact per shipment that fetches one page and
-schedules the next; it stops at a final status. The echo flow rehearses all of this (`design-messaging.md`
-§9).
+schedules the next; it stops at a final status.
 
 A carrier correcting itself (a "delivered" scan withdrawn) is a new event
 and a milestone of its own, `delivery_withdrawn`; a parcel delivered again
@@ -717,9 +716,9 @@ soak.
 
 **Layer 2: the flow as state machines** (`tests/flow/`), using
 Hypothesis's stateful testing against the real test database and the
-in-process fakes. One machine per stage of the flow: probe, echo, quote,
+in-process fakes. One machine per stage of the flow: probe, quote,
 duty lookup, shipping price, payment (up to the capture), order (from
-approved payments to the invoice) and settlement. Hypothesis picks the
+approved payments to the invoice), settlement and shipment. Hypothesis picks the
 next action from:
 
 - merchant and buyer: create a session, enter an address, pay, cancel,
@@ -800,7 +799,7 @@ does no better. Structure reaches every milestone without it.
 connections against the same rows. Two parts:
 
 - *Scenarios* (built, `tests/flow/test_concurrent_workers.py`): many
-  workers finish every echo job once, number invoices without a gap, and
+  workers number invoices without a gap, and
   apply a webhook while a capture call is out; two workers
   never hold one aggregate, and a killed connection frees its lock at
   once. Pinned interleavings that matter, held open on a second

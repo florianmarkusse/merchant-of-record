@@ -2,14 +2,16 @@
 
 ## Where this stands
 
-6a and all of 6b (the fake's tracking, the carrier inbox, the status from its
+Every step is built: 6a, all of 6b (the fake's tracking, the carrier inbox, the status from its
 events, its milestones, polling, the return window, tracking on the pages, the
-fuzzers' checks, a person's corrections, and a changed rule run again) are on
-`main`; nothing is deployed. The local `mor_dev` and `mor_sandbox` have migration
-0045 and market data with the return window.
-**Next: step 6c, the echo flow retired.** It depends on nothing else.
+fuzzers' checks, a person's corrections, and a changed rule run again) and 6c, the
+echo flow retired. Nothing is deployed. The local `mor_dev` and `mor_sandbox` have
+market data with the return window and migration 0045: 0046 and the fakes' 0015
+are still to be applied to them, with the server and worker on the new code.
+**Next:** the soak check below. Then this document has no steps left and becomes
+`design-shipments.md` (`plan-conventions.md`, D4).
 
-- **Check before starting:** the first nightly soak that ran the shipment fuzzers
+- **Still to check:** the first nightly soak that ran the shipment fuzzers
   with corrections and rule runs (`~/.local/state/soak/mor/logs`; that of
   25-Dec-2026 never got to them): `shipment-flow`, `shipment-runs` and `properties`
   pass within their guards. The rarest milestones, on 538 runs of `shipment-flow`,
@@ -54,7 +56,7 @@ fuzzers' checks, a person's corrections, and a changed rule run again) are on
 Applies `design-architecture.md` §5, §6, §7 and §9 (booking, tracking) to
 shipments against the fake carrier in every mode. Slice 5 left a paid
 order (`order_paid`); this slice books its label, follows the parcel and
-records its milestones. The echo flow retires with it.
+records its milestones. The echo flow retired with it.
 
 Out of scope (later slices): the carrier invoice and its ledger entries
 (slice 7), returns, refunds and cancelling a shipment for a refund
@@ -169,25 +171,12 @@ The command that lists which shipments a changed rule would change and, with
 Done.
 
 ### 6c. The echo flow retired
-Tier: standard — removal that the plan fully designs; about 4,400 lines in 17
-files go, so it is deletion by directory, not by site. The reach hand-over is fuzzer work:
-if it needs a design, escalate to heavy.
+Its code, tables, routes and exemptions are gone; its enum values stay
+(`design-messaging.md` §9). The shipment machine had its two reach milestones
+already: "labelled: compensable" with "an extra label cancelled", and the facts of
+a status from a set of events.
 
-Its code, routes, fuzzer machine and `typed-ids` ignores go; its tables are
-dropped, its enum values stay (`design-messaging.md` §9). The shipment machine
-takes over its reach milestones (the `compensable` guard, a status from a set
-of events).
-
-- The files: `git ls-files | grep -i echo`. What goes with them elsewhere is marked
-  `(6c)`: `rg "\(6c\)"` finds the ignores in `pyproject.toml` and the exemptions in
-  `tests/test_module_state.py`, `tests/row_order/test_row_order.py` and
-  `tests/flow/test_concurrent_workers.py`. Not marked: `mor.seed`, `mor.web.sandbox`,
-  `mor.web.webhooks`, `mor.messaging.consumers`, the `echo-flow` target of
-  `deploy/soak.toml`, `tests/test_coverage_ledger.py` and the `typed-ids` lines in
-  `AGENTS.md`.
-- The probe has a consumer named `echo` too (`mor.probe.flow`): it stays.
-- `shipment-flow` already lists "labelled: compensable" and "an extra label
-  cancelled", so check what is still missing before writing any for the hand-over.
+Done.
 
 ## 2. Accounts and capabilities
 
@@ -215,7 +204,7 @@ with the first vendor sandbox account, as `design-architecture.md` §6 says.
 ## 3. The fake carrier
 
 `mor.dev_vendors.carrier` grows from the rate call into a carrier, in the
-echo fake's shape (flavour in the path, state in `fake_vendor`, events
+other fakes' shape (flavour in the path, state in `fake_vendor`, events
 released only when told):
 
 ```
@@ -676,8 +665,7 @@ facts. Consumers: `shipment_create`, `carrier_book`,
 `shipment_tracking_start`, `carrier_poll`. `carrier_inbox_stored` and
 `carrier_event_unmatched` belong to the carrier account, the rest to the
 shipment. Ids are typed (`ShipmentId`, `CarrierRequestId`,
-`CarrierInboxId`, `CarrierEventId`), so the echo's `typed-ids` ignores go
-with it.
+`CarrierInboxId`, `CarrierEventId`).
 
 ## 9. Testing and fuzzing
 

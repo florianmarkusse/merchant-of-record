@@ -1,5 +1,5 @@
 """What every vendor inbox shares (docs/design-messaging.md §7): the PSP's,
-the bank's, the carrier's and the echo flow's.
+the bank's and the carrier's.
 
 Each inbox keeps a vendor's raw bytes before anything decodes them, unique
 per account and body hash, with the fact that starts its decoding. The
@@ -38,8 +38,6 @@ class UndecodableKind(StrEnum):
     CARRIER_NOTICE = "carrier_notice"
     CARRIER_EVENTS = "carrier_events"
     BANK_TRANSACTIONS = "bank_transactions"
-    ECHO_NOTICE = "echo_notice"  # echo's two go with the echo flow
-    ECHO_EVENTS = "echo_events"
 
 
 @dataclass(eq=False)

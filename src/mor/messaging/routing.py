@@ -10,13 +10,6 @@ class ConsumerName(StrEnum):
 
     PROBE_ECHO = "probe_echo"
     PROBE_FINISH = "probe_finish"
-    # Transitional, with the echo flow.
-    ECHO_SEND = "echo_send"
-    ECHO_INBOX_DECODE = "echo_inbox_decode"
-    ECHO_EVENT_APPLY = "echo_event_apply"
-    ECHO_TRACKING_START = "echo_tracking_start"
-    ECHO_POLL = "echo_poll"
-    ECHO_REPORT_FETCH = "echo_report_fetch"
     DUTY_RATE_ASK = "duty_rate_ask"
     SHIPPING_PRICE_ASK = "shipping_price_ask"
     QUOTE_WAIT_NOTIFY = "quote_wait_notify"
@@ -54,9 +47,6 @@ class ConsumerName(StrEnum):
 type LocalConsumer = Literal[
     ConsumerName.PROBE_ECHO,
     ConsumerName.PROBE_FINISH,
-    ConsumerName.ECHO_INBOX_DECODE,
-    ConsumerName.ECHO_EVENT_APPLY,
-    ConsumerName.ECHO_TRACKING_START,
     ConsumerName.QUOTE_WAIT_NOTIFY,
     ConsumerName.QUOTE_BUILD,
     ConsumerName.CHECKOUT_SESSION_EXPIRE,
@@ -77,9 +67,6 @@ type LocalConsumer = Literal[
     ConsumerName.SHIPMENT_TRACKING_START,
 ]
 type EffectConsumer = Literal[
-    ConsumerName.ECHO_SEND,
-    ConsumerName.ECHO_POLL,
-    ConsumerName.ECHO_REPORT_FETCH,
     ConsumerName.DUTY_RATE_ASK,
     ConsumerName.SHIPPING_PRICE_ASK,
     ConsumerName.PSP_PAYMENT_CREATE,
@@ -117,18 +104,6 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.PROBE_ECHO,)
         case MessageType.PROBE_ECHOED:
             return (ConsumerName.PROBE_FINISH,)
-        case MessageType.ECHO_JOB_REQUESTED:
-            return (ConsumerName.ECHO_SEND,)
-        case MessageType.ECHO_INBOX_STORED:
-            return (ConsumerName.ECHO_INBOX_DECODE,)
-        case MessageType.ECHO_VENDOR_EVENT_RECEIVED:
-            return (ConsumerName.ECHO_EVENT_APPLY,)
-        case MessageType.ECHO_JOB_ECHOED:
-            return (ConsumerName.ECHO_TRACKING_START,)
-        case MessageType.ECHO_POLL_DUE | MessageType.ECHO_EVENTS_WANTED:
-            return (ConsumerName.ECHO_POLL,)
-        case MessageType.ECHO_REPORT_DUE:
-            return (ConsumerName.ECHO_REPORT_FETCH,)
         case MessageType.DUTY_RATE_NEEDED:
             return (ConsumerName.DUTY_RATE_ASK,)
         case MessageType.SHIPPING_PRICE_NEEDED:
@@ -230,11 +205,7 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
         case MessageType.CARRIER_EVENT_RECEIVED:
             return (ConsumerName.SHIPMENT_EVENT_APPLY,)
         case (
-            MessageType.ECHO_JOB_REFUSED
-            | MessageType.ECHO_JOB_NEEDS_PERSON
-            | MessageType.ECHO_JOB_CONFIRMED
-            | MessageType.ECHO_JOB_ARCHIVED
-            | MessageType.DUTY_RATE_DISAGREED
+            MessageType.DUTY_RATE_DISAGREED
             # Records for now; payments (slice 5) and merchant webhooks
             # consume them.
             | MessageType.CHECKOUT_SESSION_CREATED
@@ -272,9 +243,6 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
         case (
             ConsumerName.PROBE_ECHO
             | ConsumerName.PROBE_FINISH
-            | ConsumerName.ECHO_INBOX_DECODE
-            | ConsumerName.ECHO_EVENT_APPLY
-            | ConsumerName.ECHO_TRACKING_START
             | ConsumerName.QUOTE_WAIT_NOTIFY
             | ConsumerName.QUOTE_BUILD
             | ConsumerName.CHECKOUT_SESSION_EXPIRE
@@ -296,10 +264,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
         ):
             return Local(consumer)
         case (
-            ConsumerName.ECHO_SEND
-            | ConsumerName.ECHO_POLL
-            | ConsumerName.ECHO_REPORT_FETCH
-            | ConsumerName.DUTY_RATE_ASK
+            ConsumerName.DUTY_RATE_ASK
             | ConsumerName.SHIPPING_PRICE_ASK
             | ConsumerName.PSP_PAYMENT_CREATE
             | ConsumerName.PSP_PAYMENT_CAPTURE

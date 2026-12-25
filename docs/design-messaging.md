@@ -236,8 +236,8 @@ client, the environment, the delivery and `now`.
 - **A call step that can make one of several calls says which**: create
   and capture either send or look up after a lost answer, so their call
   returns `CreateSent`, `CaptureSent` or `Looked`.
-- **Request rows**: one table per port (`echo_request`, the PSP's
-  attempt columns, later `carrier_request`), unique on (aggregate,
+- **Request rows**: one table per port (`carrier_request`, the PSP's
+  attempt columns), unique on (aggregate,
   operation, number), holding the idempotency key for good.
 - **The exceptions list is a state, not a table**: an aggregate in
   `needs_person` with its request still `sent`. A generic exceptions
@@ -345,44 +345,20 @@ probe_finish       ← probe_echoed:   lock probe, echoed → finished
 after its wait). Kept in the real migrations rather than as a test-only
 toy, so `mor_test` never has tables the migrations lack.
 
-## 9. The echo flow (transitional)
+## 9. Retired values
 
-A dev/test-only aggregate, `echo_job`, that proves the effect and inbound
-machinery against a fake "echo" vendor that stores a message and returns
-an id. It goes with the shipment slice, which exercises the same
-machinery; until then it is excluded from the ast-grep rules on tuple rows
-and on picking a provider by name.
+A flow that goes takes its tables and own enum types with it and leaves its
+values in `aggregate_type`, `consumer_name` and `message_type`: PostgreSQL cannot
+drop an enum value without rebuilding the type, and the outbox keeps the old facts.
 
-```
-echo_job: requested → echoed | refused | needs_person, and deduplicating
-echo_send (effect) ← echo_job_requested: send under the provider's guard;
-                     while deduplicating, one cancel per `Again` round
-inbound            echo_inbox_decode, echo_event_apply, echo_poll,
-                   echo_report_fetch, echo_tracking_start (all modes of §7)
-```
+- `mor.db.enums` lists such values as `retired`, so the schema test still holds
+  every type to the code. No StrEnum has them, so reading one raises.
+- So the migration that retires a consumer also closes its open deliveries, or
+  the worker fails on the first one it reads. Where a flow is live, they are
+  drained first instead.
 
-One provider per duplicate guard:
-
-| Provider | What the fake promises | After a `sent` with no result |
-|---|---|---|
-| `fake_keyed` (`vendor_constraint`) | a known `Idempotency-Key` returns the first answer, for good | send again with the same key |
-| `fake_cancellable` (`compensable`) | nothing on resend, but an echo can be cancelled | send again, then `deduplicating`: find every echo by our reference and cancel each extra one |
-| `fake_plain` (`none`) | nothing, no cancel | never resend; find by our reference: found → `echoed`, not found → `needs_person` |
-
-- Only a request sent more than once on a `compensable` vendor can have
-  left duplicates; such a send, answered or refused, moves the job to
-  `deduplicating`. A resend that is refused keeps an echo an earlier send
-  made.
-- The fake's `keyed` flavour replays a known key even when a `refuse`
-  fault is scripted: refusing a replay would break its own promise.
-- The fake (`mor/dev_vendors/echo.py`, routes under `/_fake/echo/{flavour}/…`)
-  keeps its state in the `fake_vendor` schema, releases events only when
-  told (`…/events/release`), and offers faults: a 500 before or after the
-  work, a timeout after the work, a refusal, a webhook sent twice or with
-  a bad signature.
-- Removing it means dropping its tables and leaving its values in the
-  shared enum types: PostgreSQL cannot drop an enum value without
-  rebuilding the type.
+The echo flow, which proved this machinery before the shipments ran on it, is the
+one retired so far (migration 0046).
 
 ## 10. Testing
 
@@ -398,8 +374,8 @@ One provider per duplicate guard:
   would. A crash helper waits until the server process is gone, because
   PostgreSQL frees the advisory lock a moment after the client closes;
   production needs no wait (a worker meeting the lock gets `busy`).
-- **Layer 2**: a state machine per flow (probe, echo, duty, shipping,
-  payment, settlement), drawing candidates from `find_candidates`, so
+- **Layer 2**: a state machine per flow (probe, duty, shipping,
+  payment, settlement, shipment), drawing candidates from `find_candidates`, so
   deliveries run in random order. Checks after every action: nothing
   raised outside a planted crash, every aggregate in a state the model
   allows, no advisory lock held, no milestone fact twice. After draining
@@ -407,8 +383,7 @@ One provider per duplicate guard:
   unhandled. The fuzzers' depth and reach milestones are in
   `design-architecture.md` §10.
 - **Layer 3** (`tests/flow/test_concurrent_workers.py`): worker tasks on
-  their own connections drain the echo jobs at once,
-  number invoices without a gap, and apply a webhook while a capture call
+  their own connections number invoices without a gap, and apply a webhook while a capture call
   is out. Concurrent runs of the whole flows (`tests/concurrent/`), for
   what serial orders cannot show (a missing lock, unlocked reads,
   deadlocks, a webhook during a step), are in `design-architecture.md`

@@ -11,7 +11,6 @@ shape changes, and `uv run python -m tests.messaging.fact_schemas`
 records a new version's.
 """
 
-import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -21,8 +20,6 @@ import msgspec
 from messaging_kit.codec import UndecodableFact, decode_payload
 
 from mor.carriers.port import ShipmentEventKind
-from mor.echo.port import EventKind
-from mor.echo.records import EchoEventSource
 from mor.ids import (
     BankAccountId,
     BankEntryId,
@@ -57,8 +54,6 @@ class AggregateType(StrEnum):
     """Matches the `aggregate_type` enum type."""
 
     PROBE = "probe"
-    ECHO_JOB = "echo_job"  # transitional, with the echo flow
-    ECHO_ACCOUNT = "echo_account"  # transitional, with the echo flow
     DUTY_LOOKUP = "duty_lookup"
     SHIPPING_PRICE_LOOKUP = "shipping_price_lookup"
     CHECKOUT_SESSION = "checkout_session"
@@ -77,18 +72,6 @@ class MessageType(StrEnum):
 
     PROBE_STARTED = "probe_started"
     PROBE_ECHOED = "probe_echoed"
-    # Transitional, with the echo flow (docs/design-messaging.md §9).
-    ECHO_JOB_REQUESTED = "echo_job_requested"
-    ECHO_JOB_ECHOED = "echo_job_echoed"
-    ECHO_JOB_REFUSED = "echo_job_refused"
-    ECHO_JOB_NEEDS_PERSON = "echo_job_needs_person"
-    ECHO_INBOX_STORED = "echo_inbox_stored"
-    ECHO_VENDOR_EVENT_RECEIVED = "echo_vendor_event_received"
-    ECHO_JOB_CONFIRMED = "echo_job_confirmed"
-    ECHO_JOB_ARCHIVED = "echo_job_archived"
-    ECHO_POLL_DUE = "echo_poll_due"
-    ECHO_EVENTS_WANTED = "echo_events_wanted"
-    ECHO_REPORT_DUE = "echo_report_due"
     DUTY_RATE_NEEDED = "duty_rate_needed"
     DUTY_RATE_FOUND = "duty_rate_found"
     DUTY_RATE_UNKNOWN_CODE = "duty_rate_unknown_code"
@@ -160,8 +143,6 @@ type AggregateId = (
     | BankAccountId
     | ShipmentId
     | CarrierAccountId
-    # The echo flow's job and account ids: transitional, with the echo flow.
-    | uuid.UUID
 )
 
 
@@ -183,109 +164,6 @@ class ProbeEchoedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     schema_version: ClassVar[int] = 1
 
     probe_id: ProbeId
-
-
-class EchoJobRequestedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    message_type: ClassVar[MessageType] = MessageType.ECHO_JOB_REQUESTED
-    schema_version: ClassVar[int] = 1
-
-    echo_job_id: uuid.UUID
-
-
-class EchoJobEchoedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    message_type: ClassVar[MessageType] = MessageType.ECHO_JOB_ECHOED
-    schema_version: ClassVar[int] = 1
-
-    echo_job_id: uuid.UUID
-    vendor_echo_id: str
-
-
-class EchoJobRefusedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    message_type: ClassVar[MessageType] = MessageType.ECHO_JOB_REFUSED
-    schema_version: ClassVar[int] = 1
-
-    echo_job_id: uuid.UUID
-    reason: str
-
-
-class EchoJobNeedsPersonV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """A send whose answer was lost, on a vendor that promises nothing about
-    a resend, and the vendor does not know it: a person decides."""
-
-    message_type: ClassVar[MessageType] = MessageType.ECHO_JOB_NEEDS_PERSON
-    schema_version: ClassVar[int] = 1
-
-    echo_job_id: uuid.UUID
-
-
-class EchoInboxStoredV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """Raw bytes from the vendor (a webhook, a page, a file) were stored,
-    not yet decoded."""
-
-    message_type: ClassVar[MessageType] = MessageType.ECHO_INBOX_STORED
-    schema_version: ClassVar[int] = 1
-
-    account_id: uuid.UUID
-    inbox_id: uuid.UUID
-
-
-class EchoVendorEventReceivedV1(
-    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
-):
-    """One event about a job: decoded from the vendor's bytes (`inbox_id`
-    set), or recorded by hand (`manual`, the person is the fact's actor)."""
-
-    message_type: ClassVar[MessageType] = MessageType.ECHO_VENDOR_EVENT_RECEIVED
-    schema_version: ClassVar[int] = 1
-
-    echo_job_id: uuid.UUID
-    vendor_event_id: str
-    kind: EventKind
-    occurred_at: datetime
-    source: EchoEventSource
-    inbox_id: uuid.UUID | None
-
-
-class EchoJobConfirmedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    message_type: ClassVar[MessageType] = MessageType.ECHO_JOB_CONFIRMED
-    schema_version: ClassVar[int] = 1
-
-    echo_job_id: uuid.UUID
-
-
-class EchoJobArchivedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    message_type: ClassVar[MessageType] = MessageType.ECHO_JOB_ARCHIVED
-    schema_version: ClassVar[int] = 1
-
-    echo_job_id: uuid.UUID
-
-
-class EchoPollDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """Scheduled: the time to poll a job's events came. Whether a poll is
-    still wanted is decided under the job's lock."""
-
-    message_type: ClassVar[MessageType] = MessageType.ECHO_POLL_DUE
-    schema_version: ClassVar[int] = 1
-
-    echo_job_id: uuid.UUID
-
-
-class EchoEventsWantedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """A thin webhook said the job has news, without saying what."""
-
-    message_type: ClassVar[MessageType] = MessageType.ECHO_EVENTS_WANTED
-    schema_version: ClassVar[int] = 1
-
-    echo_job_id: uuid.UUID
-
-
-class EchoReportDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """Scheduled: the time to look for new report files of an account."""
-
-    message_type: ClassVar[MessageType] = MessageType.ECHO_REPORT_DUE
-    schema_version: ClassVar[int] = 1
-
-    account_id: uuid.UUID
 
 
 class DutyRateNeededV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -895,17 +773,6 @@ class ShipmentLostV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 type Fact = (
     ProbeStartedV1
     | ProbeEchoedV1
-    | EchoJobRequestedV1
-    | EchoJobEchoedV1
-    | EchoJobRefusedV1
-    | EchoJobNeedsPersonV1
-    | EchoInboxStoredV1
-    | EchoVendorEventReceivedV1
-    | EchoJobConfirmedV1
-    | EchoJobArchivedV1
-    | EchoPollDueV1
-    | EchoEventsWantedV1
-    | EchoReportDueV1
     | DutyRateNeededV1
     | DutyRateFoundV1
     | DutyRateUnknownCodeV1
@@ -973,23 +840,6 @@ def aggregate_of(fact: Fact) -> Aggregate:
     match fact:
         case ProbeStartedV1(probe_id=probe_id) | ProbeEchoedV1(probe_id=probe_id):
             return Aggregate(AggregateType.PROBE, probe_id)
-        case (
-            EchoJobRequestedV1(echo_job_id=job_id)
-            | EchoJobEchoedV1(echo_job_id=job_id)
-            | EchoJobRefusedV1(echo_job_id=job_id)
-            | EchoJobNeedsPersonV1(echo_job_id=job_id)
-            | EchoVendorEventReceivedV1(echo_job_id=job_id)
-            | EchoJobConfirmedV1(echo_job_id=job_id)
-            | EchoJobArchivedV1(echo_job_id=job_id)
-            | EchoPollDueV1(echo_job_id=job_id)
-            | EchoEventsWantedV1(echo_job_id=job_id)
-        ):
-            return Aggregate(AggregateType.ECHO_JOB, job_id)
-        case (
-            EchoInboxStoredV1(account_id=account_id)
-            | EchoReportDueV1(account_id=account_id)
-        ):
-            return Aggregate(AggregateType.ECHO_ACCOUNT, account_id)
         case (
             DutyRateNeededV1(duty_lookup_id=lookup_id)
             | DutyRateFoundV1(duty_lookup_id=lookup_id)
@@ -1092,28 +942,6 @@ def decode(
             decoded = decode_payload(payload, ProbeStartedV1)
         case MessageType.PROBE_ECHOED:
             decoded = decode_payload(payload, ProbeEchoedV1)
-        case MessageType.ECHO_JOB_REQUESTED:
-            decoded = decode_payload(payload, EchoJobRequestedV1)
-        case MessageType.ECHO_JOB_ECHOED:
-            decoded = decode_payload(payload, EchoJobEchoedV1)
-        case MessageType.ECHO_JOB_REFUSED:
-            decoded = decode_payload(payload, EchoJobRefusedV1)
-        case MessageType.ECHO_JOB_NEEDS_PERSON:
-            decoded = decode_payload(payload, EchoJobNeedsPersonV1)
-        case MessageType.ECHO_INBOX_STORED:
-            decoded = decode_payload(payload, EchoInboxStoredV1)
-        case MessageType.ECHO_VENDOR_EVENT_RECEIVED:
-            decoded = decode_payload(payload, EchoVendorEventReceivedV1)
-        case MessageType.ECHO_JOB_CONFIRMED:
-            decoded = decode_payload(payload, EchoJobConfirmedV1)
-        case MessageType.ECHO_JOB_ARCHIVED:
-            decoded = decode_payload(payload, EchoJobArchivedV1)
-        case MessageType.ECHO_POLL_DUE:
-            decoded = decode_payload(payload, EchoPollDueV1)
-        case MessageType.ECHO_EVENTS_WANTED:
-            decoded = decode_payload(payload, EchoEventsWantedV1)
-        case MessageType.ECHO_REPORT_DUE:
-            decoded = decode_payload(payload, EchoReportDueV1)
         case MessageType.DUTY_RATE_NEEDED:
             decoded = decode_payload(payload, DutyRateNeededV1)
         case MessageType.DUTY_RATE_FOUND:

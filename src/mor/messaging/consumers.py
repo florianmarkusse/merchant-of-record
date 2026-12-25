@@ -21,10 +21,6 @@ import mor.bank.matching
 import mor.carriers.prices
 import mor.checkout.flow
 import mor.duties.lookups
-import mor.echo.flow
-import mor.echo.inbound
-import mor.echo.reports
-import mor.echo.tracking
 import mor.invoices.store
 import mor.orders.flow
 import mor.payments.flow
@@ -52,13 +48,6 @@ from mor.messaging.facts import (
     DutyRateNeededV1,
     DutyRateNeedsPersonV1,
     DutyRateUnknownCodeV1,
-    EchoEventsWantedV1,
-    EchoInboxStoredV1,
-    EchoJobEchoedV1,
-    EchoJobRequestedV1,
-    EchoPollDueV1,
-    EchoReportDueV1,
-    EchoVendorEventReceivedV1,
     Fact,
     OrderPaidV1,
     PaymentAttemptCreatedV1,
@@ -222,35 +211,6 @@ async def run_effect(
                 call=mor.shipments.polling.fetch_page,
                 complete=mor.shipments.polling.complete_poll,
             )
-        # Transitional, with the echo flow (docs/design-messaging.md §9).
-        case ConsumerName.ECHO_SEND:
-            job_id = expect(fact, EchoJobRequestedV1).echo_job_id
-            return await run_steps(
-                run,
-                job_id,
-                prepare=mor.echo.flow.prepare,
-                call=mor.echo.flow.call,
-                complete=mor.echo.flow.complete,
-            )
-        case ConsumerName.ECHO_POLL:
-            if not isinstance(fact, EchoPollDueV1 | EchoEventsWantedV1):
-                raise WrongFact(expected="echo_poll", actual=fact)
-            return await run_steps(
-                run,
-                fact,
-                prepare=mor.echo.tracking.prepare_poll,
-                call=mor.echo.tracking.call_poll,
-                complete=mor.echo.tracking.complete_poll,
-            )
-        case ConsumerName.ECHO_REPORT_FETCH:
-            account_id = expect(fact, EchoReportDueV1).account_id
-            return await run_steps(
-                run,
-                account_id,
-                prepare=mor.echo.reports.prepare_reports,
-                call=mor.echo.reports.call_reports,
-                complete=mor.echo.reports.complete_reports,
-            )
 
 
 async def run_local(
@@ -274,23 +234,6 @@ async def run_local(
             probe_id = expect(fact, ProbeEchoedV1).probe_id
             probe = await mor.probe.flow.lock_probe(conn, probe_id)
             return await mor.probe.flow.finish(conn, probe, now)
-        case ConsumerName.ECHO_INBOX_DECODE:
-            # Locks nothing: reads its inbox row, which never changes; each
-            # event's fact goes to a consumer that locks its job.
-            stored_echo = expect(fact, EchoInboxStoredV1)
-            return await mor.echo.inbound.decode_inbox(conn, stored_echo, now, rng)
-        case ConsumerName.ECHO_EVENT_APPLY:
-            echo_event = expect(fact, EchoVendorEventReceivedV1)
-            status = await mor.echo.inbound.lock_job_status(
-                conn, echo_event.echo_job_id
-            )
-            return await mor.echo.inbound.apply_event(
-                conn, status, echo_event, now, rng
-            )
-        case ConsumerName.ECHO_TRACKING_START:
-            job_id = expect(fact, EchoJobEchoedV1).echo_job_id
-            job = await mor.echo.tracking.lock_tracked_job(conn, job_id)
-            return await mor.echo.tracking.start_tracking(conn, job, now, rng)
         case ConsumerName.QUOTE_WAIT_NOTIFY:
             # Locks nothing: it only appends a fact per waiting session,
             # which that session's own consumer decides under its lock.

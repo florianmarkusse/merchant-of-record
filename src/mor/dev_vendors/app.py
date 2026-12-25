@@ -12,7 +12,6 @@ from starlette.routing import BaseRoute
 import mor.dev_vendors.bank
 import mor.dev_vendors.carrier
 import mor.dev_vendors.duty
-import mor.dev_vendors.echo
 import mor.dev_vendors.psp
 from mor.dev_vendors.hang import Hang
 
@@ -29,10 +28,8 @@ def make_app(
     call's log);
     tests share theirs with it. `hang` is how a vendor never answers
     (`mor.dev_vendors.hang`). `open_connection` is how a fake opens its
-    connection (`mor.dev_vendors.connection`); echo's opens its own until it goes
-    (6c)."""
+    connection (`mor.dev_vendors.connection`)."""
     routes: list[BaseRoute] = []
-    routes.extend(mor.dev_vendors.echo.make_app(database_url, outgoing, hang).routes)
     routes.extend(
         mor.dev_vendors.duty.make_app(database_url, open_connection, clock, hang).routes
     )
