@@ -5,12 +5,12 @@ document), in order. One step per session.
 
 ## Where this stands
 
-Step 1 is built: the fake cuts invoices and `mor.carriers.registry.decode_invoices`
-reads them. Nothing of ours stores or books one yet. **Next: step 2.** No
-decision is open.
+Steps 1 and 2 are built: a file uploaded on `/staff/carrier-invoices` is stored,
+read by `carrier_invoice_decode` and booked whole as owed. No line is matched yet,
+so all of it sits in `carrier_suspense`. **Next: step 3.** No decision is open.
 
-Before step 2, look at the first nightly soak on `53601c0` or later
-(`docs/README.md`, "To check first"): steps 2 and 5 build on the shipment
+Before step 3, look at the first nightly soak on `53601c0` or later
+(`docs/README.md`, "To check first"): steps 3 and 5 build on the shipment
 fuzzers.
 
 ## How a step is done
@@ -46,35 +46,23 @@ Done.
 
 Tier: heavy — a money flow with new tables.
 
-- `registry.decode_invoices(account, body)` gives every invoice of a file, or
-  `UndecodableBody`. Two decoded invoices compare with `==`, which tells the same
-  invoice from other content; the comparison with a stored one needs every field
-  of the records kept. `total_gap` says whether a total adds up: exact, so the
-  stated total is stored as a fraction. Once the page uses it, its line in
-  `vulture_whitelist.py` goes.
-- Our tables are `carrier_invoice…`; the fake's are `fake_vendor.carrier_bill…`.
-- A line can have no charges, or charges that sum to zero: no entry then.
-- `carrier_invoice_inbox`, `carrier_invoice`, `carrier_invoice_line`,
-  `carrier_invoice_charge`, `carrier_invoice_conflict` (§3), on the shape shared
-  in `mor.vendor_inbox`.
-- The account kind `carrier_suspense`, and the entry per invoice (§4).
-- `/staff/carrier-invoices` with the upload and the list of invoices and
-  conflicts. `mor.web.forms.read_form` reads URL-encoded forms only: an upload
-  is multipart, read by Starlette with `python-multipart`, which the shared list
-  allows and this project does not have yet (`uv add`). Give the upload a size
-  limit and keep the `same_origin` guard.
-- `carrier_invoice_line_received` is sent, with no consumer until step 3.
-- The fake's download holds one invoice. A file with two is made in the test, as
-  `tests/carriers/test_carrier_invoice_properties.py` does; cuts and faults are
-  driven as in `tests/dev_vendors/test_carrier_invoices_fake.py`.
-- Tests: the same file twice, two files with one invoice, the same number with
-  other content, a total that does not add up, a credit note, an unreadable file
-  storing nothing.
+`mor.carrier_invoices` holds the inbox and decoder (`inbound`), the entry
+(`entries`) and what the page lists (`review`); the page is
+`mor.web.staff_carrier_invoices`. The tests' setup, with cuts at the fake and files
+made by hand, is `tests/carrier_invoices/support.py`.
+
+Done.
 
 ### 3. Match a line and clear what we held
 
 Tier: heavy — concurrency and money.
 
+- `carrier_invoice_line_received` names the account and the line, and has no
+  consumer yet (`consumers_for`). A line read before this step has no delivery, so
+  the migration appends one for each, or such a line is never matched.
+- A line can have no charges, or charges that sum to zero: no entry then.
+- `carrier_invoice_line` has no index on `tracking_number` yet; the match from
+  the label's side needs one.
 - `carrier_invoice_line_match`, a consumer of `carrier_invoice_line_received` and
   `shipment_label_booked`, under the shipment lock; the clearing rows with their
   unique index; the entry per line at the quote's rate (§5).
@@ -107,6 +95,10 @@ Tier: heavy — entries on a merchant's balance.
 
 Tier: heavy — a flow machine and a concurrent run.
 
+- `UNFUZZED` in `tests/test_coverage_ledger.py` lists the flows built without a
+  fuzzer: each moves to `FUZZED`, and the list goes.
+- Two files with the same invoices in another order deadlock when the decoder
+  drops its sort by number: one more bug to plant.
 - `carrier-invoice-flow` and `carrier-invoice-runs` with the invariants of §9,
   each with a milestone floor and a soak target, the flow with a replay target
   too.

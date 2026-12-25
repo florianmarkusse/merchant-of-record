@@ -66,6 +66,10 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 - Two steps at once in a test of their own go through `tests/races.py`:
   `run_race` (the scheduler) for steps that open connections, `second_waits`
   for steps that take one.
+- Full checks stopped halfway can leave a backend paused in a worker's database
+  (`mor_test_gw8`, state `T` in `ps`), and a single run then hangs on `DROP
+  DATABASE`: it resumes only its own database's. `kill -CONT` that backend, once
+  its parent is this checkout's cluster (`.pgtest/postmaster.pid`).
 - The test cluster reports no deadlock of its own: a test that is not on the
   scheduler and deadlocks hangs.
 - A fuzzer's clock starts at `tests.run_clock.RUN_START` and
