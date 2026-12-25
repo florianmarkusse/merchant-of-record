@@ -84,9 +84,10 @@ may be while it is in use; `uv run soak install` sets it up):
   for the pure properties. Each gets an example budget (`SOAK_EXAMPLES`,
   read by the soak profile) sized from a measured run (the file's
   comment has the figures), stops at its first failure, and has a time
-  limit only as a guard against a hang. Ending a target by its time
-  limit instead lost failures pytest had already found, and a Ctrl-C did
-  not reliably stop the fuzzers.
+  limit only as a guard against a hang, at about twice its measured time.
+  A target past its guard is killed with every process it started, or it
+  would keep the run lock from the next one. Ending a target by its time
+  limit instead lost failures pytest had already found.
 - The targets are read from the tested commit's copy of `soak.toml`, not
   from the working tree's, so a target for an uncommitted test file
   cannot break a run against `main`.

@@ -1,23 +1,22 @@
 # Nightly soak configuration (fuzz_check.soak_runner).
 #
-# Budgets measured on the laptop:
-# - echo-flow, probe-flow (17-Nov-2026): ~30m, ~10m
-# - duty-flow, shipping-price-flow (19-Nov-2026): ~0.11 s/example (~18m each)
-# - quote-flow (19-Nov-2026): ~0.17 s/example (~17m)
-# - payment-flow, order-flow (23-Dec-2026): ~0.26 s, ~0.36 s/example (~26m, ~36m)
-# - settlement-flow (23-Dec-2026): ~0.43 s/example (~43m, guard 60m)
-# - shipment-flow (24-Dec-2026): ~0.4 s/example (~27m)
-# - shipment-runs (24-Dec-2026): ~2.6 s/run (~22m), estimated: 1.27 times the
-#   run without polling beside it on a busy machine
-# - settlement-runs (23-Dec-2026): ~2.6 s/run (~22m), estimated: 1.27 times a
-#   shipment run beside it on a busy machine
-# - payment-runs (23-Dec-2026): ~1.3 s/run (~11m), estimated: 0.8 times a
-#   settlement run beside it on a busy machine
-# - order-runs (23-Dec-2026): ~10 s/run on a machine at 2.5 times its load; ~1.5 s
-#   (~13m) estimated for a quiet one, from its steps beside a settlement run's
-# - probe-runs (22-Dec-2026): ~0.14 s/example (~7m)
+# Budgets measured on the laptop. A state machine draws each example by itself
+# (fuzz_check.independent), so none is small and time grows with the count. Those
+# of 25-Dec-2026 are from samples of 20 to 200 examples with five targets side by
+# side, so a night should be quicker; each guard is about twice the estimate, as
+# one that is hit loses the target and finds no bug.
+# - echo-flow (25-Dec-2026): ~0.42 s/example (42m, beside other soaks)
+# - probe-flow (25-Dec-2026, alone): ~0.19 s/example (~26m)
+# - duty-flow, shipping-price-flow (25-Dec-2026): ~0.33 s, ~0.38 s/example (~54m, ~64m)
+# - quote-flow (25-Dec-2026): ~0.5 s/example (~50m)
+# - payment-flow, order-flow (25-Dec-2026): ~0.48 s, ~0.63 s/example (~48m, ~63m)
+# - settlement-flow (25-Dec-2026): ~0.84 s/example (~84m)
+# - shipment-flow (25-Dec-2026): ~0.83 s/example (~55m)
+# - shipment-runs, settlement-runs (25-Dec-2026): ~4.3 s, ~3.5 s/run (~36m, ~29m)
+# - payment-runs, order-runs (25-Dec-2026): ~2.2 s, ~2.5 s/run (~18m, ~21m)
+# - probe-runs (25-Dec-2026): ~0.14 s/example (~7m)
 # - browser-smoke (25-Nov-2026): ~15 s (no Hypothesis; budget unused)
-# - properties (27-Nov-2026, 01-Dec-2026): ~30m beside other soaks (guard 45m)
+# - properties (25-Dec-2026): ~22 ms for each example of all its tests (~36m)
 # - replay targets (01-Dec-2026): 50 examples took 26-54 s (~3m per target at 100x2)
 #
 # Every test file using Hypothesis must be in a target, and every state machine
@@ -37,55 +36,55 @@ paths = ["tests/flow/test_echo_flow_fuzz.py"]
 [[targets]]
 name = "probe-flow"
 examples = 8000
-guard_minutes = 30
+guard_minutes = 60
 paths = ["tests/flow/test_probe_flow.py"]
 
 [[targets]]
 name = "duty-flow"
 examples = 10000
-guard_minutes = 45
+guard_minutes = 90
 paths = ["tests/flow/test_duty_lookup_fuzz.py"]
 
 [[targets]]
 name = "shipping-price-flow"
 examples = 10000
-guard_minutes = 45
+guard_minutes = 105
 paths = ["tests/flow/test_shipping_price_fuzz.py"]
 
 [[targets]]
 name = "quote-flow"
 examples = 6000
-guard_minutes = 45
+guard_minutes = 90
 paths = ["tests/flow/test_quote_flow_fuzz.py"]
 
 [[targets]]
 name = "payment-flow"
 examples = 6000
-guard_minutes = 45
+guard_minutes = 90
 paths = ["tests/flow/test_payment_flow_fuzz.py"]
 
 [[targets]]
 name = "order-flow"
 examples = 6000
-guard_minutes = 45
+guard_minutes = 120
 paths = ["tests/flow/test_order_flow_fuzz.py"]
 
 [[targets]]
 name = "settlement-flow"
 examples = 6000
-guard_minutes = 60
+guard_minutes = 150
 paths = ["tests/flow/test_settlement_flow_fuzz.py"]
 
 [[targets]]
 name = "shipment-flow"
 examples = 4000
-guard_minutes = 40
+guard_minutes = 105
 paths = ["tests/flow/test_shipment_flow_fuzz.py"]
 
 [[targets]]
 name = "shipment-runs"
 examples = 500
-guard_minutes = 40
+guard_minutes = 75
 paths = ["tests/concurrent/test_shipment_runs.py"]
 
 [[targets]]
@@ -121,7 +120,7 @@ paths = ["tests_browser"]
 [[targets]]
 name = "properties"
 examples = 100000
-guard_minutes = 45
+guard_minutes = 75
 paths = [
     "tests/money",
     "tests/echo/test_events.py",
