@@ -10,6 +10,7 @@ from mor.carriers.port import (
     BookResult,
     CancelResult,
     CarrierEvent,
+    CarrierInvoice,
     FetchResult,
     FindResult,
     QuoteRateResult,
@@ -114,3 +115,12 @@ def decode_thin_webhook(
     match account.provider:
         case CarrierProvider.FAKE:
             return dev_client.decode_thin_webhook(body)
+
+
+def decode_invoices(
+    account: CarrierAccount, body: bytes
+) -> tuple[CarrierInvoice, ...] | UndecodableBody:
+    """Every invoice in a file the carrier hands out, in the file's order."""
+    match account.provider:
+        case CarrierProvider.FAKE:
+            return dev_client.decode_invoices(body)

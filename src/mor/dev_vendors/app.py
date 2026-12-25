@@ -11,6 +11,7 @@ from starlette.routing import BaseRoute
 
 import mor.dev_vendors.bank
 import mor.dev_vendors.carrier
+import mor.dev_vendors.carrier_invoices
 import mor.dev_vendors.duty
 import mor.dev_vendors.psp
 from mor.dev_vendors.hang import Hang
@@ -36,6 +37,11 @@ def make_app(
     routes.extend(
         mor.dev_vendors.carrier.make_app(
             database_url, open_connection, outgoing, clock, hang
+        ).routes
+    )
+    routes.extend(
+        mor.dev_vendors.carrier_invoices.make_app(
+            database_url, open_connection, clock
         ).routes
     )
     routes.extend(

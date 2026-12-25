@@ -2,7 +2,9 @@
 4c-2); booking a label: `book`, `find_by_reference` and `cancel`
 (docs/design-shipments.md §6); and tracking: what a carrier's webhook or
 tracking page says, decoded into our events (docs/design-shipments.md §7).
-Our records and result unions, no carrier words.
+Last, what it bills: an invoice's lines and their charges
+(docs/design-carrier-invoices.md §3). Our records and result unions, no
+carrier words.
 
 A carrier's rate call (DHL Express `/mydhlapi/rates`, FedEx
 `rate/v1/rates/quotes`) takes the service, origin, destination and a
@@ -15,21 +17,25 @@ as the idempotency key where the carrier keeps one (`book_guard`).
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
+from fractions import Fraction
 
 from mor.carriers.records import Parcel, PricePart
 from mor.ids import (
+    CarrierChargeCode,
     CarrierEventId,
     CarrierIdempotencyKey,
+    CarrierInvoiceNo,
     CountryCode,
     ExportDeclarationNo,
     HsCode,
     ServiceCode,
     TrackingNumber,
 )
-from mor.money.amount import Money
+from mor.money.amount import MAX_MINOR, Money
 from mor.money.currency import Currency
+from mor.money.rounding import RoundingMode, round_fraction
 from mor.vendor_failures import (
     CallFailure,
     OutcomeUnknown,
@@ -236,3 +242,105 @@ class ThinNotice:
 
     carrier_event_id: CarrierEventId
     tracking_number: TrackingNumber
+
+
+# --- what it bills ----------------------------------------------------------
+
+
+class ChargeGroup(StrEnum):
+    """What a charge is for, in our words. Each provider module maps its
+    carrier's codes onto these; a code it does not know is `other`, kept with
+    the carrier's own code."""
+
+    CARRIAGE = "carriage"  # freight, fuel, surcharges
+    DUTY_PAID_FEE = "duty_paid_fee"  # the carrier's fee for paying duties
+    BORDER = "border"  # duty, import tax, customs fees
+    OTHER = "other"
+
+
+# A carrier may count finer than we do (hundredths of a dong): each charge is
+# rounded once, by this mode, and its exact amount kept.
+CHARGE_ROUNDING = RoundingMode.HALF_EVEN
+
+
+@dataclass(frozen=True, kw_only=True)
+class CarrierCharge:
+    """One charge of a line, in its invoice's currency, made by
+    `carrier_charge`. A credit is negative."""
+
+    group: ChargeGroup
+    charge_code: CarrierChargeCode
+    name: str  # as the carrier names it
+    exact: Fraction  # the amount, tax included, in our minor units
+    amount_minor: int  # `exact`, rounded
+    tax_minor: int  # the part of it that is tax on the carrier's service
+
+
+@dataclass(frozen=True, kw_only=True)
+class CarrierInvoiceLine:
+    """A line is named by its place on its invoice, from 1: carriers give it
+    no id."""
+
+    line_no: int
+    tracking_number: TrackingNumber | None  # None: billed for no parcel
+    billed_weight_g: int | None
+    description: str
+    charges: tuple[CarrierCharge, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class CarrierInvoice:
+    """`stated_total` is what the carrier says it all comes to, exact, in our
+    minor units; `total_gap` compares it with the lines."""
+
+    vendor_invoice_no: CarrierInvoiceNo
+    original_invoice_no: CarrierInvoiceNo | None  # the one it corrects
+    currency: Currency
+    stated_total: Fraction
+    invoiced_on: date
+    due_on: date
+    lines: tuple[CarrierInvoiceLine, ...]
+
+
+def carrier_charge(
+    group: ChargeGroup,
+    charge_code: CarrierChargeCode,
+    name: str,
+    exact: Fraction,
+    exact_tax: Fraction,
+) -> CarrierCharge:
+    return CarrierCharge(
+        group=group,
+        charge_code=charge_code,
+        name=name,
+        exact=exact,
+        amount_minor=round_fraction(exact, CHARGE_ROUNDING),
+        tax_minor=round_fraction(exact_tax, CHARGE_ROUNDING),
+    )
+
+
+def carrier_invoice(bill: CarrierInvoice) -> CarrierInvoice | UndecodableBody:
+    """A decoded invoice, refused if it has no line or comes to more than we
+    can store, however its amounts are summed: every provider module ends its
+    decoding here. A total that is not the sum of its lines is no reason to
+    refuse it."""
+    if not bill.lines:
+        return UndecodableBody(f"invoice {bill.vendor_invoice_no!r} has no line")
+    size = Fraction(0)
+    for line in bill.lines:
+        for charge in line.charges:
+            size += abs(charge.amount_minor) + abs(charge.tax_minor)
+    if max(size, abs(bill.stated_total)) > MAX_MINOR:
+        return UndecodableBody(f"invoice {bill.vendor_invoice_no!r} is too large")
+    return bill
+
+
+def total_gap(bill: CarrierInvoice) -> Fraction:
+    """The stated total less the lines' exact sum, in our minor units: not
+    zero, and a person has to look. Never the rounded sum, which may differ
+    from a correct total by our rounding alone."""
+    gap = bill.stated_total
+    for line in bill.lines:
+        for charge in line.charges:
+            gap -= charge.exact
+    return gap

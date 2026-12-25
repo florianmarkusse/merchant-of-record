@@ -51,6 +51,7 @@ _.create_app
 _.set_price_rule  # carriers.prices
 _.subtract  # money.amount
 _.divide  # money.rounding
+_.total_gap  # carriers.port: goes once the invoice page shows it
 _.retired  # db.enums: labels tests/db/test_schema.py holds the types to
 
 # Fields of Candidate (mor.messaging.delivery) satisfying

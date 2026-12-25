@@ -135,6 +135,10 @@ TrackingNumber = NewType("TrackingNumber", str)
 ExportDeclarationNo = NewType("ExportDeclarationNo", str)
 CarrierEventId = NewType("CarrierEventId", str)
 
+# What the carrier's invoices call themselves and what they charge for
+CarrierInvoiceNo = NewType("CarrierInvoiceNo", str)
+CarrierChargeCode = NewType("CarrierChargeCode", str)  # `FF`, a fuel surcharge
+
 # The bank's id for an entry it shows
 BankTransactionId = NewType("BankTransactionId", str)
 

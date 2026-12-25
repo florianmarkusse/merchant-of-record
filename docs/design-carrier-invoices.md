@@ -1,6 +1,7 @@
 # Carrier invoices: import, matching and differences (slice 7)
 
-Status: decided, not built yet; the steps are in `plan-carrier-invoices.md`.
+Status: decided. Built: the fake's invoices (§8) and reading a file into our
+records (§3). The other steps are in `plan-carrier-invoices.md`.
 
 ## 1. What this covers
 
@@ -29,7 +30,9 @@ Read 25-Dec-2026:
   `Weight Charge`, and up to 9 (transport) or 11 (customs) extra charges
   (`XC1 Code`, `XC1 Name`, `XC1 Charge`, `XC1 Tax`, …). There is no id per
   line. One file can hold several invoices. The published samples hold the
-  header row only, so how a credit note looks is not known.
+  header row only, so how a credit note looks is not known. The customer can
+  leave columns out of the transport file and move them, so it is read by
+  column name.
 - **ShipX** (draft contract, Art. 5.2) invoices every Tuesday, payable in 7
   days, in VND. The file's format, and whether duties are on the same
   invoice, is not known (CON-3, open). Freight complaints must be made within
@@ -74,19 +77,24 @@ shipment_label_booked         ┴▶ carrier_invoice_line_match (local,
   invoice is corrected by a new one.
 - **A total that is not the sum of its lines** is shown on the invoice with the
   difference. The lines are booked, as they say what is owed for what.
-- The provider module turns the carrier's columns into our records. Amounts
-  finer than our unit are rounded half-even at import, per charge, with the
-  exact value kept, as for a PSP's fee.
+- The provider module turns the carrier's columns into our records
+  (`decode_invoices`). Amounts finer than our unit are rounded half-even at
+  import, per charge, with the exact value kept, as for a PSP's fee. So the
+  stated total is kept exact too, and compared with the lines' exact sum:
+  against the rounded one, a correct invoice would seem not to add up.
+- **A row whose charges do not come to the row's own total** has an amount in a
+  column we do not read. The file is refused, never booked short.
 
 ```
 carrier_invoice         id, account_id, vendor_invoice_no,
-                        original_invoice_no, currency, stated_total_minor,
-                        invoiced_on, due_on, inbox_id, recorded_at
+                        original_invoice_no, currency, stated total as an
+                        exact numerator and denominator, invoiced_on,
+                        due_on, inbox_id, recorded_at
                         UNIQUE (account_id, vendor_invoice_no)
 carrier_invoice_line    id, invoice_id, line_no, tracking_number (may be
                         empty), billed_weight_g, description
                         UNIQUE (invoice_id, line_no)
-carrier_invoice_charge  line_id, charge_no, group, vendor_code, vendor_name,
+carrier_invoice_charge  line_id, charge_no, group, charge_code, name,
                         amount_minor, exact numerator and denominator,
                         rounding, tax_minor
 ```
@@ -215,7 +223,9 @@ prices from its own rows. Scripted per cut: a heavier measured weight, a
 surcharge we did not list, a higher duty, a label nobody made, a line without a
 label, an unknown charge code, a cancelled label billed, a second bill for a
 shipment, a credit note, a total that does not add up, an old number with other
-content. The sandbox page cuts one and hands over the file to upload.
+content. What it assumes of a real file (row types, signs, dates, how a row
+adds up) is in the docstring of `mor.dev_vendors.carrier_invoices`. The sandbox
+page cuts one and hands over the file to upload.
 
 ## 9. Testing
 

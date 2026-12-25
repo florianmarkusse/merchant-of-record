@@ -6,8 +6,9 @@ message: >-
   name (DutyVendorName), a goods category (GoodsCategory), a rate card
   (RateCardCode) and its zone (ZoneCode), an invoice series
   (InvoiceSeriesCode) and its entity (EntityCode), an id as the API shows it
-  (Public…Id). Annotate it with that type, given where the value is made or
-  parsed; name text not checked yet for what it is (`raw_category`,
+  (Public…Id), a carrier's invoice number (CarrierInvoiceNo) and its charge
+  codes (CarrierChargeCode). Annotate it with that type, given where the value
+  is made or parsed; name text not checked yet for what it is (`raw_category`,
   `card_text`).
 files:
   - src/**/*.py
@@ -20,10 +21,10 @@ utils:
       - kind: assignment
   one-code:
     kind: identifier
-    regex: ^((ask_)?vendor|vendor_name|(goods_)?category|(own_)?rate_card|own_card|zone|(invoice_)?series|entity|public_id)$
+    regex: ^((ask_)?vendor|vendor_name|(goods_)?category|(own_)?rate_card|own_card|zone|(invoice_)?series|entity|public_id|(vendor|original)_invoice_no|(vendor_)?charge_code)$
   many-codes:
     kind: identifier
-    regex: ^(vendors|vendor_names|(goods_)?categories|rate_cards|zones|entities|public_ids)$
+    regex: ^(vendors|vendor_names|(goods_)?categories|rate_cards|zones|entities|public_ids|charge_codes)$
 rule:
   matches: annotated-slot
   any:

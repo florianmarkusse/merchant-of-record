@@ -39,6 +39,8 @@ carrier-side accounts as a path segment
                                  failed (or every event), newest first
     GET  A/tracking?tracking_number   {"tracking_number", "events"}: every
                                  released event of a label, in release order
+    POST A/invoices, GET A/invoices/{number}
+                                 mor.dev_vendors.carrier_invoices
 
 Flavours: `keyed` books once per Idempotency-Key, for good, and answers a
 repeat with the first label; `cancellable` books every request and lets a
@@ -103,6 +105,7 @@ from weasyprint import HTML
 from weasyprint.urls import URLFetcher
 
 from mor.dev_vendors.answers import json_answer
+from mor.dev_vendors.bank import iso_exponent
 from mor.dev_vendors.connection import FakeConnection
 from mor.dev_vendors.hang import Hang
 
@@ -218,6 +221,27 @@ type Push = Literal["not_subscribed", "delivered", "failed"]
 VOLUMETRIC_DIVISOR = 5000  # cm³ per kg
 LONG_PAST = datetime(2000, 1, 1, tzinfo=UTC)
 VND_PER_US_CENT = 250  # `other_currency`: roughly 25,000 VND to the dollar
+# The carrier's own round exchange rates, dong per major unit: what it charges at
+# the border is worked out from the goods' value.
+VND_PER_UNIT: Final = MappingProxyType[str, int](
+    {
+        "VND": 1,
+        "IDR": 2,
+        "KRW": 18,
+        "JPY": 170,
+        "PHP": 450,
+        "THB": 750,
+        "MYR": 6_000,
+        "NZD": 15_000,
+        "AUD": 17_000,
+        "CAD": 18_000,
+        "SGD": 19_500,
+        "USD": 25_000,
+        "EUR": 29_000,
+        "CHF": 31_000,
+        "GBP": 33_000,
+    }
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -412,11 +436,11 @@ def script_of(receiver_line1: str) -> Script:
     return "delivered"
 
 
-def _error(status: int, code: str, detail: str = "") -> Response:
+def error_answer(status: int, code: str, detail: str = "") -> Response:
     return json_answer(ErrorAnswer(code, detail), status)
 
 
-def _flavour(request: Request) -> Flavour | None:
+def flavour_of(request: Request) -> Flavour | None:
     raw = request.path_params["flavour"]
     for flavour in FLAVOURS:
         if raw == flavour:
@@ -443,7 +467,7 @@ async def _take_fault(conn: FakeConnection, operation: Operation) -> Fault | Non
     raise AssertionError(f"unknown fault {taken!r}")
 
 
-async def _rate(conn: FakeConnection, service: str, destination: str) -> FakeRate:
+async def rate_for(conn: FakeConnection, service: str, destination: str) -> FakeRate:
     rate = await fetch_one(
         conn,
         """
@@ -460,16 +484,28 @@ async def _rate(conn: FakeConnection, service: str, destination: str) -> FakeRat
     return rate
 
 
-def billed_half_kilos(asked: AskBody) -> int:
+def volumetric_g(length_mm: int, width_mm: int, height_mm: int) -> int:
+    return -(-length_mm * width_mm * height_mm // VOLUMETRIC_DIVISOR)
+
+
+def billed_half_kilos(weight_g: int, volumetric_weight_g: int) -> int:
     """The billed weight in half kilos, rounded up."""
-    volumetric_g = -(
-        -asked.length_mm * asked.width_mm * asked.height_mm // VOLUMETRIC_DIVISOR
-    )
-    billed_g = max(asked.weight_g, volumetric_g)
-    return -(-billed_g // 500)
+    return -(-max(weight_g, volumetric_weight_g) // 500)
 
 
-def _parts(rate: FakeRate, half_kilos: int) -> list[PriceLine]:
+def goods_value_vnd(items: list[ItemBody]) -> int | None:
+    """What the items are worth in dong, or None for a currency the carrier
+    does not exchange."""
+    value = 0
+    for item in items:
+        per_unit = VND_PER_UNIT.get(item.currency)
+        if per_unit is None:
+            return None
+        value += item.value_minor * per_unit // 10 ** iso_exponent(item.currency)
+    return value
+
+
+def price_parts(rate: FakeRate, half_kilos: int) -> list[PriceLine]:
     freight = rate.base_minor + rate.per_kg_minor * half_kilos // 2
     parts = [PriceLine("freight", "freight", freight)]
     parts.append(PriceLine("fuel", "fuel surcharge", freight * rate.fuel_bp // 10_000))
@@ -485,16 +521,16 @@ async def handle_ask(
     clock: Callable[[], datetime],
     hang: Hang,
 ) -> Response:
-    if _flavour(request) is None:
-        return _error(404, "unknown_flavour")
+    if flavour_of(request) is None:
+        return error_answer(404, "unknown_flavour")
     try:
         asked = msgspec.json.decode(await request.body(), type=AskBody)
     except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_answer(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "rate")
         if fault == "fail_500":
-            return _error(500, "internal_error")
+            return error_answer(500, "internal_error")
         await conn.execute(
             """
             INSERT INTO carrier_call
@@ -516,15 +552,21 @@ async def handle_ask(
                 "called_at": clock(),
             },
         )
-        rate = await _rate(conn, asked.service, asked.destination)
+        rate = await rate_for(conn, asked.service, asked.destination)
     currency = rate.currency
-    parts = _parts(rate, billed_half_kilos(asked))
+    parts = price_parts(
+        rate,
+        billed_half_kilos(
+            asked.weight_g,
+            volumetric_g(asked.length_mm, asked.width_mm, asked.height_mm),
+        ),
+    )
     valid_until = rate.valid_until
     match fault:
         case "timeout_after_work":
             await hang()
         case "not_served":
-            return _error(404, "not_served", f"no {asked.service} to here")
+            return error_answer(404, "not_served", f"no {asked.service} to here")
         case "undecodable":
             return Response(b"<html>maintenance</html>", status_code=200)
         case "other_currency":
@@ -557,7 +599,9 @@ async def handle_set_rate(
     try:
         asked = msgspec.json.decode(await request.body(), type=RateBody)
     except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_answer(400, "invalid_body")
+    if asked.currency not in VND_PER_UNIT:
+        return error_answer(400, "unknown_currency")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
@@ -595,9 +639,9 @@ async def handle_script_fault(
     try:
         asked = msgspec.json.decode(await request.body(), type=FaultBody)
     except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_answer(400, "invalid_body")
     if asked.fault not in OPERATION_FAULTS[asked.operation]:
-        return _error(400, "fault_not_for_operation")
+        return error_answer(400, "fault_not_for_operation")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             "INSERT INTO carrier_fault (fault, operation) VALUES (%(fault)s, "
@@ -671,7 +715,7 @@ def invoice_page(booking: BookBody, export_declaration_no: str) -> Html:
     )
 
 
-async def _new_id(conn: FakeConnection, prefix: str) -> str:
+async def new_id(conn: FakeConnection, prefix: str) -> str:
     """The fake's next number (`FK000000000042`): from a sequence, never at
     random, so a fuzzer's replay meets the same numbers in the same
     order."""
@@ -681,10 +725,12 @@ async def _new_id(conn: FakeConnection, prefix: str) -> str:
 
 def _refusal(booking: BookBody) -> Response | None:
     if booking.receiver.line1.startswith(REFUSE):
-        return _error(422, "address_refused", "the receiver's address is unknown")
+        return error_answer(422, "address_refused", "the receiver's address is unknown")
     for item in booking.items:
         if item.description.startswith(REFUSE):
-            return _error(422, "customs_refused", f"{item.description!r} is vague")
+            return error_answer(
+                422, "customs_refused", f"{item.description!r} is vague"
+            )
     return None
 
 
@@ -736,21 +782,25 @@ async def handle_book(
     clock: Callable[[], datetime],
     hang: Hang,
 ) -> Response:
-    flavour = _flavour(request)
+    flavour = flavour_of(request)
     if flavour is None:
-        return _error(404, "unknown_flavour")
+        return error_answer(404, "unknown_flavour")
     account = request.path_params["account"]
     try:
         booking = msgspec.json.decode(await request.body(), type=BookBody)
     except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_answer(400, "invalid_body")
+    goods_value = goods_value_vnd(booking.items)
+    if goods_value is None:
+        return error_answer(400, "unknown_currency")
+    parcel = booking.parcel
     key = request.headers.get("idempotency-key")
     if flavour == "keyed" and not key:
-        return _error(400, "idempotency_key_required")
+        return error_answer(400, "idempotency_key_required")
     async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "book")
         if fault == "fail_500":
-            return _error(500, "internal_error")
+            return error_answer(500, "internal_error")
         if flavour == "keyed" and key is not None:
             earlier = await _keyed_label(conn, account, key)
             if earlier is not None:
@@ -758,8 +808,8 @@ async def handle_book(
         refused = _refusal(booking)
         if refused is not None:
             return refused
-        tracking_number = await _new_id(conn, "FK")
-        export_declaration_no = await _new_id(conn, "EX")
+        tracking_number = await new_id(conn, "FK")
+        export_declaration_no = await new_id(conn, "EX")
         label_pdf = _render(label_page(booking, tracking_number))
         invoice_pdf = _render(invoice_page(booking, export_declaration_no))
         booked = await has_row(
@@ -768,11 +818,13 @@ async def handle_book(
             INSERT INTO carrier_shipment
               (tracking_number, flavour, account, reference, idempotency_key,
                service, origin, destination, export_declaration_no, state,
-               script, label, commercial_invoice, created_at)
+               script, label, commercial_invoice, created_at, weight_g,
+               volumetric_weight_g, duties_paid, goods_value_vnd)
             VALUES (%(tracking_number)s, %(flavour)s, %(account)s, %(reference)s,
                     %(key)s, %(service)s, %(origin)s, %(destination)s,
                     %(export_declaration_no)s, 'live', %(script)s, %(label)s,
-                    %(commercial_invoice)s, %(now)s)
+                    %(commercial_invoice)s, %(now)s, %(weight_g)s,
+                    %(volumetric_weight_g)s, %(duties_paid)s, %(goods_value_vnd)s)
             ON CONFLICT (account, idempotency_key) WHERE flavour = 'keyed'
             DO NOTHING
             RETURNING tracking_number
@@ -791,6 +843,12 @@ async def handle_book(
                 "label": label_pdf,
                 "commercial_invoice": invoice_pdf,
                 "now": clock(),
+                "weight_g": parcel.weight_g,
+                "volumetric_weight_g": volumetric_g(
+                    parcel.length_mm, parcel.width_mm, parcel.height_mm
+                ),
+                "duties_paid": booking.incoterm == "ddp",
+                "goods_value_vnd": goods_value,
             },
         )
         answer = LabelAnswer(
@@ -807,7 +865,7 @@ async def handle_book(
             answer = earlier
     match fault:
         case "fail_500_after_work":
-            return _error(500, "internal_error")
+            return error_answer(500, "internal_error")
         case "timeout_after_work":
             await hang()
         case (
@@ -826,17 +884,17 @@ async def handle_book(
 async def handle_find(
     request: Request, database_url: str, open_connection: Connect, hang: Hang
 ) -> Response:
-    flavour = _flavour(request)
+    flavour = flavour_of(request)
     if flavour is None:
-        return _error(404, "unknown_flavour")
+        return error_answer(404, "unknown_flavour")
     reference = request.query_params.get("reference")
     if not reference:
-        return _error(400, "reference_required")
+        return error_answer(400, "reference_required")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             fault = await _take_fault(conn, "find")
         if fault == "fail_500":
-            return _error(500, "internal_error")
+            return error_answer(500, "internal_error")
         rows = await fetch_all(
             conn,
             """
@@ -873,15 +931,15 @@ async def handle_find(
 async def handle_cancel(
     request: Request, database_url: str, open_connection: Connect, hang: Hang
 ) -> Response:
-    flavour = _flavour(request)
+    flavour = flavour_of(request)
     if flavour is None:
-        return _error(404, "unknown_flavour")
+        return error_answer(404, "unknown_flavour")
     if flavour != "cancellable":
-        return _error(405, "not_cancellable")
+        return error_answer(405, "not_cancellable")
     async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "cancel")
         if fault == "fail_500":
-            return _error(500, "internal_error")
+            return error_answer(500, "internal_error")
         cancelled = await has_row(
             conn,
             """
@@ -896,10 +954,10 @@ async def handle_cancel(
             },
         )
     if not cancelled:
-        return _error(404, "not_found")
+        return error_answer(404, "not_found")
     match fault:
         case "fail_500_after_work":
-            return _error(500, "internal_error")
+            return error_answer(500, "internal_error")
         case "timeout_after_work":
             await hang()
         case (
@@ -921,13 +979,13 @@ async def handle_cancel(
 async def handle_subscribe(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    flavour = _flavour(request)
+    flavour = flavour_of(request)
     if flavour is None:
-        return _error(404, "unknown_flavour")
+        return error_answer(404, "unknown_flavour")
     try:
         asked = msgspec.json.decode(await request.body(), type=WebhookBody)
     except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_answer(400, "invalid_body")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
@@ -1080,12 +1138,12 @@ def _steps_to_release(
             unreleased.append(step)
     if asked.step is not None:
         if asked.step < 0 or asked.step >= len(SCRIPTS[script]):
-            return _error(400, "no_such_step")
+            return error_answer(400, "no_such_step")
         if asked.step in released:
-            return _error(409, "already_released")
+            return error_answer(409, "already_released")
         return [asked.step]
     if not unreleased:
-        return _error(409, "script_done")
+        return error_answer(409, "script_done")
     if asked.all:
         return unreleased
     return [unreleased[0]]
@@ -1100,16 +1158,16 @@ async def handle_release(
 ) -> Response:
     """Release events and commit them before pushing, so a thin push's
     fetch finds them."""
-    flavour = _flavour(request)
+    flavour = flavour_of(request)
     if flavour is None:
-        return _error(404, "unknown_flavour")
+        return error_answer(404, "unknown_flavour")
     account = request.path_params["account"]
     try:
         asked = msgspec.json.decode(await request.body(), type=ReleaseBody)
     except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_answer(400, "invalid_body")
     if asked.all and asked.step is not None:
-        return _error(400, "step_or_all")
+        return error_answer(400, "step_or_all")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             async with conn.cursor(row_factory=class_row(_LabelRow)) as cur:
@@ -1130,9 +1188,9 @@ async def handle_release(
                 )
                 label = await cur.fetchone()
             if label is None:
-                return _error(404, "unknown_tracking_number")
+                return error_answer(404, "unknown_tracking_number")
             if label.state == "cancelled":
-                return _error(409, "label_cancelled")
+                return error_answer(409, "label_cancelled")
             script = _script(label.script)
             released_steps = await fetch_all(
                 conn,
@@ -1156,7 +1214,7 @@ async def handle_release(
                 )
                 released_steps.append(ReleasedStep(step, occurred_at))
                 event = TrackEvent(
-                    id=await _new_id(conn, "TE"),
+                    id=await new_id(conn, "TE"),
                     tracking_number=asked.tracking_number,
                     reference=label.reference,
                     code=SCRIPTS[script][step],
@@ -1206,20 +1264,20 @@ async def handle_redeliver(
     open_connection: Connect,
     outgoing: httpx2.AsyncClient,
 ) -> Response:
-    flavour = _flavour(request)
+    flavour = flavour_of(request)
     if flavour is None:
-        return _error(404, "unknown_flavour")
+        return error_answer(404, "unknown_flavour")
     account = request.path_params["account"]
     raw = await request.body()
     try:
         asked = msgspec.json.decode(raw or b"{}", type=RedeliverBody)
     except msgspec.DecodeError:
-        return _error(400, "invalid_body")
+        return error_answer(400, "invalid_body")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             webhook = await _webhook(conn, flavour, account)
             if webhook is None:
-                return _error(409, "not_subscribed")
+                return error_answer(409, "not_subscribed")
             async with conn.cursor(row_factory=class_row(_EventRow)) as cur:
                 await cur.execute(
                     f"""
@@ -1253,17 +1311,17 @@ async def handle_tracking(
 ) -> Response:
     """Every released event of one label, in release order: the poll, and
     what a thin push points at."""
-    flavour = _flavour(request)
+    flavour = flavour_of(request)
     if flavour is None:
-        return _error(404, "unknown_flavour")
+        return error_answer(404, "unknown_flavour")
     tracking_number = request.query_params.get("tracking_number")
     if not tracking_number:
-        return _error(400, "tracking_number_required")
+        return error_answer(400, "tracking_number_required")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             fault = await _take_fault(conn, "track")
         if fault == "fail_500":
-            return _error(500, "internal_error")
+            return error_answer(500, "internal_error")
         known = await has_row(
             conn,
             """
@@ -1278,7 +1336,7 @@ async def handle_tracking(
             },
         )
         if not known:
-            return _error(404, "unknown_tracking_number")
+            return error_answer(404, "unknown_tracking_number")
         async with conn.cursor(row_factory=class_row(_EventRow)) as cur:
             await cur.execute(
                 f"""
