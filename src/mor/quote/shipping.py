@@ -245,7 +245,7 @@ def routes_from(
 ) -> list[ShippingRoute]:
     """The routes to the destination whose service leaves from `origin`,
     where the merchant's parcels leave from: a service from elsewhere
-    could not carry them (docs/plan-shipments.md §4)."""
+    could not carry them (docs/design-shipments.md §4)."""
     leaving: list[ShippingRoute] = []
     for route in routes_to(market, destination):
         if _service(market, route.service).origin == origin:

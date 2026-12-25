@@ -1,7 +1,6 @@
-"""What carriers send us about labels (docs/plan-shipments.md §7, 6b step
-2): a webhook in, the stored bytes, the facts for each shipment and the
-unmatched events out. Every merchant, buyer and address here is made
-up."""
+"""What carriers send us about labels (docs/design-shipments.md §7): a
+webhook in, the stored bytes, the facts for each shipment and the unmatched
+events out. Every merchant, buyer and address here is made up."""
 
 import asyncio
 import hashlib

@@ -1,6 +1,6 @@
 """Shipment closed sets and records apart from the flow, so `mor.db.enums`
 and the facts can load them (the flow imports the database).
-docs/plan-shipments.md §5."""
+docs/design-shipments.md §5."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -202,7 +202,7 @@ class CountAgain:
     target: Target
 
 
-# What a person may do to a shipment's events (docs/plan-shipments.md §7).
+# What a person may do to a shipment's events (docs/design-shipments.md §7).
 type Change = State | Disregard | CountAgain
 
 

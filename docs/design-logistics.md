@@ -332,7 +332,7 @@ are `design-architecture.md` §7 to §9. On top of them:
 - **Line data**: as sessions carry it today, plus box size,
   `product_category` (the product gate, §2), `food_contact` and
   `wood_species` (`07-keycaps-ceramics-lacquer.md`).
-- **Shipment states**: two machines, as `plan-shipments.md` §5 has
+- **Shipment states**: two machines, as `design-shipments.md` §5 has
   them. Booking, which we drive: `booking → labelled`, with
   `deduplicating`, `label_failed` and `needs_person`. Tracking, derived
   from the carrier's events: `none`, `picked_up`, `in_transit`,
@@ -343,7 +343,7 @@ are `design-architecture.md` §7 to §9. On top of them:
 - **Facts**: `shipment_created`, `shipment_label_booked`,
   `shipment_label_failed`, `shipment_needs_person`,
   `shipment_booking_retried`, one per tracking milestone
-  (`shipment_delivered`, … `plan-shipments.md` §7),
+  (`shipment_delivered`, … `design-shipments.md` §7),
   `carrier_invoice_imported`, `return_requested`, `return_approved`,
   `return_received`, `refund_requested`,
   `registration_threshold_approaching`.

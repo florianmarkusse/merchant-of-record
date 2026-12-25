@@ -3,7 +3,7 @@
 Tracking technical questions from
 `ShipX_APIs_Specification_Documentation_1.14.pdf` (45 pp.) and
 `ShipX_Webhook_Tracking_Status_API.pdf` (6 pp.). Also cross-references
-`meeting-2026-12-02.md` §10 and `docs/plan-shipments.md`.
+`meeting-2026-12-02.md` §10 and `docs/design-shipments.md`.
 
 Statuses: `sent` (in email of 20-Dec-2026 to Ngoc), `open` (hold for
 follow-up / before slice 10), `answered`.
@@ -81,7 +81,7 @@ follow-up / before slice 10), `answered`.
 ### API-9. Vietnamese export declaration number & pre-booking fee/duty quotes
 - **Status:** open
 - **Questions:**
-  1. Does any API response or webhook return the Vietnamese export declaration number per shipment (needed for merchant 0% export VAT and duty-free return re-import, `docs/plan-shipments.md` §10), or is it only provided offline?
+  1. Does any API response or webhook return the Vietnamese export declaration number per shipment (needed for merchant 0% export VAT and duty-free return re-import, `docs/design-shipments.md` §10), or is it only provided offline?
   2. Is there any API endpoint for live rates, FSG/UPS DDP fees, or QSM US provisional duties before calling `upsert`?
 - **Evidence:** `details` response (pp. 37–40) includes `sglShipmentId` and `provider.providerTrackingNumber`, with no export declaration field.
 

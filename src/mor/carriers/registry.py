@@ -83,7 +83,7 @@ async def fetch_events(
 
 
 # Tracking: what a carrier sends us is decoded on one path, whatever the
-# mode (docs/plan-shipments.md §7). Decoding is pure: no environment check,
+# mode (docs/design-shipments.md §7). Decoding is pure: no environment check,
 # the bytes are already ours.
 
 

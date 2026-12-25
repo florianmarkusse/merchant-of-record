@@ -1,4 +1,4 @@
-"""A person puts a shipment's events right (docs/plan-shipments.md §7,
+"""A person puts a shipment's events right (docs/design-shipments.md §7,
 Corrections): states what happened, disregards an event, or counts one again.
 The carrier's rows never change; `mor.shipments.tracking` derives from what is
 then in force, and sends the milestones that reaches as it does for a carrier's

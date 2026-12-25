@@ -280,7 +280,7 @@ async def get_order_label(
     request: Request, settings: Settings, open_connection: Connect
 ) -> Response:
     """The merchant's own order's shipping label, a PDF, once booked
-    (docs/plan-shipments.md §6). Before that, or for another merchant's
+    (docs/design-shipments.md §6). Before that, or for another merchant's
     order, a 404."""
     not_found = ApiError(
         status=404,

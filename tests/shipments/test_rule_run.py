@@ -1,4 +1,4 @@
-"""A changed rule run again (docs/plan-shipments.md §7, A changed rule). An
+"""A changed rule run again (docs/design-shipments.md §7, A changed rule). An
 older rule is played by recording an event otherwise than its bytes now read."""
 
 import asyncio

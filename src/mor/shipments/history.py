@@ -1,4 +1,4 @@
-"""What a person reads to look into one shipment (docs/plan-shipments.md §7,
+"""What a person reads to look into one shipment (docs/design-shipments.md §7,
 Corrections): each event as the carrier gave it, and the bytes it came from."""
 
 from dataclasses import dataclass

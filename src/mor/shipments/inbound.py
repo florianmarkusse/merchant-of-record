@@ -1,5 +1,5 @@
 """What carriers send us about labels, one path for every mode
-(docs/plan-shipments.md §7; docs/design-messaging.md §7):
+(docs/design-shipments.md §7; docs/design-messaging.md §7):
 
     raw bytes (webhook or tracking page) ─▶ store_inbox (unique per account
         and body hash) + carrier_inbox_stored

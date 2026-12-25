@@ -1,5 +1,5 @@
 """Where a parcel is, as the buyer, the merchant and staff read it
-(docs/plan-shipments.md §7): from the carrier's events to the order page, the
+(docs/design-shipments.md §7): from the carrier's events to the order page, the
 orders API and the staff Shipments page."""
 
 import asyncio

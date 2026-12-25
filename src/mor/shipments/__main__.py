@@ -1,5 +1,5 @@
 """Run a changed rule again over every shipment with a label
-(docs/plan-shipments.md §7, A changed rule).
+(docs/design-shipments.md §7, A changed rule).
 
     uv run python -m mor.shipments rule-run      # what it would change
     uv run python -m mor.shipments rule-run --write --reason "…"

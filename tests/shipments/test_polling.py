@@ -1,4 +1,4 @@
-"""A shipment followed by polling its carrier (docs/plan-shipments.md §7),
+"""A shipment followed by polling its carrier (docs/design-shipments.md §7),
 from the label to the poll that ends it, and the times between polls."""
 
 import asyncio

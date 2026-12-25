@@ -1,4 +1,4 @@
-"""The staff Shipments page (docs/plan-shipments.md §6): every paid
+"""The staff Shipments page (docs/design-shipments.md §6): every paid
 order's shipment, those waiting on a person first. A shipment whose label
 failed, or whose booking was lost on a carrier that promises nothing
 about a resend, can be booked again: the next request to the carrier. One

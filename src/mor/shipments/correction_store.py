@@ -1,5 +1,5 @@
 """The corrections of a shipment's events in the database
-(docs/plan-shipments.md §7, Corrections)."""
+(docs/design-shipments.md §7, Corrections)."""
 
 from dataclasses import dataclass
 from datetime import datetime

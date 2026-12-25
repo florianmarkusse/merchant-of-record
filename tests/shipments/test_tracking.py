@@ -1,4 +1,4 @@
-"""A shipment's status from what its carrier says (docs/plan-shipments.md §7),
+"""A shipment's status from what its carrier says (docs/design-shipments.md §7),
 from the push to the row and the pages that show it."""
 
 import asyncio

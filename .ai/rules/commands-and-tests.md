@@ -68,11 +68,45 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 - A fuzzer's clock starts at `tests.run_clock.RUN_START` and
   `check_moments` holds every time the run stores to it; a new column whose
   moment may lie outside the run (a deadline) is listed there.
+- A change to a flow a fuzzer covers is checked by the full checks, then by
+  that flow's fuzzers on a bigger budget, which find wrong premises its own
+  tests do not. For shipments, `HYPOTHESIS_PROFILE=soak` with
+  `SOAK_EXAMPLES=130` for `shipment-flow` and 40 for `shipment-runs` (5 to 7
+  minutes each on a busy machine).
+- Fuzzer runs side by side need a copy of the tree each, with `PYTHONPATH` on
+  it, as one checkout's runs wait for each other, and a `--hypothesis-seed`
+  each, as `pyproject.toml` pins it to 0 and two runs would draw the same
+  examples.
+- A new fuzzer check is tried on planted bugs, one per copy of the tree and
+  without shrinking, before it is trusted: a passing run says nothing of a
+  check whose case hardly ever comes up. One that misses its bug gets a sharper
+  check, or a rule or a pinned race that walks to the case
+  (`a_polled_label_booked_is_met_again`, `tests/shipments/test_polling.py`).
+- A regression test is run on the old code too, and has to fail there on its
+  assertion.
+- A migration's backfill is tried on the rows a test leaves in the checkout's
+  `mor_test`: in one transaction, undo the migration, run its file, compare
+  with what the code wrote, roll back.
+- `uv run ruff format`, then `agent_hook.py ruff`, `scan` and `project-shape`
+  go before the full checks, which stop at the first finding, before pytest.
+  The full checks run pytest in parallel (8 minutes on a busy machine, against
+  over 15 for a plain `uv run pytest`). They leave out the browser suite, which
+  can run beside them, as it has its own database.
+- `drain` (`tests/payments/support.py`) moves the clock on by 2 minutes, so a
+  test reads `setup.clock[0]` again after it. The worker's batch shares one
+  `now`, so rows it writes tie on their time and an order by it needs more than
+  that.
+- A function that sends facts is listed in `tests/test_coverage_ledger.py`. A
+  fuzzer's query that joins several tables orders by a unique key of each
+  (`tests/row_order/test_row_order.py`).
 - A state machine fuzzer lists its milestones and records its reach
   (`tests/flow/reach.py`); the soak fails a milestone reached by fewer than
   1 run in 200. Depth comes from structure (machines split by stage, a deep
   start, per-run fault plans, preconditioned rules), not from
-  `hypothesis.target` (`docs/design-architecture.md` §10).
+  `hypothesis.target` (`docs/design-architecture.md` §10). Reach is in
+  `.hypothesis/reach/`; judge a rare milestone on over 100 runs. A new rule can
+  thin one out: compare its reach with `main`'s on the same seeds, over 300 runs
+  each (100 s with 8 copies of `shipment-flow` side by side).
 - A new page, or a new state of one, joins `tests/web/page_states.py`: the
   accessibility test reads each, and fails on a page route it did not open.
   A color a stylesheet newly pairs is listed in `pairs_of`

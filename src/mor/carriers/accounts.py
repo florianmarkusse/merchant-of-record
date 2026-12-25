@@ -1,5 +1,5 @@
 """Carrier accounts: one per carrier, its capabilities as data
-(docs/plan-shipments.md §2). Feature code reads the account's values,
+(docs/design-shipments.md §2). Feature code reads the account's values,
 never its provider. Never commits."""
 
 import random

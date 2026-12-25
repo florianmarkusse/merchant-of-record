@@ -1,5 +1,5 @@
 """A changed rule run again over the shipments there are
-(docs/plan-shipments.md §7, A changed rule): how we read a carrier's events, how
+(docs/design-shipments.md §7, A changed rule): how we read a carrier's events, how
 a status follows from them, or how long the return window is open.
 
     rule_outcome: what it would change of one shipment

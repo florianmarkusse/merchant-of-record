@@ -1,4 +1,4 @@
-"""Booking a paid order's label (docs/plan-shipments.md §6): the shipment
+"""Booking a paid order's label (docs/design-shipments.md §6): the shipment
 with its customs lines, the label under each duplicate guard after a lost
 answer, refusals, a person booking again, and the label through the
 orders API. A payment in, the rows, the fake carrier's labels and the

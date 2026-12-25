@@ -1,4 +1,4 @@
-"""A changed rule run again in the shipment fuzzers (docs/plan-shipments.md §7,
+"""A changed rule run again in the shipment fuzzers (docs/design-shipments.md §7,
 A changed rule). The rule itself never changes in a run, so an older one is
 played: a run that reads one event as its bytes do not say, through the code a
 true one takes. The next run then puts that event right."""

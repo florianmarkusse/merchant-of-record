@@ -1,4 +1,4 @@
-"""How long a buyer in a country may return an order (docs/plan-shipments.md
+"""How long a buyer in a country may return an order (docs/design-shipments.md
 §7). Pure."""
 
 from datetime import date

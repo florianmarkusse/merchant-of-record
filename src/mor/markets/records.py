@@ -449,7 +449,7 @@ class FeeRule:
 class ReturnWindow:
     """How long buyers in a country or group (None: the default) may return an
     order, from a date: whole days after the day of delivery, as the law
-    counts them (docs/plan-shipments.md §7)."""
+    counts them (docs/design-shipments.md §7)."""
 
     line_no: int  # the row in return_windows.csv
     scope: Scope | None

@@ -1,5 +1,5 @@
 """What the shipment fuzzer and the concurrent shipment runs check about
-labels (docs/plan-shipments.md §9), per carrier account, against what the
+labels (docs/design-shipments.md §9), per carrier account, against what the
 fake carrier holds.
 
 A carrier that keeps keys, or none, never holds two labels for one

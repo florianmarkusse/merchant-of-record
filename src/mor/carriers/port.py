@@ -1,7 +1,7 @@
 """The carrier port: `quote_rate`, a live price (docs/design-quote.md §4,
 4c-2); booking a label: `book`, `find_by_reference` and `cancel`
-(docs/plan-shipments.md §6); and tracking: what a carrier's webhook or
-tracking page says, decoded into our events (docs/plan-shipments.md §7).
+(docs/design-shipments.md §6); and tracking: what a carrier's webhook or
+tracking page says, decoded into our events (docs/design-shipments.md §7).
 Our records and result unions, no carrier words.
 
 A carrier's rate call (DHL Express `/mydhlapi/rates`, FedEx

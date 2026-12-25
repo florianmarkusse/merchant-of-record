@@ -32,7 +32,7 @@ A synthetic merchant, "Sandbox Shop", with an API key for this
 environment: the key is printed when it is created, and only then
 (docs/design-quote.md §5, 4d-1); a made-up ship-from address in VN and
 our codes for its SKUs SANDBOX-TEE and SANDBOX-SHIRT
-(docs/plan-shipments.md §4).
+(docs/design-shipments.md §4).
 """
 
 import asyncio
@@ -183,7 +183,7 @@ async def seed_duty_vendors(
 
 
 # Every booking guard and tracking mode the fake carrier offers, spread
-# over the seeded carriers in turn (docs/plan-shipments.md §2), so the test
+# over the seeded carriers in turn (docs/design-shipments.md §2), so the test
 # setup exercises each.
 CARRIER_WIRINGS = (
     (DuplicateGuard.VENDOR_CONSTRAINT, CarrierTrackingMode.PUSH_FAT),
@@ -268,7 +268,7 @@ async def subscribe_carrier_webhooks(
     http: httpx2.AsyncClient, settings: Settings, seeded: list[SeededCarrier]
 ) -> FakeUnreachable | None:
     """The carrier side: each pushing account's webhook registered at the
-    fake carrier, as on a carrier's dashboard (docs/plan-shipments.md §3).
+    fake carrier, as on a carrier's dashboard (docs/design-shipments.md §3).
     Subscribing again replaces it."""
     for seeded_carrier in seeded:
         account = seeded_carrier.account
@@ -525,7 +525,7 @@ async def _main() -> int:
 
 SANDBOX_MERCHANT = ("Sandbox Shop Co., Ltd.", "Sandbox Shop")
 # Made up: where the Sandbox Shop ships from, and its SKUs as we classify
-# them (docs/plan-shipments.md §4).
+# them (docs/design-shipments.md §4).
 SANDBOX_SHIP_FROM = Address(
     name="Sandbox Shop Warehouse",
     email="warehouse@sandbox-shop.example",

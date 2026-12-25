@@ -146,7 +146,7 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
         # A settled line waiting for its order is booked once the order
         # exists, or becomes an exception once its payment ended otherwise
         # (docs/design-payments.md §7).
-        # A paid order is invoiced and shipped (docs/plan-shipments.md §6).
+        # A paid order is invoiced and shipped (docs/design-shipments.md §6).
         case MessageType.ORDER_PAID:
             return (
                 ConsumerName.INVOICE_ISSUE,
@@ -192,7 +192,7 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
         case MessageType.CARRIER_INBOX_STORED:
             return (ConsumerName.CARRIER_INBOX_DECODE,)
         # An event may name a label before we know it is ours: the stored
-        # event and the label each run the match (docs/plan-shipments.md §7).
+        # event and the label each run the match (docs/design-shipments.md §7).
         case MessageType.CARRIER_EVENT_UNMATCHED:
             return (ConsumerName.CARRIER_EVENT_MATCH,)
         case MessageType.SHIPMENT_LABEL_BOOKED:

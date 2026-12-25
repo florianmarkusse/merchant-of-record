@@ -1,6 +1,6 @@
 """The buyer's order page (`/o/{token}`, docs/design-payments.md §6;
 design-merchant-surfaces §5): what was bought, where it goes, where the parcel
-is (docs/plan-shipments.md §7), the total, the
+is (docs/design-shipments.md §7), the total, the
 invoice as a page and a PDF, what happens next, and whom to ask. Until the
 invoice is issued, moments after payment, the page waits for it like the
 checkout page waits (`ts/waiting.ts`, or a <meta> refresh without

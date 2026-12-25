@@ -610,7 +610,7 @@ the operating system in prod).
 - Each line: `name`, `quantity`, `unit_price {amount_minor, currency}`,
   `category`, `merchant_sku`, and `customs {description, origin_country,
   weight_g, hs_code?}` (the merchant's code, a hint). Answered with each
-  line's `classification {hs_code}`, ours (`plan-shipments.md` §4).
+  line's `classification {hs_code}`, ours (`design-shipments.md` §4).
 - Refused before anything is stored: a merchant without a ship-from
   address (422 `ship_from_missing`), a category we do not sell yet
   (`category_not_offered`), a SKU we have not classified
@@ -705,7 +705,7 @@ not exist.
    the merchant's `hs_code` is stored as theirs. The quote uses our
    classification of the SKU, set by staff before it is sold; a SKU we
    have not classified is refused with 422 `classification_needed`
-   (`plan-shipments.md` §4).
+   (`design-shipments.md` §4).
 3. **Estimates take no `Idempotency-Key`** (they change nothing but
    deduplicated asks) and answer `estimate_pending` with `Retry-After`
    while inputs are fetched. Two limits:
@@ -762,7 +762,7 @@ given. They are never changed, and the session points at the newest.
 input's source and version").
 - Tables:
   - `quote`: session, address, `market_load_id`, currency, made at and
-    `valid_until` (30 minutes, §6), the return window's days (`plan-shipments.md`
+    `valid_until` (30 minutes, §6), the return window's days (`design-shipments.md`
     §7), placeholders, and state `made` or `refused`;
   - `quote_option`: key, service, tier, transit and total per option;
   - `quote_part`: kind, line, exact value as numerator and denominator,
@@ -1000,7 +1000,7 @@ a fresh sign-in. Keep credentials and session IDs out of reports. See
    category (from our closed list: product gate, tax rate, border rule)
    and its own HS code as a hint; classification stays ours (§5): staff
    classify each SKU by hand before it is sold, recorded as a staff
-   action (`plan-shipments.md` §4); nothing is guessed automatically.
+   action (`design-shipments.md` §4); nothing is guessed automatically.
 
 4. **FX**: the buyer pays in their currency, so every quote needs a
    rate. For now an `fx_rate` table filled by the loader (ECB reference

@@ -1,4 +1,4 @@
-"""What a person corrects in the shipment fuzzers (docs/plan-shipments.md §7,
+"""What a person corrects in the shipment fuzzers (docs/design-shipments.md §7,
 Corrections): what there is to correct, and the preview and confirmation as the
 staff page makes them. A correction made has the outcome it was shown with."""
 

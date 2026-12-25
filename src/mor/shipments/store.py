@@ -1,4 +1,4 @@
-"""Shipments in the database (docs/plan-shipments.md §5): the shipment,
+"""Shipments in the database (docs/design-shipments.md §5): the shipment,
 its customs lines, its requests to the carrier and its documents.
 Persistence functions take the connection first and never commit."""
 

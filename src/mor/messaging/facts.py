@@ -554,7 +554,7 @@ class BankEntryReceivedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=Tru
 
 class ShipmentCreatedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """A paid order's shipment exists, its customs lines frozen: book its
-    label (docs/plan-shipments.md §6)."""
+    label (docs/design-shipments.md §6)."""
 
     message_type: ClassVar[MessageType] = MessageType.SHIPMENT_CREATED
     schema_version: ClassVar[int] = 1
@@ -564,8 +564,8 @@ class ShipmentCreatedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True)
 
 
 class ShipmentLabelBookedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """One label is kept, its documents stored. Tracking starts from it
-    (6b)."""
+    """One label is kept, its documents stored. Tracking starts from
+    it."""
 
     message_type: ClassVar[MessageType] = MessageType.SHIPMENT_LABEL_BOOKED
     schema_version: ClassVar[int] = 1
@@ -612,7 +612,7 @@ class ShipmentBookingRetriedV1(msgspec.Struct, frozen=True, forbid_unknown_field
 
 class CarrierInboxStoredV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """Raw bytes from a carrier (a webhook or a tracking page) were stored
-    (docs/plan-shipments.md §7)."""
+    (docs/design-shipments.md §7)."""
 
     message_type: ClassVar[MessageType] = MessageType.CARRIER_INBOX_STORED
     schema_version: ClassVar[int] = 1
@@ -675,7 +675,7 @@ class ShipmentPickedUpV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True
     """The carrier has the parcel.
 
     Like every milestone fact, one per time the shipment's status entered it,
-    `number` counting them (docs/plan-shipments.md §7): a consumer that wants
+    `number` counting them (docs/design-shipments.md §7): a consumer that wants
     only the first takes 1."""
 
     message_type: ClassVar[MessageType] = MessageType.SHIPMENT_PICKED_UP

@@ -1,4 +1,4 @@
-"""`derive_status` (docs/plan-shipments.md §7): the status depends on the set
+"""`derive_status` (docs/design-shipments.md §7): the status depends on the set
 of events alone, and on their order as the carrier dates them."""
 
 import itertools

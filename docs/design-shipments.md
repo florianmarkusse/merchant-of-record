@@ -1,61 +1,13 @@
 # Shipments: booking, tracking and milestones (slice 6)
 
-## Where this stands
+Status: built.
 
-Slice 6 is built and on `main`: 6a, all of 6b (the fake's tracking, the carrier
-inbox, the status from its events, its milestones, polling, the return window,
-tracking on the pages, the fuzzers' checks, a person's corrections, and a changed
-rule run again) and 6c, the echo flow retired. Nothing is deployed.
-**Next: step 10, this document becomes a design.** It depends on nothing else.
-
-- **Local databases:** `mor_dev` and `mor_sandbox` have migration 0046, the fakes'
-  0015 and market data with the return window.
-- **Still to check:** the first nightly soak that ran the shipment fuzzers
-  with corrections and rule runs (`~/.local/state/soak/mor/logs`; that of
-  25-Dec-2026 never got to them): `shipment-flow`, `shipment-runs` and `properties`
-  pass within their guards. The rarest milestones, on 538 runs of `shipment-flow`,
-  are "polled until the return window closed" and "polled until returned" (1.5%
-  each); on 60 of `shipment-runs`, "an event counted again" (2%).
-- **How a step is checked:** the full checks (`agent_hook.py checks`, which runs
-  pytest in parallel: 8 minutes on a busy machine, against over 15 for a plain
-  `uv run pytest`), then the two shipment fuzzers on a bigger budget:
-  `HYPOTHESIS_PROFILE=soak`, `SOAK_EXAMPLES=130` for `shipment-flow` and 40 for
-  `shipment-runs`, 5 to 7 minutes each on a busy machine. They find wrong
-  premises a step's own tests do not. Runs side by side need a copy of the tree
-  each, with `PYTHONPATH` on it, as one checkout's runs wait for each other, and
-  a `--hypothesis-seed` each, as `pyproject.toml` pins it to 0 and two runs
-  would draw the same examples. Reach is in `.hypothesis/reach/`; judge a rare
-  milestone on over 100 runs. A regression test is run on the old code too, and
-  has to fail there on its assertion.
-  A new fuzzer rule can thin out a rare milestone: compare its reach with `main`'s
-  on the same seeds, over 300 runs each (100 s with 8 copies of `shipment-flow` side
-  by side). A copy with a planted bug runs without shrinking, which takes minutes.
-  A new check is tried on planted bugs, one per copy, before it is trusted: a
-  passing run says nothing of a check whose case hardly ever comes up. One that
-  misses its bug gets a sharper check, or a rule or a pinned race that walks to
-  the case
-  (`a_polled_label_booked_is_met_again`, `tests/shipments/test_polling.py`).
-  A migration's backfill is tried on the rows a tracking test leaves in the
-  checkout's `mor_test`: in one transaction, undo the migration, run its file,
-  compare with what the code wrote, roll back. Run `uv run ruff format`, then
-  `agent_hook.py ruff`, `scan` and `project-shape` before the full checks, which
-  stop at the first finding, before pytest. The browser suite is not in them: `uv
-  run pytest tests_browser` runs beside them, as it has its own database.
-- **Time in tests and in the worker:** `drain` (`tests/payments/support.py`) moves
-  the clock on by 2 minutes, so a test reads `setup.clock[0]` again after it. The
-  worker's batch shares one `now`, so rows it writes tie on their time and an
-  order by it needs more than that.
-- **What a new consumer or query meets in the checks:** a function that sends
-  facts is listed in `tests/test_coverage_ledger.py`, and a fuzzer's query that
-  joins several tables orders by a unique key of each
-  (`tests/row_order/test_row_order.py`).
-
-## What this covers
+## 1. What this covers
 
 Applies `design-architecture.md` §5, §6, §7 and §9 (booking, tracking) to
 shipments against the fake carrier in every mode. Slice 5 left a paid
 order (`order_paid`); this slice books its label, follows the parcel and
-records its milestones. The echo flow retired with it.
+records its milestones.
 
 Out of scope (later slices): the carrier invoice and its ledger entries
 (slice 7), returns, refunds and cancelling a shipment for a refund
@@ -63,127 +15,6 @@ Out of scope (later slices): the carrier invoice and its ledger entries
 carrier module (slice 10), the merchant dashboard (merchant surfaces).
 Booking and tracking move no money, so this slice writes no journal
 entries.
-
-## Steps
-
-6a and 6c are named as in the slice. 1 to 9b are the steps of 6b, tracking:
-"6b step 3" elsewhere is step 3 here.
-
-### 6a. What checkout refuses, and booking
-
-- 6a-1: apparel only, our classification per SKU with its staff page, the
-  merchant's ship-from address (§4). No messaging; it makes every sold line
-  shippable before 6a-2 ships it.
-- 6a-2: carrier account capabilities, the shipment with its customs snapshot
-  and the ship-from it was made with on `order_paid`, quotes offering only
-  services from the ship-from's country, the `carrier_book` effect under each
-  duplicate guard, label and commercial invoice stored, a refused booking,
-  cancelling the extra labels a `compensable` resend made, a staff shipments
-  page, the label through the orders API.
-
-Done.
-
-### 1. The fake carrier's tracking
-
-A script per label (delivered, or `LOST` / `RETURN` / `WITHDRAW` from the
-request), `A/events/release` (the next step, a named later one, or `all`),
-`A/tracking?tracking_number`, webhook subscriptions with signed fat and thin
-pushes, redelivery, and the tracking faults (§3).
-
-Done.
-
-### 2. The carrier inbox
-
-`carrier_inbox` and the webhook route per account; `carrier_inbox_decode`, one
-`carrier_event_received` per event, a thin webhook as `shipment_events_wanted`;
-an event for a tracking number no shipment has yet as a
-`carrier_event_unmatched` row, matched by `carrier_event_match` once the label
-is ours (§7). The seed subscribes each pushing account at the fake.
-
-Done.
-
-### 3. Events and `derive_status`
-
-`shipment_event` (once per carrier event id), the pure `derive_status`, and
-`shipment_event_apply` under the shipment lock (§7); an event dated ahead
-counted from its receipt and shown on the staff shipments page; the fake dating
-its events up to their release, `dated_ahead` a drawn fault (§3).
-
-Done.
-
-### 4. Milestones
-
-`shipment_milestone` and the seven milestone facts (§7, §8), written by
-`apply_event` (`mor.shipments.tracking`) under the lock it holds, each time the
-derived status enters one; their checks and reach in both shipment fuzzers.
-
-Done.
-
-### 5. Polling
-
-`shipment_tracking_start` on `shipment_label_booked`, `shipment_poll_due` and
-`carrier_poll`, which also takes `shipment_events_wanted` (§7, Polling); a
-stopped shipment on the staff list, where a person polls it again.
-
-Done.
-
-### 6. The return window
-
-`return_windows.csv`, a `placeholder` until the consumer law adviser answers;
-the days fixed on the quote; `return_window_ends_at` on the shipment, derived by
-`apply_event` from all its events (§7). Both shipment fuzzers check it.
-
-Done.
-
-### 7. Tracking on the pages and in the API
-
-The order page, the orders API and the staff shipments page show where a parcel
-is and what looks wrong with a carrier's events (§7, The pages); the browser
-smoke suite follows a parcel to its delivery on the order page.
-
-Done.
-
-### 8. The fuzzer's checks
-
-The fuzzers' checks of statuses and milestones, and the `derive_status`
-properties in a soak target (§9); built with steps 2 to 4.
-
-Done.
-
-### 9a. Looking into a status and correcting it
-Tier: heavy — a new table, a rule over `derive_status` and a second way to send
-milestones, before slice 9 releases money on `delivered`.
-
-The staff page of one shipment, a person's corrections with a preview, the
-milestones' cause, date and place, `return_withdrawn`, and polling after a
-correction (§7, Corrections); corrections in both shipment fuzzers. The staff
-tables take the `grid` class, as `data` has no style.
-
-Done.
-
-### 9b. A changed rule run again
-Tier: heavy — it writes statuses and sends milestones for many shipments at once.
-
-The command that lists which shipments a changed rule would change and, with
-`--write`, changes them, reading the stored bytes again (§7, A changed rule).
-
-Done.
-
-### 6c. The echo flow retired
-Its code, tables, routes and exemptions are gone; its enum values stay
-(`design-messaging.md` §9). The shipment machine had its two reach milestones
-already: "labelled: compensable" with "an extra label cancelled", and the facts of
-a status from a set of events.
-
-Done.
-
-### 10. This document becomes a design
-Tier: light — a rename and its references, no code changes.
-
-`docs/plan-shipments.md` becomes `docs/design-shipments.md`, as it has no steps left
-(`plan-conventions.md`, D4): `## Where this stands` and `## Steps` go, how a step is
-checked moves to `.ai/rules/commands-and-tests.md`, and `rg plan-shipments` finds the
-references. Those in `migrations/` stay, as an applied file is never edited.
 
 ## 2. Accounts and capabilities
 
@@ -351,9 +182,8 @@ shipment_document      shipment_id, kind (label | commercial_invoice),
 - A customs line's value is the sold line's unit price times its
   quantity, in its currency, under our HS code.
 
-Two closed sets, not the one list in `design-logistics.md` §7, because they
-are two machines that change independently (a scan can arrive while we
-deduplicate labels):
+Two closed sets, not one, because they are two machines that change
+independently (a scan can arrive while we deduplicate labels):
 
 - **Booking state**, which we drive: `booking → labelled`, with
   `deduplicating` (a `compensable` resend may have made extra labels),
@@ -362,8 +192,6 @@ deduplicate labels):
 - **Tracking status**, derived from events (§7): `none`, `picked_up`,
   `in_transit`, `held_at_customs`, `delivered`, `returning`, `returned`,
   `lost`.
-
-`design-logistics.md` §7 is rewritten to match when this is built.
 
 ## 6. Booking
 
@@ -697,7 +525,7 @@ shipment. Ids are typed (`ShipmentId`, `CarrierRequestId`,
   milestones: labelled under each guard, an extra label cancelled,
   `needs_person`, `label_failed`, booked again. Its soak target is
   `shipment-flow`.
-- Tracking in the machine (6b step 2, built): setup draws the account's
+- Tracking in the machine: setup draws the account's
   tracking mode too; actions release a live label's next events, the
   rest of its script or a later step out of turn, pushed once, twice or
   badly signed; failed pushes are redelivered; a booking's answer is lost and the
@@ -726,21 +554,21 @@ shipment. Ids are typed (`ShipmentId`, `CarrierRequestId`,
   only; `tests/shipments/test_carrier_inbox.py` holds the decoder's
   transaction open on a second connection for the third. A planted bug
   on each side fails the test for its case.
-- Statuses (step 3, built), in the machine and the concurrent run: after
+- Statuses, in the machine and the concurrent run: after
   every action each status is `derive_status` of the recorded events; after
   draining, every event the fake released for a kept label is recorded and the
   status is the one the fake's own rows give. Buyers' addresses draw every
   script, and in one run in four the carrier may date events ahead. The
   concurrent run also hands one due event to two tasks. A dropped shipment lock
   fails it.
-- Milestones (step 4, built), in the machine and the concurrent run, after
+- Milestones, in the machine and the concurrent run, after
   every action and after draining (`check_milestones`): each row has one fact,
   numbers have no gap, deliveries and withdrawals take turns, the event that
   brought a shipment to a milestone is one that can have, and the status is the
   milestone it entered last. Reach: each of the seven, and a parcel delivered
   again. The properties of the decoders and of `derive_status` are in the
   `properties` soak target.
-- Polling (step 5, built), in the machine and the concurrent run, after every
+- Polling, in the machine and the concurrent run, after every
   action (`tests/flow/polling_checks.py`, the times written out again there): a
   polled shipment has one poll due, its numbers used once each, no later than its
   quiet time allows, and any other has none; `over` and `stopped` are only
@@ -753,15 +581,15 @@ shipment. Ids are typed (`ShipmentId`, `CarrierRequestId`,
   The concurrent run lets the weeks pass once every label is booked, or the quotes
   would lapse, and hands one booked label to two tasks: without the lock, the start
   of polling makes two chains.
-- The pages (step 7, built): `tests/web/test_tracking_pages.py`, and the browser
+- The pages: `tests/web/test_tracking_pages.py`, and the browser
   smoke suite follows a parcel to its delivery on the order page.
-- Corrections (step 9a, built), in the machine and the concurrent run
+- Corrections, in the machine and the concurrent run
   (`tests/flow/correction_actions.py`): a person states an event, turns one that
   counts into one that does not or back, or undoes the event that gives the status,
   which by chance is hardly ever drawn. What was shown is what happens. In the
   concurrent run it is confirmed some turns later, and refused if an event came
   between. Polling that ended was polled since the last correction.
-- A changed rule (step 9b, built), in the machine and the concurrent run
+- A changed rule, in the machine and the concurrent run
   (`tests/flow/rule_run_actions.py`): after every action, running the rule again
   changes nothing. The rule never changes within a run, so an older one is played: a
   run that reads one event as its bytes do not say, then the rule as it is, which

@@ -24,7 +24,7 @@ from mor.money.amount import Money
 SESSION_LIFETIME = timedelta(hours=24)
 
 # The only category we sell until the product gate is built
-# (docs/plan-shipments.md §12); the others stay in the market data.
+# (docs/design-shipments.md §12); the others stay in the market data.
 OFFERED_CATEGORIES = frozenset({GoodsCategory("apparel")})
 
 

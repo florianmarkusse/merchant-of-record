@@ -94,7 +94,7 @@ class LineIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=Tr
     unit_price: MoneyIn
     category: Annotated[str, Meta(min_length=1, max_length=100)]
     customs: CustomsIn
-    # Required: we classify per SKU (docs/plan-shipments.md §4).
+    # Required: we classify per SKU (docs/design-shipments.md §4).
     merchant_sku: Annotated[MerchantSku, Meta(min_length=1, max_length=200)]
 
 
@@ -283,7 +283,7 @@ def sold_lines(
     lines: list[LineIn],
 ) -> tuple[SoldLine, ...] | ApiError:
     """The lines as our records: each category one of ours and offered,
-    each SKU classified by us (docs/plan-shipments.md §4)."""
+    each SKU classified by us (docs/design-shipments.md §4)."""
     categories: set[GoodsCategory] = set()
     for category in market.categories:
         categories.add(category.category)
@@ -575,7 +575,7 @@ class AddressOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_onl
 
 
 class MilestoneOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """One time the parcel reached a milestone (docs/plan-shipments.md §7)."""
+    """One time the parcel reached a milestone (docs/design-shipments.md §7)."""
 
     milestone: ShipmentMilestone
     number: int  # the first time is 1; delivered again is 2
@@ -585,7 +585,7 @@ class MilestoneOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 class ShipmentOut(
     msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
 ):
-    """The order's parcel (docs/plan-shipments.md §6): once `labelled`, its
+    """The order's parcel (docs/design-shipments.md §6): once `labelled`, its
     label is at `label_url` (a PDF, with the merchant's key)."""
 
     id: PublicShipmentId

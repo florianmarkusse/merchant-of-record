@@ -1,5 +1,5 @@
 """The fake carrier's tracking: scripts released on request, signed pushes
-and the tracking page per label (docs/plan-shipments.md §3)."""
+and the tracking page per label (docs/design-shipments.md §3)."""
 
 import asyncio
 from collections.abc import Callable

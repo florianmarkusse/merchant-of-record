@@ -1,4 +1,4 @@
-"""Booking a paid order's label (docs/plan-shipments.md §6).
+"""Booking a paid order's label (docs/design-shipments.md §6).
 
     order_paid ─▶ shipment_create (local, the order's lock): the shipment
         `booking`, its customs lines, book request #1 not sent;

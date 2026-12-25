@@ -1,6 +1,6 @@
 """Booking labels for paid orders and taking in what the carrier says
 about them, as a Hypothesis state machine against mor_test, the fake
-carrier and the worker (docs/plan-shipments.md §9, docs/design-architecture.md
+carrier and the worker (docs/design-shipments.md §9, docs/design-architecture.md
 §10), each event applied and each milestone sent.
 
 The run starts deep: one to three paid orders of one shop, with their
@@ -227,7 +227,7 @@ MILESTONES = (
     "a booking answer lost",
     "crash in shipment_create",
     "met again: shipment_create",
-    # Tracking (docs/plan-shipments.md §7).
+    # Tracking (docs/design-shipments.md §7).
     "tracked by push_fat",
     "tracked by push_thin",
     "tracked by poll",
@@ -549,7 +549,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         planned booking fault comes before this one. Under a
         `compensable` guard the label may never be ours: the resend's is
         kept. `then` builds the orders the match must survive
-        (docs/plan-shipments.md §7): `nothing` leaves the rest to the other
+        (docs/design-shipments.md §7): `nothing` leaves the rest to the other
         actions; `decode` stores the event unmatched, its match still due;
         `decode and match` also runs that match, which finds no shipment, so
         only the label's own match can take the event on; `decode and book`
@@ -660,7 +660,7 @@ class ShipmentFlow(RuleBasedStateMachine):
     @rule(data=strategies.data(), how=strategies.sampled_from(HOW_CORRECTED))
     def a_person_corrects(self, data: strategies.DataObject, how: HowCorrected) -> None:
         """What the carrier got wrong, as the staff page does it: shown first,
-        then confirmed (docs/plan-shipments.md §7, Corrections)."""
+        then confirmed (docs/design-shipments.md §7, Corrections)."""
         shipment = data.draw(
             strategies.sampled_from(self.run(correctable(self.worker)))
         )

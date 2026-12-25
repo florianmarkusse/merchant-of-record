@@ -1,4 +1,4 @@
-"""Where a merchant's parcels leave from (docs/plan-shipments.md §4): one
+"""Where a merchant's parcels leave from (docs/design-shipments.md §4): one
 row per change, append-only, the newest in force. A merchant without one
 cannot open a checkout session. Never commits."""
 

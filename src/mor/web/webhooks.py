@@ -68,7 +68,7 @@ async def carrier_webhook(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    """A carrier's tracking webhook (docs/plan-shipments.md §7): verify,
+    """A carrier's tracking webhook (docs/design-shipments.md §7): verify,
     store raw, 200. An account that polls takes no webhooks."""
     try:
         account_id = CarrierAccountId(uuid.UUID(request.path_params["account_id"]))

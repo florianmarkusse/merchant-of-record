@@ -1,6 +1,6 @@
 """Carrier accounts with their capabilities, what we ask a carrier for a
 price and what we hold of its answers, as plain records the pure quote
-reads (docs/design-quote.md §4, 4c-2; docs/plan-shipments.md §2)."""
+reads (docs/design-quote.md §4, 4c-2; docs/design-shipments.md §2)."""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -60,7 +60,7 @@ class PriceExpiry(StrEnum):
 class CarrierTrackingMode(StrEnum):
     """How the carrier tells us what happens to a parcel; matches
     `carrier_tracking_mode`, which is also how a `carrier_inbox` row's bytes
-    came (docs/plan-shipments.md §7)."""
+    came (docs/design-shipments.md §7)."""
 
     PUSH_FAT = "push_fat"  # signed webhooks carrying the events
     PUSH_THIN = "push_thin"  # webhooks saying only that there is news
@@ -70,7 +70,7 @@ class CarrierTrackingMode(StrEnum):
 @dataclass(frozen=True, kw_only=True)
 class CarrierAccount:
     """One account per carrier. Its capabilities are data, so feature code
-    switches on them, never on the provider (docs/plan-shipments.md §2)."""
+    switches on them, never on the provider (docs/design-shipments.md §2)."""
 
     id: CarrierAccountId
     carrier: CarrierCode

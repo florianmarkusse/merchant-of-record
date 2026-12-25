@@ -128,7 +128,7 @@ a value waits on a re-fetch, an email or an adviser.
 | `duty_sources.csv` | who decides a destination's rates per HS code: `vendor` (the named vendor's answer, our rows compared with it), `own_first` (our rows, the vendor fills gaps) or `own_only`; a destination not listed is `own_only` (design-quote §3) |
 | `shipping_routes.csv` | which rate card is offered into a country or group, its price source (`own_table`; `carrier_api` in 4c-2) and its standing (`placeholder` until a carrier contract; prod refuses to quote on one) (design-quote §4) |
 | `fees.csv` | our fee components (`psp_fee`, `fx`, `mor_margin`) per buyer country, group or default (blank), from a date: a percentage of the merchant's price plus an optional fixed amount, `placeholder` or `agreed` (design-quote §4) |
-| `return_windows.csv` | how long a buyer may return an order, per country, group or default (blank), from a date: whole days after the day of delivery, as the law counts them, `placeholder` or `agreed` (plan-shipments §7) |
+| `return_windows.csv` | how long a buyer may return an order, per country, group or default (blank), from a date: whole days after the day of delivery, as the law counts them, `placeholder` or `agreed` (design-shipments §7) |
 | `registrations.csv` | one of our seller-scheme registrations: country, scheme, number, from when; empty until we register |
 
 ## Commands

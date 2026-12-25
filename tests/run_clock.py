@@ -36,7 +36,7 @@ __all__ = [
 ]
 
 # Where a carrier's date goes, which lies after the run only when the run had
-# the carrier date events ahead (`dated_ahead`, docs/plan-shipments.md §3).
+# the carrier date events ahead (`dated_ahead`, docs/design-shipments.md §3).
 CARRIER_DATES = frozenset(
     {
         "fake_vendor.carrier_track_event.occurred_at",

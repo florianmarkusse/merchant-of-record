@@ -17,7 +17,7 @@ Steps 1 to 16 are done and on `main`. All HTML is on `html-builder`.
 decision is open. The work goes on in those and the other plans, in the order of
 `README.md`.
 
-The last soak (24-Dec-2026, on `2acd1f8`) passed every target and every
+The last soak that ran in full (24-Dec-2026, on `2acd1f8`) passed every target and every
 replay target (logs: `~/.local/state/soak/mor/logs`). Every target that counts
 its runs ran its full number, with each milestone over its floor. It was the first with
 `settlement-runs` (21 of 60 minutes), `payment-runs` (13 of 40) and `order-runs`
@@ -29,6 +29,15 @@ the night before; at the next rise it needs fewer examples or a longer guard.
 that was over" in `payment-runs` (2.4%) and "an extra label's event kept
 unmatched" in `shipment-runs` (3.2%, 0.8% before). `payment_captured` in
 `payment-flow` fell from 8.1% to 5.3%, as expected of its double submit.
+
+**Still to check:** the first nightly soak on `53601c0` or later. That of
+25-Dec-2026 lost every target after `echo-flow` to its hang guard; the cause is
+fixed and the guards are raised. The next is also the first to run the shipment
+fuzzers with a person's corrections and rule runs: `shipment-flow`,
+`shipment-runs` and `properties` pass within their guards. Their rarest
+milestones before it, on 538 runs of `shipment-flow`: "polled until the return
+window closed" and "polled until returned" (1.5% each); on 60 of
+`shipment-runs`: "an event counted again" (2%).
 
 Also open, in a plan of its own: the last views of the row-order proof
 (`plan-row-order-complete.md`, steps 5 and 6).

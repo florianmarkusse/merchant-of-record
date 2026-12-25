@@ -1,4 +1,4 @@
-"""What the shipment fuzzer checks about tracking (docs/plan-shipments.md
+"""What the shipment fuzzer checks about tracking (docs/design-shipments.md
 §7, §9), against what the fake carrier released.
 
 After every action: an event reaches a shipment only if it is an event of

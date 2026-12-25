@@ -562,7 +562,7 @@ rate. It is immutable; a changed address makes a new one.
 
 ## 9. Logistics: the shipment, end to end
 
-**Booking** (`plan-shipments.md` §6 has the detail). `order_paid` → a
+**Booking** (`design-shipments.md` §6 has the detail). `order_paid` → a
 local consumer creates the `shipment` (state `booking`, customs snapshot
 frozen, service taken from the quote, `carrier_request #1`) and emits
 `shipment_created`. The carrier effect consumer handles that:
@@ -602,7 +602,7 @@ schedules the next; it stops at a final status.
 
 A carrier correcting itself (a "delivered" scan withdrawn) is a new event
 and a milestone of its own, `delivery_withdrawn`; a parcel delivered again
-sends `shipment_delivered` again (`plan-shipments.md` §7). A person can put
+sends `shipment_delivered` again (`design-shipments.md` §7). A person can put
 the events right too: the status is then derived from the events in force
 (`shipment_correction`), and the same facts are sent. So can a better rule, run
 again over the stored bytes (`mor.shipments.rule_run`). If the
@@ -686,7 +686,7 @@ to available with a ledger entry. A parcel delivered again after a
 withdrawal sends `shipment_delivered` again and so schedules a check of its
 own, unless the second delivery is heard of before the withdrawal: then the
 status never changes, no fact is sent, and only the return window moves
-(`plan-shipments.md` §7). So a check that finds the delay not passed schedules
+(`design-shipments.md` §7). So a check that finds the delay not passed schedules
 the next one for when it will have. The delay is at least the order's return
 window, so that money is
 rarely paid out and then refunded; its length is not decided. The payout run
@@ -755,7 +755,7 @@ depends on transactions overlapping, and layer 3 is for that:
 - a step that reads rows it does not lock (the decoders, the carrier and
   bank matches, settlement looking up its attempt, the webhook routes):
   what it sees depends on when the others commit (the carrier match's
-  third case, `plan-shipments.md` §9);
+  third case, `design-shipments.md` §9);
 - deadlocks between steps that lock two things (`settle_pending`: the
   attempt, then its lines; the bank match: the account, then payouts);
 - web requests (webhooks, a person's Book again, a buyer paying) during

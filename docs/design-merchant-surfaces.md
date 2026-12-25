@@ -86,7 +86,7 @@ PaymentLink  { id, merchant_id, lines: [LineInput], quantity_rule, active,
   Lines by reference follow product edits (a new price applies without a
   new URL). Inline lines are frozen until the link is edited.
 - **A SKU is classified once**: every line carries a `merchant_sku`,
-  and our code for it (`plan-shipments.md` §4) applies to every later
+  and our code for it (`design-shipments.md` §4) applies to every later
   session with that SKU until we change it.
 - **Restricted-goods screening is automatic** at session creation and
   again at the quote, once the buyer country is known; a blocked line is

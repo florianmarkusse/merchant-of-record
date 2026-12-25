@@ -1,4 +1,4 @@
-"""What the shipment fuzzers check about polling (docs/plan-shipments.md §7).
+"""What the shipment fuzzers check about polling (docs/design-shipments.md §7).
 The times are written out again here, never read from the code under test.
 
 After every action: a polled shipment has one poll due, the last of its
@@ -24,7 +24,7 @@ from mor.shipments.records import PollingState, TrackingStatus
 # The fuzzed accounts' own interval: long, so that a run of months has few polls.
 POLL_INTERVAL = timedelta(hours=6)
 # Time that passes while a carrier is polled: within each row of the table
-# (docs/plan-shipments.md §7, Polling), and past its end.
+# (docs/design-shipments.md §7, Polling), and past its end.
 PASSING = (
     timedelta(hours=6),
     timedelta(hours=6),

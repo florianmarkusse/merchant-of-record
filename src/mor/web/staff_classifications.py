@@ -1,4 +1,4 @@
-"""The staff Classifications page (docs/plan-shipments.md §4): our HS code
+"""The staff Classifications page (docs/design-shipments.md §4): our HS code
 per merchant SKU, set before the SKU is sold. A form sets a SKU's code,
 new or changed; the codes in force are listed per merchant. A change
 never touches lines already sold.

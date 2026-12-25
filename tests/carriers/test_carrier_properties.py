@@ -1,4 +1,4 @@
-"""The fake carrier client's tracking decoders (docs/plan-shipments.md §7,
+"""The fake carrier client's tracking decoders (docs/design-shipments.md §7,
 §9): any bytes give our records or a typed error, never a raise; a
 well-formed event keeps the carrier's code, maps a known one to its kind
 and any other to `other`."""

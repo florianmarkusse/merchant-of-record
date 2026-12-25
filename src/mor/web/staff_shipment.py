@@ -1,4 +1,4 @@
-"""The staff page of one shipment (docs/plan-shipments.md §7, Corrections):
+"""The staff page of one shipment (docs/design-shipments.md §7, Corrections):
 what its carrier said, with the bytes each event came from, what a person
 corrected, and what the shipment went through. A person corrects it here, after
 seeing what that changes.

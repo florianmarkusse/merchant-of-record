@@ -1,5 +1,5 @@
 """Fetching a shipment's events by its tracking number
-(docs/plan-shipments.md §7):
+(docs/design-shipments.md §7):
 
     shipment_label_booked ─▶ shipment_tracking_start: on a `poll` account,
         the first shipment_poll_due

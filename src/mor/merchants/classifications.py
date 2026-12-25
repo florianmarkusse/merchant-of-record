@@ -1,4 +1,4 @@
-"""Our HS classification of a merchant's SKUs (docs/plan-shipments.md §4):
+"""Our HS classification of a merchant's SKUs (docs/design-shipments.md §4):
 classification is the importer of record's responsibility, ours as
 merchant of record, so a line is sold only under a code we set. One row
 per change, append-only, the newest per SKU in force. Never commits."""

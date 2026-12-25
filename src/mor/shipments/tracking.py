@@ -1,4 +1,4 @@
-"""Where a parcel is, from what its carrier said (docs/plan-shipments.md §7).
+"""Where a parcel is, from what its carrier said (docs/design-shipments.md §7).
 
 `shipment_event_apply` records each carrier event once, by the carrier's id,
 and derives the status from every event recorded for the shipment. The status

@@ -1,4 +1,4 @@
-"""A person puts a shipment's status right (docs/plan-shipments.md §7,
+"""A person puts a shipment's status right (docs/design-shipments.md §7,
 Corrections), through the staff page: what it shows first, what it writes, and
 what the carrier's next event does to it."""
 
