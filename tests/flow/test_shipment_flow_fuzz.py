@@ -23,7 +23,7 @@ clock moves. Where the carrier is polled: hours to weeks pass; a delivery is
 withdrawn just as its return window closes; a polled label's booking met again,
 which must start no second chain of polls; a person polls a stopped shipment
 again. A person states what happened to a parcel, disregards an event or counts
-one again.
+one again. An older rule misreads an event, and the rule is run again.
 
 After every action, the payment rules (payment_checks.py) and the label
 rules: a carrier that keeps keys, or none, never holds two labels for one
@@ -32,7 +32,8 @@ shipment is booking or sorting them out; a labelled shipment's label is
 live at the carrier, with both documents stored; a failed or stuck one has
 no live label; and the tracking rule (tracking_checks.py): an event
 reaches a shipment only if it is its kept label's; and the polling rules
-(polling_checks.py). After draining with
+(polling_checks.py); and the rule run again changes nothing
+(rule_run_actions.py). After draining with
 faults off, and a person booking every stuck shipment again: every
 shipment is labelled with exactly one live label, or its address was
 refused; then, failed pushes redelivered and every stopped shipment polled
@@ -64,6 +65,7 @@ from postgresql_kit.rows import fetch_all, one_value
 from psycopg.rows import class_row
 
 from mor.carriers.accounts import create_carrier_account
+from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.checkout import addresses
 from mor.db.connect import Connection, connect
@@ -88,6 +90,7 @@ from mor.shipments.corrections import (
 from mor.shipments.flow import book_again
 from mor.shipments.polling import PolledAgain, poll_again
 from mor.shipments.records import Change, State
+from mor.shipments.rule_run import record_run, run_rule
 from mor.shipments.store import lock_shipment, read_shipment
 from tests.budget import Profile, examples
 from tests.flow import reach
@@ -121,6 +124,15 @@ from tests.flow.polling_checks import (
     delivering_to_withdraw,
     polling_reached,
     stopped,
+)
+from tests.flow.rule_run_actions import (
+    KINDS,
+    MISDATED,
+    RULE_RUN_REACHED,
+    Misreading,
+    check_put_right,
+    check_rule_unchanged,
+    misreadings,
 )
 from tests.flow.run_rng import run_rngs
 from tests.flow.tracking_checks import (
@@ -238,6 +250,7 @@ MILESTONES = (
     "a polled label booked met again",
     *POLLING_REACHED,
     *CORRECTION_REACHED,
+    *RULE_RUN_REACHED,
     "an event dated ahead",
     "shipment_picked_up",
     "shipment_held_at_customs",
@@ -593,6 +606,9 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.now += time
         if looked:
             self.run(self._catch_up())
+            # How a polling ended is noted now: a correction or a rule run may
+            # start it again.
+            self.met |= self.run(polling_reached(self.worker))
 
     @precondition(lambda self: self.run(delivering_to_withdraw(self.worker)) != [])
     @rule(data=strategies.data())
@@ -652,6 +668,28 @@ class ShipmentFlow(RuleBasedStateMachine):
         if change is not None:
             self.run(self._correct(shipment.id, change))
 
+    @precondition(lambda self: self.run(correctable(self.worker)) != [])
+    @rule(
+        data=strategies.data(),
+        kind=strategies.sampled_from(KINDS),
+        off=strategies.sampled_from(MISDATED),
+        looked=strategies.booleans(),
+    )
+    def a_changed_rule_is_run_again(
+        self,
+        data: strategies.DataObject,
+        kind: ShipmentEventKind,
+        off: timedelta,
+        looked: bool,
+    ) -> None:
+        """One event read as an older rule would have, then the rule as it is run
+        again. `looked`: the worker does what the misreading brought first."""
+        found = self.run(misreadings(self.worker, kind, off, self.now))
+        if not found:
+            return
+        misreading = data.draw(strategies.sampled_from(found))
+        self.run(self._run_rule_again(misreading, looked))
+
     @rule(data=strategies.data())
     def a_consumer_meets_its_fact_again(self, data: strategies.DataObject) -> None:
         """See payment_checks.meet_again."""
@@ -701,6 +739,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.run(check_statuses(self.worker))
         self.run(check_milestones(self.worker))
         self.run(check_polling(self.worker))
+        self.run(check_rule_unchanged(self.worker, frozenset()))
 
     # --- helpers ---------------------------------------------------------
 
@@ -803,6 +842,36 @@ class ShipmentFlow(RuleBasedStateMachine):
             assert corrected == Corrected(outcome.number)
             await check_outcome(conn, shipment_id, outcome)
         self.met |= reached_by(change, outcome)
+
+    async def _run_rule_again(self, misreading: Misreading, looked: bool) -> None:
+        shipment_id = misreading.shipment_id
+        async with await connect(TEST_URL) as conn:
+            async with transaction(conn):
+                before = await lock_shipment(conn, shipment_id)
+                await record_run(
+                    conn,
+                    before,
+                    (misreading.reading,),
+                    "an older rule",
+                    ACTOR,
+                    self.now,
+                    self.rng,
+                )
+            await check_statuses(conn)
+            await check_milestones(conn)
+            await check_polling(conn)
+            if looked:
+                await self._catch_up()
+            async with transaction(conn):
+                found = await run_rule(
+                    conn, shipment_id, "a changed rule", ACTOR, self.now, self.rng
+                )
+                self.met |= await check_put_right(conn, misreading, found)
+                after = await lock_shipment(conn, shipment_id)
+        if not looked:
+            assert after.tracking_status == before.tracking_status, (before, after)
+            window_ends_at = before.return_window_ends_at
+            assert after.return_window_ends_at == window_ends_at, (before, after)
 
     async def _polls_started(self) -> list[StoredDelivery]:
         """The handled bookings of labels on a carrier we poll."""

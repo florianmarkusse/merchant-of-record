@@ -92,6 +92,9 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "merchants/__main__.py::_main": "CLI setup for merchant records",
         "probe/__main__.py::_main": "CLI entry point for the fuzzed probe flow",
         "seed.py::_main": "dev-only seed script",
+        "shipments/__main__.py::rule_run": (
+            "the command's loop over run_rule, which the shipment fuzzers run"
+        ),
         "web/api.py::create_checkout_session": HTTP_DELEGATES,
         "web/api.py::post_merchant_settings": (
             "overwrites the merchant's own row with the values sent: sending them"

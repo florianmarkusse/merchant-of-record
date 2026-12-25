@@ -392,6 +392,7 @@ Tables and the constraint that does each guarding job:
 | `shipment_event` | `(shipment_id, carrier_event_id)` | an event applied twice |
 | `shipment_milestone` | `(shipment_id, milestone, number)` | one delivery's `shipment_delivered` emitted twice |
 | `shipment_correction` | `(shipment_id, number)`, the number in the form | a person's correction sent twice |
+| `shipment_event_reading` | `(shipment_id, carrier_event_id, correction_number)` | an event read twice by one run of a changed rule |
 | `carrier_invoice_line` | `(account_id, invoice_no, line_no)` | a bill line booked twice |
 | `return_request` | `(order_id, sequence)` | a double return on a double click |
 
@@ -604,7 +605,8 @@ A carrier correcting itself (a "delivered" scan withdrawn) is a new event
 and a milestone of its own, `delivery_withdrawn`; a parcel delivered again
 sends `shipment_delivered` again (`plan-shipments.md` §7). A person can put
 the events right too: the status is then derived from the events in force
-(`shipment_correction`), and the same facts are sent. If the
+(`shipment_correction`), and the same facts are sent. So can a better rule, run
+again over the stored bytes (`mor.shipments.rule_run`). If the
 merchant's money was not released yet, it stays held; if it was, the amount becomes a deduction
 like any other.
 

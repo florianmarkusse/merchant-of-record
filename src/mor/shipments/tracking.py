@@ -3,8 +3,8 @@
 `shipment_event_apply` records each carrier event once, by the carrier's id,
 and derives the status from every event recorded for the shipment. The status
 depends on the set of events alone, so one that arrives late, twice or out of
-order changes nothing it should not, and a better rule can be run again over
-the same rows.
+order changes nothing it should not, and a better rule can be run again
+(mor.shipments.rule_run).
 
 A person may put them right (mor.shipments.corrections): what counts is the
 events in force, the carrier's and those a person stated, but for the ones a
@@ -47,6 +47,7 @@ from mor.shipments.records import (
     Disregard,
     EventInForce,
     LockedShipment,
+    RuleRun,
     ShipmentEvent,
     ShipmentMilestone,
     State,
@@ -89,6 +90,8 @@ def events_in_force(
                 disregarded.add(target)
             case CountAgain(target=target):
                 disregarded.discard(target)
+            case RuleRun():
+                pass  # what it read otherwise is in `events` already
     in_force: set[EventInForce] = set()
     for event in events:
         if CarrierTarget(event.carrier_event_id) not in disregarded:

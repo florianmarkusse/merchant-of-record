@@ -380,17 +380,48 @@ async def insert_event(conn: Connection, received: CarrierEventReceivedV1) -> bo
 async def shipment_events(
     conn: Connection, shipment_id: ShipmentId
 ) -> list[ShipmentEvent]:
-    """Every event recorded for the shipment, by the carrier's id."""
+    """Every event recorded for the shipment, by the carrier's id, each as the
+    last run of a rule read it (mor.shipments.rule_run)."""
     async with conn.cursor(row_factory=class_row(ShipmentEvent)) as cur:
         await cur.execute(
             """
-            SELECT carrier_event_id, kind, occurred_at, received_at
-            FROM shipment_event WHERE shipment_id = %(shipment_id)s
-            ORDER BY carrier_event_id
+            SELECT e.carrier_event_id, coalesce(r.kind, e.kind) AS kind,
+                   coalesce(r.occurred_at, e.occurred_at) AS occurred_at,
+                   e.received_at
+            FROM shipment_event e
+            LEFT JOIN shipment_event_reading r
+              ON r.shipment_id = e.shipment_id
+             AND r.carrier_event_id = e.carrier_event_id
+             AND r.correction_number = (
+               SELECT max(l.correction_number) FROM shipment_event_reading l
+               WHERE l.shipment_id = e.shipment_id
+                 AND l.carrier_event_id = e.carrier_event_id)
+            WHERE e.shipment_id = %(shipment_id)s
+            ORDER BY e.carrier_event_id
             """,
             {"shipment_id": shipment_id},
         )
         return await cur.fetchall()
+
+
+@dataclass(frozen=True)
+class _LabelledShipment:
+    id: ShipmentId
+
+
+async def labelled_shipments(conn: Connection) -> list[ShipmentId]:
+    """Every shipment a carrier may have said something about."""
+    async with conn.cursor(row_factory=class_row(_LabelledShipment)) as cur:
+        await cur.execute(
+            "SELECT id FROM shipment WHERE booking_state = %(labelled)s"
+            " ORDER BY created_at, id",
+            {"labelled": BookingState.LABELLED},
+        )
+        rows = await cur.fetchall()
+    found: list[ShipmentId] = []
+    for row in rows:
+        found.append(row.id)
+    return found
 
 
 async def set_tracking(
@@ -762,10 +793,23 @@ async def carrier_dates(conn: Connection, since: datetime) -> list[CarrierDates]
     """Each carrier that pushes its events, and any that dated one ahead. The
     shortest delay is of the events received after `since`, so that a mistake
     that starts later is not hidden by the older ones; one dated ahead has no
-    delay."""
+    delay. By the dates as last read, so a mistake a rule run put right is no
+    longer reported."""
     async with conn.cursor(row_factory=class_row(CarrierDates)) as cur:
         await cur.execute(
             """
+            WITH e AS (
+              SELECT s.shipment_id, s.received_at,
+                     coalesce(r.occurred_at, s.occurred_at) AS occurred_at
+              FROM shipment_event s
+              LEFT JOIN shipment_event_reading r
+                ON r.shipment_id = s.shipment_id
+               AND r.carrier_event_id = s.carrier_event_id
+               AND r.correction_number = (
+                 SELECT max(l.correction_number) FROM shipment_event_reading l
+                 WHERE l.shipment_id = s.shipment_id
+                   AND l.carrier_event_id = s.carrier_event_id)
+            )
             SELECT a.carrier, a.tracking_mode, count(*)::int AS events,
                    (count(*) FILTER (WHERE e.occurred_at > e.received_at))::int
                      AS dated_ahead,
@@ -774,7 +818,7 @@ async def carrier_dates(conn: Connection, since: datetime) -> list[CarrierDates]
                    min(e.received_at - e.occurred_at)
                      FILTER (WHERE e.occurred_at <= e.received_at
                                AND e.received_at > %(since)s) AS shortest_delay
-            FROM shipment_event e
+            FROM e
             JOIN shipment s ON s.id = e.shipment_id
             JOIN carrier_account a ON a.id = s.carrier_account_id
             GROUP BY a.id, a.carrier, a.tracking_mode

@@ -33,8 +33,11 @@ from mor.shipments.corrections import (
     preview_correction,
     shown_as,
 )
+from mor.shipments.history import recorded_events
 from mor.shipments.inbound import store_inbox
-from mor.shipments.records import State
+from mor.shipments.records import Reading, State
+from mor.shipments.rule_run import record_run
+from mor.shipments.store import lock_shipment
 from tests.bank.support import book_at_bank, look_again, open_bank
 from tests.helpers import VENDOR_TIMEOUT
 from tests.payments.support import (
@@ -373,6 +376,28 @@ async def _one_shipment(setup: Setup) -> list[PageState]:
             "corrected, after a note",
             "the carrier called",
             f"{address}?note=done",
+        )
+    )
+    async with await connect(setup.url) as conn, transaction(conn):
+        event = (await recorded_events(conn, shipment.id))[0]
+        await record_run(
+            conn,
+            await lock_shipment(conn, shipment.id),
+            (
+                Reading(
+                    carrier_event_id=event.carrier_event_id,
+                    kind=ShipmentEventKind.HELD_AT_CUSTOMS,
+                    occurred_at=event.occurred_at,
+                ),
+            ),
+            "a code we did not know",
+            ACTOR,
+            setup.clock[0],
+            setup.rng,
+        )
+    pages.append(
+        await _open(
+            setup, route, "a rule run again", "read again by correction 2", address
         )
     )
     return pages

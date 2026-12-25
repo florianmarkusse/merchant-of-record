@@ -19,7 +19,7 @@ Status as of 24-Dec-2026.
 | 5a–5c-3 | Payments against the fake PSP in every mode, the order, the invoice, settlement with each payout reconciled, the bank: every entry booked, each payout matched to its credit; card fields, the CSP the app sends, the browser smoke suite | `design-payments.md` |
 | 6a-1 | What checkout refuses: apparel only, our classification per SKU and its staff page, the merchant's ship-from address | `plan-shipments.md` |
 | 6a-2 | Booking a paid order's label against the fake carrier under each duplicate guard, quotes from the ship-from's country, the staff shipments page, the label through the orders API | `plan-shipments.md` |
-| 6b, steps 1–9a | The fake's tracking, the carrier inbox, each shipment's status from its events, its milestones and return window, polling until it is over or a person takes it, tracking on the order page and in the orders API, the staff page's checks of event dates and of events no shipment has, a person's corrections of a shipment's events | `plan-shipments.md` |
+| 6b | The fake's tracking, the carrier inbox, each shipment's status from its events, its milestones and return window, polling until it is over or a person takes it, tracking on the order page and in the orders API, the staff page's checks of event dates and of events no shipment has, a person's corrections of a shipment's events, a changed rule run again over them | `plan-shipments.md` |
 | Layer 3 | Concurrent flow runs: shipments with tracking, settlement with the bank, payment, the order with its invoice (up to eight workers, a driver and a monitor on the shared scheduler, so a finding replays) | `design-architecture.md` §10 |
 | 6b-1, 6b-2 | The fake carrier's tracking; the carrier inbox: webhooks stored raw, decoded into our event kinds, an event before its label is ours matched once it is; every inbox on one shared shape, and a PSP event naming no payment kept as a row | `plan-shipments.md`, `design-messaging.md` §7 |
 
@@ -29,7 +29,7 @@ The checks that run after every change (ruff, pyright strict, vulture,
 
 ## Next, in this order
 
-Slice 5 is done, 6a is built and 6b is being built.
+Slice 5 is done, 6a and 6b are built.
 
 Beside the slices: **the shared conventions** (`plan-conventions.md`), of
 which only the close-out is left, after 6c and `plan-row-order-complete.md`.
@@ -40,19 +40,14 @@ The **concurrent flow runs** (`design-architecture.md` §10, layer 3,
 `tests/concurrent/`) are built, each with its soak target. They show what
 the serial fuzzers cannot: a missing lock, a step reading rows it does not
 lock, a deadlock, a webhook landing inside a worker's step. So the next step is
-6b step 9b (`plan-shipments.md`), its design confirmed.
+6c (`plan-shipments.md`).
 
 Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
 
 6. Shipments against the fake carrier in every mode
    (`plan-shipments.md`, Steps): 6a, what checkout refuses and booking a
-   label on `order_paid`, is built; 6b, tracking and milestones, is
-   being built (its steps are in `plan-shipments.md`; steps 1 to 9a,
-   the fake's tracking, the carrier inbox, the status from its events, its
-   milestones, polling, the return window, tracking on the pages and in the API,
-   the fuzzers' checks, and looking into a status and correcting it, are
-   done; step 9b, a changed rule run again, is next);
+   label on `order_paid`, and 6b, tracking and milestones, are built;
    then 6c, the echo flow
    retired, and with it the echo ignores of the `typed-ids` ast-grep
    rule.

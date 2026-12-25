@@ -165,14 +165,7 @@ Tier: heavy — it writes statuses and sends milestones for many shipments at on
 The command that lists which shipments a changed rule would change and, with
 `--write`, changes them, reading the stored bytes again (§7, A changed rule).
 
-Build on `move_tracking` (`mor.shipments.tracking`), which writes the status, the
-window and the milestones for any cause, and `mor.shipments.correction_store`:
-the run needs an action of its own in `shipment_correction_action`, whose rows name
-no event, so both CHECKs of migration 0044 change. `shipment_events` is the one
-place that reads events for the status, so the readings join there. An event's bytes are
-those of its `inbox_id`; a page holds other events too, so match by the carrier's
-id. In both fuzzers a run of the unchanged rule changes nothing, checked after
-every action.
+Done.
 
 ### 6c. The echo flow retired
 Tier: standard — removal that the plan fully designs; about 2,600 lines go, so
@@ -629,13 +622,35 @@ shipment_correction    shipment_id, number (PK together), action,
   still reaches `over`, which slice 9 waits for.
 - The buyer and the merchant see the milestones, never the reason or the person.
 
-**A changed rule** (step 9b). The likelier mistakes are in how we read a carrier's
-events (a code we did not know, a time zone), so running a rule again decodes the
-stored bytes again. A command lists the shipments whose status, window or
-milestones would change; `--write --reason …` applies it, one transaction each,
-under its lock. An event read otherwise gets a row in `shipment_event_reading`
-(append-only, the last one counts), and the run is a row in `shipment_correction`,
-so every milestone keeps a cause.
+**A changed rule** (`mor.shipments.rule_run`). The likelier mistakes are in how we
+read a carrier's events (a code we did not know, a time zone), so running a rule
+again decodes the stored bytes again:
+
+```
+uv run python -m mor.shipments rule-run                      # what it would change
+uv run python -m mor.shipments rule-run --write --reason …   # change it
+
+shipment_event_reading   shipment_id, carrier_event_id, correction_number (PK
+                         together), kind, occurred_at; append-only
+```
+
+- The run is a row in `shipment_correction` (`rule_run`, about no one event), so
+  every milestone keeps a cause. An event read otherwise gets a row in
+  `shipment_event_reading`; the last run's counts, and what was first read stays in
+  `shipment_event`. An event a person disregarded stays so.
+- An event read otherwise is written even when the status, the window and the
+  milestones stay as they are; the list counts those apart. Left as it was, it
+  would stand beside events the new rule read: a hold misdated seven hours late
+  outlasts the scan that ended it.
+- Each shipment is decided again under its lock, in a transaction of its own, and
+  one the rule leaves as it is gets no row. So a run that was stopped is run again,
+  and does the rest. It runs once every worker has the new rule.
+- It sends milestones and polls again as a person's correction does. A run that
+  moves many finished parcels asks their carriers once for each.
+- A rule that no longer finds an event in the bytes it came from is wrong about
+  them: the shipment is named and left as it is, and the command exits 1.
+- The staff page of a shipment shows the run among its corrections and which run
+  reads an event so; its carriers' dates are counted as last read.
 
 ## 8. Facts and consumers
 
@@ -739,6 +754,14 @@ with it.
   which by chance is hardly ever drawn. What was shown is what happens. In the
   concurrent run it is confirmed some turns later, and refused if an event came
   between. Polling that ended was polled since the last correction.
+- A changed rule (step 9b, built), in the machine and the concurrent run
+  (`tests/flow/rule_run_actions.py`): after every action, running the rule again
+  changes nothing. The rule never changes within a run, so an older one is played: a
+  run that reads one event as its bytes do not say, then the rule as it is, which
+  puts that event right and leaves the status as it was. In the concurrent run it
+  goes over every shipment some turns later, workers beside it. A dropped shipment
+  lock went unseen there for 60 runs, so `tests/shipments/test_rule_run.py` pins a
+  run beside a delivery, and two runs at once.
 
 ## 10. Compliance touchpoints (named, not answered)
 

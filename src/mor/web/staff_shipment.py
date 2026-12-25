@@ -83,6 +83,7 @@ from mor.shipments.records import (
     Disregard,
     PollingState,
     ReachedMilestone,
+    RuleRun,
     Shipment,
     State,
     StatedTarget,
@@ -134,6 +135,8 @@ def _change(sent: CorrectionForm) -> Change | None:
         case CorrectionAction.COUNT_AGAIN:
             target = _target(sent)
             return None if target is None else CountAgain(target)
+        case CorrectionAction.RULE_RUN:
+            return None  # by the command alone (mor.shipments.rule_run)
 
 
 # --- handlers -----------------------------------------------------------------
@@ -287,7 +290,7 @@ def _about(target: Target) -> str:
             return f"what correction {number} stated"
 
 
-def _what(change: Change) -> str:
+def _what(change: Change | RuleRun) -> str:
     match change:
         case State(kind=kind, occurred_at=occurred_at):
             return f"State: {_kind(kind)}, {nato_minute(occurred_at)}"
@@ -295,6 +298,8 @@ def _what(change: Change) -> str:
             return f"Disregard {_about(target)}"
         case CountAgain(target=target):
             return f"Count {_about(target)} again"
+        case RuleRun():
+            return "A changed rule, run again"
 
 
 def _grid(headings: tuple[str, ...], rows: list[Child]) -> Html:
@@ -333,11 +338,14 @@ def _events(history: ShipmentHistory) -> Html:
     for event in history.events:
         target = CarrierTarget(event.carrier_event_id)
         counts = target in history.in_force
+        kind = _kind(event.kind)
+        if event.read_by is not None:
+            kind = f"{kind} (read again by correction {event.read_by})"
         rows.append(
             tr(
                 {},
                 td({}, event.carrier_event_id),
-                td({}, _kind(event.kind)),
+                td({}, kind),
                 td({}, event.carrier_code),
                 td({}, nato_minute(event.occurred_at)),
                 td({}, nato_minute(event.received_at)),

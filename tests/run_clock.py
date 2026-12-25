@@ -41,6 +41,7 @@ CARRIER_DATES = frozenset(
     {
         "fake_vendor.carrier_track_event.occurred_at",
         "public.shipment_event.occurred_at",
+        "public.shipment_event_reading.occurred_at",
     }
 )
 CARRIER_DATE_FACTS = frozenset({MessageType.CARRIER_EVENT_RECEIVED})

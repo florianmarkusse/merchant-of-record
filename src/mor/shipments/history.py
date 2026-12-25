@@ -9,17 +9,18 @@ from postgresql_kit.rows import fetch_all
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection
-from mor.ids import CarrierEventId, CarrierInboxId, ShipmentId
+from mor.ids import CarrierEventId, CarrierInboxId, CorrectionNumber, ShipmentId
 
 
 @dataclass(frozen=True, kw_only=True)
 class RecordedEvent:
     carrier_event_id: CarrierEventId
-    kind: ShipmentEventKind
+    kind: ShipmentEventKind  # as last read, the date too
     carrier_code: str
     occurred_at: datetime  # as the carrier dates it
     received_at: datetime
     inbox_id: CarrierInboxId
+    read_by: CorrectionNumber | None  # the rule run that reads it so, if one does
 
 
 async def recorded_events(
@@ -29,10 +30,19 @@ async def recorded_events(
     return await fetch_all(
         conn,
         """
-        SELECT carrier_event_id, kind, carrier_code, occurred_at, received_at,
-               inbox_id
-        FROM shipment_event WHERE shipment_id = %(shipment_id)s
-        ORDER BY received_at, occurred_at, carrier_event_id
+        SELECT e.carrier_event_id, coalesce(r.kind, e.kind) AS kind, e.carrier_code,
+               coalesce(r.occurred_at, e.occurred_at) AS occurred_at,
+               e.received_at, e.inbox_id, r.correction_number AS read_by
+        FROM shipment_event e
+        LEFT JOIN shipment_event_reading r
+          ON r.shipment_id = e.shipment_id
+         AND r.carrier_event_id = e.carrier_event_id
+         AND r.correction_number = (
+           SELECT max(l.correction_number) FROM shipment_event_reading l
+           WHERE l.shipment_id = e.shipment_id
+             AND l.carrier_event_id = e.carrier_event_id)
+        WHERE e.shipment_id = %(shipment_id)s
+        ORDER BY e.received_at, occurred_at, e.carrier_event_id
         """,
         {"shipment_id": shipment_id},
         RecordedEvent,

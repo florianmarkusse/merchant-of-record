@@ -18,6 +18,8 @@ from mor.shipments.records import (
     CountAgain,
     Disregard,
     LockedShipment,
+    Reading,
+    RuleRun,
     State,
     StatedTarget,
     Target,
@@ -45,7 +47,7 @@ def _target(row: _CorrectionRow) -> Target:
     return StatedTarget(row.stated_number)
 
 
-def _change(row: _CorrectionRow) -> Change:
+def _change(row: _CorrectionRow) -> Change | RuleRun:
     match row.action:
         case CorrectionAction.STATE:
             assert row.kind is not None  # the table's CHECK, both
@@ -55,6 +57,8 @@ def _change(row: _CorrectionRow) -> Change:
             return Disregard(_target(row))
         case CorrectionAction.COUNT_AGAIN:
             return CountAgain(_target(row))
+        case CorrectionAction.RULE_RUN:
+            return RuleRun()
 
 
 async def shipment_corrections(
@@ -99,6 +103,8 @@ async def insert_correction(
             action = CorrectionAction.DISREGARD
         case CountAgain(target=target):
             action = CorrectionAction.COUNT_AGAIN
+        case RuleRun():
+            action = CorrectionAction.RULE_RUN
     carrier_event_id: CarrierEventId | None = None
     stated_number: CorrectionNumber | None = None
     match target:
@@ -129,5 +135,29 @@ async def insert_correction(
             "actor_kind": correction.actor.kind,
             "actor_id": correction.actor.id,
             "created_at": correction.created_at,
+        },
+    )
+
+
+async def insert_reading(
+    conn: Connection,
+    shipment: LockedShipment,
+    number: CorrectionNumber,
+    reading: Reading,
+) -> None:
+    """How the run `number` reads an event: from now on, the reading that counts."""
+    await conn.execute(
+        """
+        INSERT INTO shipment_event_reading
+          (shipment_id, carrier_event_id, correction_number, kind, occurred_at)
+        VALUES (%(shipment_id)s, %(carrier_event_id)s, %(number)s, %(kind)s,
+                %(occurred_at)s)
+        """,
+        {
+            "shipment_id": shipment.id,
+            "carrier_event_id": reading.carrier_event_id,
+            "number": number,
+            "kind": reading.kind,
+            "occurred_at": reading.occurred_at,
         },
     )

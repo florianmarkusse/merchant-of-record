@@ -171,6 +171,27 @@ def _refused(
     return None
 
 
+async def outcome_of(
+    conn: Connection,
+    shipment: Shipment,
+    number: CorrectionNumber,
+    in_force: frozenset[EventInForce],
+) -> Outcome:
+    """What the shipment's correction `number` changes, once it leaves `in_force`."""
+    status = derive_status(in_force)
+    return Outcome(
+        number=number,
+        status_before=shipment.tracking_status,
+        status=status,
+        window_ends_at_before=shipment.return_window_ends_at,
+        window_ends_at=derive_return_window_end(
+            in_force, await return_window_days(conn, shipment)
+        ),
+        milestones=milestones_reached(shipment.tracking_status, status),
+        polls_now=polled_after_correction(shipment.polling_state),
+    )
+
+
 @dataclass(frozen=True)
 class _Considered:
     correction: Correction
@@ -205,18 +226,7 @@ async def _consider(
         created_at=now,
     )
     in_force = events_in_force(events, [*corrections, correction])
-    status = derive_status(in_force)
-    outcome = Outcome(
-        number=correction.number,
-        status_before=shipment.tracking_status,
-        status=status,
-        window_ends_at_before=shipment.return_window_ends_at,
-        window_ends_at=derive_return_window_end(
-            in_force, await return_window_days(conn, shipment)
-        ),
-        milestones=milestones_reached(shipment.tracking_status, status),
-        polls_now=polled_after_correction(shipment.polling_state),
-    )
+    outcome = await outcome_of(conn, shipment, correction.number, in_force)
     return _Considered(correction, outcome, in_force)
 
 

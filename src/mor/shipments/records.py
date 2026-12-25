@@ -90,6 +90,7 @@ class CorrectionAction(StrEnum):
     STATE = "state"
     DISREGARD = "disregard"
     COUNT_AGAIN = "count_again"
+    RULE_RUN = "rule_run"  # by a changed rule, not about one event
 
 
 class CarrierOperation(StrEnum):
@@ -139,7 +140,7 @@ class Shipment:
 
 @dataclass(frozen=True, kw_only=True)
 class ShipmentEvent:
-    """What a carrier said happened to the parcel, as recorded."""
+    """What a carrier said happened to the parcel, as last read from its bytes."""
 
     carrier_event_id: CarrierEventId
     kind: ShipmentEventKind
@@ -205,10 +206,25 @@ class CountAgain:
 type Change = State | Disregard | CountAgain
 
 
+@dataclass(frozen=True)
+class RuleRun:
+    """A changed rule run again over the shipment's events: what it read
+    otherwise is in `shipment_event_reading` (mor.shipments.rule_run)."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class Reading:
+    """An event of the carrier's, read otherwise than before."""
+
+    carrier_event_id: CarrierEventId
+    kind: ShipmentEventKind
+    occurred_at: datetime
+
+
 @dataclass(frozen=True, kw_only=True)
 class Correction:
     number: CorrectionNumber
-    change: Change
+    change: Change | RuleRun
     reason: str
     actor: Actor
     created_at: datetime

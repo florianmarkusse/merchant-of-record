@@ -88,14 +88,24 @@ class _Recorded:
 
 async def check_statuses(conn: Connection) -> None:
     """Every shipment's status and return window are the ones its events in
-    force give, the recorded ones as a person corrected them, the window's
-    length the one of its order's quote: two events applied at once without the
-    lock would each leave the other out."""
+    force give, the recorded ones as last read and as a person corrected them,
+    the window's length the one of its order's quote: two events applied at once
+    without the lock would each leave the other out."""
     async with conn.cursor(row_factory=class_row(_Recorded)) as cur:
         await cur.execute(
             """
-            SELECT shipment_id, carrier_event_id, kind, occurred_at, received_at
-            FROM shipment_event ORDER BY shipment_id, carrier_event_id
+            SELECT e.shipment_id, e.carrier_event_id, coalesce(r.kind, e.kind) AS kind,
+                   coalesce(r.occurred_at, e.occurred_at) AS occurred_at,
+                   e.received_at
+            FROM shipment_event e
+            LEFT JOIN shipment_event_reading r
+              ON r.shipment_id = e.shipment_id
+             AND r.carrier_event_id = e.carrier_event_id
+             AND r.correction_number = (
+               SELECT max(l.correction_number) FROM shipment_event_reading l
+               WHERE l.shipment_id = e.shipment_id
+                 AND l.carrier_event_id = e.carrier_event_id)
+            ORDER BY e.shipment_id, e.carrier_event_id
             """
         )
         recorded = await cur.fetchall()

@@ -16,11 +16,13 @@ connection refused; the next worker to call out dies; a local step crashes
 before its commit; a handled fact met again by its consumer, or a due event met
 by two tasks, beside the workers; a label booked met by two tasks, each about to
 start its polling; a person books a stuck shipment again, or corrects
-what a carrier said, shown first and confirmed a turn later; the clock moves.
+what a carrier said, shown first and confirmed a turn later; a changed rule run
+again over every shipment, one of them misread before; the clock moves.
 
 The monitor checks, one snapshot at a time, the payment rules
 (payment_checks.py), the label rules per account (label_checks.py), the
-tracking rule (tracking_checks.py) and the polling rules (polling_checks.py).
+tracking rule (tracking_checks.py), the polling rules (polling_checks.py) and
+that the rule run again changes nothing (rule_run_actions.py).
 After the driver, faults off: every
 buyer pays (one whose quote lapsed is refused) and every payment is
 released; drained; every stuck shipment
@@ -77,7 +79,8 @@ from mor.shipments.corrections import (
 from mor.shipments.flow import book_again
 from mor.shipments.polling import poll_again
 from mor.shipments.records import Change, State
-from mor.shipments.store import read_shipment
+from mor.shipments.rule_run import Unchanged, record_run, run_rule
+from mor.shipments.store import labelled_shipments, lock_shipment, read_shipment
 from tests.budget import Profile, examples
 from tests.concurrent.actions import (
     a_due_fact_is_met_twice,
@@ -126,6 +129,14 @@ from tests.flow.polling_checks import (
     check_polling_ended,
     polling_reached,
     stopped,
+)
+from tests.flow.rule_run_actions import (
+    KINDS,
+    MISDATED,
+    RULE_RUN_REACHED,
+    check_put_right,
+    check_rule_unchanged,
+    misreadings,
 )
 from tests.flow.tracking_checks import (
     check_events_routed,
@@ -207,7 +218,8 @@ TRACKING_MODES = (
 PUSHES = ("once", "once", "twice", "bad_signature")
 EARLY_PUSHES = ("once", "twice")
 CONSUMERS = tuple(ConsumerName)
-# How long a person reads what a correction changes: at once, or while the
+# How long a person reads what a correction changes, and how long an older rule's
+# reading stands before the rule is run again: at once, or while the
 # workers take in whole events.
 READING_TURNS = (1, 1, 60)
 # What the driver does, the likelier the more often it is listed.
@@ -240,6 +252,7 @@ ACTIONS = (
     "a person books again",
     "a person corrects",
     "a person corrects",
+    "a changed rule runs again",
     "the clock moves",
     "the clock moves",
 )
@@ -253,6 +266,7 @@ FOLLOWING = (
     "a person polls again",
     "a person corrects",
     "a person corrects",
+    "a changed rule runs again",
     "a fact met again",
     "a local step crashes",
     "a worker dies at its call",
@@ -274,6 +288,7 @@ MILESTONES = (
     "stopped for want of news",
     "polled again",
     *CORRECTION_REACHED,
+    *RULE_RUN_REACHED,
     "a correction refused as outdated",
     "an event dated ahead",
     "shipment_picked_up",
@@ -320,6 +335,7 @@ class _Shipments:
     accounts: list[_Account]
     sessions: list[_Session]
     dates_ahead: bool  # the carriers may date an event hours too late
+    misread: set[ShipmentId]  # by an older rule, once: run right since, or not yet
     met: set[str]
 
 
@@ -608,6 +624,45 @@ async def _a_person_corrects(state: _Shipments) -> None:
                     state.met.add("a correction refused as outdated")
 
 
+async def _a_changed_rule_runs_again(state: _Shipments) -> None:
+    """An older rule misreads an event; some turns later the rule as it is runs over
+    every shipment, as the command does, the workers taking in events beside it."""
+    kind = state.rng.choice(KINDS)
+    off = state.rng.choice(MISDATED)
+    async with await open_ours(state.run) as conn:
+        found = await misreadings(conn, kind, off, state.run.clock[0])
+        if not found:
+            return
+        misreading = state.rng.choice(found)
+        state.misread.add(misreading.shipment_id)
+        async with transaction(conn):
+            await record_run(
+                conn,
+                await lock_shipment(conn, misreading.shipment_id),
+                (misreading.reading,),
+                "an older rule",
+                ACTOR,
+                state.run.clock[0],
+                stream(state.run),
+            )
+        for _ in range(state.rng.choice(READING_TURNS)):
+            await postgresql_scheduler.gate(state.run.schedule, "turn: a new rule")
+        for shipment_id in await labelled_shipments(conn):
+            async with transaction(conn):
+                ran = await run_rule(
+                    conn,
+                    shipment_id,
+                    "a changed rule",
+                    ACTOR,
+                    state.run.clock[0],
+                    stream(state.run),
+                )
+                if shipment_id == misreading.shipment_id:
+                    state.met |= await check_put_right(conn, misreading, ran)
+                else:
+                    assert ran == Unchanged(), (shipment_id, ran)
+
+
 async def _act(state: _Shipments, action: str) -> None:
     rng = state.rng
     match action:
@@ -649,6 +704,8 @@ async def _act(state: _Shipments, action: str) -> None:
                 await _book_again(state, rng.choice(stuck))
         case "a person corrects":
             await _a_person_corrects(state)
+        case "a changed rule runs again":
+            await _a_changed_rule_runs_again(state)
         case "the clock moves":
             move_clock(state.run, timedelta(seconds=rng.randint(0, 120)))
         case _:
@@ -683,6 +740,7 @@ async def _every_moment(state: _Shipments, conn: Connection) -> None:
     await check_statuses(conn)
     await check_milestones(conn)
     await check_polling(conn)
+    await check_rule_unchanged(conn, frozenset(state.misread))
 
 
 async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
@@ -746,6 +804,7 @@ async def _check_drained(state: _Shipments) -> None:
         await check_milestones(conn)
         await check_polling(conn)
         await check_polling_ended(conn)
+        await check_rule_unchanged(conn, frozenset())
         shipments = 0
         failed = 0
         for account in state.accounts:
@@ -852,6 +911,7 @@ async def _one_run(seed: int) -> ShipmentRun:
             accounts=accounts,
             sessions=sessions,
             dates_ahead=rng.randrange(4) == 0,
+            misread=set(),
             met=set(),
         )
         await _start_with_orders(state, wired.http)
