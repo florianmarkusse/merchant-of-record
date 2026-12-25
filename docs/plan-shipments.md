@@ -171,14 +171,25 @@ The command that lists which shipments a changed rule would change and, with
 Done.
 
 ### 6c. The echo flow retired
-Tier: standard — removal that the plan fully designs; about 2,600 lines go, so
-it is deletion by directory, not by site. The reach hand-over is fuzzer work:
+Tier: standard — removal that the plan fully designs; about 4,400 lines in 17
+files go, so it is deletion by directory, not by site. The reach hand-over is fuzzer work:
 if it needs a design, escalate to heavy.
 
 Its code, routes, fuzzer machine and `typed-ids` ignores go; its tables are
 dropped, its enum values stay (`design-messaging.md` §9). The shipment machine
 takes over its reach milestones (the `compensable` guard, a status from a set
 of events).
+
+- The files: `git ls-files | grep -i echo`. What goes with them elsewhere is marked
+  `(6c)`: `rg "\(6c\)"` finds the ignores in `pyproject.toml` and the exemptions in
+  `tests/test_module_state.py`, `tests/row_order/test_row_order.py` and
+  `tests/flow/test_concurrent_workers.py`. Not marked: `mor.seed`, `mor.web.sandbox`,
+  `mor.web.webhooks`, `mor.messaging.consumers`, the `echo-flow` target of
+  `deploy/soak.toml`, `tests/test_coverage_ledger.py` and the `typed-ids` lines in
+  `AGENTS.md`.
+- The probe has a consumer named `echo` too (`mor.probe.flow`): it stays.
+- `shipment-flow` already lists "labelled: compensable" and "an extra label
+  cancelled", so check what is still missing before writing any for the hand-over.
 
 ## 2. Accounts and capabilities
 
