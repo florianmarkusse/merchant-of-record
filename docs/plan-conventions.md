@@ -13,9 +13,8 @@ the row-order check are built. Nothing is deployed; there is no server.
 
 Steps 1 to 16 are done and on `main`. All HTML is on `html-builder`.
 
-**Next here: step 17**, which waits on `plan-row-order-complete.md`. No
-decision is open. The work goes on in those and the other plans, in the order of
-`README.md`.
+**Next here: step 17**, the last one. It waits on nothing, and no decision is
+open. The row-order check exempts no file.
 
 The last soak that ran in full (24-Dec-2026, on `2acd1f8`) passed every target and every
 replay target (logs: `~/.local/state/soak/mor/logs`). Every target that counts
@@ -38,9 +37,6 @@ fuzzers with a person's corrections and rule runs: `shipment-flow`,
 milestones before it, on 538 runs of `shipment-flow`: "polled until the return
 window closed" and "polled until returned" (1.5% each); on 60 of
 `shipment-runs`: "an event counted again" (2%).
-
-Also open, in a plan of its own: the last views of the row-order proof
-(`plan-row-order-complete.md`, step 6).
 
 To correct in a conventions session: their `docs/plan-fuzzing.md` twice says echo
 waits for `docs/plan-shipments.md`, 6c. The echo flow is retired and that plan is
@@ -393,7 +389,7 @@ Done.
 ### 17. Close out
 Tier: standard — reading every list once more against Kept exemptions.
 
-After `plan-row-order-complete.md`. Run `/audit`'s ledger; every
+Run `/audit`'s ledger; every
 candidate is on and only kept exemptions are left, each with its reason
 beside it in `pyproject.toml`. Report which candidates every project passes
 and can graduate (a graduated one leaves the list in `pyproject.toml`).

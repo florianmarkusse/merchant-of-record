@@ -32,7 +32,7 @@ The checks that run after every change (ruff, pyright strict, vulture,
 Slices 5 and 6 are done.
 
 Beside the slices: **the shared conventions** (`plan-conventions.md`), of
-which only the close-out is left, after `plan-row-order-complete.md`.
+which only the close-out is left.
 Every race is on the scheduler for parallel runs
 (`design-replay.md`) or pinned.
 
@@ -117,9 +117,6 @@ Slices of their own, placed when needed:
 
 - `plan-conventions.md`: what still differs from the shared conventions,
   and the order it is changed in.
-- `plan-row-order-complete.md`: eliminating all `UNREADABLE` SQL exemptions
-  by extending `row_order` (PostgreSQL migrations, safe `EXECUTE` DDL, and
-  view verification).
 
 **Input for slices not built yet**:
 
