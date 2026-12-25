@@ -2,15 +2,17 @@
 
 ## Where this stands
 
-Every step is built: 6a, all of 6b (the fake's tracking, the carrier inbox, the status from its
-events, its milestones, polling, the return window, tracking on the pages, the
-fuzzers' checks, a person's corrections, and a changed rule run again) and 6c, the
-echo flow retired. Nothing is deployed. The local `mor_dev` and `mor_sandbox` have
-market data with the return window and migration 0045: 0046 and the fakes' 0015
-are still to be applied to them, with the server and worker on the new code.
-**Next:** the soak check below. Then this document has no steps left and becomes
-`design-shipments.md` (`plan-conventions.md`, D4).
+Slice 6 is built and on `main`: 6a, all of 6b (the fake's tracking, the carrier
+inbox, the status from its events, its milestones, polling, the return window,
+tracking on the pages, the fuzzers' checks, a person's corrections, and a changed
+rule run again) and 6c, the echo flow retired. Nothing is deployed.
+**Next: step 10, this document becomes a design.** It depends on nothing else.
 
+- **Local databases:** `mor_dev` and `mor_sandbox` have market data with the return
+  window and migration 0045. 0046 and the fakes' 0015 are still to be applied to
+  both (`mor.db.migrate`, `mor.dev_vendors.migrate`); they drop the echo tables.
+  Until then the worker fails on `mor_sandbox`, which holds three open echo
+  deliveries.
 - **Still to check:** the first nightly soak that ran the shipment fuzzers
   with corrections and rule runs (`~/.local/state/soak/mor/logs`; that of
   25-Dec-2026 never got to them): `shipment-flow`, `shipment-runs` and `properties`
@@ -177,6 +179,14 @@ already: "labelled: compensable" with "an extra label cancelled", and the facts 
 a status from a set of events.
 
 Done.
+
+### 10. This document becomes a design
+Tier: light — a rename and its references, no code changes.
+
+`docs/plan-shipments.md` becomes `docs/design-shipments.md`, as it has no steps left
+(`plan-conventions.md`, D4): `## Where this stands` and `## Steps` go, how a step is
+checked moves to `.ai/rules/commands-and-tests.md`, and `rg plan-shipments` finds the
+references. Those in `migrations/` stay, as an applied file is never edited.
 
 ## 2. Accounts and capabilities
 
