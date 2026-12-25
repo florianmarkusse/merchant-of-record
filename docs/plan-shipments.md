@@ -6,9 +6,7 @@
 events, its milestones, polling, the return window, tracking on the pages, the
 fuzzers' checks, a person's corrections, and a changed rule run again) are on
 `main`; nothing is deployed. The local `mor_dev` and `mor_sandbox` have migration
-0044 and market data with the return window; 0045 is still to be applied to both,
-from the main checkout (`uv run python -m mor.db.migrate`), before the dev server
-runs this code.
+0045 and market data with the return window.
 **Next: step 6c, the echo flow retired.** It depends on nothing else.
 
 - **Check before starting:** the first nightly soak that ran the shipment fuzzers
