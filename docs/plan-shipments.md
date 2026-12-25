@@ -2,21 +2,21 @@
 
 ## Where this stands
 
-6a and steps 1 to 9a of 6b (the fake's tracking, the carrier inbox, the status
-from its events, its milestones, polling, the return window, tracking on the
-pages, the fuzzers' checks, and a person's corrections) are on `main`; nothing is
-deployed. The local `mor_dev` and `mor_sandbox` have migration 0044 and market
-data with the return window.
-**Next: step 9b, whose design (§7, A changed rule) the user confirmed.** 6c does
-not wait for it.
+6a and all of 6b (the fake's tracking, the carrier inbox, the status from its
+events, its milestones, polling, the return window, tracking on the pages, the
+fuzzers' checks, a person's corrections, and a changed rule run again) are on
+`main`; nothing is deployed. The local `mor_dev` and `mor_sandbox` have migration
+0044 and market data with the return window; 0045 is still to be applied to both,
+from the main checkout (`uv run python -m mor.db.migrate`), before the dev server
+runs this code.
+**Next: step 6c, the echo flow retired.** It depends on nothing else.
 
-- **Check before starting:** the first nightly soak on a commit with corrections
-  (`~/.local/state/soak/mor/logs`): `shipment-flow`, `shipment-runs` and
-  `properties` pass within their guards. The rarest milestones are "polled again
-  after a correction" (about 4% of `shipment-flow`, 2% of `shipment-runs`),
-  "polled until returned" and, in `shipment-runs`, "a correction refused as
-  outdated". The two shipment fuzzers passed by hand on 25-Dec-2026, with
-  corrections and on 74d113a without; their time against the guards is not known.
+- **Check before starting:** the first nightly soak that ran the shipment fuzzers
+  with corrections and rule runs (`~/.local/state/soak/mor/logs`; that of
+  25-Dec-2026 never got to them): `shipment-flow`, `shipment-runs` and `properties`
+  pass within their guards. The rarest milestones, on 538 runs of `shipment-flow`,
+  are "polled until the return window closed" and "polled until returned" (1.5%
+  each); on 60 of `shipment-runs`, "an event counted again" (2%).
 - **How a step is checked:** the full checks (`agent_hook.py checks`, which runs
   pytest in parallel: 8 minutes on a busy machine, against over 15 for a plain
   `uv run pytest`), then the two shipment fuzzers on a bigger budget:
@@ -28,6 +28,9 @@ not wait for it.
   would draw the same examples. Reach is in `.hypothesis/reach/`; judge a rare
   milestone on over 100 runs. A regression test is run on the old code too, and
   has to fail there on its assertion.
+  A new fuzzer rule can thin out a rare milestone: compare its reach with `main`'s
+  on the same seeds, over 300 runs each (100 s with 8 copies of `shipment-flow` side
+  by side). A copy with a planted bug runs without shrinking, which takes minutes.
   A new check is tried on planted bugs, one per copy, before it is trusted: a
   passing run says nothing of a check whose case hardly ever comes up. One that
   misses its bug gets a sharper check, or a rule or a pinned race that walks to
