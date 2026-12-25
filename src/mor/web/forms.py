@@ -1,9 +1,12 @@
 """What every form POST of ours shares: the cross-site guard and decoding
-the form into its record."""
+the form into its record, with the file beside it where it carries one."""
 
+from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlsplit
 
 import msgspec
+from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 
 
@@ -27,3 +30,47 @@ async def read_form[T](request: Request, form_type: type[T]) -> T | None:
         return msgspec.convert(fields, form_type)
     except UnicodeDecodeError, msgspec.ValidationError:
         return None
+
+
+FILE_FIELD = "file"
+
+
+@dataclass(frozen=True)
+class Upload[T]:
+    form: T
+    body: bytes
+
+
+@dataclass(frozen=True)
+class TooLarge:
+    """Refused by the length the request states, before any of it is read."""
+
+
+async def read_upload[T](
+    request: Request, form_type: type[T], max_bytes: int
+) -> Upload[T] | TooLarge | None:
+    """A multipart form with one file, named `FILE_FIELD`, or None if it is not
+    one. `max_bytes` is of the whole request; up to 1 MB Starlette keeps the file
+    in memory, and a larger one it writes to disk from a thread. The server hands
+    over no more than the stated length, so a request without one (no browser
+    sends such) is refused too."""
+    stated = request.headers.get("content-length", "")
+    if not (stated.isascii() and stated.isdigit()):
+        return None
+    if int(stated) > max_bytes:
+        return TooLarge()
+    fields: dict[str, str] = {}
+    body: bytes | None = None
+    try:
+        async with request.form(max_files=1, max_fields=20) as sent:
+            for name, value in sent.multi_items():
+                if not isinstance(value, UploadFile):
+                    fields[name] = value
+                elif name == FILE_FIELD:
+                    body = await value.read()
+        form = msgspec.convert(fields, form_type)
+    except HTTPException, msgspec.ValidationError:
+        return None
+    if body is None:
+        return None
+    return Upload(form, body)

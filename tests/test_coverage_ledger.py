@@ -71,6 +71,15 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
     }
 )
 
+# Tested in tests/carrier_invoices/ until their state machine is built, step 5 of
+# docs/plan-carrier-invoices.md.
+UNFUZZED = (
+    "carrier_invoices/inbound.py::store_inbox",
+    "carrier_invoices/inbound.py::_insert_lines",
+    "carrier_invoices/inbound.py::_store_invoice",
+    "web/staff_carrier_invoices.py::upload",
+)
+
 HTTP_DELEGATES = "HTTP handler delegating to fuzzed flow, tested via web tests"
 
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
@@ -128,6 +137,7 @@ def test_every_flow_is_fuzzed_or_exempt() -> None:
         flow_calls=FLOW_CALLS,
         fuzzed=FUZZED,
         no_fuzzer_needed=NO_FUZZER_NEEDED,
+        unfuzzed=UNFUZZED,
         exclude_modules=EXCLUDE_MODULES,
         extra_fuzzer_marks=("run_concurrently",),
     )

@@ -18,6 +18,7 @@ from messaging_kit.outcome import ConsumerOutcome, Deferred, Ran, Skipped, Stale
 import mor.bank.fetch
 import mor.bank.inbound
 import mor.bank.matching
+import mor.carrier_invoices.inbound
 import mor.carriers.prices
 import mor.checkout.flow
 import mor.duties.lookups
@@ -43,6 +44,7 @@ from mor.messaging.facts import (
     CarrierEventReceivedV1,
     CarrierEventUnmatchedV1,
     CarrierInboxStoredV1,
+    CarrierInvoiceInboxStoredV1,
     CheckoutSessionExpiryDueV1,
     DutyRateFoundV1,
     DutyRateNeededV1,
@@ -411,3 +413,10 @@ async def run_local(
             shipment_id = expect(fact, ShipmentLabelBookedV1).shipment_id
             shipment = await lock_shipment(conn, shipment_id)
             return await mor.shipments.polling.start_tracking(conn, shipment, now, rng)
+        case ConsumerName.CARRIER_INVOICE_DECODE:
+            # Locks nothing: reads its inbox row, which never changes; each
+            # invoice's insert is its own guard.
+            stored_invoices = expect(fact, CarrierInvoiceInboxStoredV1)
+            return await mor.carrier_invoices.inbound.decode_inbox(
+                conn, stored_invoices, now, rng
+            )

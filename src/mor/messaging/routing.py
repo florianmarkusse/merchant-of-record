@@ -39,6 +39,7 @@ class ConsumerName(StrEnum):
     SHIPMENT_EVENT_APPLY = "shipment_event_apply"
     SHIPMENT_TRACKING_START = "shipment_tracking_start"
     CARRIER_POLL = "carrier_poll"
+    CARRIER_INVOICE_DECODE = "carrier_invoice_decode"
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
@@ -65,6 +66,7 @@ type LocalConsumer = Literal[
     ConsumerName.CARRIER_EVENT_MATCH,
     ConsumerName.SHIPMENT_EVENT_APPLY,
     ConsumerName.SHIPMENT_TRACKING_START,
+    ConsumerName.CARRIER_INVOICE_DECODE,
 ]
 type EffectConsumer = Literal[
     ConsumerName.DUTY_RATE_ASK,
@@ -204,6 +206,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.CARRIER_POLL,)
         case MessageType.CARRIER_EVENT_RECEIVED:
             return (ConsumerName.SHIPMENT_EVENT_APPLY,)
+        case MessageType.CARRIER_INVOICE_INBOX_STORED:
+            return (ConsumerName.CARRIER_INVOICE_DECODE,)
         case (
             MessageType.DUTY_RATE_DISAGREED
             # Records for now; payments (slice 5) and merchant webhooks
@@ -233,6 +237,9 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             | MessageType.SHIPMENT_RETURNED
             | MessageType.SHIPMENT_RETURN_WITHDRAWN
             | MessageType.SHIPMENT_LOST
+            # A record until lines are matched (docs/plan-carrier-invoices.md,
+            # step 3).
+            | MessageType.CARRIER_INVOICE_LINE_RECEIVED
         ):
             return ()
 
@@ -261,6 +268,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.CARRIER_EVENT_MATCH
             | ConsumerName.SHIPMENT_EVENT_APPLY
             | ConsumerName.SHIPMENT_TRACKING_START
+            | ConsumerName.CARRIER_INVOICE_DECODE
         ):
             return Local(consumer)
         case (

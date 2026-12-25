@@ -32,6 +32,7 @@ class AccountKind(StrEnum):
     PAYOUT_IN_TRANSIT = "payout_in_transit"
     BANK = "bank"
     BANK_SUSPENSE = "bank_suspense"
+    CARRIER_SUSPENSE = "carrier_suspense"
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,15 @@ class RevenueMorMargin:
 
 @dataclass(frozen=True)
 class CarrierPayable:
-    """What the carrier bills us (slice 7)."""
+    """What we owe the carrier for what it billed."""
+
+    carrier: CarrierCode
+
+
+@dataclass(frozen=True)
+class CarrierSuspense:
+    """What a carrier billed that nothing explains yet: every line of an
+    invoice, until it is matched (docs/design-carrier-invoices.md §4)."""
 
     carrier: CarrierCode
 
@@ -153,6 +162,7 @@ type Account = (
     | PspFeeVariance
     | RevenueMorMargin
     | CarrierPayable
+    | CarrierSuspense
     | CarrierVariance
     | Reserve
     | Rounding
@@ -183,6 +193,8 @@ def kind_of(account: Account) -> AccountKind:
             return AccountKind.REVENUE_MOR_MARGIN
         case CarrierPayable():
             return AccountKind.CARRIER_PAYABLE
+        case CarrierSuspense():
+            return AccountKind.CARRIER_SUSPENSE
         case CarrierVariance():
             return AccountKind.CARRIER_VARIANCE
         case Reserve():
@@ -225,6 +237,7 @@ def scope_of(account: Account) -> str:
             DutiesPayable(carrier=carrier)
             | ShippingPayable(carrier=carrier)
             | CarrierPayable(carrier=carrier)
+            | CarrierSuspense(carrier=carrier)
             | CarrierVariance(carrier=carrier)
         ):
             return str(carrier)

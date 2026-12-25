@@ -5,11 +5,14 @@ amount kept, whatever file holds the invoice and in whatever column order."""
 
 import csv
 import io
-from datetime import date
+import random
+from datetime import UTC, date, datetime
 from fractions import Fraction
 
 from hypothesis import given, strategies
 
+from mor.audit import Actor, ActorKind
+from mor.carrier_invoices.entries import billed_minor, invoice_entry
 from mor.carriers.dev_client import CHARGE_GROUPS, decode_invoices
 from mor.carriers.port import (
     CarrierInvoice,
@@ -25,6 +28,8 @@ from mor.dev_vendors.carrier_invoices import (
     file_columns,
     invoice_file,
 )
+from mor.ids import ActorId, CarrierAccountId, CarrierCode, new_uuid7
+from mor.ledger.account import CarrierPayable, CarrierSuspense
 from mor.money.currency import Currency, exponent
 from mor.vendor_failures import UndecodableBody
 
@@ -240,3 +245,39 @@ def test_an_invoice_too_large_to_store_is_refused() -> None:
     """Each amount fits; their sum does not."""
     lines = (_line("FK1", _charge("FF", 9 * 10**16)),) * 110
     assert "too large" in _refused(invoice_file(_invoice("IN1", "SGD", 0, lines)))
+
+
+def test_an_invoice_number_too_long_to_be_one_is_refused() -> None:
+    line = _line("FK1", _charge("FF", 5_000))
+    body = invoice_file(_invoice("I" * 101, "SGD", 5_000, (line,)))
+    assert _refused(body) == "an invoice number of 101 characters"
+    _one(invoice_file(_invoice("I" * 100, "SGD", 5_000, (line,))))
+
+
+@given(bill=_invoices())
+def test_an_invoice_is_owed_and_unexplained_for_what_its_lines_come_to(
+    bill: FakeInvoice,
+) -> None:
+    decoded = _one(invoice_file(bill))
+    now = datetime(2027, 1, 9, 8, 30, tzinfo=UTC)
+    rng = random.Random(1)
+    carrier = CarrierCode("carrier")
+    entry = invoice_entry(
+        CarrierAccountId(new_uuid7(now, rng)),
+        carrier,
+        decoded,
+        Actor(ActorKind.SYSTEM, ActorId("test")),
+        now,
+        rng,
+    )
+    billed = billed_minor(decoded)
+    if entry is None:
+        assert billed == 0
+        return
+    booked = {line.account: line.amount.amount_minor for line in entry.lines}
+    assert booked == {
+        CarrierSuspense(carrier): billed,
+        CarrierPayable(carrier): -billed,
+    }
+    assert {line.amount.currency for line in entry.lines} == {decoded.currency}
+    assert entry.effective_at == datetime(2027, 1, 5, tzinfo=UTC)

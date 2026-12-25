@@ -27,6 +27,8 @@ from mor.ids import (
     CarrierAccountId,
     CarrierEventId,
     CarrierInboxId,
+    CarrierInvoiceInboxId,
+    CarrierInvoiceLineId,
     CheckoutAddressId,
     CheckoutSessionId,
     DutyLookupId,
@@ -128,6 +130,8 @@ class MessageType(StrEnum):
     SHIPMENT_RETURNED = "shipment_returned"
     SHIPMENT_LOST = "shipment_lost"
     SHIPMENT_RETURN_WITHDRAWN = "shipment_return_withdrawn"
+    CARRIER_INVOICE_INBOX_STORED = "carrier_invoice_inbox_stored"
+    CARRIER_INVOICE_LINE_RECEIVED = "carrier_invoice_line_received"
 
 
 type AggregateId = (
@@ -770,6 +774,32 @@ class ShipmentLostV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     number: int
 
 
+class CarrierInvoiceInboxStoredV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True
+):
+    """A file of a carrier's invoices was stored raw
+    (docs/design-carrier-invoices.md §3)."""
+
+    message_type: ClassVar[MessageType] = MessageType.CARRIER_INVOICE_INBOX_STORED
+    schema_version: ClassVar[int] = 1
+
+    carrier_account_id: CarrierAccountId
+    inbox_id: CarrierInvoiceInboxId
+
+
+class CarrierInvoiceLineReceivedV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True
+):
+    """A line of a carrier's invoice, stored once with its invoice, which is
+    booked as owed: match it."""
+
+    message_type: ClassVar[MessageType] = MessageType.CARRIER_INVOICE_LINE_RECEIVED
+    schema_version: ClassVar[int] = 1
+
+    carrier_account_id: CarrierAccountId
+    carrier_invoice_line_id: CarrierInvoiceLineId
+
+
 type Fact = (
     ProbeStartedV1
     | ProbeEchoedV1
@@ -829,6 +859,8 @@ type Fact = (
     | ShipmentReturnedV1
     | ShipmentReturnWithdrawnV1
     | ShipmentLostV1
+    | CarrierInvoiceInboxStoredV1
+    | CarrierInvoiceLineReceivedV1
 )
 
 
@@ -920,6 +952,8 @@ def aggregate_of(fact: Fact) -> Aggregate:
         case (
             CarrierInboxStoredV1(carrier_account_id=carrier_account_id)
             | CarrierEventUnmatchedV1(carrier_account_id=carrier_account_id)
+            | CarrierInvoiceInboxStoredV1(carrier_account_id=carrier_account_id)
+            | CarrierInvoiceLineReceivedV1(carrier_account_id=carrier_account_id)
         ):
             return Aggregate(AggregateType.CARRIER_ACCOUNT, carrier_account_id)
 
@@ -1054,6 +1088,10 @@ def decode(
             decoded = decode_payload(payload, ShipmentReturnWithdrawnV1)
         case MessageType.SHIPMENT_LOST:
             decoded = decode_payload(payload, ShipmentLostV1)
+        case MessageType.CARRIER_INVOICE_INBOX_STORED:
+            decoded = decode_payload(payload, CarrierInvoiceInboxStoredV1)
+        case MessageType.CARRIER_INVOICE_LINE_RECEIVED:
+            decoded = decode_payload(payload, CarrierInvoiceLineReceivedV1)
     if isinstance(decoded, str):
         return UndecodableFact(
             message_type=message_type,

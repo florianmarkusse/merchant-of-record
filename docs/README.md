@@ -50,8 +50,9 @@ lock, a deadlock, a webhook landing inside a worker's step.
 Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
 
-7. **Carrier invoice import and its ledger entries, next**: designed
-   (`design-carrier-invoices.md`), its steps in `plan-carrier-invoices.md`.
+7. **Carrier invoices, under way**: an uploaded file is stored, read and booked
+   as owed; matching its lines is next (`design-carrier-invoices.md`, its steps
+   in `plan-carrier-invoices.md`).
 8. Returns and refunds, chargebacks (`design-psp-integration.md` §5).
 9. Payout release and payout runs against the fake rail
    (`design-psp-integration.md` §7).

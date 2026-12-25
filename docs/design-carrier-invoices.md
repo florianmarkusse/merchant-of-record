@@ -1,7 +1,8 @@
 # Carrier invoices: import, matching and differences (slice 7)
 
-Status: decided. Built: the fake's invoices (§8) and reading a file into our
-records (§3). The other steps are in `plan-carrier-invoices.md`.
+Status: decided. Built: the fake's invoices (§8), and the import with its entry
+and its page (§3, §4; `mor.carrier_invoices`, `mor.web.staff_carrier_invoices`).
+The other steps are in `plan-carrier-invoices.md`.
 
 ## 1. What this covers
 
@@ -70,11 +71,17 @@ shipment_label_booked         ┴▶ carrier_invoice_line_match (local,
 
 - **A person uploads the file** on `/staff/carrier-invoices`, naming the
   carrier account. Fetching files on a schedule comes later, as a capability of
-  the account, for a carrier that offers it. It stores into the same inbox.
+  the account, for a carrier that offers it. It stores into the same inbox. An
+  upload is at most 1 MB, some 2,000 lines, as a file is decoded in one piece
+  while the server answers nobody else.
 - **The same invoice again** (the file sent twice, or a second file that holds
   it too) adds nothing. The same number with **other content** is a
   `carrier_invoice_conflict` row for a person and books nothing: an issued
-  invoice is corrected by a new one.
+  invoice is corrected by a new one. Every field is compared, the exact amounts
+  included, and the row says which parts differ.
+- **A file's invoices are stored in the order of their numbers**, not the file's.
+  Two files that hold the same two, read at once, would otherwise each wait for
+  the other's.
 - **A total that is not the sum of its lines** is shown on the invoice with the
   difference. The lines are booked, as they say what is owed for what.
 - The provider module turns the carrier's columns into our records
@@ -86,18 +93,26 @@ shipment_label_booked         ┴▶ carrier_invoice_line_match (local,
   column we do not read. The file is refused, never booked short.
 
 ```
+carrier_invoice_inbox   id, account_id, body_sha256, body, actor (who
+                        uploaded it), received_at
+                        UNIQUE (account_id, body_sha256)
 carrier_invoice         id, account_id, vendor_invoice_no,
-                        original_invoice_no, currency, stated total as an
-                        exact numerator and denominator, invoiced_on,
-                        due_on, inbox_id, recorded_at
+                        original_invoice_no, currency, stated total and its
+                        gap to the lines, each as an exact numerator and
+                        denominator, invoiced_on, due_on, inbox_id,
+                        recorded_at
                         UNIQUE (account_id, vendor_invoice_no)
 carrier_invoice_line    id, invoice_id, line_no, tracking_number (may be
                         empty), billed_weight_g, description
                         UNIQUE (invoice_id, line_no)
-carrier_invoice_charge  line_id, charge_no, group, charge_code, name,
+carrier_invoice_charge  line_id, charge_no, charge_group, charge_code, name,
                         amount_minor, exact numerator and denominator,
-                        rounding, tax_minor
+                        rounding, tax_minor   PRIMARY KEY (line_id, charge_no)
+carrier_invoice_conflict  invoice_id, inbox_id (the later file), detail,
+                        recorded_at   PRIMARY KEY (invoice_id, inbox_id)
 ```
+
+All are append-only. The gap is stored, as an invoice never changes.
 
 A charge's `group` is a closed set, `carriage` (freight, fuel, surcharges),
 `duty_paid_fee`, `border` (duty, import tax, customs fees) or `other` for a

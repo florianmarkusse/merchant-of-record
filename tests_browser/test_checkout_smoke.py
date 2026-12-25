@@ -276,6 +276,7 @@ def test_the_staff_pages_load_under_the_policy(smoke: Smoke, browser: Browser) -
         "/staff/markets/sessions",
         "/staff/settlement",
         "/staff/bank",
+        "/staff/carrier-invoices",
         "/staff/shipments",
     ):
         answer = watched.page.goto(f"{smoke.self_url}{link}")

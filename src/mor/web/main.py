@@ -28,6 +28,7 @@ from mor.web import (
     order_pages,
     sandbox,
     staff_bank,
+    staff_carrier_invoices,
     staff_classifications,
     staff_markets,
     staff_settlement,
@@ -199,6 +200,14 @@ def make_app(
     async def staff_bank_note(request: Request) -> Response:
         return await staff_bank.note_on_entry(request, url, open_connection, clock())
 
+    async def staff_carrier_invoices_page(request: Request) -> Response:
+        return await staff_carrier_invoices.page(request, url, open_connection)
+
+    async def staff_upload_carrier_invoices(request: Request) -> Response:
+        return await staff_carrier_invoices.upload(
+            request, url, open_connection, clock(), make_rng()
+        )
+
     async def staff_classifications_page(request: Request) -> Response:
         return await staff_classifications.page(request, url, open_connection)
 
@@ -345,6 +354,16 @@ def make_app(
                 Route(
                     "/staff/bank/{account_id}/entries/{entry_id}/note",
                     staff_bank_note,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/carrier-invoices",
+                    staff_carrier_invoices_page,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/staff/carrier-invoices",
+                    staff_upload_carrier_invoices,
                     methods=["POST"],
                 ),
             ]

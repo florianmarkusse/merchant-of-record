@@ -258,6 +258,8 @@ class ChargeGroup(StrEnum):
     OTHER = "other"
 
 
+MAX_INVOICE_NO = 100  # characters; it is part of a ledger key and an index
+
 # A carrier may count finer than we do (hundredths of a dong): each charge is
 # rounded once, by this mode, and its exact amount kept.
 CHARGE_ROUNDING = RoundingMode.HALF_EVEN
@@ -320,10 +322,14 @@ def carrier_charge(
 
 
 def carrier_invoice(bill: CarrierInvoice) -> CarrierInvoice | UndecodableBody:
-    """A decoded invoice, refused if it has no line or comes to more than we
-    can store, however its amounts are summed: every provider module ends its
-    decoding here. A total that is not the sum of its lines is no reason to
-    refuse it."""
+    """A decoded invoice, refused if it has no line, if its number is too long
+    to be one, or if it comes to more than we can store, however its amounts are
+    summed: every provider module ends its decoding here. A total that is not
+    the sum of its lines is no reason to refuse it."""
+    if len(bill.vendor_invoice_no) > MAX_INVOICE_NO:
+        return UndecodableBody(
+            f"an invoice number of {len(bill.vendor_invoice_no)} characters"
+        )
     if not bill.lines:
         return UndecodableBody(f"invoice {bill.vendor_invoice_no!r} has no line")
     size = Fraction(0)

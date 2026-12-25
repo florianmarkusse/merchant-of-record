@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from postgresql_kit.rows import fetch_all, one_value
 
 from mor.db.connect import connect
-from mor.ids import BankInboxId, CarrierInboxId, PspInboxId
+from mor.ids import BankInboxId, CarrierInboxId, CarrierInvoiceInboxId, PspInboxId
 from mor.messaging.routing import ConsumerName
 from mor.vendor_inbox import UndecodableKind
 
@@ -19,7 +19,8 @@ class _FailedDelivery:
 
 async def rows_written(url: str, consumer: ConsumerName) -> int:
     """What decoding writes, in every inbox's tables: the facts `consumer`
-    appended, and the rows for events, settlements and bank entries."""
+    appended, and the rows for events, settlements, bank entries and carrier
+    invoices."""
     async with await connect(url) as conn:
         return await one_value(
             conn,
@@ -31,6 +32,8 @@ async def rows_written(url: str, consumer: ConsumerName) -> int:
                  + (SELECT count(*) FROM carrier_event_unmatched)
                  + (SELECT count(*) FROM bank_entry)
                  + (SELECT count(*) FROM bank_balance_shown)
+                 + (SELECT count(*) FROM carrier_invoice)
+                 + (SELECT count(*) FROM carrier_invoice_conflict)
             """,
             {"consumer": consumer.value},
             int,
@@ -41,7 +44,7 @@ async def assert_failed_undecodable(
     url: str,
     consumer: ConsumerName,
     kind: UndecodableKind,
-    inbox_id: PspInboxId | CarrierInboxId | BankInboxId,
+    inbox_id: PspInboxId | CarrierInboxId | BankInboxId | CarrierInvoiceInboxId,
 ) -> None:
     """One delivery of `consumer` waits to be tried again, and its error
     names the exception, the kind and the inbox row."""

@@ -1,0 +1,210 @@
+"""Shared setup for the carrier invoice tests: a carrier account at the fake,
+labels booked and invoices cut there, and the staff page they are uploaded on.
+Every person and address here is made up."""
+
+import csv
+import io
+import random
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+
+import httpx2
+from postgresql_kit.connection import transaction
+
+from mor.carriers.accounts import create_carrier_account
+from mor.carriers.records import CarrierProvider, PriceExpiry
+from mor.db.connect import connect
+from mor.dev_vendors.carrier_invoices import (
+    FakeCharge,
+    FakeInvoice,
+    FakeLine,
+    file_columns,
+    invoice_file,
+)
+from mor.ids import CarrierAccountId, CarrierCode
+from mor.ledger.account import CarrierPayable, CarrierSuspense
+from mor.ledger.store import balance
+from mor.messaging.worker import drain_once
+from mor.money.currency import Currency
+from mor.provider_accounts import ProviderAccountKind
+from tests.helpers import ENV, VENDOR_TIMEOUT, Wired, wire
+
+
+NOW = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
+CARRIER = CarrierCode("carrier")
+BASE = "http://mor/_fake/carrier/cancellable/acct"
+PAGE = "http://mor/staff/carrier-invoices"
+SAME_SITE = {"origin": "http://mor"}
+
+
+@dataclass(frozen=True, kw_only=True)
+class Desk:
+    url: str
+    wired: Wired
+    clock: list[datetime]
+    rng: random.Random
+    account_id: CarrierAccountId
+
+
+async def with_desk(url: str, body: Callable[[Desk], Awaitable[None]]) -> None:
+    rng = random.Random(1)
+    clock = [NOW]
+    wired = wire(url, lambda: clock[0], lambda: rng)
+    async with wired.http, wired.control:
+        async with await connect(url) as conn, transaction(conn):
+            account_id = await create_carrier_account(
+                conn,
+                CARRIER,
+                CarrierProvider.FAKE,
+                ProviderAccountKind.FAKE,
+                BASE,
+                VENDOR_TIMEOUT,
+                timedelta(hours=24),
+                PriceExpiry.CARRIER_FIRST,
+                NOW,
+                rng,
+            )
+        await body(
+            Desk(url=url, wired=wired, clock=clock, rng=rng, account_id=account_id)
+        )
+
+
+def _party(country: str) -> dict[str, str | None]:
+    return {
+        "name": "Lan Nguyen",
+        "email": "lan@example.test",
+        "phone": "+6500000000",
+        "line1": "1 Test Street",
+        "line2": None,
+        "city": "Singapore",
+        "region": None,
+        "postcode": "018956",
+        "country": country,
+    }
+
+
+async def book_label(desk: Desk, incoterm: str = "ddp") -> None:
+    booked = await desk.wired.control.post(
+        f"{BASE}/shipments",
+        json={
+            "reference": "shp-1",
+            "service": "FAKE-EXPRESS",
+            "shipper": _party("VN"),
+            "receiver": _party("SG"),
+            "parcel": {
+                "weight_g": 400,
+                "length_mm": 300,
+                "width_mm": 200,
+                "height_mm": 50,
+            },
+            "incoterm": incoterm,
+            "items": [
+                {
+                    "description": "Cotton shirt",
+                    "hs_code": "620520",
+                    "origin": "VN",
+                    "quantity": 1,
+                    "value_minor": 2503,
+                    "currency": "SGD",
+                }
+            ],
+        },
+    )
+    assert booked.status_code == 201, booked.text
+
+
+async def cut(desk: Desk, *faults: str) -> list[bytes]:
+    """The files of one cut, one invoice each."""
+    made = await desk.wired.control.post(f"{BASE}/invoices", json={"faults": faults})
+    assert made.status_code == 201, made.text
+    files: list[bytes] = []
+    for bill in made.json()["invoices"]:
+        file = await desk.wired.control.get(f"{BASE}/invoices/{bill['number']}")
+        assert file.status_code == 200, file.text
+        files.append(file.content)
+    return files
+
+
+async def upload(desk: Desk, body: bytes) -> httpx2.Response:
+    return await desk.wired.control.post(
+        PAGE,
+        data={"account": str(desk.account_id)},
+        files={"file": ("invoice.csv", body, "text/csv")},
+        headers=SAME_SITE,
+    )
+
+
+async def work(desk: Desk) -> None:
+    async with await connect(desk.url) as worker:
+        while await drain_once(worker, desk.wired.http, ENV, desk.clock[0], desk.rng):
+            pass
+
+
+async def take(desk: Desk, body: bytes) -> None:
+    """Uploaded, and read by the worker."""
+    sent = await upload(desk, body)
+    assert sent.status_code == 303, sent.text
+    await work(desk)
+
+
+async def owed(desk: Desk, currency: Currency = Currency.VND) -> int:
+    """What we owe the carrier: as much as is unexplained, until lines are
+    matched."""
+    async with await connect(desk.url) as conn:
+        payable = await balance(conn, CarrierPayable(CARRIER), currency)
+        suspense = await balance(conn, CarrierSuspense(CARRIER), currency)
+    assert suspense.amount_minor == -payable.amount_minor
+    return suspense.amount_minor
+
+
+# --- files made here ----------------------------------------------------------
+
+
+def fake_charge(
+    code: str, net: int, tax: int = 0, name: str | None = None
+) -> FakeCharge:
+    return FakeCharge(
+        code=code, name=name or code, net_hundredths=net, tax_hundredths=tax
+    )
+
+
+def fake_line(tracking_number: str | None, *charges: FakeCharge) -> FakeLine:
+    return FakeLine(
+        tracking_number=tracking_number,
+        service="FAKE-EXPRESS",
+        weight_g=400,
+        volumetric_weight_g=600,
+        measured_weight_g=400,
+        charges=charges,
+    )
+
+
+def fake_invoice(number: str, *lines: FakeLine) -> FakeInvoice:
+    """In dong, its total the sum of its lines."""
+    total = 0
+    for line in lines:
+        for charge in line.charges:
+            total += charge.net_hundredths + charge.tax_hundredths
+    return FakeInvoice(
+        number=number,
+        version=1,
+        kind="transport",
+        original_number=None,
+        currency="VND",
+        total_hundredths=total,
+        invoiced_on=date(2027, 1, 5),
+        due_on=date(2027, 2, 4),
+        lines=lines,
+    )
+
+
+def one_file(bills: Sequence[FakeInvoice]) -> bytes:
+    """Several invoices in one file, which the fake never hands out."""
+    out = io.StringIO()
+    writer = csv.DictWriter(out, file_columns("transport"))
+    writer.writeheader()
+    for bill in bills:
+        text = invoice_file(bill).decode()
+        writer.writerows(csv.DictReader(io.StringIO(text, newline="")))
+    return out.getvalue().encode()

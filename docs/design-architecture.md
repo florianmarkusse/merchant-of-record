@@ -394,6 +394,7 @@ Tables and the constraint that does each guarding job:
 | `shipment_milestone` | `(shipment_id, milestone, number)` | one delivery's `shipment_delivered` emitted twice |
 | `shipment_correction` | `(shipment_id, number)`, the number in the form | a person's correction sent twice |
 | `shipment_event_reading` | `(shipment_id, carrier_event_id, correction_number)` | an event read twice by one run of a changed rule |
+| `carrier_invoice_inbox` | `(account_id, body_sha256)` | the same file stored twice (the invoice's guard is `carrier_invoice`) |
 | `carrier_invoice` | `(account_id, vendor_invoice_no)` | an invoice booked twice |
 | `carrier_invoice_line` | `(invoice_id, line_no)` | a bill line booked twice |
 | the clearing rows | `(shipment_id, group)` | what we held for a shipment cleared twice |

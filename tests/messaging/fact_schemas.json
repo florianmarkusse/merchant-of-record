@@ -168,6 +168,54 @@
     },
     "$ref": "#/$defs/CarrierInboxStoredV1"
   },
+  "carrier_invoice_inbox_stored/v1": {
+    "$defs": {
+      "CarrierInvoiceInboxStoredV1": {
+        "additionalProperties": false,
+        "properties": {
+          "carrier_account_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "inbox_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "carrier_account_id",
+          "inbox_id"
+        ],
+        "title": "CarrierInvoiceInboxStoredV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/CarrierInvoiceInboxStoredV1"
+  },
+  "carrier_invoice_line_received/v1": {
+    "$defs": {
+      "CarrierInvoiceLineReceivedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "carrier_account_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "carrier_invoice_line_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "carrier_account_id",
+          "carrier_invoice_line_id"
+        ],
+        "title": "CarrierInvoiceLineReceivedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/CarrierInvoiceLineReceivedV1"
+  },
   "checkout_session_completed/v1": {
     "$defs": {
       "CheckoutSessionCompletedV1": {

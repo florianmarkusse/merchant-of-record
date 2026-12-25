@@ -439,9 +439,55 @@ async def _shipment_polled_no_more(setup: Setup) -> PageState:
     )
 
 
+async def _carrier_invoices(setup: Setup) -> list[PageState]:
+    """The parcel's bill, with a total that does not add up, then its number
+    again with other content; and a file we cannot read."""
+    route = "/staff/carrier-invoices"
+    account_id = (await shipment_of_session(setup)).carrier_account_id
+
+    async def upload(body: bytes) -> httpx2.Response:
+        return await setup.wired.control.post(
+            f"http://mor{route}",
+            data={"account": str(account_id)},
+            files={"file": ("invoice.csv", body, "text/csv")},
+            headers=SAME_SITE,
+        )
+
+    for fault in ("wrong_total", "changed_content"):
+        cut = await setup.wired.control.post(
+            f"{CARRIER_BASE}/invoices", json={"faults": [fault]}
+        )
+        assert cut.status_code == 201, cut.text
+        for bill in cut.json()["invoices"]:
+            file = await setup.wired.control.get(
+                f"{CARRIER_BASE}/invoices/{bill['number']}"
+            )
+            assert (await upload(file.content)).status_code == 303
+            await drain(setup)
+    refused = await upload(b"not a file")
+    assert refused.status_code == 400
+    return [
+        await _open(
+            setup,
+            route,
+            "invoices, one off and one in conflict, after a note",
+            "off by",
+            f"{route}?note=stored",
+        ),
+        _state(route, "a file we cannot read", "Not stored:", refused),
+    ]
+
+
 async def _quote_pages(setup: Setup) -> list[PageState]:
     route = "/staff/markets"
     pages = [
+        await _open(
+            setup,
+            "/staff/carrier-invoices",
+            "no carrier yet",
+            "No carrier accounts yet.",
+            "/staff/carrier-invoices",
+        ),
         await _open(setup, route, "empty", "Choose a country and enter a price", route),
         await _open(
             setup,
@@ -511,6 +557,7 @@ async def _quote_pages(setup: Setup) -> list[PageState]:
     pages.append(await _shipment_dated_ahead(setup))
     pages.append(await _order_of_the_parcel(setup))
     pages.extend(await _one_shipment(setup))
+    pages.extend(await _carrier_invoices(setup))
     pages.append(await _events_of_no_shipment(setup))
     pages.append(await _shipment_polled_no_more(setup))
     pages.append(

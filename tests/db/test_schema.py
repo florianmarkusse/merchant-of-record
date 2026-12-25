@@ -18,6 +18,7 @@ ALLOWED_BLOBS: Final = MappingProxyType[str, str](
         "api_key.secret_sha256": "SHA-256 digest of the API key secret",
         "bank_inbox.body": "raw inbound bank payload bytes",
         "carrier_inbox.body": "raw inbound carrier webhook bytes",
+        "carrier_invoice_inbox.body": "raw uploaded carrier invoice file",
         "fake_vendor.carrier_shipment.commercial_invoice": "generated PDF bytes",
         "fake_vendor.carrier_shipment.label": "generated shipping label PDF bytes",
         "outbox.payload": "versioned JSON fact payload (messaging.md)",
@@ -27,6 +28,12 @@ ALLOWED_BLOBS: Final = MappingProxyType[str, str](
 )
 ALLOWED_FLOATS: Final = MappingProxyType[str, str](
     {
+        "carrier_invoice.gap_denominator": "exact denominator",
+        "carrier_invoice.gap_numerator": "exact numerator",
+        "carrier_invoice.stated_denominator": "exact denominator",
+        "carrier_invoice.stated_numerator": "exact numerator",
+        "carrier_invoice_charge.exact_denominator": "exact denominator",
+        "carrier_invoice_charge.exact_numerator": "exact numerator",
         "quote_part.exact_denominator": "exact rational denominator for quote parts",
         "quote_part.exact_numerator": "exact rational numerator for quote parts",
     }
