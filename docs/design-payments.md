@@ -393,7 +393,8 @@ uses.
 the page wraps it in the site layout, the PDF wraps it in a print
 stylesheet (`static/css/invoice.css`) and goes through WeasyPrint in a
 child process (`mor.web.invoice_pdf`): rendering blocks, and no thread
-may start (`plan-conventions.md`, D3). WeasyPrint gets a URL fetcher
+may start (the shared `no-thread-start`). Inline it would hold up every
+other request, 159 ms at 100 lines (22-Dec-2026). WeasyPrint gets a URL fetcher
 that refuses everything, so nothing in an invoice can make the server
 fetch a URL. WeasyPrint (BSD-3-Clause) needs Pango from the system:
 installed on this laptop, and a line in the deploy script for the server.

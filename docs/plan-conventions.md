@@ -2,8 +2,8 @@
 
 What this project must still change to follow `~/Desktop/conventions/`, in
 the order it is done. Counts are from the ledger (`python3
-~/Desktop/conventions/hooks/ledger.py`) and a search of the code, on
-`e8f6fec` with the conventions at `f1447aa` (22-Dec-2026).
+~/Desktop/conventions/hooks/ledger.py`), with the conventions at `699d652`
+(25-Dec-2026).
 
 ## Where this stands
 
@@ -11,10 +11,12 @@ The full checks pass. Serial replay, the test cluster, the transaction
 helper, one clock, one random source, ids from both, the replay check and
 the row-order check are built. Nothing is deployed; there is no server.
 
-Steps 1 to 16 are done and on `main`. All HTML is on `html-builder`.
+Steps 1 to 17 are done. All HTML is on `html-builder`. The ledger shows no
+live finding but those of `css-size-token` (99), and nothing unexplained. The
+row-order check exempts no file.
 
-**Next here: step 17**, the last one. It waits on nothing, and no decision is
-open. The row-order check exempts no file.
+**Next here: step 18**, the last one: type sizes and spacing on a scale. **It
+waits on D6.**
 
 The last soak that ran in full (24-Dec-2026, on `2acd1f8`) passed every target and every
 replay target (logs: `~/.local/state/soak/mor/logs`). Every target that counts
@@ -52,107 +54,30 @@ lasting rules are in `AGENTS.md`.
 ## How a step is done
 
 - A step is a session of its own, ending with `/handoff`.
-- A check goes on in the step that converts what it covers. Files the step
-  leaves failing go into that rule's `ignores`, which then only shrinks.
+- How a change to a stylesheet, a check or a fuzzer is tried is in
+  `.ai/rules/commands-and-tests.md`, Trying a change.
 - `agent_hook.py` called by hand names its command (`checks`, `ruff`): without
   one it waits for a hook's JSON on stdin and never ends. Piped into `tail`, its
   exit code is lost: `set -o pipefail`, or read its last line.
-- The full checks pass for the tree they ran on: edit nothing, docs included,
-  until they end. `agent_hook.py project-shape` takes seconds and goes first. It
-  names one graduated candidate a run, so repeat it until it is quiet; the opt-in
-  of a graduated rule is removed, since the rule then runs everywhere.
-- `git mv` takes an `ignores` entry with it, a file's or a folder's glob. A
-  rename changes line lengths and import order: `uv run ruff check --fix`, then
-  `uv run ruff format`.
-- An entry in `entry-points` exempts the file from every rule
-  of that list (clock, random, sleep, environment, tasks), so a test file joins
-  it only if it is where a process starts.
-- Every check is tried by planting what it must catch, in a copy of the
-  tree outside the repo. The copy makes a test cluster of its own, to stop
-  afterwards; a long run's copy goes on disk (`~/.cache`), not in `/tmp`. Some
-  file names have spaces (`git ls-files -z -co --exclude-standard | xargs -0 cp
-  --parents -t <copy>`); check that the run is in the copy, since a test that
-  passes in the checkout says nothing about the plant. For
-  the typed checks copy `.pytest_cache/d/typed-checks` too: warm, their run
-  takes half a minute. For an ast-grep rule the copied files are enough, with no
-  cluster and no `git init`: `agent_hook.py scan src tests` run in the copy
-  applies this project's `ignores` and lists (seconds). It needs `pyproject.toml`,
-  `ast-grep/` and `sgconfig.yml` beside them.
-- The typed checks run by hand in seconds, without the suite: call
-  `typed_checks.scan.findings` as `tests/test_typed_checks.py` does, on
-  `tests.cluster.url(TEST_DB)`, once a test run has migrated that database. The
-  test itself shows only its first finding.
-- A codemod works out every file before it writes one, refuses a site it cannot
-  convert, and is checked by a second script that compares each call with
-  `git show HEAD:<file>`.
-- A new `NewType` is given to literals by a codemod that reads the places from
-  `pyright --outputjson`. pyright does not see an id widened to `str`: run the
-  typed checks by hand before the suite. What else changed shows when both
-  versions of a file are compared with `ast`, annotations and type calls taken
-  out.
-- Aliases and longer names push SQL lines past 88 characters, which
-  `ruff format` does not split: `ruff check` lists them.
-- `no-domain-name-local` refuses `for payment in …` but does not see the variable
-  of a comprehension: name that one by its role too.
-- The full checks do not run `tests_browser`: a step that touches it runs
-  `uv run pytest tests_browser` too (12 seconds).
-- `scripts/markets.py` has no tests. A change to it is checked against the old
-  one: `build` before and after on one UTC day, the page compared with `cmp` and
-  the workbook cell by cell, then `check` of both on CSVs with a planted error
-  of each kind the change touches. The old one (`git show <commit>:scripts/markets.py`)
-  runs beside the new in a scratch folder's `scripts/`, with a copy of
-  `docs/markets/` next to it: both read the tables from their own parent folder.
-- A change to a stylesheet or to markup is looked at in every state of
-  `tests/web/page_states.py`: write their HTML to a scratch folder, take
-  screenshots with Playwright at 390 and 1200 pixels, light and dark, with the
-  old and the new stylesheet. The invoice is also rendered as a PDF, with 1 and
-  100 lines. The tests see none of this: they found no grey error and no table
-  wider than its page.
 - The commit hook takes the whole tree or nothing: two changes that need two
   commits are made one after the other.
-- `uv run` rewrites `uv.lock` when the conventions raise their own minimums, and
-  the hook refuses to restore it. Read its diff and commit it with the step.
-- The ledger shows five findings a rule, in an order that changes from run to
-  run, so compare counts and not the lines shown. The rest come from `ast-grep scan
-  --config ~/Desktop/conventions/ast-grep/candidates/sgconfig.yml src tests
-  tests_browser scripts`, which leaves out no entry point and no `ignores`.
-- A planted bug a Hypothesis run finds takes up to five minutes a seed, spent
-  shrinking it: in the copy, leave `Phase.shrink` out of the test's phases, and a
-  find ends in seconds. A run cut off by a time limit says nothing.
-- Reach is compared over three seeds or more (`--hypothesis-seed`), old tree
-  beside new: one more draw shifts a seed's whole stream.
-- A fuzzer that misses a planted bug is first asked whether its runs reach the
-  state the bug needs: a double match needs two payouts open at once, which
-  the start of the run has to make.
-- How often a fuzzer finds a planted bug is measured through the test itself,
-  counting distinct seeds: Hypothesis repeats some. A long run whose finds are
-  rare is checked for that first: its seed is its only draw (`fuzzing.md`,
-  Pick).
-- Runs side by side in one checkout share its cluster's 100 connections, and a
-  run of eight workers takes over ten. Each gets a database of its own with
-  `PYTEST_XDIST_WORKER=<name>`.
-- A change to the test setup, the cluster or a fuzzer is timed before it is
-  kept, the one part alone.
-- A change to `deploy/soak.toml` is tried on the commit, beside the real one:
-  `XDG_STATE_HOME=<scratch> SOAK_QUICK=1 SOAK_DRY_ALERT=1 uv run soak run
-  --ref <commit>` (15 minutes), then its worktree removed.
 
 ## Kept exemptions
 
 | Entry | Reason (checked against) |
 |---|---|
-| `msgspec-structs-are-frozen-and-closed`: the fakes and their client files (`dev_client.py`) | Wire records whose schema is the vendor's, which may add a field at any time. All 73 are frozen; only `forbid_unknown_fields` is missing (read) |
+| `msgspec-structs-are-frozen-and-closed`: the fakes and their client files (`dev_client.py`) | Wire records whose schema is the vendor's, which may add a field at any time. All 65 are frozen; only `forbid_unknown_fields` is missing (read) |
 | `routes-in-route-table`: `src/mor/dev_vendors/*.py` | Each fake is a vendor's own server, joined to the app only outside prod (`main.py`) |
 | `locked-row-made-by-its-lock`: three `lock_*` functions and `record_payment` | They are the functions the rule names; `record_payment` returns the row it was handed locked (read) |
 | `nets`: `messaging/worker.py::run_one` | The worker's one net: it records the failure on its own delivery |
 | `allowed-imports`: `tests/cluster.py` | pytest exports no public type for its capture manager |
 | `inline-suppression`: `test_money_refuses_a_float_amount` | The test hands in the wrong type on purpose; the runtime check is what it tests |
-| `typed-ids`: `ids.py`, `public_ids.py`, `messaging/store.py`, `messaging/facts.py` | The module that makes the ids, the parser before a kind is known, and messages about an aggregate of any kind (`AGENTS.md`). |
+| `typed-ids`: `ids.py`, `public_ids.py`, `messaging/store.py` | The module that makes the ids, the parser before a kind is known, and messages about an aggregate of any kind (`AGENTS.md`). |
 | `typed-ids`: the fakes and their client files | They speak the vendor's plain strings (`AGENTS.md`) |
 | `KEPT`: `mor.db.numeric.WholeNumericLoader` | psycopg's loader API requires a subclass |
 | `allowed_blobs`, `allowed_floats`, the run clock's `ahead` and `given` lists | Each carries its reason, or names a deadline or a researched date |
 
-Everything else on a list is debt, and a step below removes it.
+Nothing else is on a list. Each entry in `pyproject.toml` has its reason beside it.
 
 ## Decisions
 
@@ -183,6 +108,24 @@ D5. Decided: pyright checks `scripts/markets.py`, as profile-manager checks its
 `scripts` and fruggals its `dev` tools. The script runs in the project's own
 environment, without a PEP 723 header, so the `openpyxl` that runs is the one in
 the `dev` group that the stubs in `typings/` stand for.
+
+D6. Open: the scale the stylesheets use. Recommended: one scale for
+`buyer.css`, `staff.css` and `invoice.css`, written in each file's `:root` as the
+colors are, since a page links one stylesheet.
+
+- Spacing, in rem: `--space-1` to `--space-12` are 0.125, 0.25, 0.375, 0.5, 0.625,
+  0.75, 1, 1.25, 1.5, 2, 3 and 4. Every literal goes to a step near it, `px` in
+  `buyer.css` included. The largest move is the indent of a part in the staff
+  build-up, 1.7rem to 1.5rem (3.2 px); the rest move by 2.4 px or less.
+- Type, in rem: `--text-s` 0.8, `--text-m` 0.875, `--text-l` 1, `--text-xl` 1.125,
+  `--text-2xl` 1.25, `--text-3xl` 1.5. The staff pages' six sizes between 0.78
+  and 0.9rem become the first two; no text moves by more than 1.2 px.
+- Fixed facts keep their value under a name: the body text (`--text-body`: 16px,
+  15px, 11pt) and the invoice's page margin (`--page-margin`: 18mm 16mm).
+  WeasyPrint resolves `var()` from `:root` inside `@page` (tried on 25-Dec-2026).
+
+The other way is a step for every value there is, which moves nothing but is
+no scale: `web.md` asks that a new value become a step, not a one-off.
 
 ## Steps
 
@@ -386,13 +329,29 @@ outside `## Steps` (`plan-logistics-next.md`), since it has no tier.
 
 Done.
 
-### 17. Close out
-Tier: standard — reading every list once more against Kept exemptions.
+### 17. Every list read once more
 
-Run `/audit`'s ledger; every
-candidate is on and only kept exemptions are left, each with its reason
-beside it in `pyproject.toml`. Report which candidates every project passes
-and can graduate (a graduated one leaves the list in `pyproject.toml`).
-Move what lasts to `AGENTS.md` and delete this plan.
+The ledger, the audit of all projects and each list were read against Kept
+exemptions, and each entry has its reason in `pyproject.toml`. What lasts of this
+plan is in `AGENTS.md` and `.ai/rules/commands-and-tests.md`. Of the candidates, only
+`plan-steps-name-tier` passes in every project and can graduate (the
+conventions' `docs/backlog.md` has it). The others wait on the conventions repo
+itself, `isoformat-only-in-dates` also on news-check, profile-manager and
+recruitment, and `css-size-token` on fruggals, news-check, recruitment and step 18.
 
-Done when: the ledger shows nothing live and nothing unexplained.
+Done.
+
+### 18. Type sizes and spacing on a scale, and close out
+Tier: standard — builds the scale D6 designs, over 99 declarations in three files.
+
+`css-size-token` finds 61 literals in `staff.css`, 25 in `buyer.css` and 13 in
+`invoice.css`. Put D6's scale in each `:root` and move them to it. Look at every
+page before and after, the invoice also as a PDF with 1 and 100 lines: does a
+table of the staff pages still fit at 390 pixels, and does the invoice break its
+pages where it did?
+
+Switch on: `css-size-token`. Then delete this plan, its lines in `AGENTS.md` and
+`docs/README.md`, and take what "Where this stands" still holds (the soak to
+check, the line for a conventions session) to where it is acted on.
+
+Done when: the full checks pass with it on, and the ledger shows nothing live.

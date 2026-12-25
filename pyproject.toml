@@ -165,7 +165,7 @@ route-tables = ["src/mor/web/main.py"]
 # Where PostgreSQL connections are made (the conventions' postgresql.md): ours,
 # and the test cluster's setup.
 connect-modules = ["src/mor/db/connect.py", "tests/cluster.py"]
-# Catch-all net in the outbox worker (shared nets-are-listed).
+# The worker's one net: a consumer's failure is recorded on its own delivery.
 nets = ["src/mor/messaging/worker.py::run_one"]
 
 [tool.conventions.function-ignores]
@@ -177,19 +177,20 @@ locked-row-made-by-its-lock = [
     "src/mor/payments/attempts.py::lock_attempt",
     "src/mor/payments/attempts.py::record_payment",
 ]
+# The test hands in a wrong type on purpose: the runtime check is what it tests.
 inline-suppression = [
     "tests/money/test_amount.py::test_money_refuses_a_float_amount",
 ]
 
-# What docs/plan-conventions.md still converts; the lists only shrink.
+# Every entry here is exempt for good, for the reason beside it.
 [tool.conventions.ignores]
-# Fake vendor Starlette HTTP servers for tests and dev: exempt for good.
+# Each fake is a vendor's own server, joined to the app only outside prod.
 routes-in-route-table = ["src/mor/dev_vendors/*.py"]
 # pytest exports no public type for its capture manager, which the run lock
 # narrows to so its waiting message reaches the terminal.
 allowed-imports = ["tests/cluster.py"]
-# Records that set no `forbid_unknown_fields`: the API's output, and the
-# vendor fakes' wire records, whose schemas are the vendors'.
+# The fakes' and their clients' wire records: the schema is the vendor's, which
+# may add a field at any time, so they set no `forbid_unknown_fields`.
 msgspec-structs-are-frozen-and-closed = [
     "src/mor/bank/dev_client.py",
     "src/mor/carriers/dev_client.py",
@@ -199,8 +200,9 @@ msgspec-structs-are-frozen-and-closed = [
     "src/mor/dev_vendors/psp.py",
     "src/mor/psp/dev_client.py",
 ]
-# The ids module, the public id parser before a kind is known, generic
-# messaging and the fakes' wire types: exempt for good.
+# The module that makes the ids, the public id parser before a kind is known,
+# messages about an aggregate of any kind, and the fakes and their clients, which
+# speak the vendor's plain strings.
 typed-ids = [
     "src/mor/bank/dev_client.py",
     "src/mor/carriers/dev_client.py",
@@ -208,7 +210,6 @@ typed-ids = [
     "src/mor/dev_vendors/carrier.py",
     "src/mor/dev_vendors/psp.py",
     "src/mor/ids.py",
-    "src/mor/messaging/facts.py",
     "src/mor/messaging/store.py",
     "src/mor/psp/dev_client.py",
     "src/mor/public_ids.py",

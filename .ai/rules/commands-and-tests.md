@@ -119,3 +119,44 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 - The ledger refuses `UPDATE` and `DELETE` by trigger but not `TRUNCATE`
   (the suite truncates between tests). The prod database role must not be
   granted `TRUNCATE` on ledger tables: to be done in the deploy slice.
+
+## Trying a change
+
+What a change to one of these takes, beyond the full checks:
+
+- The full checks pass for the tree they ran on: edit nothing, docs included,
+  until they end.
+- A check is tried by planting what it must catch, in a copy of the tree
+  outside the repo, which makes a test cluster of its own, to stop afterwards; a
+  long run's copy goes in `~/.cache`, not in `/tmp`. Some file names have spaces
+  (`git ls-files -z -co --exclude-standard | xargs -0 cp --parents -t <copy>`).
+  Check that the run is in the copy. Copy `.pytest_cache/d/typed-checks` too:
+  warm, the typed checks take half a minute. An ast-grep rule needs only the
+  files, `pyproject.toml`, `ast-grep/` and `sgconfig.yml`, and `agent_hook.py
+  scan src tests` run in the copy.
+- The typed checks run by hand in seconds: call `typed_checks.scan.findings` as
+  `tests/test_typed_checks.py` does, on `tests.cluster.url(TEST_DB)`, once a test
+  run has migrated that database. The test itself shows only its first finding.
+  pyright does not see an id widened to `str`, so run them after a new `NewType`.
+- `scripts/markets.py` has no tests. It is checked against the old one (`git show
+  <commit>:scripts/markets.py`, in a scratch folder's `scripts/` with a copy of
+  `docs/markets/` beside it): `build` of both on one UTC day, the page compared
+  with `cmp` and the workbook cell by cell, then `check` of both on CSVs with a
+  planted error of each kind the change touches.
+- A stylesheet or markup is looked at in every state of
+  `tests/web/page_states.py`: write their HTML to a scratch folder and take
+  screenshots with Playwright at 390 and 1200 pixels, light and dark, with the
+  old and the new stylesheet. The invoice is also rendered as a PDF, with 1 and
+  100 lines. The tests see none of this.
+- `deploy/soak.toml` is tried on the commit, beside the real soak:
+  `XDG_STATE_HOME=<scratch> SOAK_QUICK=1 SOAK_DRY_ALERT=1 uv run soak run
+  --ref <commit>` (15 minutes), then its worktree removed.
+- A planted bug takes Hypothesis up to five minutes a seed to shrink: in the copy,
+  leave `Phase.shrink` out of the test's phases. A run cut off by a time limit
+  says nothing.
+- A fuzzer that misses a planted bug is first asked whether its runs reach the
+  state the bug needs: a double match needs two payouts open at once, which
+  the start of the run has to make. How often it finds one is counted in distinct
+  seeds, through the test itself, as Hypothesis repeats some.
+- A change to the test setup, the cluster or a fuzzer is timed before it is
+  kept, the one part alone.

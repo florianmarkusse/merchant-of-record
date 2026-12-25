@@ -32,7 +32,7 @@ The checks that run after every change (ruff, pyright strict, vulture,
 Slices 5 and 6 are done.
 
 Beside the slices: **the shared conventions** (`plan-conventions.md`), of
-which only the close-out is left.
+which only a scale of type sizes and spacing for the stylesheets is left.
 Every race is on the scheduler for parallel runs
 (`design-replay.md`) or pinned.
 
