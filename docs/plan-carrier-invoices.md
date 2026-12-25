@@ -38,7 +38,9 @@ Tier: heavy — the plan's first step, and it sets the records all others use.
 
 The fake is `mor.dev_vendors.carrier_invoices` (its docstring lists the faults and
 what it assumes of a real file), the records are in `mor.carriers.port`, the
-decoder in `mor.carriers.dev_client`. Done.
+decoder in `mor.carriers.dev_client`.
+
+Done.
 
 ### 2. Import: upload, store, book what we owe
 
