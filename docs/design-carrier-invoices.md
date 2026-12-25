@@ -1,0 +1,269 @@
+# Carrier invoices: import, matching and differences (slice 7)
+
+Status: decided, not built yet; the steps are in `plan-carrier-invoices.md`.
+
+## 1. What this covers
+
+Slice 6 left a parcel booked and followed. Weeks later the carrier bills us
+for it. This slice imports that bill, books what we owe, clears what the
+buyer paid us for it, and has a person decide who bears each difference
+(`design-architecture.md` §9).
+
+Out of scope:
+
+- paying the carrier. The debit shows in `bank_suspense` with a note, as
+  today; linking it to the invoices it pays comes after the payout rail
+  (slice 9), so until then `carrier_payable` only grows;
+- return labels and refunds (slice 8), the merchant's statement (merchant
+  surfaces), a real carrier's file (slice 10).
+
+## 2. What real carriers send
+
+Read 25-Dec-2026:
+
+- **DHL Express** lets the customer download each invoice as CSV from its
+  MyBill portal. Transport and customs invoices have a file each, with nearly
+  the same columns: `Invoice Number`, `Original Invoice Number`,
+  `Invoice Type`, `Invoice Date`, `Due Date`, `Shipment Number`,
+  `Currency`, the weight as we gave it and as DHL measured it, a
+  `Weight Charge`, and up to 9 (transport) or 11 (customs) extra charges
+  (`XC1 Code`, `XC1 Name`, `XC1 Charge`, `XC1 Tax`, …). There is no id per
+  line. One file can hold several invoices. The published samples hold the
+  header row only, so how a credit note looks is not known.
+- **ShipX** (draft contract, Art. 5.2) invoices every Tuesday, payable in 7
+  days, in VND. The file's format, and whether duties are on the same
+  invoice, is not known (CON-3, open). Freight complaints must be made within
+  7 days of delivery (Art. 4.2; CON-7, open), and a cancelled label costs 10%
+  (SGL Terms A12).
+- **FedEx and UPS** publish format guides, but their sites refuse automated
+  reads, so nothing here rests on them.
+
+Sources: [DHL MyBill CSV guide](https://www.dhl.de/express/mybillcsvguide),
+[DHL sample, transport](https://www.dhl.de/content/dam/dhlde/external/Express/dhl-express_muster-csv_transport.zip),
+[DHL sample, customs](https://www.dhl.de/content/dam/dhlde/external/Express/dhl-express_muster-csv_zoll.zip);
+ShipX: `vendors/shipx/contract-questions.md`, `vendors/shipx/api-questions.md`.
+
+What follows from it:
+
+- One shipment is billed in several parts, on several invoices, in any order.
+- The guard against a duplicate is the **invoice number**. A line is named by
+  its invoice and its place on it.
+- A bill can name a label we cancelled, or no label at all (an invoice fee).
+
+## 3. Import
+
+```
+staff upload ─▶ decoded once to check it: a file we cannot read is refused
+                on the page and nothing is stored
+             ─▶ carrier_invoice_inbox (raw bytes, per account, the person)
+                + carrier_invoice_inbox_stored
+carrier_invoice_decode (local, per account): each invoice in the file once,
+    by (account, invoice number), with its lines, its entry (§4) and one
+    carrier_invoice_line_received per line
+carrier_invoice_line_received ┐
+shipment_label_booked         ┴▶ carrier_invoice_line_match (local,
+                                 shipment lock): §5
+```
+
+- **A person uploads the file** on `/staff/carrier-invoices`, naming the
+  carrier account. Fetching files on a schedule comes later, as a capability of
+  the account, for a carrier that offers it. It stores into the same inbox.
+- **The same invoice again** (the file sent twice, or a second file that holds
+  it too) adds nothing. The same number with **other content** is a
+  `carrier_invoice_conflict` row for a person and books nothing: an issued
+  invoice is corrected by a new one.
+- **A total that is not the sum of its lines** is shown on the invoice with the
+  difference. The lines are booked, as they say what is owed for what.
+- The provider module turns the carrier's columns into our records. Amounts
+  finer than our unit are rounded half-even at import, per charge, with the
+  exact value kept, as for a PSP's fee.
+
+```
+carrier_invoice         id, account_id, vendor_invoice_no,
+                        original_invoice_no, currency, stated_total_minor,
+                        invoiced_on, due_on, inbox_id, recorded_at
+                        UNIQUE (account_id, vendor_invoice_no)
+carrier_invoice_line    id, invoice_id, line_no, tracking_number (may be
+                        empty), billed_weight_g, description
+                        UNIQUE (invoice_id, line_no)
+carrier_invoice_charge  line_id, charge_no, group, vendor_code, vendor_name,
+                        amount_minor, exact numerator and denominator,
+                        rounding, tax_minor
+```
+
+A charge's `group` is a closed set, `carriage` (freight, fuel, surcharges),
+`duty_paid_fee`, `border` (duty, import tax, customs fees) or `other` for a
+code the module does not know, kept with the carrier's own code. `tax_minor` is
+the VAT on the carrier's service, part of the amount and stored apart, as we may
+be able to reclaim it (§10).
+
+## 4. What we owe: one entry per invoice
+
+On import, whatever its lines turn out to be, keyed
+`carrier-invoice:{account}:{invoice number}`, dated by the invoice, in its
+currency:
+
+```
+Dr carrier_suspense:{carrier}   the sum of its lines
+Cr carrier_payable:{carrier}    the same
+```
+
+A credit note posts the other way. `carrier_suspense` is a new account kind, as
+`bank_suspense` is for the bank: it holds what is billed and not yet explained.
+So `carrier_payable` equals what the carrier billed from the first moment, and a
+line nobody can match never hides a debt.
+
+## 5. Matching a line and clearing what we held
+
+A line belongs to the shipment whose tracking number it names, or whose
+cancelled extra label it names (`carrier_request.target_tracking_number`). No
+match leaves it in `carrier_suspense`, on the staff list. As with a tracking
+event, both sides run the match, so a label recorded late still finds its line.
+
+**What we held** for a shipment is read from the parts of the quote option the
+buyer paid, as the capture booked them, per group: `carriage` and
+`duty_paid_fee`, and `border` where the carrier collects it.
+
+**A held amount is cleared once, whole**, by the first line that bills its group
+with a positive amount. Any later bill for that group clears nothing, so it is a
+difference in full. A unique index on (shipment, group) of the clearing rows
+holds this besides the lock. A cancelled label's line, a credit and the group
+`other` clear nothing.
+
+The entry, keyed `carrier-line:{line id}`, for each group on the line:
+
+```
+currency we held it in (say SGD):
+  Dr shipping_payable or duties_payable   what we held
+  Cr fx_position                          the same
+the carrier's currency (say VND):
+  Dr fx_position                          what we held, converted
+  Dr/Cr carrier_variance:{carrier}        the difference
+  Cr carrier_suspense:{carrier}           what was billed
+```
+
+In one currency the two `fx_position` lines are left out.
+`shipping_payable` holds `carriage`; `duties_payable` holds the other two.
+
+**The rate is the quote's**, from the market load the buyer was priced with, not
+the invoice day's. The difference then says only whether we estimated the
+service right. A move in the exchange rate stays in `fx_position`, which is
+ours, and never reaches a merchant's deduction. The exact rate, its load and the
+rounding (half-even) are stored with the clearing.
+
+## 6. Who bears a difference
+
+Each group of a matched line that leaves a difference opens a case:
+
+```
+variance_case      id, line_id, group, shipment_id, difference_minor,
+                   currency, opened_at           UNIQUE (line_id, group)
+variance_decision  case_id, number (PK together), bearer (ours | merchant),
+                   cause, note, merchant_amount_minor, merchant_currency,
+                   actor, decided_at             append-only
+```
+
+- **Undecided is ours**: the amount is already in `carrier_variance`. Deciding
+  `ours` records the cause and books nothing.
+- **The merchant's** books, keyed `variance:{case}:{number}`:
+
+  ```
+  carrier's currency:   Dr fx_position        Cr carrier_variance
+  merchant's currency:  Dr merchant_payable   Cr fx_position
+  ```
+
+  at the same quote rate, in the currency of the order's first line, as an order
+  may be priced in several.
+- **A decision can be changed.** The highest number is in force. The new one
+  first reverses what the old one booked. History stays.
+- **A credit** the carrier gives can go to the merchant only up to what that
+  merchant was charged for that shipment: it corrects a deduction, and is never
+  a gain on top of the price they named. Reversing a charge below a credit
+  already passed on is refused, until that credit is decided again.
+- Causes are those of `design-architecture.md` §9. `carrier_error` is a bill that
+  is wrong and for which we ask a credit. There is no cause for the exchange
+  rate, as §5 keeps it out of the difference. The merchant can bear only the
+  `merchant_*` causes; a CHECK holds that.
+- **Most parcels will differ by a little** (fuel changes weekly). The page lists
+  the largest first, and one form decides all open cases of one invoice and
+  group up to an amount the person names as `ours`, with one cause. No limit is
+  applied by itself.
+
+A line that matches no shipment is taken by a person: linked to a shipment, which
+runs §5, or taken as ours with a cause, which moves it from `carrier_suspense`
+to `carrier_variance`.
+
+## 7. The staff pages
+
+- `/staff/carrier-invoices`: the upload, the invoices with their totals and how
+  much of each is unexplained, conflicts, and per carrier the balances of
+  `carrier_payable`, `carrier_suspense` and `carrier_variance`.
+- One invoice: its lines, each beside its shipment, what we quoted, what was
+  billed, and our weight beside the carrier's.
+- Open cases, with the decision form.
+- **Held and never billed**: shipments delivered over 45 days ago with a group no
+  line has cleared. Listed only: we do not know yet how late real bills come.
+  45 days is a filter on the page and decides nothing.
+
+As all staff pages, mounted outside prod only until staff sign-in.
+
+## 8. The fake
+
+`POST A/invoices` cuts an invoice of every label not billed yet, as two files
+(transport, customs) in DHL's shape; `GET A/invoices/{number}` downloads one. It
+prices from its own rows. Scripted per cut: a heavier measured weight, a
+surcharge we did not list, a higher duty, a label nobody made, a line without a
+label, an unknown charge code, a cancelled label billed, a second bill for a
+shipment, a credit note, a total that does not add up, an old number with other
+content. The sandbox page cuts one and hands over the file to upload.
+
+## 9. Testing
+
+- **Properties**: the decoder gives a typed record or a typed error for any
+  bytes; every entry balances per currency for any amounts and rate; clearing
+  gives the same account totals whatever order a shipment's lines come in.
+- **A flow machine** (`carrier-invoice-flow`), starting from labelled shipments:
+  cut with drawn faults, upload once, twice or in another order, crash inside a
+  step, book a label late, decide, change a decision. After every action:
+  - `carrier_payable` equals the booked lines' sum, per carrier and currency;
+  - `carrier_suspense` equals the lines not matched and not taken;
+  - a shipment's group is cleared at most once;
+  - a merchant's deductions for a shipment never fall below zero.
+
+  After draining, every line of a kept label is matched.
+- **A concurrent run** (`carrier-invoice-runs`): two invoices for one shipment, a
+  label booked during a match, two people deciding one case. Tried on planted
+  bugs: no shipment lock, no unique index.
+
+## 10. Compliance touchpoints (named, not answered)
+
+- The merchant contract must allow the deductions and say how a merchant
+  disputes one (counsel).
+- Duty and import tax collected from a buyer and never billed: whether we may
+  keep it, or owe it back to the buyer (tax and consumer law advisers). Until
+  answered it stays in `duties_payable`, listed.
+- VAT on the carrier's service: whether it can be reclaimed follows from the
+  entity (tax adviser).
+- How long the invoices must be kept (tax adviser). Nothing deletes them.
+
+## 11. Decided, and why
+
+1. **Files come in by upload.** The one format we could read is a portal
+   download. Fetching on a schedule is added later, into the same inbox.
+2. **The quote's exchange rate**, not the invoice day's, so a currency move is
+   ours and never reaches a merchant's deduction.
+3. **Small differences are decided in bulk by a person**, per invoice and group,
+   not taken as ours under an automatic limit.
+4. **Linking the bank debit that pays a carrier waits for slice 9.** Until then
+   `carrier_payable` only grows, also after we have paid.
+
+Still open with ShipX, and answered only in its own module (slice 10): how duties
+are invoiced (CON-3) and the 7 days for a freight complaint (CON-7).
+
+## 12. Rules this applies
+
+Facts only, taken late, twice and in any order; the vendor's own id as the
+inbound guard; a row lock around every read-then-write and a unique index behind
+it; an append-only ledger, corrected by new entries; exact rates stored with the
+entry that used them; every rounding named; typed ids (`CarrierInvoiceId`,
+`CarrierInvoiceLineId`, `VarianceCaseId`).

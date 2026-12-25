@@ -335,7 +335,7 @@ stored with its expiry, like the duty lookups.
 4. **Surcharges on the buyer**: those that always apply, and the
    duty-paid fee when something is paid at the border. Those only on an
    event (remote area, oversize), optional ones and passed-through duties
-   are not charged; a person handles them at invoice import (slice 6).
+   are not charged; a person handles them at invoice import (slice 7).
 5. **Fuel past its week is still used and flagged** on the staff page:
    the difference is small and ours. A weekly update, or `carrier_api`,
    fixes it properly.
@@ -457,7 +457,7 @@ rule therefore applies at once to prices already stored, and no stored row
 changes. This is time as a promise: it is compared at `now` and never
 takes over a request. A price used after the carrier's own validity can
 differ from the bill. That difference is ours, and invoice import shows it
-like any other (slice 6).
+like any other (slice 7).
 
 **Messages** (aggregate `shipping_price_lookup`, version 1):
 `shipping_price_needed` goes to the effect consumer `shipping_price_ask`.

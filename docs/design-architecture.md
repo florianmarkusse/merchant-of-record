@@ -376,9 +376,10 @@ Shipment         { id, order_id, carrier_account_id, service_code, parcels[],
 ShipmentEvent    { shipment_id, carrier_event_id, kind, occurred_at,
                    received_at, raw_ref }              # append-only
 ReturnRequest    { id, order_id, reason, state, return_shipment_id? }
-CarrierInvoiceLine { account_id, invoice_no, line_no, tracking_number,
-                   charge: freight | fuel | duty | import_tax | duty_paid_fee
-                           | surcharge, amount: Money }
+CarrierInvoice   { id, account_id, vendor_invoice_no, invoiced_on, due_on }
+CarrierInvoiceLine { id, invoice_id, line_no, tracking_number?, charges[{ group:
+                   carriage | duty_paid_fee | border | other, amount: Money }] }
+                 # design-carrier-invoices.md §3
 ```
 
 Tables and the constraint that does each guarding job:
@@ -393,7 +394,10 @@ Tables and the constraint that does each guarding job:
 | `shipment_milestone` | `(shipment_id, milestone, number)` | one delivery's `shipment_delivered` emitted twice |
 | `shipment_correction` | `(shipment_id, number)`, the number in the form | a person's correction sent twice |
 | `shipment_event_reading` | `(shipment_id, carrier_event_id, correction_number)` | an event read twice by one run of a changed rule |
-| `carrier_invoice_line` | `(account_id, invoice_no, line_no)` | a bill line booked twice |
+| `carrier_invoice` | `(account_id, vendor_invoice_no)` | an invoice booked twice |
+| `carrier_invoice_line` | `(invoice_id, line_no)` | a bill line booked twice |
+| the clearing rows | `(shipment_id, group)` | what we held for a shipment cleared twice |
+| `variance_decision` | `(case_id, number)` | two people deciding one difference |
 | `return_request` | `(order_id, sequence)` | a double return on a double click |
 
 One table per thing, typed columns, enum types for every closed set. The
@@ -609,9 +613,11 @@ again over the stored bytes (`mor.shipments.rule_run`). If the
 merchant's money was not released yet, it stays held; if it was, the amount becomes a deduction
 like any other.
 
-**Carrier invoice.** A file is stored raw, decoded into lines, and each
-line is matched to a shipment by tracking number under that shipment's
-lock. One ledger entry per line, keyed by the line's identity:
+**Carrier invoice** (`design-carrier-invoices.md` has the detail). A file a
+person uploads is stored raw and decoded into invoices with their lines. The
+whole invoice is booked at once as owed, so a line we cannot explain never hides
+a debt. Each line is then matched to a shipment by tracking number under that
+shipment's lock, with an entry of its own:
 
 ```
 at capture (from the quote):
@@ -626,36 +632,41 @@ at settlement (real PSP fee known):
   Dr psp_fee_collected       the estimate
   Dr/Cr psp_fee_variance     the gap, ours
   Cr psp_clearing            the real fee the PSP kept
-per carrier invoice line:
+per carrier invoice:
+  Dr carrier_suspense:{carrier}           what the carrier bills
+  Cr carrier_payable:{carrier}
+per matched invoice line:
   Dr duties_payable or shipping_payable   what we held for it
-  Cr carrier_payable:{carrier}            what the carrier bills
+  Cr carrier_suspense:{carrier}           what the line bills
   Dr/Cr carrier_variance:{carrier}        any difference, ours until attributed
 when a person attributes a difference to the merchant:
   Dr merchant_payable
   Cr carrier_variance:{carrier}
 ```
 
-The carrier bills in its own currency (DHL VN in VND). The line's FX rate
-is stored as an exact fraction with its source; rounding is named and the
-remainder booked. A line that matches no shipment, or a second bill for a
-shipment already cleared (carriers re-bill weeks later), is not an error:
-it becomes a `carrier_invoice_exception` row for a person, or a further
-entry on the same shipment.
+The carrier bills in its own currency (DHL VN in VND). What we held is converted
+through `fx_position` at the quote's rate, stored as an exact fraction with its
+source and a named rounding, so a currency move stays ours and is no part of the
+difference. A line that matches no shipment stays in `carrier_suspense` until a
+person links it or takes it as ours. A second bill for a shipment already cleared
+(carriers re-bill weeks later) clears nothing and is a difference in full.
 
 **Who bears a difference**. The carrier account is
-ours, so we always pay the bill. Each difference between quote and bill
-then opens a `variance_case`:
+ours, so we always pay the bill. Each difference between quote and bill, per line
+and charge group, then opens a `variance_case`:
 
 ```
-VarianceCase { id, shipment_id, invoice_line, difference: Money, state }
-  state: open | ours { cause } | merchants { cause }
+VarianceCase     { id, line_id, group, shipment_id, difference: Money }
+VarianceDecision { case_id, number, bearer: ours | merchant, cause }
+                 # append-only; the highest number is in force
   cause: merchant_weight | merchant_dimensions | merchant_hs_code
        | merchant_description | merchant_address
-       | our_rate_table | our_duty_rate | unlisted_surcharge | fx | other
+       | our_rate_table | our_duty_rate | unlisted_surcharge
+       | carrier_error | other
 ```
 
 - It starts as our cost. We eat what we could have priced in (a wrong
-  table, a surcharge we did not list, FX). What comes from the
+  table, a surcharge we did not list). What comes from the
   merchant's data (wrong weight or box size, a wrong HS code, an address
   the carrier had to correct) falls on the merchant.
 - Deciding is manual for now: a person picks the cause on an admin page.
