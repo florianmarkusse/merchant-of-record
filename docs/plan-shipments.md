@@ -8,11 +8,8 @@ tracking on the pages, the fuzzers' checks, a person's corrections, and a change
 rule run again) and 6c, the echo flow retired. Nothing is deployed.
 **Next: step 10, this document becomes a design.** It depends on nothing else.
 
-- **Local databases:** `mor_dev` and `mor_sandbox` have market data with the return
-  window and migration 0045. 0046 and the fakes' 0015 are still to be applied to
-  both (`mor.db.migrate`, `mor.dev_vendors.migrate`); they drop the echo tables.
-  Until then the worker fails on `mor_sandbox`, which holds three open echo
-  deliveries.
+- **Local databases:** `mor_dev` and `mor_sandbox` have migration 0046, the fakes'
+  0015 and market data with the return window.
 - **Still to check:** the first nightly soak that ran the shipment fuzzers
   with corrections and rule runs (`~/.local/state/soak/mor/logs`; that of
   25-Dec-2026 never got to them): `shipment-flow`, `shipment-runs` and `properties`
