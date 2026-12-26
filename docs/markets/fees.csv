@@ -1,4 +1,5 @@
 component,country,percent,fixed_minor,currency,effective_from,standing,source,notes
 psp_fee,,3.5,,,2026-11-01,placeholder,placeholder until the PSP contract (design-quote.md Q5),estimate of the PSP's cut; a percentage of the merchant's price
 fx,,0,,,2026-11-01,agreed,decided 17-Nov-2026 (design-quote.md Q4),0% until a margin is decided
+fx,,1,,,2026-12-26,placeholder,Airwallex list price for a Dutch entity (airwallex.com/eu/pricing); design-psp-integration.md §7,the cost of converting to the merchant's currency; passed on and not our margin; a percentage of the merchant's price
 mor_margin,,5,,,2026-11-01,placeholder,placeholder until pricing is decided (design-quote.md Q5),a percentage of the merchant's price

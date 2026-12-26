@@ -91,7 +91,9 @@ Slices of their own, placed when needed:
 
 - The legal entity, SG or Dutch BV: it blocks PSP contracts, carrier
   accounts, registrations and licensing (`design-psp-integration.md` §10).
-- The bank: it follows the entity and must hold the SEA currencies we
+- The bank: Airwallex is the planned payout provider
+  (`design-psp-integration.md` §7), and used for as much else as it can do. Where
+  the PSPs pay out to still follows the entity, and must hold the SEA currencies we
   settle in: a multi-currency account (Wise, Airwallex), local accounts,
   or both beside a Dutch one such as ABN AMRO (`design-payments.md` §7,
   the bank statement).
@@ -128,7 +130,7 @@ Slices of their own, placed when needed:
 - `plan-logistics-next.md`: the carrier-sourcing worklist.
 
 **For the contracts**: `merchant-contract.md`, every decision a merchant's contract
-has to allow, what is recommended and what is open.
+has to allow, and what is open.
 
 **Research** (dated desk research, not decisions):
 `research-logistics.md` and `research-product-compliance.md` with their

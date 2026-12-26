@@ -205,33 +205,50 @@ ledger accounts, not flags.
 | Checks | Beneficiary validation, status per transfer | More of it on us |
 | Cost | Fee per payout plus FX margin | Cheaper at scale |
 
-**Our own bank for v1**: monthly batched USD SWIFT
-wires from our entity to each merchant's VN bank, with the instruction
-file generated from the ledger by a `bank_file` rail module.
+**Airwallex, in VND by local transfer** (planned, not built), one rail module
+behind the port. Dollars by SWIFT are the fallback, for a merchant or a rule
+that does not allow VND.
 
-- **Why**: a USD wire from the foreign buyer named in the contract is the
-  usual way a VN exporter receives export proceeds. The sender on the
-  merchant's statement is our entity, which matches the contract and our
-  statement or self-billed invoice. Early volume is low, so uploading
-  files by hand is acceptable, and the build cost is minimal.
-- **Costs to manage**: fees are flat per wire, so payouts are batched
-  (monthly, with a minimum amount that follows from
-  the bank's fees). Middle banks may deduct fees; OUR (we
-  pay all fees) or SHA (shared) is to be decided. The wire takes 1–3
-  days, and returned wires need a manual process (returned → reversing
-  ledger entry → merchant notified).
-- **Risk controls for physical goods**: payout eligibility starts when the
-  return window closes (`design-architecture.md` §9), and a rolling reserve is
-  kept as a ledger account.
-- **Later**: a provider rail (Wise, Airwallex, Payoneer, or Xendit/2C2P
-  if they reach VN) behind the same port, for many small merchants or for
-  faster or VND payouts. Before using one, check with the provider and a
-  VN bank that the merchant's statement shows a remitter that matches the
-  export contract.
+| To Vietnam (list prices, read 26-Dec-2026) | VND, local (NAPAS) | USD, SWIFT |
+|---|---|---|
+| Transfer, Dutch entity | no fee listed for Vietnam | €10-20 |
+| Transfer, Singapore entity | free | $20-35 |
+| Conversion, "all other currencies" (VND is not named) | 1% Dutch, 0.6% Singapore | none if we hold USD |
+| Time | 0-1 business days | 0-3 business days |
+| Most per transfer | VND 499,999,999 | no limit |
 
-Needs VN FX and tax advice before launch (§9): the documentation VN banks
-require for export proceeds, and whether VND payouts through a local
-licensed partner are allowed for this flow.
+- **Why VND**: a flat fee eats a small payout, a percentage does not, and
+  the merchant's bank would otherwise do the conversion at its own rate.
+- **The conversion is passed on**: the `fx` fee component is its estimate, on
+  top of the merchant's price and booked to `fx_fee_collected`, never to our
+  margin. It is 1% as a placeholder until Airwallex (and Wise, to compare)
+  quote a VND rate. The payout run clears it against the real cost, as
+  settlement does for the PSP fee; the difference is ours.
+- **Converted only when paid out**: the reserve and the unpaid balance stay in the
+  currencies we received. Refunds, disputes and deductions come out of them
+  first, so that money is never converted and costs no fee
+  (`design-refunds.md` §4). Until then a currency move is ours, as we owe the
+  merchant its own currency: on the reserve for up to 120 days.
+- **Minimum**: about US$50 in VND, US$500 by SWIFT. Less than that moves to the
+  next month; after three months, or when a merchant leaves, it is paid anyway,
+  less the transfer fee. Otherwise we pay that fee. Looked at again with the
+  real prices.
+- **Monthly**, because the return window has to close first
+  (`design-architecture.md` §9), however fast the transfer is. A payout above
+  the limit goes out as several instructions, each with its own key.
+- **A returned transfer** is a reversing entry, and the merchant is told.
+- **To ask Airwallex**: whose name the merchant's bank sees on a local transfer
+  (its page says the payer is shown for SWIFT and leaves local blank), the fee
+  for a local transfer from a Dutch entity, and in which of our buyers' currencies
+  we can hold a balance.
+- **To ask a VN adviser**, before launch (§9): whether export proceeds may
+  arrive in VND through a local partner, and the documents the merchant's bank
+  requires. A USD wire from the foreign buyer named in the contract is the usual
+  way, which is why it stays as the fallback.
+
+Sources: [prices, EU](https://www.airwallex.com/eu/pricing),
+[prices, Singapore](https://www.airwallex.com/sg/pricing),
+[transfers to Vietnam](https://www.airwallex.com/docs/payouts/payout-network/bank-accounts/viet-nam).
 
 ## 8. Shopify: the biggest risk
 

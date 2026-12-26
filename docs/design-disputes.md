@@ -63,8 +63,9 @@ number in force) names the bearer, cause and note.
 | `fraud`, `unrecognised`, `other` | us |
 
 The merchant's part, the dispute's fee included, is booked in its currency at the
-quote's rate. A changed decision reverses the one before, and a late win reverses
-both.
+quote's rate, less the conversion fee, which is taken from `fx_fee_collected` as on
+a refund (`design-refunds.md` §4). A changed decision reverses the one before, and a
+late win reverses both.
 
 **The tax we owe does not fall with a lost dispute**, and no credit note is issued:
 see §6.

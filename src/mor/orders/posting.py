@@ -7,7 +7,8 @@
       Cr duties_payable:{carrier}      border duties and taxes, duty-paid fee
       Cr shipping_payable:{carrier}    freight, surcharges, fuel
       Cr psp_fee_collected             the estimated PSP fee
-      Cr revenue_mor_margin            our margin and FX margin
+      Cr fx_fee_collected              the estimated conversion fee, passed on
+      Cr revenue_mor_margin            our margin
       Cr merchant_payable:{merchant}   goods priced in the quote currency
       Cr fx_position                   goods priced in another currency
     each other currency the merchant priced lines in:
@@ -39,6 +40,7 @@ from mor.ids import (
 from mor.ledger.account import (
     Account,
     DutiesPayable,
+    FxFeeCollected,
     FxPosition,
     MerchantPayable,
     PspClearing,
@@ -75,7 +77,9 @@ def _account_of(
             return FxPosition()
         case PartKind.PSP_FEE:
             return PspFeeCollected()
-        case PartKind.FX | PartKind.MOR_MARGIN:
+        case PartKind.FX:
+            return FxFeeCollected()
+        case PartKind.MOR_MARGIN:
             return RevenueMorMargin()
         case PartKind.FREIGHT | PartKind.SURCHARGE | PartKind.FUEL:
             return ShippingPayable(carrier)

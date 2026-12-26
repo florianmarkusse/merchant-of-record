@@ -23,6 +23,7 @@ class AccountKind(StrEnum):
     MERCHANT_PAYABLE = "merchant_payable"
     PSP_FEE_COLLECTED = "psp_fee_collected"
     PSP_FEE_VARIANCE = "psp_fee_variance"
+    FX_FEE_COLLECTED = "fx_fee_collected"
     REVENUE_MOR_MARGIN = "revenue_mor_margin"
     CARRIER_PAYABLE = "carrier_payable"
     CARRIER_VARIANCE = "carrier_variance"
@@ -78,6 +79,12 @@ class PspFeeVariance:
     """The real fee less the estimate, ours."""
 
     psp_account_id: PspAccountId
+
+
+@dataclass(frozen=True)
+class FxFeeCollected:
+    """What the buyer paid for converting the merchant's money, passed on and
+    never our margin (docs/design-psp-integration.md §7)."""
 
 
 @dataclass(frozen=True)
@@ -160,6 +167,7 @@ type Account = (
     | MerchantPayable
     | PspFeeCollected
     | PspFeeVariance
+    | FxFeeCollected
     | RevenueMorMargin
     | CarrierPayable
     | CarrierSuspense
@@ -189,6 +197,8 @@ def kind_of(account: Account) -> AccountKind:
             return AccountKind.PSP_FEE_COLLECTED
         case PspFeeVariance():
             return AccountKind.PSP_FEE_VARIANCE
+        case FxFeeCollected():
+            return AccountKind.FX_FEE_COLLECTED
         case RevenueMorMargin():
             return AccountKind.REVENUE_MOR_MARGIN
         case CarrierPayable():
@@ -241,5 +251,5 @@ def scope_of(account: Account) -> str:
             | CarrierVariance(carrier=carrier)
         ):
             return str(carrier)
-        case PspFeeCollected() | RevenueMorMargin() | FxPosition():
+        case PspFeeCollected() | FxFeeCollected() | RevenueMorMargin() | FxPosition():
             return ""

@@ -263,7 +263,8 @@ quote currency (say SGD):
   Cr duties_payable:{carrier}         border duty and tax parts, duty-paid fee
   Cr shipping_payable:{carrier}       freight, surcharge, fuel parts
   Cr psp_fee_collected                psp_fee part
-  Cr revenue_mor_margin               mor_margin and fx parts
+  Cr fx_fee_collected                 fx part, the conversion fee we pass on
+  Cr revenue_mor_margin               mor_margin part
   Cr fx_position:{quote currency}     goods parts, per merchant currency
 merchant's currency (say USD), per currency its lines use:
   Dr fx_position:{USD}                the merchant's price, exact

@@ -342,8 +342,8 @@ stored with its expiry, like the duty lookups.
 6. **Fees are a percentage of the merchant's price** (plus an optional
    fixed amount), never of the buyer's total, which would be circular:
    the fee raises the goods value, which raises the tax. The defaults are
-   in `fees.csv` (`psp_fee` 3.5% and `mor_margin` 5% as placeholders,
-   `fx` 0%, §6); fee overrides per merchant come with the admin pages
+   in `fees.csv` (`psp_fee` 3.5%, `fx` 1% and `mor_margin` 5%, all
+   placeholders, §6); fee overrides per merchant come with the admin pages
    that enter them.
 7. **Currency and rounding**: the buyer pays in the country's currency.
    The merchant's price is converted rounding up (the merchant is never
@@ -1005,8 +1005,10 @@ a fresh sign-in. Keep credentials and session IDs out of reports. See
 4. **FX**: the buyer pays in their currency, so every quote needs a
    rate. For now an `fx_rate` table filled by the loader (ECB reference
    rates where they exist, the State Bank of Vietnam's for VND), behind
-   the same switchable-source shape, and the `fx` fee component at 0%
-   until a margin is decided. Which source in prod is a PSP question.
+   the same switchable-source shape, and the `fx` fee component at 1%,
+   the estimated cost of converting to the merchant's currency, passed on
+   and not our margin (`design-psp-integration.md` §7). Which source in
+   prod is a PSP question.
 
 5. **Placeholder numbers**: the default `mor_margin` percentage and the
    `psp_fee` estimates per country are placeholders until the PSP

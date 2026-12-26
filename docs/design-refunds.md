@@ -84,12 +84,18 @@ The reason decides, by a table in code:
 
 | Reason | The merchant bears | We bear |
 |---|---|---|
-| `withdrawal`, `defective`, `not_as_described` | everything but the tax we collected, and the return label | nothing |
-| `cancelled` before pickup | its price and our fees | nothing |
+| `withdrawal`, `defective`, `not_as_described` | everything but the tax we collected and the conversion fee, and the return label | nothing |
+| `cancelled` before pickup | its price and our fees but the conversion fee | nothing |
 | `lost` by the carrier | nothing: it keeps its price | everything; a person claims it from the carrier |
-| `undeliverable`, returned or destroyed | everything but the tax we collected | nothing |
+| `undeliverable`, returned or destroyed | everything but the tax we collected and the conversion fee | nothing |
 | `second_capture` | nothing | nothing: the money was never ours |
 
+- **The merchant never bears the conversion fee.** What a refund takes off the
+  balance or the reserve is held unconverted, so that much less is converted at a
+  payout and the fee collected is not needed. This holds after the order was paid
+  out too, as later sales or the reserve cover it. Only when a merchant that owes
+  us never sells again is the fee lost, and that is ours. So a refund need not
+  read the balance.
 - Our margin and the PSP fee the buyer paid stay booked as ours, so the merchant
   bears them in the first two rows and the fourth. Global-e does the same.
 - `undeliverable` when it is the carrier's fault is refunded as `lost`: the person
@@ -106,6 +112,8 @@ On request, keyed `refund:{refund}`, in the buyer's currency:
 Dr tax_payable:{country}              the refunded lines' tax we collected
 Dr shipping_payable, duties_payable   only when cancelled before pickup: what we
                                       held for the carrier
+Dr fx_fee_collected                   the refunded lines' conversion fee, where the
+                                      merchant gives back its price
 Dr merchant_payable or refund_borne   the rest, by §4
 Cr refund_payable:{psp account}       the refund
 ```

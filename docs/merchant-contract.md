@@ -30,12 +30,12 @@ named behind each term; a decision that changes one of them changes this page to
 
 | # | Term | From |
 |---|---|---|
-| 9 | Change of mind, defect or not as described: the merchant bears the whole refund, shipping, duty and our fees included, but not the tax we collected ourselves | `design-refunds.md` §4 |
+| 9 | Change of mind, defect or not as described: the merchant bears the whole refund, shipping, duty and our fees included, but not the tax we collected ourselves nor the conversion fee | `design-refunds.md` §4 |
 | 10 | It also bears the return label | `design-refunds.md` §8 |
 | 11 | Cancelled before pickup: the merchant bears its price and our fees. A merchant can no longer cancel once the carrier has the parcel | `design-refunds.md` §4, §7 |
 | 12 | Lost by the carrier: we bear the refund, the merchant keeps its price, and any claim on the carrier is ours | `design-refunds.md` §4 |
 | 13 | Undeliverable, returned or destroyed: as 9, unless it was the carrier's fault, then as 12 | `design-refunds.md` §4 |
-| 14 | We keep our margin and the payment fee on a refund, except where we bear it | `design-refunds.md` §4 |
+| 14 | We keep our margin and the payment fee on a refund, except where we bear it. The merchant never bears the conversion fee (39) of what is refunded or lost in a dispute | `design-refunds.md` §4 |
 | 15 | A withdrawal inside the legal window is approved without asking the merchant. The merchant has 3 days to answer a defect claim; after that we decide it | `design-refunds.md` §8 |
 | 16 | The merchant chooses per buyer country whether the buyer keeps the item or returns it to an address. Where no carrier can return it, or nothing is set, the buyer keeps it | `design-refunds.md` §8 |
 | 17 | The buyer is refunded once the return is delivered, or 14 days after asking if the carrier has it by then; so sometimes before the merchant has the item | `design-refunds.md` §8 |
@@ -60,48 +60,55 @@ named behind each term; a decision that changes one of them changes this page to
 | 26 | A merchant has 14 days to object to a deduction, from the monthly statement that shows it. We decide within 7 days of the objection; if we do not, the merchant is right and the deduction is reversed | this page |
 | 27 | A negative balance is taken from the merchant's next sales first. Otherwise, when we choose to, we send an invoice or notice to pay, and in the last resort hand it to debt collection | this page |
 | 28 | A merchant that leaves gets its last payout once its last return window closed. The reserve stays until its normal end, and what the merchant still owes comes out of it first | this page |
+| 38 | We pay out in VND by local bank transfer, or in US dollars by SWIFT where VND is not possible. The minimum is about US$50 in VND, or US$500 by SWIFT. Less than that moves to the next month; after three months, or when the merchant leaves, it is paid anyway, less the transfer fee. Otherwise we pay the transfer fee. The reserve and the unpaid balance are converted only when they are paid out | `design-psp-integration.md` §7 |
+| 39 | The cost of converting to the merchant's currency is passed on in the buyer's price, as a fee of its own. It is not part of our margin | `design-psp-integration.md` §7 |
 
-**Risk**
+**Products and liability** (30 to 36: nothing built yet)
 
 | # | Term | From |
 |---|---|---|
-| 29 | A merchant needs no liability insurance to start with: we carry that risk, as we start with low-risk items. Looked at again before we sell other categories | this page |
+| 29 | A merchant needs no liability insurance to start with, as we start with low-risk items. It still owes us what 31 says; we carry the risk that it cannot pay. Looked at again before we sell other categories | this page |
+| 30 | The merchant warrants that its products are safe, lawful and correctly labelled in every country we sell them to, that the data it sends is right, and that nothing is counterfeit or made for children | this page |
+| 31 | The merchant pays us back in full what its product or its data costs us: injury, damage, recalls, claims on brands and designs, fines and customs penalties. This outlives the contract, as EU product claims can come up to 10 years later | this page |
+| 32 | We may set off anything the merchant owes us, 31 included, against its balance and reserve. It is shown and can be objected to as in 26 | this page |
+| 33 | The maker's name and address are given before a product is sold. Asked for more, such as the batch, the merchant answers within 5 business days; without an answer we stop selling the product | `design-merchant-surfaces.md` §3 |
+| 34 | We decide on a recall; the merchant helps and bears it, refunds as in 9 | this page |
+| 35 | We may refuse or withdraw a product, everywhere or per country, and owe nothing for it. Orders already paid run to their end | this page |
+| 36 | Our liability to the merchant is capped at our fees of the last 12 months. The cap never limits its payout and reserve, a parcel lost by the carrier (12) or our own tax mistakes | this page |
+| 37 | Singapore law, with arbitration there. We may also claim an unpaid balance in the merchant's local court | this page |
 
-## 2. Recommended by our research, not decided
+The research behind 30 to 37 is in
+`research/product-compliance/06-consumer-law-liability.md`, part B3.
 
-The full list and its reasons are in
-`research/product-compliance/06-consumer-law-liability.md`, part B3:
-
-- the merchant's warranties on product safety, labels and the data it sends;
-- its indemnity: it pays us back what its product costs us;
-- a right of set-off;
-- help with recalls, and an answer within 5 business days when asked who made an item;
-- our right to refuse or withdraw a product;
-- a cap on our own liability;
-- Singapore law, with arbitration there.
-
-## 3. Still open
+## 2. Still open
 
 For us to decide:
 
-- **next to discuss**: which of the terms in §2 we take over as the starting point for
-  counsel;
-- whether we take out product liability insurance of our own, as an indemnity is worth
-  only what the merchant can pay. A broker's quote, with and without the US and Canada,
-  comes first;
-- the minimum payout: it follows from what the bank charges per transfer and for
-  exchange, so it waits for the bank.
+- our own liability insurance, as 31 is worth only what the merchant can pay. No law
+  makes a Dutch BV take out general liability insurance
+  ([KVK](https://www.kvk.nl/starten/betalen-bij-schade-met-deze-verzekeringen-voorkom-je-dat/)),
+  and a basic policy may leave out what we need: most insurers do not cover damage by
+  products from outside the EU, says
+  [Insify](https://support.insify.nl/hc/nl/articles/17816495784082-Wat-is-product-aansprakelijkheid).
+  A broker's quote comes first, for a Dutch and a Singapore entity, with and without the
+  US and Canada, and naming goods imported from Vietnam.
 
 For counsel and advisers:
 
-- whether each deduction in §1 may be taken from a merchant, 9, 14 and 19 above all;
+- whether each deduction in §1 may be taken from a merchant, 9, 14, 19 and 32 above
+  all;
+- whether arbitration and a claim in the merchant's local court (37) can stand together,
+  and how reliably Vietnamese courts enforce a Singapore award;
+- whether the cap (36) and paying back in full (31) hold in standard terms;
 - whether holding and paying out this money needs a licence;
+- whether a Vietnamese exporter may receive its proceeds in VND by local transfer from
+  our payout provider (38), and what its bank must see of the sender;
 - duty the buyer paid that the carrier never billed: whether we may keep it
   (`design-carrier-invoices.md` §10);
 - which of our companies signs, and what the merchant needs from us for its own export
   VAT (`design-logistics.md` §6).
 
-## 4. What the buyer's terms need from this
+## 3. What the buyer's terms need from this
 
 The buyer's contract is with us. From the same decisions it must say: the return window
 and how to withdraw, who pays for sending an item back, when the money is returned, and

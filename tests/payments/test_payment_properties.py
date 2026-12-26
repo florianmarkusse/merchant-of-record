@@ -21,7 +21,7 @@ from mor.ids import (
 )
 from mor.invoices.lines import invoice_lines
 from mor.invoices.records import InvoiceSection
-from mor.ledger.account import MerchantPayable
+from mor.ledger.account import MerchantPayable, kind_of
 from mor.markets.records import Collector
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -35,6 +35,7 @@ from mor.psp.dev_client import (
 from mor.psp.port import (
     PspEventKind,
 )
+from mor.quote.groups import PartKind
 from mor.vendor_failures import UndecodableBody
 from tests.payments.paid_quotes import NOW, PaidQuote, paid_quotes
 
@@ -111,6 +112,19 @@ def test_the_capture_entry_balances_and_pays_the_merchant_exactly(
             if line.unit_price.currency == currency
         )
         assert owed.get(currency, 0) == expected
+    # Each fee has an account of its own, so what we pass on is never our margin.
+    booked: dict[str, int] = {}
+    for line in entry.lines:
+        booked[kind_of(line.account).value] = -line.amount.amount_minor
+    for kind, account in (
+        (PartKind.PSP_FEE, "psp_fee_collected"),
+        (PartKind.FX, "fx_fee_collected"),
+        (PartKind.MOR_MARGIN, "revenue_mor_margin"),
+    ):
+        charged = sum(
+            part.amount.amount_minor for part in quote.goods if part.kind == kind
+        )
+        assert booked.get(account, 0) == charged
 
 
 @given(paid_quotes())

@@ -500,6 +500,7 @@ add everything else on top, openly):
 ```
   merchant's price for the goods      → merchant_payable, in full
 + estimated PSP fee                   → psp_fee_collected
++ estimated conversion fee            → fx_fee_collected
 + our margin                          → revenue_mor_margin
 + shipping for this country           → shipping_payable, at the quoted cost
 + tax and duty for this country       → tax_payable / duties_payable
@@ -632,6 +633,7 @@ at capture (from the quote):
   Cr shipping_payable:{carrier}  shipping charged
   Cr merchant_payable        the merchant's price for the goods, in full
   Cr psp_fee_collected       estimated PSP fee, charged on top (§8)
+  Cr fx_fee_collected        estimated conversion fee, passed on (§8)
   Cr revenue_mor_margin      our margin, charged on top (§8)
 at settlement (real PSP fee known):
   Dr psp_fee_collected       the estimate

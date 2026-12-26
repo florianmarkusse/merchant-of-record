@@ -139,7 +139,7 @@ PART_WORDS: Final = MappingProxyType[PartKind, str](
     {
         PartKind.GOODS: "Merchant's price",
         PartKind.PSP_FEE: "Payment fee (estimate)",
-        PartKind.FX: "FX margin",
+        PartKind.FX: "Conversion fee",
         PartKind.MOR_MARGIN: "Our margin",
         PartKind.FREIGHT: "Freight",
         PartKind.SURCHARGE: "Surcharge",
