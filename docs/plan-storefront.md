@@ -6,8 +6,12 @@ session.
 ## Where this stands
 
 Step 1 is built and not deployed: `mor.catalog` (records, store, defaults, needs,
-suggestions, classifying), migration `0058_catalog.sql` and `/staff/products`.
+suggestions, classifying, categories), migrations `0058` and `0061`, and `/staff/products`.
 Products come from the seed and tests only. **Next: step 2**, which needs nothing first.
+
+Before trying step 1 or 2 by hand: a database whose market data was loaded before
+migration `0061` knows no HS prefixes, so no product gets a category from its code. Load
+it again (`mor.markets.load --write`), then seed.
 
 **It runs beside `plan-refunds-disputes.md`**, each in its own worktree. What they share:
 
@@ -52,7 +56,8 @@ S §4 (the parcel) and §6 (what a price shows): the merchant's boxes, the pure 
 one, the price of a product and of a cart per country through the quote's functions, with
 the daily limit on paid asks. A variant's weight and origin come from
 `mor.catalog.needs.customs_facts`, never from its own columns alone; a made-up product
-for tests is in `tests/catalog/support.py`.
+for tests is in `tests/catalog/support.py`. Its category for the country rules is
+`mor.catalog.needs.category_of`.
 
 ### 3. The fake shop, the port and connecting
 
@@ -81,8 +86,8 @@ variants that carry it, from one function that step 5 uses too (`shared_skus` gi
 the SKUs today). When a sync ends the clash, the SKU gets the code of the product that
 kept it, by the same rule as a SKU that joins one.
 
-Settle first: who gives a synced product its category. The platform sends the merchant's
-own product type, and without a category nothing is sellable (S §4).
+A synced product needs no category: it follows from our HS code, or from the staff's
+choice (`category_of`, S §4).
 
 ### 5. Shopify, and the app's first pages
 
