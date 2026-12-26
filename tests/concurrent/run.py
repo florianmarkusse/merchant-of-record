@@ -33,6 +33,9 @@ DRIVER = Role(name="driver", kind="leads", counts=(1,))
 WORKER = Role(name="worker", kind="serves", counts=(8, 5, 3))
 # It looks once so many transactions have committed since.
 MONITOR = Role(name="monitor", kind="observes", counts=(1,), every=10)
+# People at the staff pages, in the runs that ask for them: two requests at once
+# are two tasks. The driver waits for them (`until_people_left`).
+PERSON = Role(name="person", kind="leads", counts=(2,))
 # The turn of a task that only looks again.
 IDLE = "turn: idle"
 # The turn between a vendor's answer and our code reading it.
@@ -56,12 +59,15 @@ class Run:
     clock: list[datetime]
     crashes: int = 0
     snapshots: int = 0
+    people_left: int = 0
 
 
-def new_run(url: str, clock: list[datetime], seed: int) -> Run:
+def new_run(url: str, clock: list[datetime], seed: int, *, people: bool = False) -> Run:
+    """`people`: two of them beside the driver, whom `run_concurrently` is then
+    given."""
     shared = parallel_run.new_run(
         seed,
-        (DRIVER, WORKER, MONITOR),
+        (DRIVER, WORKER, MONITOR, PERSON) if people else (DRIVER, WORKER, MONITOR),
         PACES,
         idle=(IDLE,),
         aside_at=(ANSWERED,),
@@ -167,9 +173,11 @@ async def run_concurrently(
     http: httpx2.AsyncClient,
     checks: Callable[[Connection], Awaitable[None]],
     driver: Callable[[], Awaitable[None]],
+    person: Callable[[random.Random], Awaitable[None]] | None = None,
 ) -> None:
     """The workers and the monitor beside `driver`, until it returns. A raise
-    in any of them, or a deadlock, ends the run."""
+    in any of them, or a deadlock, ends the run. `person`: what each of the
+    people does, picking from a stream of their own."""
 
     async def drive(_name: str) -> None:
         await driver()
@@ -185,6 +193,14 @@ async def run_concurrently(
         *parallel_run.tasks(run.shared, WORKER, work_on),
         *parallel_run.tasks(run.shared, MONITOR, monitor),
     ]
+    if person is not None:
+
+        async def visit(name: str) -> None:
+            await person(parallel_run.seeded(run.shared.seed, f"{name} picks"))
+            run.people_left += 1
+            turns.tell_news(run.shared.turns)
+
+        work.extend(parallel_run.tasks(run.shared, PERSON, visit))
     async with await postgresql_kit.connection.connect(run.url) as observer:
         await postgresql_scheduler.run(run.schedule, work, observer)
 
@@ -208,6 +224,14 @@ async def until_quiet(run: Run) -> None:
                 return
             await idle(run)
     raise AssertionError("the workers never went quiet")
+
+
+async def until_people_left(run: Run) -> None:
+    for _ in range(LOOKS):
+        if run.people_left == len(run.shared.names[PERSON.name]):
+            return
+        await idle(run)
+    raise AssertionError("the people never left")
 
 
 async def drain(run: Run, rounds: int) -> None:

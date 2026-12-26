@@ -20,6 +20,39 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "bank/inbound.py::store_inbox": "flow/test_settlement_flow_fuzz.py",
         "bank/inbound.py::decode_inbox": "flow/test_settlement_flow_fuzz.py",
         "bank/matching.py::_book_match": "flow/test_settlement_flow_fuzz.py",
+        "carrier_invoices/inbound.py::store_inbox": (
+            "flow/test_carrier_invoice_flow_fuzz.py"
+        ),
+        "carrier_invoices/inbound.py::_insert_lines": (
+            "flow/test_carrier_invoice_flow_fuzz.py"
+        ),
+        "carrier_invoices/inbound.py::_store_invoice": (
+            "flow/test_carrier_invoice_flow_fuzz.py"
+        ),
+        "carrier_invoices/decisions.py::decide": (
+            "flow/test_carrier_invoice_flow_fuzz.py"
+        ),
+        "carrier_invoices/matching.py::_book_line": (
+            "flow/test_carrier_invoice_flow_fuzz.py"
+        ),
+        "carrier_invoices/matching.py::take_line": (
+            "flow/test_carrier_invoice_flow_fuzz.py"
+        ),
+        "web/staff_carrier_cases.py::decide_case": (
+            "flow/test_carrier_invoice_flow_fuzz.py"
+        ),
+        "web/staff_carrier_cases.py::take_small": (
+            "flow/test_carrier_invoice_flow_fuzz.py"
+        ),
+        "web/staff_carrier_invoice.py::link": (
+            "flow/test_carrier_invoice_flow_fuzz.py"
+        ),
+        "web/staff_carrier_invoice.py::take": (
+            "flow/test_carrier_invoice_flow_fuzz.py"
+        ),
+        "web/staff_carrier_invoices.py::upload": (
+            "flow/test_carrier_invoice_flow_fuzz.py"
+        ),
         "carriers/prices.py::request_shipping_price": (
             "flow/test_shipping_price_fuzz.py"
         ),
@@ -69,22 +102,6 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "shipments/polling.py::complete_poll": "flow/test_shipment_flow_fuzz.py",
         "shipments/tracking.py::move_tracking": "flow/test_shipment_flow_fuzz.py",
     }
-)
-
-# Tested in tests/carrier_invoices/ until their state machine is built, step 5 of
-# docs/plan-carrier-invoices.md.
-UNFUZZED = (
-    "carrier_invoices/inbound.py::store_inbox",
-    "carrier_invoices/inbound.py::_insert_lines",
-    "carrier_invoices/inbound.py::_store_invoice",
-    "carrier_invoices/decisions.py::decide",
-    "carrier_invoices/matching.py::_book_line",
-    "carrier_invoices/matching.py::take_line",
-    "web/staff_carrier_cases.py::decide_case",
-    "web/staff_carrier_cases.py::take_small",
-    "web/staff_carrier_invoice.py::link",
-    "web/staff_carrier_invoice.py::take",
-    "web/staff_carrier_invoices.py::upload",
 )
 
 HTTP_DELEGATES = "HTTP handler delegating to fuzzed flow, tested via web tests"
@@ -144,7 +161,6 @@ def test_every_flow_is_fuzzed_or_exempt() -> None:
         flow_calls=FLOW_CALLS,
         fuzzed=FUZZED,
         no_fuzzer_needed=NO_FUZZER_NEEDED,
-        unfuzzed=UNFUZZED,
         exclude_modules=EXCLUDE_MODULES,
         extra_fuzzer_marks=("run_concurrently",),
     )

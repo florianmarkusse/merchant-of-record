@@ -49,8 +49,10 @@ CARRIER_DATE_FACTS = frozenset({MessageType.CARRIER_EVENT_RECEIVED})
 # Set from the run's clock to a moment after it: deadlines and promises.
 AHEAD = frozenset(
     {
+        "fake_vendor.carrier_bill.due_on",
         "fake_vendor.psp_fake_payment.qr_expires_at",
         "fake_vendor.psp_fake_settlement_batch.reconciled_at",
+        "public.carrier_invoice.due_on",
         "public.checkout_session.expires_at",
         "public.outbox_delivery.not_before",
         "public.payment_attempt.action_expires_at",

@@ -377,7 +377,7 @@ async def _record_conflict(
     now: datetime,
 ) -> None:
     """A number we have: nothing when it is the same invoice, and otherwise a
-    row for a person."""
+    row for a person, once however often the file is read."""
     ours = await read_invoice(conn, account_id, sent.vendor_invoice_no)
     if ours.bill == sent:
         return
@@ -385,6 +385,7 @@ async def _record_conflict(
         """
         INSERT INTO carrier_invoice_conflict (invoice_id, inbox_id, detail, recorded_at)
         VALUES (%(invoice)s, %(inbox)s, %(detail)s, %(now)s)
+        ON CONFLICT (invoice_id, inbox_id) DO NOTHING
         """,
         {
             "invoice": ours.id,

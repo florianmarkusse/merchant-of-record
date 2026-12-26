@@ -43,6 +43,7 @@ from tests.carrier_invoices.support import (
     with_desk,
     work,
 )
+from tests.flow.payment_checks import handled_locally, meet_again
 from tests.helpers import count_rows
 from tests.payments.support import words
 from tests.races import Race, new_race, run_race, turns_from, waited_at_a_lock
@@ -209,6 +210,23 @@ def test_an_old_number_with_other_content_is_shown_and_books_nothing(
         assert await _stored(desk, "IN1") == _decoded(invoice_file(BILL))
         assert await _conflicts(desk) == 1
         assert f"IN1 {differs} 05-Jan-2027" in await _page(desk)
+
+    asyncio.run(with_desk(database_url, body))
+
+
+def test_a_file_read_again_records_its_conflict_once(
+    database_url: str, rng: random.Random
+) -> None:
+    async def body(desk: Desk) -> None:
+        await take(desk, invoice_file(BILL))
+        await take(desk, invoice_file(_fuel(code="SD")))
+        async with await connect(desk.url) as conn:
+            handled = await handled_locally(conn)
+        for delivery in handled:
+            if delivery.consumer == ConsumerName.CARRIER_INVOICE_DECODE:
+                await meet_again(delivery, NOW, rng)
+        assert await _conflicts(desk) == 1
+        assert await _entries(desk) == await _invoices(desk) == 1
 
     asyncio.run(with_desk(database_url, body))
 

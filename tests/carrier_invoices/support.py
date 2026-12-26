@@ -256,3 +256,22 @@ def one_file(bills: Sequence[FakeInvoice]) -> bytes:
         text = invoice_file(bill).decode()
         writer.writerows(csv.DictReader(io.StringIO(text, newline="")))
     return out.getvalue().encode()
+
+
+def merged(files: Sequence[bytes]) -> bytes:
+    """Files the fake handed out as one, in this order: a transport file and a
+    customs file have most columns in common."""
+    columns: list[str] = []
+    rows: list[dict[str, str]] = []
+    for body in files:
+        reader = csv.DictReader(io.StringIO(body.decode(), newline=""))
+        for row in reader:
+            rows.append(row)
+        for column in reader.fieldnames or ():
+            if column not in columns:
+                columns.append(column)
+    out = io.StringIO()
+    writer = csv.DictWriter(out, columns, restval="")
+    writer.writeheader()
+    writer.writerows(rows)
+    return out.getvalue().encode()
