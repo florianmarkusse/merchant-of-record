@@ -52,6 +52,9 @@ class ConsumerName(StrEnum):
     RETURN_REFUND = "return_refund"
     RETURN_SEND_BY = "return_send_by"
     RETURN_CLOSE = "return_close"
+    SHOP_INBOX_DECODE = "shop_inbox_decode"
+    SHOP_NOTICE_MATCH = "shop_notice_match"
+    SHOP_ACCESS_RENEW = "shop_access_renew"
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
@@ -88,6 +91,8 @@ type LocalConsumer = Literal[
     ConsumerName.RETURN_REFUND,
     ConsumerName.RETURN_SEND_BY,
     ConsumerName.RETURN_CLOSE,
+    ConsumerName.SHOP_INBOX_DECODE,
+    ConsumerName.SHOP_NOTICE_MATCH,
 ]
 type EffectConsumer = Literal[
     ConsumerName.DUTY_RATE_ASK,
@@ -104,6 +109,7 @@ type EffectConsumer = Literal[
     ConsumerName.CARRIER_CANCEL,
     ConsumerName.PSP_REFUND_CREATE,
     ConsumerName.PSP_REFUND_POLL,
+    ConsumerName.SHOP_ACCESS_RENEW,
 ]
 
 
@@ -282,6 +288,14 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.CARRIER_INVOICE_DECODE,)
         case MessageType.CARRIER_INVOICE_LINE_RECEIVED:
             return (ConsumerName.CARRIER_INVOICE_LINE_MATCH,)
+        # Shops (docs/design-storefront.md §9). A notice may name a shop before it
+        # is connected: the stored notice and the connection each run the match.
+        case MessageType.SHOP_INBOX_STORED:
+            return (ConsumerName.SHOP_INBOX_DECODE,)
+        case MessageType.SHOP_NOTICE_UNMATCHED | MessageType.SHOP_CONNECTED:
+            return (ConsumerName.SHOP_NOTICE_MATCH,)
+        case MessageType.SHOP_ACCESS_DUE | MessageType.SHOP_ACCESS_DOUBTED:
+            return (ConsumerName.SHOP_ACCESS_RENEW,)
         case (
             MessageType.DUTY_RATE_DISAGREED
             # Records for now; payments (slice 5) and merchant webhooks
@@ -360,6 +374,8 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.RETURN_REFUND
             | ConsumerName.RETURN_SEND_BY
             | ConsumerName.RETURN_CLOSE
+            | ConsumerName.SHOP_INBOX_DECODE
+            | ConsumerName.SHOP_NOTICE_MATCH
         ):
             return Local(consumer)
         case (
@@ -377,5 +393,6 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.CARRIER_CANCEL
             | ConsumerName.PSP_REFUND_CREATE
             | ConsumerName.PSP_REFUND_POLL
+            | ConsumerName.SHOP_ACCESS_RENEW
         ):
             return Effect(consumer)

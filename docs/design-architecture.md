@@ -146,7 +146,10 @@ Rules:
 - **Handlers never wait on a vendor.** A handler takes the row lock,
   changes state, writes facts, commits. The advisory lock is taken only
   by workers, so a buyer cancelling is never blocked by a carrier call in
-  flight; the cancel is recorded, and the call's `complete` finds it.
+  flight; the cancel is recorded, and the call's `complete` finds it. The one
+  exception is a merchant opening our app in its shop (`mor.web.shops`): the session
+  it asks the shop's token with ends within a minute, so the handler asks itself, under
+  the locks a worker would hold (`design-storefront.md` §9).
 - **The ledger needs no lock to append** (the idempotency key is unique),
   but a decision that depends on a balance takes the merchant lock, so two
   payouts cannot both spend the same money.

@@ -39,7 +39,7 @@ from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import merchant_public_id
 from mor.web.main import make_app
-from tests.helpers import ENV, VENDOR_TIMEOUT, count_rows, wire
+from tests.helpers import ENV, KEYS, NO_HTTP, VENDOR_TIMEOUT, count_rows, wire
 from tests.quote.fixtures import SHIPPING, WAREHOUSE, live_market, quote_market
 from tests.races import new_race, run_race, turns_from, waited_at_a_lock
 
@@ -130,11 +130,13 @@ async def _call(
             database_url=url,
             self_url="http://mor",
             fake_psp_origin="http://psp.mor",
+            secret_keys=KEYS,
         ),
         None,
         lambda: now,
         lambda: rng,
         open_connection,
+        NO_HTTP,
     )
     headers: dict[str, str] = {}
     if key is not None:
@@ -641,7 +643,7 @@ def test_a_live_price_is_fetched_once_while_the_merchant_waits(
             asks = "SELECT coalesce(sum(asks), 0) FROM merchant_vendor_asks"
             assert await count_rows(database_url, asks) == 1
             async with await connect(database_url) as worker:
-                await drain_once(worker, wired.http, ENV, NOW, rng)
+                await drain_once(worker, wired.http, ENV, KEYS, NOW, rng)
             ready = await _call(
                 database_url,
                 "POST",
@@ -877,11 +879,13 @@ async def _staff_classify(
             database_url=url,
             self_url="http://mor",
             fake_psp_origin="http://psp.mor",
+            secret_keys=KEYS,
         ),
         None,
         lambda: NOW,
         lambda: rng,
         postgresql_kit.connection.connect,
+        NO_HTTP,
     )
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport) as client:

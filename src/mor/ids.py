@@ -65,6 +65,11 @@ PspRouteId = NewType("PspRouteId", uuid.UUID)
 CarrierAccountId = NewType("CarrierAccountId", uuid.UUID)
 DutyVendorAccountId = NewType("DutyVendorAccountId", uuid.UUID)
 
+# Shops our app is installed in
+ShopAppId = NewType("ShopAppId", uuid.UUID)
+ShopConnectionId = NewType("ShopConnectionId", uuid.UUID)
+ShopInboxId = NewType("ShopInboxId", uuid.UUID)
+
 # Market data
 MarketLoadId = NewType("MarketLoadId", uuid.UUID)
 
@@ -149,6 +154,14 @@ PublicOrderId = NewType("PublicOrderId", str)  # `ord_…`
 PublicShipmentId = NewType("PublicShipmentId", str)  # `shp_…`
 PublicRefundId = NewType("PublicRefundId", str)  # `ref_…`
 PublicReturnId = NewType("PublicReturnId", str)  # `ret_…`
+
+# A shop platform's names for a shop, its people and its webhooks
+ShopDomain = NewType("ShopDomain", str)  # a shop's permanent address there
+ShopClientId = NewType("ShopClientId", str)  # our app, as the platform names it
+ShopSigningKeyId = NewType("ShopSigningKeyId", str)  # our key, as it names that
+ShopPersonId = NewType("ShopPersonId", str)  # who opened our app
+ShopDeliveryId = NewType("ShopDeliveryId", str)  # one webhook, retries included
+ShopTopic = NewType("ShopTopic", str)  # what a webhook is about
 
 # The PSP's ids for what it reports
 PspPaymentId = NewType("PspPaymentId", str)

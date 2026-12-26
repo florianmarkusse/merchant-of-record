@@ -32,6 +32,7 @@ from mor.messaging import consumers
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import decode
 from mor.messaging.routing import Effect, Local, LocalConsumer, consumer_kind
+from mor.sealed import SecretKeys
 
 
 # An idle worker waits for a NOTIFY on channel `outbox_delivery`
@@ -75,6 +76,7 @@ async def run_one(
     conn: Connection,
     http: httpx2.AsyncClient,
     environment: Environment,
+    secret_keys: SecretKeys,
     candidate: Candidate,
     now: datetime,
     rng: random.Random,
@@ -106,7 +108,15 @@ async def run_one(
                 if isinstance(fact, Skipped):
                     return fact
                 return await consumers.run_effect(
-                    conn, http, environment, candidate, effect, fact, now, rng
+                    conn,
+                    http,
+                    environment,
+                    secret_keys,
+                    candidate,
+                    effect,
+                    fact,
+                    now,
+                    rng,
                 )
             except Exception as error:
                 return await _record_failure(conn, candidate, repr(error), now)
@@ -128,6 +138,7 @@ async def drain_once(
     conn: Connection,
     http: httpx2.AsyncClient,
     environment: Environment,
+    secret_keys: SecretKeys,
     now: datetime,
     rng: random.Random,
     limit: int = 100,
@@ -135,7 +146,9 @@ async def drain_once(
     """Try each due candidate once. Returns what happened to each."""
     results: list[RunResult] = []
     for candidate in await find_candidates(conn, now, limit):
-        results.append(await run_one(conn, http, environment, candidate, now, rng))
+        results.append(
+            await run_one(conn, http, environment, secret_keys, candidate, now, rng)
+        )
     return results
 
 
@@ -151,7 +164,9 @@ async def run_worker(settings: Settings, fallback_poll: timedelta) -> None:
         while True:
             now = datetime.now(UTC)
             rng = random.SystemRandom()
-            results = await drain_once(conn, http, settings.environment, now, rng)
+            results = await drain_once(
+                conn, http, settings.environment, settings.secret_keys, now, rng
+            )
             ran = False
             for result in results:
                 if isinstance(result, Failed):

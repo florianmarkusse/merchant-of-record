@@ -22,7 +22,7 @@ from mor.messaging.store import append_fact
 from mor.messaging.worker import drain_once, run_worker
 from mor.probe.flow import probe_state, start_probe
 from mor.probe.records import ProbeState
-from tests.helpers import ENV, NO_HTTP
+from tests.helpers import ENV, KEYS, NO_HTTP
 
 
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
@@ -42,7 +42,7 @@ def test_next_retry_counts_only_deliveries_that_could_run_next(
                 await conn.execute(
                     "DELETE FROM probe WHERE id = %(probe_id)s", {"probe_id": probe_id}
                 )
-            results = await drain_once(worker, NO_HTTP, ENV, NOW, rng)
+            results = await drain_once(worker, NO_HTTP, ENV, KEYS, NOW, rng)
             assert len(results) == 1 and isinstance(results[0], Failed)
             # A second fact for the same probe is due now but waits behind
             # the failed one: it must not make the idle wait zero.
@@ -116,6 +116,7 @@ def test_a_running_worker_wakes_for_a_new_probe_without_its_fallback_poll(
                     database_url=database_url,
                     self_url="http://mor",
                     fake_psp_origin="http://psp.mor",
+                    secret_keys=KEYS,
                 ),
                 timedelta(days=1),
             ),

@@ -39,7 +39,7 @@ from mor.messaging.facts import AggregateType, MessageType, decode
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName, Local, consumer_kind
 from mor.messaging.worker import find_candidates, handle_delivery, run_one
-from tests.helpers import ENV, TEST_URL, crash, local_consumer
+from tests.helpers import ENV, KEYS, TEST_URL, crash, local_consumer
 
 
 # --- after every action -------------------------------------------------------
@@ -860,7 +860,7 @@ async def catch_up(
         if not candidates:
             return
         for candidate in candidates:
-            result = await run_one(worker, http, ENV, candidate, now, rng)
+            result = await run_one(worker, http, ENV, KEYS, candidate, now, rng)
             assert not isinstance(result, Failed), result
     raise AssertionError("the worker never caught up")
 

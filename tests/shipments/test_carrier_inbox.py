@@ -35,7 +35,7 @@ from mor.messaging.worker import find_candidates, run_one
 from mor.shipments.inbound import decode_inbox, store_inbox
 from mor.shipments.records import BookingState, TrackingStatus
 from mor.vendor_inbox import Stored, UndecodableKind
-from tests.helpers import ENV, count_rows
+from tests.helpers import ENV, KEYS, count_rows
 from tests.payments.support import (
     FAT_SALE_KEYED,
     Setup,
@@ -279,7 +279,13 @@ async def _run_only(setup: Setup, consumer: ConsumerName) -> None:
                 return
             for candidate in due:
                 result = await run_one(
-                    worker, setup.wired.http, ENV, candidate, setup.clock[0], setup.rng
+                    worker,
+                    setup.wired.http,
+                    ENV,
+                    KEYS,
+                    candidate,
+                    setup.clock[0],
+                    setup.rng,
                 )
                 assert not isinstance(result, Failed), result
     raise AssertionError(f"{consumer} never caught up")

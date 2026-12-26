@@ -26,7 +26,7 @@ from postgresql_kit.rows import one_value
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.connection import FAKE_OPTIONS
 from mor.messaging.worker import drain_once
-from tests.helpers import ENV
+from tests.helpers import ENV, KEYS
 
 
 async def until_blocked[T](
@@ -138,7 +138,7 @@ async def work_until_idle(
     ran = True
     while ran:
         ran = False
-        for result in await drain_once(conn, http, ENV, now, rng, limit):
+        for result in await drain_once(conn, http, ENV, KEYS, now, rng, limit):
             results.append(result)
             if isinstance(result, Ran):
                 ran = True

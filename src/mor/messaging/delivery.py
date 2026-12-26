@@ -18,6 +18,7 @@ from mor.config import Environment
 from mor.db.connect import Connection
 from mor.messaging.facts import AggregateType
 from mor.messaging.routing import ConsumerName
+from mor.sealed import SecretKeys
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -33,12 +34,14 @@ class Candidate:
 @dataclass(frozen=True, kw_only=True)
 class EffectRun:
     """What every effect consumer's run shares: the worker's connection
-    and HTTP client, the environment, the delivery, the moment and the
-    random source. Built once by the table, handed to `run_steps`."""
+    and HTTP client, the environment, what opens our stored secrets, the
+    delivery, the moment and the random source. Built once by the table, handed
+    to `run_steps`."""
 
     conn: Connection
     http: httpx2.AsyncClient
     environment: Environment
+    secret_keys: SecretKeys
     candidate: Candidate
     now: datetime
     rng: random.Random

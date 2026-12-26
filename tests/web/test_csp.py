@@ -12,7 +12,7 @@ import postgresql_kit.connection
 
 from mor.config import Environment, Settings
 from mor.web.main import make_app
-from tests.helpers import wire
+from tests.helpers import KEYS, NO_HTTP, wire
 
 
 NOW = datetime(2026, 11, 25, 9, 0, tzinfo=UTC)
@@ -57,11 +57,13 @@ def test_prod_allows_no_fake_psp(database_url: str, rng: random.Random) -> None:
                 database_url=database_url,
                 self_url="http://mor",
                 fake_psp_origin="http://psp.mor",
+                secret_keys=KEYS,
             ),
             None,
             lambda: NOW,
             lambda: rng,
             postgresql_kit.connection.connect,
+            NO_HTTP,
         )
         async with httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=app), base_url="http://mor"

@@ -1,0 +1,92 @@
+"""Our app in merchants' shops, and the shops that installed it
+(docs/design-storefront.md §3, §9). No secret shows in a `repr`."""
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from enum import StrEnum
+
+from mor.ids import (
+    MerchantId,
+    ShopAppId,
+    ShopClientId,
+    ShopConnectionId,
+    ShopDomain,
+    ShopPersonId,
+    ShopSigningKeyId,
+)
+from mor.provider_accounts import ProviderAccountKind
+
+
+class ShopPlatform(StrEnum):
+    """Matches the `shop_platform` enum type."""
+
+    FAKE = "fake"
+
+
+class TokenMode(StrEnum):
+    """How a platform gives us a shop's tokens. Matches the `shop_token_mode` enum
+    type."""
+
+    SIGNED_KEY = "signed_key"  # for a request we sign, at any time
+    REFRESH_TOKEN = "refresh_token"  # for the merchant's session, then by refreshing
+
+
+class ConnectionState(StrEnum):
+    """Matches the `shop_connection_state` enum type."""
+
+    CONNECTED = "connected"
+    NEEDS_RECONNECT = "needs_reconnect"  # until the merchant opens our app
+    UNINSTALLED = "uninstalled"
+
+
+@dataclass(frozen=True)
+class SigningKey:
+    key_id: ShopSigningKeyId
+    private_pem: str = field(repr=False)
+
+
+@dataclass(frozen=True, kw_only=True)
+class ShopApp:
+    id: ShopAppId
+    platform: ShopPlatform
+    kind: ProviderAccountKind
+    name: str
+    base_url: str
+    timeout: timedelta
+    token_mode: TokenMode
+    client_id: ShopClientId
+    client_secret: str = field(repr=False)
+    signing_key: SigningKey | None  # exactly in `signed_key`
+
+
+@dataclass(frozen=True)
+class OpenedShop:
+    """Who opened our app, and in which shop, as the platform signed it."""
+
+    shop_domain: ShopDomain
+    person: ShopPersonId
+
+
+@dataclass(frozen=True, kw_only=True)
+class ShopAccess:
+    """The tokens a shop gave us, in force."""
+
+    token: str = field(repr=False)
+    ends_at: datetime
+    refresh_token: str | None = field(repr=False)  # exactly in `refresh_token`
+
+
+@dataclass(frozen=True, kw_only=True)
+class ShopConnection:
+    id: ShopConnectionId
+    app_id: ShopAppId
+    merchant_id: MerchantId
+    shop_domain: ShopDomain
+    state: ConnectionState
+    access_number: int
+    access: ShopAccess | None  # exactly while connected
+
+
+@dataclass(frozen=True, kw_only=True)
+class LockedConnection(ShopConnection):
+    """Read under the connection's row lock (`lock_connection`)."""

@@ -20,7 +20,7 @@ from mor.psp.port import InboundMode, SettlementMode, StatusMode
 from mor.refunds.records import RefundState
 from mor.refunds.requests import RefundMade, TriedAgain
 from mor.settlement.fetch import start_settlement_reading
-from tests.helpers import ENV
+from tests.helpers import ENV, KEYS
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
@@ -190,6 +190,7 @@ async def _run_only(setup: Setup, consumers: Sequence[ConsumerName]) -> None:
                         worker,
                         setup.wired.http,
                         ENV,
+                        KEYS,
                         candidate,
                         setup.clock[0],
                         setup.rng,

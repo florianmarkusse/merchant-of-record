@@ -129,11 +129,27 @@ RETURNS_COME_NEXT = (
     " docs/plan-refunds-disputes.md builds the return fuzzers, which then take its"
     " place"
 )
+SHOPS_COME_NEXT = (
+    "in tests/shops/ until step 3b of docs/plan-storefront.md builds the state"
+    " machine over connecting, which then takes its place"
+)
 
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
     {
         "markets/load.py::_main": "CLI loader for static market files",
         "merchants/__main__.py::_main": "CLI setup for merchant records",
+        "merchants/__main__.py::_link": (
+            "one more shop_link, numbered under the shop's opening lock: sent twice,"
+            " the shop is still the same merchant's"
+        ),
+        "shops/inbound.py::store_inbox": SHOPS_COME_NEXT,
+        "shops/inbound.py::_doubt": SHOPS_COME_NEXT,
+        "shops/inbound.py::decode_inbox": SHOPS_COME_NEXT,
+        "shops/store.py::connect_shop": SHOPS_COME_NEXT,
+        "shops/store.py::store_access": SHOPS_COME_NEXT,
+        "shops/store.py::_schedule_renewal": SHOPS_COME_NEXT,
+        "web/shops.py::_open_first": SHOPS_COME_NEXT,
+        "web/shops.py::_open_again": SHOPS_COME_NEXT,
         "probe/__main__.py::_main": "CLI entry point for the fuzzed probe flow",
         "returns/flow.py::create_label": RETURNS_COME_NEXT,
         "returns/flow.py::close_return": RETURNS_COME_NEXT,
@@ -205,6 +221,7 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/staff_shipments.py::poll": HTTP_DELEGATES,
         "web/webhooks.py::psp_webhook": HTTP_DELEGATES,
         "web/webhooks.py::carrier_webhook": HTTP_DELEGATES,
+        "web/webhooks.py::shop_webhook": HTTP_DELEGATES,
     }
 )
 

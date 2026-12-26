@@ -9,3 +9,5 @@ invalid:
         session = LockedSession(await session_by_id(conn, session_id))
   - |
     attempt = LockedAttempt(await read_attempt(conn, attempt_id))
+  - |
+    connection = LockedConnection(id=connection_id, app_id=app_id)

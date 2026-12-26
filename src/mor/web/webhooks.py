@@ -17,12 +17,23 @@ import mor.carriers.registry
 import mor.payments.inbound
 import mor.psp.registry
 import mor.shipments.inbound
+import mor.shops.inbound
+import mor.shops.registry
 from mor.carriers.accounts import read_carrier_account
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import connect
-from mor.ids import CarrierAccountId, PspAccountId
+from mor.ids import (
+    CarrierAccountId,
+    PspAccountId,
+    ShopAppId,
+    ShopDeliveryId,
+    ShopTopic,
+)
 from mor.psp.accounts import read_psp_account
 from mor.psp.port import InboundMode, StatusMode
+from mor.sealed import SecretKeys
+from mor.shops.apps import read_app
+from mor.shops.port import parse_shop_domain
 
 
 async def psp_webhook(
@@ -89,4 +100,47 @@ async def carrier_webhook(
             conn, account_id, account.tracking_mode, body, now, rng
         )
     # Stored now or before: either way the carrier may stop sending it.
+    return Response(status_code=200)
+
+
+async def shop_webhook(
+    request: Request,
+    database_url: str,
+    secret_keys: SecretKeys,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    """A shop platform's webhook (docs/design-storefront.md §5): verify, store raw,
+    200. One address for all the shops of our app there; a header names the shop."""
+    try:
+        app_id = ShopAppId(uuid.UUID(request.path_params["app_id"]))
+    except ValueError:
+        return Response(status_code=404)
+    body = await request.body()
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        app = await read_app(conn, secret_keys, app_id)
+        if app is None:
+            return Response(status_code=404)
+        names = mor.shops.registry.webhook_headers(app)
+        signature = request.headers.get(names.signature_header)
+        if not mor.shops.registry.verify_webhook(app, body, signature):
+            return Response(status_code=401)
+        shop_domain = parse_shop_domain(request.headers.get(names.shop_header, ""))
+        topic = request.headers.get(names.topic_header, "")
+        if shop_domain is None or topic == "":
+            return Response(status_code=400)
+        delivery_id: ShopDeliveryId | None = None
+        if names.delivery_header is not None:
+            delivery = request.headers.get(names.delivery_header, "")
+            if delivery == "":
+                return Response(status_code=400)
+            delivery_id = ShopDeliveryId(delivery)
+        await mor.shops.inbound.store_inbox(
+            conn, app_id, delivery_id, shop_domain, ShopTopic(topic), body, now, rng
+        )
+    # Stored now or before: either way the platform may stop sending it.
     return Response(status_code=200)

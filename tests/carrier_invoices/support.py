@@ -29,7 +29,7 @@ from mor.ledger.store import balance
 from mor.messaging.worker import drain_once
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
-from tests.helpers import ENV, VENDOR_TIMEOUT, Wired, wire
+from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, Wired, wire
 from tests.payments.support import Setup
 from tests.shipments.support import Carrier
 
@@ -151,7 +151,9 @@ async def upload(desk: Desk, body: bytes) -> httpx2.Response:
 
 async def work(desk: Desk) -> None:
     async with await connect(desk.url) as worker:
-        while await drain_once(worker, desk.wired.http, ENV, desk.clock[0], desk.rng):
+        while await drain_once(
+            worker, desk.wired.http, ENV, KEYS, desk.clock[0], desk.rng
+        ):
             pass
 
 

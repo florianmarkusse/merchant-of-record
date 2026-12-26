@@ -1,0 +1,423 @@
+"""The shops that installed our app, in the database (docs/design-storefront.md §3,
+§9). Persistence functions take the connection first and never commit.
+
+Two session advisory locks guard a shop's tokens, taken in this order:
+
+- `opening_lock`, on our app and the shop's address: whoever opens our app there, or
+  links the shop to a merchant. It exists before the connection does.
+- `connection_lock`, on the connection: whoever asks the shop for a token, held across
+  that call. The worker takes the same one for the connection's effects.
+
+So the tokens change under `connection_lock` alone, and the row lock guards each write.
+"""
+
+import random
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from postgresql_kit.rows import has_row, maybe_value, one_row, one_value
+from psycopg.rows import class_row
+
+from mor.audit import Actor
+from mor.db.connect import Connection
+from mor.ids import (
+    MerchantId,
+    ShopAppId,
+    ShopConnectionId,
+    ShopDomain,
+    new_uuid7,
+)
+from mor.messaging.facts import AggregateType, ShopAccessDueV1, ShopConnectedV1
+from mor.messaging.store import append_fact
+from mor.sealed import SecretKeys, seal, unseal
+from mor.shops.port import AccessGranted
+from mor.shops.records import ConnectionState, LockedConnection, ShopAccess
+
+
+# A token is renewed so long before its end, or halfway if it lasts too short.
+RENEWED_BEFORE = timedelta(minutes=10)
+
+
+def opening_lock(app_id: ShopAppId, shop_domain: ShopDomain) -> str:
+    return f"shop_opening:{app_id}:{shop_domain}"
+
+
+def connection_lock(connection_id: ShopConnectionId) -> str:
+    """The name the worker locks the connection by (`messaging_kit`'s `lock_name`)."""
+    return f"{AggregateType.SHOP_CONNECTION}:{connection_id}"
+
+
+def renewed_at(now: datetime, lasts: timedelta) -> datetime:
+    """When to ask for the token after one given at `now`."""
+    return now + lasts - min(RENEWED_BEFORE, lasts / 2)
+
+
+@dataclass(frozen=True)
+class ShopStanding:
+    """A shop's connection without its tokens."""
+
+    id: ShopConnectionId
+    merchant_id: MerchantId
+    state: ConnectionState
+
+
+async def connection_of_shop(
+    conn: Connection, app_id: ShopAppId, shop_domain: ShopDomain
+) -> ShopStanding | None:
+    async with conn.cursor(row_factory=class_row(ShopStanding)) as cur:
+        await cur.execute(
+            """
+            SELECT id, merchant_id, state FROM shop_connection
+            WHERE app_id = %(app)s AND shop_domain = %(shop)s
+            """,
+            {"app": app_id, "shop": shop_domain},
+        )
+        return await cur.fetchone()
+
+
+def _access_place(connection_id: ShopConnectionId) -> str:
+    return f"shop_connection.access_token:{connection_id}"
+
+
+def _refresh_place(connection_id: ShopConnectionId) -> str:
+    return f"shop_connection.refresh_token:{connection_id}"
+
+
+@dataclass(frozen=True, kw_only=True)
+class _ConnectionRow:
+    app_id: ShopAppId
+    merchant_id: MerchantId
+    shop_domain: ShopDomain
+    state: ConnectionState
+    access_number: int
+    access_token: bytes | None
+    access_ends_at: datetime | None
+    refresh_token: bytes | None
+    sealed_with: int | None
+
+
+async def lock_connection(
+    conn: Connection, secret_keys: SecretKeys, connection_id: ShopConnectionId
+) -> LockedConnection:
+    """The connection's row lock, to the end of the transaction, with its tokens
+    opened. Every change of its state or tokens takes it."""
+    row = await one_row(
+        conn,
+        """
+        SELECT app_id, merchant_id, shop_domain, state, access_number, access_token,
+               access_ends_at, refresh_token, sealed_with
+        FROM shop_connection WHERE id = %(connection)s FOR UPDATE
+        """,
+        {"connection": connection_id},
+        _ConnectionRow,
+    )
+    access: ShopAccess | None = None
+    if (
+        row.access_token is not None
+        and row.access_ends_at is not None
+        and row.sealed_with is not None
+    ):
+        refresh_token: str | None = None
+        if row.refresh_token is not None:
+            refresh_token = unseal(
+                secret_keys,
+                _refresh_place(connection_id),
+                row.refresh_token,
+                row.sealed_with,
+            )
+        access = ShopAccess(
+            token=unseal(
+                secret_keys,
+                _access_place(connection_id),
+                row.access_token,
+                row.sealed_with,
+            ),
+            ends_at=row.access_ends_at,
+            refresh_token=refresh_token,
+        )
+    return LockedConnection(
+        id=connection_id,
+        app_id=row.app_id,
+        merchant_id=row.merchant_id,
+        shop_domain=row.shop_domain,
+        state=row.state,
+        access_number=row.access_number,
+        access=access,
+    )
+
+
+async def _record_change(
+    conn: Connection,
+    connection_id: ShopConnectionId,
+    state: ConnectionState,
+    actor: Actor,
+    now: datetime,
+) -> None:
+    """Under the connection's row lock, or beside its insert."""
+    number = await one_value(
+        conn,
+        """
+        SELECT coalesce(max(number), 0) + 1 AS number FROM shop_connection_change
+        WHERE connection_id = %(connection)s
+        """,
+        {"connection": connection_id},
+        int,
+    )
+    await conn.execute(
+        """
+        INSERT INTO shop_connection_change
+          (connection_id, number, state, changed_at, actor_kind, actor_id)
+        VALUES (%(connection)s, %(number)s, %(state)s, %(now)s, %(actor_kind)s,
+            %(actor_id)s)
+        """,
+        {
+            "connection": connection_id,
+            "number": number,
+            "state": state,
+            "now": now,
+            "actor_kind": actor.kind.value,
+            "actor_id": actor.id,
+        },
+    )
+
+
+@dataclass(frozen=True)
+class _SealedAccess:
+    access_token: bytes
+    refresh_token: bytes | None
+
+
+def _sealed(
+    secret_keys: SecretKeys,
+    connection_id: ShopConnectionId,
+    granted: AccessGranted,
+    rng: random.Random,
+) -> _SealedAccess:
+    refresh_token: bytes | None = None
+    if granted.refresh_token is not None:
+        refresh_token = seal(
+            secret_keys, _refresh_place(connection_id), granted.refresh_token, rng
+        )
+    return _SealedAccess(
+        seal(secret_keys, _access_place(connection_id), granted.token, rng),
+        refresh_token,
+    )
+
+
+async def _schedule_renewal(
+    conn: Connection,
+    connection_id: ShopConnectionId,
+    access_number: int,
+    lasts: timedelta,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    await append_fact(
+        conn,
+        ShopAccessDueV1(shop_connection_id=connection_id, access_number=access_number),
+        actor,
+        now,
+        rng,
+        deliver_at=renewed_at(now, lasts),
+    )
+
+
+async def connect_shop(
+    conn: Connection,
+    secret_keys: SecretKeys,
+    app_id: ShopAppId,
+    merchant_id: MerchantId,
+    shop_domain: ShopDomain,
+    granted: AccessGranted,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> ShopConnectionId:
+    """A shop's first connection, under its `opening_lock`."""
+    connection_id = ShopConnectionId(new_uuid7(now, rng))
+    sealed = _sealed(secret_keys, connection_id, granted, rng)
+    await conn.execute(
+        """
+        INSERT INTO shop_connection
+          (id, app_id, merchant_id, shop_domain, state, access_number, access_token,
+           access_ends_at, refresh_token, sealed_with, connected_at)
+        VALUES
+          (%(id)s, %(app)s, %(merchant)s, %(shop)s, %(state)s, 1, %(access_token)s,
+           %(ends_at)s, %(refresh_token)s, %(sealed_with)s, %(now)s)
+        """,
+        {
+            "id": connection_id,
+            "app": app_id,
+            "merchant": merchant_id,
+            "shop": shop_domain,
+            "state": ConnectionState.CONNECTED,
+            "access_token": sealed.access_token,
+            "ends_at": now + granted.lasts,
+            "refresh_token": sealed.refresh_token,
+            "sealed_with": secret_keys.current.number,
+            "now": now,
+        },
+    )
+    await _record_change(conn, connection_id, ConnectionState.CONNECTED, actor, now)
+    await append_fact(
+        conn, ShopConnectedV1(shop_connection_id=connection_id), actor, now, rng
+    )
+    await _schedule_renewal(conn, connection_id, 1, granted.lasts, actor, now, rng)
+    return connection_id
+
+
+async def store_access(
+    conn: Connection,
+    secret_keys: SecretKeys,
+    connection: LockedConnection,
+    granted: AccessGranted,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """The next token is in force, and the shop connected if it was not. Under the
+    `connection_lock` that was held when it was asked for."""
+    number = connection.access_number + 1
+    sealed = _sealed(secret_keys, connection.id, granted, rng)
+    await conn.execute(
+        """
+        UPDATE shop_connection
+        SET state = %(state)s, access_number = %(number)s,
+            access_token = %(access_token)s, access_ends_at = %(ends_at)s,
+            refresh_token = %(refresh_token)s, sealed_with = %(sealed_with)s,
+            connected_at =
+                CASE state WHEN 'connected' THEN connected_at ELSE %(now)s END
+        WHERE id = %(connection)s
+        """,
+        {
+            "state": ConnectionState.CONNECTED,
+            "number": number,
+            "access_token": sealed.access_token,
+            "ends_at": now + granted.lasts,
+            "refresh_token": sealed.refresh_token,
+            "sealed_with": secret_keys.current.number,
+            "now": now,
+            "connection": connection.id,
+        },
+    )
+    match connection.state:
+        case ConnectionState.CONNECTED:
+            pass
+        case ConnectionState.NEEDS_RECONNECT | ConnectionState.UNINSTALLED:
+            await _record_change(
+                conn, connection.id, ConnectionState.CONNECTED, actor, now
+            )
+            await append_fact(
+                conn,
+                ShopConnectedV1(shop_connection_id=connection.id),
+                actor,
+                now,
+                rng,
+            )
+    await _schedule_renewal(conn, connection.id, number, granted.lasts, actor, now, rng)
+
+
+async def end_access(
+    conn: Connection,
+    connection: LockedConnection,
+    ended: ConnectionState,
+    actor: Actor,
+    now: datetime,
+) -> None:
+    """The shop refused us: its tokens go, and only an opening brings it back."""
+    assert ended != ConnectionState.CONNECTED
+    await conn.execute(
+        """
+        UPDATE shop_connection
+        SET state = %(state)s, access_token = NULL, access_ends_at = NULL,
+            refresh_token = NULL, sealed_with = NULL
+        WHERE id = %(connection)s
+        """,
+        {"state": ended, "connection": connection.id},
+    )
+    await _record_change(conn, connection.id, ended, actor, now)
+
+
+@dataclass(frozen=True)
+class Linked:
+    """The shop is the merchant's once it installs our app."""
+
+
+@dataclass(frozen=True)
+class ShopHasMerchant:
+    """The shop is connected, or was: whose it is stands."""
+
+    merchant_id: MerchantId
+
+
+async def link_shop(
+    conn: Connection,
+    app_id: ShopAppId,
+    shop_domain: ShopDomain,
+    merchant_id: MerchantId,
+    actor: Actor,
+    now: datetime,
+) -> Linked | ShopHasMerchant:
+    """Whose shop it is, before it installs. Under its `opening_lock`, so no opening
+    makes it a new merchant meanwhile, and the newest link is the highest number."""
+    standing = await connection_of_shop(conn, app_id, shop_domain)
+    if standing is not None:
+        return ShopHasMerchant(standing.merchant_id)
+    number = await one_value(
+        conn,
+        """
+        SELECT coalesce(max(number), 0) + 1 AS number FROM shop_link
+        WHERE app_id = %(app)s AND shop_domain = %(shop)s
+        """,
+        {"app": app_id, "shop": shop_domain},
+        int,
+    )
+    await conn.execute(
+        """
+        INSERT INTO shop_link
+          (app_id, shop_domain, number, merchant_id, created_at, actor_kind, actor_id)
+        VALUES (%(app)s, %(shop)s, %(number)s, %(merchant)s, %(now)s, %(actor_kind)s,
+            %(actor_id)s)
+        """,
+        {
+            "app": app_id,
+            "shop": shop_domain,
+            "number": number,
+            "merchant": merchant_id,
+            "now": now,
+            "actor_kind": actor.kind.value,
+            "actor_id": actor.id,
+        },
+    )
+    return Linked()
+
+
+async def linked_merchant(
+    conn: Connection, app_id: ShopAppId, shop_domain: ShopDomain
+) -> MerchantId | None:
+    found = await maybe_value(
+        conn,
+        """
+        SELECT merchant_id FROM shop_link
+        WHERE app_id = %(app)s AND shop_domain = %(shop)s
+        ORDER BY number DESC LIMIT 1
+        """,
+        {"app": app_id, "shop": shop_domain},
+        uuid.UUID,
+    )
+    return None if found is None else MerchantId(found)
+
+
+async def has_unmatched_notice(
+    conn: Connection, app_id: ShopAppId, shop_domain: ShopDomain
+) -> bool:
+    return await has_row(
+        conn,
+        """
+        SELECT 1 FROM shop_notice_unmatched
+        WHERE app_id = %(app)s AND shop_domain = %(shop)s
+        """,
+        {"app": app_id, "shop": shop_domain},
+    )

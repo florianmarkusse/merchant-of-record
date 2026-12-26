@@ -37,7 +37,7 @@ from mor.shipments.records import (
     ShipmentFailure,
 )
 from mor.shipments.store import customs_lines, merchant_document
-from tests.helpers import ENV, VENDOR_TIMEOUT, count_rows, crash_around_a_call
+from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, count_rows, crash_around_a_call
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
@@ -392,6 +392,7 @@ def test_many_lost_booking_answers_on_a_compensable_carrier_still_deduplicate(
                         worker,
                         setup.wired.http,
                         ENV,
+                        KEYS,
                         other,
                         setup.clock[0],
                         setup.rng,
@@ -415,6 +416,7 @@ def test_many_lost_booking_answers_on_a_compensable_carrier_still_deduplicate(
                 worker,
                 setup.wired.http,
                 ENV,
+                KEYS,
                 candidate,
                 setup.clock[0],
                 setup.rng,

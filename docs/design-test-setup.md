@@ -28,6 +28,11 @@ runs happen (`design-architecture.md` §6).
   go there over real HTTP, and seeded accounts reach the fakes at
   `SELF_URL/_fake/…`, as design-architecture §6 says ("the worker reaches
   them at the dev server's own address").
+- `SECRET_KEYS`, required outside dev: what the secrets in the database are encrypted
+  with (`mor.sealed`), as `number:key` pairs, each key 32 bytes in hex
+  (`SECRET_KEYS=1:$(openssl rand -hex 32)`). The server, the worker and
+  the seed need the same one. A new key goes in front under the next number, and the old
+  one stays until no row names it.
 - Two processes, as in prod: the server and `python -m
   mor.messaging.worker`. On the laptop they run as systemd user units.
 - Outside prod both restart when a `.py` file under `src/` changes:
@@ -44,7 +49,8 @@ account at the fake duty vendor and the fake carrier for every vendor the
 market data names (pushing carriers subscribe their webhooks at the fake), one
 fake PSP account per wiring with a default route, one fake bank account per
 currency, and the Sandbox Shop merchant with its API
-key and two products, one of them waiting for our HS code. Synthetic data only. Running it again changes nothing: insert, and a
+key and two products, one of them waiting for our HS code, and our app at the fake shop
+platform per way it gives tokens, in a shop linked to that merchant. Synthetic data only. Running it again changes nothing: insert, and a
 conflict means it was done.
 
 ## 4. The page

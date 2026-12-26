@@ -26,7 +26,7 @@ from tests.flow.payment_checks import (
     handled_locally,
     meet_again,
 )
-from tests.helpers import ENV
+from tests.helpers import ENV, KEYS
 from tests.payments.support import ACTOR, QuotedSession
 
 
@@ -209,7 +209,7 @@ async def run_all_but(
             if candidate.consumer in withheld:
                 continue
             result = await run_one(
-                conn, http, ENV, candidate, run.clock[0], stream(run)
+                conn, http, ENV, KEYS, candidate, run.clock[0], stream(run)
             )
             assert isinstance(result, Ran), result
             ran = True

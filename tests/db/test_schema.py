@@ -23,6 +23,11 @@ ALLOWED_BLOBS: Final = MappingProxyType[str, str](
         "fake_vendor.carrier_shipment.label": "generated shipping label PDF bytes",
         "outbox.payload": "versioned JSON fact payload (messaging.md)",
         "psp_inbox.body": "raw inbound PSP webhook bytes",
+        "shop_app.client_secret": "sealed secret (`mor.sealed`)",
+        "shop_app.signing_key": "sealed secret (`mor.sealed`)",
+        "shop_connection.access_token": "sealed secret (`mor.sealed`)",
+        "shop_connection.refresh_token": "sealed secret (`mor.sealed`)",
+        "shop_inbox.body": "raw inbound shop webhook bytes",
         "shipment_document.body": "stored shipping label / invoice PDF bytes",
     }
 )

@@ -1,0 +1,143 @@
+"""Our app at each shop platform (docs/design-storefront.md §2, §9): one row per
+platform and environment, its secrets sealed. Never commits."""
+
+import random
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from postgresql_kit.rows import maybe_value
+from psycopg.rows import class_row
+
+from mor.db.connect import Connection
+from mor.ids import ShopAppId, ShopClientId, ShopSigningKeyId, new_uuid7
+from mor.provider_accounts import ProviderAccountKind
+from mor.sealed import SecretKeys, seal, unseal
+from mor.shops.records import ShopApp, ShopPlatform, SigningKey, TokenMode
+
+
+@dataclass(frozen=True, kw_only=True)
+class NewApp:
+    platform: ShopPlatform
+    kind: ProviderAccountKind
+    name: str
+    base_url: str
+    timeout: timedelta
+    token_mode: TokenMode
+    client_id: ShopClientId
+    client_secret: str = field(repr=False)
+    signing_key: SigningKey | None  # exactly in `signed_key`
+
+
+def _secret_place(app_id: ShopAppId) -> str:
+    return f"shop_app.client_secret:{app_id}"
+
+
+def _key_place(app_id: ShopAppId) -> str:
+    return f"shop_app.signing_key:{app_id}"
+
+
+async def create_app(
+    conn: Connection,
+    secret_keys: SecretKeys,
+    new: NewApp,
+    now: datetime,
+    rng: random.Random,
+) -> ShopAppId:
+    app_id = ShopAppId(new_uuid7(now, rng))
+    signing_key_id: ShopSigningKeyId | None = None
+    signing_key: bytes | None = None
+    if new.signing_key is not None:
+        signing_key_id = new.signing_key.key_id
+        signing_key = seal(
+            secret_keys, _key_place(app_id), new.signing_key.private_pem, rng
+        )
+    await conn.execute(
+        """
+        INSERT INTO shop_app
+          (id, platform, kind, name, base_url, timeout_ms, token_mode, client_id,
+           client_secret, signing_key_id, signing_key, sealed_with, created_at)
+        VALUES
+          (%(id)s, %(platform)s, %(kind)s, %(name)s, %(base_url)s, %(timeout_ms)s,
+           %(token_mode)s, %(client_id)s, %(client_secret)s, %(signing_key_id)s,
+           %(signing_key)s, %(sealed_with)s, %(now)s)
+        """,
+        {
+            "id": app_id,
+            "platform": new.platform,
+            "kind": new.kind,
+            "name": new.name,
+            "base_url": new.base_url,
+            "timeout_ms": int(new.timeout.total_seconds() * 1000),
+            "token_mode": new.token_mode,
+            "client_id": new.client_id,
+            "client_secret": seal(
+                secret_keys, _secret_place(app_id), new.client_secret, rng
+            ),
+            "signing_key_id": signing_key_id,
+            "signing_key": signing_key,
+            "sealed_with": secret_keys.current.number,
+            "now": now,
+        },
+    )
+    return app_id
+
+
+@dataclass(frozen=True, kw_only=True)
+class _AppRow:
+    platform: ShopPlatform
+    kind: ProviderAccountKind
+    name: str
+    base_url: str
+    timeout_ms: int
+    token_mode: TokenMode
+    client_id: ShopClientId
+    client_secret: bytes
+    signing_key_id: ShopSigningKeyId | None
+    signing_key: bytes | None
+    sealed_with: int
+
+
+async def read_app(
+    conn: Connection, secret_keys: SecretKeys, app_id: ShopAppId
+) -> ShopApp | None:
+    """The app with its secrets opened."""
+    async with conn.cursor(row_factory=class_row(_AppRow)) as cur:
+        await cur.execute(
+            """
+            SELECT platform, kind, name, base_url, timeout_ms, token_mode, client_id,
+                   client_secret, signing_key_id, signing_key, sealed_with
+            FROM shop_app WHERE id = %(app)s
+            """,
+            {"app": app_id},
+        )
+        row = await cur.fetchone()
+    if row is None:
+        return None
+    signing_key: SigningKey | None = None
+    if row.signing_key_id is not None and row.signing_key is not None:
+        signing_key = SigningKey(
+            row.signing_key_id,
+            unseal(secret_keys, _key_place(app_id), row.signing_key, row.sealed_with),
+        )
+    return ShopApp(
+        id=app_id,
+        platform=row.platform,
+        kind=row.kind,
+        name=row.name,
+        base_url=row.base_url,
+        timeout=timedelta(milliseconds=row.timeout_ms),
+        token_mode=row.token_mode,
+        client_id=row.client_id,
+        client_secret=unseal(
+            secret_keys, _secret_place(app_id), row.client_secret, row.sealed_with
+        ),
+        signing_key=signing_key,
+    )
+
+
+async def app_named(conn: Connection, name: str) -> ShopAppId | None:
+    found = await maybe_value(
+        conn, "SELECT id FROM shop_app WHERE name = %(name)s", {"name": name}, uuid.UUID
+    )
+    return None if found is None else ShopAppId(found)

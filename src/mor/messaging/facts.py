@@ -50,6 +50,10 @@ from mor.ids import (
     SettlementPayoutId,
     ShipmentId,
     ShippingPriceLookupId,
+    ShopAppId,
+    ShopConnectionId,
+    ShopDomain,
+    ShopInboxId,
     TrackingNumber,
 )
 from mor.psp.port import PspEventKind, RefundEventKind
@@ -73,6 +77,8 @@ class AggregateType(StrEnum):
     CARRIER_ACCOUNT = "carrier_account"
     REFUND = "refund"
     RETURN_REQUEST = "return_request"
+    SHOP_APP = "shop_app"
+    SHOP_CONNECTION = "shop_connection"
 
 
 class MessageType(StrEnum):
@@ -162,6 +168,11 @@ class MessageType(StrEnum):
     RETURN_CLOSE_DUE = "return_close_due"
     RETURN_CLOSED = "return_closed"
     RETURN_REOPENED = "return_reopened"
+    SHOP_INBOX_STORED = "shop_inbox_stored"
+    SHOP_NOTICE_UNMATCHED = "shop_notice_unmatched"
+    SHOP_CONNECTED = "shop_connected"
+    SHOP_ACCESS_DUE = "shop_access_due"
+    SHOP_ACCESS_DOUBTED = "shop_access_doubted"
 
 
 type AggregateId = (
@@ -179,6 +190,8 @@ type AggregateId = (
     | CarrierAccountId
     | RefundId
     | ReturnRequestId
+    | ShopAppId
+    | ShopConnectionId
 )
 
 
@@ -1105,6 +1118,55 @@ class ReturnReopenedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     order_id: OrderId
 
 
+class ShopInboxStoredV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A shop's webhook is stored, not read yet."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHOP_INBOX_STORED
+    schema_version: ClassVar[int] = 1
+
+    shop_app_id: ShopAppId
+    inbox_id: ShopInboxId
+
+
+class ShopNoticeUnmatchedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A shop we have no connection with yet says that it uninstalled our app."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHOP_NOTICE_UNMATCHED
+    schema_version: ClassVar[int] = 1
+
+    shop_app_id: ShopAppId
+    shop_domain: ShopDomain
+
+
+class ShopConnectedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """We hold a shop's tokens: for the first time, or again after we did not."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHOP_CONNECTED
+    schema_version: ClassVar[int] = 1
+
+    shop_connection_id: ShopConnectionId
+
+
+class ShopAccessDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Scheduled: the token with this number ends soon. Nothing to do once a newer
+    one is in force."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHOP_ACCESS_DUE
+    schema_version: ClassVar[int] = 1
+
+    shop_connection_id: ShopConnectionId
+    access_number: int
+
+
+class ShopAccessDoubtedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Something says that the shop no longer has our app: asking for a token tells."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHOP_ACCESS_DOUBTED
+    schema_version: ClassVar[int] = 1
+
+    shop_connection_id: ShopConnectionId
+
+
 type Fact = (
     ProbeStartedV1
     | ProbeEchoedV1
@@ -1190,6 +1252,11 @@ type Fact = (
     | ReturnClosedV1
     | ReturnReopenedV1
     | CreditNoteIssuedV1
+    | ShopInboxStoredV1
+    | ShopNoticeUnmatchedV1
+    | ShopConnectedV1
+    | ShopAccessDueV1
+    | ShopAccessDoubtedV1
 )
 
 
@@ -1318,6 +1385,17 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | CarrierInvoiceLineReceivedV1(carrier_account_id=carrier_account_id)
         ):
             return Aggregate(AggregateType.CARRIER_ACCOUNT, carrier_account_id)
+        case (
+            ShopInboxStoredV1(shop_app_id=app_id)
+            | ShopNoticeUnmatchedV1(shop_app_id=app_id)
+        ):
+            return Aggregate(AggregateType.SHOP_APP, app_id)
+        case (
+            ShopConnectedV1(shop_connection_id=connection_id)
+            | ShopAccessDueV1(shop_connection_id=connection_id)
+            | ShopAccessDoubtedV1(shop_connection_id=connection_id)
+        ):
+            return Aggregate(AggregateType.SHOP_CONNECTION, connection_id)
 
 
 def decode(
@@ -1503,6 +1581,16 @@ def decode(
             decoded = decode_payload(payload, ReturnClosedV1)
         case MessageType.RETURN_REOPENED:
             decoded = decode_payload(payload, ReturnReopenedV1)
+        case MessageType.SHOP_INBOX_STORED:
+            decoded = decode_payload(payload, ShopInboxStoredV1)
+        case MessageType.SHOP_NOTICE_UNMATCHED:
+            decoded = decode_payload(payload, ShopNoticeUnmatchedV1)
+        case MessageType.SHOP_CONNECTED:
+            decoded = decode_payload(payload, ShopConnectedV1)
+        case MessageType.SHOP_ACCESS_DUE:
+            decoded = decode_payload(payload, ShopAccessDueV1)
+        case MessageType.SHOP_ACCESS_DOUBTED:
+            decoded = decode_payload(payload, ShopAccessDoubtedV1)
     if isinstance(decoded, str):
         return UndecodableFact(
             message_type=message_type,

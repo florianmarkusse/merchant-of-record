@@ -1,6 +1,6 @@
 """Serve the web app (docs/design-test-setup.md §2).
 
-    ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox \\
+    ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox SECRET_KEYS=1:… \\
         uv run python -m mor.web.serve
 
 Listens on SELF_URL's host and port. Outside prod the fakes are part of
@@ -52,9 +52,10 @@ async def _hang() -> None:
 
 def create_app() -> ASGIApp:
     """uvicorn's app factory: settings from the environment, and the
-    outgoing client closed when the app shuts down."""
+    clients closed when the app shuts down."""
     settings = load_settings(os.environ)
     outgoing = httpx2.AsyncClient(timeout=WEBHOOK_TIMEOUT_SECONDS)
+    vendors = httpx2.AsyncClient()
     fakes = None
     if settings.environment != Environment.PROD:
         fakes = Fakes(
@@ -72,9 +73,16 @@ def create_app() -> ASGIApp:
     async def lifespan(app: Starlette) -> AsyncGenerator[None]:
         yield
         await outgoing.aclose()
+        await vendors.aclose()
 
     return make_app(
-        settings, fakes, _now, _rng, postgresql_kit.connection.connect, lifespan
+        settings,
+        fakes,
+        _now,
+        _rng,
+        postgresql_kit.connection.connect,
+        vendors,
+        lifespan,
     )
 
 

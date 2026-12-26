@@ -1,6 +1,6 @@
 """Seed the test setup with synthetic accounts (docs/design-test-setup.md §3).
 
-    ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox \\
+    ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox SECRET_KEYS=1:… \\
         uv run python -m mor.seed
 
 The server must be running: the fakes are set up over HTTP, their webhooks
@@ -37,6 +37,10 @@ our codes for its SKUs SANDBOX-TEE and SANDBOX-SHIRT
 and a dress that waits for our code, with the merchant's own as a suggestion, and
 two boxes to pack them in
 (docs/design-storefront.md §4).
+
+Our app at the fake shop platform, one per way a platform gives tokens, each with a
+shop that has it installed, linked to the Sandbox Shop. Nobody has opened the app there
+yet (docs/design-storefront.md §9).
 """
 
 import asyncio
@@ -47,6 +51,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import httpx2
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import has_row
 
@@ -100,6 +106,9 @@ from mor.ids import (
     HsCode,
     MerchantId,
     MerchantSku,
+    ShopClientId,
+    ShopDomain,
+    ShopSigningKeyId,
 )
 from mor.markets.store import latest_load, read_market
 from mor.merchants.classifications import classifications_in_force, classify
@@ -127,6 +136,9 @@ from mor.psp.port import (
     StatusMode,
 )
 from mor.settlement.fetch import start_settlement_reading
+from mor.shops.apps import NewApp, app_named, create_app, read_app
+from mor.shops.records import ShopApp, ShopPlatform, SigningKey, TokenMode
+from mor.shops.store import link_shop, linked_merchant
 
 
 SEEDER = Actor(ActorKind.SYSTEM, ActorId("seed"))
@@ -519,6 +531,117 @@ async def set_fake_duty_rates(
     return None
 
 
+# Our app at the fake shop platform, by the fake's flavour.
+SHOP_FLAVOURS = (
+    ("signed", TokenMode.SIGNED_KEY),
+    ("rotating", TokenMode.REFRESH_TOKEN),
+    ("strict", TokenMode.REFRESH_TOKEN),
+)
+SANDBOX_SHOP = ShopDomain("sandbox-shop.example")
+RSA_BITS = 2048
+
+
+def new_signing_key() -> SigningKey:
+    """A key pair of our own, as made once per platform for real."""
+    private = rsa.generate_private_key(public_exponent=65537, key_size=RSA_BITS)
+    pem = private.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    return SigningKey(ShopSigningKeyId("sandbox-key"), pem.decode())
+
+
+def public_pem(key: SigningKey) -> str:
+    """What the platform is given of it."""
+    private = serialization.load_pem_private_key(
+        key.private_pem.encode(), password=None
+    )
+    pem = private.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    return pem.decode()
+
+
+async def seed_shop_apps(
+    conn: Connection, settings: Settings, now: datetime, rng: random.Random
+) -> list[ShopApp] | SeedInProd:
+    """Our app per flavour, made if missing, and the Sandbox Shop's shop linked to it.
+    After `seed_merchant`. Never commits."""
+    if settings.environment == Environment.PROD:
+        return SeedInProd()
+    seller_id: MerchantId | None = None
+    for seller in await merchants(conn):
+        if seller.legal_name == SANDBOX_MERCHANT[0]:
+            seller_id = seller.id
+    assert seller_id is not None, "seed_merchant runs first"
+    seeded: list[ShopApp] = []
+    for flavour, token_mode in SHOP_FLAVOURS:
+        name = f"sandbox-{flavour}"
+        app_id = await app_named(conn, name)
+        if app_id is None:
+            signing_key: SigningKey | None = None
+            match token_mode:
+                case TokenMode.SIGNED_KEY:
+                    signing_key = new_signing_key()
+                case TokenMode.REFRESH_TOKEN:
+                    pass
+            app_id = await create_app(
+                conn,
+                settings.secret_keys,
+                NewApp(
+                    platform=ShopPlatform.FAKE,
+                    kind=ProviderAccountKind.FAKE,
+                    name=name,
+                    base_url=f"{settings.self_url}/_fake/shop/{flavour}/{name}",
+                    timeout=TIMEOUT,
+                    token_mode=token_mode,
+                    client_id=ShopClientId(f"client-{flavour}"),
+                    client_secret=rng.randbytes(32).hex(),
+                    signing_key=signing_key,
+                ),
+                now,
+                rng,
+            )
+        if await linked_merchant(conn, app_id, SANDBOX_SHOP) is None:
+            await link_shop(conn, app_id, SANDBOX_SHOP, seller_id, SEEDER, now)
+        app = await read_app(conn, settings.secret_keys, app_id)
+        assert app is not None
+        seeded.append(app)
+    return seeded
+
+
+async def set_up_fake_shops(
+    http: httpx2.AsyncClient, settings: Settings, apps: list[ShopApp]
+) -> FakeUnreachable | None:
+    """The platform's side: our app as registered there, and a shop that has it."""
+    for app in apps:
+        key = app.signing_key
+        steps = (
+            (
+                f"{app.base_url}/setup",
+                {
+                    "client": str(app.client_id),
+                    "client_secret": app.client_secret,
+                    "public_key": None if key is None else public_pem(key),
+                    "webhook_url": f"{settings.self_url}/webhooks/shop/{app.id}",
+                },
+            ),
+            (
+                f"{app.base_url}/{SANDBOX_SHOP}/install",
+                {"name": SANDBOX_MERCHANT[1], "country": "VN"},
+            ),
+        )
+        for url, body in steps:
+            try:
+                response = await http.post(url, json=body)
+            except httpx2.TransportError as error:
+                return FakeUnreachable(repr(error))
+            if response.status_code != 204:
+                return FakeUnreachable(f"status {response.status_code}")
+    return None
+
+
 async def _main() -> int:
     settings = load_settings(os.environ)
     now = datetime.now(UTC)
@@ -533,6 +656,8 @@ async def _main() -> int:
         assert not isinstance(carriers, SeedInProd)
         key = await seed_merchant(conn, settings, now, rng)
         assert not isinstance(key, SeedInProd)
+        shop_apps = await seed_shop_apps(conn, settings, now, rng)
+        assert not isinstance(shop_apps, SeedInProd)
         psps = await seed_psp_accounts(conn, settings, now, rng)
         assert not isinstance(psps, SeedInProd)
         banks = await seed_bank_accounts(conn, settings, psps, now, rng)
@@ -545,6 +670,8 @@ async def _main() -> int:
             unreachable = await set_up_fake_psp(http, settings, psps)
         if unreachable is None:
             unreachable = await set_up_fake_bank(http, banks, psps)
+        if unreachable is None:
+            unreachable = await set_up_fake_shops(http, settings, shop_apps)
     if unreachable is not None:
         print(f"accounts seeded, the fakes not set up: {unreachable.detail}")
         print(f"is the server running at {settings.self_url}? Then seed again.")
@@ -560,6 +687,7 @@ async def _main() -> int:
         )
     print(f"{len(psps)} fake PSP accounts set up; default route: {DEFAULT_PSP}")
     print(f"{len(banks)} fake bank accounts, one per currency")
+    print(f"{len(shop_apps)} fake shop apps, each installed in {SANDBOX_SHOP}")
     if key is not None:
         print(f"Sandbox Shop API key (shown once): {key.text}")
     return 0

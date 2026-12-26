@@ -103,7 +103,7 @@ from tests.flow.payment_checks import (
     meet_again,
 )
 from tests.flow.run_rng import run_rngs
-from tests.helpers import ENV, TEST_URL, empty_tables, wire
+from tests.helpers import ENV, KEYS, TEST_URL, empty_tables, wire
 from tests.payments.support import ACTOR, Wiring, make_shop, quoted_session
 from tests.run_clock import RUN_START, check_moments
 
@@ -310,7 +310,7 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
             return
         candidate = data.draw(strategies.sampled_from(found))
         result = self.run(
-            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+            run_one(self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng)
         )
         assert not isinstance(result, Failed), result
 

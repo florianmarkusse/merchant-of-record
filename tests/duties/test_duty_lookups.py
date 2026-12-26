@@ -36,7 +36,7 @@ from mor.markets.source import parse
 from mor.markets.store import load_market
 from mor.messaging.worker import drain_once
 from mor.provider_accounts import AccountNotAllowed, ProviderAccountKind
-from tests.helpers import ENV, RefusingTransport, count_rows, never_answer
+from tests.helpers import ENV, KEYS, RefusingTransport, count_rows, never_answer
 from tests.markets.fixtures import SG_GST, TH_BORDER, market_texts
 
 
@@ -158,9 +158,9 @@ def test_a_combination_is_asked_once_and_its_rates_stored(database_url: str) -> 
         first = await _ask(setup)
         again = await _ask(setup)
         assert again == first
-        await drain_once(setup.worker, setup.http, ENV, NOW, setup.rng)
+        await drain_once(setup.worker, setup.http, ENV, KEYS, NOW, setup.rng)
         await _ask(setup)
-        await drain_once(setup.worker, setup.http, ENV, NOW, setup.rng)
+        await drain_once(setup.worker, setup.http, ENV, KEYS, NOW, setup.rng)
 
         lookup = await _lookup(setup)
         assert lookup.state == LookupState.ANSWERED and lookup.calls == 1
@@ -182,7 +182,7 @@ def test_an_answer_that_differs_from_our_row_is_recorded(database_url: str) -> N
         await _load_market(setup.url, setup.rng)
         await _vendor_rate(setup, HsCode("6109"), "25%", "7%")
         lookup_id = await _ask(setup)
-        await drain_once(setup.worker, setup.http, ENV, NOW, setup.rng)
+        await drain_once(setup.worker, setup.http, ENV, KEYS, NOW, setup.rng)
 
         lookup = await _lookup(setup)
         duty = _answer(lookup, Charge.DUTY)
@@ -210,15 +210,15 @@ def test_a_lost_answer_is_asked_again_and_every_call_counted(
     async def body(setup: Setup) -> None:
         await _ask(setup)
         await _fault(setup, "timeout_after_work")
-        await drain_once(setup.worker, setup.http, ENV, NOW, setup.rng)
+        await drain_once(setup.worker, setup.http, ENV, KEYS, NOW, setup.rng)
         assert (await _lookup(setup)).state == LookupState.REQUESTED
 
         setup.network.refuse_next = 1
-        await drain_once(setup.worker, setup.http, ENV, LATER, setup.rng)
+        await drain_once(setup.worker, setup.http, ENV, KEYS, LATER, setup.rng)
         assert (await _lookup(setup)).state == LookupState.REQUESTED
 
         await drain_once(
-            setup.worker, setup.http, ENV, LATER + timedelta(hours=1), setup.rng
+            setup.worker, setup.http, ENV, KEYS, LATER + timedelta(hours=1), setup.rng
         )
         lookup = await _lookup(setup)
         assert lookup.state == LookupState.ANSWERED
@@ -242,7 +242,7 @@ def test_an_unknown_code_or_an_unreadable_answer_ends_the_lookup(
     async def body(setup: Setup) -> None:
         lookup_id = await _ask(setup)
         await _fault(setup, fault)
-        await drain_once(setup.worker, setup.http, ENV, NOW, setup.rng)
+        await drain_once(setup.worker, setup.http, ENV, KEYS, NOW, setup.rng)
         lookup = await _lookup(setup)
         assert lookup.state == state and lookup.answers == ()
         facts = await _facts(setup, lookup_id)
@@ -255,7 +255,7 @@ def test_a_rate_by_weight_is_stored_as_the_vendor_wrote_it(database_url: str) ->
     async def body(setup: Setup) -> None:
         await _ask(setup)
         await _fault(setup, "specific_duty")
-        await drain_once(setup.worker, setup.http, ENV, NOW, setup.rng)
+        await drain_once(setup.worker, setup.http, ENV, KEYS, NOW, setup.rng)
         lookup = await _lookup(setup)
         duty = _answer(lookup, Charge.DUTY)
         assert duty.formula == "2.00 USD/kg" and duty.rate is None

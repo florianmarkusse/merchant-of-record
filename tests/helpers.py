@@ -17,7 +17,7 @@ import mor.dev_vendors.app
 import mor.dev_vendors.connection
 import mor.web.main
 import tests.cluster
-from mor.config import Environment, Settings
+from mor.config import DEV_SECRET_KEYS, Environment, Settings
 from mor.db.connect import Connection, connect
 from mor.messaging.delivery import (
     Candidate,
@@ -32,7 +32,11 @@ from mor.messaging.routing import (
 from mor.messaging.worker import (
     run_one,
 )
+from mor.sealed import parse_secret_keys
 
+
+# What the tests encrypt secrets with (`mor.sealed`).
+KEYS = parse_secret_keys(DEV_SECRET_KEYS)
 
 # The suite's own databases on the checkout's test cluster, dropped and
 # recreated by every run (isolated per pytest-xdist worker when set).
@@ -223,23 +227,26 @@ def wire(
     fakes = mor.dev_vendors.app.make_app(
         database_url, open_at_fakes, outgoing, clock, time_out_at_once
     )
+    network = RefusingTransport(httpx2.ASGITransport(app=our_app), answered)
+    http = httpx2.AsyncClient(transport=network)
     app = mor.web.main.make_app(
         Settings(
             environment=ENV,
             database_url=database_url,
             self_url="http://mor",
             fake_psp_origin="http://psp.mor",
+            secret_keys=KEYS,
         ),
         mor.web.main.Fakes(fakes, outgoing),
         clock,
         make_rng,
         open_connection,
+        http,
     )
     built.append(app)
-    network = RefusingTransport(httpx2.ASGITransport(app=app), answered)
     return Wired(
         app=app,
-        http=httpx2.AsyncClient(transport=network),
+        http=http,
         network=network,
         control=httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app)),
     )
@@ -283,7 +290,7 @@ async def crash_around_a_call(
     crashing = await connect(TEST_URL)
     try:
         try:
-            await run_one(crashing, http, ENV, candidate, now, rng)
+            await run_one(crashing, http, ENV, KEYS, candidate, now, rng)
         except WorkerCrash:
             return True
         return False

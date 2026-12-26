@@ -10,6 +10,7 @@ class ActorKind(StrEnum):
     SYSTEM = "system"
     STAFF = "staff"
     MERCHANT_API_KEY = "merchant_api_key"
+    MERCHANT_SHOP = "merchant_shop"  # who opened our app in a shop's admin
     BUYER = "buyer"  # who holds the order page's link
 
 

@@ -21,6 +21,7 @@ from mor.probe.flow import probe_state, start_probe
 from mor.probe.records import ProbeState
 from tests.helpers import (
     ENV,
+    KEYS,
     NO_HTTP,
     advisory_locks_held,
     count_rows,
@@ -65,12 +66,12 @@ def test_worker_takes_a_probe_through_both_steps(
     async def scenario() -> None:
         probe_id = await _start(database_url, rng)
         async with await connect(database_url) as worker:
-            first = await drain_once(worker, NO_HTTP, ENV, NOW, rng)
+            first = await drain_once(worker, NO_HTTP, ENV, KEYS, NOW, rng)
             assert first == [Ran(Applied())]
             assert await _state(database_url, probe_id) == ProbeState.ECHOED
-            second = await drain_once(worker, NO_HTTP, ENV, NOW, rng)
+            second = await drain_once(worker, NO_HTTP, ENV, KEYS, NOW, rng)
             assert second == [Ran(Applied())]
-            assert await drain_once(worker, NO_HTTP, ENV, NOW, rng) == []
+            assert await drain_once(worker, NO_HTTP, ENV, KEYS, NOW, rng) == []
         assert await _state(database_url, probe_id) == ProbeState.FINISHED
         assert await count_rows(database_url, "SELECT count(*) FROM outbox") == 2
         assert await count_rows(database_url, "SELECT count(*) FROM inbox") == 2
@@ -115,13 +116,13 @@ def test_a_handled_delivery_is_not_run_again(
         await _start(database_url, rng)
         async with await connect(database_url) as worker:
             candidate = await _only_candidate(worker, NOW)
-            assert await run_one(worker, NO_HTTP, ENV, candidate, NOW, rng) == Ran(
-                Applied()
-            )
+            assert await run_one(
+                worker, NO_HTTP, ENV, KEYS, candidate, NOW, rng
+            ) == Ran(Applied())
             # Picked before the run finished, as a second worker would have.
-            assert await run_one(worker, NO_HTTP, ENV, candidate, NOW, rng) == Skipped(
-                "already_handled"
-            )
+            assert await run_one(
+                worker, NO_HTTP, ENV, KEYS, candidate, NOW, rng
+            ) == Skipped("already_handled")
         count = await count_rows(database_url, "SELECT count(*) FROM outbox")
         assert count == 2
 
@@ -146,10 +147,12 @@ def test_a_later_fact_of_one_aggregate_may_run_first_and_the_other_is_stale(
             first = candidates[0]
             assert first.message_id != repeat_id
             # No order per aggregate: the later one runs, the older is stale.
-            assert await run_one(worker, NO_HTTP, ENV, repeat, NOW, rng) == Ran(
+            assert await run_one(worker, NO_HTTP, ENV, KEYS, repeat, NOW, rng) == Ran(
                 Applied()
             )
-            assert await run_one(worker, NO_HTTP, ENV, first, NOW, rng) == Ran(Stale())
+            assert await run_one(worker, NO_HTTP, ENV, KEYS, first, NOW, rng) == Ran(
+                Stale()
+            )
         echoed = "SELECT count(*) FROM outbox WHERE message_type = 'probe_echoed'"
         assert await count_rows(database_url, echoed) == 1
 
@@ -163,7 +166,7 @@ def test_two_aggregates_proceed_independently(
         first = await _start(database_url, rng)
         second = await _start(database_url, rng)
         async with await connect(database_url) as worker:
-            results = await drain_once(worker, NO_HTTP, ENV, NOW, rng)
+            results = await drain_once(worker, NO_HTTP, ENV, KEYS, NOW, rng)
         assert results == [Ran(Applied()), Ran(Applied())]
         assert await _state(database_url, first) == ProbeState.ECHOED
         assert await _state(database_url, second) == ProbeState.ECHOED
@@ -184,7 +187,7 @@ def test_a_failing_consumer_is_retried_later_and_holds_only_its_aggregate(
                 "DELETE FROM probe WHERE id = %(probe_id)s", {"probe_id": broken}
             )
         async with await connect(database_url) as worker:
-            results = await drain_once(worker, NO_HTTP, ENV, NOW, rng)
+            results = await drain_once(worker, NO_HTTP, ENV, KEYS, NOW, rng)
             assert len(results) == 2
             failed = results[0]
             assert isinstance(failed, Failed)
@@ -207,7 +210,7 @@ def test_a_failing_consumer_is_retried_later_and_holds_only_its_aggregate(
             assert broken not in [c.aggregate_id for c in pending]
             later = NOW + timedelta(seconds=3)
             # The broken probe's echo, on its retry, and the healthy finish.
-            assert await drain_once(worker, NO_HTTP, ENV, later, rng) == [
+            assert await drain_once(worker, NO_HTTP, ENV, KEYS, later, rng) == [
                 Ran(Applied()),
                 Ran(Applied()),
             ]
@@ -232,13 +235,13 @@ def test_a_worker_skips_a_delivery_another_holds_until_it_dies(
                     {"message_id": candidate.message_id},
                 )
                 assert await run_one(
-                    worker, NO_HTTP, ENV, candidate, NOW, rng
+                    worker, NO_HTTP, ENV, KEYS, candidate, NOW, rng
                 ) == Skipped("busy")
                 # The holder's connection dies: no timeout, the lock is gone.
                 await crash(other)
-            assert await run_one(worker, NO_HTTP, ENV, candidate, NOW, rng) == Ran(
-                Applied()
-            )
+            assert await run_one(
+                worker, NO_HTTP, ENV, KEYS, candidate, NOW, rng
+            ) == Ran(Applied())
         assert await _state(database_url, probe_id) == ProbeState.ECHOED
 
     asyncio.run(scenario())
@@ -257,9 +260,9 @@ def test_a_local_consumer_runs_while_another_holds_its_aggregate(
             candidate = await _only_candidate(worker, NOW)
             other = await connect(database_url)
             assert await try_lock_aggregate(other, candidate)
-            assert await run_one(worker, NO_HTTP, ENV, candidate, NOW, rng) == Ran(
-                Applied()
-            )
+            assert await run_one(
+                worker, NO_HTTP, ENV, KEYS, candidate, NOW, rng
+            ) == Ran(Applied())
             await crash(other)
         assert await _state(database_url, probe_id) == ProbeState.ECHOED
 
@@ -283,9 +286,9 @@ def test_a_crash_before_commit_leaves_nothing_and_frees_the_delivery(
         assert await _state(database_url, probe_id) == ProbeState.STARTED
         assert await advisory_locks_held(database_url) == 0
         async with await connect(database_url) as worker:
-            assert await run_one(worker, NO_HTTP, ENV, candidate, NOW, rng) == Ran(
-                Applied()
-            )
+            assert await run_one(
+                worker, NO_HTTP, ENV, KEYS, candidate, NOW, rng
+            ) == Ran(Applied())
         echoed = "SELECT count(*) FROM outbox WHERE message_type = 'probe_echoed'"
         assert await count_rows(database_url, echoed) == 1
 
@@ -299,7 +302,7 @@ def test_database_refuses_reopening_a_handled_delivery_or_editing_a_fact(
     async def scenario() -> None:
         await _start(database_url, rng)
         async with await connect(database_url) as worker:
-            await drain_once(worker, NO_HTTP, ENV, NOW, rng)
+            await drain_once(worker, NO_HTTP, ENV, KEYS, NOW, rng)
         for statement, message in [
             (b"UPDATE outbox_delivery SET handled_at = NULL", "already handled"),
             (b"DELETE FROM outbox_delivery", "never deleted"),

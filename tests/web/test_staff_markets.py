@@ -26,7 +26,7 @@ from mor.markets.store import load_market
 from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
 from mor.web.main import make_app
-from tests.helpers import ENV, count_rows, wire
+from tests.helpers import ENV, KEYS, NO_HTTP, count_rows, wire
 from tests.markets.fixtures import SG_GST, TH_BORDER, market_texts
 from tests.quote.fixtures import live_market, quote_market
 
@@ -62,11 +62,13 @@ async def _get(
             database_url=url,
             self_url="http://mor",
             fake_psp_origin="http://psp.mor",
+            secret_keys=KEYS,
         ),
         None,
         lambda: NOW,
         lambda: rng,
         postgresql_kit.connection.connect,
+        NO_HTTP,
     )
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport) as client:
@@ -214,7 +216,7 @@ def test_a_vendor_country_is_asked_from_the_page_and_its_answer_shown(
         assert "waiting for the answer" in waiting and "Ask acme" not in waiting
 
         async with await connect(database_url) as worker:
-            await drain_once(worker, wired.http, ENV, NOW, rng)
+            await drain_once(worker, wired.http, ENV, KEYS, NOW, rng)
         after = (await wired.control.get(f"http://mor{CHECK}")).text
         said = _words(after)
         assert (
@@ -417,7 +419,7 @@ def test_a_live_route_is_priced_by_asking_the_carrier_from_the_page(
         assert "Waiting for the carrier." in waiting
 
         async with await connect(database_url) as worker:
-            await drain_once(worker, wired.http, ENV, NOW, rng)
+            await drain_once(worker, wired.http, ENV, KEYS, NOW, rng)
         after = (await wired.control.get(f"http://mor{LIVE_QUOTE}")).text
         assert 'data-option="live:exp"' in after
         assert "carrier's price, used until 18-Nov-2026 09:30 UTC" in after

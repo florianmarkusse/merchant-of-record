@@ -646,7 +646,7 @@ def _asker(kind: ActorKind) -> str:
     match kind:
         case ActorKind.BUYER:
             return "the buyer"
-        case ActorKind.MERCHANT_API_KEY:
+        case ActorKind.MERCHANT_API_KEY | ActorKind.MERCHANT_SHOP:
             return "the merchant"
         case ActorKind.STAFF:
             return "staff"

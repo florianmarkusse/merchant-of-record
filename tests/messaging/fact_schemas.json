@@ -2139,5 +2139,113 @@
       }
     },
     "$ref": "#/$defs/ShippingPriceNotServedV1"
+  },
+  "shop_access_doubted/v1": {
+    "$defs": {
+      "ShopAccessDoubtedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "shop_connection_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shop_connection_id"
+        ],
+        "title": "ShopAccessDoubtedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShopAccessDoubtedV1"
+  },
+  "shop_access_due/v1": {
+    "$defs": {
+      "ShopAccessDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "access_number": {
+            "type": "integer"
+          },
+          "shop_connection_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shop_connection_id",
+          "access_number"
+        ],
+        "title": "ShopAccessDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShopAccessDueV1"
+  },
+  "shop_connected/v1": {
+    "$defs": {
+      "ShopConnectedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "shop_connection_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shop_connection_id"
+        ],
+        "title": "ShopConnectedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShopConnectedV1"
+  },
+  "shop_inbox_stored/v1": {
+    "$defs": {
+      "ShopInboxStoredV1": {
+        "additionalProperties": false,
+        "properties": {
+          "inbox_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shop_app_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shop_app_id",
+          "inbox_id"
+        ],
+        "title": "ShopInboxStoredV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShopInboxStoredV1"
+  },
+  "shop_notice_unmatched/v1": {
+    "$defs": {
+      "ShopNoticeUnmatchedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "shop_app_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shop_domain": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "shop_app_id",
+          "shop_domain"
+        ],
+        "title": "ShopNoticeUnmatchedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShopNoticeUnmatchedV1"
   }
 }

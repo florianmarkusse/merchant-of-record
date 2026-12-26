@@ -6,9 +6,9 @@ uv run python -m mor.dev_vendors.migrate  # apply migrations_fake/ (schema fake_
 uv run python -m mor.messaging.worker    # the worker: runs due deliveries; outside prod watchfiles restarts it on a change under src/
 uv run python -m mor.probe               # start a probe, exit 0 once the worker finished it
 uv run python -m mor.web.serve           # the web app on SELF_URL (default 127.0.0.1:8741), fakes outside prod; uvicorn reloads it on a change under src/
-uv run python -m mor.seed                # test setup: duty vendor accounts and a carrier account per routed carrier at the fake (the booking guards and tracking modes spread over them), a fake PSP account per wiring with a default route, the Sandbox Shop merchant, its products and its key (server must run; load market data first, or it makes no duty or carrier accounts)
+uv run python -m mor.seed                # test setup: duty vendor accounts and a carrier account per routed carrier at the fake (the booking guards and tracking modes spread over them), a fake PSP account per wiring with a default route, the Sandbox Shop merchant, its products and its key, our app at the fake shop platform per way it gives tokens (server must run; load market data first, or it makes no duty or carrier accounts)
 uv run python -m mor.markets.load        # show what docs/markets/ would change; --write loads it as a new set
-uv run python -m mor.merchants           # create/list merchants; `key mer_…` prints a new API key once; `revoke <key id>`; `kyb mer_… approved` (or pending, suspended); `ship-from mer_… …` sets where its parcels leave from
+uv run python -m mor.merchants           # create/list merchants; `key mer_…` prints a new API key once; `revoke <key id>`; `kyb mer_… approved` (or pending, suspended); `ship-from mer_… …` sets where its parcels leave from; `shop-link mer_… <app> <shop>` says whose a shop is before it installs our app
 uv run python -m mor.shipments rule-run  # what a changed tracking rule would change of the shipments there are; `--write --reason "…"` changes them, once every worker runs the new rule
 uv run soak run                          # the nightly soak, now; `install` sets up its timer, `test-alert` checks Telegram; --seed <seed> --ref <commit> reruns one
 npx tsc                                  # compile ts/ into static/js/ (after `npm install` once)
@@ -20,7 +20,7 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 ```
 
 - The test setup (`docs/design-test-setup.md`) runs on this laptop for now:
-  `ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox` for the server,
+  `ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox SECRET_KEYS=…` for the server,
   worker, seed and probe, on `127.0.0.1:8741`.
 - Tests: `tests/conftest.py` takes the run lock and recreates `mor_test` on
   the checkout's cluster once per session with the real migrations, and

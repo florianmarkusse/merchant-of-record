@@ -50,7 +50,7 @@ from mor.shipments.store import (
     merchant_document,
     recent_shipments,
 )
-from tests.helpers import ENV, count_rows, wire
+from tests.helpers import ENV, KEYS, count_rows, wire
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
@@ -216,7 +216,7 @@ async def _work_now(setup: Setup) -> None:
     """All that is due, no retry's wait passed."""
     async with await connect(setup.url) as worker:
         while await drain_once(
-            worker, setup.wired.http, ENV, setup.clock[0], setup.rng
+            worker, setup.wired.http, ENV, KEYS, setup.clock[0], setup.rng
         ):
             pass
 
@@ -712,12 +712,16 @@ async def _ask_and_work(order: Setup, race: Race, work: bool) -> None:
         async with transaction(conn):
             await ask_cancel(conn, shipment.id, BUYER, order.clock[0], order.rng)
         if work:
-            await drain_once(conn, order.wired.http, ENV, order.clock[0], order.rng)
+            await drain_once(
+                conn, order.wired.http, ENV, KEYS, order.clock[0], order.rng
+            )
 
 
 async def _work_once(order: Setup, race: Race) -> None:
     async with await connect(order.url, open_connection=race.open_connection) as worker:
-        await drain_once(worker, order.wired.http, ENV, order.clock[0], order.rng, 1)
+        await drain_once(
+            worker, order.wired.http, ENV, KEYS, order.clock[0], order.rng, 1
+        )
 
 
 def test_a_request_beside_the_booking_leaves_no_live_label(database_url: str) -> None:

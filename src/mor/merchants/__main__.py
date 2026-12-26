@@ -9,6 +9,10 @@ docs/design-payments.md §6).
     uv run python -m mor.merchants kyb mer_… approved   # pending, suspended
     uv run python -m mor.merchants ship-from mer_… "Name" email phone \
         "street" "city" --region "Province" [--line2 …] [--postcode …]
+    uv run python -m mor.merchants shop-link mer_… "app name" shop-address
+
+`shop-link` says whose a shop is before it installs our app there, which would
+otherwise make it a new merchant (docs/design-storefront.md §9).
 
 Keys are for the environment the command runs in (`ENVIRONMENT`), and
 work only there.
@@ -27,8 +31,9 @@ from mor.audit import Actor, ActorKind
 from mor.checkout import addresses
 from mor.checkout.addresses import Address, parse_address
 from mor.config import load_settings
-from mor.db.connect import connect
-from mor.ids import ActorId, ApiKeyId
+from mor.db.connect import Connection, connect
+from mor.db.locks import advisory_lock
+from mor.ids import ActorId, ApiKeyId, ShopAppId
 from mor.markets.store import market_in_force
 from mor.merchants.records import DEFAULT_DAILY_VENDOR_ASKS, KybState
 from mor.merchants.ship_from import set_ship_from, ship_from_countries
@@ -42,9 +47,41 @@ from mor.merchants.store import (
     set_kyb_state,
 )
 from mor.public_ids import merchant_public_id, parse_merchant_id
+from mor.shops.apps import app_named
+from mor.shops.port import parse_shop_domain
+from mor.shops.store import Linked, ShopHasMerchant, link_shop, opening_lock
 
 
 OPERATOR = Actor(ActorKind.STAFF, ActorId("cli"))
+
+
+async def _link(
+    conn: Connection, app_id: ShopAppId, shop: str, wanted: str, now: datetime
+) -> int:
+    shop_domain = parse_shop_domain(shop)
+    if shop_domain is None:
+        print(f"not a shop's address: {shop}", file=sys.stderr)
+        return 1
+    merchant_id = parse_merchant_id(wanted)
+    async with (
+        advisory_lock(conn, opening_lock(app_id, shop_domain)),
+        transaction(conn),
+    ):
+        if merchant_id is None or await read_merchant(conn, merchant_id) is None:
+            print(f"no merchant {wanted}", file=sys.stderr)
+            return 1
+        linked = await link_shop(conn, app_id, shop_domain, merchant_id, OPERATOR, now)
+    match linked:
+        case ShopHasMerchant(merchant_id=owner):
+            print(
+                f"{shop_domain} installed our app already, as"
+                f" {merchant_public_id(owner)}",
+                file=sys.stderr,
+            )
+            return 1
+        case Linked():
+            print(f"{shop_domain} is {wanted} once it installs our app")
+            return 0
 
 
 async def _main(argv: list[str]) -> int:
@@ -78,6 +115,12 @@ async def _main(argv: list[str]) -> int:
     ship_from.add_argument("--region", default="")
     ship_from.add_argument("--postcode", default="")
     ship_from.add_argument("--country", default="VN")
+    shop_link = commands.add_parser(
+        "shop-link", help="set whose a shop is, before it installs our app"
+    )
+    shop_link.add_argument("merchant")
+    shop_link.add_argument("app", help="our app there, by its name in shop_app")
+    shop_link.add_argument("shop", help="the shop's permanent address there")
     args = parser.parse_args(argv)
     settings = load_settings(os.environ)
     now = datetime.now(UTC)
@@ -172,6 +215,12 @@ async def _main(argv: list[str]) -> int:
                         return 1
                     await set_ship_from(conn, merchant_id, parsed, OPERATOR, now, rng)
                 print(f"{args.merchant} ships from {parsed.city}, {parsed.country}")
+            case "shop-link":
+                app_id = await app_named(conn, args.app)
+                if app_id is None:
+                    print(f"no shop app {args.app}", file=sys.stderr)
+                    return 1
+                return await _link(conn, app_id, args.shop, args.merchant, now)
             case _:
                 raise AssertionError(args.command)
     return 0

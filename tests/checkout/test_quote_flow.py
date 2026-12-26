@@ -52,7 +52,7 @@ from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
 from mor.quote.build import Quote, QuoteLine, QuoteRequest, build_quote
-from tests.helpers import ENV, VENDOR_TIMEOUT, Wired, count_rows, wire
+from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, Wired, count_rows, wire
 from tests.quote.fixtures import WAREHOUSE, live_market, quote_market
 
 
@@ -189,7 +189,7 @@ async def _drain(setup: Setup) -> None:
     async with await connect(setup.url) as worker:
         for _ in range(10):
             if not await drain_once(
-                worker, setup.wired.http, ENV, setup.clock[0], setup.rng
+                worker, setup.wired.http, ENV, KEYS, setup.clock[0], setup.rng
             ):
                 return
 

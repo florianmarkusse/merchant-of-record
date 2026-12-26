@@ -1,0 +1,165 @@
+"""The fake shop platform (docs/design-storefront.md §10): how each flavour gives and
+ends its tokens, and what it tells of products and stock."""
+
+import asyncio
+
+import httpx2
+import pytest
+
+from mor.dev_vendors.shop import Flavour
+from mor.shops import dev_client
+from tests.helpers import count_rows
+from tests.shops.support import (
+    NOW,
+    SHOP,
+    Shops,
+    at_the_platform,
+    fault,
+    install,
+    open_app,
+    release_webhooks,
+    session_token,
+    the_connection,
+    uninstall,
+    with_shops,
+)
+
+
+SHIRT = {
+    "product": "p-1",
+    "title": "Linen shirt",
+    "description": "<p>Woven.</p>",
+    "product_type": "Shirts",
+    "active": True,
+    "variants": [
+        {
+            "variant": "v-1",
+            "title": "M",
+            "sku": "LIN-M",
+            "price_minor": 890_000,
+            "currency": "VND",
+            "weight_g": 210,
+            "stock": 5,
+        }
+    ],
+}
+
+
+async def _ask(shops: Shops, form: dict[str, str]) -> httpx2.Response:
+    return await shops.wired.control.post(
+        f"{shops.app.base_url}/{SHOP}/token",
+        data={
+            "client_id": shops.app.client_id,
+            "client_secret": shops.app.client_secret,
+            **form,
+        },
+    )
+
+
+async def _refresh(shops: Shops, token: str) -> httpx2.Response:
+    return await _ask(shops, {"grant_type": "refresh_token", "refresh_token": token})
+
+
+async def _first(shops: Shops) -> str:
+    """The refresh token given for the merchant's session."""
+    await install(shops)
+    given = await _ask(
+        shops,
+        {
+            "grant_type": "token_exchange",
+            "subject_token": await session_token(shops),
+        },
+    )
+    assert given.status_code == 200, given.text
+    return given.json()["refresh_token"]
+
+
+def test_a_rotating_refresh_token_works_until_its_successor_is_used(
+    database_url: str,
+) -> None:
+    async def body(shops: Shops) -> None:
+        first = await _first(shops)
+        lost = await _refresh(shops, first)
+        assert lost.status_code == 200
+        second = (await _refresh(shops, first)).json()["refresh_token"]
+        assert (await _refresh(shops, second)).status_code == 200
+        assert (await _refresh(shops, first)).status_code == 401
+
+    asyncio.run(with_shops(database_url, "rotating", body))
+
+
+def test_only_the_last_strict_refresh_token_works(database_url: str) -> None:
+    async def body(shops: Shops) -> None:
+        first = await _first(shops)
+        second = (await _refresh(shops, first)).json()["refresh_token"]
+        assert (await _refresh(shops, first)).status_code == 401
+        third = await _first(shops)
+        assert (await _refresh(shops, second)).status_code == 401
+        assert (await _refresh(shops, third)).status_code == 200
+
+    asyncio.run(with_shops(database_url, "strict", body))
+
+
+@pytest.mark.parametrize("flavour", ["rotating", "strict"])
+def test_a_refresh_token_ends_with_the_install_it_was_given_for(
+    database_url: str, flavour: Flavour
+) -> None:
+    async def body(shops: Shops) -> None:
+        first = await _first(shops)
+        await uninstall(shops, "held")
+        assert (await _refresh(shops, first)).status_code == 401
+        await install(shops)
+        assert (await _refresh(shops, first)).status_code == 401
+
+    asyncio.run(with_shops(database_url, flavour, body))
+
+
+def test_a_signed_request_is_taken_once(database_url: str) -> None:
+    async def body(shops: Shops) -> None:
+        await install(shops)
+        signed = dev_client.sign_request(shops.app, SHOP, NOW, shops.rng)
+        form = {
+            "grant_type": "client_credentials",
+            "client_assertion": signed.assertion,
+        }
+        assert (await _ask(shops, form)).status_code == 200
+        assert (await _ask(shops, form)).status_code == 401
+
+    asyncio.run(with_shops(database_url, "signed", body))
+
+
+def test_products_and_stock_are_read_as_they_are_now_and_told_of(
+    database_url: str,
+) -> None:
+    async def body(shops: Shops) -> None:
+        await install(shops)
+        await open_app(shops)
+        access = (await the_connection(shops)).access
+        assert access is not None
+        base = f"{shops.app.base_url}/{SHOP}"
+        headers = {"Shop-Access-Token": access.token}
+        await at_the_platform(shops, f"{base}/products", SHIRT)
+        await at_the_platform(
+            shops, f"{base}/products", {**SHIRT, "title": "Shirt", "push": "held"}
+        )
+        await at_the_platform(shops, f"{base}/stock", {"variant": "v-1", "stock": 3})
+        read = await shops.wired.control.get(f"{base}/products/p-1", headers=headers)
+        assert (read.json()["title"], read.json()["version"]) == ("Shirt", 2)
+        assert read.json()["variants"][0]["stock"] == 3
+        listed = await shops.wired.control.get(f"{base}/products", headers=headers)
+        assert listed.json() == {"products": [read.json()]}
+        missing = await shops.wired.control.get(f"{base}/products/p-2", headers=headers)
+        assert missing.status_code == 404
+        refused = await shops.wired.control.get(f"{base}/products")
+        assert refused.status_code == 401
+        await fault(shops, "products", "fail_500")
+        failed = await shops.wired.control.get(f"{base}/products", headers=headers)
+        assert failed.status_code == 500
+        stored = "SELECT count(*) FROM shop_inbox WHERE topic = "
+        assert await count_rows(shops.url, stored + "'products/create'") == 1
+        assert await count_rows(shops.url, stored + "'products/update'") == 0
+        assert await release_webhooks(shops) == 1
+        assert await count_rows(shops.url, stored + "'products/update'") == 1
+        assert await count_rows(shops.url, stored + "'inventory/update'") == 1
+
+    asyncio.run(with_shops(database_url, "signed", body))

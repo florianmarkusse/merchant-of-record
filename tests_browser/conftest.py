@@ -22,6 +22,7 @@ import pytest
 from postgresql_kit.administration import replace_database
 
 import tests.cluster
+from mor.config import DEV_SECRET_KEYS
 
 
 # Every test fails on a thread started outside `thread_audit_allowed`
@@ -42,6 +43,7 @@ SELF_URL = f"http://127.0.0.1:{PORT}"
 ENV = {
     **os.environ,
     "ENVIRONMENT": "test",
+    "SECRET_KEYS": DEV_SECRET_KEYS,
     "DATABASE_URL": DATABASE_URL,
     "SELF_URL": SELF_URL,
 }

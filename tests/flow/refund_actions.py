@@ -22,7 +22,7 @@ from mor.money.currency import Currency
 from mor.payments.flow import Paying, pay
 from mor.refunds.requests import NotStuck, TriedAgain, TriedSince, try_again
 from tests.flow.payment_checks import catch_up, psp_faults_off
-from tests.helpers import ENV, TEST_URL, RefusingTransport
+from tests.helpers import ENV, KEYS, TEST_URL, RefusingTransport
 from tests.payments.support import ACTOR, SGD_PRICE, Shop, quoted_session, want_again
 
 
@@ -111,7 +111,7 @@ async def run_only(
             if candidate.consumer not in among:
                 continue
             result = await run_one(
-                worker, world.http, ENV, candidate, world.clock[0], world.rng
+                worker, world.http, ENV, KEYS, candidate, world.clock[0], world.rng
             )
             assert not isinstance(result, Failed), result
             ran = True

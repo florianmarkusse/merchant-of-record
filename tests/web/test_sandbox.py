@@ -19,7 +19,7 @@ from mor.seed import (
     seed_psp_accounts,
     set_up_fake_psp,
 )
-from tests.helpers import ENV, Wired, count_rows, wire
+from tests.helpers import ENV, KEYS, Wired, count_rows, wire
 
 
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
@@ -39,6 +39,7 @@ async def _with_seed(
             database_url=url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            secret_keys=KEYS,
         )
         async with await connect(url) as conn, transaction(conn):
             psps = await seed_psp_accounts(conn, settings, NOW, rng)

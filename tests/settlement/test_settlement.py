@@ -44,7 +44,7 @@ from mor.payments.inbound import store_inbox
 from mor.psp.port import CaptureMode, InboundMode, SettlementMode, StatusMode
 from mor.settlement.fetch import start_settlement_reading
 from mor.vendor_inbox import Stored, UndecodableKind
-from tests.helpers import ENV, count_rows
+from tests.helpers import ENV, KEYS, count_rows
 from tests.payments.support import (
     ACTOR,
     NOW,
@@ -373,6 +373,7 @@ def test_a_payout_whose_lines_are_not_listed_yet_waits_open(
                         worker,
                         setup.wired.http,
                         ENV,
+                        KEYS,
                         candidate,
                         setup.clock[0],
                         setup.rng,
@@ -438,6 +439,7 @@ def test_settlement_ahead_of_our_books_waits_for_the_order(database_url: str) ->
                             worker,
                             setup.wired.http,
                             ENV,
+                            KEYS,
                             candidate,
                             setup.clock[0],
                             setup.rng,
@@ -482,6 +484,7 @@ def test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first(
                             worker,
                             setup.wired.http,
                             ENV,
+                            KEYS,
                             candidate,
                             setup.clock[0],
                             setup.rng,
@@ -497,7 +500,13 @@ def test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first(
                 decodes.reverse()
             for decode in decodes:
                 result = await run_one(
-                    worker, setup.wired.http, ENV, decode, setup.clock[0], setup.rng
+                    worker,
+                    setup.wired.http,
+                    ENV,
+                    KEYS,
+                    decode,
+                    setup.clock[0],
+                    setup.rng,
                 )
                 assert not isinstance(result, Failed), result
             assert await _line_states(setup) == ["received", "received"]
@@ -509,7 +518,7 @@ def test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first(
             ]
             later = bookings[0] if later_stored_first else bookings[-1]
             result = await run_one(
-                worker, setup.wired.http, ENV, later, setup.clock[0], setup.rng
+                worker, setup.wired.http, ENV, KEYS, later, setup.clock[0], setup.rng
             )
             assert not isinstance(result, Failed), result
         await drain(setup)
@@ -545,7 +554,13 @@ def test_a_payout_and_its_pages_add_up_in_whatever_order_they_are_decoded(
                 for candidate in await find_candidates(worker, now, 50):
                     if candidate.consumer == ConsumerName.PSP_SETTLEMENT_FETCH:
                         result = await run_one(
-                            worker, setup.wired.http, ENV, candidate, now, setup.rng
+                            worker,
+                            setup.wired.http,
+                            ENV,
+                            KEYS,
+                            candidate,
+                            now,
+                            setup.rng,
                         )
                         assert not isinstance(result, Failed), result
             decodes = [
@@ -560,14 +575,20 @@ def test_a_payout_and_its_pages_add_up_in_whatever_order_they_are_decoded(
             # next: the payout booked and reconciled with what is there.
             for decode in decodes:
                 result = await run_one(
-                    worker, setup.wired.http, ENV, decode, now, setup.rng
+                    worker, setup.wired.http, ENV, KEYS, decode, now, setup.rng
                 )
                 assert not isinstance(result, Failed), result
                 for _ in range(5):
                     for candidate in await find_candidates(worker, now, 50):
                         if candidate.consumer != decoding:
                             result = await run_one(
-                                worker, setup.wired.http, ENV, candidate, now, setup.rng
+                                worker,
+                                setup.wired.http,
+                                ENV,
+                                KEYS,
+                                candidate,
+                                now,
+                                setup.rng,
                             )
                             assert not isinstance(result, Failed), result
         await drain(setup)

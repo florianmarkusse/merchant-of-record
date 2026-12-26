@@ -47,17 +47,27 @@ It comes next to the two other ways in, and all three end in the same checkout s
 
 A platform is a **port** like a carrier or PSP (`design-architecture.md` §6): plain
 functions over frozen records, one registry that matches on `ShopPlatform`, differences
-as capability data on the connection, and a fake platform over HTTP that offers every
-mode. The code is `src/mor/shops/` (port, registry, one module per platform) and
+as capability data on our app there (`shop_app`: one per platform and environment, as a
+carrier account), and a fake platform over HTTP that offers every mode. The code is `src/mor/shops/` (port, registry, one module per platform) and
 `src/mor/catalog/`; the storefront's pages are in `src/mor/web/`. The extension packages
 live in `extensions/<platform>/` and hold only the wrapper.
 
 ## 3. Records
 
 ```
-shop_connection     id, merchant_id, platform, shop_domain, state, capabilities,
-                    credentials (encrypted), connected_at
-                    UNIQUE (platform, shop_domain)
+shop_app            id, platform, kind, name, address, how it gets tokens, client id,
+                    client secret and signing key (encrypted)
+shop_connection     id, app_id, merchant_id, shop_domain, state, the tokens in force
+                    (encrypted), their number and when they end, connected_at
+                    UNIQUE (app_id, shop_domain)
+shop_connection_change
+                    connection_id, number, state, who and when; append-only
+shop_link           app_id, shop_domain, number, merchant_id: whose shop it is, set by
+                    staff before it installs
+shop_inbox          app_id, delivery_id, shop_domain, topic, raw body
+                    UNIQUE (app_id, delivery_id)
+shop_notice_unmatched
+                    a notice for a shop that is no connection yet
 product             id, merchant_id, connection_id (empty for one made by hand),
                     platform_product_id, version read, state, product_type, material,
                     options, images, and its own origin_country, weight_g and
@@ -91,9 +101,9 @@ channel_request     one try to create or cancel it, as `carrier_request`
 - **`Product` is the one `design-merchant-surfaces.md` §3 names**, so payment links use
   it too. A synced product belongs to the platform: our pages never edit what comes
   from there, only add what the platform lacks.
-- **Built so far** (`mor.catalog`): `product` to `product_classification`, and the
-  boxes, without the
-  platform's columns, which come with `shop_connection`.
+- **Built so far**: `shop_app` to `shop_notice_unmatched` (`mor.shops`), `product` to
+  `product_classification` and the boxes (`mor.catalog`). Nothing writes a product's
+  platform columns before the sync.
 - **A sold line stays a snapshot** (`checkout_session_line`). No sync changes an order.
 
 ```
@@ -175,7 +185,9 @@ merchant sees which of these is missing:
 - **One reader per product.** The effect holds the product's advisory lock from the read
   to the write, so an older answer never overwrites a newer one. A change during the read
   brings its own webhook, which runs after it.
-- **The guard** is the platform's delivery id. Where none is documented (Haravan), a
+- **The guard** is the platform's delivery id, which `shop_inbox` is unique on, and not
+  on the body's hash as the other inboxes are: a shop uninstalled twice may send the
+  same bytes, and the second must count. Where none is documented (Haravan), a
   repeated webhook only costs one more read, so nothing depends on it.
 - **A full comparison** (`catalog_run`) at connecting, then nightly, and when a person
   asks. It finds what a lost webhook left out. A product it did not see is read once by
@@ -297,10 +309,35 @@ delivery and duties included", a button, and a close button.
 - Then: the storefront's settings, go live or pause, and orders with their labels.
 - Sign-in is the platform's own signed session, so no password of ours is needed. These
   are the first merchant pages, and later the dashboard's.
-- **Tokens** are secrets: encrypted with a key from `.env`, never logged. Shopify's last
-  one hour and are refreshed with a token that is replaced on every use, so a refresh
-  runs under the connection's lock. A lost answer that leaves us without a valid token is
+- **Whose shop it is.** A shop that installs the app becomes a new merchant with KYB
+  pending, under the shop's name until KYB gives the legal one. For a merchant we have
+  already, staff link the shop's address to it before it installs. Never by email.
+- **How we get a token** is a capability of the app (`token_mode`; Shopify's docs read
+  26-Dec-2026, Haravan's say nothing of how long its tokens last):
+  - `signed_key` (Shopify): our server signs a request with our own key and gets a
+    token of an hour for any shop that has the app installed. No secret per shop is kept
+    for longer than that. The one key opens what merchants approved in every connected
+    shop, so it is kept as below and revoked at Shopify if it leaks.
+  - `refresh_token` (Haravan): the merchant's session gives the first token and a
+    refresh token, which is replaced on every use.
+- **Tokens are secrets**: encrypted (AES-256-GCM) and bound to their row, with a
+  numbered key from `.env`, so that a new key can take over; never logged. Prod does
+  not start without the key.
+- **A token is renewed before it ends**, by a fact scheduled for that moment, so whatever
+  else reads the shop only reads the token. Renewing holds the connection's advisory
+  lock across the call, and opening the app takes the same one. A lost answer is asked
+  again with what we hold, which Shopify allows. Only a refusal ends it:
   `needs_reconnect`, which asks the merchant to open the app.
+- **Opening the app asks for a token every time**, in the request itself, as the
+  merchant's session ends within a minute. Also while we hold one: the shop may have
+  removed the app and installed it again, and what we hold would then be refused. A
+  connected shop still opens when the platform gives no answer. Two openings of one shop
+  wait for each other (a lock on our app and the shop's address, which linking takes
+  too), so a shop never becomes two merchants.
+- **A webhook that says "uninstalled" is not believed**: it makes us renew the token, and
+  a refusal then means uninstalled. So one that comes late, after the shop installed the
+  app again, disconnects nobody. One for a shop we do not know yet is kept and
+  matched once it connects.
 - **Uninstalled**: the storefront closes and open checkouts can no longer be paid. Paid
   orders run to their end from our own records. The platform's catalog copy is deleted
   within its term; what an order needs is already in its snapshot. Shopify's three
@@ -308,13 +345,16 @@ delivery and duties included", a button, and a close button.
 
 ## 10. Testing
 
-The fake shop runs under `/_fake/shop/`: products, stock, orders, signed webhooks, OAuth
-with expiring tokens. It offers webhooks lost, twice and out of order; order creation that
+The fake shop runs under `/_fake/shop/`: products, stock, orders, signed webhooks, and
+expiring tokens in every `token_mode`, one flavour where only the last refresh token
+given works. It offers webhooks lost, twice, late and badly signed; order creation that
 times out after doing the work; every guard; stock sold by the shop itself between our
 check and our order.
 
 The fuzzers' invariants, after draining with faults off:
 
+- a shop that has the app is connected, or is once its merchant opens the app; one that
+  has not is not;
 - our catalog equals the shop's;
 - each paid storefront order has exactly one live order in the shop, or none and a full
   refund;

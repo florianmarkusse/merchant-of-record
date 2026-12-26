@@ -71,7 +71,7 @@ from tests.flow.payment_checks import (
     psp_faults_off,
 )
 from tests.flow.run_rng import run_rngs
-from tests.helpers import ENV, TEST_URL, crash_around_a_call, empty_tables, wire
+from tests.helpers import ENV, KEYS, TEST_URL, crash_around_a_call, empty_tables, wire
 from tests.payments.support import (
     ACTOR,
     SGD_PRICE,
@@ -369,7 +369,7 @@ class PaymentFlow(RuleBasedStateMachine):
         if candidate is None:
             return
         result = self.run(
-            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+            run_one(self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng)
         )
         assert not isinstance(result, Failed), result
 

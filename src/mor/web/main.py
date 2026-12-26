@@ -28,6 +28,7 @@ from mor.web import (
     order_pages,
     order_return_form,
     sandbox,
+    shops,
     staff_bank,
     staff_carrier_cases,
     staff_carrier_invoice,
@@ -68,13 +69,15 @@ def make_app(
     clock: Callable[[], datetime],
     make_rng: Callable[[], random.Random],
     open_connection: Connect,
+    http: httpx2.AsyncClient,
     lifespan: Lifespan[Starlette] | None = None,
 ) -> ASGIApp:
     """`clock` gives the current time, aware UTC: `datetime.now(UTC)` when
     serving, a controlled one in tests, so time is an argument here too;
     `make_rng` gives a request its random source the same way, and
     `open_connection` how a handler opens its connection: the kit's `connect`,
-    or in a parallel fuzzer its scheduler's."""
+    or in a parallel fuzzer its scheduler's. `http` is how a handler reaches a
+    vendor (`mor.web.shops` alone does)."""
     url = settings.database_url
 
     async def psp_webhook(request: Request) -> Response:
@@ -85,6 +88,16 @@ def make_app(
     async def carrier_webhook(request: Request) -> Response:
         return await webhooks.carrier_webhook(
             request, url, open_connection, clock(), make_rng()
+        )
+
+    async def shop_webhook(request: Request) -> Response:
+        return await webhooks.shop_webhook(
+            request, url, settings.secret_keys, open_connection, clock(), make_rng()
+        )
+
+    async def open_shop_app(request: Request) -> Response:
+        return await shops.open_app(
+            request, settings, open_connection, http, clock(), make_rng()
         )
 
     async def api_create_checkout_session(request: Request) -> Response:
@@ -413,6 +426,9 @@ def make_app(
     routes: list[BaseRoute] = [
         Route("/webhooks/psp/{account_id}", psp_webhook, methods=["POST"]),
         Route("/webhooks/carrier/{account_id}", carrier_webhook, methods=["POST"]),
+        Route("/webhooks/shop/{app_id}", shop_webhook, methods=["POST"]),
+        # A merchant opens our app in its shop: the platform's session is the bearer.
+        Route("/shops/{app_id}/open", open_shop_app, methods=["POST"]),
         # The merchant API, in every environment: each has its own keys.
         Route("/v1/checkout_sessions", api_create_checkout_session, methods=["POST"]),
         Route(

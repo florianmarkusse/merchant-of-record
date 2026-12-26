@@ -1,6 +1,13 @@
 import pytest
 
-from mor.config import DEFAULT_SELF_URL, Environment, Settings, load_settings
+from mor.config import (
+    DEFAULT_SELF_URL,
+    DEV_SECRET_KEYS,
+    Environment,
+    Settings,
+    load_settings,
+)
+from tests.helpers import KEYS
 
 
 def test_defaults_to_dev_and_the_local_dev_database() -> None:
@@ -9,6 +16,7 @@ def test_defaults_to_dev_and_the_local_dev_database() -> None:
         database_url="postgresql:///mor_dev",
         self_url=DEFAULT_SELF_URL,
         fake_psp_origin="http://localhost:8741",
+        secret_keys=KEYS,
     )
 
 
@@ -18,6 +26,7 @@ def test_reads_environment_and_database_url() -> None:
             "ENVIRONMENT": "prod",
             "DATABASE_URL": "postgresql:///other",
             "SELF_URL": "http://127.0.0.1:9000/",
+            "SECRET_KEYS": DEV_SECRET_KEYS,
         }
     )
     assert settings == Settings(
@@ -25,7 +34,14 @@ def test_reads_environment_and_database_url() -> None:
         database_url="postgresql:///other",
         self_url="http://127.0.0.1:9000",
         fake_psp_origin="http://localhost:9000",
+        secret_keys=KEYS,
     )
+
+
+@pytest.mark.parametrize("environment", ["test", "prod"])
+def test_no_secret_keys_are_refused_outside_dev(environment: str) -> None:
+    with pytest.raises(ValueError, match="SECRET_KEYS"):
+        load_settings({"ENVIRONMENT": environment})
 
 
 def test_unknown_environment_is_refused_at_startup() -> None:

@@ -32,6 +32,7 @@ from mor.shipments.cancelling import (
 from mor.shipments.records import BookingState, Cancellation, TrackingStatus
 from mor.shipments.store import read_shipment
 from tests.flow.payment_checks import catch_up, crash_in_a_local_step
+from tests.helpers import KEYS
 from tests.payments.support import ACTOR, ENV
 
 
@@ -170,7 +171,7 @@ async def follow(
                 await crash_in_a_local_step(candidate, now, rng)
             return refunds != []
         for candidate in due:
-            result = await run_one(worker, http, ENV, candidate, now, rng)
+            result = await run_one(worker, http, ENV, KEYS, candidate, now, rng)
             assert not isinstance(result, Failed), result
     raise AssertionError("the worker never caught up")
 

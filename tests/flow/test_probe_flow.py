@@ -46,7 +46,15 @@ from mor.probe.flow import start_probe
 from mor.probe.records import ProbeState
 from tests.budget import Profile, examples
 from tests.flow.run_rng import run_rngs
-from tests.helpers import ENV, NO_HTTP, TEST_URL, crash, empty_tables, local_consumer
+from tests.helpers import (
+    ENV,
+    KEYS,
+    NO_HTTP,
+    TEST_URL,
+    crash,
+    empty_tables,
+    local_consumer,
+)
 from tests.run_clock import RUN_START, check_moments
 
 
@@ -119,7 +127,7 @@ class ProbeFlow(RuleBasedStateMachine):
             return
         candidate = data.draw(strategies.sampled_from(candidates))
         result = self.run(
-            run_one(self.worker, NO_HTTP, ENV, candidate, self.now, self.rng)
+            run_one(self.worker, NO_HTTP, ENV, KEYS, candidate, self.now, self.rng)
         )
         assert not isinstance(result, Failed), result
 
@@ -132,7 +140,7 @@ class ProbeFlow(RuleBasedStateMachine):
             return
         candidate = data.draw(strategies.sampled_from(open_deliveries))
         result = self.run(
-            run_one(self.worker, NO_HTTP, ENV, candidate, self.now, self.rng)
+            run_one(self.worker, NO_HTTP, ENV, KEYS, candidate, self.now, self.rng)
         )
         assert not isinstance(result, Failed), result
 
@@ -188,7 +196,7 @@ class ProbeFlow(RuleBasedStateMachine):
             return
         candidate = data.draw(strategies.sampled_from(handled))
         result = self.run(
-            run_one(self.worker, NO_HTTP, ENV, candidate, self.now, self.rng)
+            run_one(self.worker, NO_HTTP, ENV, KEYS, candidate, self.now, self.rng)
         )
         assert result == Skipped("already_handled"), result
 
@@ -298,7 +306,7 @@ class ProbeFlow(RuleBasedStateMachine):
                 break
             for candidate in candidates:
                 result = await run_one(
-                    self.worker, NO_HTTP, ENV, candidate, self.now, self.rng
+                    self.worker, NO_HTTP, ENV, KEYS, candidate, self.now, self.rng
                 )
                 assert not isinstance(result, Failed), result
         states = await self._states()

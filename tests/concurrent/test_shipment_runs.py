@@ -180,6 +180,7 @@ from tests.flow.undelivered_actions import (
 )
 from tests.helpers import (
     ENV,
+    KEYS,
     TEST_URL,
     VENDOR_TIMEOUT,
     RefusingTransport,
@@ -883,7 +884,7 @@ async def _start_with_orders(state: _Shipments, http: httpx2.AsyncClient) -> Non
     for session in state.sessions[:paid]:
         await press_pay(state.run, session)
     async with await open_ours(state.run) as conn:
-        await drain_once(conn, http, ENV, now, stream(state.run))
+        await drain_once(conn, http, ENV, KEYS, now, stream(state.run))
         waiting = await waiting_payments(conn)
         assert len(waiting) == paid
         for payment_id in waiting:

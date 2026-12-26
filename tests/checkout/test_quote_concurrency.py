@@ -52,7 +52,7 @@ from mor.messaging.worker import drain_once, find_candidates
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
-from tests.helpers import ENV, wire
+from tests.helpers import ENV, KEYS, wire
 from tests.quote.fixtures import WAREHOUSE, live_market
 from tests.races import until_blocked
 
@@ -187,9 +187,9 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                 await tasks["wait_any"]("the second buyer", [stepping])
                 tasks["result"](stepping)
                 for _ in range(5):
-                    await drain_once(worker, wired.http, ENV, NOW, rng)
+                    await drain_once(worker, wired.http, ENV, KEYS, NOW, rng)
             for _ in range(5):
-                await drain_once(worker, wired.http, ENV, NOW, rng)
+                await drain_once(worker, wired.http, ENV, KEYS, NOW, rng)
 
             async with await connect(database_url) as conn:
                 for session_id in sessions:

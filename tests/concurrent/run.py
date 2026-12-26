@@ -25,7 +25,7 @@ from postgresql_kit.rows import one_value
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.connection import FAKE_OPTIONS
 from mor.messaging.worker import drain_once
-from tests.helpers import ENV, WorkerCrash, crash
+from tests.helpers import ENV, KEYS, WorkerCrash, crash
 
 
 DRIVER = Role(name="driver", kind="leads", counts=(1,))
@@ -139,7 +139,7 @@ async def _worker(run: Run, http: httpx2.AsyncClient) -> None:
             while not parallel_run.over(run.shared):
                 ran = False
                 for result in await drain_once(
-                    conn, http, ENV, run.clock[0], stream(run), limit=10
+                    conn, http, ENV, KEYS, run.clock[0], stream(run), limit=10
                 ):
                     assert not isinstance(result, Failed), result
                     if isinstance(result, Ran):

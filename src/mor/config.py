@@ -2,6 +2,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
+from mor.sealed import SecretKeys, parse_secret_keys
+
 
 class Environment(StrEnum):
     """Which provider accounts may be used: fakes in `dev`, fakes and a
@@ -28,6 +30,12 @@ class Settings:
     # under another origin, so the CSP must allow it as it would a real
     # PSP's (docs/design-payments.md §4, card fields). Unused in prod.
     fake_psp_origin: str
+    # What the secrets in our database are encrypted with (`mor.sealed`).
+    secret_keys: SecretKeys
+
+
+# In dev only: no secret stored there is a real one.
+DEV_SECRET_KEYS = "1:" + "00" * 32
 
 
 def fake_origin_for(self_url: str) -> str:
@@ -53,9 +61,15 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     fake_psp_origin = env.get(
         "FAKE_PSP_BROWSER_ORIGIN", fake_origin_for(self_url)
     ).rstrip("/")
+    raw_keys = env.get("SECRET_KEYS")
+    if raw_keys is None:
+        if environment != Environment.DEV:
+            raise ValueError("SECRET_KEYS must be set outside dev")
+        raw_keys = DEV_SECRET_KEYS
     return Settings(
         environment=environment,
         database_url=database_url,
         self_url=self_url,
         fake_psp_origin=fake_psp_origin,
+        secret_keys=parse_secret_keys(raw_keys),
     )

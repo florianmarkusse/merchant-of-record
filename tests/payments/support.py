@@ -60,7 +60,7 @@ from mor.psp.port import (
     SettlementMode,
     StatusMode,
 )
-from tests.helpers import ENV, VENDOR_TIMEOUT, Wired, wire
+from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, Wired, wire
 from tests.quote.fixtures import WAREHOUSE, quote_market
 from tests.run_clock import RUN_START
 
@@ -308,11 +308,11 @@ async def drain(setup: Setup, rounds: int = 20) -> None:
     async with await connect(setup.url) as worker:
         for _ in range(rounds):
             if not await drain_once(
-                worker, setup.wired.http, ENV, setup.clock[0], setup.rng
+                worker, setup.wired.http, ENV, KEYS, setup.clock[0], setup.rng
             ):
                 setup.clock[0] += timedelta(minutes=2)
                 if not await drain_once(
-                    worker, setup.wired.http, ENV, setup.clock[0], setup.rng
+                    worker, setup.wired.http, ENV, KEYS, setup.clock[0], setup.rng
                 ):
                     return
 
@@ -390,7 +390,13 @@ async def drain_all_but(setup: Setup, held_back: ConsumerName) -> None:
                 if candidate.consumer == held_back:
                     continue
                 result = await run_one(
-                    worker, setup.wired.http, ENV, candidate, setup.clock[0], setup.rng
+                    worker,
+                    setup.wired.http,
+                    ENV,
+                    KEYS,
+                    candidate,
+                    setup.clock[0],
+                    setup.rng,
                 )
                 assert not isinstance(result, Failed), result
                 ran = True

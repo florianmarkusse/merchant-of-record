@@ -110,6 +110,7 @@ from tests.flow.settlement_checks import (
 )
 from tests.helpers import (
     ENV,
+    KEYS,
     TEST_URL,
     VENDOR_TIMEOUT,
     crash_around_a_call,
@@ -392,7 +393,7 @@ class SettlementFlow(RuleBasedStateMachine):
         if candidate is None:
             return
         result = self.run(
-            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+            run_one(self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng)
         )
         assert not isinstance(result, Failed), result
 
@@ -693,7 +694,7 @@ class SettlementFlow(RuleBasedStateMachine):
             for candidate in await find_candidates(self.worker, self.now, 50):
                 if candidate.consumer == reader:
                     result = await run_one(
-                        self.worker, self.http, ENV, candidate, self.now, self.rng
+                        self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
                     )
                     assert not isinstance(result, Failed), result
                     ran = True
@@ -706,7 +707,7 @@ class SettlementFlow(RuleBasedStateMachine):
         for candidate in await find_candidates(self.worker, self.now, 50):
             if candidate.consumer == consumer:
                 result = await run_one(
-                    self.worker, self.http, ENV, candidate, self.now, self.rng
+                    self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
                 )
                 assert not isinstance(result, Failed), result
 
@@ -723,7 +724,7 @@ class SettlementFlow(RuleBasedStateMachine):
                 return
             chosen = order.choice(decodes)
             result = await run_one(
-                self.worker, self.http, ENV, chosen, self.now, self.rng
+                self.worker, self.http, ENV, KEYS, chosen, self.now, self.rng
             )
             assert not isinstance(result, Failed), result
             if book:
@@ -736,7 +737,7 @@ class SettlementFlow(RuleBasedStateMachine):
         line whose payment is not in our books yet waits."""
         for candidate in await self._settlement_steps_due():
             result = await run_one(
-                self.worker, self.http, ENV, candidate, self.now, self.rng
+                self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
             )
             assert not isinstance(result, Failed), result
         if await lines_waiting(self.worker):

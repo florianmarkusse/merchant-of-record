@@ -57,6 +57,7 @@ from tests.budget import Profile, examples
 from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
+    KEYS,
     TEST_URL,
     VENDOR_TIMEOUT,
     crash_around_a_call,
@@ -179,7 +180,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
         if candidate is None:
             return
         result = self.run(
-            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+            run_one(self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng)
         )
         assert not isinstance(result, Failed), result
 
@@ -228,7 +229,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
             return
         candidate = data.draw(strategies.sampled_from(handled))
         result = self.run(
-            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+            run_one(self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng)
         )
         assert result == Skipped("already_handled"), result
 
@@ -374,7 +375,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
                 return
             for candidate in candidates:
                 result = await run_one(
-                    self.worker, self.http, ENV, candidate, self.now, self.rng
+                    self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
                 )
                 assert not isinstance(result, Failed), result
         raise AssertionError("the worker never caught up")

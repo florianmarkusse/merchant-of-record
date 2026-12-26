@@ -97,7 +97,7 @@ from tests.flow.carrier_invoice_checks import (
     invoices_reached,
 )
 from tests.flow.payment_checks import check_drained, check_every_action
-from tests.helpers import ENV, TEST_URL, empty_tables, wire
+from tests.helpers import ENV, KEYS, TEST_URL, empty_tables, wire
 from tests.payments.support import Wiring, make_shop, quoted_session
 from tests.run_clock import RUN_START, check_moments
 
@@ -361,7 +361,7 @@ async def _start(state: _Bills, http: httpx2.AsyncClient) -> None:
             await lose_a_booking_answer(state.control)
         await run_all_but(state.run, conn, http, (ConsumerName.CARRIER_BOOK,))
         # The bookings themselves, which an answer lost puts off.
-        await drain_once(conn, http, ENV, state.run.clock[0], stream(state.run))
+        await drain_once(conn, http, ENV, KEYS, state.run.clock[0], stream(state.run))
         for bill in await _cut(state, ()):
             await _upload(state, [bill])
         await run_all_but(state.run, conn, http, ())
@@ -448,7 +448,7 @@ async def _one_run(seed: int) -> InvoiceRun:
             )
             await press_pay(run, quoted)
         async with await open_ours(run) as conn:
-            await drain_once(conn, wired.http, ENV, clock[0], ids)
+            await drain_once(conn, wired.http, ENV, KEYS, clock[0], ids)
             waiting = await waiting_payments(conn)
         assert len(waiting) == ORDERS
         for payment_id in waiting:

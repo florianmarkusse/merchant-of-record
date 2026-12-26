@@ -56,7 +56,7 @@ from mor.public_ids import product_public_id
 from mor.quote.build import QuoteLine, QuoteRequest
 from mor.quote.refusals import Refusal
 from tests.catalog.support import LINEN_DRESS, MAILER, dress_size
-from tests.helpers import ENV, VENDOR_TIMEOUT, Wired, count_rows, wire
+from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, Wired, count_rows, wire
 from tests.payments.support import words
 from tests.quote.fixtures import WAREHOUSE, live_market, quote_market
 from tests.races import second_waits
@@ -294,7 +294,7 @@ def test_a_missing_price_is_asked_once_and_counted_for_the_storefront(
         assert await count_rows(shop.url, API_ASKS) == 0
         assert "prices are being fetched" in await _page(shop)
         async with await connect(shop.url) as worker:
-            await drain_once(worker, shop.wired.http, ENV, NOW, shop.rng)
+            await drain_once(worker, shop.wired.http, ENV, KEYS, NOW, shop.rng)
         after = await _page(shop)
         assert "Ask for SG" not in after and "being fetched" not in after
         assert _note(await _ask(shop)) == "nothing to ask for SG"

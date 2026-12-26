@@ -190,6 +190,7 @@ from tests.flow.undelivered_actions import (
 )
 from tests.helpers import (
     ENV,
+    KEYS,
     TEST_URL,
     VENDOR_TIMEOUT,
     carrier_faults_off,
@@ -558,7 +559,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         if candidate is None:
             return
         result = self.run(
-            run_one(self.worker, self.http, ENV, candidate, self.now, self.rng)
+            run_one(self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng)
         )
         assert not isinstance(result, Failed), result
 
@@ -712,7 +713,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         async def step() -> None:
             await self._script_fault(PlannedFault("book", "timeout_after_work"))
             result = await run_one(
-                self.worker, self.http, ENV, booking, self.now, self.rng
+                self.worker, self.http, ENV, KEYS, booking, self.now, self.rng
             )
             assert not isinstance(result, Failed), result
             await self._cancel(found[0], ASKERS[0])
@@ -1040,7 +1041,7 @@ class ShipmentFlow(RuleBasedStateMachine):
                 return
             for candidate in due:
                 result = await run_one(
-                    self.worker, self.http, ENV, candidate, self.now, self.rng
+                    self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
                 )
                 assert not isinstance(result, Failed), result
         raise AssertionError("the worker never caught up")
@@ -1052,7 +1053,7 @@ class ShipmentFlow(RuleBasedStateMachine):
                 return
             for candidate in candidates:
                 result = await run_one(
-                    self.worker, self.http, ENV, candidate, self.now, self.rng
+                    self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
                 )
                 assert not isinstance(result, Failed), result
         raise AssertionError("the worker never caught up")
@@ -1227,7 +1228,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.met.add("a booking answer lost")
         await self._script_fault(PlannedFault("book", "timeout_after_work"))
         result = await run_one(
-            self.worker, self.http, ENV, candidate, self.now, self.rng
+            self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
         )
         assert not isinstance(result, Failed), result
         # One parcel, so one label of those its bookings made.
@@ -1257,7 +1258,7 @@ class ShipmentFlow(RuleBasedStateMachine):
             if candidate.consumer != consumer:
                 continue
             result = await run_one(
-                self.worker, self.http, ENV, candidate, self.now, self.rng
+                self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
             )
             assert not isinstance(result, Failed), result
 

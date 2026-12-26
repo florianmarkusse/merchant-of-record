@@ -48,7 +48,7 @@ from mor.messaging.worker import drain_once
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import AccountNotAllowed, ProviderAccountKind
-from tests.helpers import ENV, VENDOR_TIMEOUT, Wired, count_rows, wire
+from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, Wired, count_rows, wire
 from tests.quote.fixtures import quote_market
 
 
@@ -108,7 +108,7 @@ async def _ask(setup: Setup, now: datetime = NOW) -> ShippingPriceLookupId:
 
 
 async def _drain(setup: Setup, now: datetime = NOW) -> None:
-    await drain_once(setup.worker, setup.wired.http, ENV, now, setup.rng)
+    await drain_once(setup.worker, setup.wired.http, ENV, KEYS, now, setup.rng)
 
 
 async def _held(setup: Setup) -> PriceHeld:

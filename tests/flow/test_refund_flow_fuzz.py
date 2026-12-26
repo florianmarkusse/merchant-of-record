@@ -107,13 +107,7 @@ from tests.flow.refund_checks import (
 )
 from tests.flow.run_rng import run_rngs
 from tests.flow.settlement_checks import lines_waiting
-from tests.helpers import (
-    ENV,
-    TEST_URL,
-    crash_around_a_call,
-    empty_tables,
-    wire,
-)
+from tests.helpers import ENV, KEYS, TEST_URL, crash_around_a_call, empty_tables, wire
 from tests.payments.support import ACTOR, Wiring, make_shop
 from tests.run_clock import RUN_START, check_moments
 
@@ -676,7 +670,13 @@ class RefundFlow(RuleBasedStateMachine):
     def _run(self, candidate: Candidate) -> None:
         result = self.run(
             run_one(
-                self.worker, self.wired.http, ENV, candidate, self.clock[0], self.rng
+                self.worker,
+                self.wired.http,
+                ENV,
+                KEYS,
+                candidate,
+                self.clock[0],
+                self.rng,
             )
         )
         assert not isinstance(result, Failed), result

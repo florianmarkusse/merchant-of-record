@@ -41,6 +41,8 @@ import mor.shipments.flow
 import mor.shipments.inbound
 import mor.shipments.polling
 import mor.shipments.tracking
+import mor.shops.inbound
+import mor.shops.renewing
 from mor.checkout.sessions import lock_session
 from mor.config import Environment
 from mor.db.connect import Connection
@@ -105,6 +107,11 @@ from mor.messaging.facts import (
     ShippingPriceNeededV1,
     ShippingPriceNeedsPersonV1,
     ShippingPriceNotServedV1,
+    ShopAccessDoubtedV1,
+    ShopAccessDueV1,
+    ShopConnectedV1,
+    ShopInboxStoredV1,
+    ShopNoticeUnmatchedV1,
 )
 from mor.messaging.routing import (
     ConsumerName,
@@ -116,6 +123,7 @@ from mor.payments.attempts import lock_attempt
 from mor.refunds.store import lock_refund, refund_order
 from mor.returns.requests import lock_with_order
 from mor.returns.store import lock_return
+from mor.sealed import SecretKeys
 from mor.settlement.store import AlreadyBooked, PendingFor, PendingRefund, Unmatched
 from mor.shipments.records import OfReturn
 from mor.shipments.store import lock_shipment, read_shipment
@@ -125,6 +133,7 @@ async def run_effect(
     conn: Connection,
     http: httpx2.AsyncClient,
     environment: Environment,
+    secret_keys: SecretKeys,
     candidate: Candidate,
     consumer: EffectConsumer,
     fact: Fact,
@@ -137,6 +146,7 @@ async def run_effect(
         conn=conn,
         http=http,
         environment=environment,
+        secret_keys=secret_keys,
         candidate=candidate,
         now=now,
         rng=rng,
@@ -270,6 +280,16 @@ async def run_effect(
                 prepare=mor.refunds.flow.prepare_poll,
                 call=mor.refunds.flow.fetch_page,
                 complete=mor.refunds.flow.complete_poll,
+            )
+        case ConsumerName.SHOP_ACCESS_RENEW:
+            if not isinstance(fact, ShopAccessDueV1 | ShopAccessDoubtedV1):
+                raise WrongFact(expected="shop_access_renew", actual=fact)
+            return await run_steps(
+                run,
+                mor.shops.renewing.Renewal(fact, run.secret_keys),
+                prepare=mor.shops.renewing.prepare_renew,
+                call=mor.shops.renewing.ask_renew,
+                complete=mor.shops.renewing.complete_renew,
             )
 
 
@@ -608,3 +628,13 @@ async def run_local(
             return await mor.carrier_invoices.matching.match_shipment(
                 conn, shipment, now, rng
             )
+        case ConsumerName.SHOP_INBOX_DECODE:
+            # Locks nothing: its inbox row never changes, and the connection it
+            # doubts is decided on by that one's own consumer.
+            stored_shop = expect(fact, ShopInboxStoredV1)
+            return await mor.shops.inbound.decode_inbox(conn, stored_shop, now, rng)
+        case ConsumerName.SHOP_NOTICE_MATCH:
+            # Locks nothing, for the same reason.
+            if not isinstance(fact, ShopNoticeUnmatchedV1 | ShopConnectedV1):
+                raise WrongFact(expected="shop_notice_match", actual=fact)
+            return await mor.shops.inbound.match_notice(conn, fact, now, rng)

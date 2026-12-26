@@ -371,7 +371,7 @@ def _not_open(
         return "decided_before"
     assert held.answer_due_at is not None, held.id  # only a claim is `requested`
     match actor.kind:
-        case ActorKind.MERCHANT_API_KEY:
+        case ActorKind.MERCHANT_API_KEY | ActorKind.MERCHANT_SHOP:
             return "staff_decide" if now >= held.answer_due_at else None
         case ActorKind.STAFF:
             return None

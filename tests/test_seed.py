@@ -20,17 +20,20 @@ from mor.merchants.store import authenticate
 from mor.money.currency import Currency
 from mor.seed import (
     DEFAULT_PSP,
+    SANDBOX_SHOP,
     SeedInProd,
     lock_seed,
     seed_bank_accounts,
     seed_carriers,
     seed_merchant,
     seed_psp_accounts,
+    seed_shop_apps,
     set_up_fake_bank,
     set_up_fake_psp,
+    set_up_fake_shops,
     subscribe_carrier_webhooks,
 )
-from tests.helpers import ENV, count_rows, wire
+from tests.helpers import ENV, KEYS, count_rows, wire
 from tests.quote.fixtures import live_market
 
 
@@ -46,6 +49,7 @@ def test_the_seed_is_refused_in_prod(database_url: str) -> None:
             database_url=database_url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            secret_keys=KEYS,
         )
         async with await connect(database_url) as conn:
             assert await lock_seed(conn, settings) == SeedInProd()
@@ -63,6 +67,7 @@ def test_each_routed_carrier_gets_one_account_at_the_fake(
             database_url=database_url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            secret_keys=KEYS,
         )
         async with await connect(database_url) as conn, transaction(conn):
             await load_market(
@@ -106,6 +111,7 @@ def test_the_sandbox_merchant_gets_one_key_shown_once(
             database_url=database_url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            secret_keys=KEYS,
         )
         async with await connect(database_url) as conn, transaction(conn):
             first = await seed_merchant(conn, settings, NOW, rng)
@@ -119,6 +125,7 @@ def test_the_sandbox_merchant_gets_one_key_shown_once(
                     database_url=database_url,
                     self_url=SELF_URL,
                     fake_psp_origin="http://psp.mor",
+                    secret_keys=KEYS,
                 ),
                 NOW,
                 rng,
@@ -143,6 +150,7 @@ def test_psp_accounts_are_seeded_once_per_wiring_with_one_default_route(
             database_url=database_url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            secret_keys=KEYS,
         )
         try:
             names: set[str] = set()
@@ -191,6 +199,7 @@ def test_a_bank_account_per_currency_is_seeded_once_with_every_psp_paying_in(
             database_url=database_url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            secret_keys=KEYS,
         )
         try:
             psp_count = 0
@@ -242,10 +251,51 @@ def test_the_psp_seed_is_refused_in_prod(database_url: str, rng: random.Random) 
                     database_url=database_url,
                     self_url=SELF_URL,
                     fake_psp_origin="http://psp.mor",
+                    secret_keys=KEYS,
                 ),
                 NOW,
                 rng,
             )
         assert isinstance(result, SeedInProd)
+
+    asyncio.run(body())
+
+
+def test_our_app_is_seeded_once_per_way_to_get_tokens_and_opens_as_the_sandbox_shop(
+    database_url: str, rng: random.Random
+) -> None:
+    async def body() -> None:
+        wired = wire(database_url, lambda: NOW, lambda: rng)
+        settings = Settings(
+            environment=ENV,
+            database_url=database_url,
+            self_url=SELF_URL,
+            fake_psp_origin="http://psp.mor",
+            secret_keys=KEYS,
+        )
+        async with wired.http, wired.control:
+            opened: list[str] = []
+            for _ in range(2):
+                async with await connect(database_url) as conn, transaction(conn):
+                    await seed_merchant(conn, settings, NOW, rng)
+                    apps = await seed_shop_apps(conn, settings, NOW, rng)
+                    assert not isinstance(apps, SeedInProd)
+                assert await set_up_fake_shops(wired.control, settings, apps) is None
+                for app in apps:
+                    session = await wired.control.post(
+                        f"{app.base_url}/{SANDBOX_SHOP}/open", json={"person": "p"}
+                    )
+                    answer = await wired.control.post(
+                        f"{SELF_URL}/shops/{app.id}/open",
+                        headers={
+                            "authorization": f"Bearer {session.json()['session_token']}"
+                        },
+                    )
+                    assert answer.status_code == 200, answer.text
+                    opened.append(answer.json()["merchant"])
+        assert len(opened) == 6
+        assert len(set(opened)) == 1
+        assert await count_rows(database_url, "SELECT count(*) FROM merchant") == 1
+        assert await count_rows(database_url, "SELECT count(*) FROM shop_app") == 3
 
     asyncio.run(body())

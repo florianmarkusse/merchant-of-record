@@ -117,6 +117,7 @@ from mor.shipments.records import (
     ShipmentMilestone,
     TrackingStatus,
 )
+from mor.shops.records import ConnectionState, ShopPlatform, TokenMode
 
 
 @dataclass(frozen=True)
@@ -235,6 +236,9 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("shipment_polling_state", PollingState),
     DatabaseEnum("shipment_tracking_status", TrackingStatus),
     DatabaseEnum("shipping_price_state", PriceState),
+    DatabaseEnum("shop_connection_state", ConnectionState),
+    DatabaseEnum("shop_platform", ShopPlatform),
+    DatabaseEnum("shop_token_mode", TokenMode),
     DatabaseEnum("suggestion_source", SuggestionSource),
     DatabaseEnum("surcharge_basis", SurchargeBasis),
     DatabaseEnum("surcharge_trigger", SurchargeTrigger),
