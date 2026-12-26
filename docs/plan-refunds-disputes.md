@@ -7,7 +7,7 @@ What is left to build of `design-refunds.md` (R below) and `design-disputes.md`
 
 The design is decided and nothing is built. **Next: step 1.** It depends on nothing, and
 no decision blocks a step. What is still open in the merchant's contract
-(`merchant-contract.md` §3) is a talk of its own and changes no step here.
+(`merchant-contract.md` §2) is a talk of its own and changes no step here.
 
 Before step 1, look at the last nightly soak: steps 2 to 5 build on the payment and
 settlement fuzzers, steps 6 to 9 on the shipment ones.
@@ -24,6 +24,10 @@ Known from reading the code:
   shipper from the merchant's ship-from. A return has neither, nor a market service
   from a buyer's country: every service in `docs/markets/services.csv` starts
   in VN.
+- The conversion fee a capture collects is in `fx_fee_collected` (`FxFeeCollected`), apart
+  from our margin. The merchant never bears it on a refund or a lost dispute (R §4, D §3),
+  so steps 2 and 11 take it from there, not from `merchant_payable`. Where we bear the
+  loss it stays, as the merchant keeps its price and is paid.
 - `invoice.order_id` is unique, so a credit note is a table of its own.
 
 ## How a step is done
@@ -56,7 +60,8 @@ Tier: heavy — a money flow with new tables.
 
 R §3 to §5 without settlement: tables, the pure amount and bearer, the request under
 the order's lock, `psp_refund_create`, events, trying again, a failure after success,
-the second capture. Started from tests only.
+the second capture. Started from tests only. A line's share includes its share of the
+conversion fee, and the parts still add up to what the capture collected.
 
 ### 3. Refunds in settlement, and the credit note
 
