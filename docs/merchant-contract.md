@@ -61,13 +61,19 @@ named behind each term; a decision that changes one of them changes this page to
 | 27 | A negative balance is taken from the merchant's next sales first. Otherwise, when we choose to, we send an invoice or notice to pay, and in the last resort hand it to debt collection | this page |
 | 28 | A merchant that leaves gets its last payout once its last return window closed. The reserve stays until its normal end, and what the merchant still owes comes out of it first | this page |
 
+**Risk**
+
+| # | Term | From |
+|---|---|---|
+| 29 | A merchant needs no liability insurance to start with: we carry that risk, as we start with low-risk items. Looked at again before we sell other categories | this page |
+
 ## 2. Recommended by our research, not decided
 
 The full list and its reasons are in
 `research/product-compliance/06-consumer-law-liability.md`, part B3:
 
 - the merchant's warranties on product safety, labels and the data it sends;
-- its indemnity, and product liability insurance that names us;
+- its indemnity: it pays us back what its product costs us;
 - a right of set-off;
 - help with recalls, and an answer within 5 business days when asked who made an item;
 - our right to refuse or withdraw a product;
@@ -78,7 +84,11 @@ The full list and its reasons are in
 
 For us to decide:
 
-- which of the terms in §2 we take over;
+- **next to discuss**: which of the terms in §2 we take over as the starting point for
+  counsel;
+- whether we take out product liability insurance of our own, as an indemnity is worth
+  only what the merchant can pay. A broker's quote, with and without the US and Canada,
+  comes first;
 - the minimum payout: it follows from what the bank charges per transfer and for
   exchange, so it waits for the bank.
 

@@ -5,7 +5,26 @@ What is left to build of `design-refunds.md` (R below) and `design-disputes.md`
 
 ## Where this stands
 
-The design is decided and nothing is built. **Next: step 1.** No decision is open.
+The design is decided and nothing is built. **Next: step 1.** It depends on nothing, and
+no decision blocks a step. What is still open in the merchant's contract
+(`merchant-contract.md` §3) is a talk of its own and changes no step here.
+
+Before step 1, look at the last nightly soak: steps 2 to 5 build on the payment and
+settlement fuzzers, steps 6 to 9 on the shipment ones.
+
+Known from reading the code:
+
+- A second capture ends as `needs_person` in `mor.payments.transitions`, and its
+  settlement line as the exception `not_captured` (`ENDED_OTHERWISE` in
+  `mor.settlement.store`). Step 2 books the money, step 3 the line. The other ways to
+  `needs_person` are not proven captures and stay as they are.
+- `CancelResult` in `mor.carriers.port` has no refusal today; only extra labels are
+  cancelled, inside `carrier_book`.
+- `mor.shipments.flow.create_shipment` takes the service from the paid quote and the
+  shipper from the merchant's ship-from. A return has neither, nor a market service
+  from a buyer's country: every service in `docs/markets/services.csv` starts
+  in VN.
+- `invoice.order_id` is unique, so a credit note is a table of its own.
 
 ## How a step is done
 
@@ -68,7 +87,8 @@ cancelled shipment. Until step 8 a buyer's request that comes too late is refuse
 
 ### 7. What carriers can return, and what merchants choose
 
-Tier: standard — market data and a setting, both designed.
+Tier: heavy — new market data with a service from the buyer's country, and a new event
+kind through tracking.
 
 R §8: the carrier data with `unknown` where no source says, the merchant's setting and
 its API, the event kind and milestone `destroyed`, the staff list of lost and
