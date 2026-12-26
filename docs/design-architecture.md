@@ -747,8 +747,9 @@ soak.
 Hypothesis's stateful testing against the real test database and the
 in-process fakes. One machine per stage of the flow: probe, quote,
 duty lookup, shipping price, payment (up to the capture), order (from
-approved payments to the invoice), settlement and shipment. Hypothesis picks the
-next action from:
+approved payments to the invoice), settlement, shipment and connecting a shop
+(what happens while its platform answers is one more drawn action there: the worker
+runs, or the shop removes our app). Hypothesis picks the next action from:
 
 - merchant and buyer: create a session, enter an address, pay, cancel,
   double-submit, approve or decline at the PSP;

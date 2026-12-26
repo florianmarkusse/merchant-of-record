@@ -140,10 +140,13 @@ async def decode_inbox(
     if standing is not None:
         await _doubt(conn, standing.id, DECODER, now, rng)
         return Applied()
-    await conn.execute(
+    kept = await has_row(
+        conn,
         """
         INSERT INTO shop_notice_unmatched (inbox_id, app_id, shop_domain, recorded_at)
         VALUES (%(inbox)s, %(app)s, %(shop)s, %(now)s)
+        ON CONFLICT (inbox_id) DO NOTHING
+        RETURNING inbox_id
         """,
         {
             "inbox": stored.inbox_id,
@@ -152,6 +155,8 @@ async def decode_inbox(
             "now": now,
         },
     )
+    if not kept:
+        return Stale()  # decoded before: its fact went out then
     await append_fact(
         conn,
         ShopNoticeUnmatchedV1(shop_app_id=app_id, shop_domain=notice.shop_domain),

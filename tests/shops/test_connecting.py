@@ -9,15 +9,11 @@ from datetime import timedelta
 
 import pytest
 from messaging_kit.postgresql_sql import lock_name
-from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
-from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
-from mor.db.locks import advisory_lock
 from mor.dev_vendors.shop import FLAVOURS, Flavour
-from mor.ids import ActorId, CountryCode, MerchantId, ShopConnectionId, new_uuid7
-from mor.merchants.store import create_merchant
+from mor.ids import ShopConnectionId, new_uuid7
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import AggregateType
 from mor.messaging.routing import ConsumerName
@@ -27,10 +23,9 @@ from mor.shops.store import (
     Linked,
     ShopHasMerchant,
     connection_lock,
-    link_shop,
-    opening_lock,
     renewed_at,
 )
+from tests.flow.payment_checks import handled_locally, meet_again
 from tests.helpers import Wired, count_rows, empty_tables, wire
 from tests.races import (
     Race,
@@ -47,6 +42,8 @@ from tests.shops.support import (
     Shops,
     fault,
     install,
+    link,
+    new_merchant,
     open_app,
     open_with,
     release_webhooks,
@@ -62,7 +59,6 @@ from tests.shops.support import (
 )
 
 
-STAFF = Actor(ActorKind.STAFF, ActorId("test"))
 CONNECTED = ConnectionState.CONNECTED
 NEEDS_RECONNECT = ConnectionState.NEEDS_RECONNECT
 UNINSTALLED = ConnectionState.UNINSTALLED
@@ -129,38 +125,14 @@ def test_tokens_and_keys_are_stored_encrypted(
     asyncio.run(with_shops(database_url, flavour, body))
 
 
-async def _merchant(shops: Shops) -> MerchantId:
-    async with await connect(shops.url) as conn, transaction(conn):
-        seller = await create_merchant(
-            conn,
-            "Linen Trading Co., Ltd.",
-            "Linen",
-            CountryCode("VN"),
-            100,
-            STAFF,
-            NOW,
-            shops.rng,
-        )
-    return seller.id
-
-
-async def _link(shops: Shops, merchant_id: MerchantId) -> Linked | ShopHasMerchant:
-    async with (
-        await connect(shops.url) as conn,
-        advisory_lock(conn, opening_lock(shops.app.id, SHOP)),
-        transaction(conn),
-    ):
-        return await link_shop(conn, shops.app.id, SHOP, merchant_id, STAFF, NOW)
-
-
 def test_a_shop_staff_linked_opens_as_that_merchant_and_the_newest_link_holds(
     database_url: str,
 ) -> None:
     async def body(shops: Shops) -> None:
-        wrong = await _merchant(shops)
-        right = await _merchant(shops)
-        assert await _link(shops, wrong) == Linked()
-        assert await _link(shops, right) == Linked()
+        wrong = await new_merchant(shops)
+        right = await new_merchant(shops)
+        assert await link(shops, wrong) == Linked()
+        assert await link(shops, right) == Linked()
         await install(shops)
         opened = await open_app(shops)
         assert opened.json() == {"merchant": merchant_public_id(right)}
@@ -176,7 +148,7 @@ def test_a_connected_shop_cannot_be_linked_to_another_merchant(
         await install(shops)
         await open_app(shops)
         [owner] = await sellers(shops)
-        refused = await _link(shops, await _merchant(shops))
+        refused = await link(shops, await new_merchant(shops))
         assert refused == ShopHasMerchant(owner.id)
 
     asyncio.run(with_shops(database_url, "signed", body))
@@ -477,6 +449,40 @@ def test_the_connections_lock_is_the_one_the_worker_takes(rng: random.Random) ->
         aggregate_id=connection_id,
     )
     assert connection_lock(ShopConnectionId(connection_id)) == lock_name(candidate)
+
+
+def test_an_opening_reaches_the_platform_by_our_own_client(database_url: str) -> None:
+    """And not by the one the fakes send their webhooks with."""
+
+    async def body(shops: Shops) -> None:
+        await install(shops)
+        shops.wired.network.refuse_next = 1
+        refused = await open_app(shops)
+        assert (refused.status_code, refused.json()) == (503, {"error": "no_answer"})
+        assert shops.wired.network.refuse_next == 0
+
+    asyncio.run(with_shops(database_url, "signed", body))
+
+
+def test_an_unmatched_notice_decoded_again_is_kept_once(database_url: str) -> None:
+    async def body(shops: Shops) -> None:
+        await install(shops)
+        await uninstall(shops)
+        await work(shops)
+        async with await connect(shops.url) as conn:
+            handled = await handled_locally(conn)
+        for delivery in handled:
+            if delivery.consumer == ConsumerName.SHOP_INBOX_DECODE:
+                await meet_again(delivery, shops.clock[0], shops.rng)
+        await work(shops)
+        kept = "SELECT count(*) FROM shop_notice_unmatched"
+        assert await count_rows(shops.url, kept) == 1
+        told = (
+            "SELECT count(*) FROM outbox WHERE message_type = 'shop_notice_unmatched'"
+        )
+        assert await count_rows(shops.url, told) == 1
+
+    asyncio.run(with_shops(database_url, "signed", body))
 
 
 # --- two at once ----------------------------------------------------------------------

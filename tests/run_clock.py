@@ -52,12 +52,14 @@ AHEAD = frozenset(
         "fake_vendor.carrier_bill.due_on",
         "fake_vendor.psp_fake_payment.qr_expires_at",
         "fake_vendor.psp_fake_settlement_batch.reconciled_at",
+        "fake_vendor.shop_fake_access.ends_at",
         "public.carrier_invoice.due_on",
         "public.checkout_session.expires_at",
         "public.outbox_delivery.not_before",
         "public.payment_attempt.action_expires_at",
         "public.quote.valid_until",
         "public.shipment.return_window_ends_at",
+        "public.shop_connection.access_ends_at",
     }
 )
 

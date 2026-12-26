@@ -120,6 +120,14 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "refunds/store.py::apply_news": "flow/test_refund_flow_fuzz.py",
         "refunds/store.py::settle_try": "flow/test_refund_flow_fuzz.py",
         "settlement/refund_lines.py::_settle": "flow/test_refund_flow_fuzz.py",
+        "shops/inbound.py::store_inbox": "flow/test_connecting_flow_fuzz.py",
+        "shops/inbound.py::_doubt": "flow/test_connecting_flow_fuzz.py",
+        "shops/inbound.py::decode_inbox": "flow/test_connecting_flow_fuzz.py",
+        "shops/store.py::connect_shop": "flow/test_connecting_flow_fuzz.py",
+        "shops/store.py::store_access": "flow/test_connecting_flow_fuzz.py",
+        "shops/store.py::_schedule_renewal": "flow/test_connecting_flow_fuzz.py",
+        "web/shops.py::_open_first": "flow/test_connecting_flow_fuzz.py",
+        "web/shops.py::_open_again": "flow/test_connecting_flow_fuzz.py",
     }
 )
 
@@ -128,10 +136,6 @@ RETURNS_COME_NEXT = (
     "in tests/returns/ and tests/web/test_return_pages.py until step 9 of"
     " docs/plan-refunds-disputes.md builds the return fuzzers, which then take its"
     " place"
-)
-SHOPS_COME_NEXT = (
-    "in tests/shops/ until step 3b of docs/plan-storefront.md builds the state"
-    " machine over connecting, which then takes its place"
 )
 
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
@@ -142,14 +146,6 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
             "one more shop_link, numbered under the shop's opening lock: sent twice,"
             " the shop is still the same merchant's"
         ),
-        "shops/inbound.py::store_inbox": SHOPS_COME_NEXT,
-        "shops/inbound.py::_doubt": SHOPS_COME_NEXT,
-        "shops/inbound.py::decode_inbox": SHOPS_COME_NEXT,
-        "shops/store.py::connect_shop": SHOPS_COME_NEXT,
-        "shops/store.py::store_access": SHOPS_COME_NEXT,
-        "shops/store.py::_schedule_renewal": SHOPS_COME_NEXT,
-        "web/shops.py::_open_first": SHOPS_COME_NEXT,
-        "web/shops.py::_open_again": SHOPS_COME_NEXT,
         "probe/__main__.py::_main": "CLI entry point for the fuzzed probe flow",
         "returns/flow.py::create_label": RETURNS_COME_NEXT,
         "returns/flow.py::close_return": RETURNS_COME_NEXT,
