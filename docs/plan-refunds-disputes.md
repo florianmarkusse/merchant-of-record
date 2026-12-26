@@ -5,34 +5,40 @@ What is left to build of `design-refunds.md` (R below) and `design-disputes.md`
 
 ## Where this stands
 
-The design is decided. Steps 1 and 2 are built: the fake PSP refunds, and `mor.refunds`
-owes, asks, books and tries again, a second capture included. Only tests start a
-refund: nothing in the API or on a page does. **Next: step 3.** No decision blocks a
+The design is decided. Steps 1 to 3 are built: the fake PSP refunds and settles them,
+`mor.refunds` owes, asks, books and tries again, a second capture included, its
+settlement lines are booked, and each refund of an order has its credit note. Only
+tests start a refund: nothing in the API or on a page does. **Next: step 4.** No decision blocks a
 step. What is still open in the merchant's contract (`merchant-contract.md` §2) is a
 talk of its own and changes no step here.
 
-Before a fuzzer step, look at the last nightly soak: steps 3 to 5 build on the payment
+Before a fuzzer step, look at the last nightly soak: step 5 builds on the payment
 and settlement fuzzers, steps 6 to 9 on the shipment ones.
 
-Known from steps 1 and 2:
+Known from steps 1 to 3:
 
 - `Wiring` in `tests/payments/support.py` draws `refunds` and `partial_refunds`; the
   fake's `refund` operation takes the call faults and `balance_short`. A pending refund
   ends only by `POST A/refunds/{id}/release`, which step 4's sandbox page needs; the
   seed's accounts all refund at once until then.
-- Step 3: the fake's settlement cut leaves refunds out. The line of an attempt that is
-  `captured_again` is still the exception `not_captured` (`ENDED_OTHERWISE` in
-  `mor.settlement.store`, and `check_settlement_drained`), and `payment_captured_again`
-  already wakes `settlement_line_book`. A `refund_returned` line on a poll account
-  appends `refund_events_wanted`: that is how a late failure is learned there (R §3).
-  Route `refund_succeeded` and `refund_failed`, which nothing consumes yet, to the
-  lines that wait.
 - Step 4: `mor.refunds.requests.request_refund` returns `NotRefundable` with its reason
   for the API to answer with, and needs an idempotency key of the merchant's around it.
   `request_refund` and `try_again` leave `vulture_whitelist.py` then.
+- Step 4: nothing reads a credit note back yet. `credit_note` holds no seller or
+  buyer: the page takes them from the invoice it names. `invoice_for_order` and
+  `mor.web.invoice_html` are the pattern. The staff page of an account shows a
+  settlement exception by its kind, `not_refunded` included, but no waiting line.
+- The refund tests share `tests/refunds/support.py`. The fake cuts no batch under
+  `SMALLEST_PAYOUT_MINOR`, so a test that refunds much needs a second payment.
 - Step 5: the refunds' functions are in `UNFUZZED` in `tests/test_coverage_ledger.py`,
   a list that goes with that step. No fuzzer makes a capture after an end; a test does
   it with `pay_after_a_decline`.
+- Step 5: `check_invoice_numbers` reads the numbers of `invoice` alone, so the series
+  `CN` needs `credit_note` there. `check_settlement_drained` takes a refund's clean
+  line as booked; a dashboard refund's is `unknown_reference`. Two tries that both
+  paid is the case that needs `refund_try_ended`.
+- A second capture whose line came before its news keeps the exception
+  `not_captured`, and its fee stays in `psp_clearing`.
 - Step 8 adds `refund.return_id`.
 - Step 11: `request_refund` holds the attempt's lock where the check for an open
   dispute goes.
@@ -93,6 +99,8 @@ Done.
 Tier: heavy — money and a gapless series.
 
 R §5 (settlement) and §6. The fake cuts refund rows.
+
+Done.
 
 ### 4. Refunds through the API and the pages
 
