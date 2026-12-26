@@ -45,6 +45,8 @@ holds what is particular to merchant-of-record, and wins where the two differ.
     (`src/mor/dev_vendors/`), each called through its port's
     `dev_client.py` (§6). A fake answers in JSON through
     `mor.dev_vendors.answers.json_answer`, which takes only a `Struct`.
+  - What a merchant pays, bears or is paid is also a term in
+    `docs/merchant-contract.md`: a change to one changes both.
   - We pay every carrier bill; a person attributes each difference to us
     or to the merchant by cause (§9).
 - Local databases `mor_dev` and `mor_sandbox` on the system's PostgreSQL 18

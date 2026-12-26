@@ -127,6 +127,9 @@ Slices of their own, placed when needed:
   registrations, launch.
 - `plan-logistics-next.md`: the carrier-sourcing worklist.
 
+**For the contracts**: `merchant-contract.md`, every decision a merchant's contract
+has to allow, what is recommended and what is open.
+
 **Research** (dated desk research, not decisions):
 `research-logistics.md` and `research-product-compliance.md` with their
 sources in `research/`, and their summaries `logistics.html` and
