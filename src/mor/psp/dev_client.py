@@ -11,8 +11,8 @@ How a call ends:
 - connection refused or no such host: `Unavailable`, it never left;
 - a timeout (bounded by the account's timeout), a dropped connection or a
   5xx: `OutcomeUnknown`;
-- a documented refusal (402 declined, 409 not capturable or already
-  final): its record;
+- a documented refusal (402 declined, 409 not capturable, already final or
+  not refundable): its record;
 - anything else it does not document: `UndecodableBody`.
 """
 
@@ -26,7 +26,14 @@ import httpx2
 import msgspec
 
 from mor.dates import AwareDatetime, parse_instant, to_utc
-from mor.ids import PspEventId, PspIdempotencyKey, PspLineId, PspPaymentId, PspPayoutId
+from mor.ids import (
+    PspEventId,
+    PspIdempotencyKey,
+    PspLineId,
+    PspPaymentId,
+    PspPayoutId,
+    PspRefundId,
+)
 from mor.money.amount import Money
 from mor.money.currency import Currency, exponent
 from mor.psp.port import (
@@ -39,8 +46,10 @@ from mor.psp.port import (
     CreateResult,
     Declined,
     FetchResult,
+    FindRefundsResult,
     FindResult,
     Found,
+    FoundRefunds,
     LinesPage,
     LinesResult,
     LineType,
@@ -51,9 +60,18 @@ from mor.psp.port import (
     PayoutObject,
     PayoutResult,
     ProviderPayment,
+    ProviderRefund,
     PspAccount,
     PspEvent,
     PspEventKind,
+    RefundEvent,
+    RefundEventKind,
+    RefundNotice,
+    RefundRefusal,
+    RefundRefused,
+    RefundRequest,
+    RefundResult,
+    RefundStatus,
     SettledLine,
     SettlementDocument,
     SettlementFile,
@@ -103,24 +121,59 @@ class _Refusal(msgspec.Struct, frozen=True):
     payment: _Payment | None = None
 
 
+class _Refund(msgspec.Struct, frozen=True, kw_only=True):
+    id: PspRefundId
+    payment_id: PspPaymentId
+    reference: str
+    amount_minor: int
+    currency: str
+    status: RefundStatus
+    failure: str | None = None
+
+
+class _RefundAnswer(msgspec.Struct, frozen=True):
+    refund: _Refund
+
+
+class _Refunds(msgspec.Struct, frozen=True):
+    refunds: list[_Refund]
+
+
+class _RefundRefusal(msgspec.Struct, frozen=True):
+    error: RefundRefusal
+
+
 class _Event(msgspec.Struct, frozen=True, kw_only=True):
+    """News of a payment, or of the refund it names."""
+
     id: str
     payment_id: PspPaymentId
     reference: str
-    kind: PspEventKind
+    kind: Literal[
+        "authorised",
+        "captured",
+        "declined",
+        "expired",
+        "cancelled",
+        "refund_succeeded",
+        "refund_failed",
+    ]
     amount_minor: int
     currency: str
     occurred_at: AwareDatetime
+    refund_id: PspRefundId | None = None
+    failure: str | None = None
 
 
 class _Events(msgspec.Struct, frozen=True):
     events: list[_Event]
 
 
-class _Thin(msgspec.Struct, frozen=True):
+class _Thin(msgspec.Struct, frozen=True, kw_only=True):
     id: str
     payment_id: PspPaymentId
     reference: str
+    refund_id: PspRefundId | None = None
 
 
 def card_fields(origin: str) -> CardFields:
@@ -355,39 +408,145 @@ async def fetch_events(
     return Page(sent.content)
 
 
+def _provider_refund(raw: _Refund) -> ProviderRefund | UndecodableBody:
+    amount = from_provider_amount(raw.amount_minor, raw.currency)
+    if isinstance(amount, UndecodableBody):
+        return amount
+    return ProviderRefund(
+        provider_refund_id=raw.id,
+        provider_payment_id=raw.payment_id,
+        reference=raw.reference,
+        amount=amount,
+        status=raw.status,
+        failure=raw.failure,
+    )
+
+
+async def create_refund(
+    http: httpx2.AsyncClient, account: PspAccount, request: RefundRequest
+) -> RefundResult:
+    sent = await _send(
+        http,
+        account,
+        "POST",
+        "/refunds",
+        {
+            "payment_id": request.provider_payment_id,
+            "reference": request.reference,
+            "amount_minor": to_provider_amount(request.amount),
+        },
+        key=request.idempotency_key,
+    )
+    if not isinstance(sent, httpx2.Response):
+        return sent
+    if sent.status_code >= 500:
+        return OutcomeUnknown(f"status {sent.status_code}")
+    try:
+        if sent.status_code == 409:
+            refusal = msgspec.json.decode(sent.content, type=_RefundRefusal)
+            return RefundRefused(refusal.error)
+        if sent.status_code not in (200, 201):
+            return UndecodableBody(f"status {sent.status_code}")
+        answer = msgspec.json.decode(sent.content, type=_RefundAnswer)
+    except msgspec.DecodeError as error:
+        return UndecodableBody(str(error))
+    return _provider_refund(answer.refund)
+
+
+async def find_refunds(
+    http: httpx2.AsyncClient, account: PspAccount, reference: str
+) -> FindRefundsResult:
+    sent = await _get(http, account, "/refunds", {"reference": reference})
+    if not isinstance(sent, httpx2.Response):
+        return sent
+    try:
+        answer = msgspec.json.decode(sent.content, type=_Refunds)
+    except msgspec.DecodeError as error:
+        return UndecodableBody(str(error))
+    found: list[ProviderRefund] = []
+    for raw in answer.refunds:
+        refund = _provider_refund(raw)
+        if isinstance(refund, UndecodableBody):
+            return refund
+        found.append(refund)
+    return FoundRefunds(tuple(found))
+
+
+async def fetch_refund_events(
+    http: httpx2.AsyncClient, account: PspAccount, provider_refund_id: PspRefundId
+) -> FetchResult:
+    """One refund with all its events, raw, as `fetch_events` for a payment."""
+    sent = await _send(http, account, "GET", f"/refunds/{provider_refund_id}")
+    if not isinstance(sent, httpx2.Response):
+        return sent
+    if sent.status_code != 200:
+        return OutcomeUnknown(f"status {sent.status_code}")
+    return Page(sent.content)
+
+
 def verify_webhook(account: PspAccount, body: bytes, signature: str | None) -> bool:
     return hmac_sha256_signed(account.webhook_secret, body, signature)
 
 
-def decode_events(body: bytes) -> tuple[PspEvent, ...] | UndecodableBody:
+def _news(raw: _Event) -> PspEvent | RefundEvent | UndecodableBody:
+    """A refund's kinds name their refund, and a payment's name none."""
+    amount = from_provider_amount(raw.amount_minor, raw.currency)
+    if isinstance(amount, UndecodableBody):
+        return amount
+    match raw.kind:
+        case "authorised" | "captured" | "declined" | "expired" | "cancelled":
+            if raw.refund_id is not None:
+                return UndecodableBody(f"{raw.kind} of refund {raw.refund_id!r}")
+            return PspEvent(
+                vendor_event_id=PspEventId(raw.id),
+                provider_payment_id=raw.payment_id,
+                reference=raw.reference,
+                kind=PspEventKind(raw.kind),
+                amount=amount,
+                occurred_at=to_utc(raw.occurred_at),
+            )
+        case "refund_succeeded":
+            kind = RefundEventKind.SUCCEEDED
+        case "refund_failed":
+            kind = RefundEventKind.FAILED
+    if raw.refund_id is None:
+        return UndecodableBody(f"{raw.kind} of no refund")
+    return RefundEvent(
+        vendor_event_id=PspEventId(raw.id),
+        provider_refund_id=raw.refund_id,
+        provider_payment_id=raw.payment_id,
+        reference=raw.reference,
+        kind=kind,
+        amount=amount,
+        failure=raw.failure,
+        occurred_at=to_utc(raw.occurred_at),
+    )
+
+
+def decode_events(
+    body: bytes,
+) -> tuple[PspEvent | RefundEvent, ...] | UndecodableBody:
     """A fat webhook and a fetched page both carry `events`."""
     try:
         decoded = msgspec.json.decode(body, type=_Events)
     except msgspec.DecodeError as error:
         return UndecodableBody(str(error))
-    events: list[PspEvent] = []
+    events: list[PspEvent | RefundEvent] = []
     for raw in decoded.events:
-        amount = from_provider_amount(raw.amount_minor, raw.currency)
-        if isinstance(amount, UndecodableBody):
-            return amount
-        events.append(
-            PspEvent(
-                vendor_event_id=PspEventId(raw.id),
-                provider_payment_id=raw.payment_id,
-                reference=raw.reference,
-                kind=raw.kind,
-                amount=amount,
-                occurred_at=to_utc(raw.occurred_at),
-            )
-        )
+        event = _news(raw)
+        if isinstance(event, UndecodableBody):
+            return event
+        events.append(event)
     return tuple(events)
 
 
-def decode_thin_webhook(body: bytes) -> ThinNotice | UndecodableBody:
+def decode_thin_webhook(body: bytes) -> ThinNotice | RefundNotice | UndecodableBody:
     try:
         thin = msgspec.json.decode(body, type=_Thin)
     except msgspec.DecodeError as error:
         return UndecodableBody(str(error))
+    if thin.refund_id is not None:
+        return RefundNotice(PspEventId(thin.id), thin.refund_id, thin.reference)
     return ThinNotice(PspEventId(thin.id), thin.reference)
 
 

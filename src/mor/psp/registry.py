@@ -7,7 +7,13 @@ from typing import Literal
 import httpx2
 
 from mor.config import Environment, Settings
-from mor.ids import PspIdempotencyKey, PspLineId, PspPaymentId, PspPayoutId
+from mor.ids import (
+    PspIdempotencyKey,
+    PspLineId,
+    PspPaymentId,
+    PspPayoutId,
+    PspRefundId,
+)
 from mor.money.amount import Money
 from mor.provider_accounts import ProviderAccountKind, allowed, require_allowed
 from mor.psp import dev_client
@@ -17,6 +23,7 @@ from mor.psp.port import (
     CardFields,
     CreateResult,
     FetchResult,
+    FindRefundsResult,
     FindResult,
     InboundMode,
     LinesResult,
@@ -25,6 +32,10 @@ from mor.psp.port import (
     PspAccount,
     PspEvent,
     PspProvider,
+    RefundEvent,
+    RefundNotice,
+    RefundRequest,
+    RefundResult,
     SettlementDocument,
     SettlementFileResult,
     SettlementListResult,
@@ -123,6 +134,45 @@ async def fetch_events(
             return await dev_client.fetch_events(http, account, provider_payment_id)
 
 
+async def create_refund(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    account: PspAccount,
+    request: RefundRequest,
+) -> RefundResult:
+    """What a lost answer means is the account's `refund_guard` to say."""
+    _check(environment, account)
+    match account.provider:
+        case PspProvider.FAKE:
+            return await dev_client.create_refund(http, account, request)
+
+
+async def find_refunds(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    account: PspAccount,
+    reference: str,
+) -> FindRefundsResult:
+    _check(environment, account)
+    match account.provider:
+        case PspProvider.FAKE:
+            return await dev_client.find_refunds(http, account, reference)
+
+
+async def fetch_refund_events(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    account: PspAccount,
+    provider_refund_id: PspRefundId,
+) -> FetchResult:
+    _check(environment, account)
+    match account.provider:
+        case PspProvider.FAKE:
+            return await dev_client.fetch_refund_events(
+                http, account, provider_refund_id
+            )
+
+
 def signature_header(account: PspAccount) -> str:
     match account.provider:
         case PspProvider.FAKE:
@@ -137,7 +187,7 @@ def verify_webhook(account: PspAccount, body: bytes, signature: str | None) -> b
 
 def decode_events(
     account: PspAccount, body: bytes
-) -> tuple[PspEvent, ...] | UndecodableBody:
+) -> tuple[PspEvent | RefundEvent, ...] | UndecodableBody:
     match account.provider:
         case PspProvider.FAKE:
             return dev_client.decode_events(body)
@@ -145,7 +195,7 @@ def decode_events(
 
 def decode_thin_webhook(
     account: PspAccount, body: bytes
-) -> ThinNotice | UndecodableBody:
+) -> ThinNotice | RefundNotice | UndecodableBody:
     match account.provider:
         case PspProvider.FAKE:
             return dev_client.decode_thin_webhook(body)

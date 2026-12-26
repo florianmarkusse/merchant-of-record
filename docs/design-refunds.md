@@ -1,6 +1,7 @@
 # Refunds, cancelling and returns (slice 8a to 8c)
 
-Status: decided, not built yet; the steps are in `plan-refunds-disputes.md`.
+Status: decided; built so far are the fake PSP's refunds and the port (§3, §10), the
+rest by the steps in `plan-refunds-disputes.md`.
 Disputes are in `design-disputes.md`.
 
 ## 1. What this covers
@@ -59,7 +60,14 @@ failed | needs_person ─ a person tries again ─▶ requested
 - **Try again** is the next `refund_request`, with a new key. After a lost answer
   the person first checks at the PSP: it may have paid already.
 - **The duplicate guard** is `refund_guard` on the account, `vendor_constraint` or
-  `none`, never `compensable`. The reference we send is the refund's id.
+  `none`, never `compensable`. The reference we send is the refund's id, the same on
+  every try, so a lookup gives one refund for each try, oldest first.
+- **The port** (`mor.psp.port`): `create_refund` answers with the refund (`pending`,
+  `succeeded` or `failed`, a failure in the PSP's words) or with a refusal: not
+  captured, more than is left, or a part where only the whole goes back.
+  `find_refunds` is the lookup, `fetch_refund_events` the poll. A refund's events are
+  records of their own and carry the PSP's refund id. A failure is one kind of event,
+  before a success and after it: the state it meets tells which.
 - `psp_refund_create` (effect) makes the call. News comes by the account's status
   mode, through the PSP inbox, as for payments. The transition table is pure and
   total. An event for a refund we do not have, such as one made on the PSP's own
@@ -233,8 +241,9 @@ requested ─▶ approved ─▶ label_issued ─▶ in_transit ─▶ received
 ## 10. The fakes
 
 - PSP: refunds that answer at once or `pending`, partial or whole only, under both
-  guards; a success that fails later, a balance too short, a refund made on its
-  dashboard, the usual call faults; refund rows in the settlement cut.
+  guards; a success that fails later, a balance too short (a card's refund waits, a
+  QR's fails), a refund made on its dashboard, which has the PSP's own reference, the
+  usual call faults; refund rows in the settlement cut.
 - Carrier: `NotCancellable`, an account without cancelling, returns from a
   buyer's country, a parcel destroyed.
 

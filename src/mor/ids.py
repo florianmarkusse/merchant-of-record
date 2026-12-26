@@ -132,6 +132,7 @@ PublicShipmentId = NewType("PublicShipmentId", str)  # `shp_…`
 
 # The PSP's ids for what it reports
 PspPaymentId = NewType("PspPaymentId", str)
+PspRefundId = NewType("PspRefundId", str)
 PspPayoutId = NewType("PspPayoutId", str)
 PspLineId = NewType("PspLineId", str)
 PspEventId = NewType("PspEventId", str)

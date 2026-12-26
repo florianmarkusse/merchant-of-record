@@ -20,6 +20,7 @@ from mor.ids import (
     PspLineId,
     PspPaymentId,
     PspPayoutId,
+    PspRefundId,
 )
 from mor.messaging.guard import DuplicateGuard
 from mor.money.amount import Money
@@ -94,6 +95,7 @@ class PspAccount:
     capture_mode: CaptureMode
     create_guard: DuplicateGuard
     capture_guard: DuplicateGuard
+    refund_guard: DuplicateGuard
     methods: tuple[PaymentMethod, ...]
     poll_interval: timedelta
     webhook_secret: str
@@ -198,6 +200,61 @@ type CancelResult = ProviderPayment | AlreadyFinal | CallFailure
 type FetchResult = Page | Unavailable | OutcomeUnknown
 
 
+# --- refunds (docs/design-refunds.md §3) ---------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class RefundRequest:
+    reference: str  # our refund id, the same on every try of it
+    provider_payment_id: PspPaymentId
+    amount: Money
+    idempotency_key: PspIdempotencyKey
+
+
+class RefundStatus(StrEnum):
+    """A refund at the PSP. `succeeded` is not the end: the money can still
+    come back, days later, and it is `failed` then."""
+
+    PENDING = "pending"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True, kw_only=True)
+class ProviderRefund:
+    provider_refund_id: PspRefundId
+    provider_payment_id: PspPaymentId
+    reference: str
+    amount: Money
+    status: RefundStatus
+    failure: str | None  # the PSP's word for it, on a failed one
+
+
+class RefundRefusal(StrEnum):
+    NOT_CAPTURED = "not_captured"
+    AMOUNT_TOO_LARGE = "amount_too_large"  # more than is left of the capture
+    PARTIAL_NOT_SUPPORTED = "partial_not_supported"  # whole or not at all
+
+
+@dataclass(frozen=True)
+class RefundRefused:
+    """A documented refusal: the PSP made no refund."""
+
+    reason: RefundRefusal
+
+
+@dataclass(frozen=True)
+class FoundRefunds:
+    """Every refund under one reference of ours, oldest first: a refund tried
+    again has one for each try."""
+
+    refunds: tuple[ProviderRefund, ...]
+
+
+type RefundResult = ProviderRefund | RefundRefused | CallFailure
+type FindRefundsResult = FoundRefunds | CallFailure
+
+
 class PspEventKind(StrEnum):
     """Matches the `psp_event_kind` enum type: what a PSP event says
     happened to a payment."""
@@ -225,6 +282,36 @@ class ThinNotice:
     event it announces."""
 
     vendor_event_id: PspEventId
+    reference: str
+
+
+class RefundEventKind(StrEnum):
+    """What a PSP event says happened to a refund. A failure is the same
+    news before a success and after it; where the refund stood tells which."""
+
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True, kw_only=True)
+class RefundEvent:
+    vendor_event_id: PspEventId
+    provider_refund_id: PspRefundId
+    provider_payment_id: PspPaymentId
+    reference: str
+    kind: RefundEventKind
+    amount: Money
+    failure: str | None
+    occurred_at: datetime
+
+
+@dataclass(frozen=True)
+class RefundNotice:
+    """A thin webhook about a refund: its news is on the refund, not on the
+    payment."""
+
+    vendor_event_id: PspEventId
+    provider_refund_id: PspRefundId
     reference: str
 
 

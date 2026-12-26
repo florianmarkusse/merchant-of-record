@@ -10,6 +10,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Literal
 
 import httpx2
 from messaging_kit.outcome import Failed
@@ -105,6 +106,8 @@ class Wiring:
     capture_mode: CaptureMode
     guard: DuplicateGuard
     settlement_mode: SettlementMode = SettlementMode.FILE
+    refunds: Literal["at_once", "pending"] = "at_once"
+    partial_refunds: bool = True
 
 
 @dataclass(frozen=True)
@@ -162,6 +165,8 @@ async def make_shop(
                 if pushes
                 else None
             ),
+            "refunds": wiring.refunds,
+            "partial_refunds": wiring.partial_refunds,
         },
     )
     assert response.status_code == 204, response.text

@@ -8,7 +8,9 @@
         a settlement report or page becomes its batch and lines
         (mor.settlement.store, docs/design-payments.md §7); an event or notice
         whose reference names no payment of the account is a
-        psp_event_unmatched row for a person, once by the PSP's event id
+        psp_event_unmatched row for a person, once by the PSP's event id, and
+        so is every one about a refund: we make none yet
+        (docs/plan-refunds-disputes.md, step 2)
     payment_event_apply (per attempt): the event once, by the PSP's id,
         through the transition table
 
@@ -27,7 +29,14 @@ from postgresql_kit.rows import has_row, one_row
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection
-from mor.ids import ActorId, PspAccountId, PspEventId, PspInboxId, new_uuid7
+from mor.ids import (
+    ActorId,
+    PaymentAttemptId,
+    PspAccountId,
+    PspEventId,
+    PspInboxId,
+    new_uuid7,
+)
 from mor.messaging.facts import (
     PaymentEventsWantedV1,
     PspEventReceivedV1,
@@ -42,6 +51,8 @@ from mor.psp import registry
 from mor.psp.accounts import read_psp_account
 from mor.psp.port import (
     InboundMode,
+    RefundEvent,
+    RefundNotice,
 )
 from mor.settlement.store import record_document
 from mor.vendor_failures import UndecodableBody
@@ -155,7 +166,9 @@ async def decode_inbox(
         notice = registry.decode_thin_webhook(account, body)
         if isinstance(notice, UndecodableBody):
             raise UndecodableInbox(UndecodableKind.PSP_NOTICE, inbox_id, notice.detail)
-        attempt_id = await attempt_of_account(conn, account_id, notice.reference)
+        attempt_id: PaymentAttemptId | None = None
+        if not isinstance(notice, RefundNotice):
+            attempt_id = await attempt_of_account(conn, account_id, notice.reference)
         if attempt_id is None:
             await _unmatched(
                 conn,
@@ -179,6 +192,11 @@ async def decode_inbox(
     if isinstance(events, UndecodableBody):
         raise UndecodableInbox(UndecodableKind.PSP_EVENTS, inbox_id, events.detail)
     for event in events:
+        if isinstance(event, RefundEvent):
+            await _unmatched(
+                conn, account_id, event.vendor_event_id, event.reference, inbox_id, now
+            )
+            continue
         attempt_id = await attempt_of_account(conn, account_id, event.reference)
         if attempt_id is None:
             await _unmatched(
@@ -212,7 +230,7 @@ async def _unmatched(
     inbox_id: PspInboxId,
     now: datetime,
 ) -> None:
-    """An event naming no payment of the account, once by its id: the same
+    """An event naming no payment or refund of ours, once by its id: the same
     event in a later page or a resent webhook adds nothing."""
     await conn.execute(
         """

@@ -53,6 +53,14 @@ _.subtract  # money.amount
 _.divide  # money.rounding
 _.retired  # db.enums: labels tests/db/test_schema.py holds the types to
 
+# Called by tests only until the refund's own steps are built
+# (docs/plan-refunds-disputes.md, step 2): these lines go with that step.
+_.create_refund  # psp.registry
+_.find_refunds
+_.fetch_refund_events
+_.AMOUNT_TOO_LARGE  # psp.port RefundRefusal: the PSP sends them
+_.PARTIAL_NOT_SUPPORTED
+
 # Fields of Candidate (mor.messaging.delivery) satisfying
 # messaging_kit.postgresql_sql.DeliveryCandidate: populated by psycopg's
 # class_row and read by messaging_kit.postgresql_sql.lock_name.

@@ -44,7 +44,7 @@ Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
 
 8. Refunds, cancelling, returns and disputes: designed
-   (`design-refunds.md`, `design-disputes.md`), built by
+   (`design-refunds.md`, `design-disputes.md`), being built by
    `plan-refunds-disputes.md`.
 9. Payout release and payout runs against the fake rail
    (`design-psp-integration.md` §7).

@@ -6,7 +6,9 @@ A made-up acquirer API, with PSP-side accounts as a path segment
 
     POST A/setup                 {"capture": sale|authorise_capture, "keyed",
                                   "webhook_url"?, "webhook_secret"?,
-                                  "webhook_payload"?: full|thin}
+                                  "webhook_payload"?: full|thin,
+                                  "refunds"?: at_once|pending,
+                                  "partial_refunds"?: bool}
                                  what a merchant sets on the PSP's dashboard
     POST A/payments              {"reference", "amount_minor", "currency",
                                   "method": card|qr, "return_url"}
@@ -24,6 +26,22 @@ A made-up acquirer API, with PSP-side accounts as a path segment
                                   "push"?: once|twice|bad_signature}
                                  what the buyer does on the hosted page or
                                  the phone does with the QR
+    POST A/refunds               {"payment_id", "reference", "amount_minor"},
+                                 Idempotency-Key as for a payment
+         201 {"refund"}          succeeded, or pending where the account
+                                 says so; with `balance_short` scripted a
+                                 card's refund waits and a QR's fails at once,
+                                 as at Stripe (docs/design-refunds.md §2)
+         409 {"error": "not_captured" | "amount_too_large" |
+              "partial_not_supported"}      no refund was made
+    GET  A/refunds?reference=…   {"refunds": [...]} (lookup)
+    GET  A/refunds/{id}          {"refund", "events": [...]} (poll, thin)
+    POST A/refunds/{id}/release  {"outcome": succeeded|failed, "push"?}
+                                 what the buyer's bank says: a pending refund
+                                 ends, or one that succeeded fails after all
+    POST A/payments/{id}/dashboard-refund   {"amount_minor"}: a person
+                                 refunds on the PSP's dashboard, under a
+                                 reference that is not ours
     POST A/events/redeliver      {"all"?}: push failed webhooks again, or
                                  every event again (old ones after new)
     GET  /_fake/psp/pay/{id}     the hosted page: approve, decline, or leave
@@ -59,7 +77,8 @@ A made-up acquirer API, with PSP-side accounts as a path segment
 Amounts are in the PSP's own minor units, ISO 4217's (IDR has 2 here),
 so our client converts. Events are released by a call, never by a timer.
 Its state is its own (schema `fake_vendor`, its own connections), as a
-third party's would be; `psp_fake_charge` counts the money it moved.
+third party's would be; `psp_fake_charge` counts the money it took, and
+`psp_fake_refund` holds what it gave back.
 """
 
 import csv
@@ -71,7 +90,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import parse_qsl
 
 import httpx2
@@ -94,7 +113,14 @@ from html_builder import (
     title,
 )
 from postgresql_kit.connection import Connect, transaction
-from postgresql_kit.rows import fetch_all, has_row, maybe_value, one_value
+from postgresql_kit.rows import (
+    fetch_all,
+    fetch_one,
+    has_row,
+    maybe_value,
+    one_row,
+    one_value,
+)
 from psycopg.rows import class_row
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -116,9 +142,26 @@ type Capture = Literal["sale", "authorise_capture"]
 type Status = Literal[
     "requires_action", "authorised", "captured", "declined", "expired", "cancelled"
 ]
-type EventKind = Literal["authorised", "captured", "declined", "expired", "cancelled"]
-type Operation = Literal["create", "capture", "cancel", "get", "settlements"]
-type Fault = Literal["fail_500", "fail_500_after_work", "timeout_after_work", "decline"]
+type EventKind = Literal[
+    "authorised",
+    "captured",
+    "declined",
+    "expired",
+    "cancelled",
+    "refund_succeeded",
+    "refund_failed",
+]
+type RefundAnswering = Literal["at_once", "pending"]
+type RefundStatus = Literal["pending", "succeeded", "failed"]
+type RefundOutcome = Literal["succeeded", "failed"]
+type Operation = Literal["create", "capture", "cancel", "refund", "get", "settlements"]
+type Fault = Literal[
+    "fail_500",
+    "fail_500_after_work",
+    "timeout_after_work",
+    "decline",  # of a create
+    "balance_short",  # of a refund: more than the PSP holds for us
+]
 type Outcome = Literal["paid", "declined", "expired"]
 type PushHow = Literal["once", "twice", "bad_signature"]
 type Push = Literal["not_subscribed", "delivered", "failed"]
@@ -169,7 +212,10 @@ FAULTS: tuple[Fault, ...] = (
     "fail_500_after_work",
     "timeout_after_work",
     "decline",
+    "balance_short",
 )
+BALANCE_SHORT = "insufficient_balance"
+BANK_REFUSED = "refused_by_the_buyers_bank"
 SIGNATURE_HEADER = "Psp-Signature"
 QR_LIFETIME = timedelta(minutes=15)
 
@@ -180,6 +226,8 @@ class SetupBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only
     webhook_url: str | None = None
     webhook_secret: str | None = None
     webhook_payload: Literal["full", "thin"] | None = None
+    refunds: RefundAnswering = "at_once"
+    partial_refunds: bool = True
 
 
 class PaymentBody(
@@ -198,6 +246,21 @@ class CaptureBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 class ReleaseBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     outcome: Outcome
+    push: PushHow = "once"
+
+
+class RefundBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    payment_id: str
+    reference: str
+    amount_minor: Annotated[int, msgspec.Meta(gt=0)]
+
+
+class DashboardRefundBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    amount_minor: Annotated[int, msgspec.Meta(gt=0)]
+
+
+class RefundReleaseBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    outcome: RefundOutcome
     push: PushHow = "once"
 
 
@@ -236,27 +299,41 @@ class Payment(msgspec.Struct, frozen=True, kw_only=True):
     action: Action | None
 
 
-class Event(msgspec.Struct, frozen=True, kw_only=True):
+class Refund(msgspec.Struct, frozen=True, kw_only=True):
     id: str
     payment_id: str
     reference: str
+    amount_minor: int
+    currency: str
+    status: RefundStatus
+    failure: str | None
+
+
+class Event(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+    id: str
+    payment_id: str
+    reference: str  # the refund's own on a refund's news
     kind: EventKind
     amount_minor: int
     currency: str
     occurred_at: datetime
+    refund_id: str | None = None
+    failure: str | None = None
 
 
 class FullWebhook(msgspec.Struct, frozen=True):
     events: list[Event]
 
 
-class ThinWebhook(msgspec.Struct, frozen=True):
-    """Only "this payment has news", with the id of the event behind it, so
-    two notices are never the same bytes while a resend of one is."""
+class ThinWebhook(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+    """Only "this payment (or refund) has news", with the id of the event
+    behind it, so two notices are never the same bytes while a resend of one
+    is."""
 
     id: str
     payment_id: str
     reference: str
+    refund_id: str | None = None
 
 
 class PaymentAnswer(msgspec.Struct, frozen=True):
@@ -269,6 +346,19 @@ class PaymentsAnswer(msgspec.Struct, frozen=True):
 
 class PollAnswer(msgspec.Struct, frozen=True):
     payment: Payment
+    events: list[Event]
+
+
+class RefundAnswer(msgspec.Struct, frozen=True):
+    refund: Refund
+
+
+class RefundsAnswer(msgspec.Struct, frozen=True):
+    refunds: list[Refund]
+
+
+class RefundPollAnswer(msgspec.Struct, frozen=True):
+    refund: Refund
     events: list[Event]
 
 
@@ -407,8 +497,13 @@ class _PaymentRow:
 
 
 EVENT_COLUMNS = (
-    "v.id, v.payment_id, p.reference, v.kind::text AS kind, v.amount_minor, "
-    "p.currency, v.occurred_at"
+    "v.id, v.payment_id, coalesce(r.reference, p.reference) AS reference, "
+    "v.kind::text AS kind, v.amount_minor, p.currency, v.occurred_at, "
+    "v.refund_id, v.failure"
+)
+EVENT_TABLES = (
+    "psp_fake_event v JOIN psp_fake_payment p ON p.id = v.payment_id "
+    "LEFT JOIN psp_fake_refund r ON r.id = v.refund_id"
 )
 
 
@@ -421,6 +516,8 @@ class _EventRow:
     amount_minor: int
     currency: str
     occurred_at: datetime
+    refund_id: str | None
+    failure: str | None
 
 
 def _payment(row: _PaymentRow, base: str) -> Payment:
@@ -493,12 +590,14 @@ async def _lock_payment(
 
 
 async def _events(conn: FakeConnection, payment_id: str) -> list[Event]:
+    """The payment's own news; a refund's is on the refund."""
     rows = await fetch_all(
         conn,
         f"""
         SELECT {EVENT_COLUMNS}
-        FROM psp_fake_event v JOIN psp_fake_payment p ON p.id = v.payment_id
-        WHERE v.payment_id = %(payment_id)s ORDER BY v.seq
+        FROM {EVENT_TABLES}
+        WHERE v.payment_id = %(payment_id)s AND v.refund_id IS NULL
+        ORDER BY v.seq
         """,
         {"payment_id": payment_id},
         _EventRow,
@@ -518,12 +617,22 @@ def _event(row: _EventRow) -> Event:
         amount_minor=row.amount_minor,
         currency=row.currency,
         occurred_at=row.occurred_at,
+        refund_id=row.refund_id,
+        failure=row.failure,
     )
 
 
 def _event_kind(text: str) -> EventKind:
     match text:
-        case "authorised" | "captured" | "declined" | "expired" | "cancelled":
+        case (
+            "authorised"
+            | "captured"
+            | "declined"
+            | "expired"
+            | "cancelled"
+            | "refund_succeeded"
+            | "refund_failed"
+        ):
             return text
         case _:
             raise AssertionError(f"unknown event kind {text!r}")
@@ -605,7 +714,12 @@ async def _push(
 ) -> Push:
     if webhook.thin:
         payload = msgspec.json.encode(
-            ThinWebhook(event.id, event.payment_id, event.reference)
+            ThinWebhook(
+                id=event.id,
+                payment_id=event.payment_id,
+                reference=event.reference,
+                refund_id=event.refund_id,
+            )
         )
     else:
         payload = msgspec.json.encode(FullWebhook([event]))
@@ -648,26 +762,33 @@ async def _record_event(
         currency=psp_payment.currency,
         occurred_at=clock(),
     )
+    await _store_event(conn, account, event)
+    return event
+
+
+async def _store_event(conn: FakeConnection, account: str, event: Event) -> None:
     webhook = await _webhook(conn, account)
     # `failed` until pushed, so a crash before the push leaves it to a
     # redelivery.
     await conn.execute(
         """
         INSERT INTO psp_fake_event
-          (id, payment_id, kind, amount_minor, occurred_at, push)
+          (id, payment_id, kind, amount_minor, occurred_at, push, refund_id,
+           failure)
         VALUES (%(id)s, %(payment_id)s, %(kind)s, %(amount_minor)s,
-                %(occurred_at)s, %(push)s)
+                %(occurred_at)s, %(push)s, %(refund_id)s, %(failure)s)
         """,
         {
             "id": event.id,
-            "payment_id": psp_payment.id,
-            "kind": kind,
+            "payment_id": event.payment_id,
+            "kind": event.kind,
             "amount_minor": event.amount_minor,
             "occurred_at": event.occurred_at,
             "push": "not_subscribed" if webhook is None else "failed",
+            "refund_id": event.refund_id,
+            "failure": event.failure,
         },
     )
-    return event
 
 
 async def _push_event(
@@ -736,14 +857,17 @@ async def handle_setup(
             """
             INSERT INTO psp_fake_account
               (name, capture, keyed, webhook_url, webhook_secret,
-               webhook_payload)
+               webhook_payload, refunds, partial_refunds)
             VALUES (%(account)s, %(capture)s, %(keyed)s, %(webhook_url)s,
-                    %(webhook_secret)s, %(webhook_payload)s)
+                    %(webhook_secret)s, %(webhook_payload)s, %(refunds)s,
+                    %(partial_refunds)s)
             ON CONFLICT (name) DO UPDATE
             SET capture = excluded.capture, keyed = excluded.keyed,
                 webhook_url = excluded.webhook_url,
                 webhook_secret = excluded.webhook_secret,
-                webhook_payload = excluded.webhook_payload
+                webhook_payload = excluded.webhook_payload,
+                refunds = excluded.refunds,
+                partial_refunds = excluded.partial_refunds
             """,
             {
                 "account": request.path_params["account"],
@@ -752,6 +876,8 @@ async def handle_setup(
                 "webhook_url": asked.webhook_url,
                 "webhook_secret": asked.webhook_secret,
                 "webhook_payload": asked.webhook_payload,
+                "refunds": asked.refunds,
+                "partial_refunds": asked.partial_refunds,
             },
         )
     return Response(status_code=204)
@@ -1046,6 +1172,401 @@ async def handle_release(
     return json_answer(event)
 
 
+REFUND_COLUMNS = (
+    "r.id, r.payment_id, r.reference, r.amount_minor, p.currency, "
+    "r.status::text AS status, r.failure"
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _RefundRow:
+    id: str
+    payment_id: str
+    reference: str
+    amount_minor: int
+    currency: str
+    status: str
+    failure: str | None
+
+
+def _refund(row: _RefundRow) -> Refund:
+    return Refund(
+        id=row.id,
+        payment_id=row.payment_id,
+        reference=row.reference,
+        amount_minor=row.amount_minor,
+        currency=row.currency,
+        status=_refund_status(row.status),
+        failure=row.failure,
+    )
+
+
+def _refund_status(text: str) -> RefundStatus:
+    match text:
+        case "pending" | "succeeded" | "failed":
+            return text
+        case _:
+            raise AssertionError(f"unknown refund status {text!r}")
+
+
+async def _read_refund(
+    conn: FakeConnection, account: str, refund_id: str
+) -> Refund | None:
+    row = await fetch_one(
+        conn,
+        f"""
+        SELECT {REFUND_COLUMNS}
+        FROM psp_fake_refund r JOIN psp_fake_payment p ON p.id = r.payment_id
+        WHERE r.account = %(account)s AND r.id = %(refund_id)s
+        """,
+        {"account": account, "refund_id": refund_id},
+        _RefundRow,
+    )
+    return None if row is None else _refund(row)
+
+
+async def _record_refund_event(
+    conn: FakeConnection, account: str, refund: Refund, clock: Callable[[], datetime]
+) -> Event | None:
+    """How the refund stands now, as news for `_push_event`; None while it
+    waits, which only the answer says."""
+    match refund.status:
+        case "pending":
+            return None
+        case "succeeded":
+            kind: EventKind = "refund_succeeded"
+        case "failed":
+            kind = "refund_failed"
+    event = Event(
+        id=await _new_id(conn, "evt"),
+        payment_id=refund.payment_id,
+        reference=refund.reference,
+        kind=kind,
+        amount_minor=refund.amount_minor,
+        currency=refund.currency,
+        occurred_at=clock(),
+        refund_id=refund.id,
+        failure=refund.failure,
+    )
+    await _store_event(conn, account, event)
+    return event
+
+
+@dataclass(frozen=True)
+class _RefundRules:
+    refunds: str
+    partial_refunds: bool
+
+
+type RefundError = Literal["not_captured", "amount_too_large", "partial_not_supported"]
+
+
+async def _refund_error(
+    conn: FakeConnection,
+    rules: _RefundRules,
+    psp_payment: Payment,
+    amount_minor: int,
+) -> RefundError | None:
+    """Why the PSP makes no refund of a payment the caller locked. What
+    failed counts for nothing: that money is back."""
+    if psp_payment.status != "captured":
+        return "not_captured"
+    given_back = await one_value(
+        conn,
+        """
+        SELECT coalesce(sum(amount_minor), 0)::bigint FROM psp_fake_refund
+        WHERE payment_id = %(payment_id)s AND status <> 'failed'
+        """,
+        {"payment_id": psp_payment.id},
+        int,
+    )
+    if given_back + amount_minor > psp_payment.amount_minor:
+        return "amount_too_large"
+    if not rules.partial_refunds and amount_minor != psp_payment.amount_minor:
+        return "partial_not_supported"
+    return None
+
+
+async def _insert_refund(
+    conn: FakeConnection,
+    account: str,
+    psp_payment: Payment,
+    refund_id: str,
+    reference: str,
+    key: str | None,
+    amount_minor: int,
+    status: RefundStatus,
+    failure: str | None,
+    clock: Callable[[], datetime],
+) -> Refund:
+    await conn.execute(
+        """
+        INSERT INTO psp_fake_refund
+          (id, account, payment_id, reference, idempotency_key, amount_minor,
+           status, failure, created_at)
+        VALUES (%(id)s, %(account)s, %(payment_id)s, %(reference)s, %(key)s,
+                %(amount_minor)s, %(status)s, %(failure)s, %(created_at)s)
+        """,
+        {
+            "id": refund_id,
+            "account": account,
+            "payment_id": psp_payment.id,
+            "reference": reference,
+            "key": key,
+            "amount_minor": amount_minor,
+            "status": status,
+            "failure": failure,
+            "created_at": clock(),
+        },
+    )
+    return Refund(
+        id=refund_id,
+        payment_id=psp_payment.id,
+        reference=reference,
+        amount_minor=amount_minor,
+        currency=psp_payment.currency,
+        status=status,
+        failure=failure,
+    )
+
+
+async def _refund_rules(conn: FakeConnection, account: str) -> _RefundRules:
+    return await one_row(
+        conn,
+        "SELECT refunds::text AS refunds, partial_refunds FROM psp_fake_account"
+        " WHERE name = %(account)s",
+        {"account": account},
+        _RefundRules,
+    )
+
+
+async def handle_refund(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+    clock: Callable[[], datetime],
+    hang: Hang,
+) -> Response:
+    account = request.path_params["account"]
+    try:
+        asked = msgspec.json.decode(await request.body(), type=RefundBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    key = request.headers.get("idempotency-key")
+    async with await open_connection(database_url) as conn:
+        event: Event | None = None
+        async with transaction(conn):
+            known = await _account(conn, account)
+            if known is None:
+                return _error(404, "unknown_account")
+            kept_key = key if known.keyed else None
+            fault = await _take_fault(conn, account, "refund")
+            if fault == "fail_500":
+                return _error(500, "internal_error")
+            # The payment's lock lets one refund of it in at a time: two sent
+            # at once with one key meet here, and the second finds the first.
+            psp_payment = await _lock_payment(
+                conn, account, asked.payment_id, _base(request)
+            )
+            if psp_payment is None:
+                return _error(404, "unknown_payment")
+            seen = await maybe_value(
+                conn,
+                "SELECT id FROM psp_fake_refund"
+                " WHERE account = %(account)s AND idempotency_key = %(key)s",
+                {"account": account, "key": kept_key},
+                str,
+            )
+            if seen is None:
+                rules = await _refund_rules(conn, account)
+                refused = await _refund_error(
+                    conn, rules, psp_payment, asked.amount_minor
+                )
+                if refused is not None:
+                    return _error(409, refused)
+                status: RefundStatus = "succeeded"
+                failure: str | None = None
+                if fault == "balance_short" and psp_payment.method == "qr":
+                    status = "failed"
+                    failure = BALANCE_SHORT
+                elif fault == "balance_short" or rules.refunds == "pending":
+                    status = "pending"
+                refund = await _insert_refund(
+                    conn,
+                    account,
+                    psp_payment,
+                    await _new_id(conn, "rfd"),
+                    asked.reference,
+                    kept_key,
+                    asked.amount_minor,
+                    status,
+                    failure,
+                    clock,
+                )
+                event = await _record_refund_event(conn, account, refund, clock)
+            else:
+                # The refund the key made, as it stands now.
+                replayed = await _read_refund(conn, account, seen)
+                assert replayed is not None
+                refund = replayed
+        if event is not None:
+            await _push_event(conn, account, event, "once", outgoing)
+    if fault == "fail_500_after_work":
+        return _error(500, "internal_error")
+    if fault == "timeout_after_work":
+        await hang()
+    return json_answer(RefundAnswer(refund), 201 if seen is None else 200)
+
+
+async def handle_dashboard_refund(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+    clock: Callable[[], datetime],
+) -> Response:
+    """The PSP names such a refund itself: its reference is its own id."""
+    account = request.path_params["account"]
+    try:
+        asked = msgspec.json.decode(await request.body(), type=DashboardRefundBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            psp_payment = await _lock_payment(
+                conn, account, request.path_params["payment_id"], _base(request)
+            )
+            if psp_payment is None:
+                return _error(404, "unknown_payment")
+            rules = await _refund_rules(conn, account)
+            refused = await _refund_error(conn, rules, psp_payment, asked.amount_minor)
+            if refused is not None:
+                return _error(409, refused)
+            refund_id = await _new_id(conn, "rfd")
+            refund = await _insert_refund(
+                conn,
+                account,
+                psp_payment,
+                refund_id,
+                refund_id,
+                None,
+                asked.amount_minor,
+                "pending" if rules.refunds == "pending" else "succeeded",
+                None,
+                clock,
+            )
+            event = await _record_refund_event(conn, account, refund, clock)
+        if event is not None:
+            await _push_event(conn, account, event, "once", outgoing)
+    return json_answer(RefundAnswer(refund), 201)
+
+
+async def handle_find_refunds(
+    request: Request, database_url: str, open_connection: Connect, hang: Hang
+) -> Response:
+    account = request.path_params["account"]
+    reference = request.query_params.get("reference")
+    if reference is None:
+        return _error(400, "reference_required")
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            fault = await _take_fault(conn, account, "get")
+        if fault in ("fail_500", "fail_500_after_work"):
+            return _error(500, "internal_error")
+        rows = await fetch_all(
+            conn,
+            f"""
+            SELECT {REFUND_COLUMNS}
+            FROM psp_fake_refund r JOIN psp_fake_payment p ON p.id = r.payment_id
+            WHERE r.account = %(account)s AND r.reference = %(reference)s
+            ORDER BY r.created_at, r.id
+            """,
+            {"account": account, "reference": reference},
+            _RefundRow,
+        )
+    if fault == "timeout_after_work":
+        await hang()
+    found: list[Refund] = []
+    for row in rows:
+        found.append(_refund(row))
+    return json_answer(RefundsAnswer(found))
+
+
+async def handle_get_refund(
+    request: Request, database_url: str, open_connection: Connect, hang: Hang
+) -> Response:
+    account = request.path_params["account"]
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            fault = await _take_fault(conn, account, "get")
+        if fault in ("fail_500", "fail_500_after_work"):
+            return _error(500, "internal_error")
+        refund = await _read_refund(conn, account, request.path_params["refund_id"])
+        if refund is None:
+            return _error(404, "unknown_refund")
+        rows = await fetch_all(
+            conn,
+            f"""
+            SELECT {EVENT_COLUMNS}
+            FROM {EVENT_TABLES}
+            WHERE v.refund_id = %(refund_id)s ORDER BY v.seq
+            """,
+            {"refund_id": refund.id},
+            _EventRow,
+        )
+    if fault == "timeout_after_work":
+        await hang()
+    events: list[Event] = []
+    for row in rows:
+        events.append(_event(row))
+    return json_answer(RefundPollAnswer(refund, events))
+
+
+async def handle_release_refund(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+    clock: Callable[[], datetime],
+) -> Response:
+    account = request.path_params["account"]
+    refund_id = request.path_params["refund_id"]
+    try:
+        asked = msgspec.json.decode(await request.body(), type=RefundReleaseBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            unlocked = await _read_refund(conn, account, refund_id)
+            if unlocked is None:
+                return _error(404, "unknown_refund")
+            # A failure gives room for another refund, so it takes the
+            # payment's lock, as making one does.
+            await _lock_payment(conn, account, unlocked.payment_id, _base(request))
+            standing = await _read_refund(conn, account, refund_id)
+            assert standing is not None
+            ends = standing.status == "pending"
+            comes_back = standing.status == "succeeded" and asked.outcome == "failed"
+            if not ends and not comes_back:
+                return _error(409, "not_waiting")
+            await conn.execute(
+                "UPDATE psp_fake_refund SET status = %(status)s, failure = %(failure)s"
+                " WHERE id = %(refund_id)s",
+                {
+                    "status": asked.outcome,
+                    "failure": BANK_REFUSED if asked.outcome == "failed" else None,
+                    "refund_id": refund_id,
+                },
+            )
+            refund = await _read_refund(conn, account, refund_id)
+            assert refund is not None
+            event = await _record_refund_event(conn, account, refund, clock)
+            assert event is not None, "a released refund has ended"
+        await _push_event(conn, account, event, asked.push, outgoing)
+    return json_answer(event)
+
+
 async def handle_redeliver(
     request: Request,
     database_url: str,
@@ -1063,7 +1584,7 @@ async def handle_redeliver(
             conn,
             f"""
             SELECT {EVENT_COLUMNS}
-            FROM psp_fake_event v JOIN psp_fake_payment p ON p.id = v.payment_id
+            FROM {EVENT_TABLES}
             WHERE p.account = %(account)s AND (%(all_events)s OR v.push = 'failed')
             ORDER BY v.seq DESC
             """,
@@ -1927,6 +2448,27 @@ def make_app(
             request, database_url, open_connection, outgoing, clock
         )
 
+    async def refund(request: Request) -> Response:
+        return await handle_refund(
+            request, database_url, open_connection, outgoing, clock, hang
+        )
+
+    async def find_refunds(request: Request) -> Response:
+        return await handle_find_refunds(request, database_url, open_connection, hang)
+
+    async def get_refund(request: Request) -> Response:
+        return await handle_get_refund(request, database_url, open_connection, hang)
+
+    async def release_refund(request: Request) -> Response:
+        return await handle_release_refund(
+            request, database_url, open_connection, outgoing, clock
+        )
+
+    async def dashboard_refund(request: Request) -> Response:
+        return await handle_dashboard_refund(
+            request, database_url, open_connection, outgoing, clock
+        )
+
     async def redeliver(request: Request) -> Response:
         return await handle_redeliver(request, database_url, open_connection, outgoing)
 
@@ -2002,6 +2544,19 @@ def make_app(
             Route(
                 f"{account_path}/payments/{{payment_id}}/release",
                 release,
+                methods=["POST"],
+            ),
+            Route(
+                f"{account_path}/payments/{{payment_id}}/dashboard-refund",
+                dashboard_refund,
+                methods=["POST"],
+            ),
+            Route(f"{account_path}/refunds", refund, methods=["POST"]),
+            Route(f"{account_path}/refunds", find_refunds, methods=["GET"]),
+            Route(f"{account_path}/refunds/{{refund_id}}", get_refund, methods=["GET"]),
+            Route(
+                f"{account_path}/refunds/{{refund_id}}/release",
+                release_refund,
                 methods=["POST"],
             ),
             Route(f"{account_path}/events/redeliver", redeliver, methods=["POST"]),

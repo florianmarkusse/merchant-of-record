@@ -29,11 +29,17 @@ from mor.orders.posting import capture_entry
 from mor.payments.transitions import AttemptState, StaleEvent, after_event
 from mor.psp.dev_client import (
     decode_events,
+    decode_thin_webhook,
     from_provider_amount,
     to_provider_amount,
 )
 from mor.psp.port import (
+    PspEvent,
     PspEventKind,
+    RefundEvent,
+    RefundEventKind,
+    RefundNotice,
+    ThinNotice,
 )
 from mor.quote.groups import PartKind
 from mor.vendor_failures import UndecodableBody
@@ -179,3 +185,41 @@ def test_a_psp_event_time_is_taken_in_utc_and_one_without_an_offset_refused() ->
     assert decoded[0].occurred_at.tzinfo == UTC
     assert decoded[0].occurred_at == datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
     assert isinstance(decode_events(event % b"2026-11-18T16:30:00"), UndecodableBody)
+
+
+@given(body=strategies.binary(max_size=400))
+def test_any_bytes_from_the_psp_decode_or_are_a_typed_error(body: bytes) -> None:
+    events = decode_events(body)
+    if not isinstance(events, UndecodableBody):
+        for event in events:
+            assert isinstance(event, PspEvent | RefundEvent)
+    notice = decode_thin_webhook(body)
+    assert isinstance(notice, ThinNotice | RefundNotice | UndecodableBody)
+
+
+@given(
+    kind=strategies.sampled_from(
+        [*(kind.value for kind in PspEventKind), "refund_succeeded", "refund_failed"]
+    ),
+    names_a_refund=strategies.booleans(),
+)
+def test_an_event_is_a_refunds_when_its_kind_and_its_refund_say_so(
+    kind: str, names_a_refund: bool
+) -> None:
+    refund = b', "refund_id": "rfd_1"' if names_a_refund else b""
+    decoded = decode_events(
+        b'{"events": [{"id": "e", "payment_id": "p", "reference": "r",'
+        b' "kind": "%s", "amount_minor": 100, "currency": "SGD",'
+        b' "occurred_at": "2026-11-18T16:30:00Z"%s}]}' % (kind.encode(), refund)
+    )
+    if kind.startswith("refund_") != names_a_refund:
+        assert isinstance(decoded, UndecodableBody)
+        return
+    assert not isinstance(decoded, UndecodableBody)
+    match decoded[0]:
+        case RefundEvent() as event:
+            assert event.provider_refund_id == "rfd_1"
+            assert event.kind == RefundEventKind(kind.removeprefix("refund_"))
+        case PspEvent() as event:
+            assert not names_a_refund
+            assert event.kind == kind
