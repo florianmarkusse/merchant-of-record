@@ -20,8 +20,9 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 ```
 
 - The test setup (`docs/design-test-setup.md`) runs on this laptop for now:
-  `ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox SECRET_KEYS=…` for the server,
-  worker, seed and probe, on `127.0.0.1:8741`.
+  `ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox uv run --env-file .env.sandbox
+  python -m …` for the server, worker, seed, probe and migrations, on `127.0.0.1:8741`.
+  The file holds `SECRET_KEYS`; §2 there says how it is made.
 - Tests: `tests/conftest.py` takes the run lock and recreates `mor_test` on
   the checkout's cluster once per session with the real migrations, and
   empties every table before each test that asks for `database_url`. Tests

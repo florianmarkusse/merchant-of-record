@@ -67,8 +67,9 @@ Slices of their own, placed when needed:
   (`design-storefront.md` §4) (`design-payments.md` §11, `design-psp-integration.md` §6).
 - **Deploy**, once a VPS exists (`design-test-setup.md` §6): the deploy
   script (with Pango for WeasyPrint), nginx with TLS and per-IP and
-  per-key request limits, the heartbeat, and a prod database role
-  without `TRUNCATE` on ledger tables.
+  per-key request limits, the heartbeat, a prod database role
+  without `TRUNCATE` on ledger tables, and prod's own `SECRET_KEYS` with a copy apart
+  from the backups (`design-test-setup.md` §2).
 - **Merchant surfaces**: payment links and products, the rest of the API,
   the dashboard (`design-merchant-surfaces.md`).
 - **Market data in the database**, after staff sign-in, designed first: staff

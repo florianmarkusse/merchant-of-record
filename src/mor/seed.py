@@ -1,7 +1,7 @@
 """Seed the test setup with synthetic accounts (docs/design-test-setup.md §3).
 
-    ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox SECRET_KEYS=1:… \\
-        uv run python -m mor.seed
+    ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox \\
+        uv run --env-file .env.sandbox python -m mor.seed
 
 The server must be running: the fakes are set up over HTTP, their webhooks
 under SELF_URL included. Refused in prod. Running it again creates nothing and

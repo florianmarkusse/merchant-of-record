@@ -1,7 +1,7 @@
 """Serve the web app (docs/design-test-setup.md §2).
 
-    ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox SECRET_KEYS=1:… \\
-        uv run python -m mor.web.serve
+    ENVIRONMENT=test DATABASE_URL=postgresql:///mor_sandbox \\
+        uv run --env-file .env.sandbox python -m mor.web.serve
 
 Listens on SELF_URL's host and port. Outside prod the fakes are part of
 the app, and their webhooks come back to SELF_URL over real HTTP, as a

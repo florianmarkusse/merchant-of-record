@@ -30,9 +30,19 @@ runs happen (`design-architecture.md` §6).
   them at the dev server's own address").
 - `SECRET_KEYS`, required outside dev: what the secrets in the database are encrypted
   with (`mor.sealed`), as `number:key` pairs, each key 32 bytes in hex
-  (`SECRET_KEYS=1:$(openssl rand -hex 32)`). The server, the worker and
-  the seed need the same one. A new key goes in front under the next number, and the old
-  one stays until no row names it.
+  (`openssl rand -hex 32`). Everything started against one database needs the same
+  value: server, worker, seed, migrations. A new key goes in front under the next
+  number, and the old one stays until no row names it. Dev has a fixed dummy key.
+  - The sandbox's is in `.env.sandbox` at the root of the main checkout, which git
+    ignores. It is made once, and never over an existing file (`set -C` refuses that),
+    as the secrets already stored could then not be read:
+    `(umask 077; set -C; echo "SECRET_KEYS=1:$(openssl rand -hex 32)" > .env.sandbox)`.
+    Nothing reads the file by itself: `uv run --env-file .env.sandbox python -m …`.
+    If it is lost, make a new one and a new sandbox database.
+  - Prod gets a key of its own, with a copy kept apart from the database backups. A
+    backup with its key beside it is as good as unencrypted, and without the key every
+    merchant has to open our app in its shop again, and our apps' own secrets are
+    entered anew.
 - Two processes, as in prod: the server and `python -m
   mor.messaging.worker`. On the laptop they run as systemd user units.
 - Outside prod both restart when a `.py` file under `src/` changes:

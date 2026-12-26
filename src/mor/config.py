@@ -64,7 +64,9 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     raw_keys = env.get("SECRET_KEYS")
     if raw_keys is None:
         if environment != Environment.DEV:
-            raise ValueError("SECRET_KEYS must be set outside dev")
+            raise ValueError(
+                "SECRET_KEYS must be set outside dev: docs/design-test-setup.md §2"
+            )
         raw_keys = DEV_SECRET_KEYS
     return Settings(
         environment=environment,
