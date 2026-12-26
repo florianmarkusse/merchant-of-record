@@ -5,15 +5,14 @@ document), in order. One step per session.
 
 ## Where this stands
 
-Steps 1 to 3 are built: a file uploaded on `/staff/carrier-invoices` is stored,
-read and booked whole as owed; each line that names a label of ours is matched,
-clears what we held, and leaves an open `variance_case` per difference. No page
-shows matches or cases yet, and nobody can decide one. **Next: step 4.** No
-decision is open.
+Steps 1 to 4 are built: a file uploaded on `/staff/carrier-invoices` is stored,
+read and booked whole as owed; each line that names a label of ours is matched and
+clears what we held; a person decides each difference, links a line that names no
+label of ours or takes it as ours. **Next: step 5**, the fuzzers, which ends the
+slice. No decision is open.
 
-Before step 4, look at the first nightly soak on `53601c0` or later
-(`docs/README.md`, "To check first"): step 5 builds on the shipment fuzzers. It
-had not run yet when step 3 was built.
+The shipment fuzzers step 5 builds on ran clean in the nightly soak of
+26-Dec-2026, on `b2f6239`.
 
 ## How a step is done
 
@@ -71,32 +70,29 @@ Done.
 
 Tier: heavy — entries on a merchant's balance.
 
-- `variance_decision` and its entries, a changed decision reversing the one
-  before, the cap on credits, the CHECK on causes (§6).
-- A line without a shipment: linked to one, which runs step 3's match, or taken as
-  ours.
-- `match_shipment` finds a shipment's lines by tracking number and asserts it is
-  `labelled`. A linked line may name no number, or an extra label of a shipment
-  that never got one of its own: it needs a way in of its own to `_book_line`,
-  which takes the actor already, and a rule for whether it clears.
-- A line can also be unmatched because no rate of the quote's load links its
-  currency to the buyer's. Linking it cannot work, so the page says why.
-- The merchant's entry uses the rate of §5. `carrier_invoice_clearing` has it only
-  when the line cleared something: otherwise ask `chained_rate` as `match_shipment`
-  does, from the invoice's currency, then inverted.
-- `variance_case` and `carrier_invoice_line_match` have no index for the pages yet.
-- The pages of §7: one invoice, the open cases with the single and the bulk form,
-  held and never billed, the balances per carrier. The sandbox page cuts an
-  invoice and hands over the file.
-- Tests: two people deciding one case, a decision changed twice, a credit above
-  what the merchant was charged, and the browser smoke suite over each page.
+`mor.carrier_invoices.attribution` says what a merchant is charged or given back
+(pure), `decisions` decides, `matching.link_line` and `take_line` are for a line
+nothing explains. The rules are in §6. The tests, through the pages, are in
+`tests/carrier_invoices/test_deciding.py`.
+
+Done.
 
 ### 5. The fuzzers
 
 Tier: heavy — a flow machine and a concurrent run.
 
 - `UNFUZZED` in `tests/test_coverage_ledger.py` lists the flows built without a
-  fuzzer: each moves to `FUZZED`, and the list goes.
+  fuzzer: each moves to `FUZZED`, and the list goes. The handlers of step 4 are
+  among them: the machine decides, changes a decision, links and takes through the
+  pages, as a person does.
+- What step 4 adds to the invariants of §9: `carrier_variance` equals the
+  differences and the taken lines, less `passed_on_minor` of the decisions in
+  force; a line is matched or taken, never both; a merchant's balance moved by the
+  sum of `merchant_amount_minor` in force.
+- The concurrent run adds a line linked or taken while its shipment's label is
+  recorded, and a charge changed while a credit that rests on it is decided. Bugs
+  to plant: the match without the lines' locks or without its second read, `decide`
+  without the shipment's lock, no cap on a credit.
 - Two files with the same invoices in another order deadlock when the decoder
   drops its sort by number: one more bug to plant.
 - `carrier-invoice-flow` and `carrier-invoice-runs` with the invariants of §9,
