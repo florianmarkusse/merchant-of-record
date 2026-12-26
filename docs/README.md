@@ -63,6 +63,8 @@ Slices of their own, placed when needed:
   script (with Pango for WeasyPrint), nginx with TLS and per-IP and
   per-key request limits, the heartbeat, and a prod database role
   without `TRUNCATE` on ledger tables.
+- **Sealed journal entries**, before the first prod deploy: no lines added to
+  an entry once it is committed (`plan-ledger-seal.md`).
 - **Merchant surfaces**: payment links and products, the rest of the API,
   the dashboard (`design-merchant-surfaces.md`).
 - **Market data in the database**, after staff sign-in, designed first: staff
