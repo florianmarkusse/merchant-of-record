@@ -5,15 +5,17 @@ session.
 
 ## Where this stands
 
-Steps 1 and 2 are built and not deployed: `mor.catalog` (records, store, defaults, needs,
-suggestions, classifying, categories, boxes, prices), `mor.quote.estimates`, migrations
-`0058`, `0061` and `0062`, and `/staff/products`. Products and boxes come from the seed
-and tests only. **Next: step 3a**, which starts from set-aside work and waits on nothing.
+Steps 1, 2 and 3a are built and not deployed: `mor.catalog` and `/staff/products`;
+`mor.shops` (port, registry, apps, store, inbound, renewing), `mor.web.shops` (opening our
+app), `mor.sealed`, the fake platform `mor.dev_vendors.shop`, and migrations `0058`,
+`0061`, `0062`, `0065` and the fakes' `0021`. Products and boxes come from the seed and
+tests only, and nothing reads a shop's products yet. **Next: step 3b**, which waits on
+nothing.
 
-**Set aside for 3a:** the stash "merchant-of-record-2: storefront step 3, unfinished"
-(`1f8240d591a3`), about a third of steps 3a and 3b, with `design-storefront.md` as the
-owner agreed to it. It is not done because nothing calls the shop modules yet, so vulture
-and the schema test (enum values without code) fail until 3a's facts and consumers exist.
+Outside dev the server, the worker and the seed need `SECRET_KEYS`
+(`design-test-setup.md` §2). The seed installs our app in a fake shop per flavour;
+opening it there is by hand (`POST S/open` at the fake, then `POST /shops/{app_id}/open`
+with the session as bearer), as no page does it before step 5.
 
 Before trying step 1 or 2 by hand: a database whose market data was loaded before
 migration `0061` knows no HS prefixes, so no product gets a category from its code. Load
@@ -76,50 +78,7 @@ webhooks in every mode; the registry; `shop_connection` and its states; credenti
 encrypted; the refresh under the connection's lock. `product` and `variant` get the
 platform's columns here (S §3), with their unique ids per connection.
 
-Take the stash back first: `git stash apply 1f8240d591a3`. Only this file conflicts: keep
-the committed text (`git checkout HEAD -- docs/plan-storefront.md`). Then rename
-`migrations/0063_shops.sql` to the next free number (`0063` is taken on `main`), run
-`uv sync` and read S again, as the stash changes it. Drop the stash, found by its message,
-once the step is pushed.
-
-It holds the migration (tables, enum values, the platform's columns), which applies on the
-test cluster; `mor.sealed` and `SECRET_KEYS` in `mor.config`, tested; in `mor.shops` the
-records, port, `dev_client` and registry, type-checked and never run. `cryptography` and
-`joserfc` are on the conventions' allowed list.
-
-Still to write:
-
-- `mor.shops.apps` and `store`: an app read with its secrets opened, `lock_connection`
-  (its `Locked…` type joins the ast-grep rule), state changes with their row in
-  `shop_connection_change`, `shop_link`.
-- Facts `shop_inbox_stored`, `shop_notice_unmatched` (about a `shop_app`),
-  `shop_connected`, `shop_access_due` (with the access number, stale if that has moved)
-  and `shop_access_doubted` (about a `shop_connection`). `shop_access_due` is scheduled at
-  the token's end minus ten minutes, or minus half its lifetime if that is less.
-- Consumers. `shop_inbox_decode`: an uninstalled notice doubts its connection, or is
-  kept as unmatched. `shop_notice_match`, on `shop_notice_unmatched` and
-  `shop_connected`: doubts the connection an unmatched notice names, so whichever commits
-  second sees both. `shop_access_renew` (effect): asks for the next token, its signed
-  request made in `prepare` with a new `jti` per try; a lost answer is `RetryLater`; a
-  refusal is `needs_reconnect` when due and `uninstalled` when doubted, and with no
-  refresh token left a doubted connection is uninstalled without a call.
-- `SecretKeys` passed beside `environment` through `run_worker`, `drain_once`, `run_one`
-  and `run_effect`: about 90 calls in the tests, so a codemod. Tests take
-  `tests.helpers.KEYS`.
-- `POST /webhooks/shop/{app_id}`, and `POST /shops/{app_id}/open` with the platform's
-  session as bearer. Opening asks for the first token in the request, as a session lasts
-  a minute. It holds an advisory lock on the app and shop address, then the
-  connection's own (the worker's lock name), so two openings and a renewal never cross.
-  `postgresql_kit` has only a try-lock, so the blocking one is new.
-- Staff's `shop-link` command in `mor.merchants`, the seed, and `SECRET_KEYS` in
-  `design-test-setup.md`: it is required outside dev.
-- The fake (`mor.dev_vendors.shop`, `migrations_fake/`): flavours `signed`, `rotating`
-  (a used refresh token works until its successor is used) and `strict` (it ends at its
-  first use); install, open, uninstall, products, stock, webhooks held, doubled and
-  badly signed, faults per operation. The fakes' vendor wire records are on an exemption
-  list in `pyproject.toml` that only shrinks: read the requests with
-  `json_utils.loads` and `isinstance`, as `mor.shops.dev_client` does.
-- Tests of each path in every flavour, and a pinned race of opening against renewing.
+Done.
 
 ### 3b. The state machine over connecting
 
@@ -130,12 +89,31 @@ crashes, holding S §10's invariant on connections, with its coverage ledger ent
 its soak and replay targets (`deploy/soak.toml`). To follow:
 `tests/flow/test_duty_lookup_fuzz.py`. The concurrent run comes with step 4's.
 
+`tests/shops/support.py` has the merchant's and the platform's actions, and
+`tests/shops/test_connecting.py` each path and three pinned races. The functions waiting
+for this machine are under `SHOPS_COME_NEXT` in `tests/test_coverage_ledger.py`, which
+goes then. Traps:
+
+- Only `strict` shows an older token stored over a newer one: in `rotating` the tokens of
+  a session and of a refresh live side by side. Dropping `connection_lock` is a planted
+  bug to try, and so is `shop_connected` without its consumer.
+- After a lost answer, `strict` refuses what we hold, so a doubted connection reads
+  `uninstalled` though the shop has our app, until the merchant opens it. The invariant
+  allows that.
+- `drain` of the payments' tests never reaches a renewal, 50 minutes ahead: move the clock.
+
 ### 4. Sync and its fuzzers
 
 Tier: heavy — concurrency between webhooks, reads and the full comparison.
 
 S §5, and the first and last invariants of S §10 that concern the catalog. Each check
 seen to fail on a planted bug.
+
+A read takes its token from `lock_connection`, and a shop's refusal of it appends
+`shop_access_doubted`. `decode_inbox` (`mor.shops.inbound`) drops every topic but
+`app/uninstalled`; the fake sends `products/create`, `products/update` and
+`inventory/update`, and its products can still get fields. `shop_connected` also comes
+when a shop connects again, so it can start the full comparison.
 
 There is no update of a product yet, only `create_product`. What a sync writes takes
 `lock_product`, then calls `suggest_merchant_code`, which adds a row only when the code
