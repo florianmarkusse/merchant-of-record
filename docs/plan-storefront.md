@@ -5,9 +5,10 @@ session.
 
 ## Where this stands
 
-Step 1 is built and not deployed: `mor.catalog` (records, store, defaults, needs,
-suggestions, classifying, categories), migrations `0058` and `0061`, and `/staff/products`.
-Products come from the seed and tests only. **Next: step 2**, which needs nothing first.
+Steps 1 and 2 are built and not deployed: `mor.catalog` (records, store, defaults, needs,
+suggestions, classifying, categories, boxes, prices), `mor.quote.estimates`, migrations
+`0058`, `0061` and `0062`, and `/staff/products`. Products and boxes come from the seed
+and tests only. **Next: step 3**, which needs nothing first.
 
 Before trying step 1 or 2 by hand: a database whose market data was loaded before
 migration `0061` knows no HS prefixes, so no product gets a category from its code. Load
@@ -59,6 +60,8 @@ the daily limit on paid asks. A variant's weight and origin come from
 for tests is in `tests/catalog/support.py`. Its category for the country rules is
 `mor.catalog.needs.category_of`.
 
+Done.
+
 ### 3. The fake shop, the port and connecting
 
 Tier: heavy — a new port, tokens and their refresh.
@@ -97,6 +100,9 @@ S §9: the Shopify module, read against its docs that day, tried on a developmen
 its privacy webhooks; pages for what each product needs, prices per country and the
 defaults. The defaults have their functions (`mor.catalog.defaults`); a product's own
 origin, weight and maker have columns and no function that changes them. The merchant
+enters its boxes here (`mor.catalog.boxes.set_boxes`), as no platform gives them (S §4);
+the form says that the size is the outside, packed. `mor.web.staff_prices.abroad` prices
+only the first variant that can be. The merchant
 sees its SKUs given twice at the top, each with its products and a link to them in its
 shop (S §4). Ends with the
 listing's text and review notes. The user makes the Partner
@@ -107,7 +113,10 @@ account and the development store before this step.
 Tier: heavy — public pages, the first buyer cookie and a host per merchant.
 
 S §6: the template with the merchant's look, cart, checkout, preview, `noindex`, paths by
-language, the cookie, and the browser smoke suite over it. In prod a storefront stays in
+language, the cookie, and the browser smoke suite over it. A cart is priced by
+`mor.catalog.prices.cart_request` and `mor.quote.estimates` (`estimate` reads,
+`ask_within_limit` asks); the page checks `needs_of` itself, as what may not be sold yet
+is priced too. In prod a storefront stays in
 `preview` until step 8: before that an order would not take the shop's stock.
 
 ### 7. The banner
