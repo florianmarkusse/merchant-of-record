@@ -21,8 +21,9 @@ pages are ours too, not the merchant's.
 | Buyer | **Hosted checkout** | buyers | built |
 | Buyer | **Order page**: status, invoice, tracking, return request | buyers | status, invoice and tracking built; returns with their slice |
 | Buyer | **Payment link pages** (a product page that leads to checkout) | buyers | not built (§3) |
-| Channel | **Shopify adapter** | Shopify merchants | later (§6) |
-| Channel | Other platform plugins (WooCommerce, Haravan, Sapo …) | merchants on them | later, from demand (§6) |
+| Buyer | **International storefront**, hosted by us | buyers of merchants on a shop platform | being built (`design-storefront.md`) |
+| Channel | **Shopify and Haravan apps** | merchants on them | being built (`design-storefront.md`) |
+| Channel | Other platforms (WooCommerce, Sapo …) | merchants on them | later, from demand |
 
 All HTML is server-rendered; JavaScript appears only where a PSP
 component needs it, on the payment step.
@@ -35,8 +36,7 @@ checkout session, sends the buyer to the same hosted checkout and reacts
 to the same webhooks. Tax, landed cost, invoicing and the seller identity
 therefore always come from the core. A new channel is a small adapter,
 not a change to the core, and which one we build next is only a question
-of demand. Shopify is the exception, because its own checkout computes
-tax and owns the order (§6).
+of demand.
 
 1. **Payment links (no code).** The merchant creates a link in the
    dashboard and shares it in Facebook, Instagram, TikTok, Zalo or chat.
@@ -45,8 +45,10 @@ tax and owns the order (§6).
 2. **Hosted checkout via the API** (built). The merchant's own site
    creates a checkout session, redirects the buyer to us and reads the
    order through the API. The same shape as Stripe Checkout or Paddle.
-3. **Platform plugins.** Shopify or another platform, which call option 2
-   underneath.
+3. **International storefront** (`design-storefront.md`). An app in the
+   merchant's Shopify or Haravan shop syncs its catalog to a shop we host,
+   and a banner invites buyers from abroad to it. The merchant's own
+   checkout is not touched.
 4. **Embedded checkout** inside the merchant's site. Not in v1 (v1 is API sessions plus payment links). Later it would be
    our own address, quote and payment steps in an iframe, so the price
    build-up and the seller line still come from us. It needs JavaScript
@@ -178,30 +180,11 @@ Still to build:
 
 ## 6. Shopify and other platforms
 
-What `design-psp-integration.md` §8 found: Shopify payments apps are
-invitation-only, may use only the Payments Apps API, and receive a total
-that Shopify already computed. On a Shopify order the merchant is
-normally the seller.
-
-For physical goods from VN, that leaves:
-
-- **A payments app:** we would process payments, but tax and duties come
-  from Shopify, and the order says the merchant sold. That conflicts with
-  being merchant of record.
-- **A catalog and order sync app with our checkout:** it avoids that
-  conflict but may break Shopify's checkout rules. To be asked.
-- **A partnership** like Global-e's.
-
-Proposal: **no Shopify work in v1.** Payment links and the API cover the
-first merchants. Ask the first 10–20 prospective merchants where they
-sell today. Shopee, Lazada and TikTok Shop are closed marketplaces we
-can't plug into. If many use Shopify, have the Shopify call (questions in
-`design-psp-integration.md` §8). If many use an open platform (WooCommerce,
-or VN platforms such as Haravan and Sapo, to be verified), a redirect
-plugin there is cheap and needs nobody's approval. Whatever we build, a
-plugin only creates checkout sessions through our public API and reacts
-to our webhooks: no private shortcut, so the API stays the single
-integration.
+`design-storefront.md`: most prospects sell on Shopify or Haravan, so the
+sale moves to a storefront we host, fed from their shop. A Shopify payments
+app does not fit, as there Shopify computes the tax and the order says the
+merchant sold (`design-psp-integration.md` §8). Shopee, Lazada and TikTok
+Shop are closed marketplaces we can't plug into.
 
 ## 7. Merchant dashboard
 
@@ -268,7 +251,5 @@ a fresh sign-in. Keep credentials and session IDs out of reports. See
 
 None block the design:
 
-1. Which channel after payment links and the API: decided by where the
-   first merchants sell, once known.
-2. Consumer-law minimums per buyer country (return window, required
+1. Consumer-law minimums per buyer country (return window, required
    pre-purchase information, seller statement wording): legal input.

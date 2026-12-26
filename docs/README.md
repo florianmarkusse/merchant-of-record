@@ -51,6 +51,11 @@ designed first where it adds tables or message shapes:
 10. The first real carrier module, once the quotes decide which
     (`plan-logistics-next.md`).
 
+**Beside these, in a worktree of its own**: the international storefront with
+the Shopify and Haravan apps (`design-storefront.md`), being built by
+`plan-storefront.md`. Both plans say where they
+meet.
+
 Slices of their own, placed when needed:
 
 - **Staff sign-in** (staff accounts, password plus a second factor,
@@ -125,7 +130,9 @@ Slices of their own, placed when needed:
 - `design-psp-integration.md`: choosing PSPs, stored cards, refunds and
   disputes, merchant webhooks, payouts, Shopify.
 - `design-merchant-surfaces.md`: payment links, the rest of the API, buyer
-  pages, the dashboard, other channels.
+  pages, the dashboard.
+- `design-storefront.md` (being built): the storefront we host for merchants on
+  Shopify, Haravan and others, and the apps that feed it.
 - `design-logistics.md`: countries, the tax path rule, carriers, returns,
   registrations, launch.
 - `plan-logistics-next.md`: the carrier-sourcing worklist.

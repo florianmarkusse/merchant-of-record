@@ -388,7 +388,7 @@ when polling started:
   only starts a poll; what follows is decided under the shipment's lock.
 
 The window's length per buyer country is legal input not yet given
-(`design-merchant-surfaces.md` §9, question 2), so it is market data,
+(`design-merchant-surfaces.md` §9, question 1), so it is market data,
 `return_windows.csv`: 14 days everywhere, `placeholder` until answered. Slices 8
 and 9 read the same end as the polls.
 

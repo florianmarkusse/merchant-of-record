@@ -18,6 +18,11 @@ Before a fuzzer step, look at the last nightly soak: steps 7 to 9 build on the s
 fuzzers, whose first night with cancelling is after step 6, steps 9 and 13 on the refund
 ones, whose first night is after step 5.
 
+**`plan-storefront.md` is built beside this one**, in another worktree. Its step 8
+changes the refund reasons, so never run it at once with step 7 or 8 here. Both add
+migrations: take the next free number after a rebase on `origin/main`, and look again if
+the push has to rebase, as git sees no conflict between two files with one number.
+
 Known from steps 1 to 6:
 
 - `Wiring` in `tests/payments/support.py` draws `refunds` and `partial_refunds`; the

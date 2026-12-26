@@ -39,6 +39,7 @@ named behind each term; a decision that changes one of them changes this page to
 | 15 | A withdrawal inside the legal window is approved without asking the merchant. The merchant has 3 days to answer a defect claim; after that we decide it | `design-refunds.md` §8 |
 | 16 | The merchant chooses per buyer country whether the buyer keeps the item or returns it to an address. Where no carrier can return it, or nothing is set, the buyer keeps it | `design-refunds.md` §8 |
 | 17 | The buyer is refunded once the return is delivered, or 14 days after asking if the carrier has it by then; so sometimes before the merchant has the item | `design-refunds.md` §8 |
+| 40 | An order from the international storefront that the merchant turns out not to have in stock is refunded in full. The merchant is not paid for it, and we bear the fees. The merchant chooses whether we refund at once or ask it first; after 2 days without an answer we refund | `design-storefront.md` §7 |
 
 **Disputes with the buyer's bank** (not built)
 

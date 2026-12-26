@@ -122,6 +122,7 @@ The reason decides, by a table in code:
 | `cancelled` before pickup | its price and our fees but the conversion fee | nothing |
 | `lost` by the carrier | nothing: it keeps its price | everything; a person claims it from the carrier |
 | `undeliverable`, returned or destroyed | everything but the tax we collected and the conversion fee | nothing |
+| `out_of_stock`, an oversold storefront order (not built, `design-storefront.md` §7) | its price: it sent nothing | our fees and the PSP's |
 | `second_capture` | nothing | nothing: the money was never ours |
 
 - **The merchant never bears the conversion fee.** What a refund takes off the

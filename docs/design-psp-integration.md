@@ -274,31 +274,11 @@ seller, and the tax would be Shopify's. Options:
 | Option | MoR? | Feasibility |
 |---|---|---|
 | A. Payments app (offsite extension → our hosted payment page) | Unclear. Shopify's order says the merchant sold, and we would invoice too, which is a legal conflict | Needs Shopify approval; the flow itself is well specified |
-| B. Shopify app that syncs catalog/orders, with the sale itself on our hosted checkout (e.g. for cross-border or digital goods) | Yes, we sell | Bypasses Shopify checkout; must be checked against Shopify's terms |
+| B. Shopify app that syncs catalog/orders, with the sale itself on our hosted checkout (e.g. for cross-border or digital goods) | Yes, we sell | A shop of ours beside the merchant's; the terms it touches are in `design-storefront.md` §12 |
 | C. Partnership like Global-e's Managed Markets | Yes | Business deal, not engineering |
 
-Proposal: build nothing for Shopify yet; the merchant API and hosted
-checkout are needed in every case. Hold one exploratory call with Shopify
-once we have the entity decision, a working hosted checkout and a few
-interested merchants, and decide A, B or C from that answer. Meanwhile,
-ask the first merchants where they actually sell: many SEA sellers use
-Shopee, Lazada, TikTok Shop or WooCommerce rather than Shopify.
-
-Questions for that call:
-
-1. Can a payments app be the merchant of record? Can we issue the invoice
-   in our name and own the tax when the Shopify order shows the merchant
-   as seller?
-2. Can tax be set or overridden for orders that go through us, or would
-   merchants turn off Shopify Tax for the markets we cover?
-3. Is an SG entity or a Dutch BV eligible for the Payments Partner
-   program? With which `supported_countries` and currencies, and does
-   Vietnam work?
-4. Is an app allowed that sends some buyers (cross-border, digital goods)
-   to our own checkout? Or is a Managed Markets-style partnership the only
-   route?
-5. Revenue share, review timeline, and what PCI and licensing evidence
-   they expect.
+Chosen: **B**, as a separate storefront we host, beside the merchant's own
+checkout and never in place of it (`design-storefront.md`).
 
 ## 9. Compliance and licensing touchpoints (named, not answered)
 
