@@ -1,10 +1,11 @@
 # Carrier invoices: import, matching and differences (slice 7)
 
-Status: decided. Built: the fake's invoices (§8), the import with its entry and
-its page (§3, §4; `mor.carrier_invoices`, `mor.web.staff_carrier_invoices`), and
-the match with its clearing and open cases (§5, §6;
-`mor.carrier_invoices.matching`).
-The other steps are in `plan-carrier-invoices.md`.
+Status: built, but for the flow machine and the concurrent run of §9, which are
+in `plan-carrier-invoices.md`. The flows are in `mor.carrier_invoices`: `inbound`
+(§3), `matching` (§5, and a line a person links or takes), `decisions` (§6),
+`entries`, and `review`, which reads what the pages show. The pages are
+`mor.web.staff_carrier_invoices`, `staff_carrier_invoice` and
+`staff_carrier_cases`.
 
 ## 1. What this covers
 
@@ -146,7 +147,9 @@ match leaves it in `carrier_suspense`, on the staff list. As with a tracking
 event, both sides run the match, so a label recorded late still finds its line.
 Only a labelled shipment is matched: from then on its label and the extra ones
 are settled, so both sides give the same answer. An extra label of a shipment that
-never got one of its own is on the staff list.
+never got one of its own is on the staff list. The match locks the shipment, then
+its lines in the order of their ids, and reads them again under those locks, as a
+person may have taken one (§6).
 
 **What we held** for a shipment is read from the parts of the quote option the
 buyer paid, as the capture booked them, per group: `carriage` and
@@ -207,7 +210,10 @@ variance_case      id, line_id, charge_group, shipment_id, difference_minor,
                    currency, opened_at           UNIQUE (line_id, charge_group)
 variance_decision  case_id, number (PK together), bearer (ours | merchant),
                    cause, note, merchant_amount_minor, merchant_currency,
+                   passed_on_minor, the rate, market_load_id, rounding,
                    actor, decided_at             append-only
+carrier_invoice_line_taken  line_id (PK), cause, note, actor, taken_at
+                                                 append-only
 ```
 
 - **Undecided is ours**: the amount is already in `carrier_variance`. Deciding
@@ -219,36 +225,68 @@ variance_decision  case_id, number (PK together), bearer (ours | merchant),
   merchant's currency:  Dr merchant_payable   Cr fx_position
   ```
 
-  at the same quote rate, in the currency of the order's first line, as an order
-  may be priced in several.
+  in the currency of the order's first line, as an order may be priced in several,
+  and effective when it is decided. The rate is chained from the quote's load
+  through the buyer's currency, as the quote converted both prices, so a merchant
+  priced in the carrier's currency bears exactly what was billed. It is stored with
+  the decision, with its load and rounding (half-even). An amount that rounds to
+  nothing in the merchant's currency is refused, and stays ours.
 - **A decision can be changed.** The highest number is in force. The new one
-  first reverses what the old one booked. History stays.
+  first reverses what the old one booked, keyed `variance:{case}:{number}:reversed`
+  with the old number. History stays.
+- **A person decides the number the page showed as the next.** Two people on one
+  case, or one form sent twice, make one decision; the other is told it was decided
+  meanwhile.
+- **A decision holds the shipment's lock**, as the next rule counts all the
+  shipment's cases together.
 - **A credit** the carrier gives can go to the merchant only up to what that
   merchant was charged for that shipment: it corrects a deduction, and is never
-  a gain on top of the price they named. Reversing a charge below a credit
-  already passed on is refused, until that credit is decided again.
+  a gain on top of the price they named. A larger credit gives back all of the
+  charge, and the rest stays in `carrier_variance` (`passed_on_minor` is the part
+  that left it). Where nothing was charged it is refused. Reversing a charge below
+  a credit already passed on is refused, until that credit is decided again.
 - Causes are those of `design-architecture.md` §9. `carrier_error` is a bill that
   is wrong and for which we ask a credit. There is no cause for the exchange
   rate, as §5 keeps it out of the difference. The merchant can bear only the
-  `merchant_*` causes; a CHECK holds that.
+  `merchant_*` causes; a CHECK holds that. We may take one of those as ours. The
+  cause `other` needs a note.
 - **Most parcels will differ by a little** (fuel changes weekly). The page lists
   the largest first, and one form decides all open cases of one invoice and
   group up to an amount the person names as `ours`, with one cause. No limit is
-  applied by itself.
+  applied by itself. It takes no shipment's lock: a first decision that a case is
+  ours changes nothing a merchant bears.
 
-A line that matches no shipment is taken by a person: linked to a shipment, which
-runs §5, or taken as ours with a cause, which moves it from `carrier_suspense`
-to `carrier_variance`.
+A line that matches no shipment is for a person, once and for good:
+
+- **Linked to a shipment** of the same carrier account, it is booked as §5 books a
+  match, with the person as actor. It clears what we held only if the shipment has
+  its label and the line does not name one of its extra labels. A shipment without
+  a label sent nothing yet, so what we hold waits for the label that will.
+  Refused while the shipment's booking is not settled, as its label may still come
+  and name this line, and for a line that names another shipment's extra label.
+- **Taken as ours** with a cause that is not a merchant's: it moves from
+  `carrier_suspense` to `carrier_variance`. A label recorded later does not match
+  it.
+- A line the match is about to book is left to it, both ways. One whose currency no
+  confirmed rate of the quote's load links to the buyer's cannot be linked; the
+  page says so, and it can be taken.
+
+A line leaves suspense once: both ways and the match hold the line's row lock,
+taken after the shipment's, and share the ledger key `carrier-line:{line id}`.
 
 ## 7. The staff pages
 
 - `/staff/carrier-invoices`: the upload, the invoices with their totals and how
   much of each is unexplained, conflicts, and per carrier the balances of
   `carrier_payable`, `carrier_suspense` and `carrier_variance`.
-- One invoice: its lines, each beside its shipment, what we quoted, what was
-  billed, and our weight beside the carrier's.
-- Open cases, with the decision form.
-- **Held and never billed**: shipments delivered over 45 days ago with a group no
+- `/staff/carrier-invoices/{id}`: its lines, those not explained first, each beside
+  its shipment, what the buyer paid, what was billed, and our weight beside the
+  carrier's; for a line not explained, the two forms of §6 or why it cannot be
+  linked.
+- `/staff/carrier-differences`: the open cases with the form for the small ones;
+  `/staff/carrier-differences/{id}` one case, what each answer would do, the
+  decisions so far and the form.
+- **Held and never billed**, `/staff/carrier-unbilled`: shipments delivered over 45 days ago with a group no
   line has cleared. Listed only: we do not know yet how late real bills come.
   45 days is a filter on the page and decides nothing.
 
@@ -264,7 +302,8 @@ label, an unknown charge code, a cancelled label billed, a second bill for a
 shipment, a credit note, a total that does not add up, an old number with other
 content. What it assumes of a real file (row types, signs, dates, how a row
 adds up) is in the docstring of `mor.dev_vendors.carrier_invoices`. The sandbox
-page cuts one and hands over the file to upload.
+page cuts one, with a fault if asked, and links the files to upload. As the fake
+has prices of its own, most lines it bills leave a difference.
 
 ## 9. Testing
 

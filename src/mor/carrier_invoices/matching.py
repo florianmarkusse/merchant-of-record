@@ -6,14 +6,17 @@
         or an extra label of its that we cancelled. Each is booked out of
         suspense, clears what we held for the groups it is the first to bill, and
         opens a variance_case per difference, with carrier_invoice_line_matched
+    a person, on the staff page: a line that names no label of ours is linked to a
+        shipment, booked the same way, or taken as ours
 
 Either side may come first: each one's fact runs the match, so whichever commits
 second sees both. Only a labelled shipment is matched: from then on its label and
 the extra ones are settled, so both sides give the same answer.
 
-A line is matched once and a shipment's group cleared once by their primary keys,
-besides the lock. Persistence functions take the connection first and never
-commit.
+A line leaves suspense once, matched or taken: under its own row lock, taken after
+the shipment's, and by the one ledger key both ways share. A line is matched once
+and a shipment's group cleared once by their primary keys too. Persistence
+functions take the connection first and never commit.
 """
 
 import random
@@ -22,9 +25,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from fractions import Fraction
+from typing import Literal
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
-from postgresql_kit.rows import fetch_all, maybe_value, one_row
+from postgresql_kit.rows import (
+    fetch_all,
+    fetch_one,
+    has_row,
+    maybe_value,
+    one_row,
+    one_value,
+)
 
 from mor.audit import Actor, ActorKind
 from mor.carrier_invoices.clearing import (
@@ -35,12 +46,15 @@ from mor.carrier_invoices.clearing import (
     held_groups,
     line_outcomes,
 )
-from mor.carrier_invoices.entries import line_entry
+from mor.carrier_invoices.entries import line_entry, taken_entry
+from mor.carrier_invoices.records import VarianceCause, merchant_caused, unexplained
 from mor.carriers.port import ChargeGroup
 from mor.checkout.quotes import read_made_quote
 from mor.db.connect import Connection
 from mor.ids import (
     ActorId,
+    CarrierAccountId,
+    CarrierCode,
     CarrierInvoiceLineId,
     CarrierInvoiceNo,
     MarketLoadId,
@@ -52,6 +66,7 @@ from mor.ids import (
 )
 from mor.ledger.store import record_entry
 from mor.markets.fx import FxMissing, chained_rate
+from mor.markets.records import FxRate
 from mor.markets.store import read_fx_rates
 from mor.messaging.facts import CarrierInvoiceLineMatchedV1
 from mor.messaging.store import append_fact
@@ -107,20 +122,26 @@ async def billed_shipment(
 class _OpenLine:
     id: CarrierInvoiceLineId
     line_no: int
-    tracking_number: TrackingNumber
+    tracking_number: TrackingNumber | None
     vendor_invoice_no: CarrierInvoiceNo
     currency: Currency
     invoiced_on: date
 
 
+@dataclass(frozen=True)
+class _LineLocked:
+    id: CarrierInvoiceLineId
+
+
 async def _open_lines(conn: Connection, shipment: LockedShipment) -> list[_OpenLine]:
-    """The lines that name one of the shipment's labels and are not matched, the
-    earliest invoice first."""
-    return await fetch_all(
+    """The lines that name one of the shipment's labels and are still in suspense,
+    each under its row lock, the earliest invoice first. Read again once locked: a
+    person may have taken one while the lock was waited for. A line stored
+    meanwhile has a fact of its own."""
+    locked = await fetch_all(
         conn,
         """
-        SELECT l.id, l.line_no, l.tracking_number, i.vendor_invoice_no, i.currency,
-               i.invoiced_on
+        SELECT l.id
         FROM carrier_invoice_line l
         JOIN carrier_invoice i ON i.id = l.invoice_id
         WHERE i.account_id = %(account)s
@@ -130,13 +151,34 @@ async def _open_lines(conn: Connection, shipment: LockedShipment) -> list[_OpenL
                  WHERE r.shipment_id = %(shipment)s))
           AND NOT EXISTS (SELECT 1 FROM carrier_invoice_line_match m
                           WHERE m.line_id = l.id)
-        ORDER BY i.invoiced_on, i.vendor_invoice_no, l.line_no, l.id
+        ORDER BY l.id
+        FOR UPDATE OF l
         """,
         {
             "account": shipment.carrier_account_id,
             "kept": shipment.tracking_number,
             "shipment": shipment.id,
         },
+        _LineLocked,
+    )
+    ids: list[CarrierInvoiceLineId] = []
+    for line in locked:
+        ids.append(line.id)
+    return await fetch_all(
+        conn,
+        """
+        SELECT l.id, l.line_no, l.tracking_number, i.vendor_invoice_no, i.currency,
+               i.invoiced_on
+        FROM carrier_invoice_line l
+        JOIN carrier_invoice i ON i.id = l.invoice_id
+        WHERE l.id = ANY(%(ids)s)
+          AND NOT EXISTS (SELECT 1 FROM carrier_invoice_line_match m
+                          WHERE m.line_id = l.id)
+          AND NOT EXISTS (SELECT 1 FROM carrier_invoice_line_taken t
+                          WHERE t.line_id = l.id)
+        ORDER BY i.invoiced_on, i.vendor_invoice_no, l.line_no, l.id
+        """,
+        {"ids": ids},
         _OpenLine,
     )
 
@@ -391,3 +433,304 @@ async def match_shipment(
         open_groups = _still_open(open_groups, outcomes)
         matched = True
     return Applied() if matched else Stale()
+
+
+# --- a person, on the staff page ---------------------------------------------
+
+
+# What becomes of a line in suspense that names a label of ours by itself:
+# matched as soon as the worker comes to it, or never, as no confirmed rate of the
+# quote's load links its currency to the buyer's.
+type Prospect = Literal["being_matched", "no_rate"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class _NamedLabel:
+    line_id: CarrierInvoiceLineId
+    currency: Currency
+    market_load_id: MarketLoadId
+    quote_currency: Currency
+
+
+async def _named_labels(
+    conn: Connection, line_ids: Sequence[CarrierInvoiceLineId]
+) -> list[_NamedLabel]:
+    """The labelled shipments whose label a line names, then those whose extra
+    label it does: a statement each, as each finds its shipment by its own index."""
+    named = {"lines": list(line_ids), "labelled": BookingState.LABELLED}
+    kept = await fetch_all(
+        conn,
+        """
+        SELECT l.id AS line_id, i.currency, s.market_load_id,
+               q.currency AS quote_currency
+        FROM carrier_invoice_line l
+        JOIN carrier_invoice i ON i.id = l.invoice_id
+        JOIN shipment s ON s.tracking_number = l.tracking_number
+                       AND s.carrier_account_id = i.account_id
+        JOIN order_ o ON o.id = s.order_id
+        JOIN quote q ON q.id = o.quote_id
+        WHERE l.id = ANY(%(lines)s) AND s.booking_state = %(labelled)s
+        ORDER BY l.id, s.id
+        """,
+        named,
+        _NamedLabel,
+    )
+    extra = await fetch_all(
+        conn,
+        """
+        SELECT l.id AS line_id, i.currency, s.market_load_id,
+               q.currency AS quote_currency
+        FROM carrier_invoice_line l
+        JOIN carrier_invoice i ON i.id = l.invoice_id
+        JOIN carrier_request r ON r.target_tracking_number = l.tracking_number
+        JOIN shipment s ON s.id = r.shipment_id
+                       AND s.carrier_account_id = i.account_id
+        JOIN order_ o ON o.id = s.order_id
+        JOIN quote q ON q.id = o.quote_id
+        WHERE l.id = ANY(%(lines)s) AND s.booking_state = %(labelled)s
+        ORDER BY l.id, r.id
+        """,
+        named,
+        _NamedLabel,
+    )
+    return [*kept, *extra]
+
+
+async def prospects(
+    conn: Connection, line_ids: Sequence[CarrierInvoiceLineId]
+) -> dict[CarrierInvoiceLineId, Prospect]:
+    """For the page and for the steps below. A line left out names no label of a
+    labelled shipment."""
+    rates: dict[MarketLoadId, tuple[FxRate, ...]] = {}
+    found: dict[CarrierInvoiceLineId, Prospect] = {}
+    for label in await _named_labels(conn, line_ids):
+        if label.market_load_id not in rates:
+            rates[label.market_load_id] = await read_fx_rates(
+                conn, label.market_load_id
+            )
+        per_unit = chained_rate(
+            rates[label.market_load_id], label.currency, label.quote_currency
+        )
+        found[label.line_id] = (
+            "no_rate" if isinstance(per_unit, FxMissing) else "being_matched"
+        )
+    return found
+
+
+@dataclass(frozen=True)
+class _LineAccount:
+    account_id: CarrierAccountId
+    carrier: CarrierCode
+
+
+async def _lock_line(
+    conn: Connection, line_id: CarrierInvoiceLineId
+) -> _OpenLine | None:
+    """The line under its row lock, unless it has left suspense. A caller that
+    holds a shipment's lock too took that one first."""
+    line = await fetch_one(
+        conn,
+        """
+        SELECT l.id, l.line_no, l.tracking_number, i.vendor_invoice_no, i.currency,
+               i.invoiced_on
+        FROM carrier_invoice_line l
+        JOIN carrier_invoice i ON i.id = l.invoice_id
+        WHERE l.id = %(line)s
+        FOR UPDATE OF l
+        """,
+        {"line": line_id},
+        _OpenLine,
+    )
+    if line is None:
+        return None
+    left = await has_row(
+        conn,
+        """
+        SELECT 1 FROM carrier_invoice_line l
+        WHERE l.id = %(line)s
+          AND (EXISTS (SELECT 1 FROM carrier_invoice_line_match m
+                       WHERE m.line_id = l.id)
+               OR EXISTS (SELECT 1 FROM carrier_invoice_line_taken t
+                          WHERE t.line_id = l.id))
+        """,
+        {"line": line_id},
+    )
+    return None if left else line
+
+
+async def _account_of(conn: Connection, line_id: CarrierInvoiceLineId) -> _LineAccount:
+    return await one_row(
+        conn,
+        """
+        SELECT a.id AS account_id, a.carrier
+        FROM carrier_invoice_line l
+        JOIN carrier_invoice i ON i.id = l.invoice_id
+        JOIN carrier_account a ON a.id = i.account_id
+        WHERE l.id = %(line)s
+        """,
+        {"line": line_id},
+        _LineAccount,
+    )
+
+
+async def _an_extra_label_of(
+    conn: Connection, line: _OpenLine, account_id: CarrierAccountId
+) -> ShipmentId | None:
+    """The shipment of this carrier account that the line's number was an extra
+    label of, labelled or not."""
+    found = await maybe_value(
+        conn,
+        """
+        SELECT s.id
+        FROM carrier_request r
+        JOIN shipment s ON s.id = r.shipment_id
+        WHERE r.target_tracking_number = %(number)s
+          AND s.carrier_account_id = %(account)s
+        ORDER BY s.id, r.id LIMIT 1
+        """,
+        {"number": line.tracking_number, "account": account_id},
+        uuid.UUID,
+    )
+    return None if found is None else ShipmentId(found)
+
+
+@dataclass(frozen=True)
+class LineLinked:
+    pass
+
+
+type NotLinkedReason = (
+    Literal[
+        "not_in_suspense",  # matched or taken, by someone else or a minute ago
+        "another_carriers",
+        "still_booking",  # its label, and so what the line clears, may yet come
+        "anothers_label",  # the number is an extra label of another shipment
+    ]
+    | Prospect
+)
+
+
+@dataclass(frozen=True)
+class NotLinked:
+    reason: NotLinkedReason
+
+
+async def link_line(
+    conn: Connection,
+    shipment: LockedShipment,
+    line_id: CarrierInvoiceLineId,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> LineLinked | NotLinked:
+    """A person says the line is for this shipment: booked as the match would,
+    with the person as actor. It clears what we held only for a shipment that has
+    its label, and not if it names an extra one: without a label nothing was sent,
+    and what we hold waits for the label that is."""
+    line = await _lock_line(conn, line_id)
+    if line is None:
+        return NotLinked("not_in_suspense")
+    prospect = (await prospects(conn, [line_id])).get(line_id)
+    if prospect is not None:
+        return NotLinked(prospect)
+    account = await _account_of(conn, line_id)
+    if shipment.carrier_account_id != account.account_id:
+        return NotLinked("another_carriers")
+    match shipment.booking_state:
+        case BookingState.BOOKING | BookingState.DEDUPLICATING:
+            return NotLinked("still_booking")
+        case BookingState.LABELLED:
+            labelled = True
+        case BookingState.LABEL_FAILED | BookingState.NEEDS_PERSON:
+            labelled = False
+    extra_of = await _an_extra_label_of(conn, line, account.account_id)
+    if extra_of is not None and extra_of != shipment.id:
+        return NotLinked("anothers_label")
+    uncleared = await _uncleared(conn, shipment)
+    fx_rates = await read_fx_rates(conn, shipment.market_load_id)
+    per_unit = chained_rate(fx_rates, line.currency, uncleared.currency)
+    if isinstance(per_unit, FxMissing):
+        return NotLinked("no_rate")
+    rate = 1 / per_unit
+    clears = labelled and extra_of is None
+    outcomes = line_outcomes(
+        await _group_bills(conn, line), uncleared.groups if clears else (), rate
+    )
+    await _book_line(conn, shipment, line, outcomes, rate, actor, now, rng)
+    return LineLinked()
+
+
+@dataclass(frozen=True)
+class LineTaken:
+    pass
+
+
+type NotTakenReason = Literal[
+    "not_in_suspense",
+    "being_matched",
+    "a_merchants_cause",  # no merchant is known
+    "note_missing",
+]
+
+
+@dataclass(frozen=True)
+class NotTaken:
+    reason: NotTakenReason
+
+
+async def take_line(
+    conn: Connection,
+    line_id: CarrierInvoiceLineId,
+    cause: VarianceCause,
+    note: str,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> LineTaken | NotTaken:
+    """A person says the line is for no shipment, or one it cannot be linked to,
+    and that we bear it. For good: a label booked later does not match it."""
+    if merchant_caused(cause):
+        return NotTaken("a_merchants_cause")
+    if unexplained(cause, note):
+        return NotTaken("note_missing")
+    line = await _lock_line(conn, line_id)
+    if line is None:
+        return NotTaken("not_in_suspense")
+    if (await prospects(conn, [line_id])).get(line_id) == "being_matched":
+        return NotTaken("being_matched")
+    await conn.execute(
+        """
+        INSERT INTO carrier_invoice_line_taken
+          (line_id, cause, note, actor_kind, actor_id, taken_at)
+        VALUES (%(line)s, %(cause)s, %(note)s, %(actor_kind)s, %(actor_id)s, %(now)s)
+        """,
+        {
+            "line": line_id,
+            "cause": cause,
+            "note": note,
+            "actor_kind": actor.kind,
+            "actor_id": actor.id,
+            "now": now,
+        },
+    )
+    billed = await one_value(
+        conn,
+        "SELECT coalesce(sum(amount_minor), 0)::bigint FROM carrier_invoice_charge"
+        " WHERE line_id = %(line)s",
+        {"line": line_id},
+        int,
+    )
+    entry = taken_entry(
+        line.id,
+        line.vendor_invoice_no,
+        line.line_no,
+        line.invoiced_on,
+        (await _account_of(conn, line_id)).carrier,
+        Money(billed, line.currency),
+        actor,
+        now,
+        rng,
+    )
+    if entry is not None:
+        await record_entry(conn, entry)
+    return LineTaken()

@@ -3,12 +3,15 @@ hold on all of them (tests/web/test_accessibility.py): one shop's sessions
 from the empty address form to the invoice, then the staff pages over what
 they left behind. Every merchant, buyer and address here is made up."""
 
+import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from urllib.parse import urlencode
 
 import httpx2
 from postgresql_kit.connection import transaction
+from postgresql_kit.rows import fetch_all, one_value
 
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.port import ShipmentEventKind
@@ -19,10 +22,12 @@ from mor.checkout.records import SESSION_LIFETIME, AfterPayment, SessionDraft
 from mor.checkout.sessions import create_session
 from mor.dates import utc_minute_text
 from mor.db.connect import connect
-from mor.ids import CarrierEventId, HsCode
+from mor.dev_vendors.carrier_invoices import invoice_file
+from mor.ids import CarrierEventId, CarrierInvoiceId, HsCode, VarianceCaseId
 from mor.markets.store import load_market
 from mor.merchants.classifications import classify
 from mor.messaging.guard import DuplicateGuard
+from mor.money.currency import Currency
 from mor.orders.store import order_by_session
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
@@ -39,6 +44,7 @@ from mor.shipments.records import Reading, State
 from mor.shipments.rule_run import record_run
 from mor.shipments.store import lock_shipment
 from tests.bank.support import book_at_bank, look_again, open_bank
+from tests.carrier_invoices.support import fake_charge, fake_invoice, fake_line
 from tests.helpers import VENDOR_TIMEOUT
 from tests.payments.support import (
     ACTOR,
@@ -439,6 +445,94 @@ async def _shipment_polled_no_more(setup: Setup) -> PageState:
     )
 
 
+@dataclass(frozen=True)
+class _Opened:
+    id: VarianceCaseId
+
+
+async def _differences(
+    setup: Setup, upload: Callable[[bytes], Awaitable[httpx2.Response]]
+) -> list[PageState]:
+    """A bill with a line of the parcel, one of nobody, and one in a currency the
+    quote has no rate for; a difference before and after it is decided."""
+    tracking_number = (await shipment_of_session(setup)).tracking_number
+    assert tracking_number is not None
+    heavier = fake_line(tracking_number, fake_charge("FF", 90_000_000))
+    nobodys = fake_line("NOT-OURS", fake_charge("FF", 1_000_000))
+    bills = (
+        fake_invoice("IN-STATES", heavier, nobodys, fake_line(None)),
+        fake_invoice("IN-STATES-KRW", heavier, currency=Currency.KRW),
+    )
+    for bill in bills:
+        assert (await upload(invoice_file(bill))).status_code == 303
+        await drain(setup)
+    bill_route = "/staff/carrier-invoices/{invoice_id}"
+    bill_ids: list[CarrierInvoiceId] = []
+    async with await connect(setup.url) as conn:
+        for bill in bills:
+            bill_ids.append(
+                CarrierInvoiceId(
+                    await one_value(
+                        conn,
+                        "SELECT id FROM carrier_invoice"
+                        " WHERE vendor_invoice_no = %(number)s",
+                        {"number": bill.number},
+                        uuid.UUID,
+                    )
+                )
+            )
+        found = await fetch_all(
+            conn,
+            "SELECT v.id FROM variance_case v"
+            " JOIN carrier_invoice_line l ON l.id = v.line_id"
+            " WHERE l.invoice_id = %(invoice)s ORDER BY v.id, l.id",
+            {"invoice": bill_ids[0]},
+            _Opened,
+        )
+    route = "/staff/carrier-differences/{case_id}"
+    address = f"/staff/carrier-differences/{found[0].id}"
+    pages = [
+        await _open(
+            setup,
+            bill_route,
+            "a line of nobody, after a note",
+            "Take as ours, for good</button>",
+            f"/staff/carrier-invoices/{bill_ids[0]}?note=linked",
+        ),
+        await _open(
+            setup,
+            bill_route,
+            "a line that cannot be linked",
+            "it cannot be linked",
+            f"/staff/carrier-invoices/{bill_ids[1]}",
+        ),
+        await _open(
+            setup,
+            "/staff/carrier-differences",
+            "some to decide, after a note",
+            "Take them as ours</button>",
+            "/staff/carrier-differences?note=done",
+        ),
+        await _open(setup, route, "not decided", "Nobody decided it yet", address),
+    ]
+    decided = await setup.wired.control.post(
+        f"http://mor{address}",
+        data={"number": "1", "bearer": "merchant", "cause": "merchant_weight"},
+        headers=SAME_SITE,
+    )
+    assert "charged" in decided.headers["location"], decided.headers["location"]
+    pages.append(
+        await _open(
+            setup,
+            route,
+            "decided, after a note",
+            "Decide again</button>",
+            f"{address}?note=decided",
+        )
+    )
+    return pages
+
+
 async def _carrier_invoices(setup: Setup) -> list[PageState]:
     """The parcel's bill, with a total that does not add up, then its number
     again with other content; and a file we cannot read."""
@@ -466,7 +560,9 @@ async def _carrier_invoices(setup: Setup) -> list[PageState]:
             await drain(setup)
     refused = await upload(b"not a file")
     assert refused.status_code == 400
+    differences = await _differences(setup, upload)
     return [
+        *differences,
         await _open(
             setup,
             route,
@@ -476,6 +572,29 @@ async def _carrier_invoices(setup: Setup) -> list[PageState]:
         ),
         _state(route, "a file we cannot read", "Not stored:", refused),
     ]
+
+
+async def _unbilled(setup: Setup) -> list[PageState]:
+    """Nothing long delivered, then a parcel delivered and not billed yet."""
+    route = "/staff/carrier-unbilled"
+    pages = [await _open(setup, route, "none", "None.", route)]
+    await approve_at_the_psp(setup)
+    await drain(setup)
+    shipment = await shipment_of_session(setup)
+    assert shipment.tracking_number is not None
+    released = await setup.wired.control.post(
+        f"{CARRIER_BASE}/events/release",
+        json={"tracking_number": shipment.tracking_number, "all": True},
+    )
+    assert released.status_code == 200, released.text
+    setup.clock[0] += timedelta(hours=1)  # past the next poll
+    await drain(setup)
+    pages.append(
+        await _open(
+            setup, route, "a parcel", "shp_", f"{route}?{urlencode({'days': 0})}"
+        )
+    )
+    return pages
 
 
 async def _quote_pages(setup: Setup) -> list[PageState]:
@@ -554,6 +673,7 @@ async def _quote_pages(setup: Setup) -> list[PageState]:
             "/staff/markets/answers",
         )
     )
+    pages.extend(await _unbilled(replace(asking, option="live:exp")))
     pages.append(await _shipment_dated_ahead(setup))
     pages.append(await _order_of_the_parcel(setup))
     pages.extend(await _one_shipment(setup))

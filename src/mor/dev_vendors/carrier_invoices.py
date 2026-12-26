@@ -94,6 +94,19 @@ type InvoiceFault = Literal[
     "wrong_total",
     "changed_content",
 ]
+INVOICE_FAULTS: tuple[InvoiceFault, ...] = (
+    "heavier_weight",
+    "unlisted_surcharge",
+    "higher_duty",
+    "unknown_label",
+    "no_label",
+    "unknown_code",
+    "cancelled_label",
+    "second_bill",
+    "credit_note",
+    "wrong_total",
+    "changed_content",
+)
 type InvoiceKind = Literal["transport", "customs"]
 
 PAYMENT_TERMS_DAYS = 30

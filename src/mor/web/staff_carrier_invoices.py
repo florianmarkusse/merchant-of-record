@@ -1,12 +1,15 @@
 """The staff Carrier invoices page (docs/design-carrier-invoices.md §3, §7): a
 person uploads a carrier's file; the page lists the invoices read from them
-with what they come to, and the numbers that came again with other content.
+with what they come to and how much of it nothing explains, what we owe each
+carrier, and the numbers that came again with other content.
 
     GET  /staff/carrier-invoices   the list
     POST /staff/carrier-invoices   a file, with the account it is of
 
 A file is decoded here once to check it, so one we cannot read is refused with
 the reason and nothing is stored. The worker then stores and books its invoices.
+One invoice's lines are `mor.web.staff_carrier_invoice`, the differences they left
+`mor.web.staff_carrier_cases`.
 
 Mounted outside prod only until staff sign-in exists, as the other staff
 pages; until then the actor is this page, not a person.
@@ -16,13 +19,13 @@ import random
 import uuid
 from datetime import datetime
 from fractions import Fraction
-from urllib.parse import urlencode
 
 import msgspec
 from conventions_core.dates import nato_date, nato_minute
 from html_builder import (
     Child,
     Html,
+    a,
     button,
     div,
     form,
@@ -45,14 +48,16 @@ from html_builder import (
 )
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
-from mor.audit import Actor, ActorKind
 from mor.carrier_invoices.inbound import store_inbox
 from mor.carrier_invoices.review import (
     AccountChoice,
+    CarrierBalance,
     ConflictRow,
     InvoiceSummary,
+    carrier_balances,
+    count_open_cases,
     invoicing_accounts,
     recent_conflicts,
     recent_invoices,
@@ -60,17 +65,23 @@ from mor.carrier_invoices.review import (
 from mor.carriers import registry
 from mor.carriers.accounts import read_carrier_account
 from mor.db.connect import Connection, connect
-from mor.ids import ActorId, CarrierAccountId
+from mor.ids import CarrierAccountId
 from mor.money.amount import MAX_MINOR, Money
 from mor.money.currency import Currency
 from mor.vendor_failures import UndecodableBody
 from mor.vendor_inbox import AlreadyStored, Stored
 from mor.web.forms import FILE_FIELD, TooLarge, Upload, read_upload, same_origin
+from mor.web.staff_carrier_forms import (
+    CASES,
+    INVOICES,
+    PERSON,
+    UNBILLED,
+    back_to,
+    invoice_address,
+)
 from mor.web.staff_layout import money_text, staff_page
 
 
-PAGE = "/staff/carrier-invoices"
-PERSON = Actor(ActorKind.STAFF, ActorId("staff-carrier-invoices-page"))
 SHOWN = 100
 # Some 2,000 lines of the fake's. A file is decoded in one piece, during which
 # the server answers nobody else: 0.15 s for one this large.
@@ -106,7 +117,7 @@ def _upload_form(accounts: list[AccountChoice]) -> Html:
         {
             "class": "order",
             "method": "post",
-            "action": PAGE,
+            "action": INVOICES,
             "enctype": "multipart/form-data",
         },
         div(
@@ -126,6 +137,49 @@ def _upload_form(accounts: list[AccountChoice]) -> Html:
     )
 
 
+def _unexplained(bill: InvoiceSummary) -> str:
+    if bill.unexplained_lines == 0:
+        return ""
+    amount = money_text(Money(bill.unexplained_minor, bill.currency))
+    return f"{amount} on {bill.unexplained_lines}"
+
+
+def _balance_table(balances: list[CarrierBalance]) -> Html:
+    if not balances:
+        return p({"class": "muted"}, "Nothing booked yet.")
+    rows: list[Child] = []
+    for balance in balances:
+        owed = Money(-balance.payable_minor, balance.currency)
+        suspense = Money(balance.suspense_minor, balance.currency)
+        variance = Money(balance.variance_minor, balance.currency)
+        rows.append(
+            tr(
+                {},
+                td({}, balance.carrier),
+                td({"class": "num"}, money_text(owed)),
+                td({"class": "num"}, money_text(suspense)),
+                td({"class": "num"}, money_text(variance)),
+            )
+        )
+    return div(
+        {"class": "scroll"},
+        table(
+            {"class": "grid"},
+            thead(
+                {},
+                tr(
+                    {},
+                    th({}, "Carrier"),
+                    th({"class": "num"}, "We owe"),
+                    th({"class": "num"}, "Not explained"),
+                    th({"class": "num"}, "Differences we bear"),
+                ),
+            ),
+            tbody({}, rows),
+        ),
+    )
+
+
 def _invoice_table(invoices: list[InvoiceSummary]) -> Html:
     if not invoices:
         return p({"class": "muted"}, "No invoices yet.")
@@ -136,12 +190,13 @@ def _invoice_table(invoices: list[InvoiceSummary]) -> Html:
             tr(
                 {},
                 td({}, bill.carrier),
-                td({}, bill.vendor_invoice_no),
+                td({}, a({"href": invoice_address(bill.id)}, bill.vendor_invoice_no)),
                 td({}, bill.original_invoice_no or ""),
                 td({}, nato_date(bill.invoiced_on)),
                 td({}, nato_date(bill.due_on)),
                 td({"class": "num"}, str(bill.lines)),
                 td({"class": "num"}, billed),
+                td({"class": "num"}, _unexplained(bill)),
                 td({}, _gap(bill)),
                 td({}, nato_minute(bill.recorded_at)),
             )
@@ -161,6 +216,7 @@ def _invoice_table(invoices: list[InvoiceSummary]) -> Html:
                     th({}, "Due"),
                     th({"class": "num"}, "Lines"),
                     th({"class": "num"}, "Lines come to"),
+                    th({"class": "num"}, "Not explained"),
                     th({}, "Its own total"),
                     th({}, "Read"),
                 ),
@@ -207,16 +263,24 @@ def render(
     accounts: list[AccountChoice],
     invoices: list[InvoiceSummary],
     conflicts: list[ConflictRow],
+    balances: list[CarrierBalance],
+    to_decide: int,
     note: str | None,
     refused: str | None,
 ) -> Html:
     return staff_page(
         "Carrier invoices",
-        PAGE,
+        INVOICES,
         (),
         h1({}, "Carrier invoices"),
         p({"role": "status"}, strong({}, note)) if note else None,
         p({"class": "notice bad", "role": "alert"}, refused) if refused else None,
+        p(
+            {},
+            a({"href": CASES}, f"Differences to decide ({to_decide})"),
+            ", ",
+            a({"href": UNBILLED}, "held and never billed"),
+        ),
         section(
             {},
             h2({}, "Upload"),
@@ -240,6 +304,16 @@ def render(
         ),
         section(
             {},
+            h2({}, "Balances"),
+            p(
+                {"class": "muted"},
+                "Per carrier and currency. What we paid a carrier is not taken off"
+                " yet. A difference nobody decided is ours.",
+            ),
+            _balance_table(balances),
+        ),
+        section(
+            {},
             h2({}, "Numbers that came again with other content"),
             p(
                 {"class": "muted"},
@@ -255,7 +329,9 @@ async def _render_now(conn: Connection, note: str | None, refused: str | None) -
     accounts = await invoicing_accounts(conn)
     invoices = await recent_invoices(conn, SHOWN)
     conflicts = await recent_conflicts(conn, SHOWN)
-    return render(accounts, invoices, conflicts, note, refused)
+    balances = await carrier_balances(conn)
+    to_decide = await count_open_cases(conn)
+    return render(accounts, invoices, conflicts, balances, to_decide, note, refused)
 
 
 async def page(
@@ -264,10 +340,6 @@ async def page(
     async with await connect(database_url, open_connection=open_connection) as conn:
         shown = await _render_now(conn, request.query_params.get("note"), None)
     return HTMLResponse(shown.markup)
-
-
-def _back(note: str) -> Response:
-    return RedirectResponse(f"{PAGE}?{urlencode({'note': note})}", status_code=303)
 
 
 def _account_id(text: str) -> CarrierAccountId | None:
@@ -316,6 +388,6 @@ async def upload(
     match stored:
         case Stored():
             invoices = "1 invoice" if len(bills) == 1 else f"{len(bills)} invoices"
-            return _back(f"stored: {invoices}, listed here once read")
+            return back_to(INVOICES, f"stored: {invoices}, listed here once read")
         case AlreadyStored():
-            return _back("nothing added: this file was uploaded before")
+            return back_to(INVOICES, "nothing added: this file was uploaded before")

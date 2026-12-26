@@ -251,17 +251,55 @@ def test_the_order_page_follows_the_parcel_to_its_delivery(
     assert watched.refused == [], watched.refused
 
 
-def _reload_until(page: Page, text: str) -> None:
-    """The order page does not follow its parcel by itself."""
+def _reload_until(page: Page, text: str | re.Pattern[str]) -> None:
+    """Neither the order page nor a staff page follows the worker by itself."""
     deadline = time.monotonic() + DECIDED_WITHIN_MS / 1000
     while time.monotonic() < deadline:
         try:
-            page.get_by_text(text).wait_for(timeout=RELOAD_AFTER_MS)
+            page.get_by_text(text).first.wait_for(timeout=RELOAD_AFTER_MS)
         except playwright.sync_api.TimeoutError:
             page.reload()
         else:
             return
     raise AssertionError(f"never said {text!r}")
+
+
+def test_a_carriers_bill_is_uploaded_and_a_difference_decided(
+    smoke: Smoke, browser: Browser
+) -> None:
+    """The sandbox's carrier bills the parcels of the journeys above, by its own
+    prices; the staff pages take its file, and a person takes a difference as ours."""
+    watched = _open(browser, f"{smoke.self_url}/_fake/")
+    page = watched.page
+    with connect_sync(DATABASE_URL) as conn:
+        carrier = postgresql_kit.rows_sync.one_value(
+            conn,
+            "SELECT s.carrier FROM shipment s WHERE s.tracking_number IS NOT NULL"
+            " ORDER BY s.created_at, s.id LIMIT 1",
+            {},
+            str,
+        )
+    bill = page.get_by_role("button", name=f"bill {carrier}'s labels", exact=True)
+    row = page.get_by_role("listitem").filter(has=bill)
+    row.get_by_label("invoice fault").select_option("heavier_weight")
+    bill.click()
+    with page.expect_download() as download:
+        page.get_by_role("link", name=re.compile(r"\.csv$")).first.click()
+    file = download.value.path()
+
+    page.goto(f"{smoke.self_url}/staff/carrier-invoices")
+    page.get_by_role("combobox", name="Carrier").select_option(label=carrier)
+    page.get_by_label("Invoice file, as the carrier gives it").set_input_files(file)
+    page.get_by_role("button", name="Upload").click()
+    _reload_until(page, re.compile(r"^Differences to decide \([1-9]"))
+    number = download.value.suggested_filename.removesuffix(".csv")
+    page.get_by_role("link", name=number).click()
+    page.get_by_role("link", name=re.compile("to decide$")).first.click()
+    page.get_by_label("Who bears it").select_option("ours")
+    page.get_by_label("Cause").select_option("our_rate_table")
+    page.get_by_role("button", name="Decide").click()
+    expect(page.get_by_role("status")).to_have_text("decided: ours")
+    assert watched.refused == [], watched.refused
 
 
 def test_the_staff_pages_load_under_the_policy(smoke: Smoke, browser: Browser) -> None:
@@ -277,6 +315,8 @@ def test_the_staff_pages_load_under_the_policy(smoke: Smoke, browser: Browser) -
         "/staff/settlement",
         "/staff/bank",
         "/staff/carrier-invoices",
+        "/staff/carrier-differences",
+        "/staff/carrier-unbilled?days=0",
         "/staff/shipments",
     ):
         answer = watched.page.goto(f"{smoke.self_url}{link}")

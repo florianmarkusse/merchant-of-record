@@ -28,6 +28,8 @@ from mor.web import (
     order_pages,
     sandbox,
     staff_bank,
+    staff_carrier_cases,
+    staff_carrier_invoice,
     staff_carrier_invoices,
     staff_classifications,
     staff_markets,
@@ -208,6 +210,40 @@ def make_app(
             request, url, open_connection, clock(), make_rng()
         )
 
+    async def staff_one_carrier_invoice(request: Request) -> Response:
+        return await staff_carrier_invoice.page(request, url, open_connection)
+
+    async def staff_link_carrier_line(request: Request) -> Response:
+        return await staff_carrier_invoice.link(
+            request, url, open_connection, clock(), make_rng()
+        )
+
+    async def staff_take_carrier_line(request: Request) -> Response:
+        return await staff_carrier_invoice.take(
+            request, url, open_connection, clock(), make_rng()
+        )
+
+    async def staff_carrier_differences(request: Request) -> Response:
+        return await staff_carrier_cases.cases_page(request, url, open_connection)
+
+    async def staff_take_small_differences(request: Request) -> Response:
+        return await staff_carrier_cases.take_small(
+            request, url, open_connection, clock()
+        )
+
+    async def staff_carrier_difference(request: Request) -> Response:
+        return await staff_carrier_cases.case_page(request, url, open_connection)
+
+    async def staff_decide_difference(request: Request) -> Response:
+        return await staff_carrier_cases.decide_case(
+            request, url, open_connection, clock(), make_rng()
+        )
+
+    async def staff_carrier_unbilled(request: Request) -> Response:
+        return await staff_carrier_cases.unbilled_page(
+            request, url, open_connection, clock()
+        )
+
     async def staff_classifications_page(request: Request) -> Response:
         return await staff_classifications.page(request, url, open_connection)
 
@@ -366,6 +402,44 @@ def make_app(
                     staff_upload_carrier_invoices,
                     methods=["POST"],
                 ),
+                Route(
+                    "/staff/carrier-invoices/{invoice_id}",
+                    staff_one_carrier_invoice,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/staff/carrier-invoices/{invoice_id}/lines/{line_id}/link",
+                    staff_link_carrier_line,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/carrier-invoices/{invoice_id}/lines/{line_id}/take",
+                    staff_take_carrier_line,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/carrier-differences",
+                    staff_carrier_differences,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/staff/carrier-differences/small",
+                    staff_take_small_differences,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/carrier-differences/{case_id}",
+                    staff_carrier_difference,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/staff/carrier-differences/{case_id}",
+                    staff_decide_difference,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/carrier-unbilled", staff_carrier_unbilled, methods=["GET"]
+                ),
             ]
         )
     if fakes is not None:
@@ -382,6 +456,11 @@ def make_app(
         async def sandbox_bank_book(request: Request) -> Response:
             return await sandbox.book_at_bank(request, url, open_connection, http)
 
+        async def sandbox_carrier_invoice(request: Request) -> Response:
+            return await sandbox.cut_carrier_invoice(
+                request, url, open_connection, http
+            )
+
         routes.extend(
             [
                 Route("/_fake/", sandbox_page, methods=["GET"]),
@@ -389,6 +468,11 @@ def make_app(
                     "/_fake/sandbox/settlement", sandbox_settlement, methods=["POST"]
                 ),
                 Route("/_fake/sandbox/bank-book", sandbox_bank_book, methods=["POST"]),
+                Route(
+                    "/_fake/sandbox/carrier-invoice",
+                    sandbox_carrier_invoice,
+                    methods=["POST"],
+                ),
             ]
         )
         routes.extend(fakes.app.routes)

@@ -77,7 +77,13 @@ UNFUZZED = (
     "carrier_invoices/inbound.py::store_inbox",
     "carrier_invoices/inbound.py::_insert_lines",
     "carrier_invoices/inbound.py::_store_invoice",
+    "carrier_invoices/decisions.py::decide",
     "carrier_invoices/matching.py::_book_line",
+    "carrier_invoices/matching.py::take_line",
+    "web/staff_carrier_cases.py::decide_case",
+    "web/staff_carrier_cases.py::take_small",
+    "web/staff_carrier_invoice.py::link",
+    "web/staff_carrier_invoice.py::take",
     "web/staff_carrier_invoices.py::upload",
 )
 

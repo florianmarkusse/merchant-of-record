@@ -34,14 +34,6 @@ Slices 5 and 6 are done.
 Every race is on the scheduler for parallel runs
 (`design-replay.md`) or pinned.
 
-**To check first**: the first nightly soak on `53601c0` or later
-(`~/.local/state/soak/mor/logs`). That of 25-Dec-2026 lost every target after
-`echo-flow` to its hang guard; the cause is fixed and the guards are raised. It
-is also the first to run the shipment fuzzers with a person's corrections and
-rule runs. Their rarest milestones in a trial: "polled until the return window
-closed" and "polled until returned" (1.5% each of 538 runs of `shipment-flow`),
-"an event counted again" (2% of 60 runs of `shipment-runs`).
-
 The **concurrent flow runs** (`design-architecture.md` §10, layer 3,
 `tests/concurrent/`) are built, each with its soak target. They show what
 the serial fuzzers cannot: a missing lock, a step reading rows it does not
@@ -51,9 +43,9 @@ Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
 
 7. **Carrier invoices, under way**: an uploaded file is stored, read and booked
-   as owed, and its lines are matched to shipments; deciding who bears a
-   difference is next (`design-carrier-invoices.md`, its steps in
-   `plan-carrier-invoices.md`).
+   as owed, its lines are matched to shipments, and a person decides who bears
+   each difference; its fuzzers are next (`design-carrier-invoices.md`, the step
+   in `plan-carrier-invoices.md`).
 8. Returns and refunds, chargebacks (`design-psp-integration.md` §5).
 9. Payout release and payout runs against the fake rail
    (`design-psp-integration.md` §7).

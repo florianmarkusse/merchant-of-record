@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import httpx2
 from postgresql_kit.connection import transaction
+from postgresql_kit.rows import fetch_all
 
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
@@ -23,12 +24,14 @@ from mor.dev_vendors.carrier_invoices import (
     invoice_file,
 )
 from mor.ids import CarrierAccountId, CarrierCode
-from mor.ledger.account import CarrierPayable, CarrierSuspense
+from mor.ledger.account import AccountKind, CarrierPayable, CarrierSuspense
 from mor.ledger.store import balance
 from mor.messaging.worker import drain_once
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
 from tests.helpers import ENV, VENDOR_TIMEOUT, Wired, wire
+from tests.payments.support import Setup
+from tests.shipments.support import Carrier
 
 
 NOW = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
@@ -68,6 +71,16 @@ async def with_desk(url: str, body: Callable[[Desk], Awaitable[None]]) -> None:
         await body(
             Desk(url=url, wired=wired, clock=clock, rng=rng, account_id=account_id)
         )
+
+
+def desk_at(setup: Setup, carrier: Carrier) -> Desk:
+    return Desk(
+        url=setup.url,
+        wired=setup.wired,
+        clock=setup.clock,
+        rng=setup.rng,
+        account_id=carrier.id,
+    )
 
 
 def _party(country: str) -> dict[str, str | None]:
@@ -157,6 +170,38 @@ async def owed(desk: Desk, currency: Currency = Currency.VND) -> int:
         suspense = await balance(conn, CarrierSuspense(CARRIER), currency)
     assert suspense.amount_minor == -payable.amount_minor
     return suspense.amount_minor
+
+
+@dataclass(frozen=True)
+class At:
+    kind: AccountKind
+    currency: Currency
+
+
+@dataclass(frozen=True)
+class _Sum:
+    account_kind: AccountKind
+    currency: Currency
+    amount: int
+
+
+async def balances(desk: Desk) -> dict[At, int]:
+    """Every balance that is not zero, debit positive."""
+    async with await connect(desk.url) as conn:
+        rows = await fetch_all(
+            conn,
+            """
+            SELECT account_kind, currency, sum(amount_minor)::bigint AS amount
+            FROM journal_line GROUP BY account_kind, currency
+            HAVING sum(amount_minor) <> 0 ORDER BY account_kind, currency
+            """,
+            {},
+            _Sum,
+        )
+    found: dict[At, int] = {}
+    for row in rows:
+        found[At(row.account_kind, row.currency)] = row.amount
+    return found
 
 
 # --- files made here ----------------------------------------------------------

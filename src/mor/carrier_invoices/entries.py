@@ -14,12 +14,27 @@ a line matched to a shipment, for each group it bills:
     Dr/Cr carrier_variance:{carrier}        the difference
     Cr carrier_suspense:{carrier}           what was billed
   In one currency the two `fx_position` lines are left out.
+
+a line that is nobody's, taken as ours, under the key its match would have had:
+  Dr carrier_variance:{carrier}   what was billed
+  Cr carrier_suspense:{carrier}   the same
+
+a difference the merchant bears (a credit the other way):
+  the invoice's currency:
+    Dr fx_position                  the difference
+    Cr carrier_variance:{carrier}   the same
+  the merchant's currency:
+    Dr merchant_payable:{merchant}  the same, converted
+    Cr fx_position                  the same
+  In one currency the two `fx_position` lines are left out. The next decision on
+  the case first books the reverse of it.
 """
 
 import random
 from datetime import UTC, date, datetime, time
 
 from mor.audit import Actor
+from mor.carrier_invoices.attribution import PassedOn
 from mor.carrier_invoices.clearing import GroupOutcome, HeldGroup
 from mor.carriers.port import CarrierInvoice, ChargeGroup
 from mor.ids import (
@@ -28,6 +43,8 @@ from mor.ids import (
     CarrierInvoiceLineId,
     CarrierInvoiceNo,
     JournalKey,
+    MerchantId,
+    VarianceCaseId,
 )
 from mor.ledger.account import (
     Account,
@@ -36,6 +53,7 @@ from mor.ledger.account import (
     CarrierVariance,
     DutiesPayable,
     FxPosition,
+    MerchantPayable,
     ShippingPayable,
 )
 from mor.ledger.entry import JournalEntry, Line, build_entry, credit, debit
@@ -156,6 +174,100 @@ def line_entry(
         _invoice_day(invoiced_on),
         actor,
         lines,
+        now,
+        rng,
+    )
+
+
+def taken_entry(
+    line_id: CarrierInvoiceLineId,
+    vendor_invoice_no: CarrierInvoiceNo,
+    line_no: int,
+    invoiced_on: date,
+    carrier: CarrierCode,
+    billed: Money,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> JournalEntry | None:
+    """A line of no shipment leaves suspense as our cost, effective as a matched
+    one is. None when it comes to nothing."""
+    if billed.amount_minor == 0:
+        return None
+    lines: list[Line] = []
+    _post(lines, CarrierVariance(carrier), billed)
+    _post(lines, CarrierSuspense(carrier), Money(-billed.amount_minor, billed.currency))
+    return build_entry(
+        line_key(line_id),
+        f"line {line_no} of carrier invoice {vendor_invoice_no}, taken as ours",
+        _invoice_day(invoiced_on),
+        actor,
+        lines,
+        now,
+        rng,
+    )
+
+
+def _borne_by_merchant(
+    passed: PassedOn, carrier: CarrierCode, merchant_id: MerchantId
+) -> list[Line]:
+    out = passed.of_difference
+    charged = passed.merchant
+    lines: list[Line] = []
+    if out.currency != charged.currency:
+        _post(lines, FxPosition(), out)
+    _post(lines, CarrierVariance(carrier), Money(-out.amount_minor, out.currency))
+    _post(lines, MerchantPayable(merchant_id), charged)
+    if out.currency != charged.currency:
+        _post(lines, FxPosition(), Money(-charged.amount_minor, charged.currency))
+    return lines
+
+
+def decision_entry(
+    case_id: VarianceCaseId,
+    number: int,
+    passed: PassedOn,
+    carrier: CarrierCode,
+    merchant_id: MerchantId,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> JournalEntry:
+    """Decision `number` makes the merchant bear it, from the moment it is taken."""
+    return build_entry(
+        JournalKey(f"variance:{case_id}:{number}"),
+        f"decision {number} on variance case {case_id}: the merchant's",
+        now,
+        actor,
+        _borne_by_merchant(passed, carrier, merchant_id),
+        now,
+        rng,
+    )
+
+
+def reversal_entry(
+    case_id: VarianceCaseId,
+    number: int,
+    passed: PassedOn,
+    carrier: CarrierCode,
+    merchant_id: MerchantId,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> JournalEntry:
+    """What decision `number` booked, `passed`, undone by the one after it."""
+    out = passed.of_difference
+    charged = passed.merchant
+    undone = PassedOn(
+        Money(-out.amount_minor, out.currency),
+        Money(-charged.amount_minor, charged.currency),
+    )
+    return build_entry(
+        JournalKey(f"variance:{case_id}:{number}:reversed"),
+        f"decision {number} on variance case {case_id} reversed",
+        now,
+        actor,
+        _borne_by_merchant(undone, carrier, merchant_id),
         now,
         rng,
     )

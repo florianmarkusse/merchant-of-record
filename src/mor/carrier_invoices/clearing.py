@@ -43,9 +43,11 @@ class HeldGroup:
     exact: Fraction
 
 
-def _group_of(part: Part) -> HeldChargeGroup | None:
-    """None: not for the carrier."""
-    match part.kind:
+def held_group_of(
+    kind: PartKind, collector: Collector | None
+) -> HeldChargeGroup | None:
+    """The group a quote's part is held for. None: not for the carrier."""
+    match kind:
         case PartKind.FREIGHT | PartKind.SURCHARGE | PartKind.FUEL:
             return ChargeGroup.CARRIAGE
         case PartKind.DUTY_PAID_FEE:
@@ -57,7 +59,7 @@ def _group_of(part: Part) -> HeldChargeGroup | None:
             | PartKind.IMPORT_TAX
             | PartKind.OTHER_TAX
         ):
-            return ChargeGroup.BORDER if part.collector == Collector.BORDER else None
+            return ChargeGroup.BORDER if collector == Collector.BORDER else None
         case PartKind.GOODS | PartKind.PSP_FEE | PartKind.FX | PartKind.MOR_MARGIN:
             return None
 
@@ -70,7 +72,7 @@ def held_groups(parts: Sequence[Part], currency: Currency) -> tuple[HeldGroup, .
         booked = 0
         exact = Fraction(0)
         for part in parts:
-            if _group_of(part) == group:
+            if held_group_of(part.kind, part.collector) == group:
                 booked += part.amount.amount_minor
                 exact += part.exact
         if booked != 0:

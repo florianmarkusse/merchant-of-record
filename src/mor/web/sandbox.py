@@ -6,6 +6,10 @@
                                      a fault, and a bank fault for its
                                      credit (docs/design-payments.md §7)
     POST /_fake/sandbox/bank-book    bank side: book what is pending
+    POST /_fake/sandbox/carrier-invoice  carrier side: bill every label not
+                                     billed yet, maybe with a fault; the page
+                                     then links the files, to be uploaded on
+                                     the Carrier invoices staff page
 
 Forms are plain POSTs answered with a redirect back to the page, which
 carries a short note on what happened. The buttons call the fake's own API
@@ -13,7 +17,7 @@ over HTTP, as the fuzzer does; nothing here writes the fake's tables.
 """
 
 from dataclasses import dataclass
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx2
 import msgspec
@@ -41,15 +45,16 @@ from html_builder import (
     ul,
 )
 from postgresql_kit.connection import Connect
-from postgresql_kit.rows import maybe_value
+from postgresql_kit.rows import fetch_all, maybe_value
 from psycopg.rows import class_row
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.bank import BANK_FAULTS
+from mor.dev_vendors.carrier_invoices import INVOICE_FAULTS, CutAnswer
 from mor.dev_vendors.psp import CUT_FAULTS
-from mor.ids import BankAccountId, PspAccountId
+from mor.ids import BankAccountId, CarrierAccountId, CarrierCode, PspAccountId
 from mor.money.currency import Currency
 from mor.psp.port import SettlementMode
 from mor.web.forms import read_form, same_origin
@@ -69,6 +74,11 @@ class SettlementForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 class BankForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     bank_account_id: BankAccountId
+
+
+class CarrierInvoiceForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    carrier_account_id: CarrierAccountId
+    fault: str = ""
 
 
 def _back(note: str) -> Response:
@@ -92,14 +102,26 @@ class BankRow:
     currency: Currency
 
 
+@dataclass(frozen=True)
+class CarrierRow:
+    id: CarrierAccountId
+    carrier: CarrierCode
+    base_url: str
+
+
 @dataclass(frozen=True, kw_only=True)
 class View:
     psp_accounts: list[PspRow]
     bank_accounts: list[BankRow]
+    carrier_accounts: list[CarrierRow]
     note: str | None
+    billed_by: str | None  # the carrier account that just cut `files`
+    files: list[str]  # its invoices' numbers
 
 
-async def read_view(conn: Connection, note: str | None) -> View:
+async def read_view(
+    conn: Connection, note: str | None, billed_by: str | None, files: list[str]
+) -> View:
     async with conn.cursor(row_factory=class_row(PspRow)) as cur:
         await cur.execute(
             "SELECT id, name, settlement_mode"
@@ -114,10 +136,20 @@ async def read_view(conn: Connection, note: str | None) -> View:
             ' ORDER BY name COLLATE "und-x-icu"'
         )
         bank_accounts = await cur.fetchall()
+    carrier_accounts = await fetch_all(
+        conn,
+        "SELECT id, carrier, base_url FROM carrier_account WHERE kind = 'fake'"
+        " ORDER BY carrier",
+        {},
+        CarrierRow,
+    )
     return View(
         psp_accounts=psp_accounts,
         bank_accounts=bank_accounts,
+        carrier_accounts=carrier_accounts,
         note=note,
+        billed_by=billed_by,
+        files=files,
     )
 
 
@@ -208,6 +240,53 @@ def _bank_section(view: View) -> Html | None:
     )
 
 
+def _carrier_section(view: View) -> Html | None:
+    if not view.carrier_accounts:
+        return None
+    options: list[Html] = [option({"value": ""}, "no fault")]
+    for fault in INVOICE_FAULTS:
+        options.append(option({"value": fault}, fault))
+    rows: list[Child] = []
+    for account in view.carrier_accounts:
+        files: list[Child] = []
+        if str(account.id) == view.billed_by:
+            for number in view.files:
+                address = f"{account.base_url}/invoices/{quote(number, safe='')}"
+                files.append(li({}, a({"href": address}, f"{number}.csv")))
+        rows.append(
+            li(
+                {},
+                form(
+                    {"method": "post", "action": "/_fake/sandbox/carrier-invoice"},
+                    input_(
+                        {
+                            "type": "hidden",
+                            "name": "carrier_account_id",
+                            "value": str(account.id),
+                        }
+                    ),
+                    f"{account.carrier} ",
+                    select({"name": "fault", "aria-label": "invoice fault"}, options),
+                    " ",
+                    button({"type": "submit"}, f"bill {account.carrier}'s labels"),
+                ),
+                ul({}, files) if files else None,
+            )
+        )
+    return section(
+        {},
+        h2({}, "Carrier invoices"),
+        p(
+            {},
+            "The fake carrier bills every label it has not billed yet. Download"
+            " its files here and upload them on ",
+            a({"href": "/staff/carrier-invoices"}, "the Carrier invoices staff page"),
+            ".",
+        ),
+        ul({}, rows),
+    )
+
+
 def render(view: View) -> Html:
     page = html(
         {"lang": "en"},
@@ -221,14 +300,15 @@ def render(view: View) -> Html:
             h1({}, "Sandbox: the fake vendors"),
             p(
                 {},
-                "Not prod. The vendors' side: the PSP settles and the bank books"
-                " its day. The worker does the rest.",
+                "Not prod. The vendors' side: the PSP settles, the bank books its"
+                " day and the carriers bill. The worker does the rest.",
             ),
             p({"role": "status"}, strong({}, view.note)) if view.note else None,
             _settlement_section(view),
             _bank_section(view),
+            _carrier_section(view),
             None
-            if view.psp_accounts or view.bank_accounts
+            if view.psp_accounts or view.bank_accounts or view.carrier_accounts
             else p({}, "No accounts: run `python -m mor.seed`."),
         ),
     )
@@ -243,7 +323,12 @@ async def show(
 ) -> Response:
     note = request.query_params.get("note")
     async with await connect(database_url, open_connection=open_connection) as conn:
-        view = await read_view(conn, note)
+        view = await read_view(
+            conn,
+            note,
+            request.query_params.get("billed_by"),
+            request.query_params.getlist("file"),
+        )
     return HTMLResponse(render(view).markup)
 
 
@@ -310,3 +395,46 @@ async def book_at_bank(
     if base_url is None:
         return _back(f"no fake bank account {sent.bank_account_id}")
     return _back(await _vendor_call(http, f"{base_url}/book", {}))
+
+
+async def cut_carrier_invoice(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    http: httpx2.AsyncClient,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    sent = await read_form(request, CarrierInvoiceForm)
+    if sent is None or (sent.fault and sent.fault not in INVOICE_FAULTS):
+        return Response("bad form", status_code=400)
+    async with await connect(database_url, open_connection=open_connection) as conn:
+        base_url = await maybe_value(
+            conn,
+            "SELECT base_url FROM carrier_account"
+            " WHERE id = %(account)s AND kind = 'fake'",
+            {"account": sent.carrier_account_id},
+            str,
+        )
+    if base_url is None:
+        return _back(f"no fake carrier account {sent.carrier_account_id}")
+    faults = [sent.fault] if sent.fault else []
+    try:
+        answer = await http.post(f"{base_url}/invoices", json={"faults": faults})
+    except httpx2.TransportError as error:
+        return _back(f"the fake did not answer: {error!r}")
+    if answer.status_code != 201:
+        return _back(f"vendor answered {answer.status_code}: {answer.text}")
+    cut = msgspec.json.decode(answer.content, type=CutAnswer)
+    files: list[str] = []
+    for bill in cut.invoices:
+        files.append(bill.number)
+    query = urlencode(
+        {
+            "note": f"{len(files)} billed: download the files below",
+            "billed_by": str(sent.carrier_account_id),
+            "file": files,
+        },
+        doseq=True,
+    )
+    return RedirectResponse(f"{PAGE}?{query}", status_code=303)

@@ -24,8 +24,11 @@ from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.shipments.records import BookingState
 from tests.carrier_invoices.support import (
+    At,
     Desk,
+    balances,
     cut,
+    desk_at,
     fake_charge,
     fake_invoice,
     fake_line,
@@ -56,7 +59,6 @@ from tests.races import (
 )
 from tests.shipments.support import (
     CARRIER,
-    Carrier,
     fault,
     labelled_shipment,
     make_carrier,
@@ -78,50 +80,8 @@ DUTY_PAID_FEE = 1_000
 ECONOMY_VND = 150_000
 
 
-def _desk(setup: Setup, carrier: Carrier) -> Desk:
-    return Desk(
-        url=setup.url,
-        wired=setup.wired,
-        clock=setup.clock,
-        rng=setup.rng,
-        account_id=carrier.id,
-    )
-
-
 def _in_vnd(held_cents: int) -> int:
     return round(Fraction(held_cents, 100) * VND_PER_SGD)
-
-
-@dataclass(frozen=True)
-class _At:
-    kind: AccountKind
-    currency: Currency
-
-
-@dataclass(frozen=True)
-class _Sum:
-    account_kind: AccountKind
-    currency: Currency
-    amount: int
-
-
-async def _balances(desk: Desk) -> dict[_At, int]:
-    """Every balance that is not zero, debit positive."""
-    async with await connect(desk.url) as conn:
-        rows = await fetch_all(
-            conn,
-            """
-            SELECT account_kind, currency, sum(amount_minor)::bigint AS amount
-            FROM journal_line GROUP BY account_kind, currency
-            HAVING sum(amount_minor) <> 0 ORDER BY account_kind, currency
-            """,
-            {},
-            _Sum,
-        )
-    found: dict[_At, int] = {}
-    for row in rows:
-        found[_At(row.account_kind, row.currency)] = row.amount
-    return found
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -169,11 +129,11 @@ def test_a_bill_in_another_currency_clears_what_the_buyer_paid(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        desk = _desk(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
+        desk = desk_at(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
         number = (await labelled_shipment(setup)).tracking_number
-        held = await _balances(desk)
-        assert held[_At(AccountKind.SHIPPING_PAYABLE, Currency.SGD)] == -CARRIAGE
-        border = -held[_At(AccountKind.DUTIES_PAYABLE, Currency.SGD)] - DUTY_PAID_FEE
+        held = await balances(desk)
+        assert held[At(AccountKind.SHIPPING_PAYABLE, Currency.SGD)] == -CARRIAGE
+        border = -held[At(AccountKind.DUTIES_PAYABLE, Currency.SGD)] - DUTY_PAID_FEE
         assert border > 0
 
         bill = fake_invoice(
@@ -202,14 +162,14 @@ def test_a_bill_in_another_currency_clears_what_the_buyer_paid(
         assert abs(cases[2].difference_minor - (1_000_000 - _in_vnd(border))) <= 100
         variance = sum(case.difference_minor for case in cases)
 
-        after = await _balances(desk)
-        assert _At(AccountKind.SHIPPING_PAYABLE, Currency.SGD) not in after
-        assert _At(AccountKind.DUTIES_PAYABLE, Currency.SGD) not in after
-        assert _At(AccountKind.CARRIER_SUSPENSE, Currency.VND) not in after
-        assert after[_At(AccountKind.CARRIER_PAYABLE, Currency.VND)] == -2_200_000
-        assert after[_At(AccountKind.CARRIER_VARIANCE, Currency.VND)] == variance
-        assert after[_At(AccountKind.FX_POSITION, Currency.VND)] == 2_200_000 - variance
-        assert after[_At(AccountKind.FX_POSITION, Currency.SGD)] == -(
+        after = await balances(desk)
+        assert At(AccountKind.SHIPPING_PAYABLE, Currency.SGD) not in after
+        assert At(AccountKind.DUTIES_PAYABLE, Currency.SGD) not in after
+        assert At(AccountKind.CARRIER_SUSPENSE, Currency.VND) not in after
+        assert after[At(AccountKind.CARRIER_PAYABLE, Currency.VND)] == -2_200_000
+        assert after[At(AccountKind.CARRIER_VARIANCE, Currency.VND)] == variance
+        assert after[At(AccountKind.FX_POSITION, Currency.VND)] == 2_200_000 - variance
+        assert after[At(AccountKind.FX_POSITION, Currency.SGD)] == -(
             CARRIAGE + DUTY_PAID_FEE + border
         )
         assert await _matches(desk) == await _matched_facts(desk) == 2
@@ -221,16 +181,16 @@ def test_a_bill_in_the_buyers_currency_clears_without_an_exchange(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        desk = _desk(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
+        desk = desk_at(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
         number = (await labelled_shipment(setup)).tracking_number
         exact = fake_line(number, fake_charge("Weight Charge", CARRIAGE))
         bill = fake_invoice("IN1", exact, currency=Currency.SGD)
         await take(desk, invoice_file(bill))
-        after = await _balances(desk)
-        assert _At(AccountKind.SHIPPING_PAYABLE, Currency.SGD) not in after
-        assert _At(AccountKind.CARRIER_SUSPENSE, Currency.SGD) not in after
-        assert _At(AccountKind.CARRIER_VARIANCE, Currency.SGD) not in after
-        assert _At(AccountKind.FX_POSITION, Currency.SGD) not in after
+        after = await balances(desk)
+        assert At(AccountKind.SHIPPING_PAYABLE, Currency.SGD) not in after
+        assert At(AccountKind.CARRIER_SUSPENSE, Currency.SGD) not in after
+        assert At(AccountKind.CARRIER_VARIANCE, Currency.SGD) not in after
+        assert At(AccountKind.FX_POSITION, Currency.SGD) not in after
         assert await _cases(desk) == []
         assert await _clearings(desk) == 1
 
@@ -242,7 +202,7 @@ def test_only_the_first_positive_bill_for_a_group_clears_it(database_url: str) -
     one: weeks later and for the same parcel."""
 
     async def body(setup: Setup) -> None:
-        desk = _desk(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
+        desk = desk_at(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
         number = (await labelled_shipment(setup)).tracking_number
         for invoice_no, hundredths in (
             ("IN1", -500_000),
@@ -281,15 +241,15 @@ def test_only_the_first_positive_bill_for_a_group_clears_it(database_url: str) -
             " WHERE idempotency_key LIKE 'carrier-line:%%'",
         )
         assert entries == 3
-        after = await _balances(desk)
-        assert _At(AccountKind.CARRIER_SUSPENSE, Currency.VND) not in after
+        after = await balances(desk)
+        assert At(AccountKind.CARRIER_SUSPENSE, Currency.VND) not in after
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
 
 def test_a_charge_we_do_not_know_and_a_line_that_is_nobodys(database_url: str) -> None:
     async def body(setup: Setup) -> None:
-        desk = _desk(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
+        desk = desk_at(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
         number = (await labelled_shipment(setup)).tracking_number
         bill = fake_invoice(
             "IN1",
@@ -308,9 +268,9 @@ def test_a_charge_we_do_not_know_and_a_line_that_is_nobodys(database_url: str) -
         ]
         assert await _clearings(desk) == 0
         assert await _matches(desk) == 1
-        after = await _balances(desk)
-        assert after[_At(AccountKind.CARRIER_SUSPENSE, Currency.VND)] == 3_000
-        assert after[_At(AccountKind.CARRIER_VARIANCE, Currency.VND)] == 7_000
+        after = await balances(desk)
+        assert after[At(AccountKind.CARRIER_SUSPENSE, Currency.VND)] == 3_000
+        assert after[At(AccountKind.CARRIER_VARIANCE, Currency.VND)] == 7_000
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
@@ -319,14 +279,14 @@ def test_a_bill_in_a_currency_the_quote_has_no_rate_for_waits_for_a_person(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        desk = _desk(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
+        desk = desk_at(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
         number = (await labelled_shipment(setup)).tracking_number
         line = fake_line(number, fake_charge("FF", 100_000))
         bill = fake_invoice("IN1", line, currency=Currency.KRW)
         await take(desk, invoice_file(bill))
         assert await _matches(desk) == 0
-        after = await _balances(desk)
-        assert after[_At(AccountKind.CARRIER_SUSPENSE, Currency.KRW)] == 1_000
+        after = await balances(desk)
+        assert after[At(AccountKind.CARRIER_SUSPENSE, Currency.KRW)] == 1_000
         # And the shipment's other lines are matched as ever.
         await take(desk, invoice_file(fake_invoice("IN2", line)))
         assert await _matches(desk) == 1
@@ -346,7 +306,7 @@ def test_a_bill_read_before_its_label_is_ours_is_matched_once_it_is(
 
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.POLL, guard)
-        desk = _desk(setup, carrier)
+        desk = desk_at(setup, carrier)
         await fault(setup, "timeout_after_work")
         await approve_at_the_psp(setup)
         await work(desk)
@@ -360,9 +320,7 @@ def test_a_bill_read_before_its_label_is_ours_is_matched_once_it_is(
         assert shipment.booking_state == BookingState.LABELLED
         assert await _matches(desk) == 1
         (case,) = await _cases(desk)
-        billed = -(await _balances(desk))[
-            _At(AccountKind.CARRIER_PAYABLE, Currency.VND)
-        ]
+        billed = -(await balances(desk))[At(AccountKind.CARRIER_PAYABLE, Currency.VND)]
         match guard:
             case DuplicateGuard.VENDOR_CONSTRAINT:
                 assert await _clearings(desk) == 1
@@ -376,8 +334,8 @@ def test_a_bill_read_before_its_label_is_ours_is_matched_once_it_is(
                 assert await _clearings(desk) == 1
             case DuplicateGuard.NONE:
                 raise AssertionError("not among the cases")
-        after = await _balances(desk)
-        assert _At(AccountKind.CARRIER_SUSPENSE, Currency.VND) not in after
+        after = await balances(desk)
+        assert At(AccountKind.CARRIER_SUSPENSE, Currency.VND) not in after
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
@@ -389,7 +347,7 @@ def test_a_bill_as_the_carrier_priced_it_leaves_no_carriage_difference(
 
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
-        desk = _desk(setup, carrier)
+        desk = desk_at(setup, carrier)
         service = ServiceCode("exp")
         async with await connect(setup.url) as conn, transaction(conn):
             await load_market(conn, live_market(), "test", ACTOR, NOW, setup.rng)
@@ -434,7 +392,7 @@ def test_two_workers_matching_one_shipments_lines_clear_it_once(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        desk = _desk(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
+        desk = desk_at(setup, await make_carrier(setup, CarrierTrackingMode.POLL))
         number = (await labelled_shipment(setup)).tracking_number
         waited = 0
         for turn in range(6):
@@ -457,7 +415,7 @@ def test_two_workers_matching_one_shipments_lines_clear_it_once(
             assert await _clearings(desk) == 1
             assert await _matches(desk) == await _matched_facts(desk) == 2 * turn + 2
         assert waited > 0, "the two never met"
-        after = await _balances(desk)
-        assert _At(AccountKind.CARRIER_SUSPENSE, Currency.VND) not in after
+        after = await balances(desk)
+        assert At(AccountKind.CARRIER_SUSPENSE, Currency.VND) not in after
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))

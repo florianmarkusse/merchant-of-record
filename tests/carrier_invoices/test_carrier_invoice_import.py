@@ -133,7 +133,7 @@ def test_an_uploaded_invoice_is_stored_whole_and_booked_as_owed(
         assert uploaded_by == "staff-carrier-invoices-page"
         text = await _page(desk)
         assert customs_bill.vendor_invoice_no in text
-        assert "1,642,000 VND agrees" in text
+        assert "1,642,000 VND 1,642,000 VND on 2 agrees" in text
 
     asyncio.run(with_desk(database_url, body))
 
@@ -220,7 +220,7 @@ def test_a_total_that_is_not_the_sum_of_its_lines_is_shown(database_url: str) ->
         await take(desk, file)
         # The lines are booked, as they say what is owed for what.
         assert await owed(desk) == 605_000
-        assert "605,000 VND off by 100 VND" in await _page(desk)
+        assert "605,000 VND 605,000 VND on 1 off by 100 VND" in await _page(desk)
 
     asyncio.run(with_desk(database_url, body))
 
@@ -261,7 +261,7 @@ def test_a_credit_note_takes_back_what_we_owed(database_url: str) -> None:
         bill = _decoded(credit)
         assert bill.original_invoice_no == _decoded(first).vendor_invoice_no
         assert await _stored(desk, bill.vendor_invoice_no) == bill
-        assert "-605,000 VND agrees" in await _page(desk)
+        assert "-605,000 VND -605,000 VND on 1 agrees" in await _page(desk)
 
     asyncio.run(with_desk(database_url, body))
 
