@@ -124,6 +124,14 @@ def make_app(
             request, settings, open_connection, clock()
         )
 
+    async def api_get_returns(request: Request) -> Response:
+        return await api.get_returns(request, settings, open_connection, clock())
+
+    async def api_post_returns(request: Request) -> Response:
+        return await api.post_returns(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
     async def buyer_page(request: Request) -> Response:
         return await buyer.buyer_page(request, settings, open_connection, clock())
 
@@ -319,6 +327,11 @@ def make_app(
             request, url, open_connection, clock(), make_rng()
         )
 
+    async def staff_refund_undelivered(request: Request) -> Response:
+        return await staff_shipment.post_refund(
+            request, url, open_connection, clock(), make_rng()
+        )
+
     async def staff_correct_shipment(request: Request) -> Response:
         return await staff_shipment.post_correction(
             request, url, open_connection, clock(), make_rng()
@@ -352,6 +365,8 @@ def make_app(
         Route("/v1/refunds/{refund_id}", api_get_refund, methods=["GET"]),
         Route("/v1/merchant", api_get_merchant, methods=["GET"]),
         Route("/v1/merchant/settings", api_merchant_settings, methods=["POST"]),
+        Route("/v1/merchant/returns", api_get_returns, methods=["GET"]),
+        Route("/v1/merchant/returns", api_post_returns, methods=["POST"]),
         # The buyer's checkout page: its link is its own bearer token.
         Route("/c/{session_id}", buyer_page, methods=["GET"]),
         Route("/c/{session_id}/address", buyer_address, methods=["POST"]),
@@ -455,6 +470,11 @@ def make_app(
                 Route(
                     "/staff/shipments/{shipment_id}/cancel",
                     staff_cancel_shipment,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/shipments/{shipment_id}/refund",
+                    staff_refund_undelivered,
                     methods=["POST"],
                 ),
                 Route(

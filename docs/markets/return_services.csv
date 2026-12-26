@@ -1,0 +1,13 @@
+service,leaves_from,goes_to,standing,source,notes
+dhl_ew,SEA,VN,placeholder,DHL Express return labels (research/logistics/02-global-carriers.md Returns; 04-landed-cost-returns.md),needs a DHL agreement and an import account; the lane and its price are not confirmed
+dhl_ew,SEA,SG,placeholder,DHL Express return labels (research/logistics/02-global-carriers.md Returns; 04-landed-cost-returns.md),needs a DHL agreement and an import account; the lane and its price are not confirmed
+dhl_ew,EAST_ASIA,VN,placeholder,DHL Express return labels (research/logistics/02-global-carriers.md Returns; 04-landed-cost-returns.md),needs a DHL agreement and an import account; the lane and its price are not confirmed
+dhl_ew,EAST_ASIA,SG,placeholder,DHL Express return labels (research/logistics/02-global-carriers.md Returns; 04-landed-cost-returns.md),needs a DHL agreement and an import account; the lane and its price are not confirmed
+dhl_ew,OCEANIA,VN,placeholder,DHL Express return labels (research/logistics/02-global-carriers.md Returns; 04-landed-cost-returns.md),needs a DHL agreement and an import account; the lane and its price are not confirmed
+dhl_ew,OCEANIA,SG,placeholder,DHL Express return labels (research/logistics/02-global-carriers.md Returns; 04-landed-cost-returns.md),needs a DHL agreement and an import account; the lane and its price are not confirmed
+dhl_ew,EUROPE,VN,placeholder,DHL Express return labels (research/logistics/02-global-carriers.md Returns; 04-landed-cost-returns.md),needs a DHL agreement and an import account; the lane and its price are not confirmed
+dhl_ew,EUROPE,SG,placeholder,DHL Express return labels (research/logistics/02-global-carriers.md Returns; 04-landed-cost-returns.md),needs a DHL agreement and an import account; the lane and its price are not confirmed
+dhl_ew,NORTH_AMERICA,VN,placeholder,DHL Express return labels (research/logistics/02-global-carriers.md Returns; 04-landed-cost-returns.md),needs a DHL agreement and an import account; the lane and its price are not confirmed
+dhl_ew,NORTH_AMERICA,SG,placeholder,DHL Express return labels (research/logistics/02-global-carriers.md Returns; 04-landed-cost-returns.md),needs a DHL agreement and an import account; the lane and its price are not confirmed
+dhl_ew,MIDDLE_EAST,VN,placeholder,DHL Express return labels (research/logistics/02-global-carriers.md Returns; 04-landed-cost-returns.md),needs a DHL agreement and an import account; the lane and its price are not confirmed
+dhl_ew,MIDDLE_EAST,SG,placeholder,DHL Express return labels (research/logistics/02-global-carriers.md Returns; 04-landed-cost-returns.md),needs a DHL agreement and an import account; the lane and its price are not confirmed

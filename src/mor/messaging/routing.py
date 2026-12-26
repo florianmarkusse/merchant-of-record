@@ -289,6 +289,7 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             | MessageType.SHIPMENT_RETURNED
             | MessageType.SHIPMENT_RETURN_WITHDRAWN
             | MessageType.SHIPMENT_LOST
+            | MessageType.SHIPMENT_DESTROYED
             # A record for now: the merchant's statement consumes it.
             | MessageType.CARRIER_INVOICE_LINE_MATCHED
             # Records for now: a person reads the failed and stuck ones, merchant

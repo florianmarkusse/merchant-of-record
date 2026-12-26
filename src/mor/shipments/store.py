@@ -33,7 +33,7 @@ from mor.ids import (
     TrackingNumber,
     new_uuid7,
 )
-from mor.messaging.facts import CarrierEventReceivedV1
+from mor.messaging.facts import CarrierEventReceivedV2
 from mor.messaging.guard import VendorRequestState
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -353,7 +353,7 @@ async def set_booking(
 # --- what the carrier said ------------------------------------------------
 
 
-async def insert_event(conn: Connection, received: CarrierEventReceivedV1) -> bool:
+async def insert_event(conn: Connection, received: CarrierEventReceivedV2) -> bool:
     """The event, once by the carrier's id: false when it is recorded
     already. It was received when the bytes that brought it were."""
     return await has_row(
@@ -773,13 +773,17 @@ class ShipmentSummary:
     tracking_number: TrackingNumber | None
     cancellation: CancellationState | None  # none: nobody asked
     waits_for_person: bool
+    refund_unconfirmed: bool  # ended without its buyer, who is not given all back
+    turned_up: bool  # delivered after its buyer was refunded for it
     book_requests: int
     updated_at: datetime
 
 
 async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary]:
     """The newest shipments first, and every one waiting on a person
-    whatever its age: a cancelled one that travels all the same among them."""
+    whatever its age: a cancelled one that travels all the same among them, and one
+    that never reached its buyer until all they paid is given back. One that turned up
+    after that is listed too, and waits on nobody."""
     async with conn.cursor(row_factory=class_row(ShipmentSummary)) as cur:
         await cur.execute(
             """
@@ -787,6 +791,7 @@ async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary
                    s.service, s.incoterm, s.booking_state, s.failure, s.detail,
                    s.tracking_status, s.polling_state, s.tracking_number,
                    c.state AS cancellation, w.waits_for_person,
+                   u.refund_unconfirmed, u.turned_up,
                    (SELECT count(*) FROM carrier_request r
                     WHERE r.shipment_id = s.id AND r.operation = 'book')::int
                      AS book_requests,
@@ -795,15 +800,31 @@ async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary
             JOIN order_ o ON o.id = s.order_id
             JOIN merchant m ON m.id = o.merchant_id
             LEFT JOIN shipment_cancellation c ON c.shipment_id = s.id
+            JOIN payment_attempt a ON a.id = o.attempt_id
             CROSS JOIN LATERAL (
-              SELECT s.booking_state IN ('label_failed', 'needs_person')
+              SELECT coalesce(sum(f.amount_minor), 0) AS refunded,
+                     coalesce(bool_or(f.reason IN ('lost', 'undeliverable')), false)
+                       AS confirmed
+              FROM refund f WHERE f.order_id = s.order_id
+            ) r
+            CROSS JOIN LATERAL (
+              SELECT s.sequence = 0 AND s.booking_state = 'labelled'
+                     AND s.tracking_status IN ('lost', 'returned', 'destroyed')
+                     AND r.refunded < a.amount_minor AS refund_unconfirmed,
+                     s.sequence = 0 AND s.tracking_status = 'delivered'
+                     AND r.confirmed AS turned_up
+            ) u
+            CROSS JOIN LATERAL (
+              SELECT u.refund_unconfirmed
+                     OR s.booking_state IN ('label_failed', 'needs_person')
                      OR s.polling_state = 'stopped'
                      OR coalesce(c.state = 'by_hand', false)
                      OR (s.booking_state = 'cancelled'
-                         AND s.tracking_status NOT IN ('none', 'returned'))
+                         AND s.tracking_status
+                               NOT IN ('none', 'returned', 'destroyed'))
                        AS waits_for_person
             ) w
-            WHERE w.waits_for_person
+            WHERE w.waits_for_person OR u.turned_up
                OR s.id IN (SELECT id FROM shipment
                            ORDER BY created_at DESC, id DESC LIMIT %(limit)s)
             ORDER BY w.waits_for_person DESC, s.created_at DESC, s.id DESC

@@ -459,6 +459,40 @@ class ReturnWindow:
     source: str
 
 
+class UndeliverableOutcome(StrEnum):
+    """Matches the `undeliverable_outcome` enum type: what a carrier does with a
+    parcel it cannot deliver."""
+
+    RETURNED = "returned"
+    DESTROYED = "destroyed"
+    UNKNOWN = "unknown"  # no source says, or they disagree
+
+
+@dataclass(frozen=True, kw_only=True)
+class Undeliverable:
+    """What a service does with an undeliverable parcel in a country or group (None:
+    everywhere it goes)."""
+
+    line_no: int  # the row in undeliverable.csv
+    service: ServiceCode
+    scope: Scope | None
+    outcome: UndeliverableOutcome
+    status: ResearchStatus
+    source: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReturnService:
+    """A service that carries a parcel back from a buyer's country."""
+
+    line_no: int  # the row in return_services.csv
+    service: ServiceCode
+    leaves_from: Scope
+    goes_to: Scope
+    standing: Standing
+    source: str
+
+
 @dataclass(frozen=True, kw_only=True)
 class MarketSet:
     """Everything one load holds. Tuples in file order."""
@@ -481,6 +515,8 @@ class MarketSet:
     routes: tuple[ShippingRoute, ...]
     fees: tuple[FeeRule, ...]
     return_windows: tuple[ReturnWindow, ...]
+    undeliverable: tuple[Undeliverable, ...]
+    return_services: tuple[ReturnService, ...]
 
 
 def _canonical_lines(market: MarketSet) -> list[str]:
@@ -597,6 +633,20 @@ def _canonical_lines(market: MarketSet) -> list[str]:
         lines.append(
             f"return_window|{window.line_no}|{country}|{group}|{window.days}"
             f"|{window.effective_from}|{window.standing.value}|{window.source}"
+        )
+    for rule in market.undeliverable:
+        country = rule.scope.country if rule.scope is not None else None
+        group = rule.scope.group if rule.scope is not None else None
+        lines.append(
+            f"undeliverable|{rule.line_no}|{rule.service}|{country}|{group}"
+            f"|{rule.outcome.value}|{rule.status.value}|{rule.source}"
+        )
+    for service in market.return_services:
+        lines.append(
+            f"return_service|{service.line_no}|{service.service}"
+            f"|{service.leaves_from.country}|{service.leaves_from.group}"
+            f"|{service.goes_to.country}|{service.goes_to.group}"
+            f"|{service.standing.value}|{service.source}"
         )
     return lines
 

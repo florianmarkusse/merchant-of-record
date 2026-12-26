@@ -26,10 +26,11 @@ from mor.carriers.port import ShipmentEventKind
 from mor.db.connect import Connection
 from mor.ids import ActorId, CarrierEventId, CorrectionNumber
 from mor.messaging.facts import (
-    CarrierEventReceivedV1,
+    CarrierEventReceivedV2,
     Fact,
     ShipmentDeliveredV1,
     ShipmentDeliveryWithdrawnV1,
+    ShipmentDestroyedV1,
     ShipmentHeldAtCustomsV1,
     ShipmentLostV1,
     ShipmentPickedUpV1,
@@ -147,6 +148,8 @@ def _step(kind: ShipmentEventKind) -> int:
             return 8
         case ShipmentEventKind.LOST:
             return 9
+        case ShipmentEventKind.DESTROYED:
+            return 10
 
 
 def _place(event: EventInForce) -> _Place:
@@ -177,6 +180,7 @@ def _status_while_moving(kind: ShipmentEventKind) -> TrackingStatus | None:
             ShipmentEventKind.DELIVERED
             | ShipmentEventKind.RETURNED
             | ShipmentEventKind.LOST
+            | ShipmentEventKind.DESTROYED
             | ShipmentEventKind.OTHER
         ):
             return None
@@ -231,13 +235,17 @@ def _latest(
 
 
 def derive(events: frozenset[EventInForce]) -> Derived:
-    """A journey's end wins over any scan, whenever dated: returned, then a
-    delivery that stands, then lost (a lost parcel may turn up and be
-    delivered). Otherwise the latest event decides, so a second customs hold
+    """A journey's end wins over any scan, whenever dated: returned, then
+    destroyed, then a delivery that stands, then lost (a lost parcel may turn up
+    and be delivered; the buyer of a destroyed one has nothing, whatever a scan
+    said before). Otherwise the latest event decides, so a second customs hold
     shows after a release."""
     returned = _latest(events, ShipmentEventKind.RETURNED)
     if returned is not None:
         return Derived(TrackingStatus.RETURNED, returned)
+    destroyed = _latest(events, ShipmentEventKind.DESTROYED)
+    if destroyed is not None:
+        return Derived(TrackingStatus.DESTROYED, destroyed)
     delivered = _standing_delivery(events)
     if delivered is not None:
         return Derived(TrackingStatus.DELIVERED, delivered.counted_at)
@@ -275,6 +283,8 @@ def _milestone_entered(status: TrackingStatus) -> ShipmentMilestone | None:
             return ShipmentMilestone.RETURNED
         case TrackingStatus.LOST:
             return ShipmentMilestone.LOST
+        case TrackingStatus.DESTROYED:
+            return ShipmentMilestone.DESTROYED
 
 
 def milestones_reached(
@@ -284,7 +294,8 @@ def milestones_reached(
     entered, and before it `delivery_withdrawn` when a delivery no longer
     stands, or `return_withdrawn` when a correction undid the return. A return
     after a delivery withdraws nothing: the parcel was delivered, then came
-    back. A status that late events passed over is never reached."""
+    back. One the carrier destroyed was not with its buyer, so that withdraws the
+    delivery. A status that late events passed over is never reached."""
     if before == after:
         return ()
     reached: list[ShipmentMilestone] = []
@@ -313,6 +324,7 @@ def _milestone_date(
             | ShipmentMilestone.RETURNING
             | ShipmentMilestone.RETURNED
             | ShipmentMilestone.LOST
+            | ShipmentMilestone.DESTROYED
         ):
             assert derived.since is not None  # only `none` has no event
             return derived.since
@@ -354,6 +366,10 @@ def _milestone_fact(
             return ShipmentLostV1(
                 shipment_id=shipment.id, order_id=shipment.order_id, number=number
             )
+        case ShipmentMilestone.DESTROYED:
+            return ShipmentDestroyedV1(
+                shipment_id=shipment.id, order_id=shipment.order_id, number=number
+            )
 
 
 async def move_tracking(
@@ -389,7 +405,7 @@ async def move_tracking(
 async def apply_event(
     conn: Connection,
     shipment: LockedShipment,
-    received: CarrierEventReceivedV1,
+    received: CarrierEventReceivedV2,
     now: datetime,
     rng: random.Random,
 ) -> ConsumerOutcome:

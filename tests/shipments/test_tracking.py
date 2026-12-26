@@ -15,7 +15,7 @@ from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.carrier import SCRIPTS
 from mor.ids import CarrierEventId, ShipmentId
-from mor.messaging.facts import CarrierEventReceivedV1
+from mor.messaging.facts import CarrierEventReceivedV2
 from mor.shipments.inbound import store_inbox
 from mor.shipments.records import Shipment, TrackingStatus
 from mor.shipments.store import lock_shipment
@@ -47,6 +47,8 @@ async def _release(
     [
         ("", TrackingStatus.DELIVERED),
         ("LOST ", TrackingStatus.LOST),
+        ("FOUND ", TrackingStatus.DELIVERED),
+        ("DESTROY ", TrackingStatus.DESTROYED),
         ("RETURN ", TrackingStatus.RETURNED),
         ("WITHDRAW ", TrackingStatus.DELIVERED),
     ],
@@ -84,7 +86,7 @@ async def _received(
     event_id: CarrierEventId,
     kind: ShipmentEventKind,
     occurred_at: datetime,
-) -> CarrierEventReceivedV1:
+) -> CarrierEventReceivedV2:
     """The fact of an event whose bytes arrived just now."""
     async with await connect(setup.url) as conn, transaction(conn):
         stored = await store_inbox(
@@ -96,7 +98,7 @@ async def _received(
             setup.rng,
         )
     assert isinstance(stored, Stored)
-    return CarrierEventReceivedV1(
+    return CarrierEventReceivedV2(
         shipment_id=shipment_id,
         carrier_event_id=event_id,
         kind=kind,
@@ -207,7 +209,7 @@ def test_two_events_applied_at_once_both_count(database_url: str) -> None:
             now,
         )
 
-        async def apply(conn: Connection, fact: CarrierEventReceivedV1) -> None:
+        async def apply(conn: Connection, fact: CarrierEventReceivedV2) -> None:
             locked = await lock_shipment(conn, shipment.id)
             await apply_event(conn, locked, fact, setup.clock[0], setup.rng)
 

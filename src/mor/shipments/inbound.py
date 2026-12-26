@@ -51,7 +51,7 @@ from mor.ids import (
     new_uuid7,
 )
 from mor.messaging.facts import (
-    CarrierEventReceivedV1,
+    CarrierEventReceivedV2,
     CarrierEventUnmatchedV1,
     CarrierInboxStoredV1,
     ShipmentEventsWantedV1,
@@ -169,8 +169,8 @@ async def _shipment_of_label(
 
 def _received(
     shipment_id: ShipmentId, event: CarrierEvent, inbox_id: CarrierInboxId
-) -> CarrierEventReceivedV1:
-    return CarrierEventReceivedV1(
+) -> CarrierEventReceivedV2:
+    return CarrierEventReceivedV2(
         shipment_id=shipment_id,
         carrier_event_id=event.carrier_event_id,
         kind=event.kind,

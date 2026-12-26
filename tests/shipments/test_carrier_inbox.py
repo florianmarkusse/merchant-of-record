@@ -23,7 +23,7 @@ from mor.db.connect import connect
 from mor.ids import CarrierEventId, CarrierInboxId, TrackingNumber
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import (
-    CarrierEventReceivedV1,
+    CarrierEventReceivedV2,
     CarrierInboxStoredV1,
     MessageType,
     ShipmentEventsWantedV1,
@@ -74,6 +74,7 @@ async def _release(
 @dataclass(frozen=True)
 class _Message:
     message_type: MessageType
+    schema_version: int
     payload: str
 
 
@@ -82,7 +83,8 @@ async def _facts(setup: Setup, message_type: MessageType) -> list[object]:
         async with conn.cursor(row_factory=class_row(_Message)) as cur:
             await cur.execute(
                 """
-                SELECT message_type, payload::text AS payload FROM outbox
+                SELECT message_type, schema_version, payload::text AS payload
+                FROM outbox
                 WHERE message_type = %(message_type)s ORDER BY seq
                 """,
                 {"message_type": message_type},
@@ -90,21 +92,21 @@ async def _facts(setup: Setup, message_type: MessageType) -> list[object]:
             rows = await cur.fetchall()
     facts: list[object] = []
     for row in rows:
-        fact = decode(row.message_type, 1, row.payload.encode())
+        fact = decode(row.message_type, row.schema_version, row.payload.encode())
         assert not isinstance(fact, UndecodableFact), fact
         facts.append(fact)
     return facts
 
 
-async def _received(setup: Setup) -> list[CarrierEventReceivedV1]:
-    received: list[CarrierEventReceivedV1] = []
+async def _received(setup: Setup) -> list[CarrierEventReceivedV2]:
+    received: list[CarrierEventReceivedV2] = []
     for fact in await _facts(setup, MessageType.CARRIER_EVENT_RECEIVED):
-        assert isinstance(fact, CarrierEventReceivedV1)
+        assert isinstance(fact, CarrierEventReceivedV2)
         received.append(fact)
     return received
 
 
-def _kinds(received: list[CarrierEventReceivedV1]) -> set[ShipmentEventKind]:
+def _kinds(received: list[CarrierEventReceivedV2]) -> set[ShipmentEventKind]:
     kinds: set[ShipmentEventKind] = set()
     for fact in received:
         kinds.add(fact.kind)

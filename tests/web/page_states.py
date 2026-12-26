@@ -869,6 +869,82 @@ async def _product_pages(setup: Setup) -> list[PageState]:
     return pages
 
 
+async def _undelivered_pages(setup: Setup) -> list[PageState]:
+    """An order of its own, whose parcel is lost, refunded, and turns up."""
+    asking = await _new_session(setup, HsCode("610910"))
+    buyer = SG_ADDRESS | {addresses.LINE1: "FOUND 1 Example Road"}
+    assert (await _send_address(asking, buyer)).status_code == 303
+    await drain(asking)
+    order_of = replace(asking, option="live:exp")
+    await approve_at_the_psp(order_of)
+    await drain(order_of)
+    async with await connect(setup.url) as conn:
+        order = await order_by_session(conn, order_of.session_id)
+    assert order is not None
+    shipment = await shipment_of_session(order_of)
+    staff = f"/staff/shipments/{shipment_public_id(shipment.id)}"
+    route = "/staff/shipments/{shipment_id}"
+
+    async def told(steps: int) -> None:
+        for _ in range(steps):
+            released = await setup.wired.control.post(
+                f"{CARRIER_BASE}/events/release",
+                json={"tracking_number": shipment.tracking_number},
+            )
+            assert released.status_code == 200, released.text
+        for _ in range(2):  # a poll reads the page, the next what came of it
+            order_of.clock[0] += timedelta(hours=12)
+            await drain(order_of)
+
+    await told(3)
+    pages = [
+        await _open(
+            setup,
+            "/staff/shipments",
+            "a lost parcel to refund",
+            "Refund the buyer</a>",
+            "/staff/shipments",
+        ),
+        await _open(
+            setup, route, "a lost parcel", "A lost parcel may still turn up", staff
+        ),
+        await _open(
+            setup,
+            "/o/{token}",
+            "a lost parcel",
+            "The carrier reports your parcel lost.",
+            f"/o/{order.buyer_token}",
+        ),
+    ]
+    confirmed = await setup.wired.control.post(
+        f"http://mor{staff}/refund",
+        data={"seen": "lost", "reason": "lost"},
+        headers=SAME_SITE,
+    )
+    assert confirmed.status_code == 303, confirmed.text
+    await drain(order_of)
+    pages.append(
+        await _open(
+            setup,
+            route,
+            "a lost parcel refunded",
+            "goes back to the buyer",
+            confirmed.headers["location"],
+        )
+    )
+    await told(1)
+    pages.append(
+        await _open(
+            setup,
+            route,
+            "a parcel that turned up after its refund",
+            "Nothing is taken back from the buyer.",
+            staff,
+        )
+    )
+    return pages
+
+
 async def page_states(setup: Setup) -> list[PageState]:
     pages = [
         await _open(setup, "/staff/refunds", "none", "No refunds yet", "/staff/refunds")
@@ -882,6 +958,7 @@ async def page_states(setup: Setup) -> list[PageState]:
     pages.extend(await _quote_pages(paid))
     pages.extend(await _refund_pages(paid))
     pages.extend(await _cancelled_pages(paid))
+    pages.extend(await _undelivered_pages(paid))
     # Once the session would have ended, its link no longer leads to the order.
     paid.clock[0] += SESSION_LIFETIME
     pages.append(await _checkout(paid, "paid", "Thank you, your order is paid"))

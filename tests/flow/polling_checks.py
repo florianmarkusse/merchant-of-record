@@ -19,6 +19,7 @@ from postgresql_kit.rows import fetch_all
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection
 from mor.ids import ShipmentId, TrackingNumber
+from mor.shipments.polling import JOURNEY_ENDED
 from mor.shipments.records import PollingState, TrackingStatus
 
 
@@ -36,6 +37,7 @@ PASSING = (
 )
 POLLING_REACHED = (
     "polled until returned",
+    "polled until destroyed",
     "polled until the return window closed",
     "stopped for want of news",
     "polled again",
@@ -186,7 +188,7 @@ async def check_polling(conn: Connection) -> None:
                     assert quiet >= timedelta(days=45), (shipment, looked_at)
                     continue
                 closes_at = shipment.return_window_ends_at
-                assert shipment.tracking_status == TrackingStatus.RETURNED or (
+                assert shipment.tracking_status in JOURNEY_ENDED or (
                     closes_at is not None and closes_at <= looked_at
                 ), f"over too soon, at {looked_at}: {shipment}"
             case PollingState.STOPPED:
@@ -256,8 +258,8 @@ async def polling_reached(conn: Connection) -> set[str]:
             case PollingState.NOT_POLLED | PollingState.POLLING:
                 pass
             case PollingState.OVER:
-                if shipment.tracking_status == TrackingStatus.RETURNED:
-                    reached.add("polled until returned")
+                if shipment.tracking_status in JOURNEY_ENDED:
+                    reached.add(f"polled until {shipment.tracking_status.value}")
                 else:
                     reached.add("polled until the return window closed")
             case PollingState.STOPPED:

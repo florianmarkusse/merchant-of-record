@@ -20,7 +20,8 @@ what a carrier said, shown first and confirmed a turn later; a changed rule run
 again over every shipment, one of them misread before; the clock moves. In one run
 in two, orders are cancelled (cancel_actions.py), mostly beside their booking or right
 after a scan the workers are about to take in, a person asks a carrier that has no
-call for it, and units were refunded before.
+call for it, and units were refunded before. A person refunds an order whose parcel
+never arrived, at times beside the event that says it turned up after all.
 
 The monitor checks, one snapshot at a time, the payment rules
 (payment_checks.py), the label rules per account (label_checks.py), the
@@ -168,6 +169,15 @@ from tests.flow.tracking_checks import (
     check_tracking_drained,
     tracking_reached,
 )
+from tests.flow.undelivered_actions import (
+    REASONS,
+    UNDELIVERED_REACHED,
+    check_undelivered,
+    check_undelivered_drained,
+    confirm,
+    turned_up,
+    undelivered_orders,
+)
 from tests.helpers import (
     ENV,
     TEST_URL,
@@ -205,6 +215,8 @@ ADDRESS_LINES = (
     "WITHDRAW 1 Example Road",
     "RETURN 1 Example Road",
     "LOST 1 Example Road",
+    "FOUND 1 Example Road",
+    "DESTROY 1 Example Road",
 )
 REFUSED_LINE = "REFUSE 1 Example Road"
 # The quote set's two services, each carried by a carrier of its own.
@@ -297,6 +309,8 @@ FOLLOWING = (
     "time passes",
     "time passes",
     "a person polls again",
+    "a person refunds the undelivered",
+    "a person refunds the undelivered",
     "a person corrects",
     "a person corrects",
     "a changed rule runs again",
@@ -317,6 +331,7 @@ MILESTONES = (
     "a due event met twice",
     "a label booked met twice",
     "polled until returned",
+    "polled until destroyed",
     "polled until the return window closed",
     "stopped for want of news",
     "polled again",
@@ -331,6 +346,8 @@ MILESTONES = (
     "shipment_returning",
     "shipment_returned",
     "shipment_lost",
+    "shipment_destroyed",
+    *UNDELIVERED_REACHED,
     "delivered again after a withdrawal",
     "a worker died at its call",
     *CANCEL_REACHED,
@@ -661,6 +678,31 @@ async def _units_are_refunded(state: _Shipments) -> None:
             )
 
 
+async def _people_refund_the_undelivered(state: _Shipments) -> None:
+    """Each a few turns after they read what became of the parcel. A lost one may turn
+    up meanwhile, or beside the refund."""
+    async with await open_ours(state.run) as conn:
+        for order in await undelivered_orders(conn):
+            for label in await _live_labels(conn):
+                if label.tracking_number == order.tracking_number and _unreleased(
+                    label
+                ):
+                    response = await state.control.post(
+                        f"{_account_of(state, label).base}/events/release",
+                        json={"tracking_number": label.tracking_number, "all": True},
+                    )
+                    assert response.status_code == 200, response.text
+            for _ in range(state.rng.choice(READING_TURNS)):
+                await postgresql_scheduler.gate(state.run.schedule, "turn: refunds")
+            state.met |= await confirm(
+                conn,
+                order,
+                state.rng.choice(REASONS),
+                state.run.clock[0],
+                stream(state.run),
+            )
+
+
 async def _poll_again(state: _Shipments) -> None:
     """Every stopped shipment."""
     async with await open_ours(state.run) as conn:
@@ -820,6 +862,8 @@ async def _act(state: _Shipments, action: str) -> None:
             await _people_ask_the_carrier(state)
         case "units are refunded":
             await _units_are_refunded(state)
+        case "a person refunds the undelivered":
+            await _people_refund_the_undelivered(state)
         case "a person corrects":
             await _a_person_corrects(state)
         case "a changed rule runs again":
@@ -860,6 +904,7 @@ async def _every_moment(state: _Shipments, conn: Connection) -> None:
     await check_polling(conn)
     await check_rule_unchanged(conn, frozenset(state.misread))
     await check_cancellations(conn)
+    await check_undelivered(conn)
 
 
 def _with_cancelling(
@@ -915,6 +960,8 @@ async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
     state.met |= await _polling_reached(state)
     move_clock(state.run, timedelta(days=46))
     await until_quiet(state.run)
+    await _people_refund_the_undelivered(state)
+    await until_quiet(state.run)
 
 
 async def _polling_reached(state: _Shipments) -> set[str]:
@@ -933,6 +980,7 @@ async def _check_drained(state: _Shipments) -> None:
         await check_rule_unchanged(conn, frozenset())
         await check_cancellations(conn)
         await check_cancelled_drained(conn)
+        await check_undelivered_drained(conn)
         await check_refunds(conn, ())
         await check_refunds_ended(conn, ())
         shipments = 0
@@ -960,6 +1008,7 @@ async def _reached(state: _Shipments) -> set[str]:
         reached = await reach.facts_sent(conn) & set(MILESTONES)
         reached |= await tracking_reached(conn, state.accounts[0].mode)
         reached |= await cancels_reached(conn)
+        reached |= await turned_up(conn)
     if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
         reached.add("a task paused at a lock")
     if state.run.crashes:

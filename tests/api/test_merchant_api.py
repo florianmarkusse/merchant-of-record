@@ -894,3 +894,188 @@ async def _staff_classify(
             },
             headers={"origin": origin},
         )
+
+
+# --- returns (docs/design-refunds.md §8) --------------------------------------
+
+RETURNS = "/v1/merchant/returns"
+KEEP_IT = {"type": "keep_it"}
+VN_ADDRESS: dict[str, object] = {
+    "name": "Test Shop returns",
+    "email": "returns@shop.example",
+    "phone": "0901 234 567",
+    "line1": "1 Example Street",
+    "city": "Da Nang",
+    "region": "Da Nang",
+    "country": "VN",
+}
+VN_ADDRESS_STORED = VN_ADDRESS | {
+    "phone": "901234567",
+    "phone_dial_code": "+84",
+    "line2": None,
+    "postcode": None,
+}
+
+
+def _return_to(address: dict[str, object]) -> dict[str, object]:
+    return {"type": "return_to", "address": address}
+
+
+VN_HUB = _return_to(VN_ADDRESS)
+
+
+@dataclass(frozen=True)
+class _Applies:
+    country: str
+    type: str
+    why: str
+
+
+def _applies(answer: httpx2.Response) -> list[_Applies]:
+    assert answer.status_code == 200, answer.text
+    found: list[_Applies] = []
+    for row in answer.json()["applies"]:
+        found.append(_Applies(row["country"], row["choice"]["type"], row["why"]))
+    return found
+
+
+def test_a_merchant_who_set_nothing_has_its_buyers_keep_the_goods(
+    database_url: str, rng: random.Random
+) -> None:
+    async def body() -> None:
+        shop = await _shop(database_url, rng, quote_market())
+        answer = await _call(database_url, "GET", RETURNS, shop.key, rng)
+        assert _applies(answer) == [
+            _Applies("SG", "keep_it", "not_set"),
+            _Applies("TH", "keep_it", "not_set"),
+        ]
+        assert answer.json()["default"] is None
+        assert answer.json()["set_at"] is None
+
+    asyncio.run(body())
+
+
+def test_a_return_address_applies_where_a_service_carries_it_there(
+    database_url: str, rng: random.Random
+) -> None:
+    """The set has a service from Singapore to Vietnam, and none from Thailand."""
+
+    async def body() -> None:
+        shop = await _shop(database_url, rng, quote_market())
+        sent = {"default": VN_HUB, "countries": {}}
+        answer = await _call(database_url, "POST", RETURNS, shop.key, rng, sent)
+        assert _applies(answer) == [
+            _Applies("SG", "return_to", "default"),
+            _Applies("TH", "keep_it", "no_service"),
+        ]
+        assert answer.json()["default"]["address"] == VN_ADDRESS_STORED
+        assert answer.json()["applies"][0]["choice"]["address"] == VN_ADDRESS_STORED
+        read = await _call(database_url, "GET", RETURNS, shop.key, rng)
+        assert read.json() == answer.json()
+
+        # Each post is the settings whole: what a country had goes with it.
+        chosen = {"default": VN_HUB, "countries": {"SG": KEEP_IT}}
+        answer = await _call(database_url, "POST", RETURNS, shop.key, rng, chosen)
+        assert _applies(answer)[0] == _Applies("SG", "keep_it", "chosen")
+        assert answer.json()["countries"] == {"SG": KEEP_IT}
+        answer = await _call(database_url, "POST", RETURNS, shop.key, rng, sent)
+        assert _applies(answer)[0] == _Applies("SG", "return_to", "default")
+        assert answer.json()["countries"] == {}
+
+    asyncio.run(body())
+
+
+def test_the_same_return_settings_again_write_nothing(
+    database_url: str, rng: random.Random
+) -> None:
+    async def body() -> None:
+        shop = await _shop(database_url, rng, quote_market())
+        sent: dict[str, object] = {
+            "default": KEEP_IT,
+            "countries": {"SG": VN_HUB, "TH": KEEP_IT},
+        }
+        for _ in range(2):
+            answer = await _call(database_url, "POST", RETURNS, shop.key, rng, sent)
+            assert answer.status_code == 200, answer.text
+        assert await _versions(database_url) == 1
+        sent["default"] = VN_HUB
+        await _call(database_url, "POST", RETURNS, shop.key, rng, sent)
+        assert await _versions(database_url) == 2
+
+    asyncio.run(body())
+
+
+async def _versions(url: str) -> int:
+    return await count_rows(url, "SELECT count(*) FROM merchant_return_settings")
+
+
+@pytest.mark.parametrize(
+    ("sent", "code", "param"),
+    [
+        ({"default": KEEP_IT}, "invalid_field", None),
+        ({"countries": {}}, "invalid_field", None),
+        (
+            {"default": {"type": "burn"}, "countries": {}},
+            "invalid_field",
+            "default.type",
+        ),
+        (
+            {"default": {"type": "return_to"}, "countries": {}},
+            "invalid_field",
+            "default",
+        ),
+        (
+            {"default": KEEP_IT, "countries": {"FR": KEEP_IT}},
+            "country_not_supported",
+            "countries.FR",
+        ),
+        (
+            {
+                "default": KEEP_IT,
+                "countries": {"SG": _return_to(VN_ADDRESS | {"country": "DE"})},
+            },
+            "invalid_field",
+            "countries.SG.address.country",
+        ),
+        (
+            {
+                "default": _return_to(VN_ADDRESS | {"postcode": "12"}),
+                "countries": {},
+            },
+            "invalid_field",
+            "default.address.postcode",
+        ),
+    ],
+)
+def test_return_settings_we_cannot_use_are_refused_whole(
+    database_url: str,
+    rng: random.Random,
+    sent: dict[str, object],
+    code: str,
+    param: str | None,
+) -> None:
+    async def body() -> None:
+        shop = await _shop(database_url, rng, quote_market())
+        answer = await _call(database_url, "POST", RETURNS, shop.key, rng, sent)
+        assert answer.status_code == 400, answer.text
+        assert answer.json()["error"]["code"] == code
+        assert answer.json()["error"]["param"] == param
+        assert await _versions(database_url) == 0
+
+    asyncio.run(body())
+
+
+def test_return_settings_need_a_key_and_a_market(
+    database_url: str, rng: random.Random
+) -> None:
+    async def body() -> None:
+        shop = await _shop(database_url, rng)
+        sent = {"default": KEEP_IT, "countries": {}}
+        for method, sends in (("GET", None), ("POST", sent)):
+            answer = await _call(database_url, method, RETURNS, None, rng, sends)
+            assert answer.status_code == 401
+            answer = await _call(database_url, method, RETURNS, shop.key, rng, sends)
+            assert answer.json()["error"]["code"] == "no_market_data"
+        assert await _versions(database_url) == 0
+
+    asyncio.run(body())

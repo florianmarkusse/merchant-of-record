@@ -149,6 +149,7 @@ paths = [
     "tests/tax/test_tax_paths.py",
     "tests/tax/test_duty_modes.py",
     "tests/quote/test_quote_properties.py",
+    "tests/quote/test_return_choices.py",
     "tests/api/test_api_properties.py",
     "tests/checkout/test_addresses.py",
     "tests/payments/test_payment_properties.py",

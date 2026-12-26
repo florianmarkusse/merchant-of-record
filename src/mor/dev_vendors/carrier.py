@@ -55,15 +55,15 @@ stays cancelled.
 The scenario comes from values in the request: a receiver whose first
 address line starts with `REFUSE` is a refused address, an item whose
 description starts with `REFUSE` refused customs data. The first address
-line also picks the script of tracking events the label plays (`SCRIPTS`):
-`LOST`, `RETURN` or `WITHDRAW` (a delivery corrected, then delivered
-again), anything else delivered. A step occurred between booking and its
-release, in script order (`occurred_when`), so a step released out of turn
-arrives out of order. `dated_ahead` dates a release `AHEAD` later than it
-occurred, as a mistaken time zone, the carrier's or ours, would. Events are
-released by a call, never by a timer. A fat push carries the event, a thin
-one its id and tracking number, signed with HMAC-SHA256 over the body in
-`Carrier-Signature`.
+line also picks the script of tracking events the label plays (`SCRIPTS`): `LOST`,
+`FOUND` (lost, then delivered), `DESTROY` (as it could not be delivered), `RETURN`
+or `WITHDRAW` (a delivery corrected, then delivered again), anything else
+delivered. A step occurred between booking and its release, in script order
+(`occurred_when`), so a step released out of turn arrives out of order.
+`dated_ahead` dates a release `AHEAD` later than it occurred, as a mistaken time
+zone, the carrier's or ours, would. Events are released by a call, never by a
+timer. A fat push carries the event, a thin one its id and tracking number, signed
+with HMAC-SHA256 over the body in `Carrier-Signature`.
 
 The billed weight is the greater of the actual and the volumetric weight
 (L x W x H / 5000 in cm³), rounded up to the next half kilo. Every rate
@@ -165,7 +165,7 @@ OPERATION_FAULTS: Final = MappingProxyType[Operation, tuple[Fault, ...]](
 )
 REFUSE = "REFUSE"
 
-type Script = Literal["delivered", "lost", "return", "withdrawn"]
+type Script = Literal["delivered", "lost", "found", "destroyed", "return", "withdrawn"]
 # The carrier's own event codes, not our event kinds: our provider module
 # maps them (`EVENT_KINDS` in mor.carriers.dev_client).
 type EventCode = Literal[
@@ -177,6 +177,7 @@ type EventCode = Literal[
     "delivered",
     "delivery_corrected",
     "lost",
+    "destroyed",
     "return_started",
     "returned",
 ]
@@ -191,6 +192,8 @@ SCRIPTS: Final = MappingProxyType[Script, tuple[EventCode, ...]](
             "delivered",
         ),
         "lost": ("picked_up", "in_transit", "lost"),
+        "found": ("picked_up", "in_transit", "lost", "delivered"),
+        "destroyed": ("picked_up", "in_transit", "out_for_delivery", "destroyed"),
         "return": (
             "picked_up",
             "in_transit",
@@ -220,6 +223,8 @@ class ScriptPrefix:
 
 SCRIPT_PREFIXES: tuple[ScriptPrefix, ...] = (
     ScriptPrefix("LOST", "lost"),
+    ScriptPrefix("FOUND", "found"),
+    ScriptPrefix("DESTROY", "destroyed"),
     ScriptPrefix("RETURN", "return"),
     ScriptPrefix("WITHDRAW", "withdrawn"),
 )

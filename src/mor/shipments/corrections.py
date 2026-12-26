@@ -60,6 +60,7 @@ STATABLE = (
     ShipmentEventKind.RETURNING,
     ShipmentEventKind.RETURNED,
     ShipmentEventKind.LOST,
+    ShipmentEventKind.DESTROYED,
 )
 
 type NotCorrectableReason = Literal[

@@ -27,6 +27,7 @@ def market_texts(
     registrations: str = "",
     fx_rows: str = FX_ROWS,
     duty_sources: str = "",
+    groups: str = "",
 ) -> dict[str, str]:
     """A small synthetic set: SG and TH open, DE in the EU and closed. A
     registration here is made up for the test, never real data."""
@@ -42,7 +43,7 @@ def market_texts(
             "VN,VNM,Viet Nam,,Asia,,VND,undecided,origin country\n"
             "CN,CHN,China,,Asia,,CNY,closed,local importer needed\n" + countries
         ),
-        "groups": "group,label,kind,members\nEU,European Union,legal,FR DE\n",
+        "groups": "group,label,kind,members\nEU,European Union,legal,FR DE\n" + groups,
         "landed_rates": LANDED_HEADER + landed_rows,
         "registrations": "country,scheme,number,effective_from,notes\n" + registrations,
         "fx_rates": "base,quote,rate,as_of,status,source,source_url,notes\n" + fx_rows,
@@ -83,6 +84,8 @@ SHIPPING_HEADERS = {
         "source,notes\n"
     ),
     "return_windows": "country,days,effective_from,standing,source,notes\n",
+    "undeliverable": ("service,destination,outcome,status,source,research_ref,notes\n"),
+    "return_services": "service,leaves_from,goes_to,standing,source,notes\n",
 }
 
 

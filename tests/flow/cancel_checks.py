@@ -115,6 +115,7 @@ async def check_cancelled_drained(conn: Connection) -> None:
             travels = shipment.tracking_status not in (
                 TrackingStatus.NONE,
                 TrackingStatus.RETURNED,
+                TrackingStatus.DESTROYED,
             )
             assert travels == (shipment.id in listed), (shipment, listed)
     returned = await fetch_all(

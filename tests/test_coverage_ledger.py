@@ -141,6 +141,10 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
             "overwrites the merchant's own row with the values sent: sending them"
             " again leaves the same settings"
         ),
+        "web/api.py::post_returns": (
+            "one more merchant_return_settings, whole, numbered under the merchant's"
+            " lock and unique on (merchant_id, number): sent twice, it is written once"
+        ),
         "web/api.py::_ask": HTTP_DELEGATES,
         "web/buyer.py::post_address": HTTP_DELEGATES,
         "web/buyer.py::post_refresh": HTTP_DELEGATES,
@@ -175,6 +179,7 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
             " (payout_id) keeps the first note"
         ),
         "web/staff_shipment.py::post_correction": HTTP_DELEGATES,
+        "web/staff_shipment.py::post_refund": HTTP_DELEGATES,
         "web/staff_shipments.py::book": HTTP_DELEGATES,
         "web/staff_shipments.py::poll": HTTP_DELEGATES,
         "web/webhooks.py::psp_webhook": HTTP_DELEGATES,

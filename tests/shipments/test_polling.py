@@ -109,9 +109,10 @@ def _polled(
         (_polled(4 * DAY, closes_in=HOUR), PollAt(NOW + HOUR)),
         (_polled(50 * DAY, closes_in=10 * DAY), PollAt(NOW + DAY)),
         (_polled(DAY, closes_in=timedelta()), PollingOver()),
-        # A lost parcel may turn up; a returned one is at its end.
+        # A lost parcel may turn up; a returned or destroyed one is at its end.
         (_polled(HOUR, status=TrackingStatus.LOST), PollAt(NOW + FIVE_MINUTES)),
         (_polled(HOUR, status=TrackingStatus.RETURNED), PollingOver()),
+        (_polled(HOUR, status=TrackingStatus.DESTROYED), PollingOver()),
     ],
 )
 def test_the_next_poll_by_how_long_the_parcel_had_no_news(

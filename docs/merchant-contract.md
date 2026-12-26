@@ -26,7 +26,7 @@ named behind each term; a decision that changes one of them changes this page to
 | 7 | A bill higher than what the buyer paid is ours, unless its cause is the merchant's weight, dimensions, customs code, description or address: then it is deducted, per case, with the shipment and the invoice line shown | `design-carrier-invoices.md` §6 |
 | 8 | A credit from the carrier goes to the merchant only up to what it was charged for that shipment | `design-carrier-invoices.md` §6 |
 
-**Refunds and returns** (built: 9, 11 and 14)
+**Refunds and returns** (built: 9, 11 to 14 and, but for the return itself, 16)
 
 | # | Term | From |
 |---|---|---|
@@ -34,10 +34,10 @@ named behind each term; a decision that changes one of them changes this page to
 | 10 | It also bears the return label | `design-refunds.md` §8 |
 | 11 | Cancelled before pickup, by the merchant, the buyer or us: the merchant bears its price and our fees, and gets back the shipping and duty that earlier refunds of the order took from it. Nobody can cancel once the carrier has the parcel, and the carrier's word on that decides | `design-refunds.md` §4, §5, §7 |
 | 12 | Lost by the carrier: we bear the refund, the merchant keeps its price, and any claim on the carrier is ours | `design-refunds.md` §4 |
-| 13 | Undeliverable, returned or destroyed: as 9, unless it was the carrier's fault, then as 12 | `design-refunds.md` §4 |
+| 13 | Undeliverable, returned or destroyed: as 9, unless it was the carrier's fault, then as 12. We decide which it was | `design-refunds.md` §4 |
 | 14 | We keep our margin and the payment fee on a refund, except where we bear it. The merchant never bears the conversion fee (39) of what is refunded or lost in a dispute | `design-refunds.md` §4 |
 | 15 | A withdrawal inside the legal window is approved without asking the merchant. The merchant has 3 days to answer a defect claim; after that we decide it | `design-refunds.md` §8 |
-| 16 | The merchant chooses per buyer country whether the buyer keeps the item or returns it to an address. Where no carrier can return it, or nothing is set, the buyer keeps it | `design-refunds.md` §8 |
+| 16 | The merchant chooses, by default and per buyer country, whether the buyer keeps the item or returns it to an address. Where no carrier can return it, or nothing is set, the buyer keeps it | `design-refunds.md` §8 |
 | 17 | The buyer is refunded once the return is delivered, or 14 days after asking if the carrier has it by then; so sometimes before the merchant has the item | `design-refunds.md` §8 |
 | 40 | An order from the international storefront that the merchant turns out not to have in stock is refunded in full. The merchant is not paid for it, and we bear the fees. The merchant chooses whether we refund at once or ask it first; after 2 days without an answer we refund | `design-storefront.md` §7 |
 

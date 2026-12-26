@@ -47,6 +47,8 @@ def new_uuid7(now: datetime, rng: random.Random) -> uuid.UUID:
 # Merchants
 MerchantId = NewType("MerchantId", uuid.UUID)
 MerchantShipFromId = NewType("MerchantShipFromId", uuid.UUID)
+MerchantReturnSettingsId = NewType("MerchantReturnSettingsId", uuid.UUID)
+MerchantReturnChoiceId = NewType("MerchantReturnChoiceId", uuid.UUID)
 SkuClassificationId = NewType("SkuClassificationId", uuid.UUID)
 
 # The catalog

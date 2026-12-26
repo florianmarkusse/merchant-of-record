@@ -8,7 +8,7 @@
         inbox, decoded there as a webhook is; a poll also schedules the next,
         or ends the polling
 
-    not_polled ─label booked─▶ polling ─┬─▶ over: returned, or the return
+    not_polled ─label booked─▶ polling ─┬─▶ over: returned, destroyed, or the return
                                   ▲     │         window closed, or no news
                                   │     │         for long of a cancelled label
                                   │     └─▶ stopped: no news for long
@@ -93,6 +93,9 @@ class PollingStopped:
     """No news for so long that a person looks into it."""
 
 
+# The parcel goes nowhere from here, so its carrier has no more to say.
+JOURNEY_ENDED = (TrackingStatus.RETURNED, TrackingStatus.DESTROYED)
+
 type NextPoll = PollAt | PollingOver | PollingStopped
 
 
@@ -113,7 +116,7 @@ def next_poll(polled: Polled, now: datetime) -> NextPoll:
     so the next poll follows soon and decides with it. A standing delivery is
     polled until its return window closes, with one last look at the close: a
     withdrawal not seen by then would release the merchant's money."""
-    if polled.status == TrackingStatus.RETURNED:
+    if polled.status in JOURNEY_ENDED:
         return PollingOver()
     if polled.has_news:
         return PollAt(now + polled.interval)
@@ -257,7 +260,7 @@ async def prepare_poll(
         case ShipmentPollDueV1():
             if not _due(shipment, wanted):
                 return NoCall(Stale())
-            if shipment.tracking_status == TrackingStatus.RETURNED:
+            if shipment.tracking_status in JOURNEY_ENDED:
                 await end_polls(conn, shipment, PollingState.OVER, now)
                 return NoCall(Applied())
         case ShipmentEventsWantedV1():

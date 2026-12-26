@@ -385,6 +385,7 @@ EVENT_KINDS: Final = MappingProxyType[str, ShipmentEventKind](
         "delivered": ShipmentEventKind.DELIVERED,
         "delivery_corrected": ShipmentEventKind.DELIVERY_WITHDRAWN,
         "lost": ShipmentEventKind.LOST,
+        "destroyed": ShipmentEventKind.DESTROYED,
         "return_started": ShipmentEventKind.RETURNING,
         "returned": ShipmentEventKind.RETURNED,
     }

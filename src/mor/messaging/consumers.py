@@ -48,7 +48,7 @@ from mor.messaging.facts import (
     BankEntryReceivedV1,
     BankInboxStoredV1,
     BankStatementDueV1,
-    CarrierEventReceivedV1,
+    CarrierEventReceivedV2,
     CarrierEventUnmatchedV1,
     CarrierInboxStoredV1,
     CarrierInvoiceInboxStoredV1,
@@ -468,7 +468,7 @@ async def run_local(
                 conn, carrier_account_id, tracking_number, now, rng
             )
         case ConsumerName.SHIPMENT_EVENT_APPLY:
-            received = expect(fact, CarrierEventReceivedV1)
+            received = expect(fact, CarrierEventReceivedV2)
             shipment = await lock_shipment(conn, received.shipment_id)
             return await mor.shipments.tracking.apply_event(
                 conn, shipment, received, now, rng

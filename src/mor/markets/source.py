@@ -67,6 +67,7 @@ from mor.markets.records import (
     Registration,
     ResearchStatus,
     RestrictionRule,
+    ReturnService,
     ReturnWindow,
     Scope,
     Service,
@@ -78,6 +79,8 @@ from mor.markets.records import (
     SurchargeBasis,
     SurchargeTrigger,
     Transit,
+    Undeliverable,
+    UndeliverableOutcome,
 )
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -102,6 +105,8 @@ FILES = (
     "shipping_routes",
     "fees",
     "return_windows",
+    "undeliverable",
+    "return_services",
 )
 
 _ISO2 = re.compile(r"[A-Z]{2}")
@@ -179,6 +184,12 @@ def parse(texts: Mapping[str, str]) -> MarketSet | list[SourceError]:
         fees=tuple(_fees(texts["fees"], country_codes, errors)),
         return_windows=tuple(
             _return_windows(texts["return_windows"], country_codes, errors)
+        ),
+        undeliverable=tuple(
+            _undeliverable(texts["undeliverable"], country_codes, errors)
+        ),
+        return_services=tuple(
+            _return_services(texts["return_services"], country_codes, errors)
         ),
     )
     _check_references(market, errors)
@@ -1043,6 +1054,68 @@ def _return_windows(
     return parsed
 
 
+def _undeliverable(
+    text: str, country_codes: set[CountryCode], errors: list[SourceError]
+) -> list[Undeliverable]:
+    parsed: list[Undeliverable] = []
+    for at in _rows("undeliverable", text, errors):
+        service = _required(errors, at, "service")
+        scope: Scope | None | Unparsed = None
+        if at.row.get("destination", ""):
+            scope = _place(errors, at, "destination", country_codes)
+        outcome = _choice(errors, at, "outcome", UndeliverableOutcome)
+        status = _choice(errors, at, "status", ResearchStatus)
+        source = _required(errors, at, "source")
+        if (
+            isinstance(service, str)
+            and not isinstance(scope, Unparsed)
+            and isinstance(outcome, UndeliverableOutcome)
+            and isinstance(status, ResearchStatus)
+            and isinstance(source, str)
+        ):
+            parsed.append(
+                Undeliverable(
+                    line_no=at.line_no,
+                    service=ServiceCode(service),
+                    scope=scope,
+                    outcome=outcome,
+                    status=status,
+                    source=source,
+                )
+            )
+    return parsed
+
+
+def _return_services(
+    text: str, country_codes: set[CountryCode], errors: list[SourceError]
+) -> list[ReturnService]:
+    parsed: list[ReturnService] = []
+    for at in _rows("return_services", text, errors):
+        service = _required(errors, at, "service")
+        leaves_from = _place(errors, at, "leaves_from", country_codes)
+        goes_to = _place(errors, at, "goes_to", country_codes)
+        standing = _choice(errors, at, "standing", Standing)
+        source = _required(errors, at, "source")
+        if (
+            isinstance(service, str)
+            and isinstance(leaves_from, Scope)
+            and isinstance(goes_to, Scope)
+            and isinstance(standing, Standing)
+            and isinstance(source, str)
+        ):
+            parsed.append(
+                ReturnService(
+                    line_no=at.line_no,
+                    service=ServiceCode(service),
+                    leaves_from=leaves_from,
+                    goes_to=goes_to,
+                    standing=standing,
+                    source=source,
+                )
+            )
+    return parsed
+
+
 # --- references -----------------------------------------------------------------
 
 
@@ -1116,6 +1189,43 @@ def _check_references(market: MarketSet, errors: list[SourceError]) -> None:
                 problem = f"{place} is neither a country code nor a group"
                 errors.append(SourceError("return_windows", window.line_no, problem))
         _once(errors, "return_windows", windows, f"{place} {window.effective_from}")
+    services: set[ServiceCode] = set()
+    for service in market.services:
+        services.add(service.code)
+    _check_returns(market, services, groups_and_countries, errors)
+
+
+def _check_returns(
+    market: MarketSet,
+    services: set[ServiceCode],
+    places: set[CountryCode | GroupCode],
+    errors: list[SourceError],
+) -> None:
+    ruled: set[str] = set()
+    for rule in market.undeliverable:
+        place = "everywhere"
+        if rule.scope is not None:
+            place = rule.scope.country or rule.scope.group or ""
+            if place not in places:
+                problem = f"{place} is neither a country code nor a group"
+                errors.append(SourceError("undeliverable", rule.line_no, problem))
+        if rule.service not in services:
+            problem = f"unknown service {rule.service}"
+            errors.append(SourceError("undeliverable", rule.line_no, problem))
+        _once(errors, "undeliverable", ruled, f"{rule.service} {place}")
+    carried: set[str] = set()
+    for back in market.return_services:
+        leaves_from = back.leaves_from.country or back.leaves_from.group or ""
+        goes_to = back.goes_to.country or back.goes_to.group or ""
+        for place in (leaves_from, goes_to):
+            if place not in places:
+                problem = f"{place} is neither a country code nor a group"
+                errors.append(SourceError("return_services", back.line_no, problem))
+        if back.service not in services:
+            problem = f"unknown service {back.service}"
+            errors.append(SourceError("return_services", back.line_no, problem))
+        lane = f"{back.service} {leaves_from} to {goes_to}"
+        _once(errors, "return_services", carried, lane)
 
 
 def _once[Key: str](

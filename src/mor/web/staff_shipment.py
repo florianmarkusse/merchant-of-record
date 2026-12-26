@@ -8,6 +8,8 @@ seeing what that changes.
     POST /staff/shipments/{shipment_id}/correct   correct it
     POST /staff/shipments/{shipment_id}/cancel    cancel its order, or say what the
                                                   carrier answered a person
+    POST /staff/shipments/{shipment_id}/refund    refund an order whose parcel never
+                                                  reached its buyer
 
 Mounted outside prod only until staff sign-in exists, as the other staff pages.
 """
@@ -55,10 +57,26 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import ActorKind
 from mor.carriers.port import ShipmentEventKind
+from mor.checkout.sessions import read_address
 from mor.dates import parse_utc_minute, utc_minute_text
-from mor.db.connect import connect
+from mor.db.connect import Connection, connect
 from mor.ids import CarrierEventId, CorrectionNumber, ShipmentId
+from mor.markets.records import UndeliverableOutcome
+from mor.markets.store import market_in_force
 from mor.public_ids import order_public_id, parse_shipment_id, shipment_public_id
+from mor.quote.returning import undeliverable_outcome
+from mor.refunds.records import RefundReason
+from mor.refunds.requests import NotRefundable, RefundMade
+from mor.refunds.undelivered import (
+    NothingLeft,
+    NotUndelivered,
+    UndeliveredReason,
+    UndeliveredRefunds,
+    reasons_for,
+    refund_undelivered,
+    undelivered,
+    undelivered_refunds,
+)
 from mor.shipments.cancellations import read_cancellation
 from mor.shipments.cancelling import (
     CancelEnded,
@@ -104,12 +122,13 @@ from mor.shipments.records import (
     State,
     StatedTarget,
     Target,
+    TrackingStatus,
     label_of,
 )
 from mor.shipments.store import reached_milestones, read_shipment, shipment_events
 from mor.shipments.tracking import events_in_force
 from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import staff_page
+from mor.web.staff_layout import money_text, staff_page
 from mor.web.staff_shipments import PAGE, PERSON
 
 
@@ -168,6 +187,19 @@ class ShipmentHistory:
     in_force: frozenset[Target]
     reached: list[ReachedMilestone]
     cancellation: Cancellation | None
+    refunds: UndeliveredRefunds
+    if_undeliverable: UndeliverableOutcome  # as the market data has it today
+
+
+async def _if_undeliverable(
+    conn: Connection, shipment: Shipment
+) -> UndeliverableOutcome:
+    market = await market_in_force(conn)
+    receiver = await read_address(conn, shipment.receiver_address_id)
+    assert receiver is not None  # the shipment's foreign key
+    if market is None:
+        return UndeliverableOutcome.UNKNOWN
+    return undeliverable_outcome(market, shipment.service, receiver.country)
 
 
 async def page(
@@ -194,6 +226,8 @@ async def page(
             in_force=frozenset(in_force),
             reached=await reached_milestones(conn, shipment_id),
             cancellation=await read_cancellation(conn, shipment_id),
+            refunds=await undelivered_refunds(conn, shipment),
+            if_undeliverable=await _if_undeliverable(conn, shipment),
         )
     note = request.query_params.get("note")
     return HTMLResponse(render_shipment(history, note, now).markup)
@@ -324,6 +358,72 @@ async def post_cancel(
                     await carrier_has_it(conn, shipment_id, PERSON, now, rng)
                 )
     return _back(shipment_id, note)
+
+
+class UndeliveredForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """`seen`: the status the person decided on."""
+
+    seen: TrackingStatus
+    reason: RefundReason
+
+
+def _of_undelivered(reason: RefundReason) -> UndeliveredReason | None:
+    match reason:
+        case RefundReason.LOST | RefundReason.UNDELIVERABLE:
+            return reason
+        case (
+            RefundReason.WITHDRAWAL
+            | RefundReason.DEFECTIVE
+            | RefundReason.NOT_AS_DESCRIBED
+            | RefundReason.CANCELLED
+            | RefundReason.SECOND_CAPTURE
+        ):
+            return None
+
+
+def _refund_note(
+    refunded: RefundMade | NotRefundable | NotUndelivered | NothingLeft,
+) -> str:
+    match refunded:
+        case RefundMade(amount=amount):
+            return f"{money_text(amount)} goes back to the buyer"
+        case NothingLeft():
+            return "not refunded: nothing is left to give back"
+        case NotUndelivered(status=status):
+            return (
+                f"not refunded: the parcel is {_status(status)} now; look again before"
+                " you decide"
+            )
+        case NotRefundable(reason=reason):
+            return f"not refunded: {reason.replace('_', ' ')}"
+
+
+async def post_refund(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    shipment_id = parse_shipment_id(request.path_params["shipment_id"])
+    if shipment_id is None:
+        return Response("no such shipment", status_code=404)
+    sent = await read_form(request, UndeliveredForm)
+    reason = None if sent is None else _of_undelivered(sent.reason)
+    if sent is None or reason is None:
+        return Response("bad form", status_code=400)
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        if await read_shipment(conn, shipment_id) is None:
+            return Response("no such shipment", status_code=404)
+        refunded = await refund_undelivered(
+            conn, shipment_id, sent.seen, reason, PERSON, now, rng
+        )
+    return _back(shipment_id, _refund_note(refunded))
 
 
 # --- the pages ----------------------------------------------------------------
@@ -596,6 +696,87 @@ def _cancel_section(shipment: Shipment, asked: Cancellation | None) -> list[Chil
     return shown
 
 
+def _status(status: TrackingStatus) -> str:
+    return status.value.replace("_", " ")
+
+
+def _whose(reason: UndeliveredReason) -> str:
+    match reason:
+        case RefundReason.LOST:
+            return "The carrier's fault: we bear it"
+        case RefundReason.UNDELIVERABLE:
+            return "Not the carrier's fault: the merchant bears it"
+
+
+def _undelivered_section(history: ShipmentHistory) -> Html | None:
+    """Only where a parcel never reached its buyer, or did after their refund."""
+    shipment = history.shipment
+    refunds = history.refunds
+    shown: list[Child] = []
+    ended = undelivered(shipment)
+    if ended is None:
+        if not (
+            refunds.confirmed and shipment.tracking_status == TrackingStatus.DELIVERED
+        ):
+            return None
+        shown.append(
+            p(
+                {},
+                strong({}, "Delivered after its buyer was refunded for it."),
+                " Nothing is taken back from the buyer.",
+            )
+        )
+    elif refunds.left.amount_minor == 0:
+        shown.append(p({}, "All the buyer paid is given back."))
+    else:
+        options: list[Child] = []
+        for reason in reasons_for(ended):
+            options.append(option({"value": reason.value}, _whose(reason)))
+        shown.append(
+            p(
+                {},
+                f"The parcel is {_status(ended)}, and the buyer is still owed ",
+                strong({}, money_text(refunds.left)),
+                ".",
+            )
+        )
+        if ended == TrackingStatus.LOST:
+            shown.append(
+                p(
+                    {"class": "muted"},
+                    "A lost parcel may still turn up. Once refunded, nothing is taken"
+                    " back from the buyer if it does.",
+                )
+            )
+        shown.append(
+            form(
+                {
+                    "class": "order",
+                    "method": "post",
+                    "action": f"{_address(shipment.id)}/refund",
+                },
+                input_({"type": "hidden", "name": "seen", "value": ended.value}),
+                label(
+                    {"class": "field"},
+                    span({"class": "label"}, "Whose cost"),
+                    select({"name": "reason"}, options),
+                ),
+                p({}, button({"type": "submit"}, "Refund the buyer")),
+            )
+        )
+    return section({"id": "undelivered"}, h2({}, "A parcel that never arrived"), shown)
+
+
+def _undeliverable(outcome: UndeliverableOutcome) -> str:
+    match outcome:
+        case UndeliverableOutcome.RETURNED:
+            return "the carrier brings it back"
+        case UndeliverableOutcome.DESTROYED:
+            return "the carrier destroys it"
+        case UndeliverableOutcome.UNKNOWN:
+            return "unknown, ask the carrier"
+
+
 def _state_form(shipment: Shipment, now: datetime) -> Child:
     if label_of(shipment) is None:
         return p({"class": "muted"}, "It has no label.")
@@ -669,9 +850,11 @@ def render_shipment(history: ShipmentHistory, note: str | None, now: datetime) -
             ),
             li({}, f"Booking: {shipment.booking_state.value}"),
             li({}, "Status: ", strong({}, shipment.tracking_status.value)),
+            li({}, f"If undeliverable: {_undeliverable(history.if_undeliverable)}"),
             li({}, f"Return window: {_window(shipment.return_window_ends_at)}"),
             li({}, f"Polling: {_polling(shipment.polling_state)}"),
         ),
+        _undelivered_section(history),
         section(
             {"id": "cancelling"},
             h2({}, "Cancelling the order"),

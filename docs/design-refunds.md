@@ -3,8 +3,10 @@
 Status: decided. Built are the fake PSP's refunds and the port (§3, §10), the
 refund with its amount and entries (§3 to §5) in `mor.refunds`, its settlement lines
 in `mor.settlement.refund_lines`, the credit note (§6) in `mor.invoices`, cancelling
-before pickup (§7) in `mor.shipments.cancelling`, and the API, pages and fuzzers of
-these (§9, §11). Returns follow by the steps in `plan-refunds-disputes.md`.
+before pickup (§7) in `mor.shipments.cancelling`, the refund of a parcel that never
+arrived in `mor.refunds.undelivered`, what carriers can return and what merchants choose
+(§8), and the API, pages and fuzzers of these (§9, §11). Returns follow by the steps in
+`plan-refunds-disputes.md`.
 Disputes are in `design-disputes.md`.
 
 ## 1. What this covers
@@ -264,15 +266,21 @@ shipment_cancellation   shipment_id (PK), state (asked | by_hand | cancelled |
 
 **What is possible is the carrier's, what happens is the merchant's choice.**
 
-- *Carrier data*, in the market data, per service and destination: what happens to
-  a parcel that cannot be delivered (`undeliverable`: `returned`, `destroyed` or
-  `unknown`), and which services carry a return from a buyer's country. ShipX's
-  documents disagree on the first (CON-9): EU duty-paid parcels are destroyed, US
-  ones after 30 days. So `unknown` is a value, and is never read as `returned`.
-- *The merchant's setting*, per buyer country with a default, append-only, through
-  the API: `keep_it`, or a return address, which may be local, a hub or in Vietnam.
+- *Carrier data*, in the market data (`mor.quote.returning`), per service and
+  destination: what happens to a parcel that cannot be delivered
+  (`undeliverable.csv`: `returned`, `destroyed` or `unknown`), and which services carry
+  a return from a buyer's country to where (`return_services.csv`). ShipX's documents
+  disagree on the first (CON-9): their terms destroy EU duty-paid parcels, and US ones
+  after 30 days, where the contract returns them. So `unknown` is a value, the same as no
+  row, and is never read as `returned`. No carrier has agreed to carry returns yet:
+  every such row is a `placeholder`, which prod does not count.
+- *The merchant's setting* (`mor.merchants.return_settings`), per buyer country with a
+  default, through the API: `keep_it`, or a return address, which may be local, a hub or
+  in Vietnam. Each change is the settings whole, a new numbered version, so a country
+  left out has the default again; the same again writes nothing.
 - **`keep_it` applies when nothing is set, and when no service carries a return
-  from that country.** The API answers with what applies per country and why.
+  from that country to that address.** The API answers with what applies in each
+  country we sell into, and why: `chosen`, `default`, `not_set` or `no_service`.
 - The setting in force when the buyer asks is copied to the return. The buyer's
   rights never depend on it.
 
@@ -305,15 +313,21 @@ requested ─▶ approved ─▶ label_issued ─▶ in_transit ─▶ received
   request if the carrier has it by then, whichever is first; on a later pickup, at
   that pickup. A scheduled `return_refund_due` wakes the step; the lock decides.
   With `keep_it`, on approval.
-- **Lost and undeliverable parcels are not refunded by themselves**: they go on a
-  staff list and a person confirms, as lost parcels turn up. A destroyed parcel is a
-  new event kind and milestone, `destroyed`, which ends the journey and the polling.
-- A parcel corrected to delivered after its refund is shown to staff; nothing is
-  taken back from the buyer.
+- **Lost and undeliverable parcels are not refunded by themselves**: they are on the
+  staff list until all the buyer paid is given back, and a person confirms, as lost
+  parcels turn up. The refund is of every unit left. A `lost` parcel is ours to bear. For
+  one `returned` or `destroyed` the person says whose cost it is: `undeliverable`, the
+  merchant's, or `lost`, ours, where it was the carrier's fault. The order's lock and then
+  the shipment's hold the two together: a parcel whose status is no longer the one the
+  person saw is not refunded.
+- A destroyed parcel is an event kind and milestone of its own, `destroyed`, which ends
+  the journey and the polling (`design-shipments.md` §7).
+- A parcel delivered after such a refund is shown to staff, whatever its age, and waits
+  on nobody; nothing is taken back from the buyer.
 
 ## 9. Pages and API
 
-Built, for refunds and cancelling:
+Built, for refunds, cancelling, return settings and parcels that never arrived:
 
 - **API, cancelling**: `POST /v1/orders/{id}/cancel`, under an idempotency key, answers
   `asked` or `cancelled`. The order shows the same `cancellation`, or that it came
@@ -340,13 +354,20 @@ Built, for refunds and cancelling:
 - **Staff**: `/staff/refunds`, those that failed or need a person first, then those that
   wait for the PSP. One refund's page has its parts, tries, events and settlement lines,
   and the button that tries it again, since a person decides that on its history.
+- **API, return settings**: `GET` and `POST /v1/merchant/returns`. Sent are `default` and
+  `countries`, each choice `{"type": "keep_it"}` or `{"type": "return_to", "address": …}`.
+  An address is checked by the rules of its country, and a country we do not sell into is
+  refused. The answer has the settings and, per country, what `applies`. No idempotency
+  key: the same settings again change nothing.
+- **Staff, parcels that never arrived**: the list of shipments shows them first, with a
+  link to the shipment's page, where the button names what is still owed and whose cost
+  it is. The page also says what the carrier does with a parcel it cannot deliver.
 
 Still to build:
 
-- API: list, approve and reject returns; the return settings. The
-  order shows its returns.
+- API: list, approve and reject returns. The order shows its returns.
 - Buyer: the request, the return label.
-- Staff: returns; lost and undeliverable parcels to confirm.
+- Staff: returns.
 
 ## 10. The fakes
 
@@ -357,8 +378,9 @@ Still to build:
   payout while refunds leave less than the smallest one.
 - Carrier: built are the refusal to cancel a label once it is scanned, a flavour
   without the call, a carrier asked by phone
-  (`POST A/shipments/{tn}/cancel-by-phone`), an answer that cannot be read and events of
-  a cancelled label. To build: returns from a buyer's country, a parcel destroyed.
+  (`POST A/shipments/{tn}/cancel-by-phone`), an answer that cannot be read, events of a
+  cancelled label, a parcel destroyed and one lost that turns up. To build: returns from
+  a buyer's country.
 
 ## 11. Testing
 
@@ -380,8 +402,14 @@ Still to build:
   request has its answer; a cancelled order's buyer has back all that was captured;
   nothing of it is held for the carrier; one that travels all the same is on the staff
   list, and no other.
+- Parcels that never arrive are in the shipment fuzzers
+  (`tests/flow/undelivered_actions.py`): a person refunds them on what they saw, twice, or
+  as the parcel turns up. After every action: a parcel had not arrived when it was
+  refunded as such, an order has one such refund, and the staff list names exactly those
+  to decide and those that turned up since. After draining none is left to decide.
 - Races pinned: two refunds of one order; a cancel beside the booking and beside
-  the pickup scan (`tests/shipments/test_cancelling.py`). To pin: the return's
+  the pickup scan (`tests/shipments/test_cancelling.py`); a refund beside the parcel
+  turning up, and two people confirming one (`tests/refunds/test_undelivered.py`). To pin: the return's
   delivery beside its 14 days; a refund beside a dispute's opening.
 
 ## 12. Compliance touchpoints (named, not answered)

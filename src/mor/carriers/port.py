@@ -215,6 +215,7 @@ class ShipmentEventKind(StrEnum):
     RETURNING = "returning"
     RETURNED = "returned"
     LOST = "lost"
+    DESTROYED = "destroyed"  # by the carrier, as it could not be delivered
     OTHER = "other"
 
 

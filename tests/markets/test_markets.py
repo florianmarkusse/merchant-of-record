@@ -118,6 +118,8 @@ def test_the_research_files_load_once_and_read_back_as_loaded(
         assert set(stored.routes) == set(market.routes)
         assert set(stored.fees) == set(market.fees)
         assert set(stored.return_windows) == set(market.return_windows)
+        assert set(stored.undeliverable) == set(market.undeliverable)
+        assert set(stored.return_services) == set(market.return_services)
 
     asyncio.run(body())
 
@@ -198,6 +200,30 @@ def test_a_return_window_of_no_days_or_nowhere_is_refused() -> None:
     row = ",14,2026-01-01,agreed,made up,\n"
     assert parse(texts | {"return_windows": header + row + row}) == [
         SourceError("return_windows", 0, "default 2026-01-01 twice")
+    ]
+
+
+def test_a_return_rule_naming_nothing_we_have_is_refused() -> None:
+    texts = market_texts(SG_GST)
+    rule = "nobody,XX,returned,verified,made up,,\n"
+    lane = "nobody,SG,XX,agreed,made up,\n"
+    assert parse(
+        texts
+        | {
+            "undeliverable": texts["undeliverable"] + rule + rule,
+            "return_services": texts["return_services"] + lane + lane,
+        }
+    ) == [
+        SourceError("undeliverable", 2, "XX is neither a country code nor a group"),
+        SourceError("undeliverable", 2, "unknown service nobody"),
+        SourceError("undeliverable", 3, "XX is neither a country code nor a group"),
+        SourceError("undeliverable", 3, "unknown service nobody"),
+        SourceError("undeliverable", 0, "nobody XX twice"),
+        SourceError("return_services", 2, "XX is neither a country code nor a group"),
+        SourceError("return_services", 2, "unknown service nobody"),
+        SourceError("return_services", 3, "XX is neither a country code nor a group"),
+        SourceError("return_services", 3, "unknown service nobody"),
+        SourceError("return_services", 0, "nobody SG to XX twice"),
     ]
 
 

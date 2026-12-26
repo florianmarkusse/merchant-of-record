@@ -60,3 +60,10 @@ class NewKey:
 class Authenticated:
     key_id: ApiKeyId
     merchant: Merchant
+
+
+class ReturnChoice(StrEnum):
+    """Matches the `return_choice` enum type."""
+
+    KEEP_IT = "keep_it"
+    RETURN_TO = "return_to"

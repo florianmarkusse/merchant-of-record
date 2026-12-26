@@ -36,6 +36,7 @@ from mor.markets.records import (
     Preference,
     RateCard,
     Registration,
+    ReturnService,
     ReturnWindow,
     Scope,
     Service,
@@ -43,6 +44,7 @@ from mor.markets.records import (
     ShippingRoute,
     Surcharge,
     Transit,
+    Undeliverable,
 )
 from mor.money.amount import Money, format_major
 
@@ -58,7 +60,9 @@ def describe_changes(old: MarketSet | None, new: MarketSet) -> list[str]:
             f" {len(new.rate_cards)} rate cards, {len(new.rates)} weight rates,"
             f" {len(new.surcharges)} surcharges, {len(new.routes)} shipping routes,"
             f" {len(new.fees)} fee rules,"
-            f" {len(new.return_windows)} return windows"
+            f" {len(new.return_windows)} return windows,"
+            f" {len(new.undeliverable)} undeliverable rules,"
+            f" {len(new.return_services)} return services"
         ]
     lines: list[str] = []
     lines.extend(
@@ -143,6 +147,24 @@ def describe_changes(old: MarketSet | None, new: MarketSet) -> list[str]:
             _return_window_fields,
         )
     )
+    lines.extend(
+        _table(
+            "undeliverable rule",
+            old.undeliverable,
+            new.undeliverable,
+            _undeliverable_key,
+            _undeliverable_fields,
+        )
+    )
+    lines.extend(
+        _table(
+            "return service",
+            old.return_services,
+            new.return_services,
+            _return_service_key,
+            _return_service_fields,
+        )
+    )
     return lines
 
 
@@ -192,6 +214,18 @@ def _return_window_key(row: ReturnWindow) -> Hashable:
     if row.scope is not None:
         place = row.scope.country or row.scope.group or ""
     return f"{place} from {nato_date(row.effective_from)}"
+
+
+def _undeliverable_key(row: Undeliverable) -> Hashable:
+    place = "everywhere"
+    if row.scope is not None:
+        place = row.scope.country or row.scope.group or ""
+    return f"{row.service} {place}"
+
+
+def _return_service_key(row: ReturnService) -> Hashable:
+    leaves_from = row.leaves_from.country or row.leaves_from.group
+    return f"{row.service} {leaves_from} to {row.goes_to.country or row.goes_to.group}"
 
 
 def _category_key(row: Category) -> Hashable:
@@ -458,6 +492,26 @@ def _return_window_fields(row: ReturnWindow) -> list[_Field]:
         _f("scope", row.scope),
         _f("days", row.days),
         _f("effective_from", row.effective_from),
+        _f("standing", row.standing),
+        _f("source", row.source),
+    ]
+
+
+def _undeliverable_fields(row: Undeliverable) -> list[_Field]:
+    return [
+        _f("service", row.service),
+        _f("scope", row.scope),
+        _f("outcome", row.outcome),
+        _f("status", row.status),
+        _f("source", row.source),
+    ]
+
+
+def _return_service_fields(row: ReturnService) -> list[_Field]:
+    return [
+        _f("service", row.service),
+        _f("leaves_from", row.leaves_from),
+        _f("goes_to", row.goes_to),
         _f("standing", row.standing),
         _f("source", row.source),
     ]

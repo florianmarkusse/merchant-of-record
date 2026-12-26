@@ -24,6 +24,7 @@ from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection
 from mor.ids import CarrierAccountId, CarrierEventId, ShipmentId, TrackingNumber
 from mor.shipments.correction_store import shipment_corrections
+from mor.shipments.polling import JOURNEY_ENDED
 from mor.shipments.records import ShipmentEvent, ShipmentMilestone, TrackingStatus
 from mor.shipments.tracking import (
     derive_return_window_end,
@@ -199,6 +200,7 @@ def _check_turns(path: list[ShipmentMilestone]) -> None:
                 | ShipmentMilestone.HELD_AT_CUSTOMS
                 | ShipmentMilestone.RETURNING
                 | ShipmentMilestone.LOST
+                | ShipmentMilestone.DESTROYED
             ):
                 assert not delivered, f"a delivery not withdrawn: {path}"
                 assert not returned, f"a return not withdrawn: {path}"
@@ -228,7 +230,8 @@ async def check_milestones(conn: Connection) -> None:
             WHERE o.message_type IN (
               'shipment_picked_up', 'shipment_held_at_customs', 'shipment_delivered',
               'shipment_delivery_withdrawn', 'shipment_returning',
-              'shipment_returned', 'shipment_return_withdrawn', 'shipment_lost')
+              'shipment_returned', 'shipment_return_withdrawn', 'shipment_lost',
+              'shipment_destroyed')
             ORDER BY o.seq, m.shipment_id, m.milestone, m.number,
                      e.shipment_id, e.carrier_event_id
             """
@@ -247,9 +250,11 @@ async def check_milestones(conn: Connection) -> None:
         if fact.correction_number is None:
             assert fact.kind is not None
             corrected = fact.shipment_id in corrected_ids
-            assert corrected or fact.kind in (
-                fact.milestone.value,
-                "delivery_withdrawn",
+            withdraws = fact.milestone == ShipmentMilestone.DELIVERY_WITHDRAWN
+            assert (
+                corrected
+                or fact.kind in (fact.milestone.value, "delivery_withdrawn")
+                or (withdraws and fact.kind == "destroyed")
             ), fact
             assert fact.milestone != ShipmentMilestone.RETURN_WITHDRAWN, fact
         path.append(fact.milestone)
@@ -274,11 +279,12 @@ async def check_milestones(conn: Connection) -> None:
                     ShipmentMilestone.DELIVERED,
                     ShipmentMilestone.RETURNED,
                 ), (shipment, path)
-                # A loss corrected away sends nothing of its own.
+                # A loss or a destruction corrected away sends nothing of its own.
                 assert (
                     shipment.id in corrected_ids
                     or not path
-                    or path[-1] != ShipmentMilestone.LOST
+                    or path[-1]
+                    not in (ShipmentMilestone.LOST, ShipmentMilestone.DESTROYED)
                 ), (shipment, path)
             case (
                 TrackingStatus.PICKED_UP
@@ -287,6 +293,7 @@ async def check_milestones(conn: Connection) -> None:
                 | TrackingStatus.RETURNING
                 | TrackingStatus.RETURNED
                 | TrackingStatus.LOST
+                | TrackingStatus.DESTROYED
             ):
                 assert path, f"no milestone for {shipment}"
                 assert path[-1].value == shipment.tracking_status.value, (
@@ -312,7 +319,7 @@ async def _check_released_statuses(
     """Every event the fake released for a kept label is recorded, and the
     shipment's status is the one the fake's own rows give. Only when each was
     received comes from us: it counts for one the carrier dated ahead. What the
-    carrier said once the polling was over changes no `returned`, and after the
+    carrier said once the polling was over changes no end of a journey, and after the
     return window's close is nothing we act on."""
     async with conn.cursor(row_factory=class_row(_ReleasedEvent)) as cur:
         await cur.execute(
@@ -320,7 +327,7 @@ async def _check_released_statuses(
             SELECT s.id AS shipment_id, s.tracking_status, e.id AS carrier_event_id,
                    e.code, e.occurred_at, r.received_at,
                    (s.polling_state = 'over'
-                     AND (s.tracking_status = 'returned'
+                     AND (s.tracking_status IN ('returned', 'destroyed')
                           OR e.released_at >= (
                             SELECT max(d.handled_at) FROM outbox p
                             JOIN outbox_delivery d ON d.message_id = p.id
@@ -341,7 +348,7 @@ async def _check_released_statuses(
     for row in released:
         if row.received_at is None:
             assert row.unasked, f"never recorded: {row}"
-            if row.tracking_status != TrackingStatus.RETURNED:
+            if row.tracking_status not in JOURNEY_ENDED:
                 not_followed.add(row.shipment_id)
         events.setdefault(row.shipment_id, set()).add(
             ShipmentEvent(
@@ -384,7 +391,7 @@ async def check_tracking_drained(
             JOIN shipment s ON s.tracking_number = e.tracking_number
             WHERE s.carrier_account_id = %(account_id)s
               AND NOT (s.polling_state = 'over'
-                     AND (s.tracking_status = 'returned'
+                     AND (s.tracking_status IN ('returned', 'destroyed')
                           OR e.released_at >= (
                             SELECT max(d.handled_at) FROM outbox p
                             JOIN outbox_delivery d ON d.message_id = p.id

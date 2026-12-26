@@ -1,6 +1,7 @@
 """Owing a buyer money back (docs/design-refunds.md §3 to §5):
 
     request_refund          of an order's units, under the order's lock
+    units_left              of an order, for a refund of all of them
     refund_cancelled        (local) of all that is left of a cancelled order
     refund_second_capture   (local) of a capture that makes no order, in full
     try_again               a person's, after a failure or a lost answer
@@ -377,6 +378,19 @@ async def request_refund(
     return RefundMade(refund_id, amount)
 
 
+async def units_left(conn: Connection, order: LockedOrder) -> list[RefundUnits]:
+    """Every unit of the order not refunded yet."""
+    session = await session_by_id(conn, order.session_id)
+    assert session is not None, order.id
+    before = await _refunded_lines(conn, order.id, len(session.lines))
+    left: list[RefundUnits] = []
+    for number, line in enumerate(session.lines):
+        units = line.quantity - before[number].units
+        if units > 0:
+            left.append(RefundUnits(number, units))
+    return left
+
+
 # --- a cancelled order ---------------------------------------------------------
 
 
@@ -463,14 +477,7 @@ async def refund_cancelled(
     yet goes back, and nothing stays held for a carrier that carries nothing."""
     await undo_clearings(conn, shipment, CANCEL_REFUND, now, rng)
     released = await _release_held(conn, order, now, rng)
-    session = await session_by_id(conn, order.session_id)
-    assert session is not None, order.id
-    before = await _refunded_lines(conn, order.id, len(session.lines))
-    left: list[RefundUnits] = []
-    for number, line in enumerate(session.lines):
-        units = line.quantity - before[number].units
-        if units > 0:
-            left.append(RefundUnits(number, units))
+    left = await units_left(conn, order)
     if not left:
         return Applied() if released else Stale()
     made = await request_refund(

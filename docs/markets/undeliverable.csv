@@ -1,0 +1,9 @@
+service,destination,outcome,status,source,research_ref,notes
+yunexpress_vn,,destroyed,verified,"VIO price list ePacket Standard and Clothing, terms (p. 3), sources/yunexpress_vn/2026-11-26_epacket_standard_clothing.pdf",sources/yunexpress_vn/README.md,"no returns to Vietnam; delivered again for a fee within 14 days (country exceptions), then destroyed"
+yunexpress_vn_clothing,,destroyed,verified,"VIO price list ePacket Standard and Clothing, terms (p. 3), sources/yunexpress_vn/2026-11-26_epacket_standard_clothing.pdf",sources/yunexpress_vn/README.md,"no returns to Vietnam; delivered again for a fee within 14 days (country exceptions), then destroyed"
+yunexpress_vn_extra,,destroyed,verified,"VIO price list ePacket Extra, terms (p. 5), sources/yunexpress_vn/2026-11-26_epacket_extra.pdf",sources/yunexpress_vn/README.md,"no returns to Vietnam; delivered again for a fee within 14 days (country exceptions), then destroyed"
+yunexpress_vn_us_saver,US,destroyed,verified,"VIO ePacket US route, https://www.vioepacket.com/en/routes/usa",sources/yunexpress_vn/README.md,"no returns, undelivered parcels destroyed"
+shipx_qsm,,unknown,awaiting_answer,ShipX rate cards and terms,sources/shipx/README.md,the rate card has a return-to-sender fee; ShipX's documents disagree on what happens (CON-9)
+shipx_qsm_eu_ddp,,unknown,awaiting_answer,ShipX rate cards and terms,sources/shipx/README.md,the card's terms say destroyed and the contract returned (CON-9)
+shipx_qsm_us_ddp,,unknown,awaiting_answer,ShipX rate cards and terms,sources/shipx/README.md,the rate card has a return-to-sender fee; ShipX's documents disagree on what happens (CON-9)
+shipx_sgl,US,unknown,awaiting_answer,ShipX rate cards and terms,sources/shipx/README.md,the card's terms say destroyed after 30 days and the contract returned (CON-9)

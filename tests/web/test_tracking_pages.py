@@ -111,6 +111,7 @@ def test_a_parcel_no_carrier_has_yet_is_being_prepared(database_url: str) -> Non
         ("RETURN ", 4, "Your parcel is on its way back to"),
         ("RETURN ", 5, "Your parcel was returned to"),
         ("LOST ", 3, "The carrier reports your parcel lost."),
+        ("DESTROY ", 4, "could not deliver your parcel and destroyed it."),
     ],
 )
 def test_the_buyer_reads_where_the_parcel_is(

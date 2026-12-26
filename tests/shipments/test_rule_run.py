@@ -14,7 +14,7 @@ from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection, connect
 from mor.ids import CarrierEventId, CorrectionNumber
-from mor.messaging.facts import CarrierEventReceivedV1
+from mor.messaging.facts import CarrierEventReceivedV2
 from mor.public_ids import shipment_public_id
 from mor.shipments.__main__ import RunTotals, rule_run
 from mor.shipments.corrections import (
@@ -92,7 +92,7 @@ async def _said(
             setup.rng,
         )
         assert isinstance(stored, Stored)
-        received = CarrierEventReceivedV1(
+        received = CarrierEventReceivedV2(
             shipment_id=shipment.id,
             carrier_event_id=said.id,
             kind=said.read_as,
@@ -371,7 +371,7 @@ def test_an_event_no_longer_in_its_bytes_leaves_the_shipment_as_it_is(
                 setup.rng,
             )
             assert isinstance(stored, Stored)
-            received = CarrierEventReceivedV1(
+            received = CarrierEventReceivedV2(
                 shipment_id=shipment.id,
                 carrier_event_id=EVENT,
                 kind=KIND.DELIVERED,
@@ -451,7 +451,7 @@ def test_a_run_beside_a_delivery_does_not_send_it_again(database_url: str) -> No
                 setup.rng,
             )
         assert isinstance(stored, Stored)
-        received = CarrierEventReceivedV1(
+        received = CarrierEventReceivedV2(
             shipment_id=shipment.id,
             carrier_event_id=delivery,
             kind=KIND.DELIVERED,

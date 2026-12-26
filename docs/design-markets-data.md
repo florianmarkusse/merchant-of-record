@@ -129,6 +129,8 @@ a value waits on a re-fetch, an email or an adviser.
 | `shipping_routes.csv` | which rate card is offered into a country or group, its price source (`own_table`; `carrier_api` in 4c-2) and its standing (`placeholder` until a carrier contract; prod refuses to quote on one) (design-quote §4) |
 | `fees.csv` | our fee components (`psp_fee`, `fx`, `mor_margin`) per buyer country, group or default (blank), from a date: a percentage of the merchant's price plus an optional fixed amount, `placeholder` or `agreed` (design-quote §4) |
 | `return_windows.csv` | how long a buyer may return an order, per country, group or default (blank), from a date: whole days after the day of delivery, as the law counts them, `placeholder` or `agreed` (design-shipments §7) |
+| `undeliverable.csv` | what a service does with a parcel it cannot deliver, per country, group or everywhere it goes (blank): `returned`, `destroyed` or `unknown`. The most specific row wins; no row, or two groups that disagree, is `unknown`, never `returned` (design-refunds §8) |
+| `return_services.csv` | a service that carries a parcel back: the country or group it leaves from, the one it goes to, `placeholder` or `agreed`. Prod counts no placeholder. A file of its own, as the origin in `services.csv` is where merchants ship from (design-refunds §8) |
 | `registrations.csv` | one of our seller-scheme registrations: country, scheme, number, from when; empty until we register |
 
 ## Commands

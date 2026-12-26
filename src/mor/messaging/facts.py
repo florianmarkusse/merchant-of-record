@@ -136,6 +136,7 @@ class MessageType(StrEnum):
     SHIPMENT_RETURNING = "shipment_returning"
     SHIPMENT_RETURNED = "shipment_returned"
     SHIPMENT_LOST = "shipment_lost"
+    SHIPMENT_DESTROYED = "shipment_destroyed"
     SHIPMENT_RETURN_WITHDRAWN = "shipment_return_withdrawn"
     CARRIER_INVOICE_INBOX_STORED = "carrier_invoice_inbox_stored"
     CARRIER_INVOICE_LINE_RECEIVED = "carrier_invoice_line_received"
@@ -678,7 +679,7 @@ class CarrierInboxStoredV1(msgspec.Struct, frozen=True, forbid_unknown_fields=Tr
     inbox_id: CarrierInboxId
 
 
-class CarrierEventReceivedV1(
+class CarrierEventReceivedV2(
     msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
 ):
     """One carrier event about a shipment's label, decoded from stored
@@ -686,7 +687,7 @@ class CarrierEventReceivedV1(
     matched by both sides): the carrier's id records it once."""
 
     message_type: ClassVar[MessageType] = MessageType.CARRIER_EVENT_RECEIVED
-    schema_version: ClassVar[int] = 1
+    schema_version: ClassVar[int] = 2
 
     shipment_id: ShipmentId
     carrier_event_id: CarrierEventId
@@ -820,6 +821,17 @@ class ShipmentLostV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """The carrier gave the parcel up as lost; it may still turn up."""
 
     message_type: ClassVar[MessageType] = MessageType.SHIPMENT_LOST
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    order_id: OrderId
+    number: int
+
+
+class ShipmentDestroyedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The carrier destroyed a parcel it could not deliver."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHIPMENT_DESTROYED
     schema_version: ClassVar[int] = 1
 
     shipment_id: ShipmentId
@@ -1051,7 +1063,7 @@ type Fact = (
     | ShipmentCancelledV1
     | ShipmentCancelRefusedV1
     | CarrierInboxStoredV1
-    | CarrierEventReceivedV1
+    | CarrierEventReceivedV2
     | CarrierEventUnmatchedV1
     | ShipmentEventsWantedV1
     | ShipmentPollDueV1
@@ -1063,6 +1075,7 @@ type Fact = (
     | ShipmentReturnedV1
     | ShipmentReturnWithdrawnV1
     | ShipmentLostV1
+    | ShipmentDestroyedV1
     | CarrierInvoiceInboxStoredV1
     | CarrierInvoiceLineReceivedV1
     | CarrierInvoiceLineMatchedV1
@@ -1172,7 +1185,7 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | ShipmentCancelWantedV1(shipment_id=shipment_id)
             | ShipmentCancelledV1(shipment_id=shipment_id)
             | ShipmentCancelRefusedV1(shipment_id=shipment_id)
-            | CarrierEventReceivedV1(shipment_id=shipment_id)
+            | CarrierEventReceivedV2(shipment_id=shipment_id)
             | ShipmentEventsWantedV1(shipment_id=shipment_id)
             | ShipmentPollDueV1(shipment_id=shipment_id)
             | ShipmentPickedUpV1(shipment_id=shipment_id)
@@ -1183,6 +1196,7 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | ShipmentReturnedV1(shipment_id=shipment_id)
             | ShipmentReturnWithdrawnV1(shipment_id=shipment_id)
             | ShipmentLostV1(shipment_id=shipment_id)
+            | ShipmentDestroyedV1(shipment_id=shipment_id)
             | CarrierInvoiceLineMatchedV1(shipment_id=shipment_id)
         ):
             return Aggregate(AggregateType.SHIPMENT, shipment_id)
@@ -1199,8 +1213,9 @@ def decode(
     message_type: MessageType, schema_version: int, payload: bytes
 ) -> Fact | UndecodableFact[MessageType]:
     """Bytes from the outbox back into the record they were written from.
-    Every type has only version 1 so far."""
-    if schema_version != 1:
+    Of each type only its newest version is still in flight."""
+    newest = 2 if message_type == MessageType.CARRIER_EVENT_RECEIVED else 1
+    if schema_version != newest:
         return UndecodableFact(
             message_type=message_type,
             schema_version=schema_version,
@@ -1308,7 +1323,7 @@ def decode(
         case MessageType.CARRIER_INBOX_STORED:
             decoded = decode_payload(payload, CarrierInboxStoredV1)
         case MessageType.CARRIER_EVENT_RECEIVED:
-            decoded = decode_payload(payload, CarrierEventReceivedV1)
+            decoded = decode_payload(payload, CarrierEventReceivedV2)
         case MessageType.CARRIER_EVENT_UNMATCHED:
             decoded = decode_payload(payload, CarrierEventUnmatchedV1)
         case MessageType.SHIPMENT_EVENTS_WANTED:
@@ -1331,6 +1346,8 @@ def decode(
             decoded = decode_payload(payload, ShipmentReturnWithdrawnV1)
         case MessageType.SHIPMENT_LOST:
             decoded = decode_payload(payload, ShipmentLostV1)
+        case MessageType.SHIPMENT_DESTROYED:
+            decoded = decode_payload(payload, ShipmentDestroyedV1)
         case MessageType.CARRIER_INVOICE_INBOX_STORED:
             decoded = decode_payload(payload, CarrierInvoiceInboxStoredV1)
         case MessageType.CARRIER_INVOICE_LINE_RECEIVED:

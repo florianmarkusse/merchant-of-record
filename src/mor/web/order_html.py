@@ -143,6 +143,11 @@ def _where(status: TrackingStatus, merchant_name: str) -> str:
                 "The carrier reports your parcel lost."
                 f" Contact {merchant_name} about your order."
             )
+        case TrackingStatus.DESTROYED:
+            return (
+                "The carrier could not deliver your parcel and destroyed it."
+                f" Contact {merchant_name} about your order."
+            )
 
 
 def _reached(milestone: ShipmentMilestone) -> str:
@@ -163,6 +168,8 @@ def _reached(milestone: ShipmentMilestone) -> str:
             return "Return corrected"
         case ShipmentMilestone.LOST:
             return "Reported lost"
+        case ShipmentMilestone.DESTROYED:
+            return "Destroyed by the carrier"
 
 
 def _cancelling(view: OrderView) -> list[Child] | None:
@@ -248,6 +255,7 @@ def _next(view: OrderView) -> str:
             | TrackingStatus.RETURNING
             | TrackingStatus.RETURNED
             | TrackingStatus.LOST
+            | TrackingStatus.DESTROYED
         ):
             return "Duties and taxes are paid: nothing more is due."
 

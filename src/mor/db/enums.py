@@ -65,8 +65,9 @@ from mor.markets.records import (
     Standing,
     SurchargeBasis,
     SurchargeTrigger,
+    UndeliverableOutcome,
 )
-from mor.merchants.records import KeyEnv, KeyState, KybState
+from mor.merchants.records import KeyEnv, KeyState, KybState, ReturnChoice
 from mor.messaging.facts import AggregateType, MessageType
 from mor.messaging.guard import DuplicateGuard, VendorRequestState
 from mor.messaging.routing import ConsumerName
@@ -207,9 +208,11 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("refund_state", RefundState),
     DatabaseEnum("research_status", ResearchStatus),
     DatabaseEnum("restriction_rule", RestrictionRule),
+    DatabaseEnum("return_choice", ReturnChoice),
     DatabaseEnum("rounding_mode", RoundingMode),
     DatabaseEnum("row_standing", Standing),
     DatabaseEnum("service_tier", ServiceTier),
+    DatabaseEnum("undeliverable_outcome", UndeliverableOutcome),
     DatabaseEnum("settlement_exception_kind", ExceptionKind),
     DatabaseEnum("settlement_line_state", LineState),
     DatabaseEnum("settlement_line_type", LineType),

@@ -86,11 +86,17 @@ SHIPPING = {
         "mor_margin,,5,,,2026-01-01,placeholder,made up,\n"
     ),
     "return_windows": ",14,2026-01-01,placeholder,made up,\n",
+    # The express service brings parcels back from Singapore to its neighbours
+    # and Vietnam. Nothing is known of the economy one.
+    "undeliverable": (
+        "exp,SG,returned,verified,made up,,\nexp,TH,destroyed,verified,made up,,\n"
+    ),
+    "return_services": ("exp,SG,SG,agreed,made up,\nexp,SG,VN,placeholder,made up,\n"),
 }
 
 
 def quote_market(
-    shipping: dict[str, str] | None = None, duty_sources: str = ""
+    shipping: dict[str, str] | None = None, duty_sources: str = "", groups: str = ""
 ) -> MarketSet:
     """The set above; `shipping` replaces whole files of it."""
     files = SHIPPING | (shipping or {})
@@ -100,6 +106,7 @@ def quote_market(
             hs_rows=TH_HS,
             fx_rows=FX,
             duty_sources=duty_sources,
+            groups=groups,
         )
         | shipping_texts(files)
     )

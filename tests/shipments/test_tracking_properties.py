@@ -101,7 +101,7 @@ def test_a_return_window_is_open_only_from_a_delivery_that_stands(
     match derive_status(frozenset(events)):
         case STATUS.DELIVERED:
             assert ends_at is not None
-        case STATUS.RETURNED:
+        case STATUS.RETURNED | STATUS.DESTROYED:
             pass  # delivered first, or never
         case (
             STATUS.NONE
@@ -174,6 +174,19 @@ def test_a_page_whose_dates_are_all_hours_ahead_gives_the_same_status(
         ),
         ("lost", [STATUS.PICKED_UP, STATUS.IN_TRANSIT, STATUS.LOST]),
         (
+            "found",
+            [STATUS.PICKED_UP, STATUS.IN_TRANSIT, STATUS.LOST, STATUS.DELIVERED],
+        ),
+        (
+            "destroyed",
+            [
+                STATUS.PICKED_UP,
+                STATUS.IN_TRANSIT,
+                STATUS.IN_TRANSIT,
+                STATUS.DESTROYED,
+            ],
+        ),
+        (
             "return",
             [
                 STATUS.PICKED_UP,
@@ -228,6 +241,11 @@ def test_a_script_goes_through_its_statuses(
         ([KIND.DELIVERED, KIND.RETURNING], STATUS.DELIVERED),
         ([KIND.DELIVERED, KIND.RETURNING, KIND.RETURNED], STATUS.RETURNED),
         ([KIND.LOST, KIND.DELIVERED, KIND.DELIVERY_WITHDRAWN], STATUS.LOST),
+        # What the carrier destroyed is not with its buyer, whatever was scanned.
+        ([KIND.DELIVERED, KIND.DESTROYED], STATUS.DESTROYED),
+        ([KIND.DESTROYED, KIND.DELIVERED], STATUS.DESTROYED),
+        ([KIND.LOST, KIND.DESTROYED], STATUS.DESTROYED),
+        ([KIND.DESTROYED, KIND.RETURNED], STATUS.RETURNED),
     ],
 )
 def test_the_end_of_a_journey_wins_and_else_the_latest_event(
@@ -318,6 +336,11 @@ def test_deliveries_and_withdrawals_take_turns_whatever_the_order(
         (
             [KIND.DELIVERED, KIND.RETURNED, KIND.DELIVERY_WITHDRAWN],
             [MILESTONE.DELIVERED, MILESTONE.RETURNED],
+        ),
+        # The merchant's money is held again.
+        (
+            [KIND.DELIVERED, KIND.DESTROYED],
+            [MILESTONE.DELIVERED, MILESTONE.DELIVERY_WITHDRAWN, MILESTONE.DESTROYED],
         ),
         # A withdrawal with no delivery to withdraw.
         ([KIND.PICKED_UP, KIND.DELIVERY_WITHDRAWN], [MILESTONE.PICKED_UP]),

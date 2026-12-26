@@ -66,9 +66,9 @@
     },
     "$ref": "#/$defs/BankStatementDueV1"
   },
-  "carrier_event_received/v1": {
+  "carrier_event_received/v2": {
     "$defs": {
-      "CarrierEventReceivedV1": {
+      "CarrierEventReceivedV2": {
         "additionalProperties": false,
         "properties": {
           "carrier_code": {
@@ -100,7 +100,7 @@
           "occurred_at",
           "inbox_id"
         ],
-        "title": "CarrierEventReceivedV1",
+        "title": "CarrierEventReceivedV2",
         "type": "object"
       },
       "ShipmentEventKind": {
@@ -108,6 +108,7 @@
           "customs_released",
           "delivered",
           "delivery_withdrawn",
+          "destroyed",
           "held_at_customs",
           "in_transit",
           "lost",
@@ -119,7 +120,7 @@
         "title": "ShipmentEventKind"
       }
     },
-    "$ref": "#/$defs/CarrierEventReceivedV1"
+    "$ref": "#/$defs/CarrierEventReceivedV2"
   },
   "carrier_event_unmatched/v1": {
     "$defs": {
@@ -1534,6 +1535,34 @@
       }
     },
     "$ref": "#/$defs/ShipmentDeliveryWithdrawnV1"
+  },
+  "shipment_destroyed/v1": {
+    "$defs": {
+      "ShipmentDestroyedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "order_id",
+          "number"
+        ],
+        "title": "ShipmentDestroyedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShipmentDestroyedV1"
   },
   "shipment_events_wanted/v1": {
     "$defs": {

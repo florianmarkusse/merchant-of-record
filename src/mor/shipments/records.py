@@ -59,6 +59,7 @@ class TrackingStatus(StrEnum):
     RETURNING = "returning"
     RETURNED = "returned"
     LOST = "lost"
+    DESTROYED = "destroyed"
 
 
 class PollingState(StrEnum):
@@ -82,6 +83,7 @@ class ShipmentMilestone(StrEnum):
     RETURNING = "returning"
     RETURNED = "returned"
     LOST = "lost"
+    DESTROYED = "destroyed"
     RETURN_WITHDRAWN = "return_withdrawn"  # by a correction only
 
 

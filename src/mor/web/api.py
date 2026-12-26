@@ -21,7 +21,7 @@ from starlette.responses import Response
 from mor.audit import Actor, ActorKind
 from mor.checkout.quotes import StoredQuote, read_made_quote, read_quote
 from mor.checkout.sessions import create_session, read_address, read_session
-from mor.config import Settings
+from mor.config import Environment, Settings
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId, ApiIdempotencyKey, CountryCode
 from mor.invoices.store import invoice_for_order
@@ -36,6 +36,10 @@ from mor.merchants.idempotency import (
     store_response,
 )
 from mor.merchants.records import Authenticated
+from mor.merchants.return_settings import (
+    return_settings_in_force,
+    set_return_settings,
+)
 from mor.merchants.ship_from import ship_from_in_force
 from mor.merchants.store import (
     authenticate,
@@ -80,6 +84,12 @@ from mor.shipments.records import (
 )
 from mor.shipments.store import merchant_document, order_shipment, reached_milestones
 from mor.web.api_estimates import estimate_out, refusal_error
+from mor.web.api_returns import (
+    ReturnsIn,
+    return_choices,
+    returns_out,
+    sold_into,
+)
 from mor.web.api_wire import (
     NO_SHIPMENT_YET,
     SHIP_FROM_MISSING,
@@ -534,6 +544,68 @@ async def post_merchant_settings(
         seller = await read_merchant(conn, auth.merchant.id)
         assert seller is not None
     return json_response(200, merchant_out(seller))
+
+
+def _placeholders_count(settings: Settings) -> bool:
+    """Whether a return service no carrier has agreed to yet may be offered."""
+    return settings.environment != Environment.PROD
+
+
+async def get_returns(
+    request: Request, settings: Settings, open_connection: Connect, now: datetime
+) -> Response:
+    """What the merchant chose for goods sent back, and what applies in each country
+    we sell into (docs/design-refunds.md §8)."""
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
+        auth = await _authenticated(conn, request, settings)
+        if auth is None:
+            return error_response(AUTH_FAILED)
+        market = await market_in_force(conn)
+        if market is None:
+            return error_response(NO_MARKET)
+        held = await return_settings_in_force(conn, auth.merchant.id)
+    sold = sold_into(market, now.date())
+    return json_response(
+        200, returns_out(market, held, sold, _placeholders_count(settings))
+    )
+
+
+async def post_returns(
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    """Every setting at once. No Idempotency-Key: the same settings again change
+    nothing."""
+    # A slow sender must not hold the transaction open.
+    raw = await request.body()
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
+        async with transaction(conn):
+            auth = await _authenticated(conn, request, settings)
+            if auth is None:
+                return error_response(AUTH_FAILED)
+            market = await market_in_force(conn)
+            if market is None:
+                return error_response(NO_MARKET)
+            decoded = decode(raw, ReturnsIn)
+            if isinstance(decoded, ApiError):
+                return error_response(decoded)
+            sold = sold_into(market, now.date())
+            choices = return_choices(decoded, sold)
+            if isinstance(choices, ApiError):
+                return error_response(choices)
+            actor = Actor(ActorKind.MERCHANT_API_KEY, ActorId(str(auth.key_id)))
+            await set_return_settings(conn, auth.merchant.id, choices, actor, now, rng)
+        held = await return_settings_in_force(conn, auth.merchant.id)
+    return json_response(
+        200, returns_out(market, held, sold, _placeholders_count(settings))
+    )
 
 
 def _next_utc_midnight_s(now: datetime) -> int:

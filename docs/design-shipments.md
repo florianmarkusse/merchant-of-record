@@ -76,8 +76,9 @@ scenario comes from values in the request: a receiver whose first address
 line starts with `REFUSE` is a refused address (a postcode is checked by
 format at checkout, so it cannot carry the word), an item description
 starting `REFUSE` is refused customs data. The first address line also
-picks the label's tracking script: `LOST`, `RETURN`, `WITHDRAW` (a
-delivery corrected, then delivered again), anything else delivered
+picks the label's tracking script: `LOST`, `FOUND` (lost, then delivered),
+`DESTROY` (as it could not be delivered), `RETURN`, `WITHDRAW` (a delivery
+corrected, then delivered again), anything else delivered
 (`SCRIPTS` in `mor.dev_vendors.carrier`). The events carry the carrier's own
 codes (`customs_hold`, `customs_released`, `delivery_corrected`, …),
 which the provider module maps to our event kinds (§7). A step
@@ -200,7 +201,7 @@ independently (a scan can arrive while we deduplicate labels):
   to `labelled` (`design-refunds.md` §7).
 - **Tracking status**, derived from events (§7): `none`, `picked_up`,
   `in_transit`, `held_at_customs`, `delivered`, `returning`, `returned`,
-  `lost`.
+  `lost`, `destroyed`.
 
 ## 6. Booking
 
@@ -289,10 +290,10 @@ the fake, fat or thin by its mode.
 **Our event kinds.** Each provider module maps its carrier's codes onto
 one closed set, `ShipmentEventKind`: `picked_up`, `in_transit`,
 `held_at_customs`, `customs_released`, `delivered`,
-`delivery_withdrawn`, `returning`, `returned`, `lost`, and `other` for a
-code it does not know, kept with the carrier's own code
-(`carrier_code`), so a carrier adding a code never stops the events
-beside it. `derive_status` ignores `other`.
+`delivery_withdrawn`, `returning`, `returned`, `lost`, `destroyed` (by the
+carrier, as it could not be delivered), and `other` for a code it does not
+know, kept with the carrier's own code (`carrier_code`), so a carrier adding
+a code never stops the events beside it. `derive_status` ignores `other`.
 
 **Matching.** An event names its label by tracking number, never by our
 reference: an extra label a `compensable` resend made carries our
@@ -317,8 +318,9 @@ shipment, such as a cancelled extra label's.
 TrackingStatus` (`mor.shipments.tracking`), pure, over the events recorded for
 the shipment, so it depends on the set alone:
 
-- A journey's end wins over any scan: `returned`, then `delivered`, then
-  `lost`, as a lost parcel may turn up and be delivered. A delivery with a
+- A journey's end wins over any scan: `returned`, then `destroyed`, then
+  `delivered`, then `lost`, as a lost parcel may turn up and be delivered. The buyer
+  of a destroyed one has nothing, whatever a scan said. A delivery with a
   `delivery_withdrawn` at or after it is void; at one date with it, void too,
   which holds the merchant's money rather than releasing it.
 - Otherwise the latest event decides, so a second hold shows after a release.
@@ -338,7 +340,7 @@ others: the first real carrier's module checks its time zone against events
 whose moment we know (slice 10).
 
 Milestones: `picked_up`, `held_at_customs`, `delivered`,
-`delivery_withdrawn`, `returning`, `returned`, `lost`, one fact type each
+`delivery_withdrawn`, `returning`, `returned`, `lost`, `destroyed`, one fact type each
 (`shipment_delivered`, …), so a consumer subscribes to the one it needs
 (slice 9 takes `shipment_delivered`). They follow from the change of the
 derived status (`milestones_reached`), never from an event alone:
@@ -350,7 +352,8 @@ derived status (`milestones_reached`), never from an event alone:
   held; a second withdrawal after the payout would never be deducted.
 - `delivery_withdrawn` is reached when the status leaves `delivered` for
   anything but `returned`, before the milestone of the new status, if any. So
-  deliveries and withdrawals take turns. A withdrawal that arrives after the
+  deliveries and withdrawals take turns, and a parcel destroyed after a delivery
+  holds the merchant's money again. A withdrawal that arrives after the
   next delivery changes no status and reaches nothing.
 - A status that late events passed over is never reached: a delivery scan that
   comes after `returned` releases no money.
@@ -376,10 +379,10 @@ when polling started:
   event in it not recorded yet counts as news, so the next poll comes after the
   account's interval and decides with it. By the events, not the bytes: a
   carrier may put the time on every page.
-- `over`: at `returned`, or when the return window closes. The window can move
-  with no new milestone, so each poll reads it under the lock. A delivered parcel
-  has no news to expect, so it never stops for want of it, however long the
-  window. Its last poll is at the close itself: a delivery withdrawn after the
+- `over`: at `returned` or `destroyed`, or when the return window closes. The
+  window can move with no new milestone, so each poll reads it under the lock. A
+  delivered parcel has no news to expect, so it never stops for want of it, however
+  long the window. Its last poll is at the close itself: a delivery withdrawn after the
   merchant's money is released costs us. So slice 9 waits for `over` on a polled
   account before it releases any.
 - `stopped`: a parcel whose scans just cease reaches no end. It goes on the staff
@@ -404,7 +407,8 @@ and 9 read the same end as the polls.
   (`derive_return_window_end`), never set by a milestone: it counts from the
   latest delivery that no withdrawal follows, and is empty without one. A second
   delivery heard of before the withdrawal between them reaches no milestone, yet
-  the window has to run from it. A return after a delivery keeps it.
+  the window has to run from it. A return after a delivery keeps it, and so does a
+  destroyed parcel's.
 - It ends one day after `days` whole days: a period in law runs to the end of its
   last calendar day where the buyer is, and we do not know the buyer's time zone.
   So it may close up to a day late, never early.
@@ -413,8 +417,9 @@ and 9 read the same end as the polls.
 - The order page says in one sentence where the parcel is, then its tracking
   number and its milestones. A booking that failed or waits on a person reads as
   a parcel being prepared: that is ours to solve. The tracking number shows once
-  labelled, and not of a label that is cancelled or to be. No refund is promised for a lost or returned parcel (slice 8). The
-  page waits for the invoice only, never for tracking.
+  labelled, and not of a label that is cancelled or to be. No refund is promised for
+  a lost, returned or destroyed parcel, as a person confirms each
+  (`design-refunds.md` §8). The page waits for the invoice only, never for tracking.
 - The API's `shipment.milestones` has each with its number and `occurred_at`.
 - A milestone's date is its event's, never after its receipt (`counted_at`), not
   when we processed it. They are listed in the order reached (`place`): the
@@ -459,8 +464,8 @@ shipment_correction    shipment_id, number (PK together), action,
   consumer, which reads the status under the lock.
 - `return_withdrawn` is reached when the status leaves `returned`, which no
   carrier event can do; slice 8 may have refunded by then. `delivered` may be
-  reached again after it. A `lost` corrected away sends nothing of its own, as a
-  lost parcel may turn up at any time.
+  reached again after it. A `lost` or `destroyed` corrected away sends nothing of its
+  own.
 - A milestone row names its cause, a carrier event or a correction, and stores
   its own date and its place among the shipment's milestones. The date is that of
   the event that gives the status, and for a withdrawal that of what withdrew it.
@@ -506,7 +511,7 @@ Facts: `shipment_created`, `shipment_label_booked`,
 `shipment_booking_retried`, `carrier_inbox_stored`,
 `carrier_event_received`, `carrier_event_unmatched`,
 `shipment_events_wanted`, `shipment_poll_due`, `shipment_cancel_wanted`,
-`shipment_cancelled`, `shipment_cancel_refused` and the eight milestone
+`shipment_cancelled`, `shipment_cancel_refused` and the nine milestone
 facts. Consumers: `shipment_create`, `carrier_book`,
 `carrier_inbox_decode`, `carrier_event_match`, `shipment_event_apply`,
 `shipment_tracking_start`, `carrier_poll`, `carrier_cancel`,
@@ -583,8 +588,8 @@ shipment. Ids are typed (`ShipmentId`, `CarrierRequestId`,
   every action and after draining (`check_milestones`): each row has one fact,
   numbers have no gap, deliveries and withdrawals take turns, the event that
   brought a shipment to a milestone is one that can have, and the status is the
-  milestone it entered last. Reach: each of the seven, and a parcel delivered
-  again. The properties of the decoders and of `derive_status` are in the
+  milestone it entered last. Reach: each but the withdrawal of a return, and a
+  parcel delivered again. The properties of the decoders and of `derive_status` are in the
   `properties` soak target.
 - Polling, in the machine and the concurrent run, after every
   action (`tests/flow/polling_checks.py`, the times written out again there): a

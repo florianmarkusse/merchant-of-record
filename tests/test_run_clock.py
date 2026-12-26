@@ -28,7 +28,7 @@ from mor.ids import (
     PspPaymentId,
     ShipmentId,
 )
-from mor.messaging.facts import CarrierEventReceivedV1, Fact, PspEventReceivedV1
+from mor.messaging.facts import CarrierEventReceivedV2, Fact, PspEventReceivedV1
 from mor.messaging.store import append_fact
 from mor.probe.flow import start_probe
 from mor.psp.port import PspEventKind
@@ -80,8 +80,8 @@ def _psp_event(occurred_at: datetime) -> PspEventReceivedV1:
     )
 
 
-def _carrier_event(occurred_at: datetime) -> CarrierEventReceivedV1:
-    return CarrierEventReceivedV1(
+def _carrier_event(occurred_at: datetime) -> CarrierEventReceivedV2:
+    return CarrierEventReceivedV2(
         shipment_id=ShipmentId(uuid.UUID(int=3)),
         carrier_event_id=CarrierEventId("TE_1"),
         kind=ShipmentEventKind.PICKED_UP,

@@ -162,14 +162,17 @@ def test_the_address_line_picks_the_script(database_url: str) -> None:
     async def scenario() -> dict[str, list[str]]:
         found: dict[str, list[str]] = {}
         async with _client(database_url) as http:
-            for line1 in ["LOST 3 Street", "RETURN 4 Street", "WITHDRAW 5 Street"]:
+            for script in ("LOST", "FOUND", "DESTROY", "RETURN", "WITHDRAW"):
+                line1 = f"{script} 3 Street"
                 tracking_number = await _book(http, line1)
                 await _release(http, tracking_number, all=True)
-                found[line1.split()[0]] = await _codes(http, tracking_number)
+                found[script] = await _codes(http, tracking_number)
         return found
 
     assert asyncio.run(scenario()) == {
         "LOST": ["picked_up", "in_transit", "lost"],
+        "FOUND": ["picked_up", "in_transit", "lost", "delivered"],
+        "DESTROY": ["picked_up", "in_transit", "out_for_delivery", "destroyed"],
         "RETURN": [
             "picked_up",
             "in_transit",

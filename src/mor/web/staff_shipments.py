@@ -1,7 +1,8 @@
 """The staff Shipments page (docs/design-shipments.md §6): every paid
 order's shipment, those waiting on a person first. A shipment whose label
 failed, or whose booking was lost on a carrier that promises nothing
-about a resend, can be booked again: the next request to the carrier. One
+about a resend, can be booked again: the next request to the carrier. One that never
+reached its buyer waits for a person to confirm the refund, on its own page. One
 whose polling stopped for want of news can be polled again. Beside them, what
 may be wrong with the carriers' events (§7): dates that look misread, and
 tracking numbers no shipment has. One shipment's events and corrections are
@@ -164,6 +165,11 @@ def _action(shipment: ShipmentSummary) -> Html | None:
             {"href": f"{PAGE}/{shipment_public_id(shipment.id)}#cancelling"},
             "Say what the carrier answered",
         )
+    if shipment.refund_unconfirmed:
+        return a(
+            {"href": f"{PAGE}/{shipment_public_id(shipment.id)}#undelivered"},
+            "Refund the buyer",
+        )
     match shipment.booking_state:
         case BookingState.LABEL_FAILED | BookingState.NEEDS_PERSON:
             return form(
@@ -208,6 +214,10 @@ def _why(shipment: ShipmentSummary) -> str:
         and shipment.waits_for_person
     ):
         parts.append("the carrier has the parcel though its label is cancelled")
+    if shipment.refund_unconfirmed:
+        parts.append("the buyer has no parcel and is not refunded yet")
+    if shipment.turned_up:
+        parts.append("delivered after its buyer was refunded for it")
     return ": ".join(parts)
 
 
@@ -406,7 +416,8 @@ def render(
             " may hold a label already. A parcel its carrier has said nothing"
             " new about for long is no longer polled: ask the carrier where it"
             " is, then poll it again. A shipment's own page shows what its"
-            " carrier said, and corrects it.",
+            " carrier said, and corrects it. A parcel that never arrived is"
+            " refunded there, once a person confirms it.",
         ),
         _dates(dates),
         _unmatched(unmatched),

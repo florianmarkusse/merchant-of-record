@@ -55,6 +55,7 @@ from mor.markets.records import (
     RateCard,
     Registration,
     ResearchStatus,
+    ReturnService,
     ReturnWindow,
     Scope,
     Service,
@@ -66,6 +67,8 @@ from mor.markets.records import (
     SurchargeBasis,
     SurchargeTrigger,
     Transit,
+    Undeliverable,
+    UndeliverableOutcome,
     content_sha256,
 )
 from mor.money.amount import Money
@@ -555,6 +558,53 @@ async def _insert_shipping(
             " %(days)s, %(effective_from)s, %(standing)s, %(source)s)",
             window_rows,
         )
+        undeliverable_rows: list[dict[str, object]] = []
+        for rule in market.undeliverable:
+            country = rule.scope.country if rule.scope is not None else None
+            group = rule.scope.group if rule.scope is not None else None
+            undeliverable_rows.append(
+                {
+                    "load_id": load_id,
+                    "line_no": rule.line_no,
+                    "service": rule.service,
+                    "country_iso2": country,
+                    "group_code": group,
+                    "outcome": rule.outcome,
+                    "status": rule.status,
+                    "source": rule.source,
+                }
+            )
+        await cur.executemany(
+            "INSERT INTO undeliverable_rule"
+            " (load_id, line_no, service, country_iso2, group_code, outcome, status,"
+            "  source)"
+            " VALUES (%(load_id)s, %(line_no)s, %(service)s, %(country_iso2)s,"
+            " %(group_code)s, %(outcome)s, %(status)s, %(source)s)",
+            undeliverable_rows,
+        )
+        back_rows: list[dict[str, object]] = []
+        for back in market.return_services:
+            back_rows.append(
+                {
+                    "load_id": load_id,
+                    "line_no": back.line_no,
+                    "service": back.service,
+                    "from_iso2": back.leaves_from.country,
+                    "from_group": back.leaves_from.group,
+                    "to_iso2": back.goes_to.country,
+                    "to_group": back.goes_to.group,
+                    "standing": back.standing,
+                    "source": back.source,
+                }
+            )
+        await cur.executemany(
+            "INSERT INTO return_service"
+            " (load_id, line_no, service, from_iso2, from_group, to_iso2, to_group,"
+            "  standing, source)"
+            " VALUES (%(load_id)s, %(line_no)s, %(service)s, %(from_iso2)s,"
+            " %(from_group)s, %(to_iso2)s, %(to_group)s, %(standing)s, %(source)s)",
+            back_rows,
+        )
 
 
 def _hs_params(load_id: MarketLoadId, hs: HsRate) -> dict[str, object]:
@@ -694,6 +744,8 @@ async def read_market(conn: Connection, load_id: MarketLoadId) -> MarketSet:
         routes=shipping.routes,
         fees=shipping.fees,
         return_windows=await _read_return_windows(conn, load_id),
+        undeliverable=await _read_undeliverable(conn, load_id),
+        return_services=await _read_return_services(conn, load_id),
     )
 
 
@@ -1258,3 +1310,81 @@ async def _read_return_windows(
             )
         )
     return tuple(windows)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _UndeliverableRow:
+    line_no: int
+    service: ServiceCode
+    country_iso2: CountryCode | None
+    group_code: GroupCode | None
+    outcome: UndeliverableOutcome
+    status: ResearchStatus
+    source: str
+
+
+async def _read_undeliverable(
+    conn: Connection, load_id: MarketLoadId
+) -> tuple[Undeliverable, ...]:
+    async with conn.cursor(row_factory=class_row(_UndeliverableRow)) as cur:
+        await cur.execute(
+            "SELECT line_no, service, country_iso2, group_code, outcome, status,"
+            " source FROM undeliverable_rule WHERE load_id = %(load_id)s"
+            " ORDER BY line_no",
+            {"load_id": load_id},
+        )
+        rows = await cur.fetchall()
+    rules: list[Undeliverable] = []
+    for row in rows:
+        scope: Scope | None = None
+        if row.country_iso2 is not None or row.group_code is not None:
+            scope = Scope(country=row.country_iso2, group=row.group_code)
+        rules.append(
+            Undeliverable(
+                line_no=row.line_no,
+                service=row.service,
+                scope=scope,
+                outcome=row.outcome,
+                status=row.status,
+                source=row.source,
+            )
+        )
+    return tuple(rules)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _ReturnServiceRow:
+    line_no: int
+    service: ServiceCode
+    from_iso2: CountryCode | None
+    from_group: GroupCode | None
+    to_iso2: CountryCode | None
+    to_group: GroupCode | None
+    standing: Standing
+    source: str
+
+
+async def _read_return_services(
+    conn: Connection, load_id: MarketLoadId
+) -> tuple[ReturnService, ...]:
+    async with conn.cursor(row_factory=class_row(_ReturnServiceRow)) as cur:
+        await cur.execute(
+            "SELECT line_no, service, from_iso2, from_group, to_iso2, to_group,"
+            " standing, source FROM return_service WHERE load_id = %(load_id)s"
+            " ORDER BY line_no",
+            {"load_id": load_id},
+        )
+        rows = await cur.fetchall()
+    services: list[ReturnService] = []
+    for row in rows:
+        services.append(
+            ReturnService(
+                line_no=row.line_no,
+                service=row.service,
+                leaves_from=Scope(country=row.from_iso2, group=row.from_group),
+                goes_to=Scope(country=row.to_iso2, group=row.to_group),
+                standing=row.standing,
+                source=row.source,
+            )
+        )
+    return tuple(services)

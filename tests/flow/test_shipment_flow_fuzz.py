@@ -27,7 +27,8 @@ one again. An older rule misreads an event, and the rule is run again. In one ru
 in two, orders are cancelled (cancel_actions.py): in any state, once a booking's
 answer was lost, or after a scan we have not heard of; a person asks a carrier
 that has no call for it; a cancelled label is scanned; and units were
-refunded before.
+refunded before. A parcel ends without its buyer, and a person refunds the order, at
+times once it turned up after all, or twice.
 
 After every action, the payment rules (payment_checks.py) and the label
 rules: a carrier that keeps keys, or none, never holds two labels for one
@@ -85,6 +86,7 @@ from mor.payments.flow import Paying, pay
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, StatusMode
 from mor.refunds.records import OrderRefundReason
+from mor.refunds.undelivered import UndeliveredReason
 from mor.seed import carrier_flavour
 from mor.shipments.cancelling import OnItsWay
 from mor.shipments.corrections import (
@@ -175,6 +177,16 @@ from tests.flow.tracking_checks import (
     check_tracking_drained,
     tracking_reached,
 )
+from tests.flow.undelivered_actions import (
+    REASONS,
+    UNDELIVERED_REACHED,
+    Failing,
+    check_undelivered,
+    check_undelivered_drained,
+    confirm,
+    turned_up,
+    undelivered_orders,
+)
 from tests.helpers import (
     ENV,
     TEST_URL,
@@ -219,6 +231,8 @@ ADDRESS_LINES = (
     "WITHDRAW 1 Example Road",
     "RETURN 1 Example Road",
     "LOST 1 Example Road",
+    "FOUND 1 Example Road",
+    "DESTROY 1 Example Road",
     REFUSED_LINE,
     REFUSED_LINE,
 )
@@ -230,6 +244,15 @@ TRACKING_MODES = (
     CarrierTrackingMode.POLL,
 )
 PUSHES = ("once", "twice", "bad_signature")
+# What follows on a person's reading that a parcel never arrived. Only a lost one can
+# turn up.
+type Confirmed = Literal["nothing", "sent twice", "it turned up first", "it turns up"]
+CONFIRMED: tuple[Confirmed, ...] = (
+    "nothing",
+    "sent twice",
+    "it turned up first",
+    "it turns up",
+)
 type Then = Literal[
     "nothing", "decode", "decode and match", "decode and book", "decode, book and match"
 ]
@@ -292,6 +315,8 @@ MILESTONES = (
     "shipment_returning",
     "shipment_returned",
     "shipment_lost",
+    "shipment_destroyed",
+    *UNDELIVERED_REACHED,
     "delivered again after a withdrawal",
     *CANCEL_REACHED,
     CANCELLED_AND_SILENT,
@@ -366,6 +391,7 @@ class ShipmentFlow(RuleBasedStateMachine):
                 reached = self.run(self._reached())
                 self.run(self._drain_and_check())
                 reached |= self.run(cancels_reached(self.worker))
+                reached |= self.run(turned_up(self.worker))
                 reach.record(TALLY, reached)
         finally:
             self.run(self.http.aclose())
@@ -728,6 +754,23 @@ class ShipmentFlow(RuleBasedStateMachine):
         if looked:
             self.run(self._catch_up())
 
+    @precondition(lambda self: self.run(self._bound_to_fail()) != [])
+    @rule(
+        data=strategies.data(),
+        reason=strategies.sampled_from(REASONS),
+        then=strategies.sampled_from(CONFIRMED),
+    )
+    def a_parcel_never_arrives_and_a_person_refunds_it(
+        self,
+        data: strategies.DataObject,
+        reason: UndeliveredReason,
+        then: Confirmed,
+    ) -> None:
+        """The carrier tells the journey until it lost the parcel, brought it back or
+        destroyed it. `then`: what follows on the person's reading of that."""
+        label = data.draw(strategies.sampled_from(self.run(self._bound_to_fail())))
+        self.run(self._never_arrives(label, reason, then))
+
     @precondition(lambda self: self.mode != CarrierTrackingMode.POLL)
     @rule()
     def the_carrier_redelivers_failed_pushes(self) -> None:
@@ -876,6 +919,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.run(check_polling(self.worker))
         self.run(check_rule_unchanged(self.worker, frozenset()))
         self.run(check_cancellations(self.worker))
+        self.run(check_undelivered(self.worker))
 
     # --- helpers ---------------------------------------------------------
 
@@ -912,6 +956,66 @@ class ShipmentFlow(RuleBasedStateMachine):
             {},
             _Tracked,
         )
+
+    async def _bound_to_fail(self) -> list[_FakeLabel]:
+        """The labels of orders that stand, whose script has a step at which the
+        carrier has lost, returned or destroyed the parcel, not all told yet."""
+        async with self.worker.cursor(row_factory=class_row(_FakeLabel)) as cur:
+            await cur.execute(
+                """
+                SELECT c.tracking_number, c.script::text AS script,
+                       array(SELECT e.step FROM fake_vendor.carrier_track_event e
+                             WHERE e.tracking_number = c.tracking_number
+                             ORDER BY e.step) AS released
+                FROM fake_vendor.carrier_shipment c
+                JOIN shipment s ON s.tracking_number = c.tracking_number
+                WHERE s.booking_state = 'labelled'
+                  AND c.script IN ('lost', 'found', 'destroyed', 'return')
+                ORDER BY c.tracking_number, s.id
+                """
+            )
+            labels = await cur.fetchall()
+        found: list[_FakeLabel] = []
+        for label in labels:
+            if _unreleased(label):
+                found.append(label)
+        return found
+
+    async def _told(self, label: _FakeLabel, step: int) -> None:
+        """And taken in: a poll reads the page, and the next one what came of it."""
+        await self._release({"tracking_number": label.tracking_number, "step": step})
+        for _ in range(2):
+            self.now += timedelta(hours=12)
+            await self._catch_up()
+
+    async def _never_arrives(
+        self, label: _FakeLabel, reason: UndeliveredReason, then: Confirmed
+    ) -> None:
+        script = SCRIPTS[_script(label.script)]
+        turns_up = script[-1] == "delivered"
+        for step in _unreleased(label):
+            if not (turns_up and step == len(script) - 1):
+                await self._told(label, step)
+        failed: Failing | None = None
+        for order in await undelivered_orders(self.worker):
+            if order.tracking_number == label.tracking_number:
+                failed = order
+        if failed is None:
+            return  # corrected before, delivered, or polled no more
+        if turns_up and then == "it turned up first":
+            await self._told(label, len(script) - 1)
+        async with await connect(TEST_URL) as conn:
+            self.met |= await confirm(conn, failed, reason, self.now, self.rng)
+            if then == "sent twice":
+                self.met |= await confirm(conn, failed, reason, self.now, self.rng)
+        if turns_up and then == "it turns up":
+            await self._told(label, len(script) - 1)
+
+    async def _refund_the_undelivered(self) -> None:
+        """A person, everyone on the staff list."""
+        async with await connect(TEST_URL) as conn:
+            for order in await undelivered_orders(conn):
+                await confirm(conn, order, REASONS[0], self.now, self.rng)
 
     async def _follow(self, after: After) -> None:
         if await follow(self.worker, self.http, after, self.now, self.rng):
@@ -1302,6 +1406,11 @@ class ShipmentFlow(RuleBasedStateMachine):
         await check_polling_ended(self.worker)
         await check_cancellations(self.worker)
         await check_cancelled_drained(self.worker)
+        await self._refund_the_undelivered()
+        await self._catch_up()
+        await check_undelivered_drained(self.worker)
+        await check_refunds(self.worker, ())
+        await check_refunds_ended(self.worker, ())
         await check_tracking_drained(self.worker, self._account(), self.mode)
         await check_moments(self.worker, T0, self.now, dated_ahead=self.dates_ahead)
         await replay_postgresql.trace_state_async(self.worker)
