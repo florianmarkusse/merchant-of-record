@@ -12,9 +12,10 @@ app), `mor.sealed`, the fake platform `mor.dev_vendors.shop`, and migrations `00
 tests only, and nothing reads a shop's products yet. **Next: step 3b**, which waits on
 nothing.
 
-Outside dev the server, the worker and the seed need `SECRET_KEYS`
-(`design-test-setup.md` §2). The seed installs our app in a fake shop per flavour;
-opening it there is by hand (`POST S/open` at the fake, then `POST /shops/{app_id}/open`
+Trying it in the sandbox needs `SECRET_KEYS` from `.env.sandbox`, a file the owner makes
+once (`design-test-setup.md` §2; the hooks refuse an agent's write to it), and then the
+seed, which installs our app in a fake shop per flavour. Step 3b needs neither: tests
+have a key of their own (`tests.helpers.KEYS`). Opening the app at the fake is by hand (`POST S/open` at the fake, then `POST /shops/{app_id}/open`
 with the session as bearer), as no page does it before step 5.
 
 Before trying step 1 or 2 by hand: a database whose market data was loaded before
