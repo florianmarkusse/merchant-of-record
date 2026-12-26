@@ -14,12 +14,13 @@ whole minor units that sum to the option's total:
 from types import MappingProxyType
 from typing import Final
 
-from mor.checkout.quotes import MadeQuote
+from mor.checkout.quotes import MadeQuote, StoredOption
 from mor.checkout.records import SoldLine
 from mor.invoices.records import InvoiceLine, InvoiceSection
 from mor.markets.records import Collector
 from mor.money.amount import Money
 from mor.money.rounding import allocate
+from mor.quote.build import Part
 from mor.quote.groups import PartKind, group_of
 
 
@@ -44,6 +45,45 @@ def _section(collector: Collector | None) -> InvoiceSection:
             raise AssertionError("a duty or tax part with no collector")
 
 
+def goods_line(line: SoldLine, quantity: int, amount_minor: int) -> InvoiceLine:
+    return InvoiceLine(
+        section=InvoiceSection.GOODS,
+        description=line.name,
+        quantity=quantity,
+        amount_minor=amount_minor,
+        rule_text=None,
+        source=None,
+    )
+
+
+def shipping_line(option: StoredOption, amount_minor: int) -> InvoiceLine:
+    return InvoiceLine(
+        section=InvoiceSection.SHIPPING,
+        description=f"Shipping: {option.service_name}",
+        quantity=None,
+        amount_minor=amount_minor,
+        rule_text=None,
+        source=None,
+    )
+
+
+def charge_line(
+    part: Part, sold: tuple[SoldLine, ...], amount_minor: int
+) -> InvoiceLine:
+    """A duty or tax, in the words of its part of the quote."""
+    words = CHARGE_WORDS[part.kind]
+    if part.line is not None:
+        words = f"{words}: {sold[part.line].name}"
+    return InvoiceLine(
+        section=_section(part.collector),
+        description=words,
+        quantity=None,
+        amount_minor=amount_minor,
+        rule_text=part.label,
+        source=part.source,
+    )
+
+
 def invoice_lines(
     quote: MadeQuote, option_no: int, sold: tuple[SoldLine, ...]
 ) -> tuple[InvoiceLine, ...]:
@@ -60,16 +100,7 @@ def invoice_lines(
     shares = allocate(Money(items, quote.currency), weights)
     lines: list[InvoiceLine] = []
     for line, share in zip(sold, shares, strict=True):
-        lines.append(
-            InvoiceLine(
-                section=InvoiceSection.GOODS,
-                description=line.name,
-                quantity=line.quantity,
-                amount_minor=share.amount_minor,
-                rule_text=None,
-                source=None,
-            )
-        )
+        lines.append(goods_line(line, line.quantity, share.amount_minor))
     shipping = 0
     charges: list[InvoiceLine] = []
     for part in option.parts:
@@ -77,31 +108,10 @@ def invoice_lines(
             case "shipping":
                 shipping += part.amount.amount_minor
             case "duties_and_taxes":
-                words = CHARGE_WORDS[part.kind]
-                if part.line is not None:
-                    words = f"{words}: {sold[part.line].name}"
-                charges.append(
-                    InvoiceLine(
-                        section=_section(part.collector),
-                        description=words,
-                        quantity=None,
-                        amount_minor=part.amount.amount_minor,
-                        rule_text=part.label,
-                        source=part.source,
-                    )
-                )
+                charges.append(charge_line(part, sold, part.amount.amount_minor))
             case "goods" | "fees":
                 raise AssertionError(f"an option holds a {part.kind} part")
-    lines.append(
-        InvoiceLine(
-            section=InvoiceSection.SHIPPING,
-            description=f"Shipping: {option.service_name}",
-            quantity=None,
-            amount_minor=shipping,
-            rule_text=None,
-            source=None,
-        )
-    )
+    lines.append(shipping_line(option, shipping))
     for section in (InvoiceSection.TAX, InvoiceSection.BORDER):
         for charge in charges:
             if charge.section == section:

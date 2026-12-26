@@ -591,11 +591,11 @@ def _report(
     batch that paid nothing."""
     return (
         "record,batch,id,type,payment_id,reference,currency,gross_minor,"
-        "fee_minor,net_minor,date\n"
+        "fee_minor,net_minor,date,refund_id\n"
         f"line,{batch_id},{line_id},capture,{payment_id},{reference},{currency},"
-        "5000,0,5000,2043-11-18T09:30:00+00:00\n"
+        "5000,0,5000,2043-11-18T09:30:00+00:00,\n"
         f"merchant_payout,{batch_id},{batch_id}-payout,,,,SGD,,,0,"
-        "2043-11-18T09:30:00+00:00\n"
+        "2043-11-18T09:30:00+00:00,\n"
     ).encode()
 
 

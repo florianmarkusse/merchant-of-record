@@ -12,6 +12,8 @@ does not fit kept for a person.
         payment's end): under the attempt's lock, every line of the attempt
         not settled yet, earliest first: book the fee, wait for the order,
         or record an exception
+        A refund's lines are booked under the refund's lock, as each of its
+        tries ends (`mor.settlement.refund_lines`)
     settlement_payout_book (per payout): its net as reported
     settlement_payout_reconcile (on a payout or any of its lines): under
         the payout's lock, its net against the lines arrived so far
@@ -40,6 +42,8 @@ from mor.ids import (
     PspLineId,
     PspPaymentId,
     PspPayoutId,
+    PspRefundId,
+    RefundId,
     SettlementLineId,
     SettlementPayoutId,
     new_uuid7,
@@ -60,6 +64,7 @@ from mor.payments.transitions import OPEN_STATES, AttemptState
 from mor.psp import registry
 from mor.psp.port import LineType, PspAccount
 from mor.psp.registry import SettlementInbound
+from mor.refunds.store import refund_of_account
 from mor.settlement.entries import (
     ROUNDING,
     AddedUp,
@@ -85,8 +90,6 @@ ENDED_OTHERWISE = (
     AttemptState.EXPIRED,
     AttemptState.CANCELLED,
     AttemptState.NEEDS_PERSON,
-    # Its money is booked; its line is from step 3 of plan-refunds-disputes.md on.
-    AttemptState.CAPTURED_AGAIN,
 )
 
 
@@ -154,11 +157,20 @@ async def record_document(
                 rng,
             )
     for line in document.lines:
-        # The attempt a reference names never changes: kept from the start,
-        # so an attempt's lines are booked in the order they were stored.
+        # The attempt or refund a reference names never changes: kept from the
+        # start, so an attempt's lines are booked in the order they were stored.
         attempt_id: PaymentAttemptId | None = None
-        if line.line_type == LineType.CAPTURE:
-            attempt_id = await attempt_of_account(conn, account.id, line.reference)
+        refund_id: RefundId | None = None
+        match line.line_type:
+            case LineType.CAPTURE:
+                attempt_id = await attempt_of_account(conn, account.id, line.reference)
+            case LineType.REFUND | LineType.REFUND_RETURNED:
+                if line.provider_refund_id is not None:
+                    refund_id = await refund_of_account(
+                        conn, account.id, line.reference
+                    )
+            case LineType.BALANCE_TRANSFER | LineType.UNKNOWN:
+                pass
         line_id = await maybe_value(
             conn,
             """
@@ -166,14 +178,15 @@ async def record_document(
               (id, vendor_payout_id, account_id, vendor_line_id, type,
                vendor_type, provider_payment_id, our_reference, currency,
                gross_numerator, gross_denominator, gross_minor, fee_numerator,
-               fee_denominator, fee_minor, rounding, attempt_id, state,
-               settled_at, recorded_at, updated_at)
+               fee_denominator, fee_minor, rounding, attempt_id, refund_id,
+               provider_refund_id, state, settled_at, recorded_at, updated_at)
             VALUES (%(id)s, %(vendor_payout_id)s, %(account)s, %(vendor_line_id)s,
                     %(type)s, %(vendor_type)s, %(provider_payment_id)s,
                     %(our_reference)s, %(currency)s, %(gross_numerator)s,
                     %(gross_denominator)s, %(gross_minor)s, %(fee_numerator)s,
                     %(fee_denominator)s, %(fee_minor)s, %(rounding)s,
-                    %(attempt)s, %(state)s, %(settled_at)s, %(now)s, %(now)s)
+                    %(attempt)s, %(refund)s, %(provider_refund_id)s, %(state)s,
+                    %(settled_at)s, %(now)s, %(now)s)
             ON CONFLICT (account_id, vendor_line_id) DO NOTHING
             RETURNING id
             """,
@@ -195,6 +208,8 @@ async def record_document(
                 "fee_minor": to_minor(line.fee),
                 "rounding": ROUNDING.value,
                 "attempt": attempt_id,
+                "refund": refund_id,
+                "provider_refund_id": line.provider_refund_id,
                 "state": LineState.RECEIVED,
                 "settled_at": line.settled_at,
                 "now": now,
@@ -226,6 +241,7 @@ class LockedLine:
     type: LineType
     vendor_type: str
     provider_payment_id: PspPaymentId
+    provider_refund_id: PspRefundId | None
     our_reference: str
     currency: Currency
     gross_numerator: int
@@ -235,10 +251,10 @@ class LockedLine:
     settled_at: datetime
 
 
-_LINE_COLUMNS = """
+LINE_COLUMNS = """
 l.id, l.account_id, l.vendor_line_id, l.type, l.vendor_type,
-l.provider_payment_id, l.our_reference, l.currency, l.gross_numerator,
-l.gross_denominator, l.fee_minor, l.state, l.settled_at
+l.provider_payment_id, l.provider_refund_id, l.our_reference, l.currency,
+l.gross_numerator, l.gross_denominator, l.fee_minor, l.state, l.settled_at
 """
 
 
@@ -246,7 +262,7 @@ async def lock_line(conn: Connection, line_id: SettlementLineId) -> LockedLine:
     return await one_row(
         conn,
         f"""
-        SELECT {_LINE_COLUMNS}
+        SELECT {LINE_COLUMNS}
         FROM settlement_line l
         WHERE l.id = %(line)s FOR UPDATE OF l
         """,
@@ -265,7 +281,7 @@ async def _lock_pending_lines(
     async with conn.cursor(row_factory=class_row(LockedLine)) as cur:
         await cur.execute(
             f"""
-            SELECT {_LINE_COLUMNS}
+            SELECT {LINE_COLUMNS}
             FROM settlement_line l
             WHERE l.attempt_id = %(attempt)s
               AND l.state IN ('received', 'waiting')
@@ -276,7 +292,17 @@ async def _lock_pending_lines(
         return await cur.fetchall()
 
 
-async def _exception(
+async def set_line_state(
+    conn: Connection, line_id: SettlementLineId, state: LineState, now: datetime
+) -> None:
+    await conn.execute(
+        "UPDATE settlement_line SET state = %(state)s, updated_at = %(now)s"
+        " WHERE id = %(line)s",
+        {"state": state, "now": now, "line": line_id},
+    )
+
+
+async def record_exception(
     conn: Connection,
     line: LockedLine,
     kind: ExceptionKind,
@@ -301,18 +327,14 @@ async def _exception(
             "created_at": now,
         },
     )
-    await conn.execute(
-        "UPDATE settlement_line SET state = %(EXCEPTION)s, updated_at = %(now)s"
-        " WHERE id = %(id)s",
-        {"EXCEPTION": LineState.EXCEPTION, "now": now, "id": line.id},
-    )
+    await set_line_state(conn, line.id, LineState.EXCEPTION, now)
 
 
 async def _estimate(
     conn: Connection, attempt_id: PaymentAttemptId, currency: Currency
 ) -> Money:
     """The PSP fee the capture booked as collected: what was booked, not
-    recomputed from the quote."""
+    recomputed from the quote. Nothing for a capture without an order."""
     collected = await one_value(
         conn,
         """
@@ -341,7 +363,7 @@ async def _settle(
     """One capture line against its attempt, both locked: book it, wait for
     the order, or record why not."""
     if line.provider_payment_id != attempt.provider_payment_id:
-        await _exception(
+        await record_exception(
             conn,
             line,
             ExceptionKind.UNKNOWN_REFERENCE,
@@ -353,7 +375,7 @@ async def _settle(
         return
     currency = attempt.amount.currency
     if line.currency != currency:
-        await _exception(
+        await record_exception(
             conn,
             line,
             ExceptionKind.CURRENCY_DIFFERS,
@@ -363,7 +385,7 @@ async def _settle(
         )
         return
     if attempt.state in ENDED_OTHERWISE:
-        await _exception(
+        await record_exception(
             conn,
             line,
             ExceptionKind.NOT_CAPTURED,
@@ -374,7 +396,7 @@ async def _settle(
         return
     gross = Fraction(line.gross_numerator, line.gross_denominator)
     if gross != attempt.amount.amount_minor:
-        await _exception(
+        await record_exception(
             conn,
             line,
             ExceptionKind.AMOUNT_DIFFERS,
@@ -397,7 +419,7 @@ async def _settle(
         str,
     )
     if earlier is not None:
-        await _exception(
+        await record_exception(
             conn,
             line,
             ExceptionKind.SETTLED_TWICE,
@@ -406,20 +428,18 @@ async def _settle(
             rng,
         )
         return
-    ordered = await has_row(
+    # A capture that makes no order was booked as owed back
+    # (docs/design-refunds.md §5): its line waits for nothing.
+    booked = attempt.state == AttemptState.CAPTURED_AGAIN or await has_row(
         conn,
         "SELECT 1 FROM order_ WHERE attempt_id = %(attempt)s",
         {"attempt": attempt.id},
     )
-    if not ordered:
+    if not booked:
         # Settlement got ahead of our books. The order's making, or the
         # payment's end, books this line or turns it into an exception.
         if line.state != LineState.WAITING:
-            await conn.execute(
-                "UPDATE settlement_line SET state = %(state)s, updated_at = %(now)s"
-                " WHERE id = %(line)s",
-                {"state": LineState.WAITING, "now": now, "line": line.id},
-            )
+            await set_line_state(conn, line.id, LineState.WAITING, now)
             if attempt.state in OPEN_STATES:
                 await append_fact(
                     conn,
@@ -442,16 +462,13 @@ async def _settle(
     )
     if entry is not None:
         await record_entry(conn, entry)
-    await conn.execute(
-        "UPDATE settlement_line SET state = %(state)s, updated_at = %(now)s"
-        " WHERE id = %(line)s",
-        {"state": LineState.BOOKED, "now": now, "line": line.id},
-    )
+    await set_line_state(conn, line.id, LineState.BOOKED, now)
 
 
 @dataclass(frozen=True)
 class _LineStateRow:
     attempt_id: PaymentAttemptId | None
+    refund_id: RefundId | None
     state: LineState
 
 
@@ -470,20 +487,29 @@ class PendingFor:
 
 @dataclass(frozen=True)
 class Unmatched:
-    """The line names no attempt: book it alone, under its own lock."""
+    """The line names no attempt and no refund: book it alone, under its own
+    lock."""
 
 
-type LineBooking = AlreadyBooked | PendingFor | Unmatched
+@dataclass(frozen=True)
+class PendingRefund:
+    """The line names its refund: book it with the refund's other pending
+    lines, under the refund's lock."""
+
+    refund_id: RefundId
+
+
+type LineBooking = AlreadyBooked | PendingFor | PendingRefund | Unmatched
 
 
 async def line_booking(conn: Connection, line_id: SettlementLineId) -> LineBooking:
     """What booking a received line needs locked, for the table to lock it.
-    Read without a lock: a line's attempt is set when it is stored and
+    Read without a lock: what a line names is set when it is stored and
     never updated, and its state only moves forward, which the locked step
     checks again."""
     found = await one_row(
         conn,
-        "SELECT attempt_id, state FROM settlement_line WHERE id = %(line)s",
+        "SELECT attempt_id, refund_id, state FROM settlement_line WHERE id = %(line)s",
         {"line": line_id},
         _LineStateRow,
     )
@@ -491,6 +517,8 @@ async def line_booking(conn: Connection, line_id: SettlementLineId) -> LineBooki
         return AlreadyBooked()
     if found.attempt_id is not None:
         return PendingFor(found.attempt_id)
+    if found.refund_id is not None:
+        return PendingRefund(found.refund_id)
     return Unmatched()
 
 
@@ -508,21 +536,17 @@ async def order_attempt(conn: Connection, order_id: OrderId) -> PaymentAttemptId
 async def book_unmatched_line(
     conn: Connection, line: LockedLine, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
-    """Consumer `settlement_line_book`, for a line that names no attempt,
-    the line locked."""
+    """Consumer `settlement_line_book`, for a line that names no attempt and no
+    refund, the line locked."""
     if line.state != LineState.RECEIVED:
         return Stale()
     match line.type:
         case LineType.BALANCE_TRANSFER:
             # Money moved between the PSP's batches: nothing to book, its
             # payout's reconciliation counts it.
-            await conn.execute(
-                "UPDATE settlement_line SET state = %(COUNTED)s, updated_at ="
-                " %(now)s WHERE id = %(id)s",
-                {"COUNTED": LineState.COUNTED, "now": now, "id": line.id},
-            )
+            await set_line_state(conn, line.id, LineState.COUNTED, now)
         case LineType.UNKNOWN:
-            await _exception(
+            await record_exception(
                 conn,
                 line,
                 ExceptionKind.UNKNOWN_TYPE,
@@ -533,11 +557,21 @@ async def book_unmatched_line(
         case LineType.CAPTURE:
             # Its attempt was looked up when it was stored, and none had
             # its reference.
-            await _exception(
+            await record_exception(
                 conn,
                 line,
                 ExceptionKind.UNKNOWN_REFERENCE,
                 f"no payment of this account has reference {line.our_reference!r}",
+                now,
+                rng,
+            )
+        case LineType.REFUND | LineType.REFUND_RETURNED:
+            # One made on the PSP's own dashboard, for one.
+            await record_exception(
+                conn,
+                line,
+                ExceptionKind.UNKNOWN_REFERENCE,
+                f"no refund of this account has reference {line.our_reference!r}",
                 now,
                 rng,
             )

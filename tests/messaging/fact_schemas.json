@@ -326,6 +326,40 @@
     },
     "$ref": "#/$defs/CheckoutSessionExpiryDueV1"
   },
+  "credit_note_issued/v1": {
+    "$defs": {
+      "CreditNoteIssuedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "credit_note_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "merchant_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "refund_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credit_note_id",
+          "refund_id",
+          "order_id",
+          "merchant_id"
+        ],
+        "title": "CreditNoteIssuedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/CreditNoteIssuedV1"
+  },
   "duty_rate_disagreed/v1": {
     "$defs": {
       "DutyRateDisagreedV1": {
@@ -1248,6 +1282,34 @@
       }
     },
     "$ref": "#/$defs/RefundSucceededV1"
+  },
+  "refund_try_ended/v1": {
+    "$defs": {
+      "RefundTryEndedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "payment_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "refund_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "refund_id",
+          "payment_attempt_id",
+          "number"
+        ],
+        "title": "RefundTryEndedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/RefundTryEndedV1"
   },
   "settlement_line_received/v1": {
     "$defs": {

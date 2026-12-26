@@ -235,6 +235,9 @@ _cells = strategies.text(
         "b-1",
         "capture",
         "balance_transfer",
+        "refund",
+        "refund_returned",
+        "rfd-1",
         "SGD",
         "IDR",
         "1250",
@@ -246,7 +249,7 @@ _cells = strategies.text(
 
 
 @given(
-    rows=strategies.lists(strategies.lists(_cells, min_size=0, max_size=12), max_size=5)
+    rows=strategies.lists(strategies.lists(_cells, min_size=0, max_size=13), max_size=5)
 )
 def test_any_csv_decodes_to_a_report_or_a_typed_error(rows: list[list[str]]) -> None:
     lines = [",".join(CSV_HEADER)]
@@ -280,7 +283,7 @@ def test_a_vendors_moment_is_taken_in_utc_and_one_without_an_offset_refused() ->
     assert isinstance(decode_payout_lines(page, PspPayoutId("po-1")), UndecodableBody)
     report = (
         ",".join(CSV_HEADER)
-        + "\nmerchant_payout,b,b-payout,,,,SGD,,,0,2026-11-18T16:30:00\n"
+        + "\nmerchant_payout,b,b-payout,,,,SGD,,,0,2026-11-18T16:30:00,\n"
     )
     assert isinstance(decode_settlement_file(report.encode()), UndecodableBody)
 

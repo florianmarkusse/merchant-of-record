@@ -149,7 +149,7 @@ in `run_local` and one in `run_effect`. Each case:
    rows, never a bare `Fact`.
 2. **Locks** (local consumers): the row the consumer changes, with that
    module's lock function, and passes the locked row as an argument.
-   Where the row is found through another (a settlement line's attempt),
+   Where the row is found through another (a settlement line's attempt or refund),
    the lookup reads a column that never changes and is checked again
    under the lock. A consumer that locks nothing says why in its case
    (the inbox decoders read a row that never changes; `quote_wait_notify`

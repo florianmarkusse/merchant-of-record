@@ -4,10 +4,9 @@ here; its counter is a row of `invoice_series`, inserted on first use and
 taken under its lock in `mor.invoices.store`.
 
 To grow: a per-country series an adviser asks for is an entry in `SERIES`
-and one in `SERIES_BY_COUNTRY`; credit notes (slice 8) get a series of
-their own. A series' code is never reused for another: its counter runs
-on. Issued invoices keep the number text they were issued with, so a new
-format never rewrites one.
+and one in `SERIES_BY_COUNTRY`. Credit notes have a series of their own. A
+series' code is never reused for another: its counter runs on. Issued invoices
+keep the number text they were issued with, so a new format never rewrites one.
 """
 
 from dataclasses import dataclass
@@ -21,6 +20,7 @@ from mor.invoices.records import Series
 
 
 _INV = InvoiceSeriesCode("INV")
+_CN = InvoiceSeriesCode("CN")
 
 SERIES: Final = MappingProxyType[InvoiceSeriesCode, Series](
     {
@@ -31,12 +31,24 @@ SERIES: Final = MappingProxyType[InvoiceSeriesCode, Series](
             with_year=True,
             pad_width=6,
         ),
+        _CN: Series(
+            code=_CN,
+            entity=EntityCode("placeholder"),
+            prefix="CN",
+            with_year=True,
+            pad_width=6,
+        ),
     }
 )
 
 # Each entity's default series, by `SellingEntity.code`.
 DEFAULT_SERIES: Final = MappingProxyType[EntityCode, InvoiceSeriesCode](
     {EntityCode("placeholder"): _INV}
+)
+
+# Each entity's series for credit notes.
+CREDIT_SERIES: Final = MappingProxyType[EntityCode, InvoiceSeriesCode](
+    {EntityCode("placeholder"): _CN}
 )
 
 
@@ -53,7 +65,7 @@ SERIES_BY_COUNTRY: Final = MappingProxyType[SoldTo, InvoiceSeriesCode]({})
 
 
 def series_for(entity: SellingEntity, buyer_country: CountryCode) -> InvoiceSeriesCode:
-    """The one place a series is picked."""
+    """The one place an invoice's series is picked."""
     country_series = SERIES_BY_COUNTRY.get(SoldTo(entity.code, buyer_country))
     if country_series is not None:
         return country_series

@@ -31,6 +31,7 @@ from mor.ids import (
     CarrierInvoiceLineId,
     CheckoutAddressId,
     CheckoutSessionId,
+    CreditNoteId,
     DutyLookupId,
     InvoiceId,
     MerchantId,
@@ -145,6 +146,8 @@ class MessageType(StrEnum):
     REFUND_SUCCEEDED = "refund_succeeded"
     REFUND_FAILED = "refund_failed"
     REFUND_NEEDS_PERSON = "refund_needs_person"
+    REFUND_TRY_ENDED = "refund_try_ended"
+    CREDIT_NOTE_ISSUED = "credit_note_issued"
 
 
 type AggregateId = (
@@ -494,8 +497,9 @@ class OrderPaidV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 class InvoiceIssuedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """An order's invoice is issued, numbered in its series. A record for
-    now; merchant webhooks and the buyer's email consume it later."""
+    """An order's invoice is issued, numbered in its series. A refund asked for
+    before it gets its credit note now; merchant webhooks and the buyer's email
+    consume it later."""
 
     message_type: ClassVar[MessageType] = MessageType.INVOICE_ISSUED
     schema_version: ClassVar[int] = 1
@@ -935,6 +939,33 @@ class RefundNeedsPersonV1(msgspec.Struct, frozen=True, forbid_unknown_fields=Tru
     detail: str
 
 
+class RefundTryEndedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """One try at the PSP paid, failed, had its money come back or went to a person,
+    whatever that made of the refund, which another try may stand for."""
+
+    message_type: ClassVar[MessageType] = MessageType.REFUND_TRY_ENDED
+    schema_version: ClassVar[int] = 1
+
+    refund_id: RefundId
+    payment_attempt_id: PaymentAttemptId
+    number: int
+
+
+class CreditNoteIssuedV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
+    """A refund's credit note is issued, numbered in its series. A record for now;
+    merchant webhooks and the buyer's email consume it later."""
+
+    message_type: ClassVar[MessageType] = MessageType.CREDIT_NOTE_ISSUED
+    schema_version: ClassVar[int] = 1
+
+    credit_note_id: CreditNoteId
+    refund_id: RefundId
+    order_id: OrderId
+    merchant_id: MerchantId
+
+
 type Fact = (
     ProbeStartedV1
     | ProbeEchoedV1
@@ -1006,6 +1037,8 @@ type Fact = (
     | RefundSucceededV1
     | RefundFailedV1
     | RefundNeedsPersonV1
+    | RefundTryEndedV1
+    | CreditNoteIssuedV1
 )
 
 
@@ -1073,13 +1106,18 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | RefundSucceededV1(refund_id=refund_id)
             | RefundFailedV1(refund_id=refund_id)
             | RefundNeedsPersonV1(refund_id=refund_id)
+            | RefundTryEndedV1(refund_id=refund_id)
         ):
             return Aggregate(AggregateType.REFUND, refund_id)
         case SettlementLineReceivedV1(settlement_line_id=line_id):
             return Aggregate(AggregateType.SETTLEMENT_LINE, line_id)
         case SettlementPayoutReportedV1(settlement_payout_id=payout_id):
             return Aggregate(AggregateType.SETTLEMENT_PAYOUT, payout_id)
-        case OrderPaidV1(order_id=order_id) | InvoiceIssuedV1(order_id=order_id):
+        case (
+            OrderPaidV1(order_id=order_id)
+            | InvoiceIssuedV1(order_id=order_id)
+            | CreditNoteIssuedV1(order_id=order_id)
+        ):
             return Aggregate(AggregateType.ORDER, order_id)
         case (
             BankStatementDueV1(bank_account_id=bank_account_id)
@@ -1270,6 +1308,10 @@ def decode(
             decoded = decode_payload(payload, RefundFailedV1)
         case MessageType.REFUND_NEEDS_PERSON:
             decoded = decode_payload(payload, RefundNeedsPersonV1)
+        case MessageType.REFUND_TRY_ENDED:
+            decoded = decode_payload(payload, RefundTryEndedV1)
+        case MessageType.CREDIT_NOTE_ISSUED:
+            decoded = decode_payload(payload, CreditNoteIssuedV1)
     if isinstance(decoded, str):
         return UndecodableFact(
             message_type=message_type,

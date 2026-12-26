@@ -360,12 +360,14 @@ type LinesResult = LinesPage | Unavailable | OutcomeUnknown
 
 
 class LineType(StrEnum):
-    """Matches `settlement_line_type`. A type we do not book yet (refunds and
-    chargebacks come in slice 8, a PSP's own charges) is `unknown`, with the
+    """Matches `settlement_line_type`. A type we do not book yet (chargebacks
+    come in slice 8, a PSP's own charges) is `unknown`, with the
     PSP's word kept beside it. A balance transfer moves money between a
     PSP's batches: it books nothing and counts towards its payout."""
 
     CAPTURE = "capture"
+    REFUND = "refund"  # its gross is negative
+    REFUND_RETURNED = "refund_returned"  # a refund's money that came back
     UNKNOWN = "unknown"
     BALANCE_TRANSFER = "balance_transfer"
 
@@ -388,6 +390,8 @@ class SettledLine:
     line_type: LineType
     vendor_type: str
     provider_payment_id: PspPaymentId
+    # Of a refund line: one refund of ours has a line for each try that paid.
+    provider_refund_id: PspRefundId | None
     reference: str
     currency: Currency
     gross: Fraction

@@ -112,7 +112,9 @@ UNFUZZED = (
     "refunds/requests.py::request_refund",
     "refunds/requests.py::refund_second_capture",
     "refunds/requests.py::try_again",
+    "invoices/credit_notes.py::_issue",
     "refunds/store.py::settle_try",
+    "settlement/refund_lines.py::_settle",
     "refunds/store.py::apply_news",
 )
 

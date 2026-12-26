@@ -1,8 +1,9 @@
 # Refunds, cancelling and returns (slice 8a to 8c)
 
-Status: decided. Built are the fake PSP's refunds and the port (§3, §10), and the
-refund with its amount and entries (§3 to §5, without settlement) in `mor.refunds`;
-only tests start one so far. The rest follows by the steps in
+Status: decided. Built are the fake PSP's refunds and the port (§3, §10), the
+refund with its amount and entries (§3 to §5) in `mor.refunds`, its settlement lines
+in `mor.settlement.refund_lines`, and the credit note (§6, without its page and PDF)
+in `mor.invoices`; only tests start a refund so far. The rest follows by the steps in
 `plan-refunds-disputes.md`.
 Disputes are in `design-disputes.md`.
 
@@ -168,10 +169,23 @@ Dr refund_payable:{psp account}   Cr psp_clearing:{psp account}
   refund_payable` and refunded in full by itself, once per attempt, with no order. The
   buyer's page says so. A capture of another amount than the attempt's stays
   `needs_person`.
-- **Settlement** gets the line types `refund` and `refund_returned`. The refund's
-  own steps book the money; the line books only the PSP's fee, to
-  `psp_fee_variance`. A line that comes first waits, as a capture's does. A second
-  capture's own line books its fee there too, no longer an exception.
+- **Settlement** has the line types `refund` (its gross negative) and
+  `refund_returned`. The refund's own steps book the money; the line books only the
+  PSP's fee, to `psp_fee_variance`, under the refund's lock.
+  - A line names the PSP's refund id, so it is of one try. It is booked once that
+    try stands as the line says: paid for a `refund`, failed for a
+    `refund_returned`. A failed try is booked under both, as its money left and came
+    back whichever of the two we heard of.
+  - Until then it waits, and asks for the refund's events once (§3). So does a line
+    whose id no try has, while a try has no answer: a lost one is found this way.
+  - `refund_try_ended`, one fact for each try that paid, failed, came back or went to
+    a person, runs the lines that wait. The refund's own facts would not do: a try
+    can end without changing what the refund is, when another try stands for it.
+  - What does not fit is an exception, as a capture's (`design-payments.md` §7): no
+    refund or no try of ours, such as one made on the PSP's dashboard, is
+    `unknown_reference`; a try that waits for a person is `not_refunded`.
+  - A second capture's own line books its fee to `psp_fee_variance` too. One that
+    came before we heard of the capture is `not_captured`, and stays so.
 
 New account kinds: `refund_payable` (per PSP account) and `refund_borne`.
 
@@ -179,9 +193,18 @@ New account kinds: `refund_payable` (per PSP account) and `refund_borne`.
 
 One per refund of an order, `credit_note` with its lines, naming the invoice, in a
 series of its own (`CN`), gapless, append-only, `UNIQUE (refund_id)`. A local
-consumer issues it once both the refund and the invoice exist: both facts run it.
+consumer (`credit_note_issue`) issues it once both the refund and the invoice exist:
+both facts run it, under the order's lock.
 It is issued on the request, as the money is owed from then, and a failed payout to
 the buyer does not undo it. Page and PDF as the invoice.
+
+- Seller, merchant and buyer are read from the invoice, which never changes.
+- Its lines are the invoice's, in the same words and with the same rate, for the
+  amounts of the refund's lines: goods with the units refunded, shipping, tax,
+  border. A refund holds one amount of tax for an order line; where the invoice has
+  several charges for it, the amount is shared out by them. So the notes of an order
+  add up to its invoice in each section, and a single charge may be a unit off
+  after several partial refunds.
 
 ## 7. Cancelling before pickup (8b)
 
@@ -269,7 +292,8 @@ requested ─▶ approved ─▶ label_issued ─▶ in_transit ─▶ received
 - PSP: refunds that answer at once or `pending`, partial or whole only, under both
   guards; a success that fails later, a balance too short (a card's refund waits, a
   QR's fails), a refund made on its dashboard, which has the PSP's own reference, the
-  usual call faults; refund rows in the settlement cut.
+  usual call faults; refund rows in the settlement cut, a card's with a fee, and no
+  payout while refunds leave less than the smallest one.
 - Carrier: `NotCancellable`, an account without cancelling, returns from a
   buyer's country, a parcel destroyed.
 

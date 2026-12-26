@@ -45,6 +45,7 @@ class ConsumerName(StrEnum):
     PSP_REFUND_CREATE = "psp_refund_create"
     PSP_REFUND_POLL = "psp_refund_poll"
     REFUND_EVENT_APPLY = "refund_event_apply"
+    CREDIT_NOTE_ISSUE = "credit_note_issue"
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
@@ -75,6 +76,7 @@ type LocalConsumer = Literal[
     ConsumerName.CARRIER_INVOICE_LINE_MATCH,
     ConsumerName.REFUND_SECOND_CAPTURE,
     ConsumerName.REFUND_EVENT_APPLY,
+    ConsumerName.CREDIT_NOTE_ISSUE,
 ]
 type EffectConsumer = Literal[
     ConsumerName.DUTY_RATE_ASK,
@@ -182,8 +184,17 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
                 ConsumerName.REFUND_SECOND_CAPTURE,
                 ConsumerName.SETTLEMENT_LINE_BOOK,
             )
-        case MessageType.REFUND_REQUESTED | MessageType.REFUND_RETRIED:
+        # A refund and its order's invoice come in either order: each runs the
+        # credit note (docs/design-refunds.md §6).
+        case MessageType.REFUND_REQUESTED:
+            return (ConsumerName.PSP_REFUND_CREATE, ConsumerName.CREDIT_NOTE_ISSUE)
+        case MessageType.INVOICE_ISSUED:
+            return (ConsumerName.CREDIT_NOTE_ISSUE,)
+        case MessageType.REFUND_RETRIED:
             return (ConsumerName.PSP_REFUND_CREATE,)
+        # A settled line of the try may wait for it (docs/design-refunds.md §5).
+        case MessageType.REFUND_TRY_ENDED:
+            return (ConsumerName.SETTLEMENT_LINE_BOOK,)
         case MessageType.REFUND_POLL_DUE | MessageType.REFUND_EVENTS_WANTED:
             return (ConsumerName.PSP_REFUND_POLL,)
         case MessageType.REFUND_EVENT_RECEIVED:
@@ -248,7 +259,7 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             # rest.
             | MessageType.PAYMENT_ACTION_REQUIRED
             | MessageType.CHECKOUT_SESSION_COMPLETED
-            | MessageType.INVOICE_ISSUED
+            | MessageType.CREDIT_NOTE_ISSUED
             # Records for now: a person reads the failed and stuck ones on
             # the staff page.
             | MessageType.SHIPMENT_LABEL_FAILED
@@ -302,6 +313,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.CARRIER_INVOICE_LINE_MATCH
             | ConsumerName.REFUND_SECOND_CAPTURE
             | ConsumerName.REFUND_EVENT_APPLY
+            | ConsumerName.CREDIT_NOTE_ISSUE
         ):
             return Local(consumer)
         case (

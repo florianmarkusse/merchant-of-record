@@ -578,6 +578,7 @@ class _Line(msgspec.Struct, frozen=True, kw_only=True):
     gross_minor: int
     fee_minor: int
     created: AwareDatetime
+    refund_id: PspRefundId | None = None
 
 
 class _Lines(msgspec.Struct, frozen=True):
@@ -697,6 +698,10 @@ def _line_type(vendor_type: str) -> LineType:
     match vendor_type:
         case "capture":
             return LineType.CAPTURE
+        case "refund":
+            return LineType.REFUND
+        case "refund_returned":
+            return LineType.REFUND_RETURNED
         case "balance_transfer":
             return LineType.BALANCE_TRANSFER
         case _:
@@ -715,6 +720,7 @@ CSV_HEADER = (
     "fee_minor",
     "net_minor",
     "date",
+    "refund_id",
 )
 
 
@@ -775,6 +781,7 @@ def decode_settlement_file(body: bytes) -> SettlementDocument | UndecodableBody:
                         line_type=_line_type(vendor_type),
                         vendor_type=vendor_type,
                         provider_payment_id=PspPaymentId(payment_id),
+                        provider_refund_id=PspRefundId(row[11]) if row[11] else None,
                         reference=reference,
                         currency=currency,
                         gross=exact_amount(gross, currency),
@@ -828,6 +835,7 @@ def decode_payout_lines(
                 line_type=_line_type(raw.type),
                 vendor_type=raw.type,
                 provider_payment_id=raw.payment_id,
+                provider_refund_id=raw.refund_id,
                 reference=raw.reference,
                 currency=currency,
                 gross=exact_amount(raw.gross_minor, currency),

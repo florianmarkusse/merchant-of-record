@@ -23,6 +23,7 @@ import mor.carrier_invoices.matching
 import mor.carriers.prices
 import mor.checkout.flow
 import mor.duties.lookups
+import mor.invoices.credit_notes
 import mor.invoices.store
 import mor.orders.flow
 import mor.payments.flow
@@ -32,6 +33,7 @@ import mor.refunds.flow
 import mor.refunds.inbound
 import mor.refunds.requests
 import mor.settlement.fetch
+import mor.settlement.refund_lines
 import mor.settlement.store
 import mor.shipments.flow
 import mor.shipments.inbound
@@ -56,6 +58,7 @@ from mor.messaging.facts import (
     DutyRateNeedsPersonV1,
     DutyRateUnknownCodeV1,
     Fact,
+    InvoiceIssuedV1,
     OrderPaidV1,
     PaymentAttemptCreatedV1,
     PaymentAuthorisedV1,
@@ -79,6 +82,7 @@ from mor.messaging.facts import (
     RefundPollDueV1,
     RefundRequestedV1,
     RefundRetriedV1,
+    RefundTryEndedV1,
     SettlementLineReceivedV1,
     SettlementPayoutReportedV1,
     ShipmentBookingRetriedV1,
@@ -98,8 +102,8 @@ from mor.messaging.routing import (
 )
 from mor.orders.store import lock_order
 from mor.payments.attempts import lock_attempt
-from mor.refunds.store import lock_refund
-from mor.settlement.store import AlreadyBooked, PendingFor, Unmatched
+from mor.refunds.store import lock_refund, refund_order
+from mor.settlement.store import AlreadyBooked, PendingFor, PendingRefund, Unmatched
 from mor.shipments.store import lock_shipment
 
 
@@ -325,7 +329,8 @@ async def run_local(
         case ConsumerName.SETTLEMENT_LINE_BOOK:
             # A line with its attempt, the lines waiting for an order, or
             # the lines of a payment that ended: under the attempt's lock.
-            # A line that names no attempt: under its own.
+            # A line with its refund, or those waiting for a try of it: under
+            # the refund's lock. A line that names neither: under its own.
             if not isinstance(
                 fact,
                 SettlementLineReceivedV1
@@ -334,7 +339,8 @@ async def run_local(
                 | PaymentExpiredV1
                 | PaymentCancelledV1
                 | PaymentNeedsPersonV1
-                | PaymentCapturedAgainV1,
+                | PaymentCapturedAgainV1
+                | RefundTryEndedV1,
             ):
                 raise WrongFact(expected="settlement_line_book", actual=fact)
             match fact:
@@ -348,8 +354,20 @@ async def run_local(
                             return await mor.settlement.store.book_unmatched_line(
                                 conn, line, now, rng
                             )
+                        case PendingRefund(refund_id=refund_id):
+                            settled = await lock_refund(conn, refund_id)
+                            return (
+                                await mor.settlement.refund_lines.settle_refund_lines(
+                                    conn, settled, now, rng
+                                )
+                            )
                         case PendingFor(attempt_id=attempt_id):
                             pass
+                case RefundTryEndedV1(refund_id=refund_id):
+                    settled = await lock_refund(conn, refund_id)
+                    return await mor.settlement.refund_lines.settle_refund_lines(
+                        conn, settled, now, rng
+                    )
                 case OrderPaidV1(order_id=order_id):
                     attempt_id = await mor.settlement.store.order_attempt(
                         conn, order_id
@@ -458,6 +476,22 @@ async def run_local(
             owed = await lock_refund(conn, refund_event.refund_id)
             return await mor.refunds.inbound.apply_event(
                 conn, owed, refund_event, now, rng
+            )
+        case ConsumerName.CREDIT_NOTE_ISSUE:
+            if not isinstance(fact, RefundRequestedV1 | InvoiceIssuedV1):
+                raise WrongFact(expected="credit_note_issue", actual=fact)
+            match fact:
+                case RefundRequestedV1(refund_id=refund_id):
+                    refunded = await refund_order(conn, refund_id)
+                    if refunded is None:
+                        return Stale()  # a second capture: nothing was invoiced
+                    order_id = refunded
+                case InvoiceIssuedV1(order_id=order_id):
+                    pass
+            invoiced = await lock_order(conn, order_id)
+            assert invoiced is not None, f"no order {order_id}"
+            return await mor.invoices.credit_notes.issue_credit_notes(
+                conn, invoiced, now, rng
             )
         case ConsumerName.CARRIER_INVOICE_DECODE:
             # Locks nothing: reads its inbox row, which never changes; each

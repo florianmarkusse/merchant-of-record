@@ -308,8 +308,9 @@ class _SettledLine:
 
 async def check_settlement_is_booked_once(conn: Connection) -> None:
     """Settlement's rows and the ledger agree (docs/design-payments.md §7,
-    design-payments.md §7): a booked line has its order and its
-    one entry, taking its fee out of `psp_clearing`; a booked payout put
+    design-payments.md §7): a booked line has its order, its second capture
+    or its refund, and its one entry unless it moved nothing (a refund's fee may
+    be zero), taking its fee out of `psp_clearing`; a booked payout put
     its net on the way to the bank; the rounding entries hold exactly the
     rounding each payout says is booked, and only a balanced payout has
     any; what is in transit is the booked nets less the credits matched to
@@ -320,8 +321,11 @@ async def check_settlement_is_booked_once(conn: Connection) -> None:
         """
         SELECT l.vendor_line_id FROM settlement_line l
         WHERE l.state = 'booked' AND (
-          NOT EXISTS (SELECT 1 FROM order_ o WHERE o.attempt_id = l.attempt_id)
-          OR NOT EXISTS (
+          (l.refund_id IS NULL AND NOT EXISTS (
+            SELECT 1 FROM order_ o WHERE o.attempt_id = l.attempt_id)
+           AND NOT EXISTS (SELECT 1 FROM payment_attempt a
+             WHERE a.id = l.attempt_id AND a.state = 'captured_again'))
+          OR (l.refund_id IS NULL OR l.fee_minor <> 0) AND NOT EXISTS (
             SELECT 1 FROM journal_entry e WHERE e.idempotency_key =
               'settlement:' || l.account_id::text || ':' || l.vendor_line_id))
         ORDER BY l.vendor_line_id
@@ -716,8 +720,9 @@ async def check_settlement_drained(conn: Connection) -> None:
     its fault says (docs/design-payments.md §7): a clean line booked, a
     faulty one its exception, a payment settled again booked by exactly one
     of its lines, a line whose payment went to a person (no
-    guard) or makes no order `not_captured`, a balance transfer counted; every batch's
-    payout booked, and open exactly where the fake cut its net off, by
+    guard) `not_captured`, a second capture booked unless its line came before we
+    heard of the capture, a refund's line booked, a balance transfer counted;
+    every batch's payout booked, and open exactly where the fake cut its net off, by
     that much (design-payments.md §7). `psp_clearing` then
     holds what the orders put in, less the fees booked and the nets the
     fake paid out, plus the rounding booked, plus second captures less what
@@ -749,8 +754,10 @@ async def check_settlement_drained(conn: Connection) -> None:
         kind = settled.kind
         attempt_state = settled.attempt_state
         assert state is not None, f"settled line {line_id} never stored"
-        if attempt_state in ("needs_person", "captured_again"):
+        if attempt_state == "needs_person":
             assert (state, kind) == ("exception", "not_captured"), line_id
+        elif attempt_state == "captured_again" and kind == "not_captured":
+            assert state == "exception", line_id
         elif line_type == "balance_transfer":
             assert (state, kind) == ("counted", None), (line_id, state, kind)
         elif settled.settled_again:

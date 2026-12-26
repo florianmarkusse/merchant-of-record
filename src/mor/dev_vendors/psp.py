@@ -59,8 +59,11 @@ A made-up acquirer API, with PSP-side accounts as a path segment
                                  the next create to be declined
     POST A/settlements           {"faults"?: [...], "bank_faults"?: [...]}:
                                  cut a batch now, one per currency, of every
-                                 captured payment not settled yet
-                                 (docs/design-payments.md §7); each payout
+                                 captured payment not settled yet, every
+                                 refund paid and every one that came back
+                                 (docs/design-payments.md §7); a currency
+                                 that comes to less than SMALLEST_PAYOUT_MINOR
+                                 waits for a later cut; each payout
                                  leaves a pending credit at the account's
                                  fake bank destination (mor.dev_vendors.bank)
     GET  A/settlement-files?after=      {"files": [...]}, oldest first
@@ -87,7 +90,7 @@ import hmac
 import io
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
@@ -192,6 +195,9 @@ SETTLEMENT_PAGE_SIZE = 2
 # How long after a cut a payout's lines become listable (`api` mode), as
 # Stripe's `reconciliation_status` goes from `in_progress` to `completed`.
 RECONCILIATION_DELAY = timedelta(minutes=10)
+# Refunds can take more than the payments bring in: then nothing is paid out yet.
+# More than every cut fault together takes off.
+SMALLEST_PAYOUT_MINOR = 1000
 # What a `balance_transfer` fault holds back for the next batch.
 HELD_BACK_MINOR = 300
 CSV_HEADER = (
@@ -206,6 +212,7 @@ CSV_HEADER = (
     "fee_minor",
     "net_minor",
     "date",
+    "refund_id",
 )
 FAULTS: tuple[Fault, ...] = (
     "fail_500",
@@ -395,6 +402,7 @@ class PayoutLine(msgspec.Struct, frozen=True, kw_only=True):
     gross_minor: int
     fee_minor: int
     created: datetime
+    refund_id: str | None
 
 
 class PayoutLinesAnswer(msgspec.Struct, frozen=True):
@@ -647,6 +655,12 @@ def fee_of(method: str, gross_minor: int) -> int:
     return gross_minor * 29 // 1000 + 37
 
 
+def refund_fee_of(method: str) -> int:
+    """A card's refund costs 0.25 of a unit, a QR's nothing; the payment's own fee
+    is kept either way."""
+    return 0 if method == "qr" else 25
+
+
 def payout_amount(currency: str, net_minor: int) -> int:
     """What the bank transfer carries: IDR in whole rupiah (half-even), so
     the payout differs from its lines by the PSP's rounding."""
@@ -666,7 +680,8 @@ class _CutLine:
     gross_minor: int
     fee_minor: int
     fault: CutFault | None
-    settles: bool  # a payment settled here for the first time
+    settles: bool  # a payment, or a refund's line, settled here for the first time
+    refund_id: str | None = None
 
 
 def fields_secret(payment_id: str) -> str:
@@ -1897,6 +1912,42 @@ class _SettleableRow:
     method: str
 
 
+type RefundLineType = Literal["refund", "refund_returned"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class _SettleableRefundRow:
+    id: str
+    payment_id: str
+    reference: str
+    amount_minor: int
+    currency: str
+    method: str
+
+
+async def _refund_lines(
+    conn: FakeConnection, account: str, line_type: RefundLineType
+) -> list[_SettleableRefundRow]:
+    """The refunds whose line of this type no batch has yet. One that paid and came
+    back has both lines, in one batch or two; one that never paid has none."""
+    return await fetch_all(
+        conn,
+        """
+        SELECT r.id, r.payment_id, r.reference, r.amount_minor, p.currency, p.method
+        FROM psp_fake_refund r JOIN psp_fake_payment p ON p.id = r.payment_id
+        WHERE r.account = %(account)s
+          AND EXISTS (SELECT 1 FROM psp_fake_event v
+                      WHERE v.refund_id = r.id AND v.kind = 'refund_succeeded')
+          AND (%(type)s = 'refund' OR r.status = 'failed')
+          AND NOT EXISTS (SELECT 1 FROM psp_fake_refund_settled s
+                          WHERE s.refund_id = r.id AND s.type::text = %(type)s)
+        ORDER BY r.created_at, r.id
+        """,
+        {"account": account, "type": line_type},
+        _SettleableRefundRow,
+    )
+
+
 @dataclass(frozen=True)
 class _CarryRow:
     currency: str
@@ -1952,6 +2003,32 @@ async def handle_cut_settlement(
                     settles=True,
                 )
             )
+        for refunded in await _refund_lines(conn, account, "refund"):
+            groups.setdefault(refunded.currency, []).append(
+                _CutLine(
+                    type="refund",
+                    payment_id=refunded.payment_id,
+                    reference=refunded.reference,
+                    gross_minor=-refunded.amount_minor,
+                    fee_minor=refund_fee_of(refunded.method),
+                    fault=None,
+                    settles=True,
+                    refund_id=refunded.id,
+                )
+            )
+        for returned in await _refund_lines(conn, account, "refund_returned"):
+            groups.setdefault(returned.currency, []).append(
+                _CutLine(
+                    type="refund_returned",
+                    payment_id=returned.payment_id,
+                    reference=returned.reference,
+                    gross_minor=returned.amount_minor,
+                    fee_minor=0,
+                    fault=None,
+                    settles=True,
+                    refund_id=returned.id,
+                )
+            )
         # Settled again: a payment whose first settlement was clean.
         if "settled_again" in faults:
             async with conn.cursor(row_factory=class_row(_SettleableRow)) as rows:
@@ -1962,6 +2039,7 @@ async def handle_cut_settlement(
                     JOIN psp_fake_payment p ON p.id = s.payment_id
                     JOIN psp_fake_settlement_line l
                       ON l.payment_id = p.id AND l.fault IS NULL
+                      AND l.type = 'capture'
                     WHERE p.account = %(account)s
                     ORDER BY p.created_at, p.id LIMIT 1
                     """,
@@ -1993,6 +2071,11 @@ async def handle_cut_settlement(
         made: list[str] = []
         for currency in sorted(groups):
             lines = groups[currency]
+            earned = carried.get(currency, 0)
+            for line in lines:
+                earned += line.gross_minor - line.fee_minor
+            if earned < SMALLEST_PAYOUT_MINOR:
+                continue
             first = not made
             if currency in carried:
                 # What an earlier batch held back is paid with this one.
@@ -2038,14 +2121,10 @@ async def handle_cut_settlement(
             if first and "gross_differs" in faults:
                 for index, line in enumerate(lines):
                     if line.settles:
-                        lines[index] = _CutLine(
-                            type=line.type,
-                            payment_id=line.payment_id,
-                            reference=line.reference,
+                        lines[index] = replace(
+                            line,
                             gross_minor=line.gross_minor + 100,
-                            fee_minor=line.fee_minor,
                             fault="gross_differs",
-                            settles=True,
                         )
                         break
             if first and "unknown_reference" in faults:
@@ -2111,10 +2190,10 @@ async def handle_cut_settlement(
                     """
                     INSERT INTO psp_fake_settlement_line
                       (id, batch_id, type, payment_id, reference, gross_minor,
-                       fee_minor, fault)
+                       fee_minor, fault, refund_id)
                     VALUES (%(id)s, %(batch_id)s, %(type)s,
                             %(payment_id)s, %(reference)s, %(gross_minor)s,
-                            %(fee_minor)s, %(fault)s)
+                            %(fee_minor)s, %(fault)s, %(refund_id)s)
                     """,
                     {
                         "id": f"{batch_id}-{number}",
@@ -2125,9 +2204,21 @@ async def handle_cut_settlement(
                         "gross_minor": line.gross_minor,
                         "fee_minor": line.fee_minor,
                         "fault": line.fault,
+                        "refund_id": line.refund_id,
                     },
                 )
-                if line.settles:
+                if line.settles and line.refund_id is not None:
+                    await conn.execute(
+                        "INSERT INTO psp_fake_refund_settled"
+                        " (refund_id, type, batch_id)"
+                        " VALUES (%(refund_id)s, %(type)s, %(batch_id)s)",
+                        {
+                            "refund_id": line.refund_id,
+                            "type": line.type,
+                            "batch_id": batch_id,
+                        },
+                    )
+                elif line.settles:
                     await conn.execute(
                         "INSERT INTO psp_fake_settled (payment_id, batch_id)"
                         " VALUES (%(payment_id)s, %(batch_id)s)",
@@ -2194,13 +2285,15 @@ class _BatchLineRow:
     reference: str
     gross_minor: int
     fee_minor: int
+    refund_id: str | None
 
 
 async def _batch_lines(conn: FakeConnection, batch_id: str) -> list[_BatchLineRow]:
     async with conn.cursor(row_factory=class_row(_BatchLineRow)) as cur:
         await cur.execute(
             """
-            SELECT id, type, payment_id, reference, gross_minor, fee_minor
+            SELECT id, type, payment_id, reference, gross_minor, fee_minor,
+                   refund_id
             FROM psp_fake_settlement_line WHERE batch_id = %(batch_id)s ORDER BY seq
             """,
             {"batch_id": batch_id},
@@ -2263,6 +2356,7 @@ async def handle_get_file(
                 line.fee_minor,
                 line.gross_minor - line.fee_minor,
                 rfc3339_seconds(batch.paid_out_at),
+                line.refund_id or "",
             ]
         )
     # The payout last, as Adyen's MerchantPayout row.
@@ -2279,6 +2373,7 @@ async def handle_get_file(
             "",
             batch.net_minor,
             rfc3339_seconds(batch.paid_out_at),
+            "",
         ]
     )
     if fault == "timeout_after_work":
@@ -2381,6 +2476,7 @@ async def handle_payout_lines(
                 gross_minor=line.gross_minor,
                 fee_minor=line.fee_minor,
                 created=batch.paid_out_at,
+                refund_id=line.refund_id,
             )
         )
     if fault == "timeout_after_work":

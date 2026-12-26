@@ -20,6 +20,7 @@ class ExceptionKind(StrEnum):
 
     UNKNOWN_REFERENCE = "unknown_reference"
     NOT_CAPTURED = "not_captured"
+    NOT_REFUNDED = "not_refunded"  # the refund's try is a person's
     AMOUNT_DIFFERS = "amount_differs"
     CURRENCY_DIFFERS = "currency_differs"
     SETTLED_TWICE = "settled_twice"

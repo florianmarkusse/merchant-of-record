@@ -51,7 +51,7 @@ from mor.orders.store import LockedOrder
 ACTOR = Actor(ActorKind.SYSTEM, ActorId("invoice_issue"))
 
 
-async def _take_number(conn: Connection, series: Series) -> int:
+async def take_number(conn: Connection, series: Series) -> int:
     """The series' next number, under its counter row's lock until the
     caller's transaction ends: a rollback gives the number back. The row is
     made on the series' first use; a conflict means it exists already."""
@@ -98,7 +98,7 @@ async def issue_invoice(
     option = quote.options[order.option_no]
     assert total == option.total_minor, (total, option.total_minor)
     series = SERIES[series_for(ENTITY, address.country)]
-    number = await _take_number(conn, series)
+    number = await take_number(conn, series)
     registration = registration_for(ENTITY, address.country)
     invoice_id = InvoiceId(new_uuid7(now, rng))
     await conn.execute(

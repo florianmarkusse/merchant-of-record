@@ -73,6 +73,7 @@ OrderId = NewType("OrderId", uuid.UUID)
 RefundId = NewType("RefundId", uuid.UUID)
 RefundRequestId = NewType("RefundRequestId", uuid.UUID)
 InvoiceId = NewType("InvoiceId", uuid.UUID)
+CreditNoteId = NewType("CreditNoteId", uuid.UUID)
 
 # Shipments
 ShipmentId = NewType("ShipmentId", uuid.UUID)
@@ -122,7 +123,7 @@ ApiKeyId = NewType("ApiKeyId", str)
 
 # Our own company, as invoices name it
 EntityCode = NewType("EntityCode", str)  # `SellingEntity.code`
-InvoiceSeriesCode = NewType("InvoiceSeriesCode", str)  # `INV`
+InvoiceSeriesCode = NewType("InvoiceSeriesCode", str)  # `INV`, `CN`
 TaxNumber = NewType("TaxNumber", str)  # what a tax authority registers us under
 
 # Ids as the API and the buyer's links show them (`mor.public_ids`)

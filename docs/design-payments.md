@@ -355,8 +355,8 @@ uses.
   table. Today one series, `INV`, for the placeholder entity (one gapless series per selling entity; per-country series
   if an adviser says a country needs its own). `series_for(entity,
   buyer_country)` picks it; a per-country series is an entry in `SERIES`
-  and in `SERIES_BY_COUNTRY`, and credit notes (slice 8) are a series of
-  their own. A code is never reused. Each invoice stores its series code,
+  and in `SERIES_BY_COUNTRY`, and credit notes are a series of
+  their own, `CN` (`design-refunds.md` §6). A code is never reused. Each invoice stores its series code,
   its number and the finished `number_text`, so a later format change
   never rewrites an issued number. The number exists because tax law asks
   for it (IRAS: an identifying number; TH Revenue Code §86/4: a serial
@@ -542,7 +542,7 @@ still `in_progress` is looked at again after the account's interval.
   report share their `settled_at`, so there the id decides, and a real
   PSP's ids need not sort by when they were made. Storing takes no lock,
   so a number of ours could not be right.
-- The attempt must be `captured`, the line's gross and currency equal to
+- The attempt must be `captured` or `captured_again`, the line's gross and currency equal to
   what was captured, and no other line booked for it (a partial unique
   index on `settlement_line (attempt_id) WHERE type = 'capture' AND
   state = 'booked'`).
@@ -563,13 +563,16 @@ still `in_progress` is looked at again after the account's interval.
   line.
 - Anything that does not fit is a `settlement_exception` and books
   nothing: `unknown_reference`, `not_captured` (the attempt ended
-  otherwise, or is a second capture),
+  otherwise), `not_refunded` (a refund's try that is a person's),
   `amount_differs`, `currency_differs`, `settled_twice`, `unknown_type`.
 - A line for an attempt still open (settlement got ahead of our webhook)
   asks for the payment's state (`payment_events_wanted`, as a thin
   webhook does) and waits. Time only triggers the retry; the attempt's
   state under the lock decides. The PSP's settling it is not taken as
   the capture itself.
+- A second capture's line has no estimate to clear: its whole fee is the gap. A
+  refund's lines book only their fee too, under the refund's lock
+  (`design-refunds.md` §5).
 - A `balance_transfer` line is `counted`: it books nothing (it moves
   money inside the PSP's balance, `psp_clearing` for us) and counts
   towards its payout's sum.
@@ -624,10 +627,11 @@ difference, rounding_minor, rounding_entries, reconciled_at, booked_at,
 …)`, unique on `(account_id, vendor_payout_id)`; `settlement_line (id,
 account_id, vendor_line_id, vendor_payout_id, type, provider_payment_id,
 our_reference, gross, fee_exact, fee_minor, fee_rounding, currency,
-attempt_id, settled_at, state)`, unique on `(account_id, vendor_line_id)`
+attempt_id or refund_id with provider_refund_id, settled_at, state)`, unique on `(account_id, vendor_line_id)`
 and joined to its payout by `(account_id, vendor_payout_id)`, so a line
-needs no payout row to exist; types `capture`, `balance_transfer` and
-`unknown` (refunds and chargebacks join in slice 8); states `received`,
+needs no payout row to exist; types `capture`, `refund`,
+`refund_returned`, `balance_transfer` and
+`unknown` (chargebacks join in slice 8); states `received`,
 `waiting`, `booked`, `counted`, `exception`. `settlement_exception (id,
 line_id, kind, detail, created_at)` and `settlement_exception_resolved
 (exception_id unique, note, actor, resolved_at)`, append-only.

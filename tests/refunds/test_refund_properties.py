@@ -6,6 +6,7 @@ import uuid
 from dataclasses import dataclass
 from fractions import Fraction
 
+import pytest
 from hypothesis import given, strategies
 
 from mor.audit import Actor, ActorKind
@@ -16,9 +17,15 @@ from mor.ids import (
     MerchantId,
     PaymentAttemptId,
     PspAccountId,
+    PspIdempotencyKey,
+    PspRefundId,
     RefundId,
+    RefundRequestId,
     SkuClassificationId,
 )
+from mor.invoices.credit_lines import credit_lines
+from mor.invoices.lines import invoice_lines
+from mor.invoices.records import InvoiceLine, InvoiceSection
 from mor.ledger.account import (
     Account,
     DutiesPayable,
@@ -30,11 +37,12 @@ from mor.ledger.account import (
     TaxPayable,
 )
 from mor.ledger.entry import JournalEntry
+from mor.messaging.guard import VendorRequestState
 from mor.money.amount import Money, add
 from mor.money.convert import converted_minor
 from mor.money.currency import Currency
 from mor.orders.posting import capture_entry
-from mor.psp.port import RefundStatus
+from mor.psp.port import LineType, RefundStatus
 from mor.quote.groups import PartKind
 from mor.refunds.amounts import (
     OrderShares,
@@ -65,6 +73,8 @@ from mor.refunds.records import (
     bearer_of,
     refund_state,
 )
+from mor.refunds.store import RefundTry
+from mor.settlement.refund_lines import line_standing
 from tests.payments.paid_quotes import NOW, PaidQuote, paid_quotes
 from tests.payments.support import line
 
@@ -152,6 +162,76 @@ def test_the_refunds_of_an_order_add_up_to_what_the_capture_collected(
             fees[goods.kind] += goods.amount.amount_minor
     assert whole.conversion_fee == fees[PartKind.FX]
     assert whole.fees == fees[PartKind.PSP_FEE] + fees[PartKind.MOR_MARGIN]
+
+
+@given(refunded_orders())
+def test_the_credit_notes_of_an_order_add_up_to_its_invoice(
+    order: RefundedOrder,
+) -> None:
+    quote = order.paid.quote
+    sold = order.paid.lines
+    invoiced = invoice_lines(quote, 0, sold)
+    left: dict[InvoiceSection, int] = dict.fromkeys(InvoiceSection, 0)
+    for billed in invoiced:
+        left[billed.section] += billed.amount_minor
+    for parts in order.refunds:
+        credited = credit_lines(quote, 0, sold, parts)
+        assert sum(each.amount_minor for each in credited) == total_of(sum_of(parts))
+        for each in credited:
+            assert each.amount_minor >= 0, each
+            left[each.section] -= each.amount_minor
+    assert set(left.values()) == {0}, left
+
+
+@given(paid_quotes())
+def test_a_whole_refund_is_credited_line_by_line_as_it_was_invoiced(
+    paid: PaidQuote,
+) -> None:
+    units = [sold.quantity for sold in paid.lines]
+    before = [RefundedLine(0, Share())] * len(units)
+    parts = refund_parts(
+        order_shares(paid.quote, 0, paid.lines), paid.lines, before, units
+    )
+    credited = credit_lines(paid.quote, 0, paid.lines, parts)
+    invoiced: list[InvoiceLine] = []
+    for billed in invoice_lines(paid.quote, 0, paid.lines):
+        if billed.amount_minor != 0 or billed.section == InvoiceSection.GOODS:
+            invoiced.append(billed)
+    # A note lists the charges by order line, an invoice as the quote has them.
+    assert sorted(credited, key=repr) == sorted(invoiced, key=repr)
+
+
+def _try(outcome: RefundState, theirs: PspRefundId | None) -> RefundTry:
+    return RefundTry(
+        id=RefundRequestId(uuid.UUID(int=1)),
+        number=1,
+        idempotency_key=PspIdempotencyKey("refund:1"),
+        state=VendorRequestState.SENT,
+        outcome=outcome,
+        provider_refund_id=theirs,
+    )
+
+
+@pytest.mark.parametrize(
+    ("outcome", "named", "taken", "returned"),
+    [
+        (RefundState.REQUESTED, False, "wait", "wait"),
+        (RefundState.NEEDS_PERSON, False, "wait", "wait"),
+        (RefundState.FAILED, False, "not_asked", "not_asked"),
+        (RefundState.REQUESTED, True, "wait", "wait"),
+        (RefundState.PENDING, True, "wait", "wait"),
+        (RefundState.SUCCEEDED, True, "book", "wait"),
+        (RefundState.FAILED, True, "book", "book"),
+        (RefundState.NEEDS_PERSON, True, "not_refunded", "not_refunded"),
+    ],
+)
+def test_a_settled_line_is_booked_once_its_try_stands_as_it_says(
+    outcome: RefundState, named: bool, taken: str, returned: str
+) -> None:
+    theirs = PspRefundId("rfd-1")
+    tries = [_try(outcome, theirs if named else None)]
+    assert line_standing(LineType.REFUND, tries, theirs) == taken
+    assert line_standing(LineType.REFUND_RETURNED, tries, theirs) == returned
 
 
 def test_a_unit_gives_back_its_line_s_share_of_the_conversion_fee() -> None:

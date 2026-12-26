@@ -31,6 +31,7 @@ from mor.messaging.facts import (
     RefundPollDueV1,
     RefundRetriedV1,
     RefundSucceededV1,
+    RefundTryEndedV1,
 )
 from mor.messaging.guard import VendorRequestState
 from mor.messaging.store import append_fact
@@ -38,6 +39,7 @@ from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.psp.accounts import read_psp_account
 from mor.psp.port import PspAccount, RefundStatus, StatusMode
+from mor.refunds.amounts import RefundPart, Share
 from mor.refunds.entries import paid_entry, returned_entry
 from mor.refunds.records import (
     RefundBearer,
@@ -126,6 +128,17 @@ async def refund_of_account(
     return None if found is None else refund_id
 
 
+async def refund_order(conn: Connection, refund_id: RefundId) -> OrderId | None:
+    """The order it refunds, which never changes; none for a second capture."""
+    found = await maybe_value(
+        conn,
+        "SELECT order_id FROM refund WHERE id = %(refund)s",
+        {"refund": refund_id},
+        uuid.UUID,
+    )
+    return None if found is None else OrderId(found)
+
+
 async def refund_account(conn: Connection, refund: Refund) -> PspAccount:
     """The account that took the payment, which its refund always goes through."""
     account_id = await maybe_value(
@@ -138,6 +151,51 @@ async def refund_account(conn: Connection, refund: Refund) -> PspAccount:
     account = await read_psp_account(conn, PspAccountId(account_id))
     assert account is not None, refund.id
     return account
+
+
+@dataclass(frozen=True, kw_only=True)
+class _PartRow:
+    line_no: int | None
+    quantity: int | None
+    goods_minor: int
+    fees_minor: int
+    conversion_fee_minor: int
+    shipping_minor: int
+    duty_paid_fee_minor: int
+    border_minor: int
+    tax_minor: int
+
+
+async def parts_of(conn: Connection, refund_id: RefundId) -> tuple[RefundPart, ...]:
+    """What it gives back of each order line, then of what belongs to none."""
+    rows = await fetch_all(
+        conn,
+        """
+        SELECT line_no, quantity, goods_minor, fees_minor, conversion_fee_minor,
+               shipping_minor, duty_paid_fee_minor, border_minor, tax_minor
+        FROM refund_line WHERE refund_id = %(refund)s ORDER BY line_no
+        """,
+        {"refund": refund_id},
+        _PartRow,
+    )
+    parts: list[RefundPart] = []
+    for row in rows:
+        parts.append(
+            RefundPart(
+                line=row.line_no,
+                units=row.quantity,
+                share=Share(
+                    goods=row.goods_minor,
+                    fees=row.fees_minor,
+                    conversion_fee=row.conversion_fee_minor,
+                    shipping=row.shipping_minor,
+                    duty_paid_fee=row.duty_paid_fee_minor,
+                    border=row.border_minor,
+                    tax=row.tax_minor,
+                ),
+            )
+        )
+    return tuple(parts)
 
 
 # --- the tries --------------------------------------------------------------------
@@ -221,7 +279,9 @@ async def settle_try(
     rng: random.Random,
 ) -> LockedRefund:
     """The try's new outcome with its money, booked once per try, and the state the
-    refund has by all its tries. `moved_at`: when the PSP says it happened."""
+    refund has by all its tries. `moved_at`: when the PSP says it happened. The
+    refund's own fact says what became of it; the try's comes even when another try
+    leaves the refund as it was, as a settled line waits for that one try."""
     await conn.execute(
         "UPDATE refund_request SET outcome = %(outcome)s, detail = %(detail)s"
         " WHERE id = %(id)s",
@@ -254,6 +314,18 @@ async def settle_try(
                 now,
                 rng,
             ),
+        )
+    if outcome != RefundState.PENDING:
+        await append_fact(
+            conn,
+            RefundTryEndedV1(
+                refund_id=refund.id,
+                payment_attempt_id=refund.attempt_id,
+                number=tried.number,
+            ),
+            actor,
+            now,
+            rng,
         )
     outcomes: list[RefundState] = []
     for each in await tries_of(conn, refund.id):
