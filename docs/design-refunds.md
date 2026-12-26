@@ -2,9 +2,9 @@
 
 Status: decided. Built are the fake PSP's refunds and the port (§3, §10), the
 refund with its amount and entries (§3 to §5) in `mor.refunds`, its settlement lines
-in `mor.settlement.refund_lines`, the credit note (§6) in `mor.invoices`, and the API
-and pages for refunds (§9), with their fuzzers (§11). The rest follows by the steps in
-`plan-refunds-disputes.md`.
+in `mor.settlement.refund_lines`, the credit note (§6) in `mor.invoices`, cancelling
+before pickup (§7) in `mor.shipments.cancelling`, and the API, pages and fuzzers of
+these (§9, §11). Returns follow by the steps in `plan-refunds-disputes.md`.
 Disputes are in `design-disputes.md`.
 
 ## 1. What this covers
@@ -157,6 +157,15 @@ Cr refund_payable:{psp account}       the refund
   the currency of the order's first line, half-even, as the sum so far less what
   earlier refunds passed on. The rate, its load and the rounding are stored. A currency move stays ours, as for a carrier's difference.
 - After pickup, what we held for shipping and duty stays, for the carrier's bill.
+- **On cancelling, everything held for the carrier is given up**, as it carries
+  nothing. The refund of the units left takes its part by the entry above. Two more
+  entries take the rest, each once:
+  - What earlier refunds gave back of it was borne by the merchant or by us, as the
+    carrier was still owed it. It returns to whoever bore it, the merchant's part in
+    its own currency at the quote's rate, keyed `cancelled:{order}`:
+    `Dr shipping_payable, duties_payable, Cr merchant_payable or refund_borne`.
+  - What a bill had cleared before the label was cancelled is held again, keyed
+    `carrier-undone:{shipment}` (`design-carrier-invoices.md` §5).
 
 When a try paid, keyed `refund-paid:{refund}:{request number}`:
 
@@ -213,23 +222,42 @@ the buyer does not undo it. Page and PDF as the invoice.
 ## 7. Cancelling before pickup (8b)
 
 The merchant (API), the buyer (order page) or staff ask. The label is cancelled
-first, and only then is anything refunded.
+first, and only then is anything refunded (`shipment_cancel_refund`, on
+`shipment_cancelled`): every unit not refunded yet, by the reason `cancelled`.
 
 ```
-booking | labelled ─ cancel asked ─▶ cancelling ─▶ cancelled ─▶ refund
-                                         └ the carrier has it ─▶ labelled again
+labelled ─ asked ─────────────▶ cancelling ─▶ cancelled ─▶ refund
+booking  ─ asked, label came ─▶     └ the carrier has it ─▶ labelled again
+         ─ asked, no label is made ─▶ cancelled
 ```
 
-- The carrier's answer decides, never our tracking alone: `CancelResult` gets
-  `NotCancellable`. A buyer's request then goes on as a return (§8); a merchant's
-  is answered "too late".
-- A label whose booking answer comes in after the request is cancelled at once.
-- A shipment that never got a label is cancelled without a call.
+```
+shipment_cancellation   shipment_id (PK), state (asked | by_hand | cancelled |
+                        too_late), who asked and when, who ended it and when
+```
+
+- **One per shipment, for good.** Asked again, by whomever, it is the same one. A
+  parcel the carrier has does not come back into our hands, so `too_late` stays.
+- **The carrier's word decides**: its answer to the call (`NotCancellable`), or a scan
+  it already sent, which is the same answer, so then nothing is asked. That we have
+  heard of no scan proves nothing. Too late, a merchant is told so, and a buyer is
+  sent to the merchant, until returns are built (§8).
+- **While a booking's answer is out the shipment stays `booking`**, as its label may
+  exist. The label is cancelled once it comes; a refusal ends in `cancelled`. Only a
+  booking that was never sent, or once and surely did nothing, is cancelled at once,
+  as is a `label_failed` shipment.
 - **Not every carrier can cancel**: ShipX's API has no such call. The account says
-  so (`cancel`: `api` or `by_hand`), and `by_hand` waits for a person who has asked
-  the carrier.
-- A scan on a cancelled label puts the shipment on the staff list.
-- A bill for the cancelled label clears nothing and opens a case, as today.
+  so (`cancel_mode`: `api` or `by_hand`), and `by_hand` waits for a person who has asked
+  the carrier. So does an answer we cannot read, and a `needs_person` shipment, whose
+  carrier may hold labels it does not show. A `compensable` account is `api` (a
+  CHECK), as its extra labels go by that call. A lost answer is asked for again.
+- A shipment asked to be cancelled is not booked again.
+- **A scan on a cancelled label** puts the shipment on the staff list until the parcel
+  is `returned`. Its tracking goes on, and a polled one that stays silent for 45 days
+  is over, not stopped, as silence is what it should bring.
+- A carrier that has two labels of one shipment, both scanned, is for a person.
+- A bill for the cancelled label clears nothing and opens a case; a bill that came
+  before is undone (`design-carrier-invoices.md` §5).
 
 ## 8. Returns (8c)
 
@@ -284,10 +312,21 @@ requested ─▶ approved ─▶ label_issued ─▶ in_transit ─▶ received
 
 ## 9. Pages and API
 
-Built, for refunds:
+Built, for refunds and cancelling:
 
-- **API**: `POST /v1/refunds` with `order_id`, `reason` and `lines` (each the number of
-  an order line, 0 first, and a quantity), under an idempotency key;
+- **API, cancelling**: `POST /v1/orders/{id}/cancel`, under an idempotency key, answers
+  `asked` or `cancelled`. The order shows the same `cancellation`, or that it came
+  `too_late`. A request that is too late is refused (`too_late_to_cancel`), and one in the
+  moments before the order has its shipment is asked to come back. Neither uses the
+  key up.
+- **Buyer, cancelling**: a link on the order page while nothing is scanned, to
+  `/o/{token}/cancel`, which asks to confirm, as it cannot be undone. The order page
+  then says how it goes. That a merchant's own try came too late is not shown.
+- **Staff, cancelling**: a shipment's page has the button, who asked, and for `by_hand`
+  what to ask the carrier with a button for each answer. The list of shipments shows
+  those first.
+- **API, refunds**: `POST /v1/refunds` with `order_id`, `reason` and `lines` (each the
+  number of an order line, 0 first, and a quantity), under an idempotency key;
   `GET /v1/refunds/{id}` (`ref_…`). The answer has the state, the amount the buyer
   gets and, once issued, the credit note's number. The order shows its `refunds`.
 - **A merchant gives only the reasons that are its own**: `withdrawal`, `defective`,
@@ -303,7 +342,7 @@ Built, for refunds:
 
 Still to build:
 
-- API: cancel an order; list, approve and reject returns; the return settings. The
+- API: list, approve and reject returns; the return settings. The
   order shows its returns.
 - Buyer: the request, the return label.
 - Staff: returns; lost and undeliverable parcels to confirm.
@@ -315,8 +354,10 @@ Still to build:
   QR's fails), a refund made on its dashboard, which has the PSP's own reference, the
   usual call faults; refund rows in the settlement cut, a card's with a fee, and no
   payout while refunds leave less than the smallest one.
-- Carrier: `NotCancellable`, an account without cancelling, returns from a
-  buyer's country, a parcel destroyed.
+- Carrier: built are the refusal to cancel a label once it is scanned, a flavour
+  without the call, a carrier asked by phone
+  (`POST A/shipments/{tn}/cancel-by-phone`), an answer that cannot be read and events of
+  a cancelled label. To build: returns from a buyer's country, a parcel destroyed.
 
 ## 11. Testing
 
@@ -325,16 +366,22 @@ Still to build:
   what §4 says; decoders take any bytes.
 - Flow machines and concurrent runs for refunds (built: `refund-flow` in
   `tests/flow/test_refund_flow_fuzz.py`, `refund-runs` in
-  `tests/concurrent/test_refund_runs.py`) and for returns with cancelling.
+  `tests/concurrent/test_refund_runs.py`) and for returns.
   After every action: refunds within the capture; `refund_payable` equals what
-  buyers are still owed; one credit note per refund, no gap in the numbers; no
-  order both cancelled and travelling, unless staff have it listed. After
+  buyers are still owed; one credit note per refund, no gap in the numbers. After
   draining: the fake paid each refund once; `psp_clearing` clears. Only a call that
   arrives after we gave up on it may pay a refund twice, where no key holds it to its
   try's refund; a person hears of each.
-- Races to pin: two refunds of one order; a cancel beside the booking and beside
-  the pickup scan; the return's delivery beside its 14 days; a refund beside a
-  dispute's opening.
+- Cancelling is in the shipment and carrier invoice fuzzers
+  (`tests/flow/cancel_checks.py`), as those have the bookings, scans and bills it
+  meets. After every action: a cancelled order has no live label, one refund for it and
+  none before its end; one kept though asked for was scanned. After draining: every
+  request has its answer; a cancelled order's buyer has back all that was captured;
+  nothing of it is held for the carrier; one that travels all the same is on the staff
+  list, and no other.
+- Races pinned: two refunds of one order; a cancel beside the booking and beside
+  the pickup scan (`tests/shipments/test_cancelling.py`). To pin: the return's
+  delivery beside its 14 days; a refund beside a dispute's opening.
 
 ## 12. Compliance touchpoints (named, not answered)
 

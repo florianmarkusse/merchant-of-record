@@ -5,7 +5,8 @@ After every action: a polled shipment has one poll due, the last of its
 numbers, each of which was used once; any other has none. The poll due comes no
 later than its quiet time allows. A shipment whose polling is over is returned,
 or was polled at or after its return window's close; a stopped one was polled
-when its carrier had said nothing for 45 days; either was polled since a person
+when its carrier had said nothing for 45 days, and so is over if its label is
+cancelled and was never scanned; either was polled since a person
 last corrected it. A shipment of a carrier that
 pushes is never polled, and a polling carrier's label is once its start ran.
 """
@@ -54,6 +55,7 @@ class _Followed:
     started: bool  # its shipment_tracking_start ran
     last_event_at: datetime | None
     corrected_at: datetime | None  # last
+    cancelled: bool  # its label
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -96,7 +98,8 @@ async def _followed(conn: Connection) -> list[_Followed]:
                (SELECT max(e.received_at) FROM shipment_event e
                 WHERE e.shipment_id = s.id) AS last_event_at,
                (SELECT max(c.created_at) FROM shipment_correction c
-                WHERE c.shipment_id = s.id) AS corrected_at
+                WHERE c.shipment_id = s.id) AS corrected_at,
+               s.booking_state = 'cancelled' AS cancelled
         FROM shipment s
         JOIN carrier_account a ON a.id = s.carrier_account_id
         ORDER BY s.id, a.id
@@ -146,6 +149,11 @@ def _check_looked_since_corrected(shipment: _Followed, looked_at: datetime) -> N
         assert looked_at >= shipment.corrected_at, f"not asked again: {shipment}"
 
 
+def _silent_and_cancelled(shipment: _Followed) -> bool:
+    """Its silence is as it should be, so it is over and waits on nobody."""
+    return shipment.cancelled and shipment.tracking_status == TrackingStatus.NONE
+
+
 async def check_polling(conn: Connection) -> None:
     polls = await _polls(conn)
     for shipment in await _followed(conn):
@@ -173,6 +181,10 @@ async def check_polling(conn: Connection) -> None:
                 assert due == [], (shipment, due)
                 assert looked_at is not None, shipment
                 _check_looked_since_corrected(shipment, looked_at)
+                if _silent_and_cancelled(shipment):
+                    quiet = looked_at - _last_news(shipment)
+                    assert quiet >= timedelta(days=45), (shipment, looked_at)
+                    continue
                 closes_at = shipment.return_window_ends_at
                 assert shipment.tracking_status == TrackingStatus.RETURNED or (
                     closes_at is not None and closes_at <= looked_at
@@ -182,6 +194,7 @@ async def check_polling(conn: Connection) -> None:
                 assert looked_at is not None, shipment
                 _check_looked_since_corrected(shipment, looked_at)
                 assert shipment.return_window_ends_at is None, shipment
+                assert not _silent_and_cancelled(shipment), shipment
                 quiet = looked_at - _last_news(shipment)
                 assert quiet >= timedelta(days=45), (shipment, looked_at)
         assert shipment.tracking_mode == CarrierTrackingMode.POLL, shipment

@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx2
 import msgspec
+import pytest
 
 import mor.dev_vendors.connection
 from mor.dates import parse_instant
@@ -248,28 +249,72 @@ def test_a_release_dated_ahead_moves_only_its_own_events(database_url: str) -> N
     }
 
 
-def test_a_cancelled_or_unknown_label_releases_nothing(database_url: str) -> None:
+@pytest.mark.parametrize(
+    ("flavour", "call"),
+    [
+        ("keyed", "cancel"),
+        ("cancellable", "cancel"),
+        ("keyed", "cancel-by-phone"),
+        ("plain", "cancel-by-phone"),
+    ],
+)
+def test_a_label_is_cancelled_until_the_carrier_has_its_parcel(
+    database_url: str, flavour: str, call: str
+) -> None:
+    async def scenario() -> None:
+        account = f"/_fake/carrier/{flavour}/acct"
+        async with _client(database_url) as http:
+            labels: list[str] = []
+            for key in ("k-1", "k-2"):
+                made = await http.post(
+                    f"{account}/shipments",
+                    json=_book_body("1 Test Street"),
+                    headers={"Idempotency-Key": key},
+                )
+                labels.append(f"{account}/shipments/{made.json()['tracking_number']}")
+            unsent, sent = labels
+            # Cancelled twice stays cancelled, also once its parcel was handed over.
+            assert (await http.post(f"{unsent}/{call}")).status_code == 200
+            for label in labels:
+                scanned = await http.post(
+                    f"{account}/events/release",
+                    json={"tracking_number": label.rpartition("/")[2]},
+                )
+                assert scanned.status_code == 200, scanned.text
+            assert (await http.post(f"{unsent}/{call}")).status_code == 200
+            refused = await http.post(f"{sent}/{call}")
+            assert refused.status_code == 409
+            assert refused.json()["error"] == "not_cancellable"
+            assert (await http.post(f"{sent}0/{call}")).status_code == 404
+
+    asyncio.run(scenario())
+
+
+def test_a_carrier_without_the_call_cancels_nothing_by_it(database_url: str) -> None:
     async def scenario() -> None:
         async with _client(database_url) as http:
             made = await http.post(
-                "/_fake/carrier/cancellable/acct/shipments",
-                json=_book_body("1 Test Street"),
+                "/_fake/carrier/plain/acct/shipments", json=_book_body("1 Test Street")
             )
-            tracking_number = made.json()["tracking_number"]
-            await http.post(
-                f"/_fake/carrier/cancellable/acct/shipments/{tracking_number}/cancel"
+            label = made.json()["tracking_number"]
+            refused = await http.post(
+                f"/_fake/carrier/plain/acct/shipments/{label}/cancel"
             )
-            cancelled = await http.post(
-                "/_fake/carrier/cancellable/acct/events/release",
-                json={"tracking_number": tracking_number},
-            )
-            # Another account never sees the label.
+            assert refused.status_code == 405
+
+    asyncio.run(scenario())
+
+
+def test_an_unknown_label_or_another_accounts_releases_nothing(
+    database_url: str,
+) -> None:
+    async def scenario() -> None:
+        async with _client(database_url) as http:
+            tracking_number = await _book(http)
             elsewhere = await http.get(
-                f"/_fake/carrier/cancellable/other/tracking"
-                f"?tracking_number={tracking_number}"
+                f"/_fake/carrier/keyed/other/tracking?tracking_number={tracking_number}"
             )
             unknown = await _release(http, "FK999")
-        assert cancelled.json()["error"] == "label_cancelled"
         assert elsewhere.status_code == 404
         assert unknown.status_code == 404
 

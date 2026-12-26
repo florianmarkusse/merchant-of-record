@@ -34,6 +34,8 @@ INVOICE_REACHED = (
     "a decision changed",
     "a credit passed on",
     "a credit capped",
+    "a clearing undone",
+    "a cancelled label's line matched",
 )
 
 
@@ -186,8 +188,8 @@ async def _check_what_merchants_bear(conn: Connection) -> None:
 
 
 async def _check_what_we_held(conn: Connection) -> None:
-    """What the clearings say left `shipping_payable` and `duties_payable` did, and
-    neither gave more than the buyers paid in."""
+    """What the clearings say left `shipping_payable` and `duties_payable` did, those
+    undone came back, and neither gave more than the buyers paid in."""
     said = await _sums(
         conn,
         """
@@ -211,6 +213,32 @@ async def _check_what_we_held(conn: Connection) -> None:
         {},
     )
     assert booked == said, ("held", booked, said)
+    back = await _sums(
+        conn,
+        """
+        SELECT CASE c.charge_group WHEN 'carriage' THEN 'shipping_payable'
+                                   ELSE 'duties_payable' END AS scope,
+               c.held_currency AS currency, -sum(c.held_minor)::bigint AS amount
+        FROM carrier_invoice_clearing c
+        JOIN carrier_invoice_clearing_undone u
+          ON u.shipment_id = c.shipment_id AND u.charge_group = c.charge_group
+        GROUP BY 1, 2 ORDER BY 1, 2
+        """,
+        {},
+    )
+    undone = await _sums(
+        conn,
+        """
+        SELECT l.account_kind::text AS scope, l.currency,
+               sum(l.amount_minor)::bigint AS amount
+        FROM journal_line l JOIN journal_entry e ON e.id = l.entry_id
+        WHERE l.account_kind IN ('shipping_payable', 'duties_payable')
+          AND e.idempotency_key LIKE 'carrier-undone:%%'
+        GROUP BY l.account_kind, l.currency ORDER BY l.account_kind, l.currency
+        """,
+        {},
+    )
+    assert undone == back, ("held again", undone, back)
     for kind in (AccountKind.SHIPPING_PAYABLE, AccountKind.DUTIES_PAYABLE):
         for at, amount in (await _ledger(conn, kind)).items():
             assert amount <= 0, ("cleared more than was held", kind, at, amount)
@@ -279,7 +307,8 @@ async def _check_each_once(conn: Connection) -> None:
         conn,
         """
         SELECT s.id FROM shipment s
-        WHERE EXISTS (
+        WHERE s.booking_state <> 'cancelled'  -- its line clears nothing
+          AND EXISTS (
             SELECT 1 FROM carrier_invoice_line_match m
             JOIN carrier_invoice_line l ON l.id = m.line_id
             WHERE m.shipment_id = s.id AND l.tracking_number = s.tracking_number
@@ -427,7 +456,7 @@ async def check_invoices_drained(
           AND EXISTS (
             SELECT 1 FROM shipment s
             WHERE s.carrier_account_id = i.account_id
-              AND s.booking_state = 'labelled'
+              AND s.booking_state IN ('labelled', 'cancelled')
               AND (s.tracking_number = l.tracking_number
                    OR EXISTS (SELECT 1 FROM carrier_request r
                               WHERE r.shipment_id = s.id
@@ -513,6 +542,18 @@ async def invoices_reached(conn: Connection) -> set[str]:
         " WHERE merchant_amount_minor < 0)",
     ):
         reached.add("a credit passed on")
+    if await _any(
+        conn,
+        "SELECT EXISTS (SELECT 1 FROM carrier_invoice_clearing_undone)",
+    ):
+        reached.add("a clearing undone")
+    if await _any(
+        conn,
+        "SELECT EXISTS (SELECT 1 FROM carrier_invoice_line_match m"
+        " JOIN shipment_cancellation c ON c.shipment_id = m.shipment_id"
+        " WHERE c.state = 'cancelled' AND m.matched_at >= c.ended_at)",
+    ):
+        reached.add("a cancelled label's line matched")
     if await _any(
         conn,
         "SELECT EXISTS (SELECT 1 FROM variance_decision d"

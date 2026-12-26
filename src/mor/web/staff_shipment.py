@@ -6,6 +6,8 @@ seeing what that changes.
     GET  /staff/shipments/{shipment_id}           the shipment
     GET  /staff/shipments/{shipment_id}/correct   what a correction would change
     POST /staff/shipments/{shipment_id}/correct   correct it
+    POST /staff/shipments/{shipment_id}/cancel    cancel its order, or say what the
+                                                  carrier answered a person
 
 Mounted outside prod only until staff sign-in exists, as the other staff pages.
 """
@@ -13,6 +15,7 @@ Mounted outside prod only until staff sign-in exists, as the other staff pages.
 import random
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 from urllib.parse import urlencode
 
 import msgspec
@@ -50,11 +53,22 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
+from mor.audit import ActorKind
 from mor.carriers.port import ShipmentEventKind
 from mor.dates import parse_utc_minute, utc_minute_text
 from mor.db.connect import connect
 from mor.ids import CarrierEventId, CorrectionNumber, ShipmentId
 from mor.public_ids import order_public_id, parse_shipment_id, shipment_public_id
+from mor.shipments.cancellations import read_cancellation
+from mor.shipments.cancelling import (
+    CancelEnded,
+    NotByHand,
+    OnItsWay,
+    ask_cancel,
+    cancel_offered,
+    carrier_has_it,
+    confirm_cancelled,
+)
 from mor.shipments.correction_store import shipment_corrections
 from mor.shipments.corrections import (
     STATABLE,
@@ -75,6 +89,8 @@ from mor.shipments.history import (
 )
 from mor.shipments.records import (
     BookingState,
+    Cancellation,
+    CancellationState,
     CarrierTarget,
     Change,
     Correction,
@@ -88,6 +104,7 @@ from mor.shipments.records import (
     State,
     StatedTarget,
     Target,
+    label_of,
 )
 from mor.shipments.store import reached_milestones, read_shipment, shipment_events
 from mor.shipments.tracking import events_in_force
@@ -150,6 +167,7 @@ class ShipmentHistory:
     corrections: list[Correction]
     in_force: frozenset[Target]
     reached: list[ReachedMilestone]
+    cancellation: Cancellation | None
 
 
 async def page(
@@ -175,6 +193,7 @@ async def page(
             corrections=corrections,
             in_force=frozenset(in_force),
             reached=await reached_milestones(conn, shipment_id),
+            cancellation=await read_cancellation(conn, shipment_id),
         )
     note = request.query_params.get("note")
     return HTMLResponse(render_shipment(history, note, now).markup)
@@ -248,6 +267,65 @@ async def post_correction(
                 return _back(shipment_id, f"not corrected: {_not_correctable(refused)}")
 
 
+class CancelForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """`ask`: cancel the order. The others: what the carrier told a person."""
+
+    step: Literal["ask", "cancelled", "carrier_has_it"]
+
+
+def _asked_note(asked: Cancellation | OnItsWay) -> str:
+    match asked:
+        case OnItsWay():
+            return "not cancelled: the carrier has the parcel"
+        case Cancellation(state=state):
+            return _cancellation(state)
+
+
+def _ended_note(ended: CancelEnded | NotByHand) -> str:
+    match ended:
+        case CancelEnded():
+            return "the carrier's answer is recorded"
+        case NotByHand():
+            return "not recorded: no such answer is waited for any more"
+
+
+async def post_cancel(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    shipment_id = parse_shipment_id(request.path_params["shipment_id"])
+    if shipment_id is None:
+        return Response("no such shipment", status_code=404)
+    sent = await read_form(request, CancelForm)
+    if sent is None:
+        return Response("bad form", status_code=400)
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        if await read_shipment(conn, shipment_id) is None:
+            return Response("no such shipment", status_code=404)
+        match sent.step:
+            case "ask":
+                note = _asked_note(
+                    await ask_cancel(conn, shipment_id, PERSON, now, rng)
+                )
+            case "cancelled":
+                note = _ended_note(
+                    await confirm_cancelled(conn, shipment_id, PERSON, now, rng)
+                )
+            case "carrier_has_it":
+                note = _ended_note(
+                    await carrier_has_it(conn, shipment_id, PERSON, now, rng)
+                )
+    return _back(shipment_id, note)
+
+
 # --- the pages ----------------------------------------------------------------
 
 
@@ -258,7 +336,7 @@ def _address(shipment_id: ShipmentId) -> str:
 def _not_correctable(reason: NotCorrectableReason) -> str:
     match reason:
         case "not_labelled":
-            return "its label is not booked yet"
+            return "it has no label"
         case "not_statable":
             return "a person cannot state that"
         case "in_the_future":
@@ -443,17 +521,84 @@ def _bodies(history: ShipmentHistory) -> list[Child]:
     return shown
 
 
+def _cancellation(state: CancellationState) -> str:
+    match state:
+        case CancellationState.ASKED:
+            return "the order is being cancelled"
+        case CancellationState.BY_HAND:
+            return "the order is to be cancelled: ask the carrier"
+        case CancellationState.CANCELLED:
+            return "the order is cancelled"
+        case CancellationState.TOO_LATE:
+            return "not cancelled: the carrier has the parcel"
+
+
+def _asker(kind: ActorKind) -> str:
+    match kind:
+        case ActorKind.BUYER:
+            return "the buyer"
+        case ActorKind.MERCHANT_API_KEY:
+            return "the merchant"
+        case ActorKind.STAFF:
+            return "staff"
+        case ActorKind.SYSTEM:
+            return "the system"
+
+
+def _cancel_step(shipment: Shipment, step: str, text: str) -> Html:
+    return form(
+        {
+            "class": "order",
+            "method": "post",
+            "action": f"{_address(shipment.id)}/cancel",
+        },
+        input_({"type": "hidden", "name": "step", "value": step}),
+        p({}, button({"type": "submit"}, text)),
+    )
+
+
+def _cancel_section(shipment: Shipment, asked: Cancellation | None) -> list[Child]:
+    if asked is None:
+        if not cancel_offered(shipment, asked):
+            return [p({"class": "muted"}, "Too late: the carrier has the parcel.")]
+        return [
+            p(
+                {"class": "muted"},
+                "Its label is cancelled with the carrier first. Then the buyer gets"
+                " back all that is left of the order, for good.",
+            ),
+            _cancel_step(shipment, "ask", "Cancel the order"),
+        ]
+    said = f"{_asker(asked.asked_by.kind)}, {nato_minute(asked.asked_at)}"
+    shown: list[Child] = [
+        p({}, strong({}, _cancellation(asked.state).capitalize()), "."),
+        p({"class": "muted"}, f"Asked by {said}."),
+    ]
+    if asked.state != CancellationState.BY_HAND:
+        return shown
+    if shipment.booking_state == BookingState.CANCELLING:
+        shown.append(
+            p({}, f"Ask {shipment.carrier} to cancel {shipment.tracking_number}.")
+        )
+        shown.append(_cancel_step(shipment, "cancelled", "The carrier cancelled it"))
+        shown.append(
+            _cancel_step(shipment, "carrier_has_it", "The carrier has the parcel")
+        )
+        return shown
+    shown.append(
+        p(
+            {},
+            f"Ask {shipment.carrier} for any label with reference {shipment.id}, and"
+            " have each cancelled.",
+        )
+    )
+    shown.append(_cancel_step(shipment, "cancelled", "No label is left"))
+    return shown
+
+
 def _state_form(shipment: Shipment, now: datetime) -> Child:
-    match shipment.booking_state:
-        case BookingState.LABELLED:
-            pass
-        case (
-            BookingState.BOOKING
-            | BookingState.DEDUPLICATING
-            | BookingState.LABEL_FAILED
-            | BookingState.NEEDS_PERSON
-        ):
-            return p({"class": "muted"}, "Its label is not booked yet.")
+    if label_of(shipment) is None:
+        return p({"class": "muted"}, "It has no label.")
     options: list[Child] = []
     for kind in STATABLE:
         options.append(option({"value": kind.value}, _kind(kind)))
@@ -526,6 +671,11 @@ def render_shipment(history: ShipmentHistory, note: str | None, now: datetime) -
             li({}, "Status: ", strong({}, shipment.tracking_status.value)),
             li({}, f"Return window: {_window(shipment.return_window_ends_at)}"),
             li({}, f"Polling: {_polling(shipment.polling_state)}"),
+        ),
+        section(
+            {"id": "cancelling"},
+            h2({}, "Cancelling the order"),
+            _cancel_section(shipment, history.cancellation),
         ),
         section(
             {},

@@ -80,7 +80,7 @@ def test_what_we_held_is_what_the_capture_booked(paid: PaidQuote) -> None:
     )
     held: Balances = {}
     for group in held_groups(paid.quote.options[0].parts, paid.quote.currency):
-        key = _At(held_account(group, CARRIER), group.amount.currency)
+        key = _At(held_account(group.group, CARRIER), group.amount.currency)
         held[key] = held.get(key, 0) - group.amount.amount_minor
     for account in (ShippingPayable(CARRIER), DutiesPayable(CARRIER)):
         key = _At(account, Currency.SGD)
@@ -179,7 +179,7 @@ def test_a_shipments_lines_give_the_same_balances_in_any_order(
     for group in held:
         for line in lines:
             if line.get(group.group, 0) > 0:
-                key = _At(held_account(group, CARRIER), Currency.SGD)
+                key = _At(held_account(group.group, CARRIER), Currency.SGD)
                 cleared[key] = cleared.get(key, 0) + group.amount.amount_minor
                 break
     for account in (ShippingPayable(CARRIER), DutiesPayable(CARRIER)):

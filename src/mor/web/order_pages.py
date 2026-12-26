@@ -1,40 +1,51 @@
-"""The buyer's order page, invoice and credit note handlers (`/o/{token}`,
-docs/design-payments.md §6, docs/design-refunds.md §6). The token is the link's
-bearer secret: 32 random bytes, no cookies, no expiry for now (revisited with the
-notify slice). All GET, so there is no form to guard.
+"""The buyer's order page, its cancelling, invoice and credit note handlers
+(`/o/{token}`, docs/design-payments.md §6, docs/design-refunds.md §6, §7). The
+token is the link's bearer secret: 32 random bytes, no cookies, no expiry for now
+(revisited with the notify slice). One form, to cancel the order: a POST guarded by
+its Origin.
 
 The token is in the URL, so every answer here says `Referrer-Policy:
-no-referrer` (no link out may hand it to another site), and pages are
-neither indexed nor cached. The address is personal data: never logged.
+no-referrer` (no link out may hand it to another site), but for the page of the
+form: under `no-referrer` a browser sends its POST with `Origin: null`, so that one
+says `same-origin`, which tells no other site either. Pages are neither indexed nor
+cached. The address is personal data: never logged.
 """
 
+import random
 from dataclasses import dataclass
+from datetime import datetime
 from types import MappingProxyType
 from typing import Final
 
-from postgresql_kit.connection import Connect
+from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, Response
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 
+from mor.audit import Actor, ActorKind
 from mor.checkout.quotes import read_made_quote
 from mor.checkout.sessions import read_address, session_by_id
 from mor.config import Settings
 from mor.db.connect import Connection, connect
-from mor.ids import OrderId, TrackingNumber
+from mor.ids import ActorId, OrderId, TrackingNumber
 from mor.invoices.credit_notes import credit_note_of_order
 from mor.invoices.records import CreditNote, Invoice
 from mor.invoices.store import invoice_for_order
 from mor.merchants.store import read_merchant
 from mor.orders.store import order_by_token
 from mor.refunds.review import refunds_of_order
-from mor.shipments.records import BookingState, TrackingStatus
+from mor.shipments.cancellations import read_cancellation
+from mor.shipments.cancelling import OnItsWay, ask_cancel, cancel_offered
+from mor.shipments.records import BookingState, Cancellation, TrackingStatus
 from mor.shipments.store import order_shipment, reached_milestones
+from mor.web.forms import same_origin
 from mor.web.invoice_html import credit_note_document, invoice_document
 from mor.web.invoice_pdf import invoice_pdf
 from mor.web.order_html import (
+    CancelView,
     OrderView,
     ParcelView,
     order_status,
+    render_cancel_page,
     render_order_page,
 )
 from mor.web.status_wire import status_response
@@ -49,6 +60,12 @@ PRIVATE: Final = MappingProxyType[str, str](
 )
 
 
+WITH_FORM: Final = MappingProxyType[str, str](
+    {**PRIVATE, "Referrer-Policy": "same-origin"}
+)
+BUYER = Actor(ActorKind.BUYER, ActorId("order-page"))
+
+
 def _not_found() -> Response:
     return Response("This order link is not valid.", status_code=404, headers=PRIVATE)
 
@@ -59,7 +76,13 @@ async def _parcel(conn: Connection, order_id: OrderId) -> ParcelView:
     tracking number shows once its label is the one we keep."""
     shipment = await order_shipment(conn, order_id)
     if shipment is None:
-        return ParcelView(TrackingStatus.NONE, None, ())
+        return ParcelView(
+            status=TrackingStatus.NONE,
+            tracking_number=None,
+            reached=(),
+            cancellation=None,
+            can_cancel=False,
+        )
     tracking_number: TrackingNumber | None = None
     match shipment.booking_state:
         case BookingState.LABELLED:
@@ -69,10 +92,18 @@ async def _parcel(conn: Connection, order_id: OrderId) -> ParcelView:
             | BookingState.DEDUPLICATING
             | BookingState.LABEL_FAILED
             | BookingState.NEEDS_PERSON
+            | BookingState.CANCELLING
+            | BookingState.CANCELLED
         ):
             pass
-    reached = await reached_milestones(conn, shipment.id)
-    return ParcelView(shipment.tracking_status, tracking_number, tuple(reached))
+    asked = await read_cancellation(conn, shipment.id)
+    return ParcelView(
+        status=shipment.tracking_status,
+        tracking_number=tracking_number,
+        reached=tuple(await reached_milestones(conn, shipment.id)),
+        cancellation=asked,
+        can_cancel=cancel_offered(shipment, asked),
+    )
 
 
 async def order_page(
@@ -111,6 +142,71 @@ async def order_page(
         status=order_status(number),
     )
     return HTMLResponse(render_order_page(view).markup, headers=PRIVATE)
+
+
+def _cancel_answer(view: CancelView, status: int) -> Response:
+    return HTMLResponse(
+        render_cancel_page(view).markup, status_code=status, headers=WITH_FORM
+    )
+
+
+def _to_order(token: str) -> Response:
+    return RedirectResponse(f"/o/{token}", status_code=303, headers=PRIVATE)
+
+
+async def cancel_page(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
+    """The question. An order that cannot be cancelled any more shows why itself."""
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
+        order = await order_by_token(conn, request.path_params["token"])
+        if order is None:
+            return _not_found()
+        parcel = await _parcel(conn, order.id)
+        seller = await read_merchant(conn, order.merchant_id)
+    assert seller is not None
+    if not parcel.can_cancel:
+        return _to_order(order.buyer_token)
+    return _cancel_answer(CancelView(order.buyer_token, seller.display_name, None), 200)
+
+
+async def post_cancel(
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    """Asked again, a cancellation is the same one: a form sent twice does no more."""
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403, headers=PRIVATE)
+    async with (
+        await connect(settings.database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        order = await order_by_token(conn, request.path_params["token"])
+        if order is None:
+            return _not_found()
+        seller = await read_merchant(conn, order.merchant_id)
+        assert seller is not None
+        shipment = await order_shipment(conn, order.id)
+        if shipment is None:
+            refused = "Your order was paid a moment ago. Try again in a few seconds."
+        else:
+            asked = await ask_cancel(conn, shipment.id, BUYER, now, rng)
+            match asked:
+                case Cancellation():
+                    return _to_order(order.buyer_token)
+                case OnItsWay():
+                    refused = (
+                        "It is too late: the carrier already has your parcel."
+                        f" Contact {seller.display_name} if you no longer want it."
+                    )
+    return _cancel_answer(
+        CancelView(order.buyer_token, seller.display_name, refused), 409
+    )
 
 
 async def order_status_route(

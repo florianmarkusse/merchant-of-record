@@ -57,7 +57,7 @@ from mor.messaging.facts import (
     ShipmentEventsWantedV1,
 )
 from mor.messaging.store import append_fact
-from mor.shipments.records import BookingState
+from mor.shipments.records import WITH_LABEL
 from mor.vendor_failures import UndecodableBody
 from mor.vendor_inbox import (
     AlreadyStored,
@@ -144,7 +144,8 @@ class _Labelled:
 async def _shipment_of_label(
     conn: Connection, account_id: CarrierAccountId, tracking_number: TrackingNumber
 ) -> ShipmentId | None:
-    """The labelled shipment with this tracking number, if any yet. One still
+    """The shipment whose own label has this number, if any yet: a cancelled label
+    can be scanned all the same. One still
     sorting out extra labels has the number it means to keep, but a person may
     yet book another in its place: its events wait for `shipment_label_booked`,
     as those of a lost answer do."""
@@ -154,12 +155,12 @@ async def _shipment_of_label(
             SELECT id FROM shipment
             WHERE carrier_account_id = %(account_id)s
               AND tracking_number = %(tracking_number)s
-              AND booking_state = %(labelled)s
+              AND booking_state = ANY(%(with_label)s)
             """,
             {
                 "account_id": account_id,
                 "tracking_number": tracking_number,
-                "labelled": BookingState.LABELLED,
+                "with_label": list(WITH_LABEL),
             },
         )
         found = await cur.fetchone()

@@ -1,6 +1,7 @@
 """Owing a buyer money back (docs/design-refunds.md §3 to §5):
 
     request_refund          of an order's units, under the order's lock
+    refund_cancelled        (local) of all that is left of a cancelled order
     refund_second_capture   (local) of a capture that makes no order, in full
     try_again               a person's, after a failure or a lost answer
 
@@ -19,6 +20,7 @@ from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from postgresql_kit.rows import fetch_all, has_row, one_row, one_value
 
 from mor.audit import Actor, ActorKind
+from mor.carrier_invoices.matching import undo_clearings
 from mor.checkout.quotes import read_made_quote
 from mor.checkout.sessions import read_address, session_by_id
 from mor.db.connect import Connection
@@ -54,8 +56,11 @@ from mor.refunds.entries import (
     PASSING_ROUNDING,
     OrderScope,
     Passed,
+    Released,
     besides_goods,
     passed_on,
+    released_entry,
+    released_key,
     request_entry,
     second_capture_entry,
     sum_of,
@@ -68,9 +73,11 @@ from mor.refunds.records import (
     bearer_of,
 )
 from mor.refunds.store import insert_try, lock_refund, set_state, tries_of
+from mor.shipments.records import Shipment
 
 
 SECOND_CAPTURE = Actor(ActorKind.SYSTEM, ActorId("refund_second_capture"))
+CANCEL_REFUND = Actor(ActorKind.SYSTEM, ActorId("shipment_cancel_refund"))
 
 
 @dataclass(frozen=True)
@@ -368,6 +375,115 @@ async def request_refund(
         ),
     )
     return RefundMade(refund_id, amount)
+
+
+# --- a cancelled order ---------------------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class _HeldSums:
+    shipping: int
+    duties: int
+    merchants: int  # of the two, what the merchant bore
+
+
+async def _release_held(
+    conn: Connection, order: LockedOrder, now: datetime, rng: random.Random
+) -> bool:
+    """What earlier refunds gave back of what we held for the carrier was borne by
+    the merchant or by us, as the carrier was still owed it. Now it is not. False:
+    there was none, or it is released already."""
+    if await has_row(
+        conn,
+        "SELECT 1 FROM journal_entry WHERE idempotency_key = %(key)s",
+        {"key": released_key(order.id)},
+    ):
+        return False
+    sums = await one_row(
+        conn,
+        """
+        SELECT coalesce(sum(l.shipping_minor), 0)::bigint AS shipping,
+               coalesce(sum(l.duty_paid_fee_minor + l.border_minor), 0)::bigint
+                 AS duties,
+               coalesce(sum(l.shipping_minor + l.duty_paid_fee_minor + l.border_minor)
+                 FILTER (WHERE r.bearer = 'merchant'), 0)::bigint AS merchants
+        FROM refund_line l JOIN refund r ON r.id = l.refund_id
+        WHERE r.order_id = %(order)s AND r.reason <> %(cancelled)s
+        """,
+        {"order": order.id, "cancelled": RefundReason.CANCELLED},
+        _HeldSums,
+    )
+    if sums.shipping + sums.duties == 0:
+        return False
+    session = await session_by_id(conn, order.session_id)
+    assert session is not None, order.id
+    quote = await read_made_quote(conn, order.quote_id)
+    given: Passed | None = None
+    if sums.merchants != 0:
+        to = session.lines[0].unit_price.currency
+        priced_in = chained_rate(
+            await read_fx_rates(conn, quote.load_id), to, quote.currency
+        )
+        assert not isinstance(priced_in, FxMissing), order.id  # as the quote did
+        given = passed_on(
+            Money(-sums.merchants, quote.currency),
+            await _passed_before(conn, order.id, quote.currency, to),
+            1 / priced_in,
+        )
+    service = quote.options[order.option_no].service
+    await record_entry(
+        conn,
+        released_entry(
+            order.id,
+            Released(
+                shipping=sums.shipping,
+                duties=sums.duties,
+                ours=sums.shipping + sums.duties - sums.merchants,
+                merchant=given,
+            ),
+            quote.currency,
+            await service_carrier(conn, quote.load_id, service),
+            order.merchant_id,
+            CANCEL_REFUND,
+            now,
+            rng,
+        ),
+    )
+    return True
+
+
+async def refund_cancelled(
+    conn: Connection,
+    order: LockedOrder,
+    shipment: Shipment,
+    now: datetime,
+    rng: random.Random,
+) -> ConsumerOutcome:
+    """Consumer `shipment_cancel_refund`, the order locked: every unit not refunded
+    yet goes back, and nothing stays held for a carrier that carries nothing."""
+    await undo_clearings(conn, shipment, CANCEL_REFUND, now, rng)
+    released = await _release_held(conn, order, now, rng)
+    session = await session_by_id(conn, order.session_id)
+    assert session is not None, order.id
+    before = await _refunded_lines(conn, order.id, len(session.lines))
+    left: list[RefundUnits] = []
+    for number, line in enumerate(session.lines):
+        units = line.quantity - before[number].units
+        if units > 0:
+            left.append(RefundUnits(number, units))
+    if not left:
+        return Applied() if released else Stale()
+    made = await request_refund(
+        conn, order, RefundReason.CANCELLED, left, CANCEL_REFUND, now, rng
+    )
+    match made:
+        case RefundMade():
+            return Applied()
+        case NotRefundable(reason=reason):
+            # The units left are asked for, whole; and where the PSP gives no
+            # parts back, no earlier refund left any.
+            assert reason == "no_amount", (order.id, reason)
+            return Applied() if released else Stale()
 
 
 async def refund_second_capture(

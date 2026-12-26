@@ -10,9 +10,10 @@ order (`order_paid`); this slice books its label, follows the parcel and
 records its milestones.
 
 Out of scope (later slices): the carrier invoice and its ledger entries
-(slice 7), returns, refunds and cancelling a shipment for a refund
-(slice 8), releasing the merchant's money on delivery (slice 9), a real
-carrier module (slice 10), the merchant dashboard (merchant surfaces).
+(slice 7), returns and refunds (slice 8; cancelling an order is in
+`design-refunds.md` §7, and what it does to a shipment is said here),
+releasing the merchant's money on delivery (slice 9), a real carrier module
+(slice 10), the merchant dashboard (merchant surfaces).
 Booking and tracking move no money, so this slice writes no journal
 entries.
 
@@ -25,6 +26,8 @@ so feature code switches on the account's values, never on a provider:
   `compensable`: a label never handed over costs nothing and is
   cancelled. Cancel needs no guard: cancelling a label twice leaves it
   cancelled.
+- `cancel_mode`: `api`, or `by_hand` where the carrier has no call for it, so that a
+  person asks it.
 - `tracking_mode carrier_tracking_mode`: `push_fat`, `push_thin`, `poll`
   (DHL Express polls, FedEx pushes signed webhooks, `design-logistics.md`
   §1).
@@ -51,7 +54,8 @@ POST A/shipments            book: label PDF, commercial invoice PDF,
                             tracking number, export declaration number
 GET  A/shipments?reference  every label with our reference, live or
                             cancelled, with its documents
-POST A/shipments/{tn}/cancel   `cancellable` only
+POST A/shipments/{tn}/cancel   not `plain`; 409 once the label is scanned
+POST A/shipments/{tn}/cancel-by-phone   the same, for a person who calls
 POST /_fake/carrier/faults  {"operation", "fault"}: script the next call
                             of `rate`, `book`, `find` or `cancel` to fail
 POST A/webhooks             {"url", "secret", "payload": fat | thin}
@@ -188,7 +192,9 @@ independently (a scan can arrive while we deduplicate labels):
 - **Booking state**, which we drive: `booking → labelled`, with
   `deduplicating` (a `compensable` resend may have made extra labels),
   `label_failed` (a typed refusal, its reason stored) and `needs_person`
-  (no answer on a `none` guard and the carrier does not find it).
+  (no answer on a `none` guard and the carrier does not find it). An order that is
+  cancelled takes it to `cancelling`, and from there to `cancelled` or, too late, back
+  to `labelled` (`design-refunds.md` §7).
 - **Tracking status**, derived from events (§7): `none`, `picked_up`,
   `in_transit`, `held_at_customs`, `delivered`, `returning`, `returned`,
   `lost`.
@@ -223,7 +229,8 @@ to `deduplicating`; or look up by reference only, found → `labelled`,
 not found → `needs_person` and `shipment_needs_person`. In
 `deduplicating`, `find_by_reference` lists every label for the shipment;
 the one we recorded stays, each other gets a `cancel` request, then back
-to `labelled`.
+to `labelled`. The carrier refuses for a label it has scanned: the parcel goes by that
+one, so it is kept and the other cancelled. Two scanned labels are for a person.
 
 A person on `/staff/shipments` can book again a `label_failed` or
 `needs_person` shipment (request number + 1, `shipment_booking_retried`,
@@ -286,9 +293,10 @@ beside it. `derive_status` ignores `other`.
 
 **Matching.** An event names its label by tracking number, never by our
 reference: an extra label a `compensable` resend made carries our
-reference too, and its events are not the shipment's. Only a `labelled`
-shipment is matched: one still sorting out extra labels has the number it means
-to keep, but a person may yet book another in its place. An event can name
+reference too, and its events are not the shipment's. Only a shipment that has its
+label is matched, one being cancelled or cancelled included: one still sorting out
+extra labels has the number it means to keep, but a person may yet book another in its
+place. An event can name
 a label before we know it is ours: the booking's answer was lost, or
 extra labels are being sorted out. As a bank credit and its payout do
 (`design-payments.md` §7, the bank statement), both sides run the match:
@@ -402,7 +410,7 @@ and 9 read the same end as the polls.
 - The order page says in one sentence where the parcel is, then its tracking
   number and its milestones. A booking that failed or waits on a person reads as
   a parcel being prepared: that is ours to solve. The tracking number shows once
-  labelled. No refund is promised for a lost or returned parcel (slice 8). The
+  labelled, and not of a label that is cancelled or to be. No refund is promised for a lost or returned parcel (slice 8). The
   page waits for the invoice only, never for tracking.
 - The API's `shipment.milestones` has each with its number and `occurred_at`.
 - A milestone's date is its event's, never after its receipt (`counted_at`), not
@@ -494,10 +502,12 @@ Facts: `shipment_created`, `shipment_label_booked`,
 `shipment_label_failed`, `shipment_needs_person`,
 `shipment_booking_retried`, `carrier_inbox_stored`,
 `carrier_event_received`, `carrier_event_unmatched`,
-`shipment_events_wanted`, `shipment_poll_due` and the eight milestone
+`shipment_events_wanted`, `shipment_poll_due`, `shipment_cancel_wanted`,
+`shipment_cancelled`, `shipment_cancel_refused` and the eight milestone
 facts. Consumers: `shipment_create`, `carrier_book`,
 `carrier_inbox_decode`, `carrier_event_match`, `shipment_event_apply`,
-`shipment_tracking_start`, `carrier_poll`. `carrier_inbox_stored` and
+`shipment_tracking_start`, `carrier_poll`, `carrier_cancel`,
+`shipment_cancel_refund`. `carrier_inbox_stored` and
 `carrier_event_unmatched` belong to the carrier account, the rest to the
 shipment. Ids are typed (`ShipmentId`, `CarrierRequestId`,
 `CarrierInboxId`, `CarrierEventId`).
@@ -525,6 +535,11 @@ shipment. Ids are typed (`ShipmentId`, `CarrierRequestId`,
   milestones: labelled under each guard, an extra label cancelled,
   `needs_person`, `label_failed`, booked again. Its soak target is
   `shipment-flow`.
+- Cancelling in the machine, in one run in two (`design-refunds.md` §11): an order is
+  cancelled wherever its shipment is, once a booking's answer was lost, or after a scan
+  we have not heard of; a person asks the carrier; a cancelled label is scanned; the
+  worker dies in the step that refunds; units were refunded before. One parcel goes by
+  one label, so the fake scans at most one live label of a shipment.
 - Tracking in the machine: setup draws the account's
   tracking mode too; actions release a live label's next events, the
   rest of its script or a later step out of turn, pushed once, twice or

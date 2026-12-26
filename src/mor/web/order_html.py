@@ -1,6 +1,7 @@
 """The buyer's order page (`/o/{token}`, docs/design-payments.md §6;
 design-merchant-surfaces §5): what was bought, where it goes, where the parcel
-is (docs/design-shipments.md §7), the total, each refund with its credit note
+is (docs/design-shipments.md §7) or how its cancelling goes (docs/design-refunds.md
+§7, confirmed on a page of its own), the total, each refund with its credit note
 (docs/design-refunds.md §9), the invoice as a page and a PDF, what happens next,
 and whom to ask. Until the invoice is issued, moments after payment, the page waits
 for it like the checkout page waits (`ts/waiting.ts`, or a <meta> refresh without
@@ -15,8 +16,10 @@ from html_builder import (
     a,
     address,
     body,
+    button,
     document,
     footer,
+    form,
     h1,
     h2,
     head,
@@ -36,6 +39,7 @@ from html_builder import (
     ul,
 )
 
+from mor.audit import ActorKind
 from mor.checkout.addresses import Address
 from mor.checkout.quotes import StoredOption
 from mor.checkout.records import SoldLine
@@ -46,6 +50,8 @@ from mor.money.currency import Currency
 from mor.refunds.records import RefundState
 from mor.refunds.review import OrderRefund
 from mor.shipments.records import (
+    Cancellation,
+    CancellationState,
     ReachedMilestone,
     ShipmentMilestone,
     TrackingStatus,
@@ -56,11 +62,13 @@ from mor.web.staff_layout import money_text, static_url
 REFRESH_SECONDS = 2
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ParcelView:
     status: TrackingStatus
     tracking_number: TrackingNumber | None  # none until labelled
     reached: tuple[ReachedMilestone, ...]
+    cancellation: Cancellation | None
+    can_cancel: bool
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -157,9 +165,48 @@ def _reached(milestone: ShipmentMilestone) -> str:
             return "Reported lost"
 
 
+def _cancelling(view: OrderView) -> list[Child] | None:
+    """What replaces where the parcel is: None while it is on its way to the buyer."""
+    asked = view.parcel.cancellation
+    if asked is None:
+        return None
+    match asked.state:
+        case CancellationState.ASKED | CancellationState.BY_HAND:
+            return [
+                p({}, strong({}, "Your order is being cancelled.")),
+                p(
+                    {},
+                    "We are asking the carrier to stop your parcel. This page shows"
+                    " its answer. If it is in time, we refund you.",
+                ),
+            ]
+        case CancellationState.CANCELLED:
+            return [p({}, strong({}, "Your order is cancelled and will not be sent."))]
+        case CancellationState.TOO_LATE:
+            return None
+
+
+def _too_late(view: OrderView) -> Child:
+    """To a buyer who asked: a merchant's own try is not the buyer's to know."""
+    asked = view.parcel.cancellation
+    if (
+        asked is None
+        or asked.state != CancellationState.TOO_LATE
+        or asked.asked_by.kind != ActorKind.BUYER
+    ):
+        return None
+    return p(
+        {},
+        "It was too late to cancel your order: the carrier already had your"
+        f" parcel. Contact {view.merchant_name} if you no longer want it.",
+    )
+
+
 def _parcel(view: OrderView) -> list[Child]:
     parcel = view.parcel
-    shown: list[Child] = [p({}, strong({}, _where(parcel.status, view.merchant_name)))]
+    where: list[Child] = [p({}, strong({}, _where(parcel.status, view.merchant_name)))]
+    shown = _cancelling(view) or where
+    shown.append(_too_late(view))
     if parcel.tracking_number is not None:
         shown.append(p({}, f"Tracking number: {parcel.tracking_number}"))
     if parcel.reached:
@@ -173,6 +220,17 @@ def _parcel(view: OrderView) -> list[Child]:
 
 
 def _next(view: OrderView) -> str:
+    asked = view.parcel.cancellation
+    if asked is not None:
+        match asked.state:
+            case CancellationState.ASKED | CancellationState.BY_HAND:
+                return "The carrier answers whether it can still stop your parcel."
+            case CancellationState.CANCELLED:
+                if view.refunds:
+                    return "Nothing more is sent or charged."
+                return "We refund what you paid to the way you paid."
+            case CancellationState.TOO_LATE:
+                pass
     match view.parcel.status:
         case TrackingStatus.NONE:
             return (
@@ -288,6 +346,91 @@ def _help(view: OrderView) -> Html:
     )
 
 
+def _head(page_title: str, *extra: Child) -> Html:
+    return head(
+        {},
+        meta({"charset": "utf-8"}),
+        meta({"name": "viewport", "content": "width=device-width, initial-scale=1"}),
+        meta({"name": "robots", "content": "noindex"}),
+        link(
+            {
+                "rel": "icon",
+                "href": static_url("checkout.svg"),
+                "type": "image/svg+xml",
+            }
+        ),
+        title({}, page_title),
+        link({"rel": "stylesheet", "href": static_url("css/buyer.css")}),
+        extra,
+    )
+
+
+def _footer(merchant_name: str) -> Html:
+    return footer(
+        {}, f"Sold and invoiced by {ENTITY.legal_name} on behalf of {merchant_name}."
+    )
+
+
+def _paid_heading(view: OrderView) -> str:
+    asked = view.parcel.cancellation
+    if asked is not None and asked.state == CancellationState.CANCELLED:
+        return "Your order is cancelled"
+    return "Thank you, your order is paid"
+
+
+@dataclass(frozen=True)
+class CancelView:
+    token: str
+    merchant_name: str
+    refused: str | None  # why it could not be asked just now
+
+
+def render_cancel_page(view: CancelView) -> Html:
+    """The buyer confirms, on a page of its own: it cannot be taken back."""
+    back = p({}, a({"href": f"/o/{view.token}"}, "Back to your order"))
+    shown: list[Child]
+    if view.refused is not None:
+        shown = [
+            section(
+                {},
+                h2({}, "Your order is not cancelled"),
+                p({"class": "notice", "role": "status"}, view.refused),
+            )
+        ]
+    else:
+        shown = [
+            section(
+                {},
+                h2({}, "Cancel your order?"),
+                p(
+                    {},
+                    "The whole order is cancelled, and you get back everything you"
+                    " paid that was not refunded yet. This cannot be undone.",
+                ),
+                p(
+                    {},
+                    "If the carrier already has your parcel, it is too late, and your"
+                    " order goes on as before.",
+                ),
+                form(
+                    {"method": "post", "action": f"/o/{view.token}/cancel"},
+                    button({"type": "submit"}, "Cancel this order"),
+                ),
+            )
+        ]
+    page = html(
+        {"lang": "en"},
+        _head(f"Cancel your order · {view.merchant_name}"),
+        body(
+            {},
+            header({}, h1({}, view.merchant_name)),
+            main({}, shown, back),
+            _footer(view.merchant_name),
+        ),
+    )
+    return document(page)
+
+
 def render_order_page(view: OrderView) -> Html:
     waiting = view.invoice_number is None
     refresh: Child = None
@@ -303,25 +446,7 @@ def render_order_page(view: OrderView) -> Html:
     option = view.option
     page = html(
         {"lang": "en"},
-        head(
-            {},
-            meta({"charset": "utf-8"}),
-            meta(
-                {"name": "viewport", "content": "width=device-width, initial-scale=1"}
-            ),
-            meta({"name": "robots", "content": "noindex"}),
-            link(
-                {
-                    "rel": "icon",
-                    "href": static_url("checkout.svg"),
-                    "type": "image/svg+xml",
-                }
-            ),
-            refresh,
-            title({}, f"Your order · {view.merchant_name}"),
-            link({"rel": "stylesheet", "href": static_url("css/buyer.css")}),
-            waiting_script,
-        ),
+        _head(f"Your order · {view.merchant_name}", refresh, waiting_script),
         body(
             {"data-status-url": f"/o/{view.token}/status", "data-status": view.status},
             header({}, h1({}, view.merchant_name)),
@@ -329,7 +454,7 @@ def render_order_page(view: OrderView) -> Html:
                 {},
                 section(
                     {"class": "paid"},
-                    h2({}, "Thank you, your order is paid"),
+                    h2({}, _paid_heading(view)),
                     p(
                         {},
                         "Total paid: ",
@@ -352,6 +477,13 @@ def render_order_page(view: OrderView) -> Html:
                     {"class": "next"},
                     h2({}, "What happens next"),
                     p({}, _next(view)),
+                    p(
+                        {},
+                        a({"href": f"/o/{view.token}/cancel"}, "Cancel this order"),
+                        ", as long as the carrier does not have your parcel.",
+                    )
+                    if view.parcel.can_cancel
+                    else None,
                 ),
                 _help(view),
                 p(
@@ -362,11 +494,7 @@ def render_order_page(view: OrderView) -> Html:
                     ),
                 ),
             ),
-            footer(
-                {},
-                f"Sold and invoiced by {ENTITY.legal_name} on behalf of"
-                f" {view.merchant_name}.",
-            ),
+            _footer(view.merchant_name),
         ),
     )
     return document(page)

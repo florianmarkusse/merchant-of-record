@@ -31,7 +31,7 @@ from mor.ids import (
 from mor.markets.records import Collector
 from mor.money.currency import Currency
 from mor.quote.groups import PartKind
-from mor.shipments.records import ShipmentMilestone, TrackingStatus
+from mor.shipments.records import BookingState, ShipmentMilestone, TrackingStatus
 
 
 @dataclass(frozen=True)
@@ -249,6 +249,7 @@ class GroupRow:
     case_id: VarianceCaseId | None
     difference_minor: int | None
     bearer: VarianceBearer | None
+    undone_case_id: VarianceCaseId | None  # what it cleared, its label cancelled since
 
 
 async def line_groups(
@@ -267,7 +268,8 @@ async def line_groups(
                k.held_currency, k.cleared_minor, v.id AS case_id,
                v.difference_minor,
                (SELECT d.bearer FROM variance_decision d WHERE d.case_id = v.id
-                ORDER BY d.number DESC LIMIT 1) AS bearer
+                ORDER BY d.number DESC LIMIT 1) AS bearer,
+               u.id AS undone_case_id
         FROM billed b
         LEFT JOIN carrier_invoice_line_match m ON m.line_id = b.line_id
         LEFT JOIN carrier_invoice_clearing k
@@ -275,6 +277,10 @@ async def line_groups(
          AND k.line_id = b.line_id
         LEFT JOIN variance_case v
           ON v.line_id = b.line_id AND v.charge_group = b.charge_group
+         AND NOT v.of_cancelled
+        LEFT JOIN variance_case u
+          ON u.line_id = b.line_id AND u.charge_group = b.charge_group
+         AND u.of_cancelled
         ORDER BY b.line_id, b.charge_group
         """,
         {"lines": list(line_ids)},
@@ -433,7 +439,8 @@ async def held_unbilled(
     conn: Connection, delivered_before: datetime, limit: int
 ) -> list[HeldRow]:
     """What the buyers of parcels delivered before then paid for a group that no
-    line has cleared, the longest ago first."""
+    line has cleared, the longest ago first. Not of a cancelled order, whose buyer
+    got it back."""
     kinds: list[str] = []
     collectors: list[str | None] = []
     groups: list[str] = []
@@ -459,6 +466,7 @@ async def held_unbilled(
           JOIN shipment_milestone e
             ON e.shipment_id = s.id AND e.milestone = %(milestone)s
           WHERE s.tracking_status = %(status)s
+            AND s.booking_state <> %(cancelled)s
           GROUP BY s.id
         )
         SELECT d.id AS shipment_id, m.display_name AS merchant_name, d.carrier,
@@ -488,6 +496,7 @@ async def held_unbilled(
             "groups": groups,
             "milestone": ShipmentMilestone.DELIVERED,
             "status": TrackingStatus.DELIVERED,
+            "cancelled": BookingState.CANCELLED,
             "before": delivered_before,
             "limit": limit,
         },

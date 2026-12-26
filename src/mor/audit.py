@@ -10,6 +10,7 @@ class ActorKind(StrEnum):
     SYSTEM = "system"
     STAFF = "staff"
     MERCHANT_API_KEY = "merchant_api_key"
+    BUYER = "buyer"  # who holds the order page's link
 
 
 @dataclass(frozen=True)

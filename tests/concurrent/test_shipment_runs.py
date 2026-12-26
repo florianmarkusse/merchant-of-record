@@ -17,11 +17,15 @@ before its commit; a handled fact met again by its consumer, or a due event met
 by two tasks, beside the workers; a label booked met by two tasks, each about to
 start its polling; a person books a stuck shipment again, or corrects
 what a carrier said, shown first and confirmed a turn later; a changed rule run
-again over every shipment, one of them misread before; the clock moves.
+again over every shipment, one of them misread before; the clock moves. In one run
+in two, orders are cancelled (cancel_actions.py), mostly beside their booking or right
+after a scan the workers are about to take in, a person asks a carrier that has no
+call for it, and units were refunded before.
 
 The monitor checks, one snapshot at a time, the payment rules
 (payment_checks.py), the label rules per account (label_checks.py), the
-tracking rule (tracking_checks.py), the polling rules (polling_checks.py) and
+tracking rule (tracking_checks.py), the polling rules (polling_checks.py), the rules
+of a cancellation (cancel_checks.py) and
 that the rule run again changes nothing (rule_run_actions.py).
 After the driver, faults off: every
 buyer pays (one whose quote lapsed is refused) and every payment is
@@ -57,7 +61,6 @@ from mor.dev_vendors.carrier import SCRIPTS, Script
 from mor.ids import (
     CarrierAccountId,
     CarrierCode,
-    CheckoutSessionId,
     ServiceCode,
     ShipmentId,
 )
@@ -67,6 +70,7 @@ from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, StatusMode
 from mor.seed import carrier_flavour
+from mor.shipments.cancelling import OnItsWay
 from mor.shipments.corrections import (
     STATABLE,
     Corrected,
@@ -78,7 +82,7 @@ from mor.shipments.corrections import (
 )
 from mor.shipments.flow import book_again
 from mor.shipments.polling import poll_again
-from mor.shipments.records import Change, State
+from mor.shipments.records import BookingState, Change, State
 from mor.shipments.rule_run import Unchanged, record_run, run_rule
 from mor.shipments.store import labelled_shipments, lock_shipment, read_shipment
 from tests.budget import Profile, examples
@@ -105,6 +109,24 @@ from tests.concurrent.run import (
     until_quiet,
 )
 from tests.flow import reach
+from tests.flow.cancel_actions import (
+    ASKERS,
+    EARLIER,
+    Cancellable,
+    ask,
+    ask_the_carrier,
+    cancel_mode_of,
+    left_to_people,
+    not_asked,
+    refund_before,
+    silent_labels,
+)
+from tests.flow.cancel_checks import (
+    CANCEL_REACHED,
+    cancels_reached,
+    check_cancellations,
+    check_cancelled_drained,
+)
 from tests.flow.correction_actions import (
     CORRECTION_REACHED,
     HOW_CORRECTED,
@@ -116,7 +138,7 @@ from tests.flow.correction_actions import (
     turns,
     undoing,
 )
-from tests.flow.label_checks import check_labels, label_counts
+from tests.flow.label_checks import check_every_booking_ended, check_labels
 from tests.flow.payment_checks import (
     check_drained,
     check_every_action,
@@ -130,6 +152,7 @@ from tests.flow.polling_checks import (
     polling_reached,
     stopped,
 )
+from tests.flow.refund_checks import check_refunds, check_refunds_ended
 from tests.flow.rule_run_actions import (
     KINDS,
     MISDATED,
@@ -215,6 +238,7 @@ TRACKING_MODES = (
     CarrierTrackingMode.PUSH_THIN,
     CarrierTrackingMode.POLL,
 )
+STILL_BOOKING = (BookingState.BOOKING, BookingState.DEDUPLICATING)
 PUSHES = ("once", "once", "twice", "bad_signature")
 EARLY_PUSHES = ("once", "twice")
 CONSUMERS = tuple(ConsumerName)
@@ -255,6 +279,15 @@ ACTIONS = (
     "a changed rule runs again",
     "the clock moves",
     "the clock moves",
+)
+# In a run that cancels, beside them: one in five.
+CANCELLING = (
+    "a booking's order is cancelled",
+    "a booking's order is cancelled",
+    "an order is cancelled",
+    "an order is cancelled after a scan",
+    "a person asks the carrier",
+    "units are refunded",
 )
 # Once every label is booked: what the carriers do while weeks pass.
 FOLLOWING = (
@@ -300,6 +333,9 @@ MILESTONES = (
     "shipment_lost",
     "delivered again after a withdrawal",
     "a worker died at its call",
+    *CANCEL_REACHED,
+    "asked with the parcel on its way",
+    "a booking open as its order was cancelled",
     "a task paused at a lock",
 )
 
@@ -318,12 +354,6 @@ class _Account:
     base: str  # the fake's account, under its flavour
 
 
-@dataclass(frozen=True, kw_only=True)
-class _Session:
-    quoted: QuotedSession
-    refused: bool  # the buyer's address is one the carrier refuses
-
-
 @dataclass(kw_only=True)
 class _Shipments:
     """One run: what its tasks share, its accounts and its sessions."""
@@ -333,7 +363,8 @@ class _Shipments:
     control: httpx2.AsyncClient
     rng: random.Random
     accounts: list[_Account]
-    sessions: list[_Session]
+    sessions: list[QuotedSession]
+    cancels: bool  # orders are cancelled
     dates_ahead: bool  # the carriers may date an event hours too late
     misread: set[ShipmentId]  # by an older rule, once: run right since, or not yet
     met: set[str]
@@ -346,6 +377,7 @@ async def _make_accounts(
     rng: random.Random, control: httpx2.AsyncClient, ids: random.Random
 ) -> list[_Account]:
     """One account per carrier, two guards and two tracking modes apart."""
+    by_hand = rng.randrange(2) == 0
     guards = rng.sample(GUARDS, 2)
     modes = rng.sample(TRACKING_MODES, 2)
     accounts: list[_Account] = []
@@ -364,6 +396,7 @@ async def _make_accounts(
                 RUN_START,
                 ids,
                 book_guard=guard,
+                cancel_mode=cancel_mode_of(guard, by_hand),
                 tracking_mode=mode,
                 poll_interval=POLL_INTERVAL,
                 webhook_secret=WEBHOOK_SECRET,
@@ -392,7 +425,7 @@ async def _make_accounts(
 
 @dataclass(frozen=True, kw_only=True)
 class _FakeLabel:
-    """A live label at the fake, with the steps it released."""
+    """A label at the fake, with the steps it released."""
 
     tracking_number: str
     flavour: str
@@ -416,8 +449,9 @@ def _unreleased(label: _FakeLabel) -> list[int]:
 
 
 async def _live_labels(conn: Connection) -> list[_FakeLabel]:
-    """Every live label at the fake, ours or not (an extra label, one whose
-    booking answer was lost)."""
+    """Every label at the fake, ours or not (an extra label, one whose booking
+    answer was lost, a cancelled one): but one parcel goes by one label, so not
+    while the carrier has it under another."""
     async with conn.cursor(row_factory=class_row(_FakeLabel)) as cur:
         await cur.execute(
             """
@@ -429,7 +463,12 @@ async def _live_labels(conn: Connection) -> list[_FakeLabel]:
                    EXISTS (SELECT 1 FROM shipment s
                            WHERE s.tracking_number = c.tracking_number) AS ours
             FROM fake_vendor.carrier_shipment c
-            WHERE c.state = 'live'
+            WHERE c.state = 'cancelled' OR NOT EXISTS (
+              SELECT 1 FROM fake_vendor.carrier_shipment other
+              JOIN fake_vendor.carrier_track_event e
+                ON e.tracking_number = other.tracking_number
+              WHERE other.reference = c.reference AND other.state = 'live'
+                AND other.tracking_number <> c.tracking_number)
             ORDER BY c.tracking_number
             """
         )
@@ -553,6 +592,75 @@ async def _book_again(state: _Shipments, shipment_id: ShipmentId) -> None:
         )
 
 
+async def _cancel(state: _Shipments, order: Cancellable) -> None:
+    async with await open_ours(state.run) as conn:
+        asked = await ask(
+            conn,
+            order.id,
+            state.rng.choice(ASKERS),
+            state.run.clock[0],
+            stream(state.run),
+        )
+    if isinstance(asked, OnItsWay):
+        state.met.add("asked with the parcel on its way")
+
+
+async def _an_order_is_cancelled(state: _Shipments, *, booking: bool) -> None:
+    """`booking`: one whose label may be made at this moment, and a few turns of
+    waiting for one."""
+    for _ in range(LABEL_LOOKS if booking else 1):
+        async with await open_ours(state.run) as conn:
+            found = await not_asked(conn)
+        if booking:
+            found = [order for order in found if order.booking_state in STILL_BOOKING]
+        if found:
+            if booking:
+                state.met.add("a booking open as its order was cancelled")
+            await _cancel(state, state.rng.choice(found))
+            return
+        await postgresql_scheduler.gate(state.run.schedule, "turn: waits for a booking")
+
+
+async def _an_order_is_cancelled_after_a_scan(state: _Shipments) -> None:
+    """The workers may take the scan in beside the request."""
+    async with await open_ours(state.run) as conn:
+        found = await silent_labels(conn)
+        labels = await _live_labels(conn)
+    if not found:
+        return
+    order = state.rng.choice(found)
+    for label in labels:
+        if label.tracking_number == order.tracking_number:
+            response = await state.control.post(
+                f"{_account_of(state, label).base}/events/release",
+                json={"tracking_number": label.tracking_number},
+            )
+            assert response.status_code == 200, response.text
+    await _cancel(state, order)
+
+
+async def _people_ask_the_carrier(state: _Shipments) -> None:
+    async with await open_ours(state.run) as conn:
+        for waiting in await left_to_people(conn):
+            await ask_the_carrier(
+                conn, state.control, waiting, state.run.clock[0], stream(state.run)
+            )
+
+
+async def _units_are_refunded(state: _Shipments) -> None:
+    async with await open_ours(state.run) as conn:
+        found = await not_asked(conn)
+        if found:
+            await refund_before(
+                conn,
+                state.rng.choice(found).order_id,
+                state.rng.choice(EARLIER),
+                state.rng.choice((1, 2)),
+                state.run.clock[0],
+                stream(state.run),
+            )
+
+
 async def _poll_again(state: _Shipments) -> None:
     """Every stopped shipment."""
     async with await open_ours(state.run) as conn:
@@ -667,7 +775,7 @@ async def _act(state: _Shipments, action: str) -> None:
     rng = state.rng
     match action:
         case "a buyer pays":
-            await press_pay(state.run, rng.choice(state.sessions).quoted)
+            await press_pay(state.run, rng.choice(state.sessions))
         case "the psp releases a payment":
             await the_psp_releases_a_payment(state.run, state.control, rng)
         case "the carrier releases events":
@@ -702,6 +810,16 @@ async def _act(state: _Shipments, action: str) -> None:
             stuck = await _stuck(state)
             if stuck:
                 await _book_again(state, rng.choice(stuck))
+        case "a booking's order is cancelled":
+            await _an_order_is_cancelled(state, booking=True)
+        case "an order is cancelled":
+            await _an_order_is_cancelled(state, booking=False)
+        case "an order is cancelled after a scan":
+            await _an_order_is_cancelled_after_a_scan(state)
+        case "a person asks the carrier":
+            await _people_ask_the_carrier(state)
+        case "units are refunded":
+            await _units_are_refunded(state)
         case "a person corrects":
             await _a_person_corrects(state)
         case "a changed rule runs again":
@@ -719,7 +837,7 @@ async def _start_with_orders(state: _Shipments, http: httpx2.AsyncClient) -> Non
     paid = 1 + state.rng.randrange(SESSIONS)
     now = state.run.clock[0]
     for session in state.sessions[:paid]:
-        await press_pay(state.run, session.quoted)
+        await press_pay(state.run, session)
     async with await open_ours(state.run) as conn:
         await drain_once(conn, http, ENV, now, stream(state.run))
         waiting = await waiting_payments(conn)
@@ -741,6 +859,18 @@ async def _every_moment(state: _Shipments, conn: Connection) -> None:
     await check_milestones(conn)
     await check_polling(conn)
     await check_rule_unchanged(conn, frozenset(state.misread))
+    await check_cancellations(conn)
+
+
+def _with_cancelling(
+    actions: Sequence[str], cancels: bool, rng: random.Random
+) -> list[str]:
+    planned: list[str] = []
+    for action in actions:
+        planned.append(action)
+        if cancels and rng.randrange(4) == 0:
+            planned.append(rng.choice(CANCELLING))
+    return planned
 
 
 async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
@@ -752,20 +882,20 @@ async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
         await carrier_faults_off(conn)
     state.network.refuse_next = 0
     state.network.crash_next = None
-    await all_paid(
-        state.run, state.control, [session.quoted for session in state.sessions]
-    )
+    await all_paid(state.run, state.control, state.sessions)
     await drain(state.run, 10)
     # Not one shipment left booking; a person books the stuck ones again
     # (on a carrier without keys, after checking it holds no label).
     for shipment_id in await _stuck(state):
         await _book_again(state, shipment_id)
+    await _people_ask_the_carrier(state)
     await drain(state.run, 10)
     # Weeks pass while the carriers go on, the workers beside them; some of it
     # is awaited, and some finds them behind.
-    for action in state.rng.choices(
+    following = state.rng.choices(
         FOLLOWING, k=state.rng.randint(LEAST_FOLLOWING, MOST_FOLLOWING)
-    ):
+    )
+    for action in _with_cancelling(following, state.cancels, state.rng):
         await postgresql_scheduler.gate(state.run.schedule, f"turn: {action}")
         await _act(state, action)
         if state.rng.randrange(2) == 0:
@@ -774,6 +904,7 @@ async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
     # What the carrier said reaches us: pushes that failed are sent again, and
     # a person has every stopped shipment polled again. A poll reads the page,
     # and the next one what came of it.
+    await _people_ask_the_carrier(state)
     await _redeliver(state)
     await until_quiet(state.run)
     await _poll_again(state)
@@ -791,11 +922,6 @@ async def _polling_reached(state: _Shipments) -> set[str]:
         return await polling_reached(conn)
 
 
-@dataclass(frozen=True)
-class _Order:
-    session_id: CheckoutSessionId
-
-
 async def _check_drained(state: _Shipments) -> None:
     async with await connect(TEST_URL) as conn:
         await check_every_action(conn)
@@ -805,35 +931,17 @@ async def _check_drained(state: _Shipments) -> None:
         await check_polling(conn)
         await check_polling_ended(conn)
         await check_rule_unchanged(conn, frozenset())
+        await check_cancellations(conn)
+        await check_cancelled_drained(conn)
+        await check_refunds(conn, ())
+        await check_refunds_ended(conn, ())
         shipments = 0
-        failed = 0
         for account in state.accounts:
             await check_labels(conn, account.id, account.guard)
             await check_tracking_drained(conn, account.id, account.mode)
-            for shipment in await label_counts(conn, account.id):
-                shipments += 1
-                match shipment.booking_state:
-                    case "labelled":
-                        assert shipment.live == 1, shipment
-                    case "label_failed":
-                        failed += 1
-                    case _:
-                        raise AssertionError(
-                            f"left {shipment.booking_state}: {shipment}"
-                        )
-        orders = await fetch_all(
-            conn, "SELECT session_id FROM order_ ORDER BY session_id", {}, _Order
-        )
-        ordered: set[CheckoutSessionId] = set()
-        for order in orders:
-            ordered.add(order.session_id)
-        refused = 0
-        for session in state.sessions:
-            if session.quoted.session_id in ordered and session.refused:
-                refused += 1
-        assert shipments == len(ordered)
-        # Only a refused address fails for good.
-        assert failed == refused
+            shipments += await check_every_booking_ended(conn, account.id)
+        orders = await one_value(conn, "SELECT count(*)::int FROM order_", {}, int)
+        assert shipments == orders
         due = await one_value(
             conn,
             "SELECT count(*)::int FROM outbox_delivery"
@@ -851,6 +959,7 @@ async def _reached(state: _Shipments) -> set[str]:
     async with await connect(TEST_URL) as conn:
         reached = await reach.facts_sent(conn) & set(MILESTONES)
         reached |= await tracking_reached(conn, state.accounts[0].mode)
+        reached |= await cancels_reached(conn)
     if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
         reached.add("a task paused at a lock")
     if state.run.crashes:
@@ -863,6 +972,7 @@ async def _one_run(seed: int) -> ShipmentRun:
     each picks, the turns and the ids."""
     rng = parallel_run.seeded(seed, "picks")
     actions = rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
+    cancels = rng.randrange(2) == 0
     await empty_tables(TEST_URL)
     clock = [RUN_START]
     run = new_run(TEST_URL, clock, seed)
@@ -888,7 +998,7 @@ async def _one_run(seed: int) -> ShipmentRun:
             market=quote_market({"services": SERVICES}),
         )
         accounts = await _make_accounts(rng, wired.control, ids)
-        sessions: list[_Session] = []
+        sessions: list[QuotedSession] = []
         for _ in range(SESSIONS):
             refuse = rng.randrange(4) == 3
             line1 = REFUSED_LINE if refuse else rng.choice(ADDRESS_LINES)
@@ -902,7 +1012,7 @@ async def _one_run(seed: int) -> ShipmentRun:
                 buyer=SG_ADDRESS | {addresses.LINE1: line1},
                 service=service,
             )
-            sessions.append(_Session(quoted=quoted, refused=refuse))
+            sessions.append(quoted)
         state = _Shipments(
             run=run,
             network=wired.network,
@@ -910,10 +1020,12 @@ async def _one_run(seed: int) -> ShipmentRun:
             rng=rng,
             accounts=accounts,
             sessions=sessions,
+            cancels=cancels,
             dates_ahead=rng.randrange(4) == 0,
             misread=set(),
             met=set(),
         )
+        actions = _with_cancelling(actions, cancels, rng)
         await _start_with_orders(state, wired.http)
 
         async def every_moment(conn: Connection) -> None:

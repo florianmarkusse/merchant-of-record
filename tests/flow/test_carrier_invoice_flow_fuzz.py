@@ -11,12 +11,14 @@ either order; run a delivery; the worker catches up; crash inside a local step; 
 handled fact met again; a person decides a difference, or decides it again, the form
 sent once or twice; takes an invoice's small ones; links a line, or takes it; a credit
 for a charge the merchant bears; a bill in a currency no quote has a rate for; the
-clock moves, which sends an unanswered booking again.
+clock moves, which sends an unanswered booking again. In one run in three orders are
+cancelled, their labels billed or not, in time or too late.
 
-After every action, the rules of carrier_invoice_checks.py, and each decision is
-answered as the rule of §6 says. After draining: every invoice uploaded is stored
-once as the carrier billed it, and every line of a label of ours is explained; then a
-person takes what is left, and nothing stays in suspense.
+After every action, the rules of carrier_invoice_checks.py and cancel_checks.py, and
+each decision is answered as the rule of §6 says. After draining: every invoice
+uploaded is stored once as the carrier billed it, every line of a label of ours is
+explained, and nothing of a cancelled order is held; then a person takes what is left,
+and nothing stays in suspense.
 """
 
 import asyncio
@@ -39,6 +41,7 @@ from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
+from mor.audit import Actor
 from mor.carrier_invoices.records import VarianceBearer
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.carrier_invoices import InvoiceFault
@@ -52,6 +55,18 @@ from mor.payments.flow import Paying, pay
 from mor.psp.port import CaptureMode, StatusMode
 from tests.budget import Profile, examples
 from tests.flow import reach
+from tests.flow.cancel_actions import (
+    AFTER,
+    ASKERS,
+    CRASHED,
+    After,
+    Cancellable,
+    ask,
+    follow,
+    not_asked,
+    silent_labels,
+)
+from tests.flow.cancel_checks import check_cancellations, check_cancelled_drained
 from tests.flow.carrier_invoice_actions import (
     CUTS,
     PRICES,
@@ -93,10 +108,11 @@ from tests.run_clock import RUN_START, check_moments
 
 
 T0 = RUN_START
-# The two steps of this flow: the others are the shipment fuzzer's to crash.
+# The steps of this flow: the others are the shipment fuzzer's to crash.
 STEPS = (
     ConsumerName.CARRIER_INVOICE_DECODE,
     ConsumerName.CARRIER_INVOICE_LINE_MATCH,
+    ConsumerName.SHIPMENT_CANCEL_REFUND,
 )
 # `compensable` twice: its extra labels are billed too.
 GUARDS = (
@@ -117,6 +133,8 @@ MILESTONES = (
     "crash in carrier_invoice_line_match",
     "met again: carrier_invoice_decode",
     "met again: carrier_invoice_line_match",
+    "crash in shipment_cancel_refund",
+    "met again: shipment_cancel_refund",
 )
 TALLY: Counter[str] = Counter()
 
@@ -156,6 +174,7 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
         self.worker: Connection = self.run(connect(TEST_URL))
         self.account_id: CarrierAccountId | None = None
         self.base = ""
+        self.cancels = False
         self.bills: list[Uploaded] = []  # what the carrier cut, sent or not
         self.uploaded: list[Uploaded] = []
         self.met: set[str] = set()
@@ -186,6 +205,7 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
             max_size=3,
         ),
         uploaded=strategies.booleans(),
+        cancels=strategies.sampled_from((False, False, True)),
     )
     def billed_labels(
         self,
@@ -193,10 +213,12 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
         guard: DuplicateGuard,
         orders: list[_Order],
         uploaded: bool,
+        cancels: bool,
     ) -> None:
         """`uploaded`: the first bills are read before anything else happens, so a
-        label not ours yet comes after its line."""
+        label not ours yet comes after its line. `cancels`: orders may be cancelled."""
         self.rng = rng
+        self.cancels = cancels
         self.base = account_base(guard)
 
         async def step() -> None:
@@ -390,6 +412,37 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
         self.met.add("a line of no rate")
         self.run(self._upload([bill_in_won("KR1", tracking_number, self.now)]))
 
+    @precondition(lambda self: self.run(self._to_cancel()) != [])
+    @rule(
+        data=strategies.data(),
+        actor=strategies.sampled_from(ASKERS),
+        after=strategies.sampled_from(AFTER),
+    )
+    def an_order_is_cancelled(
+        self, data: strategies.DataObject, actor: Actor, after: After
+    ) -> None:
+        """Its label billed or not. `after`: what the worker does next."""
+        order = data.draw(strategies.sampled_from(self.run(self._to_cancel())))
+        self.run(self._cancel(order, actor, after))
+
+    @precondition(lambda self: self.run(self._silent()) != [])
+    @rule(data=strategies.data(), looked=strategies.booleans())
+    def an_order_is_cancelled_too_late(
+        self, data: strategies.DataObject, looked: bool
+    ) -> None:
+        """Its lines wait for the carrier's answer, and then clear as ever."""
+        order = data.draw(strategies.sampled_from(self.run(self._silent())))
+
+        async def step() -> None:
+            scanned = await self.control.post(
+                f"{self.base}/events/release",
+                json={"tracking_number": order.tracking_number},
+            )
+            assert scanned.status_code == 200, scanned.text
+            await self._cancel(order, ASKERS[0], "looked" if looked else "nothing")
+
+        self.run(step())
+
     @rule(minutes=strategies.sampled_from((0, 1, 5, 60, 24 * 60)))
     def clock_moves(self, minutes: int) -> None:
         self.now += timedelta(minutes=minutes)
@@ -407,11 +460,24 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
     @invariant()
     def the_ledger_says_what_the_rows_do(self) -> None:
         self.run(check_carrier_invoices(self.worker))
+        self.run(check_cancellations(self.worker))
 
     # --- helpers ---------------------------------------------------------
 
     async def _catch_up(self) -> None:
         await catch_up(self.worker, self.http, self.now, self.rng)
+
+    async def _to_cancel(self) -> list[Cancellable]:
+        return await not_asked(self.worker) if self.cancels else []
+
+    async def _silent(self) -> list[Cancellable]:
+        return await silent_labels(self.worker) if self.cancels else []
+
+    async def _cancel(self, order: Cancellable, actor: Actor, after: After) -> None:
+        async with await connect(TEST_URL) as conn:
+            await ask(conn, order.id, actor, self.now, self.rng)
+        if await follow(self.worker, self.http, after, self.now, self.rng):
+            self.met.add(CRASHED)
 
     async def _cut(self, faults: tuple[InvoiceFault, ...]) -> list[Uploaded]:
         made = await cut_bills(self.control, self.base, faults)
@@ -468,6 +534,7 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
         await check_drained(self.worker)
         await check_carrier_invoices(self.worker)
         await check_invoices_drained(self.worker, self.uploaded)
+        await check_cancelled_drained(self.worker)
         # A person takes the rest, and every line is explained.
         for line in await open_lines(self.worker):
             assert await take_as_ours(self.control, line) == "taken as ours", line

@@ -24,7 +24,6 @@ from mor.ids import CorrectionNumber, ShipmentId
 from mor.shipments.correction_store import insert_correction, shipment_corrections
 from mor.shipments.polling import poll_after_correction, polled_after_correction
 from mor.shipments.records import (
-    BookingState,
     CarrierTarget,
     Change,
     Correction,
@@ -39,6 +38,7 @@ from mor.shipments.records import (
     StatedTarget,
     Target,
     TrackingStatus,
+    label_of,
 )
 from mor.shipments.store import lock_shipment, return_window_days, shipment_events
 from mor.shipments.tracking import (
@@ -137,16 +137,8 @@ def _refused(
     in_force: frozenset[EventInForce],
     now: datetime,
 ) -> NotCorrectableReason | None:
-    match shipment.booking_state:
-        case BookingState.LABELLED:
-            pass
-        case (
-            BookingState.BOOKING
-            | BookingState.DEDUPLICATING
-            | BookingState.LABEL_FAILED
-            | BookingState.NEEDS_PERSON
-        ):
-            return "not_labelled"
+    if label_of(shipment) is None:
+        return "not_labelled"
     counted: set[Target] = set()
     for event in in_force:
         counted.add(target_of(event))

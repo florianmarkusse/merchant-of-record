@@ -40,9 +40,9 @@ from mor.ids import (
 from mor.markets.records import MarketSet
 from mor.markets.store import load_market
 from mor.merchants.classifications import classify
-from mor.merchants.records import KybState
+from mor.merchants.records import KeyEnv, KybState
 from mor.merchants.ship_from import set_ship_from
-from mor.merchants.store import create_merchant, set_kyb_state
+from mor.merchants.store import create_api_key, create_merchant, set_kyb_state
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import drain_once, find_candidates, run_one
@@ -377,13 +377,17 @@ async def approve_at_the_psp(setup: Setup) -> None:
 
 
 async def drain_all_but_invoices(setup: Setup) -> None:
-    """The worker, holding back the invoice: the moments between payment
-    and invoice, made to last."""
+    """The moments between payment and invoice, made to last."""
+    await drain_all_but(setup, ConsumerName.INVOICE_ISSUE)
+
+
+async def drain_all_but(setup: Setup, held_back: ConsumerName) -> None:
+    """The worker, at the clock's moment, holding back one consumer."""
     async with await connect(setup.url) as worker:
         for _ in range(50):
             ran = False
             for candidate in await find_candidates(worker, setup.clock[0], 50):
-                if candidate.consumer == ConsumerName.INVOICE_ISSUE:
+                if candidate.consumer == held_back:
                     continue
                 result = await run_one(
                     worker, setup.wired.http, ENV, candidate, setup.clock[0], setup.rng
@@ -392,3 +396,29 @@ async def drain_all_but_invoices(setup: Setup) -> None:
                 ran = True
             if not ran:
                 return
+
+
+async def merchant_auth(setup: Setup) -> dict[str, str]:
+    """The headers of the shop's merchant at our API."""
+    async with await connect(setup.url) as conn, transaction(conn):
+        key = await create_api_key(
+            conn, setup.shop.merchant_id, KeyEnv.TEST, NOW, setup.rng
+        )
+    return {"authorization": f"Bearer {key.text}"}
+
+
+async def stranger_auth(setup: Setup) -> dict[str, str]:
+    """Of another merchant."""
+    async with await connect(setup.url) as conn, transaction(conn):
+        other = await create_merchant(
+            conn,
+            "Other Shop Co.",
+            "Other Shop",
+            CountryCode("TH"),
+            100,
+            ACTOR,
+            NOW,
+            setup.rng,
+        )
+        key = await create_api_key(conn, other.id, KeyEnv.TEST, NOW, setup.rng)
+    return {"authorization": f"Bearer {key.text}"}

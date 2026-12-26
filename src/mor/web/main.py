@@ -102,6 +102,11 @@ def make_app(
     async def api_get_order_label(request: Request) -> Response:
         return await api.get_order_label(request, settings, open_connection)
 
+    async def api_cancel_order(request: Request) -> Response:
+        return await api.cancel_order(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
     async def api_create_refund(request: Request) -> Response:
         return await api.create_refund(
             request, settings, open_connection, clock(), make_rng()
@@ -146,6 +151,14 @@ def make_app(
 
     async def order_page(request: Request) -> Response:
         return await order_pages.order_page(request, settings, open_connection)
+
+    async def order_cancel_page(request: Request) -> Response:
+        return await order_pages.cancel_page(request, settings, open_connection)
+
+    async def order_cancel(request: Request) -> Response:
+        return await order_pages.post_cancel(
+            request, settings, open_connection, clock(), make_rng()
+        )
 
     async def order_status(request: Request) -> Response:
         return await order_pages.order_status_route(request, settings, open_connection)
@@ -289,6 +302,11 @@ def make_app(
     async def staff_preview_correction(request: Request) -> Response:
         return await staff_shipment.preview(request, url, open_connection, clock())
 
+    async def staff_cancel_shipment(request: Request) -> Response:
+        return await staff_shipment.post_cancel(
+            request, url, open_connection, clock(), make_rng()
+        )
+
     async def staff_correct_shipment(request: Request) -> Response:
         return await staff_shipment.post_correction(
             request, url, open_connection, clock(), make_rng()
@@ -317,6 +335,7 @@ def make_app(
         Route("/v1/estimates", api_create_estimate, methods=["POST"]),
         Route("/v1/orders/{order_id}", api_get_order, methods=["GET"]),
         Route("/v1/orders/{order_id}/label", api_get_order_label, methods=["GET"]),
+        Route("/v1/orders/{order_id}/cancel", api_cancel_order, methods=["POST"]),
         Route("/v1/refunds", api_create_refund, methods=["POST"]),
         Route("/v1/refunds/{refund_id}", api_get_refund, methods=["GET"]),
         Route("/v1/merchant", api_get_merchant, methods=["GET"]),
@@ -331,6 +350,8 @@ def make_app(
         # The buyer's order page and invoice: its token is the bearer secret.
         Route("/o/{token}", order_page, methods=["GET"]),
         Route("/o/{token}/status", order_status, methods=["GET"]),
+        Route("/o/{token}/cancel", order_cancel_page, methods=["GET"]),
+        Route("/o/{token}/cancel", order_cancel, methods=["POST"]),
         Route("/o/{token}/invoice", invoice_page, methods=["GET"]),
         Route("/o/{token}/invoice.pdf", invoice_pdf, methods=["GET"]),
         # The PDF first: the page's path would take its name too.
@@ -408,6 +429,11 @@ def make_app(
                 Route(
                     "/staff/shipments/{shipment_id}/correct",
                     staff_correct_shipment,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/shipments/{shipment_id}/cancel",
+                    staff_cancel_shipment,
                     methods=["POST"],
                 ),
                 Route(

@@ -35,6 +35,7 @@ import mor.refunds.requests
 import mor.settlement.fetch
 import mor.settlement.refund_lines
 import mor.settlement.store
+import mor.shipments.cancelling
 import mor.shipments.flow
 import mor.shipments.inbound
 import mor.shipments.polling
@@ -86,6 +87,9 @@ from mor.messaging.facts import (
     SettlementLineReceivedV1,
     SettlementPayoutReportedV1,
     ShipmentBookingRetriedV1,
+    ShipmentCancelledV1,
+    ShipmentCancelRefusedV1,
+    ShipmentCancelWantedV1,
     ShipmentCreatedV1,
     ShipmentEventsWantedV1,
     ShipmentLabelBookedV1,
@@ -104,7 +108,7 @@ from mor.orders.store import lock_order
 from mor.payments.attempts import lock_attempt
 from mor.refunds.store import lock_refund, refund_order
 from mor.settlement.store import AlreadyBooked, PendingFor, PendingRefund, Unmatched
-from mor.shipments.store import lock_shipment
+from mor.shipments.store import lock_shipment, read_shipment
 
 
 async def run_effect(
@@ -218,6 +222,14 @@ async def run_effect(
                 prepare=mor.shipments.flow.prepare_book,
                 call=mor.shipments.flow.call_carrier,
                 complete=mor.shipments.flow.complete_book,
+            )
+        case ConsumerName.CARRIER_CANCEL:
+            return await run_steps(
+                run,
+                expect(fact, ShipmentCancelWantedV1).shipment_id,
+                prepare=mor.shipments.cancelling.prepare_cancel,
+                call=mor.shipments.cancelling.call_cancel,
+                complete=mor.shipments.cancelling.complete_cancel,
             )
         case ConsumerName.CARRIER_POLL:
             if not isinstance(fact, ShipmentPollDueV1 | ShipmentEventsWantedV1):
@@ -465,6 +477,17 @@ async def run_local(
             shipment_id = expect(fact, ShipmentLabelBookedV1).shipment_id
             shipment = await lock_shipment(conn, shipment_id)
             return await mor.shipments.polling.start_tracking(conn, shipment, now, rng)
+        case ConsumerName.SHIPMENT_CANCEL_REFUND:
+            cancelled = expect(fact, ShipmentCancelledV1)
+            whole_order = await lock_order(conn, cancelled.order_id)
+            assert whole_order is not None, f"no order {cancelled.order_id}"
+            # Not locked: it stays cancelled, and no step of its booking or its
+            # invoices changes what this reads.
+            ended = await read_shipment(conn, cancelled.shipment_id)
+            assert ended is not None, f"no shipment {cancelled.shipment_id}"
+            return await mor.refunds.requests.refund_cancelled(
+                conn, whole_order, ended, now, rng
+            )
         case ConsumerName.REFUND_SECOND_CAPTURE:
             again = expect(fact, PaymentCapturedAgainV1)
             attempt = await lock_attempt(conn, again.payment_attempt_id)
@@ -505,7 +528,11 @@ async def run_local(
             # through its tracking number (none: it stays in suspense, and
             # nothing is locked).
             if not isinstance(
-                fact, CarrierInvoiceLineReceivedV1 | ShipmentLabelBookedV1
+                fact,
+                CarrierInvoiceLineReceivedV1
+                | ShipmentLabelBookedV1
+                | ShipmentCancelledV1
+                | ShipmentCancelRefusedV1,
             ):
                 raise WrongFact(expected="carrier_invoice_line_match", actual=fact)
             match fact:
@@ -516,7 +543,11 @@ async def run_local(
                     if billed is None:
                         return Stale()
                     shipment_id = billed
-                case ShipmentLabelBookedV1(shipment_id=shipment_id):
+                case (
+                    ShipmentLabelBookedV1(shipment_id=shipment_id)
+                    | ShipmentCancelledV1(shipment_id=shipment_id)
+                    | ShipmentCancelRefusedV1(shipment_id=shipment_id)
+                ):
                     pass
             shipment = await lock_shipment(conn, shipment_id)
             return await mor.carrier_invoices.matching.match_shipment(

@@ -38,7 +38,9 @@ from mor.messaging.guard import VendorRequestState
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.shipments.records import (
+    WITH_LABEL,
     BookingState,
+    CancellationState,
     CarrierOperation,
     DocumentKind,
     LockedShipment,
@@ -320,8 +322,8 @@ async def set_booking(
     export_declaration_no: ExportDeclarationNo | None = None,
     carrier_account_id: CarrierAccountId | None = None,
 ) -> None:
-    """The booking state, with what goes with it. The numbers and the
-    account stay as they are unless given."""
+    """The booking state, with what goes with it: a failure and a detail are of
+    this state alone. The numbers and the account stay as they are unless given."""
     await conn.execute(
         """
         UPDATE shipment
@@ -413,9 +415,9 @@ async def labelled_shipments(conn: Connection) -> list[ShipmentId]:
     """Every shipment a carrier may have said something about."""
     async with conn.cursor(row_factory=class_row(_LabelledShipment)) as cur:
         await cur.execute(
-            "SELECT id FROM shipment WHERE booking_state = %(labelled)s"
-            " ORDER BY created_at, id",
-            {"labelled": BookingState.LABELLED},
+            "SELECT id FROM shipment WHERE booking_state = ANY(%(with_label)s)"
+            " AND tracking_number IS NOT NULL ORDER BY created_at, id",
+            {"with_label": list(WITH_LABEL)},
         )
         rows = await cur.fetchall()
     found: list[ShipmentId] = []
@@ -603,7 +605,8 @@ async def merchant_document(
     conn: Connection, merchant_id: MerchantId, order_id: OrderId, kind: DocumentKind
 ) -> Document | None:
     """The document of a merchant's own order's shipment; another
-    merchant's reads as none."""
+    merchant's reads as none, as does one of a label that is cancelled or to be:
+    no parcel may leave with it."""
     async with conn.cursor(row_factory=class_row(Document)) as cur:
         await cur.execute(
             """
@@ -613,9 +616,14 @@ async def merchant_document(
             JOIN order_ o ON o.id = s.order_id
             WHERE o.id = %(order_id)s AND o.merchant_id = %(merchant_id)s AND s.sequence
                 = 0
-              AND d.kind = %(kind)s
+              AND d.kind = %(kind)s AND s.booking_state = %(labelled)s
             """,
-            {"order_id": order_id, "merchant_id": merchant_id, "kind": kind},
+            {
+                "order_id": order_id,
+                "merchant_id": merchant_id,
+                "kind": kind,
+                "labelled": BookingState.LABELLED,
+            },
         )
         return await cur.fetchone()
 
@@ -648,6 +656,25 @@ async def latest_request(
             {"shipment_id": shipment_id, "operation": operation},
         )
         return await cur.fetchone()
+
+
+async def refused_to_cancel(
+    conn: Connection, shipment_id: ShipmentId, tracking_number: TrackingNumber
+) -> bool:
+    """Whether the carrier said it has the parcel under this label."""
+    return await has_row(
+        conn,
+        """
+        SELECT 1 FROM carrier_request
+        WHERE shipment_id = %(shipment)s AND target_tracking_number = %(number)s
+          AND state = %(refused)s
+        """,
+        {
+            "shipment": shipment_id,
+            "number": tracking_number,
+            "refused": VendorRequestState.REFUSED,
+        },
+    )
 
 
 async def new_request(
@@ -744,19 +771,22 @@ class ShipmentSummary:
     tracking_status: TrackingStatus
     polling_state: PollingState
     tracking_number: TrackingNumber | None
+    cancellation: CancellationState | None  # none: nobody asked
+    waits_for_person: bool
     book_requests: int
     updated_at: datetime
 
 
 async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary]:
     """The newest shipments first, and every one waiting on a person
-    whatever its age."""
+    whatever its age: a cancelled one that travels all the same among them."""
     async with conn.cursor(row_factory=class_row(ShipmentSummary)) as cur:
         await cur.execute(
             """
             SELECT s.id, s.order_id, m.display_name AS merchant_name, s.carrier,
                    s.service, s.incoterm, s.booking_state, s.failure, s.detail,
                    s.tracking_status, s.polling_state, s.tracking_number,
+                   c.state AS cancellation, w.waits_for_person,
                    (SELECT count(*) FROM carrier_request r
                     WHERE r.shipment_id = s.id AND r.operation = 'book')::int
                      AS book_requests,
@@ -764,13 +794,19 @@ async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary
             FROM shipment s
             JOIN order_ o ON o.id = s.order_id
             JOIN merchant m ON m.id = o.merchant_id
-            WHERE s.booking_state IN ('label_failed', 'needs_person')
-               OR s.polling_state = 'stopped'
+            LEFT JOIN shipment_cancellation c ON c.shipment_id = s.id
+            CROSS JOIN LATERAL (
+              SELECT s.booking_state IN ('label_failed', 'needs_person')
+                     OR s.polling_state = 'stopped'
+                     OR coalesce(c.state = 'by_hand', false)
+                     OR (s.booking_state = 'cancelled'
+                         AND s.tracking_status NOT IN ('none', 'returned'))
+                       AS waits_for_person
+            ) w
+            WHERE w.waits_for_person
                OR s.id IN (SELECT id FROM shipment
                            ORDER BY created_at DESC, id DESC LIMIT %(limit)s)
-            ORDER BY (s.booking_state IN ('label_failed', 'needs_person')
-                      OR s.polling_state = 'stopped') DESC,
-                     s.created_at DESC, s.id DESC
+            ORDER BY w.waits_for_person DESC, s.created_at DESC, s.id DESC
             """,
             {"limit": limit},
         )

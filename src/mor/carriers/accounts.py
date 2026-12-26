@@ -10,6 +10,7 @@ from psycopg.rows import class_row
 
 from mor.carriers.records import (
     CarrierAccount,
+    CarrierCancelMode,
     CarrierProvider,
     CarrierTrackingMode,
     PriceExpiry,
@@ -31,6 +32,7 @@ class _AccountRow:
     price_valid_for_s: int
     price_expiry: PriceExpiry
     book_guard: DuplicateGuard
+    cancel_mode: CarrierCancelMode
     tracking_mode: CarrierTrackingMode
     poll_interval_s: int
     webhook_secret: str
@@ -47,6 +49,7 @@ def _account(row: _AccountRow) -> CarrierAccount:
         price_valid_for=timedelta(seconds=row.price_valid_for_s),
         price_expiry=row.price_expiry,
         book_guard=row.book_guard,
+        cancel_mode=row.cancel_mode,
         tracking_mode=row.tracking_mode,
         poll_interval=timedelta(seconds=row.poll_interval_s),
         webhook_secret=row.webhook_secret,
@@ -65,6 +68,7 @@ async def create_carrier_account(
     now: datetime,
     rng: random.Random,
     book_guard: DuplicateGuard = DuplicateGuard.VENDOR_CONSTRAINT,
+    cancel_mode: CarrierCancelMode = CarrierCancelMode.API,
     tracking_mode: CarrierTrackingMode = CarrierTrackingMode.POLL,
     poll_interval: timedelta = timedelta(minutes=5),
     webhook_secret: str = "",
@@ -76,11 +80,11 @@ async def create_carrier_account(
         """
         INSERT INTO carrier_account
           (id, carrier, provider, kind, base_url, timeout_ms, price_valid_for_s,
-           price_expiry, book_guard, tracking_mode, poll_interval_s,
+           price_expiry, book_guard, cancel_mode, tracking_mode, poll_interval_s,
            webhook_secret)
         VALUES (%(id)s, %(carrier)s, %(provider)s, %(kind)s, %(base_url)s,
             %(timeout_ms)s, %(price_valid_for_s)s, %(price_expiry)s, %(book_guard)s,
-            %(tracking_mode)s, %(poll_interval_s)s, %(webhook_secret)s)
+            %(cancel_mode)s, %(tracking_mode)s, %(poll_interval_s)s, %(webhook_secret)s)
         """,
         {
             "id": account_id,
@@ -92,6 +96,7 @@ async def create_carrier_account(
             "price_valid_for_s": int(price_valid_for.total_seconds()),
             "price_expiry": price_expiry,
             "book_guard": book_guard,
+            "cancel_mode": cancel_mode,
             "tracking_mode": tracking_mode,
             "poll_interval_s": int(poll_interval.total_seconds()),
             "webhook_secret": webhook_secret,
@@ -102,7 +107,7 @@ async def create_carrier_account(
 
 _ACCOUNT_COLUMNS = """
 id, carrier, provider, kind, base_url, timeout_ms, price_valid_for_s,
-price_expiry, book_guard, tracking_mode, poll_interval_s, webhook_secret
+price_expiry, book_guard, cancel_mode, tracking_mode, poll_interval_s, webhook_secret
 """
 
 

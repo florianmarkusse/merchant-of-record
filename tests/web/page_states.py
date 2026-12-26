@@ -71,7 +71,7 @@ from tests.refunds.support import (
     script_refund_fault,
     tries_seen,
 )
-from tests.shipments.support import CARRIER, fat_body, shipment_of_session
+from tests.shipments.support import CARRIER, fat_body, fault, shipment_of_session
 
 
 WIRING = Wiring(
@@ -556,9 +556,9 @@ async def _carrier_invoices(setup: Setup) -> list[PageState]:
             headers=SAME_SITE,
         )
 
-    for fault in ("wrong_total", "changed_content"):
+    for planted in ("wrong_total", "changed_content"):
         cut = await setup.wired.control.post(
-            f"{CARRIER_BASE}/invoices", json={"faults": [fault]}
+            f"{CARRIER_BASE}/invoices", json={"faults": [planted]}
         )
         assert cut.status_code == 201, cut.text
         for bill in cut.json()["invoices"]:
@@ -750,6 +750,84 @@ async def _refund_pages(setup: Setup) -> list[PageState]:
     return pages
 
 
+async def _cancelled_pages(setup: Setup) -> list[PageState]:
+    """An order of its own, by the carrier with an account: cancelled by its buyer,
+    and one asked for too late."""
+    pages: list[PageState] = []
+    for in_time in (True, False):
+        asking = await _new_session(setup, HsCode("610910"))
+        assert (await _send_address(asking, SG_ADDRESS)).status_code == 303
+        await drain(asking)
+        order_of = replace(asking, option="live:exp")
+        await approve_at_the_psp(order_of)
+        await drain(order_of)
+        async with await connect(setup.url) as conn:
+            order = await order_by_session(conn, order_of.session_id)
+        assert order is not None
+        url = f"/o/{order.buyer_token}"
+        shipment = await shipment_of_session(order_of)
+        staff = f"/staff/shipments/{shipment_public_id(shipment.id)}"
+        if in_time:
+            pages.append(
+                await _open(
+                    setup,
+                    "/o/{token}/cancel",
+                    "asked",
+                    "Cancel your order?",
+                    f"{url}/cancel",
+                )
+            )
+        else:
+            released = await setup.wired.control.post(
+                f"{CARRIER_BASE}/events/release",
+                json={"tracking_number": shipment.tracking_number},
+            )
+            assert released.status_code == 200, released.text
+        if in_time:
+            await fault(setup, "undecodable", "cancel")
+        sent = await setup.wired.control.post(
+            f"http://mor{url}/cancel", headers=SAME_SITE
+        )
+        assert sent.status_code == 303, sent.text
+        if in_time:
+            pages.append(
+                await _open(
+                    setup, "/o/{token}", "being cancelled", "being cancelled.", url
+                )
+            )
+        await drain(order_of)
+        if in_time:
+            pages.append(
+                await _open(
+                    setup,
+                    "/staff/shipments/{shipment_id}",
+                    "a person asks the carrier",
+                    "The carrier cancelled it",
+                    staff,
+                )
+            )
+            told = await setup.wired.control.post(
+                f"http://mor{staff}/cancel",
+                data={"step": "cancelled"},
+                headers=SAME_SITE,
+            )
+            assert told.status_code == 303, told.text
+            await drain(order_of)
+        state = "cancelled" if in_time else "too late to cancel"
+        said = "Nothing more is sent" if in_time else "It was too late to cancel"
+        pages.append(await _open(setup, "/o/{token}", state, said, url))
+        pages.append(
+            await _open(
+                setup,
+                "/staff/shipments/{shipment_id}",
+                state,
+                "The order is cancelled" if in_time else "Not cancelled: the carrier",
+                staff,
+            )
+        )
+    return pages
+
+
 async def page_states(setup: Setup) -> list[PageState]:
     pages = [
         await _open(setup, "/staff/refunds", "none", "No refunds yet", "/staff/refunds")
@@ -761,6 +839,7 @@ async def page_states(setup: Setup) -> list[PageState]:
     pages.extend(await _shop_pages(paid))
     pages.extend(await _quote_pages(paid))
     pages.extend(await _refund_pages(paid))
+    pages.extend(await _cancelled_pages(paid))
     # Once the session would have ended, its link no longer leads to the order.
     paid.clock[0] += SESSION_LIFETIME
     pages.append(await _checkout(paid, "paid", "Thank you, your order is paid"))

@@ -56,7 +56,12 @@ from mor.shipments.flow import (
     book_again,
 )
 from mor.shipments.polling import PolledAgain, PollingNotStopped, poll_again
-from mor.shipments.records import BookingState, PollingState
+from mor.shipments.records import (
+    BookingState,
+    CancellationState,
+    PollingState,
+    TrackingStatus,
+)
 from mor.shipments.store import (
     CarrierDates,
     ShipmentSummary,
@@ -142,6 +147,8 @@ def _not_retryable(reason: NotRetryableReason) -> str:
     match reason:
         case "not_stuck":
             return "it is booking or booked already"
+        case "cancel_asked":
+            return "its order is to be cancelled"
         case "ship_from_elsewhere":
             return (
                 "its ship-from is not where its service leaves from; book it"
@@ -152,6 +159,11 @@ def _not_retryable(reason: NotRetryableReason) -> str:
 
 
 def _action(shipment: ShipmentSummary) -> Html | None:
+    if shipment.cancellation == CancellationState.BY_HAND:
+        return a(
+            {"href": f"{PAGE}/{shipment_public_id(shipment.id)}#cancelling"},
+            "Say what the carrier answered",
+        )
     match shipment.booking_state:
         case BookingState.LABEL_FAILED | BookingState.NEEDS_PERSON:
             return form(
@@ -161,9 +173,11 @@ def _action(shipment: ShipmentSummary) -> Html | None:
                 },
                 button({"type": "submit"}, "Book again"),
             )
-        case BookingState.BOOKING | BookingState.DEDUPLICATING:
+        case (
+            BookingState.BOOKING | BookingState.DEDUPLICATING | BookingState.CANCELLING
+        ):
             return None
-        case BookingState.LABELLED:
+        case BookingState.LABELLED | BookingState.CANCELLED:
             pass
     match shipment.polling_state:
         case PollingState.STOPPED:
@@ -186,6 +200,14 @@ def _why(shipment: ShipmentSummary) -> str:
         parts.append(shipment.detail)
     if shipment.polling_state == PollingState.STOPPED:
         parts.append("no news from the carrier for long, no longer polled")
+    if shipment.cancellation == CancellationState.BY_HAND:
+        parts.append("to be cancelled: ask the carrier")
+    if (
+        shipment.booking_state == BookingState.CANCELLED
+        and shipment.tracking_status != TrackingStatus.NONE
+        and shipment.waits_for_person
+    ):
+        parts.append("the carrier has the parcel though its label is cancelled")
     return ": ".join(parts)
 
 

@@ -35,13 +35,13 @@ from mor.shipments.corrections import Outcome, outcome_of
 from mor.shipments.history import RecordedEvent, recorded_events, stored_bodies
 from mor.shipments.polling import poll_after_correction
 from mor.shipments.records import (
-    BookingState,
     Correction,
     LockedShipment,
     Reading,
     RuleRun,
     Shipment,
     ShipmentEvent,
+    label_of,
 )
 from mor.shipments.store import lock_shipment, shipment_events
 from mor.shipments.tracking import events_in_force, move_tracking
@@ -145,9 +145,9 @@ def _as_read(
 async def rule_outcome(
     conn: Connection, shipment: Shipment
 ) -> Changes | Unchanged | Unreadable:
-    """What the rule as it is now changes of a labelled shipment. Writes nothing
+    """What the rule as it is now changes of a shipment with a label. Writes nothing
     and locks nothing: `run_rule` decides again."""
-    assert shipment.booking_state == BookingState.LABELLED  # and it stays so
+    assert label_of(shipment) is not None  # and it stays its own
     recorded = await recorded_events(conn, shipment.id)
     readings = await _read_again(conn, shipment, recorded)
     if isinstance(readings, Unreadable):

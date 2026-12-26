@@ -39,6 +39,8 @@ class ConsumerName(StrEnum):
     SHIPMENT_EVENT_APPLY = "shipment_event_apply"
     SHIPMENT_TRACKING_START = "shipment_tracking_start"
     CARRIER_POLL = "carrier_poll"
+    CARRIER_CANCEL = "carrier_cancel"
+    SHIPMENT_CANCEL_REFUND = "shipment_cancel_refund"
     CARRIER_INVOICE_DECODE = "carrier_invoice_decode"
     CARRIER_INVOICE_LINE_MATCH = "carrier_invoice_line_match"
     REFUND_SECOND_CAPTURE = "refund_second_capture"
@@ -72,6 +74,7 @@ type LocalConsumer = Literal[
     ConsumerName.CARRIER_EVENT_MATCH,
     ConsumerName.SHIPMENT_EVENT_APPLY,
     ConsumerName.SHIPMENT_TRACKING_START,
+    ConsumerName.SHIPMENT_CANCEL_REFUND,
     ConsumerName.CARRIER_INVOICE_DECODE,
     ConsumerName.CARRIER_INVOICE_LINE_MATCH,
     ConsumerName.REFUND_SECOND_CAPTURE,
@@ -90,6 +93,7 @@ type EffectConsumer = Literal[
     ConsumerName.BANK_STATEMENT_FETCH,
     ConsumerName.CARRIER_BOOK,
     ConsumerName.CARRIER_POLL,
+    ConsumerName.CARRIER_CANCEL,
     ConsumerName.PSP_REFUND_CREATE,
     ConsumerName.PSP_REFUND_POLL,
 ]
@@ -237,6 +241,17 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
                 ConsumerName.SHIPMENT_TRACKING_START,
                 ConsumerName.CARRIER_INVOICE_LINE_MATCH,
             )
+        # Cancelling an order (docs/design-refunds.md §7). A bill's line for its
+        # label waits for the carrier's answer, whichever it is.
+        case MessageType.SHIPMENT_CANCEL_WANTED:
+            return (ConsumerName.CARRIER_CANCEL,)
+        case MessageType.SHIPMENT_CANCELLED:
+            return (
+                ConsumerName.SHIPMENT_CANCEL_REFUND,
+                ConsumerName.CARRIER_INVOICE_LINE_MATCH,
+            )
+        case MessageType.SHIPMENT_CANCEL_REFUSED:
+            return (ConsumerName.CARRIER_INVOICE_LINE_MATCH,)
         case MessageType.SHIPMENT_POLL_DUE | MessageType.SHIPMENT_EVENTS_WANTED:
             return (ConsumerName.CARRIER_POLL,)
         case MessageType.CARRIER_EVENT_RECEIVED:
@@ -309,6 +324,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.CARRIER_EVENT_MATCH
             | ConsumerName.SHIPMENT_EVENT_APPLY
             | ConsumerName.SHIPMENT_TRACKING_START
+            | ConsumerName.SHIPMENT_CANCEL_REFUND
             | ConsumerName.CARRIER_INVOICE_DECODE
             | ConsumerName.CARRIER_INVOICE_LINE_MATCH
             | ConsumerName.REFUND_SECOND_CAPTURE
@@ -328,6 +344,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.BANK_STATEMENT_FETCH
             | ConsumerName.CARRIER_BOOK
             | ConsumerName.CARRIER_POLL
+            | ConsumerName.CARRIER_CANCEL
             | ConsumerName.PSP_REFUND_CREATE
             | ConsumerName.PSP_REFUND_POLL
         ):

@@ -15,6 +15,16 @@ a line matched to a shipment, for each group it bills:
     Cr carrier_suspense:{carrier}           what was billed
   In one currency the two `fx_position` lines are left out.
 
+a line's clearing undone, as its label was cancelled after all, for each group: the
+reverse, so that what we held can go back to the buyer
+  currency we held it in:
+    Dr fx_position                          what we held
+    Cr shipping_payable or duties_payable   the same
+  the invoice's currency:
+    Dr carrier_variance:{carrier}           what we held, converted
+    Cr fx_position                          the same
+  In one currency the two `fx_position` lines are left out.
+
 a line that is nobody's, taken as ours, under the key its match would have had:
   Dr carrier_variance:{carrier}   what was billed
   Cr carrier_suspense:{carrier}   the same
@@ -31,11 +41,13 @@ a difference the merchant bears (a credit the other way):
 """
 
 import random
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 
 from mor.audit import Actor
 from mor.carrier_invoices.attribution import PassedOn
-from mor.carrier_invoices.clearing import GroupOutcome, HeldGroup
+from mor.carrier_invoices.clearing import GroupOutcome, HeldChargeGroup
 from mor.carriers.port import CarrierInvoice, ChargeGroup
 from mor.ids import (
     CarrierAccountId,
@@ -44,6 +56,7 @@ from mor.ids import (
     CarrierInvoiceNo,
     JournalKey,
     MerchantId,
+    ShipmentId,
     VarianceCaseId,
 )
 from mor.ledger.account import (
@@ -120,9 +133,9 @@ def invoice_entry(
     )
 
 
-def held_account(held: HeldGroup, carrier: CarrierCode) -> Account:
+def held_account(group: HeldChargeGroup, carrier: CarrierCode) -> Account:
     """Where the capture booked it (`mor.orders.posting`)."""
-    match held.group:
+    match group:
         case ChargeGroup.CARRIAGE:
             return ShippingPayable(carrier)
         case ChargeGroup.DUTY_PAID_FEE | ChargeGroup.BORDER:
@@ -156,7 +169,7 @@ def line_entry(
         cleared = outcome.cleared
         if cleared is not None:
             held = cleared.held.amount
-            _post(lines, held_account(cleared.held, carrier), held)
+            _post(lines, held_account(cleared.held.group, carrier), held)
             if held.currency != currency:
                 _post(lines, FxPosition(), Money(-held.amount_minor, held.currency))
                 _post(lines, FxPosition(), cleared.converted)
@@ -172,6 +185,50 @@ def line_entry(
         line_key(line_id),
         f"line {line_no} of carrier invoice {vendor_invoice_no}",
         _invoice_day(invoiced_on),
+        actor,
+        lines,
+        now,
+        rng,
+    )
+
+
+@dataclass(frozen=True)
+class UndoneClearing:
+    group: HeldChargeGroup
+    held: Money
+    converted: Money  # in the invoice's currency
+
+
+def undone_entry(
+    shipment_id: ShipmentId,
+    carrier: CarrierCode,
+    undone: Sequence[UndoneClearing],
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> JournalEntry:
+    """Effective now: the bill was right to clear it until the label was cancelled."""
+    lines: list[Line] = []
+    for clearing in undone:
+        held = clearing.held
+        converted = clearing.converted
+        _post(
+            lines,
+            held_account(clearing.group, carrier),
+            Money(-held.amount_minor, held.currency),
+        )
+        if held.currency != converted.currency:
+            _post(lines, FxPosition(), held)
+            _post(
+                lines,
+                FxPosition(),
+                Money(-converted.amount_minor, converted.currency),
+            )
+        _post(lines, CarrierVariance(carrier), converted)
+    return build_entry(
+        JournalKey(f"carrier-undone:{shipment_id}"),
+        f"what was billed of cancelled shipment {shipment_id}",
+        now,
         actor,
         lines,
         now,

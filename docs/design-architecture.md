@@ -590,9 +590,10 @@ frozen, service taken from the quote, `carrier_request #1`) and emits
   `Unavailable` or `OutcomeUnknown` → the delivery stays unhandled with a
   later `not_before`; state stays `booking`.
 
-**Cancel and refund before pickup** are facts on the same shipment.
-`complete` applies the result to the state as it is then: a label that
-comes back for a cancelled shipment leads straight to the `cancel` call.
+**Cancel and refund before pickup** are facts on the same shipment
+(`design-refunds.md` §7). `complete` applies the result to the state as it is
+then: a label that comes back for an order being cancelled leads straight to
+the `cancel` call.
 Pickup is its own request and state.
 
 **Tracking.** Shipment status is a pure function of the whole set of

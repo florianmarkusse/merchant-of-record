@@ -251,6 +251,26 @@ def test_the_order_page_follows_the_parcel_to_its_delivery(
     assert watched.refused == [], watched.refused
 
 
+def test_the_buyer_cancels_the_order_and_gets_the_money_back(
+    smoke: Smoke, browser: Browser
+) -> None:
+    """The form's POST passes our own origin check in a real browser."""
+    watched = _open(browser, _checkout(smoke, "smoke-cancel"))
+    page = watched.page
+    _quote(page)
+    _pay(page, "Card")
+    _type_card(page, "4242424242424242")
+    _ends_on_the_order_page(watched)
+    _reload_until(page, "Tracking number:")
+
+    page.get_by_role("link", name="Cancel this order").click()
+    page.get_by_role("button", name="Cancel this order").click()
+    page.wait_for_url(re.compile(r"/o/[^/]+$"))
+    _reload_until(page, "Your order is cancelled and will not be sent.")
+    _reload_until(page, re.compile(r"^We (are refunding|refunded) "))
+    assert watched.refused == [], watched.refused
+
+
 def _reload_until(page: Page, text: str | re.Pattern[str]) -> None:
     """Neither the order page nor a staff page follows the worker by itself."""
     deadline = time.monotonic() + DECIDED_WITHIN_MS / 1000

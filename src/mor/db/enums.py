@@ -30,6 +30,7 @@ from mor.bank.port import BankProvider
 from mor.carrier_invoices.records import VarianceBearer, VarianceCause
 from mor.carriers.port import ChargeGroup, Incoterm, ShipmentEventKind
 from mor.carriers.records import (
+    CarrierCancelMode,
     CarrierProvider,
     CarrierTrackingMode,
     PriceExpiry,
@@ -98,6 +99,7 @@ from mor.settlement.records import (
 )
 from mor.shipments.records import (
     BookingState,
+    CancellationState,
     CarrierOperation,
     CorrectionAction,
     DocumentKind,
@@ -151,6 +153,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("carrier_price_part", PricePartKind),
     DatabaseEnum("checkout_session_state", SessionState),
     DatabaseEnum("consumer_name", ConsumerName, retired=ECHO_CONSUMERS),
+    DatabaseEnum("carrier_cancel_mode", CarrierCancelMode),
     DatabaseEnum("carrier_charge_group", ChargeGroup),
     DatabaseEnum("carrier_operation", CarrierOperation),
     DatabaseEnum("carrier_provider", CarrierProvider),
@@ -210,6 +213,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("settlement_line_type", LineType),
     DatabaseEnum("settlement_reconciliation", Reconciliation),
     DatabaseEnum("shipment_booking_state", BookingState),
+    DatabaseEnum("shipment_cancellation_state", CancellationState),
     DatabaseEnum("shipment_correction_action", CorrectionAction),
     DatabaseEnum("shipment_document_kind", DocumentKind),
     DatabaseEnum("shipment_event_kind", ShipmentEventKind),

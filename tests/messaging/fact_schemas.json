@@ -1383,6 +1383,78 @@
     },
     "$ref": "#/$defs/ShipmentBookingRetriedV1"
   },
+  "shipment_cancel_refused/v1": {
+    "$defs": {
+      "ShipmentCancelRefusedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "order_id"
+        ],
+        "title": "ShipmentCancelRefusedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShipmentCancelRefusedV1"
+  },
+  "shipment_cancel_wanted/v1": {
+    "$defs": {
+      "ShipmentCancelWantedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "order_id"
+        ],
+        "title": "ShipmentCancelWantedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShipmentCancelWantedV1"
+  },
+  "shipment_cancelled/v1": {
+    "$defs": {
+      "ShipmentCancelledV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shipment_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shipment_id",
+          "order_id"
+        ],
+        "title": "ShipmentCancelledV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShipmentCancelledV1"
+  },
   "shipment_created/v1": {
     "$defs": {
       "ShipmentCreatedV1": {

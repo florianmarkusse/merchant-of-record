@@ -34,6 +34,17 @@ class BookingState(StrEnum):
     DEDUPLICATING = "deduplicating"  # a resend may have made extra labels
     LABEL_FAILED = "label_failed"  # refused, by the carrier or before asking
     NEEDS_PERSON = "needs_person"  # no answer on `none`, and none found
+    CANCELLING = "cancelling"  # labelled, and the label is to be cancelled
+    CANCELLED = "cancelled"  # for good: its label if it had one, and the order
+
+
+class CancellationState(StrEnum):
+    """Matches `shipment_cancellation_state` (docs/design-refunds.md §7)."""
+
+    ASKED = "asked"  # waits for the booking's answer, or for the cancel's
+    BY_HAND = "by_hand"  # a person asks the carrier
+    CANCELLED = "cancelled"
+    TOO_LATE = "too_late"  # the carrier has the parcel
 
 
 class TrackingStatus(StrEnum):
@@ -170,6 +181,16 @@ class StatedEvent:
     received_at: datetime  # when it was stated
 
 
+@dataclass(frozen=True, kw_only=True)
+class Cancellation:
+    """That the order was to be cancelled: one per shipment, for good."""
+
+    state: CancellationState
+    asked_by: Actor
+    asked_at: datetime
+    ended_at: datetime | None
+
+
 type EventInForce = ShipmentEvent | StatedEvent
 
 
@@ -236,3 +257,26 @@ class Correction:
 # (docs/design-messaging.md §5). It says the row was locked when
 # read, not that the transaction holding the lock is still open.
 LockedShipment = NewType("LockedShipment", Shipment)
+
+# The states of a shipment that has, or had, a label of its own: what the carrier
+# says of the label is the shipment's, a scan of a cancelled one too.
+WITH_LABEL = (
+    BookingState.LABELLED,
+    BookingState.CANCELLING,
+    BookingState.CANCELLED,
+)
+
+
+def label_of(shipment: Shipment) -> TrackingNumber | None:
+    """The shipment's own label, cancelled or not. One it only means to keep, while
+    it sorts out extra ones, is not its own yet."""
+    match shipment.booking_state:
+        case BookingState.LABELLED | BookingState.CANCELLING | BookingState.CANCELLED:
+            return shipment.tracking_number
+        case (
+            BookingState.BOOKING
+            | BookingState.DEDUPLICATING
+            | BookingState.LABEL_FAILED
+            | BookingState.NEEDS_PERSON
+        ):
+            return None

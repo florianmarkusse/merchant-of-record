@@ -9,7 +9,8 @@
         or ends the polling
 
     not_polled ─label booked─▶ polling ─┬─▶ over: returned, or the return
-                                  ▲     │         window closed
+                                  ▲     │         window closed, or no news
+                                  │     │         for long of a cancelled label
                                   │     └─▶ stopped: no news for long
                                   └── a person polls again ◀┘
 
@@ -53,6 +54,7 @@ from mor.shipments.records import (
     PollingState,
     ShipmentEvent,
     TrackingStatus,
+    label_of,
 )
 from mor.shipments.store import (
     count_poll,
@@ -102,6 +104,7 @@ class Polled:
     return_window_ends_at: datetime | None
     last_news_at: datetime  # when the latest event came, or polling started
     has_news: bool  # the page holds an event not recorded yet
+    cancelled: bool  # the label, so that no news is what it should bring
     interval: timedelta  # the account's
 
 
@@ -127,6 +130,8 @@ def next_poll(polled: Polled, now: datetime) -> NextPoll:
             return PollingOver()
         return PollAt(min(now + wait, closes_at))
     if quiet >= STOPPED_AFTER:
+        if polled.cancelled and polled.status == TrackingStatus.NONE:
+            return PollingOver()
         return PollingStopped()
     return PollAt(now + wait)
 
@@ -245,9 +250,9 @@ async def prepare_poll(
     """Under the shipment's lock: is a fetch still wanted? What a thin
     webhook announced always is, whatever the status."""
     shipment = await lock_shipment(conn, wanted.shipment_id)
-    # Both facts are about a label we keep, and one stays labelled.
-    assert shipment.booking_state == BookingState.LABELLED
-    assert shipment.tracking_number is not None
+    # Both facts are about the shipment's own label, which stays its own.
+    tracking_number = label_of(shipment)
+    assert tracking_number is not None, shipment.id
     match wanted:
         case ShipmentPollDueV1():
             if not _due(shipment, wanted):
@@ -257,7 +262,7 @@ async def prepare_poll(
                 return NoCall(Applied())
         case ShipmentEventsWantedV1():
             pass
-    return FetchCall(await _account(conn, shipment), shipment.tracking_number)
+    return FetchCall(await _account(conn, shipment), tracking_number)
 
 
 async def fetch_page(
@@ -325,6 +330,7 @@ async def complete_poll(
         return_window_ends_at=shipment.return_window_ends_at,
         last_news_at=last_news_at,
         has_news=_has_news(call, page, recorded),
+        cancelled=shipment.booking_state == BookingState.CANCELLED,
         interval=call.account.poll_interval,
     )
     following = next_poll(polled, now)

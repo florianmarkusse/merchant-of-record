@@ -20,7 +20,11 @@ carrier-side accounts as a path segment
          422 {"error": "address_refused" | "customs_refused", "detail"}
     GET  A/shipments?reference  every label for our reference, oldest
                                  first, each with its "state"
-    POST A/shipments/{tn}/cancel   cancellable only
+    POST A/shipments/{tn}/cancel   not `plain`, whose API has no such call (405)
+         409 {"error": "not_cancellable"}: the carrier has the parcel, as an
+         event of the label was released
+    POST A/shipments/{tn}/cancel-by-phone   what its staff do when a person
+                                 asks them: the same, in every flavour
     POST /_fake/carrier/rates   {"service", "destination", "currency",
                                  "base_minor", "per_kg_minor", "fuel_bp",
                                  "surcharge_minor", "valid_until"}: set a price
@@ -33,8 +37,9 @@ carrier-side accounts as a path segment
          200 {"released": [{"event", "push"}]}: the label's next event, a
          named later step (out of order), or the rest of its script; each
          pushed signed at once if the account is subscribed
-         409 {"error": "script_done" | "already_released" |
-              "label_cancelled"}
+         409 {"error": "script_done" | "already_released"}
+         A cancelled label is scanned like any other, when its parcel is
+         handed over all the same.
     POST A/events/redeliver     {"all"?}: push again the events whose push
                                  failed (or every event), newest first
     GET  A/tracking?tracking_number   {"tracking_number", "events"}: every
@@ -43,8 +48,9 @@ carrier-side accounts as a path segment
                                  mor.dev_vendors.carrier_invoices
 
 Flavours: `keyed` books once per Idempotency-Key, for good, and answers a
-repeat with the first label; `cancellable` books every request and lets a
-label be cancelled; `plain` books every request and cancels nothing.
+repeat with the first label; `cancellable` books every request; `plain`
+books every request too, and its API cancels nothing. A label cancelled twice
+stays cancelled.
 
 The scenario comes from values in the request: a receiver whose first
 address line starts with `REFUSE` is a refused address, an item whose
@@ -148,7 +154,12 @@ OPERATION_FAULTS: Final = MappingProxyType[Operation, tuple[Fault, ...]](
         ),
         "book": ("fail_500", "fail_500_after_work", "timeout_after_work"),
         "find": ("fail_500", "timeout_after_work"),
-        "cancel": ("fail_500", "fail_500_after_work", "timeout_after_work"),
+        "cancel": (
+            "fail_500",
+            "fail_500_after_work",
+            "timeout_after_work",
+            "undecodable",
+        ),
         "track": ("fail_500", "timeout_after_work"),
     }
 )
@@ -928,49 +939,103 @@ async def handle_find(
     return json_answer(FindAnswer(found))
 
 
+@dataclass(frozen=True)
+class _ToCancel:
+    state: str
+    has_events: bool
+
+
+async def _cancel_label(
+    conn: FakeConnection, flavour: Flavour, account: str, tracking_number: str
+) -> Response | None:
+    """None: the label is cancelled, now or before. Under its row lock, which a
+    release takes too: a label is cancelled or picked up first, never both at
+    once."""
+    label = await fetch_one(
+        conn,
+        """
+        SELECT s.state::text AS state,
+               EXISTS (SELECT 1 FROM carrier_track_event e
+                       WHERE e.tracking_number = s.tracking_number) AS has_events
+        FROM carrier_shipment s
+        WHERE s.flavour = %(flavour)s AND s.account = %(account)s
+          AND s.tracking_number = %(tracking_number)s
+        FOR UPDATE OF s
+        """,
+        {
+            "flavour": flavour,
+            "account": account,
+            "tracking_number": tracking_number,
+        },
+        _ToCancel,
+    )
+    if label is None:
+        return error_answer(404, "not_found")
+    if label.state == "cancelled":
+        return None
+    if label.has_events:
+        return error_answer(409, "not_cancellable", "we have the parcel")
+    await conn.execute(
+        "UPDATE carrier_shipment SET state = 'cancelled'"
+        " WHERE tracking_number = %(tracking_number)s",
+        {"tracking_number": tracking_number},
+    )
+    return None
+
+
+async def handle_cancel_by_phone(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    flavour = flavour_of(request)
+    if flavour is None:
+        return error_answer(404, "unknown_flavour")
+    async with await open_connection(database_url) as conn, transaction(conn):
+        refused = await _cancel_label(
+            conn,
+            flavour,
+            request.path_params["account"],
+            request.path_params["tracking_number"],
+        )
+    return json_answer(CancelAnswer("cancelled")) if refused is None else refused
+
+
 async def handle_cancel(
     request: Request, database_url: str, open_connection: Connect, hang: Hang
 ) -> Response:
     flavour = flavour_of(request)
     if flavour is None:
         return error_answer(404, "unknown_flavour")
-    if flavour != "cancellable":
-        return error_answer(405, "not_cancellable")
+    if flavour == "plain":
+        return error_answer(405, "no_such_call")
     async with await open_connection(database_url) as conn, transaction(conn):
         fault = await _take_fault(conn, "cancel")
         if fault == "fail_500":
             return error_answer(500, "internal_error")
-        cancelled = await has_row(
+        refused = await _cancel_label(
             conn,
-            """
-            UPDATE carrier_shipment SET state = 'cancelled'
-            WHERE flavour = 'cancellable' AND account = %(account)s
-              AND tracking_number = %(tracking_number)s
-            RETURNING tracking_number
-            """,
-            {
-                "account": request.path_params["account"],
-                "tracking_number": request.path_params["tracking_number"],
-            },
+            flavour,
+            request.path_params["account"],
+            request.path_params["tracking_number"],
         )
-    if not cancelled:
-        return error_answer(404, "not_found")
+    if refused is not None and refused.status_code == 404:
+        return refused
     match fault:
         case "fail_500_after_work":
             return error_answer(500, "internal_error")
         case "timeout_after_work":
             await hang()
+        case "undecodable":
+            return Response(b"<html>maintenance</html>", status_code=200)
         case (
             "fail_500"
             | "not_served"
-            | "undecodable"
             | "parts_mismatch"
             | "other_currency"
             | "already_expired"
             | None
         ):
             pass
-    return json_answer(CancelAnswer("cancelled"))
+    return json_answer(CancelAnswer("cancelled")) if refused is None else refused
 
 
 # --- tracking -------------------------------------------------------------
@@ -1061,7 +1126,6 @@ async def _push(
 @dataclass(frozen=True, kw_only=True)
 class _LabelRow:
     reference: str
-    state: str
     script: str
     created_at: datetime
 
@@ -1173,8 +1237,7 @@ async def handle_release(
             async with conn.cursor(row_factory=class_row(_LabelRow)) as cur:
                 await cur.execute(
                     """
-                    SELECT s.reference, s.state::text AS state,
-                           s.script::text AS script, s.created_at
+                    SELECT s.reference, s.script::text AS script, s.created_at
                     FROM carrier_shipment s
                     WHERE s.flavour = %(flavour)s AND s.account = %(account)s
                       AND s.tracking_number = %(tracking_number)s
@@ -1189,8 +1252,6 @@ async def handle_release(
                 label = await cur.fetchone()
             if label is None:
                 return error_answer(404, "unknown_tracking_number")
-            if label.state == "cancelled":
-                return error_answer(409, "label_cancelled")
             script = _script(label.script)
             released_steps = await fetch_all(
                 conn,
@@ -1385,6 +1446,9 @@ def make_app(
     async def cancel(request: Request) -> Response:
         return await handle_cancel(request, database_url, open_connection, hang)
 
+    async def cancel_by_phone(request: Request) -> Response:
+        return await handle_cancel_by_phone(request, database_url, open_connection)
+
     async def subscribe(request: Request) -> Response:
         return await handle_subscribe(request, database_url, open_connection)
 
@@ -1407,6 +1471,11 @@ def make_app(
             Route(f"{account}/rates", ask, methods=["POST"]),
             Route(f"{account}/shipments", book, methods=["POST"]),
             Route(f"{account}/shipments", find, methods=["GET"]),
+            Route(
+                f"{account}/shipments/{{tracking_number}}/cancel-by-phone",
+                cancel_by_phone,
+                methods=["POST"],
+            ),
             Route(
                 f"{account}/shipments/{{tracking_number}}/cancel",
                 cancel,

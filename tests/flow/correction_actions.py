@@ -48,7 +48,9 @@ async def correctable(conn: Connection) -> list[Correctable]:
     return await fetch_all(
         conn,
         """
-        SELECT id, created_at FROM shipment WHERE booking_state = 'labelled'
+        SELECT id, created_at FROM shipment
+        WHERE booking_state IN ('labelled', 'cancelling')
+           OR booking_state = 'cancelled' AND tracking_number IS NOT NULL
         ORDER BY tracking_number, id
         """,
         {},

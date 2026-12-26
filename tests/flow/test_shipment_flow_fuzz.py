@@ -23,7 +23,11 @@ clock moves. Where the carrier is polled: hours to weeks pass; a delivery is
 withdrawn just as its return window closes; a polled label's booking met again,
 which must start no second chain of polls; a person polls a stopped shipment
 again. A person states what happened to a parcel, disregards an event or counts
-one again. An older rule misreads an event, and the rule is run again.
+one again. An older rule misreads an event, and the rule is run again. In one run
+in two, orders are cancelled (cancel_actions.py): in any state, once a booking's
+answer was lost, or after a scan we have not heard of; a person asks a carrier
+that has no call for it; a cancelled label is scanned; and units were
+refunded before.
 
 After every action, the payment rules (payment_checks.py) and the label
 rules: a carrier that keeps keys, or none, never holds two labels for one
@@ -32,10 +36,11 @@ shipment is booking or sorting them out; a labelled shipment's label is
 live at the carrier, with both documents stored; a failed or stuck one has
 no live label; and the tracking rule (tracking_checks.py): an event
 reaches a shipment only if it is its kept label's; and the polling rules
-(polling_checks.py); and the rule run again changes nothing
-(rule_run_actions.py). After draining with
-faults off, and a person booking every stuck shipment again: every
-shipment is labelled with exactly one live label, or its address was
+(polling_checks.py); and the rules of a cancellation (cancel_checks.py); and the
+rule run again changes nothing (rule_run_actions.py). After draining with
+faults off, a person booking every stuck shipment again and asking the carrier
+about every cancellation left to them: every shipment is labelled with exactly one
+live label, or cancelled and its buyer refunded, or its address was
 refused; then, failed pushes redelivered and every stopped shipment polled
 again, every event the carrier released for a kept label reached its
 shipment, and under pushes every other label's event is kept unmatched; and
@@ -64,6 +69,7 @@ from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
 from psycopg.rows import class_row
 
+from mor.audit import Actor
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
@@ -78,7 +84,9 @@ from mor.messaging.worker import find_candidates, run_one
 from mor.payments.flow import Paying, pay
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, StatusMode
+from mor.refunds.records import OrderRefundReason
 from mor.seed import carrier_flavour
+from mor.shipments.cancelling import OnItsWay
 from mor.shipments.corrections import (
     STATABLE,
     Corrected,
@@ -94,6 +102,30 @@ from mor.shipments.rule_run import record_run, run_rule
 from mor.shipments.store import lock_shipment, read_shipment
 from tests.budget import Profile, examples
 from tests.flow import reach
+from tests.flow.cancel_actions import (
+    AFTER,
+    ASKERS,
+    CRASHED,
+    EARLIER,
+    After,
+    ByHand,
+    Cancellable,
+    ask,
+    ask_the_carrier,
+    cancel_mode_of,
+    follow,
+    left_to_people,
+    not_asked,
+    refund_before,
+    silent_labels,
+)
+from tests.flow.cancel_checks import (
+    CANCEL_REACHED,
+    CANCELLED_AND_SILENT,
+    cancels_reached,
+    check_cancellations,
+    check_cancelled_drained,
+)
 from tests.flow.correction_actions import (
     CORRECTION_REACHED,
     HOW_CORRECTED,
@@ -105,7 +137,7 @@ from tests.flow.correction_actions import (
     turns,
     undoing,
 )
-from tests.flow.label_checks import check_labels, label_counts
+from tests.flow.label_checks import check_every_booking_ended, check_labels
 from tests.flow.payment_checks import (
     PlannedFault,
     StoredDelivery,
@@ -125,6 +157,7 @@ from tests.flow.polling_checks import (
     polling_reached,
     stopped,
 )
+from tests.flow.refund_checks import check_refunds, check_refunds_ended
 from tests.flow.rule_run_actions import (
     KINDS,
     MISDATED,
@@ -260,13 +293,18 @@ MILESTONES = (
     "shipment_returned",
     "shipment_lost",
     "delivered again after a withdrawal",
+    *CANCEL_REACHED,
+    CANCELLED_AND_SILENT,
+    "asked with the parcel on its way",
+    "crash in shipment_cancel_refund",
+    "met again: shipment_cancel_refund",
 )
 TALLY: Counter[str] = Counter()
 
 
 @dataclass(frozen=True, kw_only=True)
 class _FakeLabel:
-    """A live label at the fake carrier, with the steps it released."""
+    """A label at the fake carrier, with the steps it released."""
 
     tracking_number: str
     script: str
@@ -316,7 +354,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.dates_ahead = False
         self.base = ""
         self.orders = 0
-        self.refused = 0
+        self.cancels = False
         self.met: set[str] = set()
 
     def run[T](self, step: Coroutine[object, object, T]) -> T:
@@ -325,8 +363,10 @@ class ShipmentFlow(RuleBasedStateMachine):
     def teardown(self) -> None:
         try:
             if self.orders:
-                reach.record(TALLY, self.run(self._reached()))
+                reached = self.run(self._reached())
                 self.run(self._drain_and_check())
+                reached |= self.run(cancels_reached(self.worker))
+                reach.record(TALLY, reached)
         finally:
             self.run(self.http.aclose())
             self.run(self.control.aclose())
@@ -354,6 +394,8 @@ class ShipmentFlow(RuleBasedStateMachine):
         pushes_first=strategies.sampled_from((False, False, True)),
         then=strategies.sampled_from(THEN),
         dates_ahead=strategies.sampled_from((False, False, False, True)),
+        cancels=strategies.booleans(),
+        by_hand=strategies.booleans(),
     )
     def paid_orders(
         self,
@@ -365,6 +407,8 @@ class ShipmentFlow(RuleBasedStateMachine):
         pushes_first: bool,
         then: Then,
         dates_ahead: bool,
+        cancels: bool,
+        by_hand: bool,
     ) -> None:
         """One paid order per entry of `lines`, its buyer's first address
         line. Everything after each payment
@@ -375,11 +419,14 @@ class ShipmentFlow(RuleBasedStateMachine):
         `pushes_first`: the shipments are made, and the first booking the
         carrier labels has its answer lost and the carrier pushing first,
         followed by `then`, before the planned faults wait. `dates_ahead`:
-        the carrier may date an event hours after it happened."""
+        the carrier may date an event hours after it happened. `cancels`: orders
+        may be cancelled, by a person at the carrier with `by_hand`, where its
+        fake allows either."""
         self.rng = rng
         self.guard = guard
         self.mode = mode
         self.dates_ahead = dates_ahead
+        self.cancels = cancels
         self.base = f"http://mor/_fake/carrier/{carrier_flavour(guard)}/acct"
 
         async def step() -> None:
@@ -406,6 +453,7 @@ class ShipmentFlow(RuleBasedStateMachine):
                     self.now,
                     self.rng,
                     book_guard=guard,
+                    cancel_mode=cancel_mode_of(guard, by_hand),
                     tracking_mode=mode,
                     poll_interval=POLL_INTERVAL,
                     webhook_secret=WEBHOOK_SECRET,
@@ -465,7 +513,6 @@ class ShipmentFlow(RuleBasedStateMachine):
                 assert response.status_code == 200, response.text
                 await self._catch_up_but_shipping()
             self.orders = len(lines)
-            self.refused = lines.count(REFUSED_LINE)
             if pushes_first:
                 await self._run_only(ConsumerName.SHIPMENT_CREATE)
                 labelled = await self._bookings_the_carrier_labels()
@@ -568,9 +615,9 @@ class ShipmentFlow(RuleBasedStateMachine):
     def the_carrier_releases_events(
         self, data: strategies.DataObject, how: str, push: str
     ) -> None:
-        """What happened to a live label: its next step, the rest of its
-        script, or a later step out of turn; pushed once, twice or badly
-        signed on a pushing account."""
+        """What happened to a label, a cancelled one too: its next step, the rest of
+        its script, or a later step out of turn; pushed once, twice or badly signed on
+        a pushing account."""
         labels = self.run(self._labels_with_news())
         if not labels:
             return
@@ -592,6 +639,94 @@ class ShipmentFlow(RuleBasedStateMachine):
             body["dated_ahead"] = True
             self.met.add("an event dated ahead")
         self.run(self._release(body))
+
+    @precondition(lambda self: self.run(self._to_cancel()) != [])
+    @rule(
+        data=strategies.data(),
+        actor=strategies.sampled_from(ASKERS),
+        earlier=strategies.sampled_from(EARLIER),
+        units=strategies.sampled_from((0, 0, 1, 2)),
+        after=strategies.sampled_from(AFTER),
+    )
+    def an_order_is_cancelled(
+        self,
+        data: strategies.DataObject,
+        actor: Actor,
+        earlier: OrderRefundReason,
+        units: int,
+        after: After,
+    ) -> None:
+        """Wherever its shipment is. `units` were refunded before, for the reason
+        `earlier`. `after`: what the worker does next."""
+        order = data.draw(strategies.sampled_from(self.run(self._to_cancel())))
+        if units > 0:
+            self.run(self._refund_before(order, earlier, units))
+        self.run(self._cancel(order, actor))
+        self.run(self._follow(after))
+
+    @precondition(
+        lambda self: (
+            self.cancels and self.run(self._bookings_the_carrier_labels()) != []
+        )
+    )
+    @rule(data=strategies.data(), looked=strategies.booleans())
+    def a_booking_answer_is_lost_and_its_order_cancelled(
+        self, data: strategies.DataObject, looked: bool
+    ) -> None:
+        """The label it made is cancelled once we hear of it."""
+        booking = data.draw(
+            strategies.sampled_from(self.run(self._bookings_the_carrier_labels()))
+        )
+        waiting = self.run(self._to_cancel())
+        found = [order for order in waiting if order.id == booking.aggregate_id]
+        if not found:
+            return
+
+        async def step() -> None:
+            await self._script_fault(PlannedFault("book", "timeout_after_work"))
+            result = await run_one(
+                self.worker, self.http, ENV, booking, self.now, self.rng
+            )
+            assert not isinstance(result, Failed), result
+            await self._cancel(found[0], ASKERS[0])
+            if looked:
+                self.now += timedelta(minutes=5)
+                await self._catch_up()
+
+        self.run(step())
+
+    @precondition(lambda self: self.run(self._silent_labels()) != [])
+    @rule(data=strategies.data(), looked=strategies.booleans())
+    def an_order_is_cancelled_after_a_scan_we_have_not_heard_of(
+        self, data: strategies.DataObject, looked: bool
+    ) -> None:
+        """Only the carrier can tell that it is too late."""
+        label = data.draw(strategies.sampled_from(self.run(self._silent_labels())))
+        body: dict[str, object] = {"tracking_number": label.tracking_number}
+        if self.mode != CarrierTrackingMode.POLL:
+            body["push"] = "bad_signature"
+        self.run(self._release(body))
+        self.run(self._cancel(label, ASKERS[0]))
+        if looked:
+            self.run(self._catch_up())
+
+    @precondition(lambda self: self.run(left_to_people(self.worker)) != [])
+    @rule(data=strategies.data())
+    def a_person_asks_the_carrier(self, data: strategies.DataObject) -> None:
+        waiting = self.run(left_to_people(self.worker))
+        self.run(self._ask_the_carrier(data.draw(strategies.sampled_from(waiting))))
+
+    @precondition(lambda self: self.run(self._cancelled_labels()) != [])
+    @rule(data=strategies.data(), looked=strategies.booleans())
+    def a_cancelled_label_is_scanned(
+        self, data: strategies.DataObject, looked: bool
+    ) -> None:
+        """It was on the parcel already, and the carrier took it all the same."""
+        label = data.draw(strategies.sampled_from(self.run(self._cancelled_labels())))
+        body: dict[str, object] = {"tracking_number": label.tracking_number}
+        self.run(self._release(body))
+        if looked:
+            self.run(self._catch_up())
 
     @precondition(lambda self: self.mode != CarrierTrackingMode.POLL)
     @rule()
@@ -740,12 +875,54 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.run(check_milestones(self.worker))
         self.run(check_polling(self.worker))
         self.run(check_rule_unchanged(self.worker, frozenset()))
+        self.run(check_cancellations(self.worker))
 
     # --- helpers ---------------------------------------------------------
 
     def _account(self) -> CarrierAccountId:
         assert self.account_id is not None  # made by the deep start
         return self.account_id
+
+    async def _to_cancel(self) -> list[Cancellable]:
+        return await not_asked(self.worker) if self.cancels else []
+
+    async def _cancel(self, order: Cancellable, actor: Actor) -> None:
+        async with await connect(TEST_URL) as conn:
+            asked = await ask(conn, order.id, actor, self.now, self.rng)
+        if isinstance(asked, OnItsWay):
+            self.met.add("asked with the parcel on its way")
+
+    async def _refund_before(
+        self, order: Cancellable, reason: OrderRefundReason, units: int
+    ) -> None:
+        async with await connect(TEST_URL) as conn:
+            await refund_before(conn, order.order_id, reason, units, self.now, self.rng)
+
+    async def _cancelled_labels(self) -> list[_Tracked]:
+        """Ours, with nothing scanned at the carrier."""
+        return await fetch_all(
+            self.worker,
+            """
+            SELECT s.tracking_number FROM shipment s
+            WHERE s.booking_state = 'cancelled' AND s.tracking_number IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM fake_vendor.carrier_track_event e
+                              WHERE e.tracking_number = s.tracking_number)
+            ORDER BY s.tracking_number, s.id
+            """,
+            {},
+            _Tracked,
+        )
+
+    async def _follow(self, after: After) -> None:
+        if await follow(self.worker, self.http, after, self.now, self.rng):
+            self.met.add(CRASHED)
+
+    async def _ask_the_carrier(self, waiting: ByHand) -> None:
+        async with await connect(TEST_URL) as conn:
+            await ask_the_carrier(conn, self.control, waiting, self.now, self.rng)
+
+    async def _silent_labels(self) -> list[Cancellable]:
+        return await silent_labels(self.worker) if self.cancels else []
 
     async def _catch_up_but_shipping(self) -> None:
         for _ in range(100):
@@ -947,7 +1124,8 @@ class ShipmentFlow(RuleBasedStateMachine):
             self.worker, self.http, ENV, candidate, self.now, self.rng
         )
         assert not isinstance(result, Failed), result
-        for tracking_number in await self._labels_not_ours(candidate):
+        # One parcel, so one label of those its bookings made.
+        for tracking_number in (await self._labels_not_ours(candidate))[:1]:
             if self.mode != CarrierTrackingMode.POLL:
                 self.met.add("an event pushed before its label was ours")
             await self._release({"tracking_number": tracking_number})
@@ -999,8 +1177,9 @@ class ShipmentFlow(RuleBasedStateMachine):
         assert response.status_code == 200, response.text
 
     async def _labels_with_news(self) -> list[_FakeLabel]:
-        """Live labels at the fake with steps not released yet, ours or not
-        (an extra label, one whose booking answer was lost)."""
+        """Labels at the fake with steps not released yet, ours or not (an extra
+        label, one whose booking answer was lost, a cancelled one): but one parcel
+        goes by one label, so not while the carrier has it under another."""
         async with self.worker.cursor(row_factory=class_row(_FakeLabel)) as cur:
             await cur.execute(
                 """
@@ -1009,7 +1188,13 @@ class ShipmentFlow(RuleBasedStateMachine):
                              WHERE e.tracking_number = c.tracking_number
                              ORDER BY e.step) AS released
                 FROM fake_vendor.carrier_shipment c
-                WHERE c.account = 'acct' AND c.state = 'live'
+                WHERE c.account = 'acct'
+                  AND (c.state = 'cancelled' OR NOT EXISTS (
+                    SELECT 1 FROM fake_vendor.carrier_shipment other
+                    JOIN fake_vendor.carrier_track_event e
+                      ON e.tracking_number = other.tracking_number
+                    WHERE other.reference = c.reference AND other.state = 'live'
+                      AND other.tracking_number <> c.tracking_number))
                 ORDER BY c.tracking_number
                 """
             )
@@ -1030,8 +1215,11 @@ class ShipmentFlow(RuleBasedStateMachine):
                 WHERE c.reference = %(reference)s AND c.state = 'live'
                   AND NOT EXISTS (SELECT 1 FROM shipment s
                                   WHERE s.tracking_number = c.tracking_number)
-                  AND NOT EXISTS (SELECT 1 FROM fake_vendor.carrier_track_event e
-                                  WHERE e.tracking_number = c.tracking_number)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM fake_vendor.carrier_shipment any_of
+                    JOIN fake_vendor.carrier_track_event e
+                      ON e.tracking_number = any_of.tracking_number
+                    WHERE any_of.reference = c.reference AND any_of.state = 'live')
                 ORDER BY c.tracking_number
                 """,
                 {"reference": str(candidate.aggregate_id)},
@@ -1081,23 +1269,17 @@ class ShipmentFlow(RuleBasedStateMachine):
         # (on a carrier without keys, after checking it holds no label).
         for stuck in await self._stuck():
             await self._book_again(stuck)
+        for waiting in await left_to_people(self.worker):
+            await self._ask_the_carrier(waiting)
         for _ in range(10):
             self.now += timedelta(minutes=5)
             await self._catch_up()
         await check_labels(self.worker, self._account(), self.guard)
-        counts = await label_counts(self.worker, self._account())
-        assert len(counts) == self.orders, counts
-        failed = 0
-        for shipment in counts:
-            match shipment.booking_state:
-                case "labelled":
-                    assert shipment.live == 1, shipment
-                case "label_failed":
-                    failed += 1
-                case _:
-                    raise AssertionError(f"left {shipment.booking_state}: {shipment}")
-        # Only a refused address fails for good.
-        assert failed == self.refused, counts
+        ended = await check_every_booking_ended(self.worker, self._account())
+        assert ended == self.orders
+        await check_cancellations(self.worker)
+        await check_refunds(self.worker, ())
+        await check_refunds_ended(self.worker, ())
 
         # What the carrier said reaches us: pushes that failed are sent
         # again, and a person has every stopped shipment polled again. Two
@@ -1118,6 +1300,8 @@ class ShipmentFlow(RuleBasedStateMachine):
         await self._catch_up()
         await check_polling(self.worker)
         await check_polling_ended(self.worker)
+        await check_cancellations(self.worker)
+        await check_cancelled_drained(self.worker)
         await check_tracking_drained(self.worker, self._account(), self.mode)
         await check_moments(self.worker, T0, self.now, dated_ahead=self.dates_ahead)
         await replay_postgresql.trace_state_async(self.worker)

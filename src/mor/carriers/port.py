@@ -187,7 +187,14 @@ class Cancelled:
     """The label is cancelled, now or before: cancelling twice is safe."""
 
 
-type CancelResult = Cancelled | CallFailure
+@dataclass(frozen=True)
+class NotCancellable:
+    """A documented refusal: the carrier has the parcel. The label stays live."""
+
+    detail: str
+
+
+type CancelResult = Cancelled | NotCancellable | CallFailure
 
 
 # --- tracking ---------------------------------------------------------------

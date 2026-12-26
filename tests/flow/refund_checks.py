@@ -373,6 +373,12 @@ class _Ended:
 
 
 async def check_refunds_drained(conn: Connection, late: Container[str]) -> None:
+    """With every payment settled too."""
+    await check_refunds_ended(conn, late)
+    await _check_clearing_clears(conn)
+
+
+async def check_refunds_ended(conn: Connection, late: Container[str]) -> None:
     """Each buyer has their money once, unless the PSP has no more of it to give (some
     went back on its dashboard, or by a late call), and each refund of an order its
     credit note."""
@@ -404,7 +410,6 @@ async def check_refunds_drained(conn: Connection, late: Container[str]) -> None:
             assert paid == 0 or str(refund.id) in late, (refund, paid)
             assert paid > 0 or refund.room < refund.amount_minor, refund
         assert refund.noted == (refund.order_id is not None), refund
-    await _check_clearing_clears(conn)
 
 
 @dataclass(frozen=True)

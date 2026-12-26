@@ -67,6 +67,14 @@ class CarrierTrackingMode(StrEnum):
     POLL = "poll"  # we fetch pages of events
 
 
+class CarrierCancelMode(StrEnum):
+    """How a label is cancelled; matches `carrier_cancel_mode`
+    (docs/design-refunds.md §7)."""
+
+    API = "api"  # the carrier has a call for it
+    BY_HAND = "by_hand"  # it has none: a person asks the carrier
+
+
 @dataclass(frozen=True, kw_only=True)
 class CarrierAccount:
     """One account per carrier. Its capabilities are data, so feature code
@@ -81,6 +89,7 @@ class CarrierAccount:
     price_valid_for: timedelta
     price_expiry: PriceExpiry
     book_guard: DuplicateGuard
+    cancel_mode: CarrierCancelMode
     tracking_mode: CarrierTrackingMode
     poll_interval: timedelta  # between polls while a parcel has news
     webhook_secret: str  # what its pushes are signed with; "" when it polls

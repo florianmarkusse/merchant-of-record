@@ -145,8 +145,10 @@ A line belongs to the shipment whose tracking number it names, or whose
 cancelled extra label it names (`carrier_request.target_tracking_number`). No
 match leaves it in `carrier_suspense`, on the staff list. As with a tracking
 event, both sides run the match, so a label recorded late still finds its line.
-Only a labelled shipment is matched: from then on its label and the extra ones
-are settled, so both sides give the same answer. An extra label of a shipment that
+Only a labelled or cancelled shipment is matched: from then on its label and the extra
+ones are settled, so both sides give the same answer. While it is being cancelled its
+lines wait, as the carrier's answer says whether they clear anything, and
+`shipment_cancelled` or `shipment_cancel_refused` runs the match. An extra label of a shipment that
 never got one of its own is on the staff list. The match locks the shipment, then
 its lines in the order of their ids, and reads them again under those locks, as a
 person may have taken one (§6).
@@ -160,6 +162,14 @@ with a positive amount. Any later bill for that group clears nothing, so it is a
 difference in full. A unique index on (shipment, group) of the clearing rows
 holds this besides the lock. A cancelled label's line, a credit and the group
 `other` clear nothing.
+
+**A label cancelled after it was billed** (`design-refunds.md` §7): what its lines
+cleared is held again, so that the refund can give it back, and what they billed for it
+is a difference in full. Each group gets a row in `carrier_invoice_clearing_undone` and,
+with `of_cancelled`, a case of its own beside the one its difference may have opened.
+One entry, keyed `carrier-undone:{shipment}` and dated the moment it is made, as the bill
+was right to clear until then: `Dr carrier_variance, Cr shipping_payable or
+duties_payable`, through `fx_position` at the clearing's own amounts.
 
 The entry, keyed `carrier-line:{line id}` and dated by the invoice, for each group
 on the line:
@@ -196,9 +206,10 @@ carrier_invoice_line_match  line_id (PK), shipment_id, matched_at, actor
 carrier_invoice_clearing    shipment_id, charge_group (PK together), line_id,
                             what we held (booked and exact), what it cleared,
                             the rate, market_load_id, rounding
+carrier_invoice_clearing_undone   shipment_id, charge_group (PK together), undone_at
 ```
 
-Both are append-only, and a clearing or a case names a line matched to its own
+All are append-only, and a clearing or a case names a line matched to its own
 shipment, by a foreign key.
 
 ## 6. Who bears a difference
@@ -207,7 +218,8 @@ Each group of a matched line that leaves a difference opens a case:
 
 ```
 variance_case      id, line_id, charge_group, shipment_id, difference_minor,
-                   currency, opened_at           UNIQUE (line_id, charge_group)
+                   currency, of_cancelled, opened_at
+                                    UNIQUE (line_id, charge_group, of_cancelled)
 variance_decision  case_id, number (PK together), bearer (ours | merchant),
                    cause, note, merchant_amount_minor, merchant_currency,
                    passed_on_minor, the rate, market_load_id, rounding,
@@ -263,7 +275,7 @@ A line that matches no shipment is for a person, once and for good:
   its label and the line does not name one of its extra labels. A shipment without
   a label sent nothing yet, so what we hold waits for the label that will.
   Refused while the shipment's booking is not settled, as its label may still come
-  and name this line, and for a line that names another shipment's extra label.
+  and name this line, while it is being cancelled, and for a line that names another shipment's extra label.
 - **Taken as ours** with a cause that is not a merchant's: it moves from
   `carrier_suspense` to `carrier_variance`. A label recorded later does not match
   it.
@@ -286,8 +298,8 @@ taken after the shipment's, and share the ledger key `carrier-line:{line id}`.
 - `/staff/carrier-differences`: the open cases with the form for the small ones;
   `/staff/carrier-differences/{id}` one case, what each answer would do, the
   decisions so far and the form.
-- **Held and never billed**, `/staff/carrier-unbilled`: shipments delivered over 45 days ago with a group no
-  line has cleared. Listed only: we do not know yet how late real bills come.
+- **Held and never billed**, `/staff/carrier-unbilled`: shipments delivered over 45 days
+  ago with a group no line has cleared, but no cancelled one, as nothing of it is held. Listed only: we do not know yet how late real bills come.
   45 days is a filter on the page and decides nothing.
 
 As all staff pages, mounted outside prod only until staff sign-in.
@@ -326,11 +338,12 @@ has prices of its own, most lines it bills leave a difference.
   - a merchant's balance moved by the sum of `merchant_amount_minor` in force, and
     its deductions for a shipment never fall below zero;
   - a shipment's group is cleared at most once, and `shipping_payable` and
-    `duties_payable` gave exactly what the clearings say;
+    `duties_payable` gave exactly what the clearings say, and got back those undone;
   - each decision is answered as §6 says.
 
   After draining, every uploaded invoice is stored once as the fake billed it, and
-  every line of a label of ours is explained.
+  every line of a label of ours is explained. In one run in three orders are cancelled,
+  billed or not, in time or too late (`tests/flow/cancel_checks.py`).
 - **A concurrent run** (`carrier-invoice-runs`,
   `tests/concurrent/test_carrier_invoice_runs.py`): the workers beside the driver and
   two people at the pages. Two invoices for one shipment, two files with the same

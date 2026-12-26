@@ -7,27 +7,24 @@ import asyncio
 from dataclasses import dataclass, replace
 
 import httpx2
-from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
 from mor.db.connect import connect
-from mor.ids import CountryCode, OrderId
-from mor.merchants.records import KeyEnv
-from mor.merchants.store import create_api_key, create_merchant
+from mor.ids import OrderId
 from mor.messaging.guard import DuplicateGuard
 from mor.public_ids import order_public_id, refund_public_id
 from mor.refunds.records import RefundReason, RefundState
 from tests.helpers import count_rows
 from tests.payments.support import (
-    ACTOR,
     FAT_SALE_KEYED,
-    NOW,
     Setup,
     attempts_of,
     drain,
+    merchant_auth,
     pay_after_a_decline,
     pay_on_page,
     release,
+    stranger_auth,
     with_setup,
     words,
 )
@@ -47,30 +44,6 @@ SAME_SITE = {"origin": "http://mor"}
 PENDING = replace(FAT_SALE_KEYED, refunds="pending")
 UNKEYED = replace(FAT_SALE_KEYED, guard=DuplicateGuard.NONE)
 COUNT = "SELECT count(*) FROM refund"
-
-
-async def _auth(setup: Setup) -> dict[str, str]:
-    async with await connect(setup.url) as conn, transaction(conn):
-        key = await create_api_key(
-            conn, setup.shop.merchant_id, KeyEnv.TEST, NOW, setup.rng
-        )
-    return {"authorization": f"Bearer {key.text}"}
-
-
-async def _stranger(setup: Setup) -> dict[str, str]:
-    async with await connect(setup.url) as conn, transaction(conn):
-        other = await create_merchant(
-            conn,
-            "Other Shop Co.",
-            "Other Shop",
-            CountryCode("TH"),
-            100,
-            ACTOR,
-            NOW,
-            setup.rng,
-        )
-        key = await create_api_key(conn, other.id, KeyEnv.TEST, NOW, setup.rng)
-    return {"authorization": f"Bearer {key.text}"}
 
 
 def _body(
@@ -105,7 +78,7 @@ def test_a_merchant_refunds_units_once_per_key_and_reads_what_became_of_it(
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
-        auth = await _auth(setup)
+        auth = await merchant_auth(setup)
         asked = await _ask(setup, auth, _body(order_id, 1), "k-1")
         assert asked.status_code == 201, asked.text
         refund = asked.json()
@@ -157,7 +130,7 @@ def test_a_refund_refused_writes_nothing_and_leaves_its_key_free(
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
-        auth = await _auth(setup)
+        auth = await merchant_auth(setup)
         for refused in (
             _Refused(
                 sent=_body(order_id, 1, line=1),
@@ -216,7 +189,7 @@ def test_a_part_is_refused_where_the_psp_gives_back_only_the_whole(
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
-        auth = await _auth(setup)
+        auth = await merchant_auth(setup)
         part = await _ask(setup, auth, _body(order_id, 1), "k-1")
         assert part.status_code == 422
         assert part.json()["error"]["code"] == "partial_refund_not_supported"
@@ -231,7 +204,7 @@ def test_another_merchants_order_and_refund_do_not_exist_for_you(
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
-        stranger = await _stranger(setup)
+        stranger = await stranger_auth(setup)
         asked = await _ask(setup, stranger, _body(order_id, 1), "k-1")
         assert asked.status_code == 404
         assert await count_rows(setup.url, COUNT) == 0

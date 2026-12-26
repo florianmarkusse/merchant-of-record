@@ -19,6 +19,10 @@ show goes to a person.
         │                                labelled | label_failed
         └─ none, answer lost ─find─▶ labelled | needs_person
 
+An order asked to be cancelled while its booking is open (docs/design-refunds.md §7)
+ends it where it would have ended, and is cancelled from there: a label goes on to
+`cancelling`, a failure to `cancelled`.
+
 `carrier_book` is three steps run by `mor.messaging.delivery.run_steps`:
 `prepare_book` and `complete_book` in their transactions under the
 shipment's row lock (they never commit), and the call between them with
@@ -58,6 +62,7 @@ from mor.carriers.port import (
     Incoterm,
     Label,
     LabelState,
+    NotCancellable,
     Party,
 )
 from mor.carriers.records import CarrierAccount
@@ -91,6 +96,12 @@ from mor.messaging.guard import DuplicateGuard, VendorRequestState
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.orders.store import LockedOrder
+from mor.shipments.cancellations import (
+    end_cancelled,
+    leave_to_a_person,
+    read_cancellation,
+    start_cancelling,
+)
 from mor.shipments.records import (
     OUTBOUND,
     BookingState,
@@ -109,6 +120,7 @@ from mor.shipments.store import (
     lock_shipment,
     mark_sent,
     new_request,
+    refused_to_cancel,
     set_booking,
     store_documents,
     unsend_request,
@@ -286,7 +298,7 @@ class BookingRetried:
 
 
 type NotRetryableReason = Literal[
-    "not_stuck", "ship_from_elsewhere", "no_carrier_account"
+    "not_stuck", "cancel_asked", "ship_from_elsewhere", "no_carrier_account"
 ]
 
 
@@ -310,8 +322,16 @@ async def book_again(
     match shipment.booking_state:
         case BookingState.LABEL_FAILED | BookingState.NEEDS_PERSON:
             pass
-        case BookingState.BOOKING | BookingState.DEDUPLICATING | BookingState.LABELLED:
+        case (
+            BookingState.BOOKING
+            | BookingState.DEDUPLICATING
+            | BookingState.LABELLED
+            | BookingState.CANCELLING
+            | BookingState.CANCELLED
+        ):
             return NotRetryable("not_stuck")
+    if await read_cancellation(conn, shipment.id) is not None:
+        return NotRetryable("cancel_asked")
     ship_from = await read_ship_from(conn, shipment.ship_from_id)
     assert ship_from is not None  # the shipment's foreign key
     service = await _service(conn, shipment.market_load_id, shipment.service)
@@ -464,6 +484,8 @@ async def prepare_book(
             BookingState.LABELLED
             | BookingState.LABEL_FAILED
             | BookingState.NEEDS_PERSON
+            | BookingState.CANCELLING
+            | BookingState.CANCELLED
         ):
             return NoCall(Stale())
         case BookingState.DEDUPLICATING:
@@ -565,6 +587,8 @@ async def complete_book(
                     BookingState.LABELLED
                     | BookingState.LABEL_FAILED
                     | BookingState.NEEDS_PERSON
+                    | BookingState.CANCELLING
+                    | BookingState.CANCELLED
                 ):
                     raise AssertionError(f"find completed for a shipment {state}")
         case CancelAnswer():
@@ -601,6 +625,16 @@ async def _labelled(
         now,
         rng,
     )
+    if await read_cancellation(conn, shipment.id) is not None:
+        await start_cancelling(
+            conn,
+            shipment,
+            await _account(conn, shipment),
+            label.tracking_number,
+            BOOK_ACTOR,
+            now,
+            rng,
+        )
     return Done(Applied())
 
 
@@ -624,6 +658,8 @@ async def _label_failed(
         now,
         rng,
     )
+    if await read_cancellation(conn, shipment.id) is not None:
+        await end_cancelled(conn, shipment, BOOK_ACTOR, now, rng)
     return Done(Applied())
 
 
@@ -643,6 +679,8 @@ async def _needs_person(
         now,
         rng,
     )
+    if await read_cancellation(conn, shipment.id) is not None:
+        await leave_to_a_person(conn, shipment)
     return Done(Applied())
 
 
@@ -840,6 +878,29 @@ async def _complete_cancel(
         case Cancelled():
             await finish_request(
                 conn, cancel.request_id, VendorRequestState.SUCCEEDED, now
+            )
+            return Again()
+        case NotCancellable(detail=detail):
+            # The carrier has the parcel under this label, so it is the one to
+            # keep; the other goes instead.
+            await finish_request(
+                conn, cancel.request_id, VendorRequestState.REFUSED, now, detail
+            )
+            kept = shipment.tracking_number
+            if kept is not None and await refused_to_cancel(conn, shipment.id, kept):
+                return await _needs_person(
+                    conn,
+                    shipment,
+                    f"the carrier has {kept} and {cancel.tracking_number}",
+                    now,
+                    rng,
+                )
+            await set_booking(
+                conn,
+                shipment,
+                BookingState.DEDUPLICATING,
+                now,
+                tracking_number=cancel.tracking_number,
             )
             return Again()
         case Unavailable(detail=detail):

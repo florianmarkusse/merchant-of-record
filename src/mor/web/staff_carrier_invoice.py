@@ -28,6 +28,7 @@ from html_builder import (
     input_,
     label,
     p,
+    span,
     strong,
     table,
     tbody,
@@ -232,12 +233,20 @@ def _held(group: GroupRow, currency: Currency) -> str:
     return f"{money_text(Money(group.cleared_minor, currency))} ({held})"
 
 
+def _undone(group: GroupRow) -> Child:
+    """What it cleared is held no more: its label was cancelled since."""
+    if group.undone_case_id is None:
+        return None
+    link = a({"href": case_address(group.undone_case_id)}, "undone: order cancelled")
+    return span({"class": "muted"}, " ", link)
+
+
 def _group_cells(group: GroupRow | None, currency: Currency) -> list[Child]:
     if group is None:
         return [td({}, "nothing"), td({}, ""), td({}, ""), td({}, "")]
     return [
         td({}, group_text(group.charge_group)),
-        td({"class": "num"}, _held(group, currency)),
+        td({"class": "num"}, _held(group, currency), _undone(group)),
         td({"class": "num"}, money_text(Money(group.billed_minor, currency))),
         td({"class": "num"}, _difference(group, currency)),
     ]
@@ -377,6 +386,8 @@ def _not_linked(reason: NotLinkedReason) -> str:
             return "that shipment did not go by this carrier account"
         case "still_booking":
             return "that shipment's label is still being booked; try again after it"
+        case "being_cancelled":
+            return "that shipment is being cancelled; try again once it is decided"
         case "anothers_label":
             return "its tracking number is an extra label of another shipment"
 

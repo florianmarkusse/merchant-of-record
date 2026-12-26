@@ -10,6 +10,11 @@ on request, in the buyer's currency:
 What the merchant bears in another currency goes through `fx_position`: the goods at
 the exact price the capture credited, the rest as `Passed` says.
 
+an order cancelled after earlier refunds: what those gave back of what we held for
+the carrier, whom it is not owed any more, goes to whoever bore it
+  Dr shipping_payable, duties_payable
+  Cr merchant_payable or refund_borne
+
 a second capture:
   Dr psp_clearing:{psp account}           what the PSP took
   Cr refund_payable:{psp account}         the same
@@ -32,6 +37,7 @@ from mor.ids import (
     CountryCode,
     JournalKey,
     MerchantId,
+    OrderId,
     PspAccountId,
     RefundId,
 )
@@ -172,6 +178,60 @@ def request_entry(
     return build_entry(
         JournalKey(f"refund:{refund_id}"),
         f"refund {refund_id}: {reason.value}",
+        now,
+        actor,
+        lines,
+        now,
+        rng,
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class Released:
+    """Of the refunds of a cancelled order made before it was: what they gave back
+    of what we held for the carrier, in the order's currency."""
+
+    shipping: int
+    duties: int
+    ours: int  # of the two, what we bore
+    merchant: Passed | None  # the rest, negative: the merchant is given it back
+
+
+def released_key(order_id: OrderId) -> JournalKey:
+    return JournalKey(f"cancelled:{order_id}")
+
+
+def released_entry(
+    order_id: OrderId,
+    released: Released,
+    currency: Currency,
+    carrier: CarrierCode,
+    merchant_id: MerchantId,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> JournalEntry:
+    lines: list[Line] = []
+
+    def post(account: Account, amount: Money) -> None:
+        if amount.amount_minor != 0:
+            lines.append(Line(account, amount))
+
+    post(ShippingPayable(carrier), Money(released.shipping, currency))
+    post(DutiesPayable(carrier), Money(released.duties, currency))
+    post(RefundBorne(), Money(-released.ours, currency))
+    if released.merchant is not None:
+        given = released.merchant
+        if given.merchant.currency != currency:
+            post(FxPosition(), given.of_refund)
+            post(
+                FxPosition(),
+                Money(-given.merchant.amount_minor, given.merchant.currency),
+            )
+        post(MerchantPayable(merchant_id), given.merchant)
+    return build_entry(
+        released_key(order_id),
+        f"order {order_id} cancelled: held for the carrier, refunded before",
         now,
         actor,
         lines,

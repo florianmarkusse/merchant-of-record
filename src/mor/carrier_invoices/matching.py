@@ -10,8 +10,9 @@
         shipment, booked the same way, or taken as ours
 
 Either side may come first: each one's fact runs the match, so whichever commits
-second sees both. Only a labelled shipment is matched: from then on its label and
-the extra ones are settled, so both sides give the same answer.
+second sees both. Only a shipment whose labels are settled is matched, labelled or
+cancelled, so both sides give the same answer. While it is being cancelled its lines
+wait for the carrier's answer, whose fact runs the match too.
 
 A line leaves suspense once, matched or taken: under its own row lock, taken after
 the shipment's, and by the one ledger key both ways share. A line is matched once
@@ -42,11 +43,17 @@ from mor.carrier_invoices.clearing import (
     CLEARING_ROUNDING,
     GroupBill,
     GroupOutcome,
+    HeldChargeGroup,
     HeldGroup,
     held_groups,
     line_outcomes,
 )
-from mor.carrier_invoices.entries import line_entry, taken_entry
+from mor.carrier_invoices.entries import (
+    UndoneClearing,
+    line_entry,
+    taken_entry,
+    undone_entry,
+)
 from mor.carrier_invoices.records import VarianceCause, merchant_caused, unexplained
 from mor.carriers.port import ChargeGroup
 from mor.checkout.quotes import read_made_quote
@@ -72,16 +79,24 @@ from mor.messaging.facts import CarrierInvoiceLineMatchedV1
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.shipments.records import BookingState, LockedShipment
+from mor.shipments.records import (
+    WITH_LABEL,
+    BookingState,
+    LockedShipment,
+    Shipment,
+)
 
 
 MATCHER = Actor(ActorKind.SYSTEM, ActorId("carrier_invoice_line_match"))
+
+# A shipment whose labels are what they will be, and what its lines clear with them.
+SETTLED = (BookingState.LABELLED, BookingState.CANCELLED)
 
 
 async def billed_shipment(
     conn: Connection, line_id: CarrierInvoiceLineId
 ) -> ShipmentId | None:
-    """The labelled shipment whose label the line names, or else whose cancelled
+    """The settled shipment whose label the line names, or else whose cancelled
     extra label; none yet, or a line that names no label of ours."""
     kept = await maybe_value(
         conn,
@@ -91,10 +106,10 @@ async def billed_shipment(
         JOIN carrier_invoice i ON i.id = l.invoice_id
         JOIN shipment s ON s.carrier_account_id = i.account_id
                        AND s.tracking_number = l.tracking_number
-        WHERE l.id = %(line)s AND s.booking_state = %(labelled)s
+        WHERE l.id = %(line)s AND s.booking_state = ANY(%(settled)s)
         ORDER BY s.id LIMIT 1
         """,
-        {"line": line_id, "labelled": BookingState.LABELLED},
+        {"line": line_id, "settled": list(SETTLED)},
         uuid.UUID,
     )
     if kept is not None:
@@ -106,13 +121,13 @@ async def billed_shipment(
         FROM carrier_invoice_line l
         JOIN carrier_invoice i ON i.id = l.invoice_id
         JOIN shipment s ON s.carrier_account_id = i.account_id
-        WHERE l.id = %(line)s AND s.booking_state = %(labelled)s
+        WHERE l.id = %(line)s AND s.booking_state = ANY(%(settled)s)
           AND EXISTS (SELECT 1 FROM carrier_request r
                       WHERE r.shipment_id = s.id
                         AND r.target_tracking_number = l.tracking_number)
         ORDER BY s.id LIMIT 1
         """,
-        {"line": line_id, "labelled": BookingState.LABELLED},
+        {"line": line_id, "settled": list(SETTLED)},
         uuid.UUID,
     )
     return None if extra is None else ShipmentId(extra)
@@ -299,16 +314,19 @@ async def _open_case(
     line_id: CarrierInvoiceLineId,
     group: ChargeGroup,
     difference: Money,
+    of_cancelled: bool,
     now: datetime,
     rng: random.Random,
 ) -> None:
+    """`of_cancelled`: for what the line had cleared before its label was
+    cancelled."""
     await conn.execute(
         """
         INSERT INTO variance_case
           (id, line_id, charge_group, shipment_id, difference_minor, currency,
-           opened_at)
+           of_cancelled, opened_at)
         VALUES (%(id)s, %(line)s, %(charge_group)s, %(shipment)s,
-                %(difference_minor)s, %(currency)s, %(now)s)
+                %(difference_minor)s, %(currency)s, %(of_cancelled)s, %(now)s)
         """,
         {
             "id": VarianceCaseId(new_uuid7(now, rng)),
@@ -317,6 +335,7 @@ async def _open_case(
             "shipment": shipment_id,
             "difference_minor": difference.amount_minor,
             "currency": difference.currency,
+            "of_cancelled": of_cancelled,
             "now": now,
         },
     )
@@ -362,7 +381,14 @@ async def _book_line(
             )
         if outcome.difference.amount_minor != 0:
             await _open_case(
-                conn, shipment.id, line.id, outcome.group, outcome.difference, now, rng
+                conn,
+                shipment.id,
+                line.id,
+                outcome.group,
+                outcome.difference,
+                False,
+                now,
+                rng,
             )
     entry = line_entry(
         line.id,
@@ -410,7 +436,10 @@ async def match_shipment(
     line of its labels not matched yet. A line in a currency that no confirmed
     rate of the quote's load links to the buyer's stays in suspense, for a person:
     nothing says what the held amount is in it."""
-    assert shipment.booking_state == BookingState.LABELLED, shipment.id
+    if shipment.booking_state not in SETTLED:
+        # Being cancelled since the line was read: the answer's fact comes back.
+        assert shipment.booking_state == BookingState.CANCELLING, shipment.id
+        return Stale()
     lines = await _open_lines(conn, shipment)
     if not lines:
         return Stale()
@@ -425,14 +454,95 @@ async def match_shipment(
         if isinstance(per_unit, FxMissing):
             continue
         rate = 1 / per_unit
-        # A cancelled extra label's line clears nothing.
-        kept = line.tracking_number == shipment.tracking_number
+        # A cancelled label's line clears nothing, an extra one's neither.
+        kept = (
+            shipment.booking_state == BookingState.LABELLED
+            and line.tracking_number == shipment.tracking_number
+        )
         bills = await _group_bills(conn, line)
         outcomes = line_outcomes(bills, open_groups if kept else (), rate)
         await _book_line(conn, shipment, line, outcomes, rate, MATCHER, now, rng)
         open_groups = _still_open(open_groups, outcomes)
         matched = True
     return Applied() if matched else Stale()
+
+
+# --- a label cancelled after it was billed ------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class _ToUndo:
+    charge_group: HeldChargeGroup  # never `other` (a CHECK)
+    line_id: CarrierInvoiceLineId
+    held_minor: int
+    held_currency: Currency
+    cleared_minor: int
+    cleared_currency: Currency
+
+
+async def undo_clearings(
+    conn: Connection,
+    shipment: Shipment,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """What lines cleared of a cancelled shipment is held again, for its refund to
+    give back, and what they billed for it becomes a case. Once: the caller holds the
+    order's lock. Not the shipment's, as no line clears anything of a cancelled one,
+    and it stays cancelled."""
+    assert shipment.booking_state == BookingState.CANCELLED, shipment.id
+    clearings = await fetch_all(
+        conn,
+        """
+        SELECT charge_group, line_id, held_minor, held_currency, cleared_minor,
+               cleared_currency
+        FROM carrier_invoice_clearing c WHERE shipment_id = %(shipment)s
+          AND NOT EXISTS (SELECT 1 FROM carrier_invoice_clearing_undone u
+                          WHERE u.shipment_id = c.shipment_id
+                            AND u.charge_group = c.charge_group)
+        ORDER BY charge_group
+        """,
+        {"shipment": shipment.id},
+        _ToUndo,
+    )
+    undone: list[UndoneClearing] = []
+    for clearing in clearings:
+        await conn.execute(
+            """
+            INSERT INTO carrier_invoice_clearing_undone
+              (shipment_id, charge_group, undone_at)
+            VALUES (%(shipment)s, %(charge_group)s, %(now)s)
+            """,
+            {
+                "shipment": shipment.id,
+                "charge_group": clearing.charge_group,
+                "now": now,
+            },
+        )
+        converted = Money(clearing.cleared_minor, clearing.cleared_currency)
+        if converted.amount_minor != 0:
+            await _open_case(
+                conn,
+                shipment.id,
+                clearing.line_id,
+                clearing.charge_group,
+                converted,
+                True,
+                now,
+                rng,
+            )
+        undone.append(
+            UndoneClearing(
+                clearing.charge_group,
+                Money(clearing.held_minor, clearing.held_currency),
+                converted,
+            )
+        )
+    if undone:
+        await record_entry(
+            conn, undone_entry(shipment.id, shipment.carrier, undone, actor, now, rng)
+        )
 
 
 # --- a person, on the staff page ---------------------------------------------
@@ -455,9 +565,10 @@ class _NamedLabel:
 async def _named_labels(
     conn: Connection, line_ids: Sequence[CarrierInvoiceLineId]
 ) -> list[_NamedLabel]:
-    """The labelled shipments whose label a line names, then those whose extra
-    label it does: a statement each, as each finds its shipment by its own index."""
-    named = {"lines": list(line_ids), "labelled": BookingState.LABELLED}
+    """The shipments whose own label a line names, one being cancelled too, then
+    those whose extra label it does: a statement each, as each finds its shipment
+    by its own index."""
+    named = {"lines": list(line_ids), "with_label": list(WITH_LABEL)}
     kept = await fetch_all(
         conn,
         """
@@ -469,7 +580,7 @@ async def _named_labels(
                        AND s.carrier_account_id = i.account_id
         JOIN order_ o ON o.id = s.order_id
         JOIN quote q ON q.id = o.quote_id
-        WHERE l.id = ANY(%(lines)s) AND s.booking_state = %(labelled)s
+        WHERE l.id = ANY(%(lines)s) AND s.booking_state = ANY(%(with_label)s)
         ORDER BY l.id, s.id
         """,
         named,
@@ -487,7 +598,7 @@ async def _named_labels(
                        AND s.carrier_account_id = i.account_id
         JOIN order_ o ON o.id = s.order_id
         JOIN quote q ON q.id = o.quote_id
-        WHERE l.id = ANY(%(lines)s) AND s.booking_state = %(labelled)s
+        WHERE l.id = ANY(%(lines)s) AND s.booking_state = ANY(%(with_label)s)
         ORDER BY l.id, r.id
         """,
         named,
@@ -500,7 +611,7 @@ async def prospects(
     conn: Connection, line_ids: Sequence[CarrierInvoiceLineId]
 ) -> dict[CarrierInvoiceLineId, Prospect]:
     """For the page and for the steps below. A line left out names no label of a
-    labelled shipment."""
+    shipment that has one."""
     rates: dict[MarketLoadId, tuple[FxRate, ...]] = {}
     found: dict[CarrierInvoiceLineId, Prospect] = {}
     for label in await _named_labels(conn, line_ids):
@@ -604,6 +715,7 @@ type NotLinkedReason = (
         "not_in_suspense",  # matched or taken, by someone else or a minute ago
         "another_carriers",
         "still_booking",  # its label, and so what the line clears, may yet come
+        "being_cancelled",  # whether it clears anything is the carrier's answer
         "anothers_label",  # the number is an extra label of another shipment
     ]
     | Prospect
@@ -626,7 +738,7 @@ async def link_line(
     """A person says the line is for this shipment: booked as the match would,
     with the person as actor. It clears what we held only for a shipment that has
     its label, and not if it names an extra one: without a label nothing was sent,
-    and what we hold waits for the label that is."""
+    and what we hold waits for the label that is, or went back to the buyer."""
     line = await _lock_line(conn, line_id)
     if line is None:
         return NotLinked("not_in_suspense")
@@ -639,9 +751,15 @@ async def link_line(
     match shipment.booking_state:
         case BookingState.BOOKING | BookingState.DEDUPLICATING:
             return NotLinked("still_booking")
+        case BookingState.CANCELLING:
+            return NotLinked("being_cancelled")
         case BookingState.LABELLED:
             labelled = True
-        case BookingState.LABEL_FAILED | BookingState.NEEDS_PERSON:
+        case (
+            BookingState.LABEL_FAILED
+            | BookingState.NEEDS_PERSON
+            | BookingState.CANCELLED
+        ):
             labelled = False
     extra_of = await _an_extra_label_of(conn, line, account.account_id)
     if extra_of is not None and extra_of != shipment.id:

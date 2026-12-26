@@ -35,6 +35,9 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "carrier_invoices/matching.py::_book_line": (
             "flow/test_carrier_invoice_flow_fuzz.py"
         ),
+        "carrier_invoices/matching.py::undo_clearings": (
+            "flow/test_carrier_invoice_flow_fuzz.py"
+        ),
         "carrier_invoices/matching.py::take_line": (
             "flow/test_carrier_invoice_flow_fuzz.py"
         ),
@@ -89,6 +92,12 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "settlement/store.py::_settle": "flow/test_settlement_flow_fuzz.py",
         "settlement/store.py::book_payout": "flow/test_settlement_flow_fuzz.py",
         "settlement/store.py::reconcile_payout": "flow/test_settlement_flow_fuzz.py",
+        "shipments/cancellations.py::start_cancelling": (
+            "flow/test_shipment_flow_fuzz.py"
+        ),
+        "shipments/cancellations.py::end_cancelled": "flow/test_shipment_flow_fuzz.py",
+        "shipments/cancellations.py::end_too_late": "flow/test_shipment_flow_fuzz.py",
+        "shipments/cancelling.py::complete_cancel": "flow/test_shipment_flow_fuzz.py",
         "shipments/flow.py::create_shipment": "flow/test_shipment_flow_fuzz.py",
         "shipments/flow.py::book_again": "flow/test_shipment_flow_fuzz.py",
         "shipments/flow.py::_labelled": "flow/test_shipment_flow_fuzz.py",
@@ -106,6 +115,7 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "refunds/requests.py::_insert_refund": "flow/test_refund_flow_fuzz.py",
         "refunds/requests.py::refund_second_capture": "flow/test_refund_flow_fuzz.py",
         "refunds/requests.py::request_refund": "flow/test_refund_flow_fuzz.py",
+        "refunds/requests.py::_release_held": "flow/test_shipment_flow_fuzz.py",
         "refunds/requests.py::try_again": "flow/test_refund_flow_fuzz.py",
         "refunds/store.py::apply_news": "flow/test_refund_flow_fuzz.py",
         "refunds/store.py::settle_try": "flow/test_refund_flow_fuzz.py",
@@ -125,6 +135,7 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
             "the command's loop over run_rule, which the shipment fuzzers run"
         ),
         "web/api.py::create_checkout_session": HTTP_DELEGATES,
+        "web/api.py::cancel_order": HTTP_DELEGATES,
         "web/api.py::create_refund": HTTP_DELEGATES,
         "web/api.py::post_merchant_settings": (
             "overwrites the merchant's own row with the values sent: sending them"
@@ -147,6 +158,8 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         ),
         "web/staff_markets.py::ask_vendor": HTTP_DELEGATES,
         "web/staff_markets.py::ask_carrier": HTTP_DELEGATES,
+        "web/order_pages.py::post_cancel": HTTP_DELEGATES,
+        "web/staff_shipment.py::post_cancel": HTTP_DELEGATES,
         "web/staff_refunds.py::again": HTTP_DELEGATES,
         "web/staff_settlement.py::resolve": (
             "one settlement_exception_resolved, booking nothing: its primary key"

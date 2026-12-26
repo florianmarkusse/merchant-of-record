@@ -62,6 +62,7 @@ from mor.carriers.accounts import (
 )
 from mor.carriers.records import (
     CarrierAccount,
+    CarrierCancelMode,
     CarrierProvider,
     CarrierTrackingMode,
     PriceExpiry,
@@ -212,6 +213,15 @@ def carrier_flavour(guard: DuplicateGuard) -> str:
             return "plain"
 
 
+def carrier_cancel_mode(guard: DuplicateGuard) -> CarrierCancelMode:
+    """How that flavour cancels a label: `plain` has no call for it."""
+    match guard:
+        case DuplicateGuard.VENDOR_CONSTRAINT | DuplicateGuard.COMPENSABLE:
+            return CarrierCancelMode.API
+        case DuplicateGuard.NONE:
+            return CarrierCancelMode.BY_HAND
+
+
 @dataclass(frozen=True, kw_only=True)
 class SeededCarrier:
     account: CarrierAccount
@@ -255,6 +265,7 @@ async def seed_carriers(
             now,
             rng,
             book_guard=guard,
+            cancel_mode=carrier_cancel_mode(guard),
             tracking_mode=mode,
             poll_interval=POLL_INTERVAL,
             webhook_secret=CARRIER_WEBHOOK_SECRET,
@@ -524,7 +535,8 @@ async def _main() -> int:
         account = seeded_carrier.account
         print(
             f"carrier {account.carrier}: books under {account.book_guard},"
-            f" tracks by {account.tracking_mode} ({made})"
+            f" cancels {account.cancel_mode}, tracks by {account.tracking_mode}"
+            f" ({made})"
         )
     print(f"{len(psps)} fake PSP accounts set up; default route: {DEFAULT_PSP}")
     print(f"{len(banks)} fake bank accounts, one per currency")

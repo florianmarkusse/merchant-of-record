@@ -67,6 +67,8 @@ from mor.refunds.requests import NotRefundable, RefundUnits
 from mor.refunds.review import OrderRefund
 from mor.shipments.records import (
     BookingState,
+    Cancellation,
+    CancellationState,
     ReachedMilestone,
     Shipment,
     ShipmentMilestone,
@@ -164,6 +166,8 @@ type ErrorCode = Literal[
     "invalid_body",
     "invalid_field",
     "idempotency_key_missing",
+    "order_not_ready",
+    "too_late_to_cancel",
     "currency_not_supported",
     "unknown_category",
     "category_not_offered",
@@ -411,6 +415,26 @@ def refund_units(lines: list[RefundLineIn]) -> list[RefundUnits]:
     return units
 
 
+class CancelIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Cancelling takes no field: a request without a body is this one."""
+
+
+NO_SHIPMENT_YET = ApiError(
+    status=409,
+    type=ErrorType.PENDING,
+    code="order_not_ready",
+    message="the order was paid a moment ago: ask again in a few seconds",
+    param="id",
+)
+TOO_LATE_TO_CANCEL = ApiError(
+    status=409,
+    type=ErrorType.INVALID_REQUEST,
+    code="too_late_to_cancel",
+    message="the carrier already has the parcel",
+    param="id",
+)
+
+
 def not_refundable_error(refused: NotRefundable) -> ApiError:
     match refused.reason:
         case "unknown_line":
@@ -453,7 +477,7 @@ def not_refundable_error(refused: NotRefundable) -> ApiError:
             )
         case "no_units" | "not_everything":
             # `RefundIn` takes at least one unit, and only a cancelled order has to
-            # go back whole, which is no reason of a merchant's.
+            # go back whole, which `shipment_cancel_refund` asks for, not a merchant.
             raise AssertionError(refused.reason)
 
 
@@ -674,7 +698,7 @@ class MilestoneOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 class ShipmentOut(
     msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
 ):
-    """The order's parcel (docs/design-shipments.md §6): once `labelled`, its
+    """The order's parcel (docs/design-shipments.md §6): while `labelled`, its
     label is at `label_url` (a PDF, with the merchant's key)."""
 
     id: PublicShipmentId
@@ -685,6 +709,22 @@ class ShipmentOut(
     tracking_number: TrackingNumber | None
     label_url: str | None
     milestones: list[MilestoneOut]  # in the order reached
+
+
+type CancellationShown = Literal["asked", "cancelled", "too_late"]
+
+
+class CancellationOut(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
+    """That the order was to be cancelled (docs/design-refunds.md §7). `asked`: the
+    carrier has not answered yet. `cancelled`: what was left of the order is
+    refunded, in its `refunds`. `too_late`: the carrier has the parcel."""
+
+    object: str
+    order_id: PublicOrderId
+    state: CancellationShown
+    asked_at: str
 
 
 class RefundLineOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -721,7 +761,31 @@ class OrderOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=
     invoice_number: str | None  # once issued, moments after payment
     order_url: str  # the buyer's order page, with the invoice
     shipment: ShipmentOut | None  # made moments after payment
+    cancellation: CancellationOut | None  # none: nobody asked
     refunds: list[RefundOut]  # oldest first
+
+
+def _cancellation_shown(
+    order_id: OrderId, cancellation: Cancellation
+) -> CancellationOut:
+    state: CancellationShown
+    match cancellation.state:
+        case CancellationState.ASKED | CancellationState.BY_HAND:
+            state = "asked"
+        case CancellationState.CANCELLED:
+            state = "cancelled"
+        case CancellationState.TOO_LATE:
+            state = "too_late"
+    return CancellationOut(
+        object="cancellation",
+        order_id=order_public_id(order_id),
+        state=state,
+        asked_at=rfc3339_seconds(cancellation.asked_at),
+    )
+
+
+def cancellation_out(order_id: OrderId, cancellation: Cancellation) -> bytes:
+    return msgspec.json.encode(_cancellation_shown(order_id, cancellation))
 
 
 def _shipment_out(
@@ -738,6 +802,8 @@ def _shipment_out(
             | BookingState.DEDUPLICATING
             | BookingState.LABEL_FAILED
             | BookingState.NEEDS_PERSON
+            | BookingState.CANCELLING
+            | BookingState.CANCELLED
         ):
             pass
     milestones: list[MilestoneOut] = []
@@ -786,6 +852,7 @@ def order_out(
     invoice_number: str | None,
     shipment: Shipment | None,
     reached: list[ReachedMilestone],
+    cancellation: Cancellation | None,
     refunds: list[OrderRefund],
     self_url: str,
 ) -> bytes:
@@ -830,6 +897,11 @@ def order_out(
         order_url=f"{self_url}/o/{order.buyer_token}",
         shipment=(
             None if shipment is None else _shipment_out(shipment, reached, self_url)
+        ),
+        cancellation=(
+            None
+            if cancellation is None
+            else _cancellation_shown(order.id, cancellation)
         ),
         refunds=refunds_shown,
     )

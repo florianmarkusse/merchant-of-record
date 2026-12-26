@@ -40,7 +40,6 @@ from mor.messaging.facts import (
 from mor.messaging.store import append_fact
 from mor.shipments.correction_store import shipment_corrections
 from mor.shipments.records import (
-    BookingState,
     CarrierTarget,
     Correction,
     CountAgain,
@@ -55,6 +54,7 @@ from mor.shipments.records import (
     StatedTarget,
     Target,
     TrackingStatus,
+    label_of,
 )
 from mor.shipments.store import (
     insert_event,
@@ -397,9 +397,9 @@ async def apply_event(
     status and the return window from all in force, and send the milestones the
     status's change reaches. The lock makes two events applied at once see each
     other: without it each derives from its own, and the last one written stands."""
-    # Events are matched to labelled shipments only (mor.shipments.inbound), and
-    # one stays labelled.
-    assert shipment.booking_state == BookingState.LABELLED
+    # Events are matched to a shipment's own label only (mor.shipments.inbound),
+    # which stays its own, cancelled or not.
+    assert label_of(shipment) is not None
     if not await insert_event(conn, received):
         return Stale()
     events = await shipment_events(conn, shipment.id)

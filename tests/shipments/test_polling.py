@@ -64,6 +64,7 @@ def _polled(
     status: TrackingStatus = TrackingStatus.IN_TRANSIT,
     closes_in: timedelta | None = None,
     has_news: bool = False,
+    cancelled: bool = False,
     interval: timedelta = FIVE_MINUTES,
 ) -> Polled:
     return Polled(
@@ -71,6 +72,7 @@ def _polled(
         return_window_ends_at=None if closes_in is None else NOW + closes_in,
         last_news_at=NOW - quiet,
         has_news=has_news,
+        cancelled=cancelled,
         interval=interval,
     )
 
@@ -86,6 +88,14 @@ def _polled(
         (_polled(14 * DAY), PollAt(NOW + DAY)),
         (_polled(45 * DAY - HOUR), PollAt(NOW + DAY)),
         (_polled(45 * DAY), PollingStopped()),
+        # A cancelled label should bring none; one that did is looked into.
+        (
+            _polled(44 * DAY, status=TrackingStatus.NONE, cancelled=True),
+            PollAt(NOW + DAY),
+        ),
+        (_polled(45 * DAY, status=TrackingStatus.NONE, cancelled=True), PollingOver()),
+        (_polled(45 * DAY, status=TrackingStatus.NONE), PollingStopped()),
+        (_polled(45 * DAY, cancelled=True), PollingStopped()),
         # Never sooner than the account's own interval.
         (_polled(3 * DAY, interval=2 * DAY), PollAt(NOW + 2 * DAY)),
         (_polled(14 * DAY, interval=2 * DAY), PollAt(NOW + 2 * DAY)),

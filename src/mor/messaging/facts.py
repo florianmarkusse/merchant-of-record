@@ -121,6 +121,9 @@ class MessageType(StrEnum):
     SHIPMENT_LABEL_FAILED = "shipment_label_failed"
     SHIPMENT_NEEDS_PERSON = "shipment_needs_person"
     SHIPMENT_BOOKING_RETRIED = "shipment_booking_retried"
+    SHIPMENT_CANCEL_WANTED = "shipment_cancel_wanted"
+    SHIPMENT_CANCELLED = "shipment_cancelled"
+    SHIPMENT_CANCEL_REFUSED = "shipment_cancel_refused"
     CARRIER_INBOX_STORED = "carrier_inbox_stored"
     CARRIER_EVENT_RECEIVED = "carrier_event_received"
     CARRIER_EVENT_UNMATCHED = "carrier_event_unmatched"
@@ -611,8 +614,8 @@ class ShipmentLabelFailedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=T
 
 class ShipmentNeedsPersonV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """A booking whose answer was lost on a carrier that promises nothing
-    about a resend, and the carrier does not show it; or an answer we
-    could not read. A person decides."""
+    about a resend, and the carrier does not show it; an answer we could not
+    read; or a label only a person can have cancelled. A person decides."""
 
     message_type: ClassVar[MessageType] = MessageType.SHIPMENT_NEEDS_PERSON
     schema_version: ClassVar[int] = 1
@@ -626,6 +629,38 @@ class ShipmentBookingRetriedV1(msgspec.Struct, frozen=True, forbid_unknown_field
     is the fact's actor."""
 
     message_type: ClassVar[MessageType] = MessageType.SHIPMENT_BOOKING_RETRIED
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    order_id: OrderId
+
+
+class ShipmentCancelWantedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The order is to be cancelled and its label is known: ask the carrier
+    (docs/design-refunds.md §7)."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHIPMENT_CANCEL_WANTED
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    order_id: OrderId
+
+
+class ShipmentCancelledV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """No label of the shipment is live, for good: what is left of the order goes
+    back to its buyer."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHIPMENT_CANCELLED
+    schema_version: ClassVar[int] = 1
+
+    shipment_id: ShipmentId
+    order_id: OrderId
+
+
+class ShipmentCancelRefusedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The carrier has the parcel: the shipment goes on as if nobody had asked."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHIPMENT_CANCEL_REFUSED
     schema_version: ClassVar[int] = 1
 
     shipment_id: ShipmentId
@@ -1012,6 +1047,9 @@ type Fact = (
     | ShipmentLabelFailedV1
     | ShipmentNeedsPersonV1
     | ShipmentBookingRetriedV1
+    | ShipmentCancelWantedV1
+    | ShipmentCancelledV1
+    | ShipmentCancelRefusedV1
     | CarrierInboxStoredV1
     | CarrierEventReceivedV1
     | CarrierEventUnmatchedV1
@@ -1131,6 +1169,9 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | ShipmentLabelFailedV1(shipment_id=shipment_id)
             | ShipmentNeedsPersonV1(shipment_id=shipment_id)
             | ShipmentBookingRetriedV1(shipment_id=shipment_id)
+            | ShipmentCancelWantedV1(shipment_id=shipment_id)
+            | ShipmentCancelledV1(shipment_id=shipment_id)
+            | ShipmentCancelRefusedV1(shipment_id=shipment_id)
             | CarrierEventReceivedV1(shipment_id=shipment_id)
             | ShipmentEventsWantedV1(shipment_id=shipment_id)
             | ShipmentPollDueV1(shipment_id=shipment_id)
@@ -1258,6 +1299,12 @@ def decode(
             decoded = decode_payload(payload, ShipmentNeedsPersonV1)
         case MessageType.SHIPMENT_BOOKING_RETRIED:
             decoded = decode_payload(payload, ShipmentBookingRetriedV1)
+        case MessageType.SHIPMENT_CANCEL_WANTED:
+            decoded = decode_payload(payload, ShipmentCancelWantedV1)
+        case MessageType.SHIPMENT_CANCELLED:
+            decoded = decode_payload(payload, ShipmentCancelledV1)
+        case MessageType.SHIPMENT_CANCEL_REFUSED:
+            decoded = decode_payload(payload, ShipmentCancelRefusedV1)
         case MessageType.CARRIER_INBOX_STORED:
             decoded = decode_payload(payload, CarrierInboxStoredV1)
         case MessageType.CARRIER_EVENT_RECEIVED:

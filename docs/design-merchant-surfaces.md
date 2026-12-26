@@ -114,7 +114,7 @@ Still to build:
 - `payment_links`: create (inline lines or product references), update,
   deactivate.
 - `orders/{id}/shipments`: book a label, get it (the shipment slice).
-- Cancelling an order, returns and their settings (`design-refunds.md` §9, slice 8).
+- Returns and their settings (`design-refunds.md` §9, slice 8).
 - `disputes`: get, submit evidence (slice 8).
 - `balance`, `payouts`, `statements` (the per-payout document a VN
   merchant needs for its own tax treatment; slice 9).

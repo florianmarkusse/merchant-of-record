@@ -9,13 +9,18 @@ from datetime import timedelta
 from postgresql_kit.connection import transaction
 
 from mor.carriers.accounts import create_carrier_account
-from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
+from mor.carriers.records import (
+    CarrierCancelMode,
+    CarrierProvider,
+    CarrierTrackingMode,
+    PriceExpiry,
+)
 from mor.db.connect import connect
 from mor.ids import CarrierAccountId, CarrierCode, CarrierEventId
 from mor.messaging.guard import DuplicateGuard
 from mor.orders.store import order_by_session
 from mor.provider_accounts import ProviderAccountKind
-from mor.seed import carrier_flavour
+from mor.seed import carrier_cancel_mode, carrier_flavour
 from mor.shipments.records import BookingState, Shipment
 from mor.shipments.store import order_shipment
 from tests.helpers import VENDOR_TIMEOUT
@@ -55,9 +60,11 @@ async def make_carrier(
     setup: Setup,
     mode: CarrierTrackingMode,
     guard: DuplicateGuard = DuplicateGuard.VENDOR_CONSTRAINT,
+    cancel_mode: CarrierCancelMode | None = None,
 ) -> Carrier:
     """A carrier account in the mode asked for, its webhook subscribed at
-    the fake as on the carrier's dashboard."""
+    the fake as on the carrier's dashboard. `cancel_mode`: as that fake cancels,
+    unless given."""
     base = f"http://mor/_fake/carrier/{carrier_flavour(guard)}/acct"
     async with await connect(setup.url) as conn, transaction(conn):
         account_id = await create_carrier_account(
@@ -72,6 +79,7 @@ async def make_carrier(
             setup.clock[0],
             setup.rng,
             book_guard=guard,
+            cancel_mode=cancel_mode or carrier_cancel_mode(guard),
             tracking_mode=mode,
             webhook_secret=CARRIER_SECRET,
         )

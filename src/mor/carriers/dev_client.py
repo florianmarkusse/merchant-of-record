@@ -49,6 +49,7 @@ from mor.carriers.port import (
     FoundLabel,
     Label,
     LabelState,
+    NotCancellable,
     NotServed,
     Page,
     Party,
@@ -98,6 +99,10 @@ PDF_MAGIC = b"%PDF-"
 class _Error(msgspec.Struct, frozen=True):
     error: str
     detail: str = ""
+
+
+class _CancelAnswer(msgspec.Struct, frozen=True):
+    state: Literal["cancelled"]
 
 
 def _kind(text: str) -> PricePartKind | None:
@@ -347,8 +352,20 @@ async def cancel(
         return OutcomeUnknown(repr(error))
     if response.status_code >= 500:
         return OutcomeUnknown(f"status {response.status_code}")
+    if response.status_code == 409:
+        try:
+            error = msgspec.json.decode(response.content, type=_Error)
+        except msgspec.DecodeError:
+            return UndecodableBody("409 without an error body")
+        if error.error == "not_cancellable":
+            return NotCancellable(error.detail)
     if response.status_code != 200:
         return UndecodableBody(f"status {response.status_code}")
+    try:
+        # A proxy's page is a 200 too, and a buyer is refunded on this answer.
+        msgspec.json.decode(response.content, type=_CancelAnswer)
+    except msgspec.DecodeError as error:
+        return UndecodableBody(str(error))
     return Cancelled()
 
 

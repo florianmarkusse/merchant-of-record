@@ -70,17 +70,28 @@ from mor.quote.inputs import (
 from mor.quote.refusals import Refusal, offered_in, refusal_of
 from mor.refunds.requests import NotRefundable, request_refund
 from mor.refunds.review import merchant_refund, refunds_of_order
-from mor.shipments.records import DocumentKind, ReachedMilestone
+from mor.shipments.cancellations import read_cancellation
+from mor.shipments.cancelling import OnItsWay, ask_cancel
+from mor.shipments.records import (
+    Cancellation,
+    CancellationState,
+    DocumentKind,
+    ReachedMilestone,
+)
 from mor.shipments.store import merchant_document, order_shipment, reached_milestones
 from mor.web.api_estimates import estimate_out, refusal_error
 from mor.web.api_wire import (
+    NO_SHIPMENT_YET,
     SHIP_FROM_MISSING,
+    TOO_LATE_TO_CANCEL,
     ApiError,
+    CancelIn,
     ErrorType,
     EstimateIn,
     RefundIn,
     SessionIn,
     SettingsIn,
+    cancellation_out,
     decode,
     error_response,
     json_response,
@@ -113,6 +124,13 @@ KEY_REUSED = ApiError(
     type=ErrorType.IDEMPOTENCY,
     code="idempotency_key_reused",
     message="this Idempotency-Key was used for a different request",
+)
+NO_SUCH_ORDER = ApiError(
+    status=404,
+    type=ErrorType.NOT_FOUND,
+    code="not_found",
+    message="no such order",
+    param="id",
 )
 NO_MARKET = ApiError(
     status=503,
@@ -244,13 +262,6 @@ async def get_order(
 ) -> Response:
     """The merchant's own order, with the full address for fulfilment
     (docs/design-payments.md §6); another merchant's is a 404."""
-    not_found = ApiError(
-        status=404,
-        type=ErrorType.NOT_FOUND,
-        code="not_found",
-        message="no such order",
-        param="id",
-    )
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
@@ -259,10 +270,10 @@ async def get_order(
             return error_response(AUTH_FAILED)
         order_id = parse_order_id(request.path_params["order_id"])
         if order_id is None:
-            return error_response(not_found)
+            return error_response(NO_SUCH_ORDER)
         order = await read_order(conn, auth.merchant.id, order_id)
         if order is None:
-            return error_response(not_found)
+            return error_response(NO_SUCH_ORDER)
         session = await read_session(conn, auth.merchant.id, order.session_id)
         assert session is not None
         quote = await read_made_quote(conn, order.quote_id)
@@ -271,8 +282,10 @@ async def get_order(
         tax_invoice = await invoice_for_order(conn, order.id)
         shipment = await order_shipment(conn, order.id)
         reached: list[ReachedMilestone] = []
+        cancellation: Cancellation | None = None
         if shipment is not None:
             reached = await reached_milestones(conn, shipment.id)
+            cancellation = await read_cancellation(conn, shipment.id)
         refunds = await refunds_of_order(conn, order.id)
     number = None if tax_invoice is None else tax_invoice.number_text
     return json_response(
@@ -285,6 +298,7 @@ async def get_order(
             number,
             shipment,
             reached,
+            cancellation,
             refunds,
             settings.self_url,
         ),
@@ -295,13 +309,13 @@ async def get_order_label(
     request: Request, settings: Settings, open_connection: Connect
 ) -> Response:
     """The merchant's own order's shipping label, a PDF, once booked
-    (docs/design-shipments.md §6). Before that, or for another merchant's
-    order, a 404."""
+    (docs/design-shipments.md §6). Before that, once it is to be cancelled, or for
+    another merchant's order, a 404."""
     not_found = ApiError(
         status=404,
         type=ErrorType.NOT_FOUND,
         code="not_found",
-        message="no label for this order yet",
+        message="no label for this order",
         param="id",
     )
     async with await connect(
@@ -391,6 +405,71 @@ async def create_refund(
         body = refund_out(refund)
         await store_response(conn, merchant_id, key, 201, body)
     return json_response(201, body)
+
+
+async def cancel_order(
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    """The merchant's own order not to be sent (docs/design-refunds.md §7). The
+    carrier decides, so the answer may be `asked`: the order's `cancellation` says
+    how it ended."""
+    raw = await request.body()
+    async with (
+        await connect(settings.database_url, open_connection=open_connection) as conn,
+        transaction(conn) as tx,
+    ):
+        auth = await _authenticated(conn, request, settings)
+        if auth is None:
+            return error_response(AUTH_FAILED)
+        key = _idempotency_key(request)
+        if key is None:
+            return error_response(KEY_MISSING)
+        decoded = decode(raw if raw else b"{}", CancelIn)
+        if isinstance(decoded, ApiError):
+            return error_response(decoded)
+        merchant_id = auth.merchant.id
+        order_id = parse_order_id(request.path_params["order_id"])
+        own = None
+        if order_id is not None:
+            own = await read_order(conn, merchant_id, order_id)
+        if own is None:
+            return error_response(NO_SUCH_ORDER)
+        claim = await claim_key(
+            conn,
+            merchant_id,
+            key,
+            request_sha256(f"orders/{own.id}/cancel", decoded),
+            now,
+        )
+        match claim:
+            case Replay(status=status, response=stored):
+                return json_response(status, stored)
+            case KeyReused():
+                return error_response(KEY_REUSED)
+            case Claimed():
+                pass
+        # A refusal from here on rolls the claim back.
+        shipment = await order_shipment(conn, own.id)
+        if shipment is None:
+            tx.force_rollback = True
+            return error_response(NO_SHIPMENT_YET)
+        asked = await ask_cancel(
+            conn,
+            shipment.id,
+            Actor(ActorKind.MERCHANT_API_KEY, ActorId(str(auth.key_id))),
+            now,
+            rng,
+        )
+        if isinstance(asked, OnItsWay) or asked.state == CancellationState.TOO_LATE:
+            tx.force_rollback = True
+            return error_response(TOO_LATE_TO_CANCEL)
+        body = cancellation_out(own.id, asked)
+        await store_response(conn, merchant_id, key, 200, body)
+    return json_response(200, body)
 
 
 async def get_refund(

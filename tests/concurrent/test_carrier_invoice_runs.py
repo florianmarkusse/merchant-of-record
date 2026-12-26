@@ -16,10 +16,12 @@ again the other way round; crashes a local step; hands a due or a handled fact t
 consumer beside the workers; and moves the clock. The people decide differences,
 mostly of the shipment the other one just looked at: a charge changed while a credit
 that rests on it is decided; both decide one case; they take an invoice's small ones;
-and link or take a line whose label may be recorded at that moment. Each reads the
+and link or take a line whose label may be recorded at that moment. In one run in two
+they also cancel an order, whose bill may be matched at that moment. Each reads the
 page some turns before sending the form.
 
-The monitor checks the rules of carrier_invoice_checks.py, one snapshot at a time.
+The monitor checks the rules of carrier_invoice_checks.py and cancel_checks.py, one
+snapshot at a time.
 Drained, every invoice uploaded is stored once as billed and every line of a label of
 ours is explained. No delivery and no request raises: a double match that a key
 refuses shows as a failed one.
@@ -68,6 +70,8 @@ from tests.concurrent.run import (
     until_people_left,
 )
 from tests.flow import reach
+from tests.flow.cancel_actions import ASKERS, ask, not_asked
+from tests.flow.cancel_checks import check_cancellations, check_cancelled_drained
 from tests.flow.carrier_invoice_actions import (
     CUTS,
     PRICES,
@@ -112,6 +116,7 @@ READING_TURNS = (0, 1, 1, 8)
 STEPS = (
     ConsumerName.CARRIER_INVOICE_DECODE,
     ConsumerName.CARRIER_INVOICE_LINE_MATCH,
+    ConsumerName.SHIPMENT_CANCEL_REFUND,
 )
 GUARDS = (DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.COMPENSABLE)
 # The driver's.
@@ -139,6 +144,8 @@ VISITS = (
     "explains a line",
     "explains a line",
 )
+# In a run that cancels, one more of each of them.
+CANCELS = "cancels an order"
 MILESTONES = (
     *INVOICE_REACHED,
     "two files in another order",
@@ -167,6 +174,7 @@ class _Bills:
     rng: random.Random  # the driver's picks
     account_id: CarrierAccountId
     base: str
+    cancels: bool  # orders are cancelled
     bills: list[Uploaded]  # what the carrier cut
     uploaded: list[Uploaded]
     looked_at: ShipmentId | None  # by whoever decided last
@@ -309,8 +317,25 @@ async def _explains_a_line(state: _Bills, rng: random.Random) -> None:
         state.met.add("a line explained meanwhile")
 
 
+async def _cancels_an_order(state: _Bills, rng: random.Random) -> None:
+    async with await open_ours(state.run) as conn:
+        found = await not_asked(conn)
+        if found:
+            await ask(
+                conn,
+                rng.choice(found).id,
+                rng.choice(ASKERS),
+                state.run.clock[0],
+                stream(state.run),
+            )
+
+
 async def _visit(state: _Bills, rng: random.Random) -> None:
-    for visit in rng.choices(VISITS, k=rng.randint(LEAST_VISITS, MOST_VISITS)):
+    visits: list[str] = []
+    visits.extend(rng.choices(VISITS, k=rng.randint(LEAST_VISITS, MOST_VISITS)))
+    if state.cancels:
+        visits.insert(rng.randrange(len(visits)), CANCELS)
+    for visit in visits:
         await postgresql_scheduler.gate(state.run.schedule, f"turn: {visit}")
         match visit:
             case "decides":
@@ -319,6 +344,8 @@ async def _visit(state: _Bills, rng: random.Random) -> None:
                 await _takes_the_small_ones(state, rng)
             case "explains a line":
                 await _explains_a_line(state, rng)
+            case "cancels an order":
+                await _cancels_an_order(state, rng)
             case _:
                 raise AssertionError(f"unknown visit {visit!r}")
 
@@ -361,6 +388,8 @@ async def _check_drained(state: _Bills) -> None:
         await check_drained(conn)
         await check_carrier_invoices(conn)
         await check_invoices_drained(conn, state.uploaded)
+        await check_cancellations(conn)
+        await check_cancelled_drained(conn)
         await check_moments(conn, RUN_START, state.run.clock[0])
 
 
@@ -407,6 +436,7 @@ async def _one_run(seed: int) -> InvoiceRun:
             rng=rng,
             account_id=await make_billing_account(TEST_URL, guard, clock[0], ids),
             base=account_base(guard),
+            cancels=rng.randrange(2) == 0,
             bills=[],
             uploaded=[],
             looked_at=None,
@@ -427,6 +457,7 @@ async def _one_run(seed: int) -> InvoiceRun:
 
         async def every_moment(conn: Connection) -> None:
             await check_carrier_invoices(conn)
+            await check_cancellations(conn)
 
         async def drive() -> None:
             await _drive(state, actions)
