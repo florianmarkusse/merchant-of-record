@@ -96,7 +96,8 @@ choice (`category_of`, S §4).
 
 Tier: heavy — the first real platform, the first merchant pages and their sign-in.
 
-S §9: the Shopify module, read against its docs that day, tried on a development store;
+S §9: the Shopify module, read against its docs that day (the `shopify-dev` MCP server
+searches them, gives the schemas and validates GraphQL), tried on a development store;
 its privacy webhooks; pages for what each product needs, prices per country and the
 defaults. The defaults have their functions (`mor.catalog.defaults`); a product's own
 origin, weight and maker have columns and no function that changes them. The merchant
@@ -123,7 +124,8 @@ is priced too. In prod a storefront stays in
 
 Tier: standard — the design names its behaviour and settings.
 
-S §8: the country endpoint, the shared script, the Shopify theme app extension. The
+S §8: the country endpoint, the shared script, the Shopify theme app extension (its
+Liquid checked by `shopify-dev`'s `validate_theme`). The
 country database is chosen first, with its licence.
 
 ### 8. The order's way back, and oversales
