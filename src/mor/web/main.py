@@ -33,6 +33,7 @@ from mor.web import (
     staff_carrier_invoices,
     staff_classifications,
     staff_markets,
+    staff_refunds,
     staff_settlement,
     staff_shipment,
     staff_shipments,
@@ -101,6 +102,14 @@ def make_app(
     async def api_get_order_label(request: Request) -> Response:
         return await api.get_order_label(request, settings, open_connection)
 
+    async def api_create_refund(request: Request) -> Response:
+        return await api.create_refund(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def api_get_refund(request: Request) -> Response:
+        return await api.get_refund(request, settings, open_connection)
+
     async def api_get_merchant(request: Request) -> Response:
         return await api.get_merchant(request, settings, open_connection)
 
@@ -147,6 +156,14 @@ def make_app(
     async def invoice_pdf(request: Request) -> Response:
         return await order_pages.invoice_pdf_route(request, settings, open_connection)
 
+    async def credit_note_page(request: Request) -> Response:
+        return await order_pages.credit_note_page(request, settings, open_connection)
+
+    async def credit_note_pdf(request: Request) -> Response:
+        return await order_pages.credit_note_pdf_route(
+            request, settings, open_connection
+        )
+
     async def staff_quote_page(request: Request) -> Response:
         return await staff_markets.quote_page(request, url, open_connection, clock())
 
@@ -169,6 +186,17 @@ def make_app(
 
     async def staff_ask_carrier(request: Request) -> Response:
         return await staff_markets.ask_carrier(
+            request, url, open_connection, clock(), make_rng()
+        )
+
+    async def staff_refunds_page(request: Request) -> Response:
+        return await staff_refunds.page(url, open_connection)
+
+    async def staff_one_refund(request: Request) -> Response:
+        return await staff_refunds.refund_page(request, url, open_connection)
+
+    async def staff_refund_again(request: Request) -> Response:
+        return await staff_refunds.again(
             request, url, open_connection, clock(), make_rng()
         )
 
@@ -289,6 +317,8 @@ def make_app(
         Route("/v1/estimates", api_create_estimate, methods=["POST"]),
         Route("/v1/orders/{order_id}", api_get_order, methods=["GET"]),
         Route("/v1/orders/{order_id}/label", api_get_order_label, methods=["GET"]),
+        Route("/v1/refunds", api_create_refund, methods=["POST"]),
+        Route("/v1/refunds/{refund_id}", api_get_refund, methods=["GET"]),
         Route("/v1/merchant", api_get_merchant, methods=["GET"]),
         Route("/v1/merchant/settings", api_merchant_settings, methods=["POST"]),
         # The buyer's checkout page: its link is its own bearer token.
@@ -303,6 +333,9 @@ def make_app(
         Route("/o/{token}/status", order_status, methods=["GET"]),
         Route("/o/{token}/invoice", invoice_page, methods=["GET"]),
         Route("/o/{token}/invoice.pdf", invoice_pdf, methods=["GET"]),
+        # The PDF first: the page's path would take its name too.
+        Route("/o/{token}/credit-notes/{number}.pdf", credit_note_pdf, methods=["GET"]),
+        Route("/o/{token}/credit-notes/{number}", credit_note_page, methods=["GET"]),
         # Stylesheets and compiled scripts (static/js/ comes from ts/).
         Mount(
             "/static",
@@ -330,6 +363,13 @@ def make_app(
                 Route(
                     "/staff/markets/shipping_prices",
                     staff_ask_carrier,
+                    methods=["POST"],
+                ),
+                Route("/staff/refunds", staff_refunds_page, methods=["GET"]),
+                Route("/staff/refunds/{refund_id}", staff_one_refund, methods=["GET"]),
+                Route(
+                    "/staff/refunds/{refund_id}/again",
+                    staff_refund_again,
                     methods=["POST"],
                 ),
                 Route("/staff/settlement", staff_settlement_accounts, methods=["GET"]),
@@ -453,6 +493,9 @@ def make_app(
         async def sandbox_settlement(request: Request) -> Response:
             return await sandbox.cut_settlement(request, url, open_connection, http)
 
+        async def sandbox_refund(request: Request) -> Response:
+            return await sandbox.end_refund(request, url, open_connection, http)
+
         async def sandbox_bank_book(request: Request) -> Response:
             return await sandbox.book_at_bank(request, url, open_connection, http)
 
@@ -467,6 +510,7 @@ def make_app(
                 Route(
                     "/_fake/sandbox/settlement", sandbox_settlement, methods=["POST"]
                 ),
+                Route("/_fake/sandbox/refund", sandbox_refund, methods=["POST"]),
                 Route("/_fake/sandbox/bank-book", sandbox_bank_book, methods=["POST"]),
                 Route(
                     "/_fake/sandbox/carrier-invoice",

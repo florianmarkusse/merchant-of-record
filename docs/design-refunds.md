@@ -2,8 +2,8 @@
 
 Status: decided. Built are the fake PSP's refunds and the port (§3, §10), the
 refund with its amount and entries (§3 to §5) in `mor.refunds`, its settlement lines
-in `mor.settlement.refund_lines`, and the credit note (§6, without its page and PDF)
-in `mor.invoices`; only tests start a refund so far. The rest follows by the steps in
+in `mor.settlement.refund_lines`, the credit note (§6) in `mor.invoices`, and the API
+and pages for refunds (§9). The rest follows by the steps in
 `plan-refunds-disputes.md`.
 Disputes are in `design-disputes.md`.
 
@@ -73,7 +73,9 @@ failed | needs_person ─ a person tries again ─▶ requested
   part where the account gives none back (`psp_account.partial_refunds`). The PSP
   may still refuse, which is a `failed` try.
 - **Try again** is the next `refund_request`, with a new key. After a lost answer
-  the person first checks at the PSP: it may have paid already.
+  the person first checks at the PSP: it may have paid already. The person's form
+  names the newest try they saw, and is refused once there is a newer one, so a form
+  sent twice never asks for two.
 - **The duplicate guard** is `refund_guard` on the account, `vendor_constraint` or
   `none`, never `compensable`. The reference we send is the refund's id, the same on
   every try, so a lookup gives one refund for each try, oldest first. One whose id
@@ -280,12 +282,29 @@ requested ─▶ approved ─▶ label_issued ─▶ in_transit ─▶ received
 
 ## 9. Pages and API
 
-- API: `POST /v1/refunds` (order, lines, reason) and get; cancel an order; list,
-  approve and reject returns; the return settings. Each POST has its idempotency
-  key. The order shows its refunds and returns.
-- Buyer: the request, where it stands, the return label, the credit note.
-- Staff: refunds with those failed or waiting first; returns; lost and
-  undeliverable parcels to confirm; one refund's history.
+Built, for refunds:
+
+- **API**: `POST /v1/refunds` with `order_id`, `reason` and `lines` (each the number of
+  an order line, 0 first, and a quantity), under an idempotency key;
+  `GET /v1/refunds/{id}` (`ref_…`). The answer has the state, the amount the buyer
+  gets and, once issued, the credit note's number. The order shows its `refunds`.
+- **A merchant gives only the reasons that are its own**: `withdrawal`, `defective`,
+  `not_as_described`. `cancelled` comes from cancelling the order, which cancels the
+  label first (§7); `lost` and `undeliverable` from a person of ours who confirms
+  them (§8), as we may bear those.
+- **Buyer**: the order page says of each refund what goes back and where it stands. One
+  that failed or needs a person reads as taking longer, with nothing for the buyer to
+  do. The credit note is `/o/{token}/credit-notes/{number}`, and `.pdf`.
+- **Staff**: `/staff/refunds`, those that failed or need a person first, then those that
+  wait for the PSP. One refund's page has its parts, tries, events and settlement lines,
+  and the button that tries it again, since a person decides that on its history.
+
+Still to build:
+
+- API: cancel an order; list, approve and reject returns; the return settings. The
+  order shows its returns.
+- Buyer: the request, the return label.
+- Staff: returns; lost and undeliverable parcels to confirm.
 
 ## 10. The fakes
 

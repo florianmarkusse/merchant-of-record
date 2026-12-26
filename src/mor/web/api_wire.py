@@ -41,6 +41,7 @@ from mor.ids import (
     PublicMerchantId,
     PublicOrderId,
     PublicQuoteId,
+    PublicRefundId,
     PublicSessionId,
     PublicShipmentId,
     ServiceCode,
@@ -57,9 +58,13 @@ from mor.public_ids import (
     merchant_public_id,
     order_public_id,
     quote_public_id,
+    refund_public_id,
     session_public_id,
     shipment_public_id,
 )
+from mor.refunds.records import OrderRefundReason, RefundReason, RefundState
+from mor.refunds.requests import NotRefundable, RefundUnits
+from mor.refunds.review import OrderRefund
 from mor.shipments.records import (
     BookingState,
     ReachedMilestone,
@@ -124,6 +129,23 @@ class EstimateIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     country: Country
 
 
+class RefundLineIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    line: Annotated[int, Meta(ge=0, le=99)]  # of the order's lines, 0 first
+    quantity: Annotated[int, Meta(ge=1, le=10_000)]
+
+
+# What a merchant may say. The other reasons are not its to give: a cancelled order
+# has its label cancelled first, and a lost or undeliverable parcel is for our staff
+# to confirm, as we may bear it (docs/design-refunds.md §4, §7, §8).
+type MerchantRefundReason = Literal["withdrawal", "defective", "not_as_described"]
+
+
+class RefundIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
+    order_id: Annotated[PublicOrderId, Meta(max_length=100)]
+    reason: MerchantRefundReason
+    lines: Annotated[list[RefundLineIn], Meta(min_length=1, max_length=100)]
+
+
 # --- errors ------------------------------------------------------------------------
 
 
@@ -158,6 +180,10 @@ type ErrorCode = Literal[
     "rate_limited",
     "no_market_data",
     "pricing_unavailable",
+    "unknown_line",
+    "more_than_left",
+    "partial_refund_not_supported",
+    "nothing_to_refund",
 ]
 
 
@@ -366,6 +392,69 @@ def session_draft(
         cancel_url=request.cancel_url,
         after_payment=AfterPayment(request.after_payment),
     )
+
+
+def refund_reason(sent: MerchantRefundReason) -> OrderRefundReason:
+    match sent:
+        case "withdrawal":
+            return RefundReason.WITHDRAWAL
+        case "defective":
+            return RefundReason.DEFECTIVE
+        case "not_as_described":
+            return RefundReason.NOT_AS_DESCRIBED
+
+
+def refund_units(lines: list[RefundLineIn]) -> list[RefundUnits]:
+    units: list[RefundUnits] = []
+    for line in lines:
+        units.append(RefundUnits(line.line, line.quantity))
+    return units
+
+
+def not_refundable_error(refused: NotRefundable) -> ApiError:
+    match refused.reason:
+        case "unknown_line":
+            return ApiError(
+                status=422,
+                type=ErrorType.INVALID_REQUEST,
+                code="unknown_line",
+                message="the order has no such line: its first line is 0",
+                param="lines",
+            )
+        case "more_than_left":
+            return ApiError(
+                status=422,
+                type=ErrorType.INVALID_REQUEST,
+                code="more_than_left",
+                message=(
+                    "a line has fewer units left to refund: the order's `refunds`"
+                    " show what was refunded already"
+                ),
+                param="lines",
+            )
+        case "whole_only":
+            return ApiError(
+                status=422,
+                type=ErrorType.INVALID_REQUEST,
+                code="partial_refund_not_supported",
+                message=(
+                    "the way this order was paid takes no partial refund:"
+                    " refund every unit at once"
+                ),
+                param="lines",
+            )
+        case "no_amount":
+            return ApiError(
+                status=422,
+                type=ErrorType.INVALID_REQUEST,
+                code="nothing_to_refund",
+                message="the buyer paid nothing for these units",
+                param="lines",
+            )
+        case "no_units" | "not_everything":
+            # `RefundIn` takes at least one unit, and only a cancelled order has to
+            # go back whole, which is no reason of a merchant's.
+            raise AssertionError(refused.reason)
 
 
 # --- what goes out -----------------------------------------------------------------
@@ -598,6 +687,25 @@ class ShipmentOut(
     milestones: list[MilestoneOut]  # in the order reached
 
 
+class RefundLineOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    line: int  # of the order's lines, 0 first
+    quantity: int
+
+
+class RefundOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
+    """Money owed back to the buyer (docs/design-refunds.md §9)."""
+
+    id: PublicRefundId
+    object: str
+    order_id: PublicOrderId
+    reason: RefundReason
+    state: RefundState
+    amount: MoneyOut  # what the buyer gets
+    lines: list[RefundLineOut]
+    credit_note_number: str | None  # once issued, moments after the request
+    requested_at: str
+
+
 class OrderOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     id: PublicOrderId
     object: str
@@ -613,6 +721,7 @@ class OrderOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=
     invoice_number: str | None  # once issued, moments after payment
     order_url: str  # the buyer's order page, with the invoice
     shipment: ShipmentOut | None  # made moments after payment
+    refunds: list[RefundOut]  # oldest first
 
 
 def _shipment_out(
@@ -648,6 +757,27 @@ def _shipment_out(
     )
 
 
+def _refund_shown(refund: OrderRefund) -> RefundOut:
+    lines: list[RefundLineOut] = []
+    for units in refund.lines:
+        lines.append(RefundLineOut(units.line, units.quantity))
+    return RefundOut(
+        id=refund_public_id(refund.id),
+        object="refund",
+        order_id=order_public_id(refund.order_id),
+        reason=refund.reason,
+        state=refund.state,
+        amount=money_out(refund.amount),
+        lines=lines,
+        credit_note_number=refund.credit_note_number,
+        requested_at=rfc3339_seconds(refund.requested_at),
+    )
+
+
+def refund_out(refund: OrderRefund) -> bytes:
+    return msgspec.json.encode(_refund_shown(refund))
+
+
 def order_out(
     order: Order,
     session: CheckoutSession,
@@ -656,8 +786,12 @@ def order_out(
     invoice_number: str | None,
     shipment: Shipment | None,
     reached: list[ReachedMilestone],
+    refunds: list[OrderRefund],
     self_url: str,
 ) -> bytes:
+    refunds_shown: list[RefundOut] = []
+    for refund in refunds:
+        refunds_shown.append(_refund_shown(refund))
     option = quote.options[order.option_no]
     low: int | None = None
     high: int | None = None
@@ -697,6 +831,7 @@ def order_out(
         shipment=(
             None if shipment is None else _shipment_out(shipment, reached, self_url)
         ),
+        refunds=refunds_shown,
     )
     return msgspec.json.encode(out)
 

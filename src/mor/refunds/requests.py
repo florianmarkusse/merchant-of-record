@@ -421,15 +421,24 @@ class NotStuck:
     state: RefundState
 
 
+@dataclass(frozen=True)
+class TriedSince:
+    """Another try was made after the one the person saw."""
+
+    number: int  # the newest
+
+
 async def try_again(
     conn: Connection,
     refund_id: RefundId,
+    seen: int,
     actor: Actor,
     now: datetime,
     rng: random.Random,
-) -> TriedAgain | NotStuck:
+) -> TriedAgain | NotStuck | TriedSince:
     """The next try, with a key of its own. After a lost answer the person has
-    looked at the PSP first: it may have paid already."""
+    looked at the PSP first: it may have paid already. `seen`: the newest try they
+    decided on, so a form sent twice never makes two."""
     refund = await lock_refund(conn, refund_id)
     match refund.state:
         case RefundState.FAILED | RefundState.NEEDS_PERSON:
@@ -437,7 +446,10 @@ async def try_again(
         case RefundState.REQUESTED | RefundState.PENDING | RefundState.SUCCEEDED:
             return NotStuck(refund.state)
     tries = await tries_of(conn, refund.id)
-    number = tries[-1].number + 1
+    newest = tries[-1].number
+    if newest != seen:
+        return TriedSince(newest)
+    number = newest + 1
     await insert_try(conn, refund.id, number, actor, now, rng)
     await set_state(conn, refund, RefundState.REQUESTED, now)
     await append_fact(

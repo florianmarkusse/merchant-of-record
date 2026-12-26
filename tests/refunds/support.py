@@ -18,6 +18,7 @@ from mor.refunds.requests import (
     RefundMade,
     RefundUnits,
     TriedAgain,
+    TriedSince,
     request_refund,
     try_again,
 )
@@ -68,9 +69,12 @@ async def made_refund(
     return made
 
 
-async def again(setup: Setup, refund_id: RefundId) -> TriedAgain | NotStuck:
+async def again(
+    setup: Setup, refund_id: RefundId, seen: int = 1
+) -> TriedAgain | NotStuck | TriedSince:
+    """By a person who saw `seen` tries."""
     async with await connect(setup.url) as conn, transaction(conn):
-        return await try_again(conn, refund_id, ACTOR, setup.clock[0], setup.rng)
+        return await try_again(conn, refund_id, seen, ACTOR, setup.clock[0], setup.rng)
 
 
 @dataclass(frozen=True, kw_only=True)

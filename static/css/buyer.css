@@ -87,7 +87,7 @@ section, form.address, details {
   padding: var(--space-6) var(--space-7);
 }
 
-.cart ul, .delivery ul { padding-left: var(--space-7); }
+.cart ul, .delivery ul, .refunds ul { padding-left: var(--space-7); }
 
 form.address label, form.address fieldset {
   display: grid;

@@ -31,7 +31,7 @@ from mor.money.currency import Currency
 from mor.orders.store import order_by_session
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
-from mor.public_ids import shipment_public_id
+from mor.public_ids import refund_public_id, shipment_public_id
 from mor.shipments.corrections import (
     Outcome,
     correct,
@@ -65,6 +65,12 @@ from tests.payments.support import (
     release,
 )
 from tests.quote.fixtures import live_market
+from tests.refunds.support import (
+    end_at_the_psp,
+    made_refund,
+    script_refund_fault,
+    tries_seen,
+)
 from tests.shipments.support import CARRIER, fat_body, shipment_of_session
 
 
@@ -695,13 +701,66 @@ async def _quote_pages(setup: Setup) -> list[PageState]:
     return pages
 
 
+async def _refund_pages(setup: Setup) -> list[PageState]:
+    """A unit of the paid order refunded, its money back, and then the other unit
+    with its answer lost."""
+    async with await connect(setup.url) as conn:
+        order = await order_by_session(conn, setup.session_id)
+    assert order is not None
+    url = f"/o/{order.buyer_token}"
+    route = "/staff/refunds/{refund_id}"
+    first = await made_refund(setup, order.id, 1)
+    await drain(setup)
+    address = f"/staff/refunds/{refund_public_id(first.refund_id)}"
+    note = "/o/{token}/credit-notes/{number}"
+    pages = [
+        await _open(setup, "/o/{token}", "refunded", "We refunded", url),
+        await _open(
+            setup,
+            note,
+            "issued",
+            "Total credited",
+            f"{url}/credit-notes/CN-{setup.clock[0].year}-000001",
+        ),
+        await _open(setup, route, "paid", "<th>State</th><td>succeeded</td>", address),
+        await _open(setup, "/_fake/", "a refund", "send back", "/_fake/"),
+    ]
+    await end_at_the_psp(setup, (await tries_seen(setup))[-1], "failed")
+    await drain(setup)
+    await script_refund_fault(setup, "fail_500")
+    await made_refund(setup, order.id, 1)
+    await drain(setup)
+    pages.append(
+        await _open(
+            setup, "/o/{token}", "a refund to look into", "taking longer than", url
+        )
+    )
+    pages.append(
+        await _open(
+            setup,
+            route,
+            "came back, after a note",
+            "Try again</button>",
+            f"{address}?note=done",
+        )
+    )
+    pages.append(
+        await _open(setup, "/staff/refunds", "some", "Who bears it", "/staff/refunds")
+    )
+    return pages
+
+
 async def page_states(setup: Setup) -> list[PageState]:
-    pages = await _checkout_pages(setup)
+    pages = [
+        await _open(setup, "/staff/refunds", "none", "No refunds yet", "/staff/refunds")
+    ]
+    pages.extend(await _checkout_pages(setup))
     paid = await _quoted(setup)
     pages.extend(await _order_pages(paid))
     pages.extend(await _money_pages(paid))
     pages.extend(await _shop_pages(paid))
     pages.extend(await _quote_pages(paid))
+    pages.extend(await _refund_pages(paid))
     # Once the session would have ended, its link no longer leads to the order.
     paid.clock[0] += SESSION_LIFETIME
     pages.append(await _checkout(paid, "paid", "Thank you, your order is paid"))

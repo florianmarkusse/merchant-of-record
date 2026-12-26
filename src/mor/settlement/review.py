@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from fractions import Fraction
 
-from postgresql_kit.rows import has_row
+from postgresql_kit.rows import fetch_all, has_row
 from psycopg.rows import class_row
 
 from mor.audit import Actor
@@ -19,13 +19,16 @@ from mor.db.connect import Connection
 from mor.ids import (
     PspAccountId,
     PspEventId,
+    PspLineId,
     PspPayoutId,
+    PspRefundId,
+    RefundId,
     SettlementExceptionId,
     SettlementPayoutId,
 )
 from mor.money.currency import Currency
-from mor.psp.port import SettlementMode
-from mor.settlement.records import ExceptionKind, Reconciliation
+from mor.psp.port import LineType, SettlementMode
+from mor.settlement.records import ExceptionKind, LineState, Reconciliation
 
 
 @dataclass(frozen=True)
@@ -259,6 +262,37 @@ async def unmatched_events_of(
             {"account_id": account_id},
         )
         return await cur.fetchall()
+
+
+@dataclass(frozen=True, kw_only=True)
+class RefundLineRow:
+    """What the PSP settled of one of a refund's tries."""
+
+    vendor_line_id: PspLineId
+    type: LineType
+    provider_refund_id: PspRefundId
+    gross_minor: int
+    fee_minor: int
+    currency: Currency
+    settled_at: datetime
+    state: LineState
+
+
+async def settled_of_refund(
+    conn: Connection, refund_id: RefundId
+) -> list[RefundLineRow]:
+    """Oldest first."""
+    return await fetch_all(
+        conn,
+        """
+        SELECT vendor_line_id, type, provider_refund_id, gross_minor, fee_minor,
+               currency, settled_at, state
+        FROM settlement_line WHERE refund_id = %(refund)s
+        ORDER BY settled_at, id
+        """,
+        {"refund": refund_id},
+        RefundLineRow,
+    )
 
 
 @dataclass(frozen=True)

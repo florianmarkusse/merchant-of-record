@@ -1,13 +1,14 @@
-"""The buyer's order page and invoice handlers (`/o/{token}`,
-docs/design-payments.md §6). The token is the link's bearer secret: 32
-random bytes, no cookies, no expiry for now (revisited with the notify
-slice). All GET, so there is no form to guard.
+"""The buyer's order page, invoice and credit note handlers (`/o/{token}`,
+docs/design-payments.md §6, docs/design-refunds.md §6). The token is the link's
+bearer secret: 32 random bytes, no cookies, no expiry for now (revisited with the
+notify slice). All GET, so there is no form to guard.
 
 The token is in the URL, so every answer here says `Referrer-Policy:
 no-referrer` (no link out may hand it to another site), and pages are
 neither indexed nor cached. The address is personal data: never logged.
 """
 
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final
 
@@ -20,12 +21,15 @@ from mor.checkout.sessions import read_address, session_by_id
 from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.ids import OrderId, TrackingNumber
+from mor.invoices.credit_notes import credit_note_of_order
+from mor.invoices.records import CreditNote, Invoice
 from mor.invoices.store import invoice_for_order
 from mor.merchants.store import read_merchant
 from mor.orders.store import order_by_token
+from mor.refunds.review import refunds_of_order
 from mor.shipments.records import BookingState, TrackingStatus
 from mor.shipments.store import order_shipment, reached_milestones
-from mor.web.invoice_html import invoice_document
+from mor.web.invoice_html import credit_note_document, invoice_document
 from mor.web.invoice_pdf import invoice_pdf
 from mor.web.order_html import (
     OrderView,
@@ -90,6 +94,7 @@ async def order_page(
         assert address is not None
         tax_invoice = await invoice_for_order(conn, order.id)
         parcel = await _parcel(conn, order.id)
+        refunds = await refunds_of_order(conn, order.id)
     number = None if tax_invoice is None else tax_invoice.number_text
     view = OrderView(
         token=order.buyer_token,
@@ -101,6 +106,7 @@ async def order_page(
         currency=quote.currency,
         address=address,
         parcel=parcel,
+        refunds=tuple(refunds),
         invoice_number=number,
         status=order_status(number),
     )
@@ -150,11 +156,59 @@ async def invoice_pdf_route(
     if tax_invoice is None:
         return _not_found()
     pdf = await invoice_pdf(invoice_document(tax_invoice, True).markup)
+    return _pdf(pdf, tax_invoice.number_text)
+
+
+def _pdf(pdf: bytes, number_text: str) -> Response:
     return Response(
         pdf,
         media_type="application/pdf",
         headers={
             **PRIVATE,
-            "Content-Disposition": f'inline; filename="{tax_invoice.number_text}.pdf"',
+            "Content-Disposition": f'inline; filename="{number_text}.pdf"',
         },
     )
+
+
+@dataclass(frozen=True)
+class _Credited:
+    note: CreditNote
+    invoice: Invoice
+
+
+async def _credited(
+    request: Request, settings: Settings, open_connection: Connect
+) -> _Credited | None:
+    """The credit note the address names, of the token's own order."""
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
+        order = await order_by_token(conn, request.path_params["token"])
+        if order is None:
+            return None
+        note = await credit_note_of_order(conn, order.id, request.path_params["number"])
+        if note is None:
+            return None
+        tax_invoice = await invoice_for_order(conn, order.id)
+    assert tax_invoice is not None, note.id  # its foreign key
+    return _Credited(note, tax_invoice)
+
+
+async def credit_note_page(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
+    found = await _credited(request, settings, open_connection)
+    if found is None:
+        return _not_found()
+    page = credit_note_document(found.note, found.invoice, False)
+    return HTMLResponse(page.markup, headers=PRIVATE)
+
+
+async def credit_note_pdf_route(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
+    found = await _credited(request, settings, open_connection)
+    if found is None:
+        return _not_found()
+    page = credit_note_document(found.note, found.invoice, True)
+    return _pdf(await invoice_pdf(page.markup), found.note.number_text)

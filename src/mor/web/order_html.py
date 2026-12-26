@@ -1,9 +1,9 @@
 """The buyer's order page (`/o/{token}`, docs/design-payments.md §6;
 design-merchant-surfaces §5): what was bought, where it goes, where the parcel
-is (docs/design-shipments.md §7), the total, the
-invoice as a page and a PDF, what happens next, and whom to ask. Until the
-invoice is issued, moments after payment, the page waits for it like the
-checkout page waits (`ts/waiting.ts`, or a <meta> refresh without
+is (docs/design-shipments.md §7), the total, each refund with its credit note
+(docs/design-refunds.md §9), the invoice as a page and a PDF, what happens next,
+and whom to ask. Until the invoice is issued, moments after payment, the page waits
+for it like the checkout page waits (`ts/waiting.ts`, or a <meta> refresh without
 JavaScript)."""
 
 from dataclasses import dataclass
@@ -43,6 +43,8 @@ from mor.entity import ENTITY
 from mor.ids import TrackingNumber
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.refunds.records import RefundState
+from mor.refunds.review import OrderRefund
 from mor.shipments.records import (
     ReachedMilestone,
     ShipmentMilestone,
@@ -72,6 +74,7 @@ class OrderView:
     currency: Currency
     address: Address
     parcel: ParcelView
+    refunds: tuple[OrderRefund, ...]  # oldest first
     invoice_number: str | None  # None until issued
     status: str  # what the waiting script compares
 
@@ -191,6 +194,49 @@ def _next(view: OrderView) -> str:
             return "Duties and taxes are paid: nothing more is due."
 
 
+def _refund_words(refund: OrderRefund) -> str:
+    amount = money_text(refund.amount)
+    match refund.state:
+        case RefundState.REQUESTED | RefundState.PENDING:
+            return f"We are refunding {amount} to the way you paid."
+        case RefundState.SUCCEEDED:
+            return (
+                f"We refunded {amount} to the way you paid. Your bank may need"
+                " some days to show it."
+            )
+        case RefundState.FAILED | RefundState.NEEDS_PERSON:
+            return (
+                f"We owe you a refund of {amount}, and it is taking longer than"
+                " usual. We are working on it: there is nothing you need to do."
+            )
+
+
+def _refunds(view: OrderView) -> Html | None:
+    if not view.refunds:
+        return None
+    shown: list[Child] = []
+    for refund in view.refunds:
+        items: list[Child] = []
+        for units in refund.lines:
+            items.append(li({}, f"{units.quantity} × {view.lines[units.line].name}"))
+        shown.append(p({}, strong({}, _refund_words(refund))))
+        shown.append(ul({}, items))
+        number = refund.credit_note_number
+        if number is None:
+            continue
+        base = f"/o/{view.token}/credit-notes/{number}"
+        shown.append(
+            p(
+                {},
+                a({"href": base}, f"View credit note {number}"),
+                " · ",
+                a({"href": f"{base}.pdf"}, f"Download {number} as a PDF"),
+            )
+        )
+    heading = "Your refund" if len(view.refunds) == 1 else "Your refunds"
+    return section({"class": "refunds"}, h2({}, heading), shown)
+
+
 def _invoice(view: OrderView) -> Html:
     if view.invoice_number is None:
         return section(
@@ -292,6 +338,7 @@ def render_order_page(view: OrderView) -> Html:
                         ),
                     ),
                 ),
+                _refunds(view),
                 section({"class": "cart"}, h2({}, "Your order"), ul({}, items)),
                 section(
                     {"class": "delivery"},

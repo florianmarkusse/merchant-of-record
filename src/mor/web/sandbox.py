@@ -5,6 +5,8 @@
     POST /_fake/sandbox/settlement   PSP side: cut a settlement, maybe with
                                      a fault, and a bank fault for its
                                      credit (docs/design-payments.md §7)
+    POST /_fake/sandbox/refund       PSP side: what the buyer's bank says of a
+                                     refund, or that its money came back
     POST /_fake/sandbox/bank-book    bank side: book what is pending
     POST /_fake/sandbox/carrier-invoice  carrier side: bill every label not
                                      billed yet, maybe with a fault; the page
@@ -17,6 +19,7 @@ over HTTP, as the fuzzer does; nothing here writes the fake's tables.
 """
 
 from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import quote, urlencode
 
 import httpx2
@@ -54,13 +57,23 @@ from mor.db.connect import Connection, connect
 from mor.dev_vendors.bank import BANK_FAULTS
 from mor.dev_vendors.carrier_invoices import INVOICE_FAULTS, CutAnswer
 from mor.dev_vendors.psp import CUT_FAULTS
-from mor.ids import BankAccountId, CarrierAccountId, CarrierCode, PspAccountId
+from mor.ids import (
+    BankAccountId,
+    CarrierAccountId,
+    CarrierCode,
+    PspAccountId,
+    PspRefundId,
+)
+from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.psp.port import SettlementMode
+from mor.refunds.records import RefundState
 from mor.web.forms import read_form, same_origin
+from mor.web.staff_layout import money_text
 
 
 PAGE = "/_fake/"
+REFUNDS_SHOWN = 20
 
 
 # --- forms, decoded at the edge -------------------------------------------
@@ -70,6 +83,12 @@ class SettlementForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     account_id: PspAccountId
     fault: str = ""
     bank_fault: str = ""
+
+
+class RefundForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    account_id: PspAccountId
+    provider_refund_id: PspRefundId
+    outcome: Literal["succeeded", "failed"]
 
 
 class BankForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -95,6 +114,18 @@ class PspRow:
     settlement_mode: SettlementMode
 
 
+@dataclass(frozen=True, kw_only=True)
+class RefundRow:
+    """A refund the PSP made for us, whose end is the sandbox's to say."""
+
+    account_id: PspAccountId
+    account_name: str
+    provider_refund_id: PspRefundId
+    outcome: RefundState
+    amount_minor: int
+    currency: Currency
+
+
 @dataclass(frozen=True)
 class BankRow:
     id: BankAccountId
@@ -112,6 +143,7 @@ class CarrierRow:
 @dataclass(frozen=True, kw_only=True)
 class View:
     psp_accounts: list[PspRow]
+    refunds: list[RefundRow]
     bank_accounts: list[BankRow]
     carrier_accounts: list[CarrierRow]
     note: str | None
@@ -129,6 +161,22 @@ async def read_view(
             ' ORDER BY name COLLATE "und-x-icu"'
         )
         psp_accounts = await cur.fetchall()
+    refunds = await fetch_all(
+        conn,
+        """
+        SELECT a.id AS account_id, a.name AS account_name, t.provider_refund_id,
+               t.outcome, r.amount_minor, r.currency
+        FROM refund_request t JOIN refund r ON r.id = t.refund_id
+        JOIN payment_attempt p ON p.id = r.attempt_id
+        JOIN psp_account a ON a.id = p.psp_account_id
+        WHERE a.kind = 'fake' AND t.provider_refund_id IS NOT NULL
+          AND t.outcome IN ('pending', 'succeeded')
+        ORDER BY (t.outcome = 'pending') DESC, t.created_at DESC, t.id DESC
+        LIMIT %(shown)s
+        """,
+        {"shown": REFUNDS_SHOWN},
+        RefundRow,
+    )
     async with conn.cursor(row_factory=class_row(BankRow)) as cur:
         await cur.execute(
             "SELECT id, name, currency"
@@ -145,6 +193,7 @@ async def read_view(
     )
     return View(
         psp_accounts=psp_accounts,
+        refunds=refunds,
         bank_accounts=bank_accounts,
         carrier_accounts=carrier_accounts,
         note=note,
@@ -205,6 +254,46 @@ def _settlement_section(view: View) -> Html | None:
             " batch per currency. Our side reads it at the account's next look;"
             " see ",
             a({"href": "/staff/settlement"}, "the Settlement staff page"),
+            ".",
+        ),
+        ul({}, rows),
+    )
+
+
+def _refund_section(view: View) -> Html | None:
+    if not view.refunds:
+        return None
+    rows: list[Child] = []
+    for refund in view.refunds:
+        fields = {
+            "account_id": str(refund.account_id),
+            "provider_refund_id": str(refund.provider_refund_id),
+        }
+        amount = money_text(Money(refund.amount_minor, refund.currency))
+        name = f"{refund.provider_refund_id} of {amount}"
+        action = "/_fake/sandbox/refund"
+        buttons: list[Child] = []
+        if refund.outcome == RefundState.PENDING:
+            buttons.append(
+                _button(action, f"pay {name}", {**fields, "outcome": "succeeded"})
+            )
+            buttons.append(
+                _button(action, f"fail {name}", {**fields, "outcome": "failed"})
+            )
+        else:
+            buttons.append(
+                _button(action, f"send back {name}", {**fields, "outcome": "failed"})
+            )
+        rows.append(li({}, f"{refund.account_name}, {refund.outcome} ", buttons))
+    return section(
+        {},
+        h2({}, "PSP refunds"),
+        p(
+            {},
+            "What the buyer's bank says of a refund: a waiting one is paid or"
+            " fails, and the money of a paid one may still come back. The newest"
+            f" {REFUNDS_SHOWN}, waiting ones first; see ",
+            a({"href": "/staff/refunds"}, "the Refunds staff page"),
             ".",
         ),
         ul({}, rows),
@@ -300,11 +389,12 @@ def render(view: View) -> Html:
             h1({}, "Sandbox: the fake vendors"),
             p(
                 {},
-                "Not prod. The vendors' side: the PSP settles, the bank books its"
-                " day and the carriers bill. The worker does the rest.",
+                "Not prod. The vendors' side: the PSP settles and refunds, the bank"
+                " books its day and the carriers bill. The worker does the rest.",
             ),
             p({"role": "status"}, strong({}, view.note)) if view.note else None,
             _settlement_section(view),
+            _refund_section(view),
             _bank_section(view),
             _carrier_section(view),
             None
@@ -369,6 +459,34 @@ async def cut_settlement(
             http,
             f"{base_url}/settlements",
             {"faults": faults, "bank_faults": bank_faults},
+        )
+    )
+
+
+async def end_refund(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    http: httpx2.AsyncClient,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    sent = await read_form(request, RefundForm)
+    if sent is None:
+        return Response("bad form", status_code=400)
+    async with await connect(database_url, open_connection=open_connection) as conn:
+        base_url = await maybe_value(
+            conn,
+            "SELECT base_url FROM psp_account WHERE id = %(account)s AND kind = 'fake'",
+            {"account": sent.account_id},
+            str,
+        )
+    if base_url is None:
+        return _back(f"no fake PSP account {sent.account_id}")
+    refund = quote(sent.provider_refund_id, safe="")
+    return _back(
+        await _vendor_call(
+            http, f"{base_url}/refunds/{refund}/release", {"outcome": sent.outcome}
         )
     )
 

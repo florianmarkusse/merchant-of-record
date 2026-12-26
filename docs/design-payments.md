@@ -409,7 +409,8 @@ installed on this laptop, and a line in the deploy script for the server.
   and transit days, the total, the delivery address, the invoice as a
   page (`/o/{token}/invoice`) and a PDF (`/o/{token}/invoice.pdf`), "what
   happens next" (the merchant ships it; nothing more is due on
-  delivery), where the parcel is (`design-shipments.md` §7), the merchant's support email if it has one, our support,
+  delivery), where the parcel is (`design-shipments.md` §7), each refund with its credit note
+  (`design-refunds.md` §9), the merchant's support email if it has one, our support,
   and "Back to <merchant>".
 - Until the invoice exists the page says "Your invoice is being
   prepared" and waits like the other waiting pages (`/o/{token}/status`).
@@ -432,7 +433,7 @@ installed on this laptop, and a line in the deploy script for the server.
   and `order_url`: the order page's address, so a merchant on
   `merchant_page` can show the buyer "View your invoice" before emails
   exist. Its `shipment`, with the parcel's status and milestones, is in
-  `design-shipments.md` §6 and §7.
+  `design-shipments.md` §6 and §7, and its `refunds` in `design-refunds.md` §9.
 
 **Staff.** The session page shows the order and its invoice number.
 

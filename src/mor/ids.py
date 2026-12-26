@@ -132,6 +132,7 @@ PublicSessionId = NewType("PublicSessionId", str)  # `cs_…`
 PublicQuoteId = NewType("PublicQuoteId", str)  # `qt_…`
 PublicOrderId = NewType("PublicOrderId", str)  # `ord_…`
 PublicShipmentId = NewType("PublicShipmentId", str)  # `shp_…`
+PublicRefundId = NewType("PublicRefundId", str)  # `ref_…`
 
 # The PSP's ids for what it reports
 PspPaymentId = NewType("PspPaymentId", str)

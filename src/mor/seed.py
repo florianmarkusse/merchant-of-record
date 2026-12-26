@@ -22,7 +22,8 @@ duplicate guard), each set up at the fake PSP as a merchant would on its
 dashboard, and a default route to the push / sale / keyed one
 (docs/design-payments.md §2). Another wiring is tried by adding a route row.
 Each reads its settlement, keyed accounts by report file and the others
-through the API (§7.1).
+through the API (§7.1). A keyed account's refund waits until the sandbox page ends
+it; the others' are paid at once (docs/design-refunds.md §10).
 
 One fake bank account per currency, each read for its transactions, and
 every fake PSP account paying out each currency into it, on both sides
@@ -313,6 +314,14 @@ def settlement_mode_for(guard: DuplicateGuard) -> SettlementMode:
     return SettlementMode.API
 
 
+def refunds_for(guard: DuplicateGuard) -> str:
+    """How the fake answers a refund (`mor.dev_vendors.psp`): the default route's
+    account waits, so that a person sees both steps."""
+    if guard == DuplicateGuard.VENDOR_CONSTRAINT:
+        return "pending"
+    return "at_once"
+
+
 def psp_name(mode: StatusMode, capture: CaptureMode, guard: DuplicateGuard) -> str:
     return f"sandbox-{mode.value}-{capture.value}-{guard.value}"
 
@@ -447,6 +456,7 @@ async def set_up_fake_psp(
                     ),
                     "webhook_secret": account.webhook_secret if pushes else None,
                     "webhook_payload": payload,
+                    "refunds": refunds_for(account.refund_guard),
                 },
             )
         except httpx2.TransportError as error:

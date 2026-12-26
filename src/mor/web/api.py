@@ -44,8 +44,8 @@ from mor.merchants.store import (
     set_support_email,
 )
 from mor.merchants.vendor_asks import take_vendor_asks
-from mor.orders.store import order_by_session, read_order
-from mor.public_ids import parse_order_id, parse_session_id
+from mor.orders.store import lock_order, order_by_session, read_order
+from mor.public_ids import parse_order_id, parse_refund_id, parse_session_id
 from mor.quote.build import (
     CountryClosed,
     InputsMissing,
@@ -68,6 +68,8 @@ from mor.quote.inputs import (
     new_asks,
 )
 from mor.quote.refusals import Refusal, offered_in, refusal_of
+from mor.refunds.requests import NotRefundable, request_refund
+from mor.refunds.review import merchant_refund, refunds_of_order
 from mor.shipments.records import DocumentKind, ReachedMilestone
 from mor.shipments.store import merchant_document, order_shipment, reached_milestones
 from mor.web.api_estimates import estimate_out, refusal_error
@@ -76,6 +78,7 @@ from mor.web.api_wire import (
     ApiError,
     ErrorType,
     EstimateIn,
+    RefundIn,
     SessionIn,
     SettingsIn,
     decode,
@@ -83,8 +86,12 @@ from mor.web.api_wire import (
     json_response,
     line_skus,
     merchant_out,
+    not_refundable_error,
     order_out,
     parcel_of,
+    refund_out,
+    refund_reason,
+    refund_units,
     request_sha256,
     session_draft,
     session_out,
@@ -113,6 +120,12 @@ NO_MARKET = ApiError(
     code="no_market_data",
     message="pricing is not available yet",
 )
+KEY_MISSING = ApiError(
+    status=400,
+    type=ErrorType.INVALID_REQUEST,
+    code="idempotency_key_missing",
+    message="send an Idempotency-Key header of 1 to 255 characters",
+)
 
 
 async def _authenticated(
@@ -121,6 +134,13 @@ async def _authenticated(
     return await authenticate(
         conn, request.headers.get("authorization"), key_env(settings.environment)
     )
+
+
+def _idempotency_key(request: Request) -> ApiIdempotencyKey | None:
+    key = ApiIdempotencyKey(request.headers.get("idempotency-key", ""))
+    if not key or len(key) > MAX_IDEMPOTENCY_KEY:
+        return None
+    return key
 
 
 async def create_checkout_session(
@@ -139,16 +159,9 @@ async def create_checkout_session(
         auth = await _authenticated(conn, request, settings)
         if auth is None:
             return error_response(AUTH_FAILED)
-        key = ApiIdempotencyKey(request.headers.get("idempotency-key", ""))
-        if not key or len(key) > MAX_IDEMPOTENCY_KEY:
-            return error_response(
-                ApiError(
-                    status=400,
-                    type=ErrorType.INVALID_REQUEST,
-                    code="idempotency_key_missing",
-                    message="send an Idempotency-Key header of 1 to 255 characters",
-                )
-            )
+        key = _idempotency_key(request)
+        if key is None:
+            return error_response(KEY_MISSING)
         decoded = decode(raw, SessionIn)
         if isinstance(decoded, ApiError):
             return error_response(decoded)
@@ -260,6 +273,7 @@ async def get_order(
         reached: list[ReachedMilestone] = []
         if shipment is not None:
             reached = await reached_milestones(conn, shipment.id)
+        refunds = await refunds_of_order(conn, order.id)
     number = None if tax_invoice is None else tax_invoice.number_text
     return json_response(
         200,
@@ -271,6 +285,7 @@ async def get_order(
             number,
             shipment,
             reached,
+            refunds,
             settings.self_url,
         ),
     )
@@ -304,6 +319,104 @@ async def get_order_label(
     if label is None:
         return error_response(not_found)
     return Response(label.body, media_type=label.content_type)
+
+
+async def create_refund(
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    """Units of the merchant's own order back to its buyer
+    (docs/design-refunds.md §9). What comes of it is the refund's `state`."""
+    # A slow sender must not hold the transaction open.
+    raw = await request.body()
+    async with (
+        await connect(settings.database_url, open_connection=open_connection) as conn,
+        transaction(conn) as tx,
+    ):
+        auth = await _authenticated(conn, request, settings)
+        if auth is None:
+            return error_response(AUTH_FAILED)
+        key = _idempotency_key(request)
+        if key is None:
+            return error_response(KEY_MISSING)
+        decoded = decode(raw, RefundIn)
+        if isinstance(decoded, ApiError):
+            return error_response(decoded)
+        merchant_id = auth.merchant.id
+        claim = await claim_key(
+            conn, merchant_id, key, request_sha256("refunds", decoded), now
+        )
+        match claim:
+            case Replay(status=status, response=stored):
+                return json_response(status, stored)
+            case KeyReused():
+                return error_response(KEY_REUSED)
+            case Claimed():
+                pass
+        # A refusal from here on rolls the claim back.
+        order_id = parse_order_id(str(decoded.order_id))
+        own = None
+        if order_id is not None:
+            own = await read_order(conn, merchant_id, order_id)
+        if own is None:
+            tx.force_rollback = True
+            return error_response(
+                ApiError(
+                    status=404,
+                    type=ErrorType.NOT_FOUND,
+                    code="not_found",
+                    message="no such order",
+                    param="order_id",
+                )
+            )
+        order = await lock_order(conn, own.id)
+        assert order is not None, own.id  # nothing deletes an order
+        made = await request_refund(
+            conn,
+            order,
+            refund_reason(decoded.reason),
+            refund_units(decoded.lines),
+            Actor(ActorKind.MERCHANT_API_KEY, ActorId(str(auth.key_id))),
+            now,
+            rng,
+        )
+        if isinstance(made, NotRefundable):
+            tx.force_rollback = True
+            return error_response(not_refundable_error(made))
+        refund = await merchant_refund(conn, merchant_id, made.refund_id)
+        assert refund is not None, made.refund_id
+        body = refund_out(refund)
+        await store_response(conn, merchant_id, key, 201, body)
+    return json_response(201, body)
+
+
+async def get_refund(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
+    """A refund of the merchant's own order; any other is a 404."""
+    not_found = ApiError(
+        status=404,
+        type=ErrorType.NOT_FOUND,
+        code="not_found",
+        message="no such refund",
+        param="id",
+    )
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
+        auth = await _authenticated(conn, request, settings)
+        if auth is None:
+            return error_response(AUTH_FAILED)
+        refund_id = parse_refund_id(request.path_params["refund_id"])
+        if refund_id is None:
+            return error_response(not_found)
+        refund = await merchant_refund(conn, auth.merchant.id, refund_id)
+    if refund is None:
+        return error_response(not_found)
+    return json_response(200, refund_out(refund))
 
 
 async def get_merchant(

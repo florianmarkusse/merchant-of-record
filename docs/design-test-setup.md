@@ -51,8 +51,10 @@ conflict means it was done.
 
 One HTML page under `/_fake/`, built with html-builder, working without
 JavaScript, for the vendors' side of what a person tries by hand: per fake PSP
-account, cut a settlement with a chosen fault and bank fault; per fake bank
-account, book its day.
+account, cut a settlement with a chosen fault and bank fault; per refund the PSP
+made, pay it, fail it or send its money back; per fake bank account, book its day; per
+fake carrier account, bill its labels. The seed's keyed PSP accounts, the default one
+included, leave a refund waiting for this page; the others pay at once.
 
 Every POST is guarded against cross-site forgery: its `Origin` must name
 the host it was sent to. There is no login or session cookie yet, so a

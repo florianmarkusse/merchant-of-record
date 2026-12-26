@@ -8,6 +8,7 @@ from enum import StrEnum
 
 from mor.ids import (
     CountryCode,
+    CreditNoteId,
     EntityCode,
     InvoiceId,
     InvoiceSeriesCode,
@@ -77,4 +78,17 @@ class Invoice:
     seller_tax_id: TaxNumber | None
     merchant_legal_name: str
     buyer: BuyerAddress
+    lines: tuple[InvoiceLine, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class CreditNote:
+    """What one refund takes off an invoice. The seller, the merchant and the buyer
+    are the invoice's."""
+
+    id: CreditNoteId
+    number_text: str
+    issued_at: datetime
+    currency: Currency
+    total_minor: int
     lines: tuple[InvoiceLine, ...]

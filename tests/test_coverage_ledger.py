@@ -130,6 +130,7 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
             "the command's loop over run_rule, which the shipment fuzzers run"
         ),
         "web/api.py::create_checkout_session": HTTP_DELEGATES,
+        "web/api.py::create_refund": HTTP_DELEGATES,
         "web/api.py::post_merchant_settings": (
             "overwrites the merchant's own row with the values sent: sending them"
             " again leaves the same settings"
@@ -151,6 +152,7 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         ),
         "web/staff_markets.py::ask_vendor": HTTP_DELEGATES,
         "web/staff_markets.py::ask_carrier": HTTP_DELEGATES,
+        "web/staff_refunds.py::again": HTTP_DELEGATES,
         "web/staff_settlement.py::resolve": (
             "one settlement_exception_resolved, booking nothing: its primary key"
             " (exception_id) keeps the first note"

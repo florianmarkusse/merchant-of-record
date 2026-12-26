@@ -160,6 +160,13 @@ def test_psp_accounts_are_seeded_once_per_wiring_with_one_default_route(
                     str,
                 )
                 assert routed == DEFAULT_PSP
+            # Both ways a refund can go: at once, or when the sandbox page says so.
+            waiting = await count_rows(
+                database_url,
+                "SELECT count(*) FROM fake_vendor.psp_fake_account"
+                " WHERE refunds = 'pending'",
+            )
+            assert waiting == len(names) // 2
             cur_count = await wired.control.get(
                 f"{SELF_URL}/_fake/psp/{DEFAULT_PSP}/payments?reference=none"
             )

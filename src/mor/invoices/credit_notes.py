@@ -24,9 +24,17 @@ from mor.checkout.records import SoldLine
 from mor.checkout.sessions import session_by_id
 from mor.db.connect import Connection
 from mor.entity import ENTITY
-from mor.ids import ActorId, CreditNoteId, InvoiceId, RefundId, new_uuid7
+from mor.ids import (
+    ActorId,
+    CreditNoteId,
+    InvoiceId,
+    OrderId,
+    RefundId,
+    new_uuid7,
+)
 from mor.invoices.credit_lines import credit_lines
 from mor.invoices.numbering import CREDIT_SERIES, SERIES, number_text
+from mor.invoices.records import CreditNote, InvoiceLine
 from mor.invoices.store import take_number
 from mor.messaging.facts import CreditNoteIssuedV1
 from mor.messaging.store import append_fact
@@ -151,3 +159,49 @@ async def issue_credit_notes(
             conn, order, InvoiceId(invoice_id), quote, session.lines, refund, now, rng
         )
     return Applied()
+
+
+@dataclass(frozen=True, kw_only=True)
+class _NoteRow:
+    id: CreditNoteId
+    number_text: str
+    issued_at: datetime
+    currency: Currency
+    total_minor: int
+
+
+async def credit_note_of_order(
+    conn: Connection, order_id: OrderId, wanted: str
+) -> CreditNote | None:
+    """The order's credit note with the printed number `wanted`."""
+    notes = await fetch_all(
+        conn,
+        """
+        SELECT n.id, n.number_text, n.issued_at, n.currency, n.total_minor
+        FROM credit_note n JOIN invoice i ON i.id = n.invoice_id
+        WHERE i.order_id = %(order)s ORDER BY n.id
+        """,
+        {"order": order_id},
+        _NoteRow,
+    )
+    for note in notes:
+        if note.number_text != wanted:
+            continue
+        lines = await fetch_all(
+            conn,
+            """
+            SELECT section, description, quantity, amount_minor, rule_text, source
+            FROM credit_note_line WHERE credit_note_id = %(note)s ORDER BY line_no
+            """,
+            {"note": note.id},
+            InvoiceLine,
+        )
+        return CreditNote(
+            id=note.id,
+            number_text=note.number_text,
+            issued_at=note.issued_at,
+            currency=note.currency,
+            total_minor=note.total_minor,
+            lines=tuple(lines),
+        )
+    return None
