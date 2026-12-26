@@ -1,9 +1,8 @@
 # Carrier invoices: import, matching and differences (slice 7)
 
-Status: built, but for the flow machine and the concurrent run of §9, which are
-in `plan-carrier-invoices.md`. The flows are in `mor.carrier_invoices`: `inbound`
-(§3), `matching` (§5, and a line a person links or takes), `decisions` (§6),
-`entries`, and `review`, which reads what the pages show. The pages are
+Status: built. The flows are in `mor.carrier_invoices`: `inbound` (§3), `matching`
+(§5, and a line a person links or takes), `decisions` (§6), `entries`, and
+`review`, which reads what the pages show. The pages are
 `mor.web.staff_carrier_invoices`, `staff_carrier_invoice` and
 `staff_carrier_cases`.
 
@@ -79,7 +78,8 @@ shipment_label_booked         ┴▶ carrier_invoice_line_match (local,
   while the server answers nobody else.
 - **The same invoice again** (the file sent twice, or a second file that holds
   it too) adds nothing. The same number with **other content** is a
-  `carrier_invoice_conflict` row for a person and books nothing: an issued
+  `carrier_invoice_conflict` row for a person, one per file however often it is
+  read, and books nothing: an issued
   invoice is corrected by a new one. Every field is compared, the exact amounts
   included, and the row says which parts differ.
 - **A file's invoices are stored in the order of their numbers**, not the file's.
@@ -311,18 +311,33 @@ has prices of its own, most lines it bills leave a difference.
   bytes; every entry balances per currency for any amounts and rate; clearing
   gives the same account totals whatever order a shipment's lines of one currency
   come in; what we say we held is what the capture booked.
-- **A flow machine** (`carrier-invoice-flow`), starting from labelled shipments:
-  cut with drawn faults, upload once, twice or in another order, crash inside a
-  step, book a label late, decide, change a decision. After every action:
+- **A flow machine** (`carrier-invoice-flow`,
+  `tests/flow/test_carrier_invoice_flow_fuzz.py`), from paid orders whose labels are
+  booked, some with the carrier's answer lost, so that a bill names a label we do not
+  have yet. It cuts with drawn faults, uploads once, twice, or two invoices in one
+  file in either order, crashes inside a step, hands a fact to its consumer again,
+  and through the pages decides, decides again, links and takes. After every action
+  (`tests/flow/carrier_invoice_checks.py`):
   - `carrier_payable` equals the booked lines' sum, per carrier and currency;
-  - `carrier_suspense` equals the lines not matched and not taken;
-  - a shipment's group is cleared at most once;
-  - a merchant's deductions for a shipment never fall below zero.
+  - `carrier_suspense` equals the lines not matched and not taken, and a line is
+    never both;
+  - `carrier_variance` equals the differences and the taken lines, less
+    `passed_on_minor` of the decisions in force;
+  - a merchant's balance moved by the sum of `merchant_amount_minor` in force, and
+    its deductions for a shipment never fall below zero;
+  - a shipment's group is cleared at most once, and `shipping_payable` and
+    `duties_payable` gave exactly what the clearings say;
+  - each decision is answered as §6 says.
 
-  After draining, every line of a kept label is matched.
-- **A concurrent run** (`carrier-invoice-runs`): two invoices for one shipment, a
-  label booked during a match, two people deciding one case. Tried on planted
-  bugs: no shipment lock, no unique index.
+  After draining, every uploaded invoice is stored once as the fake billed it, and
+  every line of a label of ours is explained.
+- **A concurrent run** (`carrier-invoice-runs`,
+  `tests/concurrent/test_carrier_invoice_runs.py`): the workers beside the driver and
+  two people at the pages. Two invoices for one shipment, two files with the same
+  invoices in another order, a line linked or taken while its label is recorded, two
+  people deciding one case, a charge changed while a credit that rests on it is
+  decided. A delivery that fails ends the run: without the shipment's lock the keys
+  still refuse a double match, and only the failed delivery shows it.
 
 ## 10. Compliance touchpoints (named, not answered)
 

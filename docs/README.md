@@ -6,7 +6,7 @@ describe the design as it is now: when something changes, the document it
 changes is rewritten and the decisions it overturns are updated, never
 amended by a newer page. Git holds the history.
 
-Status as of 25-Dec-2026.
+Status as of 26-Dec-2026.
 
 ## Built
 
@@ -20,7 +20,8 @@ Status as of 25-Dec-2026.
 | 6a-1 | What checkout refuses: apparel only, our classification per SKU and its staff page, the merchant's ship-from address | `design-shipments.md` |
 | 6a-2 | Booking a paid order's label against the fake carrier under each duplicate guard, quotes from the ship-from's country, the staff shipments page, the label through the orders API | `design-shipments.md` |
 | 6b | The fake's tracking, the carrier inbox, each shipment's status from its events, its milestones and return window, polling until it is over or a person takes it, tracking on the order page and in the orders API, the staff page's checks of event dates and of events no shipment has, a person's corrections of a shipment's events, a changed rule run again over them | `design-shipments.md` |
-| Layer 3 | Concurrent flow runs: shipments with tracking, settlement with the bank, payment, the order with its invoice (up to eight workers, a driver and a monitor on the shared scheduler, so a finding replays) | `design-architecture.md` §10 |
+| 7 | Carrier invoices: an uploaded file stored, read and booked as owed, its lines matched to shipments and what we held cleared, a person deciding who bears each difference, what was held and never billed | `design-carrier-invoices.md` |
+| Layer 3 | Concurrent flow runs: shipments with tracking, carrier invoices with people deciding, settlement with the bank, payment, the order with its invoice (up to eight workers, a driver and a monitor on the shared scheduler, so a finding replays) | `design-architecture.md` §10 |
 | 6b-1, 6b-2 | The fake carrier's tracking; the carrier inbox: webhooks stored raw, decoded into our event kinds, an event before its label is ours matched once it is; every inbox on one shared shape, and a PSP event naming no payment kept as a row | `design-shipments.md`, `design-messaging.md` §7 |
 
 The checks that run after every change (ruff, pyright strict, vulture,
@@ -29,7 +30,7 @@ The checks that run after every change (ruff, pyright strict, vulture,
 
 ## Next, in this order
 
-Slices 5 and 6 are done.
+Slices 5, 6 and 7 are done.
 
 Every race is on the scheduler for parallel runs
 (`design-replay.md`) or pinned.
@@ -42,10 +43,6 @@ lock, a deadlock, a webhook landing inside a worker's step.
 Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
 
-7. **Carrier invoices, under way**: an uploaded file is stored, read and booked
-   as owed, its lines are matched to shipments, and a person decides who bears
-   each difference; its fuzzers are next (`design-carrier-invoices.md`, the step
-   in `plan-carrier-invoices.md`).
 8. Returns and refunds, chargebacks (`design-psp-integration.md` §5).
 9. Payout release and payout runs against the fake rail
    (`design-psp-integration.md` §7).
@@ -112,12 +109,10 @@ Slices of their own, placed when needed:
 **Built slices**, each describing what exists:
 
 - `design-test-setup.md`, `design-quote.md`, `design-markets-data.md`,
-  `design-payments.md`, `design-shipments.md`.
+  `design-payments.md`, `design-shipments.md`, `design-carrier-invoices.md`.
 
 **Input for slices not built yet**:
 
-- `design-carrier-invoices.md`: the carrier's bills, matching, who bears a
-  difference (slice 7), with its steps in `plan-carrier-invoices.md`.
 - `design-psp-integration.md`: choosing PSPs, stored cards, refunds and
   disputes, merchant webhooks, payouts, Shopify.
 - `design-merchant-surfaces.md`: payment links, the rest of the API, buyer
