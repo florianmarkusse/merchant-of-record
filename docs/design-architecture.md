@@ -123,7 +123,7 @@ one job:
 | Row lock (`SELECT … FOR UPDATE` on the aggregate's row) | every read-then-write of a state | pay, cancel and expire on one session cannot interleave |
 | Unique constraint | "this happened once" | one order per session; one ledger entry per idempotency key; one event per carrier event id |
 | Session advisory lock on the aggregate | who is talking to a vendor about this aggregate right now | two workers never book the same label at once |
-| Database triggers | invariants no code path may break | ledger lines sum to zero; ledger and events are append-only |
+| Database triggers | invariants no code path may break | ledger lines sum to zero; an entry gets no lines after its commit; ledger and events are append-only |
 
 A session advisory lock is a named lock PostgreSQL holds for a database
 connection, across commits, until the connection releases it or dies. That

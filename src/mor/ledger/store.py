@@ -42,16 +42,17 @@ async def record_entry(
 ) -> Recorded | AlreadyRecorded:
     """Append a balanced entry in the caller's transaction. The unique
     idempotency key decides "already recorded": insert first, and only on a
-    conflict read what is there. Never commits."""
+    conflict read what is there. Its number of lines goes with the entry, which
+    seals it: the database refuses a line added after the commit. Never commits."""
     inserted = await has_row(
         conn,
         """
         INSERT INTO journal_entry
           (id, idempotency_key, description, effective_at, recorded_at,
-           actor_kind, actor_id)
+           actor_kind, actor_id, line_count)
         VALUES
           (%(id)s, %(key)s, %(description)s, %(effective_at)s, %(recorded_at)s,
-           %(actor_kind)s, %(actor_id)s)
+           %(actor_kind)s, %(actor_id)s, %(line_count)s)
         ON CONFLICT (idempotency_key) DO NOTHING
         RETURNING id
         """,
@@ -63,6 +64,7 @@ async def record_entry(
             "recorded_at": entry.recorded_at,
             "actor_kind": entry.actor.kind.value,
             "actor_id": entry.actor.id,
+            "line_count": len(entry.lines),
         },
     )
     if not inserted:

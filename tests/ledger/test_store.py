@@ -176,12 +176,12 @@ def test_same_key_from_two_connections_at_once_records_once(
     assert asyncio.run(_balance(database_url, CLEARING)) == _sgd(13_386)
 
 
-def _raw_entry_sql(entry_id: JournalEntryId) -> bytes:
+def _raw_entry_sql(entry_id: JournalEntryId, line_count: int) -> bytes:
     return (
         "INSERT INTO journal_entry (id, idempotency_key, description,"
-        " effective_at, recorded_at, actor_kind, actor_id)"
+        " effective_at, recorded_at, actor_kind, actor_id, line_count)"
         f" VALUES ('{entry_id}', 'raw-{entry_id}', 'raw', '{NOW}', '{NOW}',"
-        " 'system', 'test')"
+        f" 'system', 'test', {line_count})"
     ).encode()
 
 
@@ -200,7 +200,7 @@ def test_database_refuses_an_unbalanced_entry_at_commit(database_url: str) -> No
         asyncio.run(
             _execute_and_commit(
                 database_url,
-                _raw_entry_sql(entry_id),
+                _raw_entry_sql(entry_id, 2),
                 _raw_line_sql(entry_id, 1, 500),
                 _raw_line_sql(entry_id, 2, -499),
             )
@@ -211,10 +211,41 @@ def test_database_refuses_an_unbalanced_entry_at_commit(database_url: str) -> No
 def test_database_refuses_an_entry_without_lines_at_commit(
     database_url: str,
 ) -> None:
-    with pytest.raises(psycopg.errors.RaiseException, match="needs at least 2"):
+    with pytest.raises(psycopg.errors.RaiseException, match="has 0 lines, not 2"):
         asyncio.run(
             _execute_and_commit(
-                database_url, _raw_entry_sql(JournalEntryId(uuid.UUID(int=5)))
+                database_url, _raw_entry_sql(JournalEntryId(uuid.UUID(int=5)), 2)
+            )
+        )
+
+
+def test_database_refuses_an_entry_with_fewer_lines_than_it_names(
+    database_url: str,
+) -> None:
+    entry_id = JournalEntryId(uuid.UUID(int=6))
+    with pytest.raises(psycopg.errors.RaiseException, match="has 2 lines, not 3"):
+        asyncio.run(
+            _execute_and_commit(
+                database_url,
+                _raw_entry_sql(entry_id, 3),
+                _raw_line_sql(entry_id, 1, 500),
+                _raw_line_sql(entry_id, 2, -500),
+            )
+        )
+
+
+def test_database_refuses_balanced_lines_added_to_a_committed_entry(
+    database_url: str, rng: random.Random
+) -> None:
+    entry = _capture("capture-1", rng)
+    asyncio.run(_record_and_commit(database_url, entry))
+
+    with pytest.raises(psycopg.errors.RaiseException, match="has 8 lines, not 6"):
+        asyncio.run(
+            _execute_and_commit(
+                database_url,
+                _raw_line_sql(entry.id, 7, 500),
+                _raw_line_sql(entry.id, 8, -500),
             )
         )
 
