@@ -40,7 +40,9 @@ S §3 and §4 without the platform: `product`, `product_text`, `variant`, the sh
 defaults, the maker, the pure function that says what a variant still needs, a code per
 product applied to its SKUs, what a decision was made from, the suggestion rows with the
 merchant's own code as first source, and the staff page showing them. Products come from
-tests and the seed. Done.
+tests and the seed.
+
+Done.
 
 ### 2. Boxes, and a price for a cart
 
