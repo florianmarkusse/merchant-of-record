@@ -22,7 +22,7 @@ it again (`mor.markets.load --write`), then seed.
 - Both add to `mor.db.enums`, `mor.ids`, `mor.messaging.facts` and `routing`, the coverage
   ledger and `deploy/soak.toml`. Those merge line by line; run the full checks after a
   rebase.
-- Steps 7 and 8 there and step 8 here all change refund reasons and who bears them:
+- Step 8a there and step 8 here both change refund reasons and who bears them:
   never those two sessions at once.
 
 **Before the app can be listed** (after step 5): a public server (Deploy) and staff

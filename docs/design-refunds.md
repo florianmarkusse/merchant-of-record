@@ -284,35 +284,81 @@ shipment_cancellation   shipment_id (PK), state (asked | by_hand | cancelled |
 - The setting in force when the buyer asks is copied to the return. The buyer's
   rights never depend on it.
 
+Most returns may end at a hub that destroys them, or with the buyer keeping the goods: to us
+a hub is a return address like any other.
+
 Why not always back to Vietnam: a single parcel costs US$15 to 40 (estimate), and is
 taxed on re-import without a customs file per original export
 (`research-logistics.md` §7).
 
 ```
-requested ─▶ approved ─▶ label_issued ─▶ in_transit ─▶ received
-    │            └ keep it ─▶ refunded_without_return
-    └▶ rejected                       (the refund is its own record)
+requested ─▶ approved ─▶ (keep it) refunded at once
+    │            └─▶ (send it back) a label ─ first scan ─▶ on its way ─▶ received
+    │                    └─ not scanned in 30 days ─▶ closed ─ staff ─▶ approved
+    └▶ rejected                    (the refund is its own record)
 ```
 
+```
+return_request  id, order_id, number, UNIQUE (order_id, number); reason, the buyer's
+                explanation, state, choice_id (the merchant's choice it went by, empty
+                when none was set), whether it goes back, answer_due_at, closes_at, who
+                asked and decided, when, and why it was rejected
+return_line     return_id, line_no, quantity; append-only
+shipment        gains return_id UNIQUE, from a buyer's address to a return choice's
+refund          gains return_id UNIQUE
+```
+
+- **Stored are only our decisions**: `requested`, `approved`, `rejected`, `closed`.
+  Whether it has a label, is on its way or was received is read from its shipment: a
+  second copy could disagree.
+- **Locks** go order, then return, then shipment. A unit is in one open return at a
+  time, and one refunded already in none. The buyer's form names the number the return
+  would get, so a form sent twice makes one.
 - **The buyer asks on the order page**, by the link they have, without signing in
   and without JavaScript, in two steps: "Withdraw from contract here", then
   "Confirm withdrawal". EU law asks for this since 19-Jun-2026
-  (`research/product-compliance/06-consumer-law-liability.md`). The request is an
-  append-only row with its moment. Its emailed confirmation comes with notify.
+  (`research/product-compliance/06-consumer-law-liability.md`). The request is a row
+  with its moment, which never changes. Its emailed confirmation comes with notify.
+- **Which units**: the buyer picks them. Where the payment gives no parts back
+  (`psp_account.partial_refunds`), only all that is left, and the page says why.
+- **Before the first scan the buyer is offered cancelling** (§7). When that comes too
+  late, the page offers the withdrawal.
 - **A withdrawal inside the window is approved by itself**, decided under the
   shipment's lock against `return_window_ends_at`. It may come before delivery.
-  A defect claim is approved or refused, with a reason, by the merchant through the
-  API. After 3 days without an answer (`return_answer_due`) it is for staff, and the
-  merchant can no longer decide it. Staff may decide earlier for a merchant who asks.
+- **A defect claim** needs a delivery and an explanation, and the page takes one
+  whatever its age, as the law's guarantee runs for years: the merchant or staff judge
+  it, and one made after the payout may take the balance below zero. It is approved or
+  refused, with a reason, by the merchant through the API. From `answer_due_at`, 3 days
+  after the request, the merchant can no longer decide it and it is on the staff list,
+  both read from that moment. Staff may decide earlier for a merchant who asks.
 - **The label** is a second `shipment` of the order (`sequence` 1 and up) on the
-  same booking and tracking code, from the buyer to the return address, naming the
-  original export declaration. We held nothing for it, so its bill is a difference
-  in full; it is decided as the merchant's by itself, with the cause
-  `return_label`.
+  same booking and tracking code, by the first service of `return_services` we have an
+  account for, naming the original export declaration. Its parcel is the outbound one's,
+  its customs lines the returned units. It has no return window, so its polling is over
+  at its delivery. An order's cancelling never touches it.
+- **It is booked duty-paid** where the service allows, so nothing is asked at the door
+  of the return address: duty and tax on the way back are on the carrier's bill.
+- **We held nothing for it, so its bill is a difference in full**, decided as the
+  merchant's by itself, with the cause `return_label`. What cannot be passed on, such as
+  a credit above what it was charged, is left to a person.
+- **No label can be booked**: it is on the staff list, and a person books it again or
+  refunds the buyer without a return.
 - **When the buyer is refunded**: once the return is delivered, or 14 days after the
   request if the carrier has it by then, whichever is first; on a later pickup, at
   that pickup. A scheduled `return_refund_due` wakes the step; the lock decides.
-  With `keep_it`, on approval.
+  With `keep_it`, on approval. The refund is of the return's units not refunded since,
+  and happens once.
+- **The first scan is a fact of its own** for a return, whatever it says: a parcel first
+  seen `in_transit` reaches no milestone, and a late pickup would wake nobody.
+- **Not sent within 30 days of its label, it is closed**: nothing is refunded, the
+  merchant keeps its money, and the return no longer holds up its payout. The page names
+  the last day beforehand, and afterwards tells the buyer to contact us. A person can
+  open it again, for 30 more days. A scheduled `return_close_due` wakes the step; a
+  parcel already scanned is not closed. One scanned after the close refunds nothing by
+  itself: it is on the staff list, and a person decides.
+- **A return parcel the carrier loses or destroys** is refunded to the buyer all the
+  same, as the carrier had it, and the merchant bears that as any withdrawal. What the
+  carrier pays for it goes to the merchant, once claims are built.
 - **Lost and undeliverable parcels are not refunded by themselves**: they are on the
   staff list until all the buyer paid is given back, and a person confirms, as lost
   parcels turn up. The refund is of every unit left. A `lost` parcel is ours to bear. For
@@ -366,8 +412,11 @@ Built, for refunds, cancelling, return settings and parcels that never arrived:
 Still to build:
 
 - API: list, approve and reject returns. The order shows its returns.
-- Buyer: the request, the return label.
-- Staff: returns.
+- Buyer: the request, the return label and the last day to send it, and whom to
+  contact once it is closed.
+- Staff: returns, first those that wait on a person: a claim past its 3 days, a label
+  that cannot be booked, a parcel scanned after its return was closed. A person decides
+  a claim, refunds without a return, or opens a closed one again.
 
 ## 10. The fakes
 
@@ -415,7 +464,8 @@ Still to build:
 ## 12. Compliance touchpoints (named, not answered)
 
 - Return windows and who pays a return's postage, per country (consumer law
-  adviser); TW and KR ask more than the EU on collection and speed.
+  adviser); whether a return may be closed after 30 days (§8) when the buyer withdrew
+  in time; TW and KR ask more than the EU on collection and speed.
 - The merchant contract must allow these deductions, and a negative balance.
 - What a credit note must say, and whether it may be issued before the buyer has
   the money (tax adviser). Whether border tax refunded to a buyer can be reclaimed.

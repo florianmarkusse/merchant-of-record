@@ -14,7 +14,8 @@ pickup by the merchant, the buyer or staff (R §7), under the shipment and carri
 invoice fuzzers. The market data says what a carrier does with a parcel it cannot deliver
 and which services carry a return, a merchant sets through the API what happens to
 returned goods, and a person of ours refunds a parcel lost, returned or destroyed (R §8),
-under the shipment fuzzers. **Next: step 8.** No decision blocks a step. What is still
+under the shipment fuzzers. **Next: step 8a.** Returns are
+designed down to their tables (R §8), and no decision blocks a step. What is still
 open in the merchant's contract (`merchant-contract.md` §2) is a talk of its own and
 changes no step here.
 
@@ -27,7 +28,7 @@ changes the refund reasons, so never run it at once with step 8 here. Both add
 migrations: take the next free number after a rebase on `origin/main`, and look again if
 the push has to rebase, as git sees no conflict between two files with one number.
 
-Known from steps 1 to 7:
+Known from steps 1 to 7 (what says step 8 is for 8a, and for 8b where it names a page):
 
 - `Wiring` in `tests/payments/support.py` draws `refunds` and `partial_refunds`; the
   fake's `refund` operation takes the call faults and `balance_short`. A pending refund
@@ -170,12 +171,21 @@ undeliverable parcels with its confirmed refund.
 
 Done.
 
-### 8. Returns
+### 8a. Returns: the flow
 
 Tier: heavy — a new aggregate over shipment and refund.
 
-R §8: the buyer's two steps, approval, the return label, when to refund, the cause
-`return_label` decided by itself.
+R §8, started from tests only: the tables and facts, asking, deciding, the label and the
+fake carrier's part in it, when to refund, closing and opening again, the cause
+`return_label` decided by itself. `shipment.ship_from_id` and `receiver_address_id` are
+`NOT NULL`, its CHECK gives every delivery a return window, and `book_again` compares the
+ship-from with the service's origin: none of these fits a return.
+
+### 8b. Returns through the API and the pages
+
+Tier: standard — the design names each page and route.
+
+R §9, still to build: the buyer's two steps, the API, the staff pages.
 
 ### 9. The return fuzzers
 

@@ -376,7 +376,7 @@ Shipment         { id, order_id, carrier_account_id, service_code, parcels[],
                    tracking_number?, export_declaration_no? }
 ShipmentEvent    { shipment_id, carrier_event_id, kind, occurred_at,
                    received_at, raw_ref }              # append-only
-ReturnRequest    { id, order_id, reason, state, return_shipment_id? }
+ReturnRequest    { id, order_id, number, reason, state }   # its shipment names it
 CarrierInvoice   { id, account_id, vendor_invoice_no, invoiced_on, due_on }
 CarrierInvoiceLine { id, invoice_id, line_no, tracking_number?, charges[{ group:
                    carriage | duty_paid_fee | border | other, amount: Money }] }
@@ -403,7 +403,7 @@ Tables and the constraint that does each guarding job:
 | `carrier_invoice_clearing` | `(shipment_id, charge_group)` | what we held for a shipment cleared twice |
 | `variance_case` | `(line_id, charge_group)` | one difference opened twice |
 | `variance_decision` | `(case_id, number)` | two people deciding one difference |
-| `return_request` | `(order_id, sequence)` | a double return on a double click |
+| `return_request` | `(order_id, number)` | a double return on a double click |
 
 One table per thing, typed columns, enum types for every closed set. The
 customs snapshot is real columns plus a `shipment_customs_line` table, not
