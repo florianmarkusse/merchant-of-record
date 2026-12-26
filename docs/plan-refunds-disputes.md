@@ -14,22 +14,24 @@ pickup by the merchant, the buyer or staff (R §7), under the shipment and carri
 invoice fuzzers. The market data says what a carrier does with a parcel it cannot deliver
 and which services carry a return, a merchant sets through the API what happens to
 returned goods, and a person of ours refunds a parcel lost, returned or destroyed (R §8),
-under the shipment fuzzers. A return's flow is built in `mor.returns`, under tests of its
-own (`tests/returns/`); nobody can ask for one yet. **Next: step 8b.** No decision blocks a
+under the shipment fuzzers. Returns are built in `mor.returns`, with the API and the
+buyer's and staff pages (R §8, §9), under tests of their own (`tests/returns/`,
+`tests/web/test_return_pages.py`) and no fuzzer yet. **Next: step 9.** No decision blocks a
 step. What is still
 open in the merchant's contract (`merchant-contract.md` §2) is a talk of its own and
 changes no step here.
 
-Before a fuzzer step, look at the last nightly soak: steps 8 and 9 build on the shipment
+Before a fuzzer step, look at the last nightly soak: step 9 builds on the shipment
 fuzzers, whose first night with cancelling and with parcels that never arrive is the one
 after 26-Dec-2026, steps 9 and 13 on the refund ones.
 
 **`plan-storefront.md` is built beside this one**, in another worktree. Its step 8
-changes the refund reasons, so never run it at once with step 8 here. Both add
+changes the refund reasons, which returns share: whichever comes second rebases on the
+other. Both add
 migrations: take the next free number after a rebase on `origin/main`, and look again if
 the push has to rebase, as git sees no conflict between two files with one number.
 
-Known from steps 1 to 7 (what says step 8 is for 8a, and for 8b where it names a page):
+Known from steps 1 to 8:
 
 - `Wiring` in `tests/payments/support.py` draws `refunds` and `partial_refunds`; the
   fake's `refund` operation takes the call faults and `balance_short`. A pending refund
@@ -38,25 +40,21 @@ Known from steps 1 to 7 (what says step 8 is for 8a, and for 8b where it names a
   there is a newer one: a fuzzer's person passes it, stale at times.
 - What people read of refunds is `mor.refunds.review`. A waiting settlement line shows
   on its refund's staff page, not on its account's.
-- Step 8: the order page's refunds are `_refunds` in `mor.web.order_html`; its
-  page states come from `_refund_pages` and `_cancelled_pages` in
+- The order page's refunds are `_refunds` in `mor.web.order_html`; its
+  page states come from `_refund_pages`, `_cancelled_pages` and `_return_pages` in
   `tests/web/page_states.py`.
-- Step 8: `what_applies` in `mor.merchants.return_settings` gives the choice for a
+- `what_applies` in `mor.merchants.return_settings` gives the choice for a
   buyer's country, and why; it needs the services that go there, from `return_services`
   in `mor.quote.returning`. Every row of `return_services.csv` is a placeholder, so on
   prod every buyer keeps the item.
-- Step 8b: what a person asks for is `mor.returns.requests`: `ask_return`, `approve_claim`,
-  `reject_claim`, `reopen_return`, `refund_without_return`. Each answers a refusal with a
-  closed set of reasons to word. They are in `vulture_whitelist.py` until 8b calls them:
-  take the lines out. `ask_return` takes the order locked, and the number the form named
-  (the order's returns plus one, from `order_returns`).
-- Step 8b: `recent_shipments` lists a return whose label failed, which a person books again
-  there. It keeps it listed after `refund_without_return`, so it has to leave out a return
-  that is refunded.
-- Step 8b: no staff list has these yet: claims past `answer_due_at`, returns scanned after
-  they closed, lost returns (`mor.refunds.undelivered` takes `sequence = 0` only).
-- Step 9: the seven functions listed as `RETURNS_COME_NEXT` in
-  `tests/test_coverage_ledger.py` get their fuzzer. A return whose only scan a person takes
+- Step 9: what a person asks for is `mor.returns.requests`: `ask_return` (the order locked,
+  and the number the form named), `approve_claim`, `reject_claim`, `reopen_return`,
+  `refund_without_return`. `may_return` says what a page offers and holds no lock, so a
+  fuzzer's buyer may act on a stale answer.
+- Step 9: what people read is `mor.returns.review`; `recent_returns` says which returns wait
+  on a person, a check of its own, as `recent_shipments` is for a label that failed.
+- Step 9: the functions listed as `RETURNS_COME_NEXT` in `tests/test_coverage_ledger.py`
+  get their fuzzer; the three handlers among them become `HTTP_DELEGATES`. A return whose only scan a person takes
   back after its last day has no close due any more: see that a fuzzer reaches it, and
   decide whether the correction asks for the close again.
 - Step 9: `shipment-runs` fails on seed 176226, before returns as after them: polled
@@ -64,12 +62,10 @@ Known from steps 1 to 7 (what says step 8 is for 8a, and for 8b where it names a
   as a person has to poll it again. `check_tracking_drained` leaves out what came after
   polling was `over`, and not after it `stopped`: put that right first, with the seed as
   an `@example`.
-- Steps 8 and 9: `tests/flow/undelivered_actions.py` checks that a parcel had not arrived
+- Step 9: `tests/flow/undelivered_actions.py` checks that a parcel had not arrived
   when it was refunded as lost or undeliverable, and that the staff list is right. Its
   checks read all shipments of an order: a return's have to be left out.
-- Step 8: a buyer too late to cancel is sent to the merchant by `_too_late` in
-  `mor.web.order_html` and `post_cancel` in `mor.web.order_pages`: the return starts
-  there. `ask_cancel` refuses a return's label.
+- `ask_cancel` refuses a return's label.
 - The checks about cancelling are `tests/flow/cancel_checks.py`, the actions
   `cancel_actions.py`. The fake scans one label of a shipment, as one parcel goes by
   one; it refuses to cancel that one.
@@ -165,7 +161,7 @@ Tier: heavy — concurrency between a booking, a cancel and a scan.
 
 R §7, with the fake's `NotCancellable` and `by_hand`, the API, staff and buyer
 requests, and the shipment fuzzers extended. "Held and never billed" leaves out a
-cancelled shipment. Until step 8 a buyer's request that comes too late is refused.
+cancelled shipment. A buyer's request that comes too late is offered the withdrawal (step 8b).
 
 Done.
 
@@ -194,7 +190,9 @@ Done.
 
 Tier: standard — the design names each page and route.
 
-R §9, still to build: the buyer's two steps, the API, the staff pages.
+R §9 for returns: the buyer's two steps, the API, the staff pages.
+
+Done.
 
 ### 9. The return fuzzers
 
