@@ -17,6 +17,7 @@ from mor.ids import (
     HsCode,
     MerchantId,
     MerchantSku,
+    ProductClassificationId,
     SkuClassificationId,
     new_uuid7,
 )
@@ -53,9 +54,11 @@ async def classify(
     actor: Actor,
     now: datetime,
     rng: random.Random,
+    decided_by: ProductClassificationId | None = None,
 ) -> SkuClassificationId:
     """The SKU's code from now; lines already sold keep theirs. The next
-    number is taken under the merchant's lock."""
+    number is taken under the merchant's lock. `decided_by` is the product's
+    classification it follows from, if it was not set for the SKU alone."""
     known = await lock_merchant(conn, merchant_id)
     assert known, "the caller read the merchant, and one is never removed"
     classification_id = SkuClassificationId(new_uuid7(now, rng))
@@ -63,12 +66,13 @@ async def classify(
         """
         INSERT INTO sku_classification
           (id, merchant_id, merchant_sku, number, hs_code, created_at,
-           actor_kind, actor_id)
+           actor_kind, actor_id, product_classification_id)
         VALUES
           (%(id)s, %(merchant)s, %(sku)s,
            (SELECT coalesce(max(number), 0) + 1 FROM sku_classification
             WHERE merchant_id = %(merchant)s AND merchant_sku = %(sku)s),
-           %(hs_code)s, %(now)s, %(actor_kind)s, %(actor_id)s)
+           %(hs_code)s, %(now)s, %(actor_kind)s, %(actor_id)s,
+           %(decided_by)s)
         """,
         {
             "id": classification_id,
@@ -78,6 +82,7 @@ async def classify(
             "now": now,
             "actor_kind": actor.kind.value,
             "actor_id": actor.id,
+            "decided_by": decided_by,
         },
     )
     return classification_id

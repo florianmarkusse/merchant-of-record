@@ -4,7 +4,7 @@ severity: error
 message: >-
   This name is one of our codes, with a NewType in `mor.ids`: a duty vendor's
   name (DutyVendorName), a goods category (GoodsCategory), a rate card
-  (RateCardCode) and its zone (ZoneCode), an invoice series
+  (RateCardCode) and its zone (ZoneCode), a language (LanguageCode), an invoice series
   (InvoiceSeriesCode) and its entity (EntityCode), an id as the API shows it
   (Public…Id), a carrier's invoice number (CarrierInvoiceNo) and its charge
   codes (CarrierChargeCode). Annotate it with that type, given where the value
@@ -21,7 +21,7 @@ utils:
       - kind: assignment
   one-code:
     kind: identifier
-    regex: ^((ask_)?vendor|vendor_name|(goods_)?category|(own_)?rate_card|own_card|zone|(invoice_)?series|entity|public_id|(vendor|original)_invoice_no|(vendor_)?charge_code)$
+    regex: ^((ask_)?vendor|vendor_name|(goods_)?category|(own_)?rate_card|own_card|zone|(invoice_)?series|entity|public_id|(vendor|original)_invoice_no|(vendor_)?charge_code|language)$
   many-codes:
     kind: identifier
     regex: ^(vendors|vendor_names|(goods_)?categories|rate_cards|zones|entities|public_ids|charge_codes)$

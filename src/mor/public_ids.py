@@ -10,8 +10,10 @@ from mor.ids import (
     CheckoutSessionId,
     MerchantId,
     OrderId,
+    ProductId,
     PublicMerchantId,
     PublicOrderId,
+    PublicProductId,
     PublicQuoteId,
     PublicRefundId,
     PublicSessionId,
@@ -24,6 +26,7 @@ from mor.ids import (
 
 _SESSION_PREFIX = "cs_"
 _MERCHANT_PREFIX = "mer_"
+_PRODUCT_PREFIX = "prd_"
 _QUOTE_PREFIX = "qt_"
 _ORDER_PREFIX = "ord_"
 _SHIPMENT_PREFIX = "shp_"
@@ -36,6 +39,10 @@ def session_public_id(session_id: CheckoutSessionId) -> PublicSessionId:
 
 def merchant_public_id(merchant_id: MerchantId) -> PublicMerchantId:
     return PublicMerchantId(f"{_MERCHANT_PREFIX}{merchant_id.hex}")
+
+
+def product_public_id(product_id: ProductId) -> PublicProductId:
+    return PublicProductId(f"{_PRODUCT_PREFIX}{product_id.hex}")
 
 
 def quote_public_id(quote_id: QuoteId) -> PublicQuoteId:
@@ -66,6 +73,13 @@ def parse_merchant_id(text: str) -> MerchantId | None:
     if found is None:
         return None
     return MerchantId(found)
+
+
+def parse_product_id(text: str) -> ProductId | None:
+    found = _parse(_PRODUCT_PREFIX, text)
+    if found is None:
+        return None
+    return ProductId(found)
 
 
 def parse_order_id(text: str) -> OrderId | None:

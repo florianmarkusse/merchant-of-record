@@ -1,0 +1,126 @@
+"""What a variant still needs before we can sell and ship it
+(docs/design-storefront.md §4). Pure: the caller read everything it takes."""
+
+from collections.abc import Set
+from dataclasses import dataclass
+from enum import StrEnum
+
+from mor.catalog.records import (
+    CatalogDefaults,
+    Product,
+    ProductDetails,
+    ProductState,
+    VariantDetails,
+)
+from mor.checkout.records import OFFERED_CATEGORIES
+from mor.ids import CountryCode, MakerId, MerchantSku
+from mor.merchants.records import KybState
+
+
+class Need(StrEnum):
+    MERCHANT_APPROVAL = "merchant_approval"
+    SHIP_FROM = "ship_from"
+    CATEGORY = "category"
+    OFFERED_CATEGORY = "offered_category"
+    WEIGHT = "weight"
+    ORIGIN = "origin"
+    SKU = "sku"
+    UNIQUE_SKU = "unique_sku"
+    CLASSIFICATION = "classification"
+    MAKER = "maker"
+    ACTIVE = "active"
+    STOCK = "stock"
+
+
+@dataclass(frozen=True, kw_only=True)
+class SellerFacts:
+    """What of the merchant bears on each of its variants."""
+
+    kyb_state: KybState
+    has_ship_from: bool
+    defaults: CatalogDefaults
+    classified: Set[MerchantSku]
+    shared: Set[MerchantSku]  # on more than one variant (`shared_skus`)
+
+
+@dataclass(frozen=True)
+class CustomsFacts:
+    """A variant's own value, else its product's, else the shop's default."""
+
+    weight_g: int | None
+    origin_country: CountryCode | None
+    maker_id: MakerId | None
+
+
+def customs_facts(
+    defaults: CatalogDefaults, product: ProductDetails, variant: VariantDetails
+) -> CustomsFacts:
+    weight_g = variant.weight_g
+    if weight_g is None:
+        weight_g = product.weight_g
+    if weight_g is None and product.product_type is not None:
+        weight_g = defaults.type_weights.get(product.product_type)
+    origin_country = variant.origin_country
+    if origin_country is None:
+        origin_country = product.origin_country
+    if origin_country is None:
+        origin_country = defaults.origin_country
+    maker_id = product.maker_id
+    if maker_id is None:
+        maker_id = defaults.maker_id
+    return CustomsFacts(weight_g, origin_country, maker_id)
+
+
+def shared_skus(products: list[Product]) -> frozenset[MerchantSku]:
+    """SKUs that more than one of the merchant's variants carries, its inactive
+    products' included: which one a code or an order means is not known."""
+    seen: set[MerchantSku] = set()
+    shared: set[MerchantSku] = set()
+    for product in products:
+        for variant in product.variants:
+            sku = variant.details.merchant_sku
+            if sku is None:
+                continue
+            if sku in seen:
+                shared.add(sku)
+            seen.add(sku)
+    return frozenset(shared)
+
+
+def needs_of(
+    seller: SellerFacts, product: ProductDetails, variant: VariantDetails
+) -> tuple[Need, ...]:
+    """Everything it lacks, in the order of `Need`; nothing when it is sellable."""
+    needs: list[Need] = []
+    match seller.kyb_state:
+        case KybState.APPROVED:
+            pass
+        case KybState.PENDING | KybState.SUSPENDED:
+            needs.append(Need.MERCHANT_APPROVAL)
+    if not seller.has_ship_from:
+        needs.append(Need.SHIP_FROM)
+    if product.category is None:
+        needs.append(Need.CATEGORY)
+    elif product.category not in OFFERED_CATEGORIES:
+        needs.append(Need.OFFERED_CATEGORY)
+    facts = customs_facts(seller.defaults, product, variant)
+    if facts.weight_g is None:
+        needs.append(Need.WEIGHT)
+    if facts.origin_country is None:
+        needs.append(Need.ORIGIN)
+    if variant.merchant_sku is None:
+        needs.append(Need.SKU)
+    elif variant.merchant_sku in seller.shared:
+        needs.append(Need.UNIQUE_SKU)
+    if variant.merchant_sku is None or variant.merchant_sku not in seller.classified:
+        needs.append(Need.CLASSIFICATION)
+    if facts.maker_id is None:
+        needs.append(Need.MAKER)
+    match product.state:
+        case ProductState.ACTIVE:
+            pass
+        case ProductState.INACTIVE:
+            needs.append(Need.ACTIVE)
+    if variant.stock <= 0:
+        needs.append(Need.STOCK)
+    return tuple(needs)

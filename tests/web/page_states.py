@@ -16,6 +16,8 @@ from postgresql_kit.rows import fetch_all, one_value
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
+from mor.catalog.store import create_product
+from mor.catalog.suggestions import suggest_merchant_code
 from mor.checkout import addresses
 from mor.checkout.flow import QUOTE_VALID_FOR
 from mor.checkout.records import SESSION_LIFETIME, AfterPayment, SessionDraft
@@ -31,7 +33,7 @@ from mor.money.currency import Currency
 from mor.orders.store import order_by_session
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
-from mor.public_ids import refund_public_id, shipment_public_id
+from mor.public_ids import product_public_id, refund_public_id, shipment_public_id
 from mor.shipments.corrections import (
     Outcome,
     correct,
@@ -45,6 +47,7 @@ from mor.shipments.rule_run import record_run
 from mor.shipments.store import lock_shipment
 from tests.bank.support import book_at_bank, look_again, open_bank
 from tests.carrier_invoices.support import fake_charge, fake_invoice, fake_line
+from tests.catalog.support import LINEN_DRESS, dress_size, shown_on
 from tests.helpers import VENDOR_TIMEOUT
 from tests.payments.support import (
     ACTOR,
@@ -828,10 +831,49 @@ async def _cancelled_pages(setup: Setup) -> list[PageState]:
     return pages
 
 
+async def _product_pages(setup: Setup) -> list[PageState]:
+    """No product, then one with a suggestion that lacks a SKU, before and after it is
+    classified, and one that is ready."""
+    route = "/staff/products"
+    pages = [await _open(setup, route, "none", "No products yet.", route)]
+    now = setup.clock[0]
+    async with await connect(setup.url) as conn, transaction(conn):
+        product = await create_product(
+            conn,
+            setup.shop.merchant_id,
+            replace(LINEN_DRESS, image_urls=("https://shop.example/1.jpg",)),
+            (dress_size("S"), replace(dress_size("M"), merchant_sku=None)),
+            ACTOR,
+            now,
+            setup.rng,
+        )
+        await suggest_merchant_code(conn, product, now, setup.rng)
+    address = f"{route}/{product_public_id(product.id)}"
+    one = f"{route}/{{product_id}}"
+    pages.append(await _open(setup, route, "one to classify", "our HS code", route))
+    before = await _open(
+        setup,
+        one,
+        "with a suggestion",
+        "not classified: x",
+        (f"{address}?{urlencode({'note': 'not classified: x'})}"),
+    )
+    pages.append(before)
+    sent = await setup.wired.control.post(
+        f"http://mor{address}/classify",
+        data={"hs_code": "6204.49", "shown": shown_on(before.html)},
+        headers=SAME_SITE,
+    )
+    assert sent.status_code == 303, sent.text
+    pages.append(await _open(setup, one, "classified", "620449 since", address))
+    return pages
+
+
 async def page_states(setup: Setup) -> list[PageState]:
     pages = [
         await _open(setup, "/staff/refunds", "none", "No refunds yet", "/staff/refunds")
     ]
+    pages.extend(await _product_pages(setup))
     pages.extend(await _checkout_pages(setup))
     paid = await _quoted(setup)
     pages.extend(await _order_pages(paid))

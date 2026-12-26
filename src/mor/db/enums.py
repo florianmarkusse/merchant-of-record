@@ -37,6 +37,7 @@ from mor.carriers.records import (
     PricePartKind,
     PriceState,
 )
+from mor.catalog.records import ProductState, SuggestionSource
 from mor.checkout.records import AfterPayment, QuoteState, SessionState
 from mor.duties.port import DutyProvider
 from mor.duties.records import LookupState
@@ -187,6 +188,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("price_expiry", PriceExpiry),
     DatabaseEnum("price_source", PriceSource),
     DatabaseEnum("probe_state", ProbeState),
+    DatabaseEnum("product_state", ProductState),
     DatabaseEnum("provider_account_kind", ProviderAccountKind),
     DatabaseEnum("psp_capture_mode", CaptureMode),
     DatabaseEnum("psp_event_kind", PspEventKind),
@@ -222,6 +224,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("shipment_polling_state", PollingState),
     DatabaseEnum("shipment_tracking_status", TrackingStatus),
     DatabaseEnum("shipping_price_state", PriceState),
+    DatabaseEnum("suggestion_source", SuggestionSource),
     DatabaseEnum("surcharge_basis", SurchargeBasis),
     DatabaseEnum("surcharge_trigger", SurchargeTrigger),
     DatabaseEnum("variance_bearer", VarianceBearer),

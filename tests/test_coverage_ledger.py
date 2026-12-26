@@ -156,6 +156,11 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
             " unique on (merchant_id, merchant_sku, number): sent twice, the same"
             " code is in force, and lines already sold keep theirs"
         ),
+        "web/staff_products.py::set_code": (
+            "one product_classification with its SKUs' codes, numbered under the"
+            " merchant's and the product's lock: sent twice, the second is refused,"
+            " as the first changed what its form was shown"
+        ),
         "web/staff_markets.py::ask_vendor": HTTP_DELEGATES,
         "web/staff_markets.py::ask_carrier": HTTP_DELEGATES,
         "web/order_pages.py::post_cancel": HTTP_DELEGATES,

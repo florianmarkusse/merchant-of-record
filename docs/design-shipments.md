@@ -109,7 +109,8 @@ record's responsibility, and as merchant of record that is our side
 
 ```
 sku_classification  id, merchant_id, merchant_sku, number, hs_code,
-                    actor_kind, actor_id, created_at
+                    actor_kind, actor_id, created_at,
+                    product_classification_id (empty for a SKU set on its own)
                     append-only; the highest number per (merchant_id,
                     merchant_sku) is in force
 ```
@@ -127,7 +128,9 @@ sku_classification  id, merchant_id, merchant_sku, number, hs_code,
   merchant's.
 - Staff classify on `/staff/classifications`: a form for merchant, SKU
   and code, and the codes in force per merchant, each changeable. The
-  person is recorded as the actor. Until the merchant surfaces, a
+  person is recorded as the actor. A product's code is set on
+  `/staff/products` and goes to each of its SKUs (`design-storefront.md`
+  §4). Until the merchant surfaces, a
   merchant sends its new SKUs to us by hand; a list of refused SKUs
   comes with the dashboard. The seed classifies the Sandbox Shop's
   SKUs.

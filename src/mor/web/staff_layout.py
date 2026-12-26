@@ -38,6 +38,7 @@ MENU = (
     ("/staff/markets/data", "Market data"),
     ("/staff/markets/sessions", "Sessions"),
     ("/staff/classifications", "Classifications"),
+    ("/staff/products", "Products"),
     ("/staff/shipments", "Shipments"),
     ("/staff/refunds", "Refunds"),
     ("/staff/settlement", "Settlement"),

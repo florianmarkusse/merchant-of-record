@@ -33,6 +33,7 @@ from mor.web import (
     staff_carrier_invoices,
     staff_classifications,
     staff_markets,
+    staff_products,
     staff_refunds,
     staff_settlement,
     staff_shipment,
@@ -293,6 +294,17 @@ def make_app(
             request, url, open_connection, clock(), make_rng()
         )
 
+    async def staff_products_page(request: Request) -> Response:
+        return await staff_products.page(url, open_connection)
+
+    async def staff_one_product(request: Request) -> Response:
+        return await staff_products.product_page(request, url, open_connection)
+
+    async def staff_classify_product(request: Request) -> Response:
+        return await staff_products.set_code(
+            request, url, open_connection, clock(), make_rng()
+        )
+
     async def staff_shipments_page(request: Request) -> Response:
         return await staff_shipments.page(request, url, open_connection, clock())
 
@@ -415,6 +427,15 @@ def make_app(
                     methods=["GET"],
                 ),
                 Route("/staff/classifications", staff_classify, methods=["POST"]),
+                Route("/staff/products", staff_products_page, methods=["GET"]),
+                Route(
+                    "/staff/products/{product_id}", staff_one_product, methods=["GET"]
+                ),
+                Route(
+                    "/staff/products/{product_id}/classify",
+                    staff_classify_product,
+                    methods=["POST"],
+                ),
                 Route("/staff/shipments", staff_shipments_page, methods=["GET"]),
                 Route(
                     "/staff/shipments/{shipment_id}",

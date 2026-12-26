@@ -58,11 +58,23 @@ live in `extensions/<platform>/` and hold only the wrapper.
 shop_connection     id, merchant_id, platform, shop_domain, state, capabilities,
                     credentials (encrypted), connected_at
                     UNIQUE (platform, shop_domain)
-product             id, connection_id (empty for one made by hand), platform_product_id,
-                    state, version read, images, options
+product             id, merchant_id, connection_id (empty for one made by hand),
+                    platform_product_id, version read, state, product_type, material,
+                    category, options, images, and its own origin_country, weight_g
+                    and maker_id
 product_text        product_id, language, title, description
-variant             id, product_id, platform_variant_id, merchant_sku, price_minor,
-                    currency, weight_g, origin_country, merchant_hs_code, stock
+variant             id, product_id, platform_variant_id, position, option values,
+                    merchant_sku, price_minor, currency, weight_g, origin_country,
+                    merchant_hs_code, stock
+maker               id, merchant_id, name, address; a correction is a new row
+catalog_defaults    merchant_id, origin_country, maker_id
+product_type_weight merchant_id, product_type, weight_g
+classification_suggestion
+                    product_id, source, number, source_version, hs_code (empty when
+                    the source has none any more), sureness_percent
+product_classification
+                    product_id, number, hs_code, and what it was decided from;
+                    beside it the suggestions that were shown
 catalog_run         one full comparison: started, finished, counts
 storefront          merchant_id, slug UNIQUE, state, name, logo, accent colour,
                     support email
@@ -74,6 +86,8 @@ channel_request     one try to create or cancel it, as `carrier_request`
 - **`Product` is the one `design-merchant-surfaces.md` §3 names**, so payment links use
   it too. A synced product belongs to the platform: our pages never edit what comes
   from there, only add what the platform lacks.
+- **Built so far** (`mor.catalog`): `product` to `product_classification`, without the
+  platform's columns, which come with `shop_connection`.
 - **A sold line stays a snapshot** (`checkout_session_line`). No sync changes an order.
 
 ```
@@ -99,16 +113,28 @@ merchant sees which of these is missing:
 
 - Shopify has fields for origin and HS code, which many shops leave empty; Haravan's docs
   show neither where we looked. So the app has **shop-wide defaults** (origin, maker,
-  weight per product type), each changeable per product.
+  weight per product type), each changeable per product. A variant's own value goes
+  first, then its product's, then the shop's. They are kept per merchant, as its SKUs
+  are, so two shops of one merchant share them.
+- **A SKU left out or given twice is stored**, since a shop allows both, and is a thing
+  the variant lacks. Twice counts over all the merchant's products, inactive ones too.
 - **Classifying is our bottleneck**: a person does it per SKU today, and a shop brings
   hundreds. A code is set per product and applied to each of its SKUs, as sizes and
   colours share one. Each SKU still gets its own `sku_classification` row, so orders
-  explain themselves as before.
+  explain themselves as before. A SKU that another product carries too gets none, as the
+  code would hold for that one as well.
+- **A code is set on what the person saw.** The form brings back a digest of the
+  evidence, the suggestions and the code in force; if one changed since, it is refused
+  and the page shown again. Whoever changes a product, its texts or its variants takes
+  the product's row lock (`mor.catalog.store.lock_product`), after the merchant's where
+  a step takes both.
 - **Built so that classifying can be automated.** Every decision is a labelled example:
   beside the code we store what it was decided from (title, description, type, material,
   the merchant's own code) as it read then, and who or what decided. A suggestion is its
   own row (source, its version, code, how sure), never the classification itself, and
-  staff confirm or correct it. So a new source (the merchant's code, the same maker's
+  staff confirm or correct it. The merchant's own code is the first source: it suggests
+  one only where the variants agree on it and it has at least 6 digits, and does not
+  say how sure it is. So a new source (the merchant's code, the same maker's
   similar product, a vendor, an LLM) is one more writer of suggestions. A source may
   decide alone, per category and above a sureness set in data, only once it has proved
   itself on those examples.

@@ -90,9 +90,9 @@ PaymentLink  { id, merchant_id, lines: [LineInput], quantity_rule, active,
 - **A SKU is classified once**: every line carries a `merchant_sku`,
   and our code for it (`design-shipments.md` §4) applies to every later
   session with that SKU until we change it.
-- **The maker is known before a SKU is sold** (not built): its legal name and
-  address, kept per merchant and SKU like the classification. A SKU without
-  them is refused at session creation. The EU gives us one month to name the
+- **The maker is known before a SKU is sold**: its legal name and address, kept
+  per product, with a default for the shop (`design-storefront.md` §4). Not built:
+  a SKU without them is refused at session creation, and the API takes them. The EU gives us one month to name the
   maker after a claim and Australia 30 days; if we cannot, we are liable
   ourselves (`merchant-contract.md`, term 33).
 - **Restricted-goods screening is automatic** at session creation and

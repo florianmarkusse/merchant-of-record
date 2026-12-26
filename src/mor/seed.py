@@ -33,7 +33,9 @@ A synthetic merchant, "Sandbox Shop", with an API key for this
 environment: the key is printed when it is created, and only then
 (docs/design-quote.md §5, 4d-1); a made-up ship-from address in VN and
 our codes for its SKUs SANDBOX-TEE and SANDBOX-SHIRT
-(docs/design-shipments.md §4).
+(docs/design-shipments.md §4). Its catalog holds the T-shirt, ready to be sold,
+and a dress that waits for our code, with the merchant's own as a suggestion
+(docs/design-storefront.md §4).
 """
 
 import asyncio
@@ -67,6 +69,21 @@ from mor.carriers.records import (
     CarrierTrackingMode,
     PriceExpiry,
 )
+from mor.catalog.defaults import (
+    MakerDetails,
+    add_maker,
+    set_shop_defaults,
+    set_type_weight,
+)
+from mor.catalog.records import (
+    ENGLISH,
+    ProductDetails,
+    ProductState,
+    ProductText,
+    VariantDetails,
+)
+from mor.catalog.store import create_product, products_of
+from mor.catalog.suggestions import suggest_merchant_code
 from mor.checkout.addresses import Address
 from mor.config import Environment, Settings, load_settings
 from mor.db.connect import Connection, connect
@@ -78,6 +95,7 @@ from mor.ids import (
     CountryCode,
     DialCode,
     DutyVendorName,
+    GoodsCategory,
     HsCode,
     MerchantId,
     MerchantSku,
@@ -95,6 +113,7 @@ from mor.merchants.store import (
     set_kyb_state,
 )
 from mor.messaging.guard import DuplicateGuard
+from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.accounts import add_route, create_psp_account, psp_account_by_name
@@ -566,6 +585,80 @@ SANDBOX_SKUS = (
 )
 
 
+# Made up, as the shop is.
+SANDBOX_MAKER = MakerDetails(
+    name="Sandbox Garments Co., Ltd.",
+    line1="2 Example Street",
+    line2=None,
+    city="Thu Duc",
+    region="Ho Chi Minh City",
+    postcode="700000",
+    country=CountryCode("VN"),
+)
+TEE = ProductDetails(
+    state=ProductState.ACTIVE,
+    texts=(ProductText(ENGLISH, "Cotton T-shirt", "Knitted, with short sleeves."),),
+    product_type="T-shirts",
+    material="100% cotton",
+    category=GoodsCategory("apparel"),
+    origin_country=None,
+    weight_g=None,
+    maker_id=None,
+    option_names=(),
+    image_urls=(),
+)
+TEE_VARIANTS = (
+    VariantDetails(
+        option_values=(),
+        merchant_sku=MerchantSku("SANDBOX-TEE"),
+        price=Money(250_000, Currency.VND),
+        weight_g=None,
+        origin_country=None,
+        merchant_hs_code=None,
+        stock=40,
+    ),
+)
+DRESS = ProductDetails(
+    state=ProductState.ACTIVE,
+    texts=(ProductText(ENGLISH, "Linen dress", "Woven, sleeveless, below the knee."),),
+    product_type="Dresses",
+    material="100% linen",
+    category=GoodsCategory("apparel"),
+    origin_country=None,
+    weight_g=350,
+    maker_id=None,
+    option_names=("Size",),
+    image_urls=(),
+)
+DRESS_SIZES = ("S", "M")
+
+
+async def _seed_catalog(
+    conn: Connection, merchant_id: MerchantId, now: datetime, rng: random.Random
+) -> None:
+    maker_id = await add_maker(conn, merchant_id, SANDBOX_MAKER, SEEDER, now, rng)
+    await set_shop_defaults(conn, merchant_id, CountryCode("VN"), maker_id, SEEDER, now)
+    await set_type_weight(conn, merchant_id, "T-shirts", 180, SEEDER, now)
+    await create_product(conn, merchant_id, TEE, TEE_VARIANTS, SEEDER, now, rng)
+    sizes: list[VariantDetails] = []
+    for size in DRESS_SIZES:
+        sizes.append(
+            VariantDetails(
+                option_values=(size,),
+                merchant_sku=MerchantSku(f"SANDBOX-DRESS-{size}"),
+                price=Money(890_000, Currency.VND),
+                weight_g=None,
+                origin_country=None,
+                merchant_hs_code=HsCode("620449"),
+                stock=12,
+            )
+        )
+    dress = await create_product(
+        conn, merchant_id, DRESS, tuple(sizes), SEEDER, now, rng
+    )
+    await suggest_merchant_code(conn, dress, now, rng)
+
+
 async def seed_merchant(
     conn: Connection, settings: Settings, now: datetime, rng: random.Random
 ) -> NewKey | None | SeedInProd:
@@ -601,6 +694,8 @@ async def seed_merchant(
     for sku, hs_code in SANDBOX_SKUS:
         if sku not in classified:
             await classify(conn, merchant_id, sku, hs_code, SEEDER, now, rng)
+    if not await products_of(conn, merchant_id):
+        await _seed_catalog(conn, merchant_id, now, rng)
     if await merchant_has_key(conn, merchant_id):
         return None
     return await create_api_key(

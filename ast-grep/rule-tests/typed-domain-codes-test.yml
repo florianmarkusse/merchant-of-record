@@ -39,5 +39,6 @@ invalid:
   - |
     class BuyerView:
         public_id: str
+  - 'def main_text(language: str): ...'
   - 'categories: set[str] = set()'
   - 'own_card: str | None = None'

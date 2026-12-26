@@ -44,7 +44,7 @@ account at the fake duty vendor and the fake carrier for every vendor the
 market data names (pushing carriers subscribe their webhooks at the fake), one
 fake PSP account per wiring with a default route, one fake bank account per
 currency, and the Sandbox Shop merchant with its API
-key. Synthetic data only. Running it again changes nothing: insert, and a
+key and two products, one of them waiting for our HS code. Synthetic data only. Running it again changes nothing: insert, and a
 conflict means it was done.
 
 ## 4. The page

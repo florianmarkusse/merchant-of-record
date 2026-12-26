@@ -49,6 +49,13 @@ MerchantId = NewType("MerchantId", uuid.UUID)
 MerchantShipFromId = NewType("MerchantShipFromId", uuid.UUID)
 SkuClassificationId = NewType("SkuClassificationId", uuid.UUID)
 
+# The catalog
+ProductId = NewType("ProductId", uuid.UUID)
+VariantId = NewType("VariantId", uuid.UUID)
+MakerId = NewType("MakerId", uuid.UUID)
+ProductClassificationId = NewType("ProductClassificationId", uuid.UUID)
+ClassificationSuggestionId = NewType("ClassificationSuggestionId", uuid.UUID)
+
 # Provider accounts, one kind per vendor port
 PspAccountId = NewType("PspAccountId", uuid.UUID)
 PspRouteId = NewType("PspRouteId", uuid.UUID)
@@ -113,6 +120,7 @@ HsCode = NewType("HsCode", str)  # digits only, 2 to 10: a code or a prefix
 MerchantSku = NewType("MerchantSku", str)  # the merchant's own product code
 DialCode = NewType("DialCode", str)  # a phone's country calling code: `+66`
 GoodsCategory = NewType("GoodsCategory", str)  # a category of goods: `apparel`
+LanguageCode = NewType("LanguageCode", str)  # ISO 639-1: `en`
 RateCardCode = NewType("RateCardCode", str)  # one of a service's rate cards
 ZoneCode = NewType("ZoneCode", str)  # a zone, as its rate card names it
 DutyVendorName = NewType("DutyVendorName", str)  # who sells duty rates: `zonos`
@@ -128,6 +136,7 @@ TaxNumber = NewType("TaxNumber", str)  # what a tax authority registers us under
 
 # Ids as the API and the buyer's links show them (`mor.public_ids`)
 PublicMerchantId = NewType("PublicMerchantId", str)  # `mer_…`
+PublicProductId = NewType("PublicProductId", str)  # `prd_…`
 PublicSessionId = NewType("PublicSessionId", str)  # `cs_…`
 PublicQuoteId = NewType("PublicQuoteId", str)  # `qt_…`
 PublicOrderId = NewType("PublicOrderId", str)  # `ord_…`

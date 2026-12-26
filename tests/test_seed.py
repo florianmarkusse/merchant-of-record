@@ -126,6 +126,7 @@ def test_the_sandbox_merchant_gets_one_key_shown_once(
         assert found is not None and found.merchant.display_name == "Sandbox Shop"
         assert isinstance(refused, SeedInProd)
         assert await count_rows(database_url, "SELECT count(*) FROM merchant") == 1
+        assert await count_rows(database_url, "SELECT count(*) FROM product") == 2
 
     asyncio.run(body())
 

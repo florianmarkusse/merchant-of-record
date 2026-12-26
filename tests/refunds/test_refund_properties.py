@@ -324,10 +324,19 @@ def _check_entries(
     rate = Fraction(1) if to == quote.currency else drawn_rate
     passed = Passed(Money(0, quote.currency), Money(0, to))
     whole = Share()
+    kept_prices = dict.fromkeys(Currency, 0)
     for number, parts in enumerate(order.refunds, start=1):
         share = sum_of(parts)
         if total_of(share) == 0:
-            continue  # refused before any entry
+            # Refused before any entry, as these units cost the buyer nothing: the
+            # merchant keeps their price, a cent that rounded to none of the order's.
+            for part in parts:
+                if part.line is not None and part.units is not None:
+                    price = sold[part.line].unit_price
+                    if price.currency != quote.currency:
+                        kept_price = price.amount_minor * part.units
+                        kept_prices[price.currency] += kept_price
+            continue
         whole = plus(whole, share)
         borne: Passed | None = None
         if bearer_of(reason) == RefundBearer.MERCHANT:
@@ -369,7 +378,7 @@ def _check_entries(
             besides = Money(besides_goods(reason, whole), quote.currency)
             rest = converted_minor(besides, to, rate, PASSING_ROUNDING)
             for currency in Currency:
-                owes = rest if currency == to else 0
+                owes = (rest if currency == to else 0) - kept_prices[currency]
                 assert balance(MerchantPayable(MERCHANT), currency) == owes, currency
     kept = reason != RefundReason.CANCELLED
     assert balance(ShippingPayable(SCOPE.carrier)) == (-whole.shipping if kept else 0)
