@@ -220,8 +220,8 @@ file generated from the ledger by a `bank_file` rail module.
   pay all fees) or SHA (shared) is to be decided. The wire takes 1–3
   days, and returned wires need a manual process (returned → reversing
   ledger entry → merchant notified).
-- **Risk controls for physical goods**: payout eligibility starts 30 days
-  after delivery, or later with a longer return window (`design-architecture.md` §9), and a rolling reserve is
+- **Risk controls for physical goods**: payout eligibility starts when the
+  return window closes (`design-architecture.md` §9), and a rolling reserve is
   kept as a ledger account.
 - **Later**: a provider rail (Wise, Airwallex, Payoneer, or Xendit/2C2P
   if they reach VN) behind the same port, for many small merchants or for

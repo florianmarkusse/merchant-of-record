@@ -51,14 +51,15 @@ named behind each term; a decision that changes one of them changes this page to
 
 | # | Term | From |
 |---|---|---|
-| 20 | We pay out once a month. An order's money is released 30 days after delivery, or at the end of the buyer's return window if that is later, and not while a return or dispute is open | `design-architecture.md` §9 |
+| 20 | We pay out once a month. An order is in the first payout after the buyer's return window closed, if its money reached our bank, and not while a return or dispute is open | `design-architecture.md` §9 |
 | 21 | We pay out only money that reached our bank | `design-payments.md` §7 |
 | 22 | Deductions come off the balance, which may go negative; the merchant then owes us the rest | `design-refunds.md` §4 |
 | 23 | What the merchant bears is converted at the rate of the buyer's quote, never a later one. Currency moves are ours | `design-refunds.md` §5, `design-carrier-invoices.md` §5 |
 | 24 | A deduction can be decided again; the old one is then reversed in full | `design-carrier-invoices.md` §6 |
-| 25 | We hold back a rolling reserve of 0 to 10%, set per merchant by its risk | this page |
-| 26 | A merchant has 14 days to object to a deduction, and we decide within 7 days of the objection | this page |
+| 25 | We hold back a rolling reserve of 0 to 10%, set per merchant by its risk, for 120 days. A chargeback that comes later (Xendit names up to 540 days for some reasons) is taken from the balance, and we carry the risk that there is none | this page |
+| 26 | A merchant has 14 days to object to a deduction, from the monthly statement that shows it. We decide within 7 days of the objection; if we do not, the merchant is right and the deduction is reversed | this page |
 | 27 | A negative balance is taken from the merchant's next sales first. Otherwise, when we choose to, we send an invoice or notice to pay, and in the last resort hand it to debt collection | this page |
+| 28 | A merchant that leaves gets its last payout once its last return window closed. The reserve stays until its normal end, and what the merchant still owes comes out of it first | this page |
 
 ## 2. Recommended by our research, not decided
 
@@ -77,15 +78,9 @@ The full list and its reasons are in
 
 For us to decide:
 
-- how long the reserve is held: as long as a chargeback can still come in the worst
-  case, which each PSP and card network has to tell us. Our research says roughly 120
-  days; Xendit names up to 540 for some reasons;
+- which of the terms in §2 we take over;
 - the minimum payout: it follows from what the bank charges per transfer and for
-  exchange, so it waits for the bank;
-- what happens to the balance and the reserve when a merchant leaves with returns and
-  disputes still to come;
-- when a merchant's 14 days start: when the deduction is made, or when it is on the
-  monthly statement.
+  exchange, so it waits for the bank.
 
 For counsel and advisers:
 
