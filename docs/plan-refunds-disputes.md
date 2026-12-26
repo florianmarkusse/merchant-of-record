@@ -5,12 +5,30 @@ What is left to build of `design-refunds.md` (R below) and `design-disputes.md`
 
 ## Where this stands
 
-The design is decided and nothing is built. **Next: step 1.** It depends on nothing, and
-no decision blocks a step. What is still open in the merchant's contract
+The design is decided. Step 1 is built: the fake PSP refunds, and the port, registry
+and client can ask for it. Nothing of ours makes a refund yet. **Next: step 2.** No
+decision blocks a step. What is still open in the merchant's contract
 (`merchant-contract.md` §2) is a talk of its own and changes no step here.
 
 Before step 1, look at the last nightly soak: steps 2 to 5 build on the payment and
 settlement fuzzers, steps 6 to 9 on the shipment ones.
+
+Known from step 1:
+
+- An event or a thin notice about a refund becomes a `psp_event_unmatched` row in
+  `mor.payments.inbound.decode_inbox`, as we have no refunds. Step 2 looks the refund
+  up there first, by its reference and account, and takes the `refund` lines
+  out of `vulture_whitelist.py`.
+- Every try sends the same reference. After a lost answer on a `none` guard, what
+  `find_refunds` gives includes the earlier tries, so step 2 leaves out those whose
+  `provider_refund_id` it has already.
+- `RefundRefused` says a PSP gives no parts back, but no account column does. Step 2
+  decides whether a refusal is enough or a merchant is told before asking.
+- `Wiring` in `tests/payments/support.py` draws `refunds` and `partial_refunds`; the
+  fake's `refund` operation takes the call faults and `balance_short`. A pending refund
+  ends only by `POST A/refunds/{id}/release`, which step 4's sandbox page needs; the
+  seed's accounts all refund at once until then.
+- The fake's settlement cut leaves refunds out until step 3.
 
 Known from reading the code:
 
@@ -53,6 +71,8 @@ Tier: heavy — the plan's first step, and it sets the records all others use.
 R §10 for the PSP: the refund calls in every mode and fault, their events by webhook
 and poll, `refund_guard` on the account; `create_refund` and the lookup in the port,
 registry and client; decoding. Nothing of ours uses it yet.
+
+Done.
 
 ### 2. The refund, its amount and its entries
 
