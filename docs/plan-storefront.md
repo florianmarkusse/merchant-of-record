@@ -76,6 +76,11 @@ says something else. A SKU that joins a product we classified has to get the pro
 code (`product_codes_in_force`): that takes the merchant's lock before the product's.
 The staff pages read a merchant's whole catalog at once: time them on a large shop.
 
+SKUs given twice (S §4): the staff Products page lists each with the products and
+variants that carry it, from one function that step 5 uses too (`shared_skus` gives only
+the SKUs today). When a sync ends the clash, the SKU gets the code of the product that
+kept it, by the same rule as a SKU that joins one.
+
 Settle first: who gives a synced product its category. The platform sends the merchant's
 own product type, and without a category nothing is sellable (S §4).
 
@@ -86,7 +91,9 @@ Tier: heavy — the first real platform, the first merchant pages and their sign
 S §9: the Shopify module, read against its docs that day, tried on a development store;
 its privacy webhooks; pages for what each product needs, prices per country and the
 defaults. The defaults have their functions (`mor.catalog.defaults`); a product's own
-origin, weight and maker have columns and no function that changes them. Ends with the
+origin, weight and maker have columns and no function that changes them. The merchant
+sees its SKUs given twice at the top, each with its products and a link to them in its
+shop (S §4). Ends with the
 listing's text and review notes. The user makes the Partner
 account and the development store before this step.
 

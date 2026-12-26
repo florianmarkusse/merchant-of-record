@@ -118,6 +118,12 @@ merchant sees which of these is missing:
   are, so two shops of one merchant share them.
 - **A SKU left out or given twice is stored**, since a shop allows both, and is a thing
   the variant lacks. Twice counts over all the merchant's products, inactive ones too.
+- **A SKU given twice is told to both sides**, as only the merchant can mend it, in its
+  shop. The staff page and the merchant's app list each such SKU with every product and
+  variant that carries it. The list is worked out from the catalog, never stored, so it
+  empties by itself once the shop is mended, and the SKU then gets the code of the
+  product that kept it. The merchant also gets an email when a sync finds a new one
+  (with the notify slice, `README.md`), one per sync and not one per SKU.
 - **Classifying is our bottleneck**: a person does it per SKU today, and a shop brings
   hundreds. A code is set per product and applied to each of its SKUs, as sizes and
   colours share one. Each SKU still gets its own `sku_classification` row, so orders
