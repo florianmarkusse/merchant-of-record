@@ -5,7 +5,9 @@ session.
 
 ## Where this stands
 
-The design is decided, nothing is built. **Next: step 1.**
+Step 1 is built and not deployed: `mor.catalog` (records, store, defaults, needs,
+suggestions, classifying), migration `0058_catalog.sql` and `/staff/products`.
+Products come from the seed and tests only. **Next: step 2**, which needs nothing first.
 
 **It runs beside `plan-refunds-disputes.md`**, each in its own worktree. What they share:
 
@@ -38,7 +40,7 @@ S §3 and §4 without the platform: `product`, `product_text`, `variant`, the sh
 defaults, the maker, the pure function that says what a variant still needs, a code per
 product applied to its SKUs, what a decision was made from, the suggestion rows with the
 merchant's own code as first source, and the staff page showing them. Products come from
-tests and the seed.
+tests and the seed. Done.
 
 ### 2. Boxes, and a price for a cart
 
@@ -46,7 +48,9 @@ Tier: standard — the design gives the rule, and the quote exists.
 
 S §4 (the parcel) and §6 (what a price shows): the merchant's boxes, the pure choice of
 one, the price of a product and of a cart per country through the quote's functions, with
-the daily limit on paid asks.
+the daily limit on paid asks. A variant's weight and origin come from
+`mor.catalog.needs.customs_facts`, never from its own columns alone; a made-up product
+for tests is in `tests/catalog/support.py`.
 
 ### 3. The fake shop, the port and connecting
 
@@ -54,7 +58,8 @@ Tier: heavy — a new port, tokens and their refresh.
 
 S §2, §9 (tokens, uninstalled) and §10: the fake with OAuth, products, stock and signed
 webhooks in every mode; the registry; `shop_connection` and its states; credentials
-encrypted; the refresh under the connection's lock.
+encrypted; the refresh under the connection's lock. `product` and `variant` get the
+platform's columns here (S §3), with their unique ids per connection.
 
 ### 4. Sync and its fuzzers
 
@@ -63,13 +68,24 @@ Tier: heavy — concurrency between webhooks, reads and the full comparison.
 S §5, and the first and last invariants of S §10 that concern the catalog. Each check
 seen to fail on a planted bug.
 
+There is no update of a product yet, only `create_product`. What a sync writes takes
+`lock_product`, then calls `suggest_merchant_code`, which adds a row only when the code
+says something else. A SKU that joins a product we classified has to get the product's
+code (`product_codes_in_force`): that takes the merchant's lock before the product's.
+The staff pages read a merchant's whole catalog at once: time them on a large shop.
+
+Settle first: who gives a synced product its category. The platform sends the merchant's
+own product type, and without a category nothing is sellable (S §4).
+
 ### 5. Shopify, and the app's first pages
 
 Tier: heavy — the first real platform, the first merchant pages and their sign-in.
 
 S §9: the Shopify module, read against its docs that day, tried on a development store;
 its privacy webhooks; pages for what each product needs, prices per country and the
-defaults. Ends with the listing's text and review notes. The user makes the Partner
+defaults. The defaults have their functions (`mor.catalog.defaults`); a product's own
+origin, weight and maker have columns and no function that changes them. Ends with the
+listing's text and review notes. The user makes the Partner
 account and the development store before this step.
 
 ### 6. The storefront
