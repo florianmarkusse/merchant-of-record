@@ -5,16 +5,17 @@ session.
 
 ## Where this stands
 
-Steps 1, 2 and 3a are built and not deployed: `mor.catalog` and `/staff/products`;
+Steps 1, 2, 3a and 3b are built and not deployed: `mor.catalog` and `/staff/products`;
 `mor.shops` (port, registry, apps, store, inbound, renewing), `mor.web.shops` (opening our
 app), `mor.sealed`, the fake platform `mor.dev_vendors.shop`, and migrations `0058`,
 `0061`, `0062`, `0065` and the fakes' `0021`. Products and boxes come from the seed and
-tests only, and nothing reads a shop's products yet. **Next: step 3b**, which waits on
-nothing.
+tests only, and nothing reads a shop's products yet. Connecting is fuzzed
+(`tests/flow/test_connecting_flow_fuzz.py`), serially: its concurrent run comes with
+step 4. **Next: step 4**, which waits on nothing.
 
 Trying it in the sandbox needs `SECRET_KEYS` from `.env.sandbox`, a file the owner makes
 once (`design-test-setup.md` §2; the hooks refuse an agent's write to it), and then the
-seed, which installs our app in a fake shop per flavour. Step 3b needs neither: tests
+seed, which installs our app in a fake shop per flavour. Step 4 needs neither: tests
 have a key of their own (`tests.helpers.KEYS`). Opening the app at the fake is by hand (`POST S/open` at the fake, then `POST /shops/{app_id}/open`
 with the session as bearer), as no page does it before step 5.
 
@@ -87,21 +88,10 @@ Tier: heavy — a fuzzer over concurrency and lost answers.
 
 A state machine over installing, opening, uninstalling, webhooks, renewing, faults and
 crashes, holding S §10's invariant on connections, with its coverage ledger entries and
-its soak and replay targets (`deploy/soak.toml`). To follow:
-`tests/flow/test_duty_lookup_fuzz.py`. The concurrent run comes with step 4's.
+its soak and replay targets (`deploy/soak.toml`). The concurrent run comes with step
+4's.
 
-`tests/shops/support.py` has the merchant's and the platform's actions, and
-`tests/shops/test_connecting.py` each path and three pinned races. The functions waiting
-for this machine are under `SHOPS_COME_NEXT` in `tests/test_coverage_ledger.py`, which
-goes then. Traps:
-
-- Only `strict` shows an older token stored over a newer one: in `rotating` the tokens of
-  a session and of a refresh live side by side. Dropping `connection_lock` is a planted
-  bug to try, and so is `shop_connected` without its consumer.
-- After a lost answer, `strict` refuses what we hold, so a doubted connection reads
-  `uninstalled` though the shop has our app, until the merchant opens it. The invariant
-  allows that.
-- `drain` of the payments' tests never reaches a renewal, 50 minutes ahead: move the clock.
+Done.
 
 ### 4. Sync and its fuzzers
 
@@ -109,6 +99,21 @@ Tier: heavy — concurrency between webhooks, reads and the full comparison.
 
 S §5, and the first and last invariants of S §10 that concern the catalog. Each check
 seen to fail on a planted bug.
+
+The concurrent run covers connecting too. To build on: `tests/flow/connecting_checks.py`
+(what holds after every action; `check_connections` ends in the advisory lock rule,
+which a worker mid-call breaks), the model in `test_connecting_flow_fuzz.py`,
+`tests/shops/support.py` (the merchant's and the platform's actions, for any shop) and
+the three pinned races in `tests/shops/test_connecting.py`. Traps:
+
+- Only `strict` shows an older token stored over a newer one: in `rotating` the tokens
+  of a session and of a refresh live side by side.
+- What happens while a call waits is where the bugs are. The serial machine has it by
+  `wire`'s `answered`, and draws which call: a first opening makes two (a token, then
+  the shop's name), and `shop_connected` without its consumer showed only when the shop
+  removed our app during the last one.
+- `drain` of the payments' tests never reaches a renewal, 50 minutes ahead: move the
+  clock.
 
 A read takes its token from `lock_connection`, and a shop's refusal of it appends
 `shop_access_doubted`. `decode_inbox` (`mor.shops.inbound`) drops every topic but
