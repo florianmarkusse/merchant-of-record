@@ -57,7 +57,6 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import ActorKind
 from mor.carriers.port import ShipmentEventKind
-from mor.checkout.sessions import read_address
 from mor.dates import parse_utc_minute, utc_minute_text
 from mor.db.connect import Connection, connect
 from mor.ids import CarrierEventId, CorrectionNumber, ShipmentId
@@ -80,6 +79,7 @@ from mor.refunds.undelivered import (
 from mor.shipments.cancellations import read_cancellation
 from mor.shipments.cancelling import (
     CancelEnded,
+    IsAReturn,
     NotByHand,
     OnItsWay,
     ask_cancel,
@@ -99,6 +99,7 @@ from mor.shipments.corrections import (
     shown_as,
     target_of,
 )
+from mor.shipments.flow import receiver_of
 from mor.shipments.history import (
     RecordedEvent,
     StoredBody,
@@ -195,10 +196,9 @@ async def _if_undeliverable(
     conn: Connection, shipment: Shipment
 ) -> UndeliverableOutcome:
     market = await market_in_force(conn)
-    receiver = await read_address(conn, shipment.receiver_address_id)
-    assert receiver is not None  # the shipment's foreign key
     if market is None:
         return UndeliverableOutcome.UNKNOWN
+    receiver = await receiver_of(conn, shipment)
     return undeliverable_outcome(market, shipment.service, receiver.country)
 
 
@@ -307,8 +307,10 @@ class CancelForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     step: Literal["ask", "cancelled", "carrier_has_it"]
 
 
-def _asked_note(asked: Cancellation | OnItsWay) -> str:
+def _asked_note(asked: Cancellation | OnItsWay | IsAReturn) -> str:
     match asked:
+        case IsAReturn():
+            return "not cancelled: this parcel is a return"
         case OnItsWay():
             return "not cancelled: the carrier has the parcel"
         case Cancellation(state=state):

@@ -9,12 +9,14 @@
         or ends the polling
 
     not_polled ─label booked─▶ polling ─┬─▶ over: returned, destroyed, or the return
-                                  ▲     │         window closed, or no news
-                                  │     │         for long of a cancelled label
+                                  ▲     │         window closed, or a return was
+                                  │     │         delivered, or no news for long
+                                  │     │         of a label nobody has to use
                                   │     └─▶ stopped: no news for long
                                   └── a person polls again ◀┘
 
-A person's correction starts it again from either end (mor.shipments.corrections).
+A person's correction starts it again from either end (mor.shipments.corrections),
+and so does a return opened again (mor.returns.requests).
 
 A shipment has one poll due at a time, the one with its `poll_number`, so a
 fact met again starts no second chain. Time only starts a poll: whether there
@@ -51,6 +53,7 @@ from mor.shipments.inbound import store_inbox
 from mor.shipments.records import (
     BookingState,
     LockedShipment,
+    OfReturn,
     PollingState,
     ShipmentEvent,
     TrackingStatus,
@@ -96,6 +99,14 @@ class PollingStopped:
 # The parcel goes nowhere from here, so its carrier has no more to say.
 JOURNEY_ENDED = (TrackingStatus.RETURNED, TrackingStatus.DESTROYED)
 
+
+def journey_ended(status: TrackingStatus, of_return: bool) -> bool:
+    """A return's delivery ends it too: it opens no window to be watched."""
+    if of_return and status == TrackingStatus.DELIVERED:
+        return True
+    return status in JOURNEY_ENDED
+
+
 type NextPoll = PollAt | PollingOver | PollingStopped
 
 
@@ -108,6 +119,7 @@ class Polled:
     last_news_at: datetime  # when the latest event came, or polling started
     has_news: bool  # the page holds an event not recorded yet
     cancelled: bool  # the label, so that no news is what it should bring
+    of_return: bool  # whose buyer may never send it: no news is no worry either
     interval: timedelta  # the account's
 
 
@@ -116,7 +128,7 @@ def next_poll(polled: Polled, now: datetime) -> NextPoll:
     so the next poll follows soon and decides with it. A standing delivery is
     polled until its return window closes, with one last look at the close: a
     withdrawal not seen by then would release the merchant's money."""
-    if polled.status in JOURNEY_ENDED:
+    if journey_ended(polled.status, polled.of_return):
         return PollingOver()
     if polled.has_news:
         return PollAt(now + polled.interval)
@@ -133,7 +145,8 @@ def next_poll(polled: Polled, now: datetime) -> NextPoll:
             return PollingOver()
         return PollAt(min(now + wait, closes_at))
     if quiet >= STOPPED_AFTER:
-        if polled.cancelled and polled.status == TrackingStatus.NONE:
+        unused = polled.cancelled or polled.of_return
+        if unused and polled.status == TrackingStatus.NONE:
             return PollingOver()
         return PollingStopped()
     return PollAt(now + wait)
@@ -216,6 +229,19 @@ def polled_after_correction(state: PollingState) -> bool:
             return False
 
 
+async def poll_from_now(
+    conn: Connection,
+    shipment: LockedShipment,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """As if its label was just booked, whether its polling had ended or not. One
+    whose carrier pushes is waited for."""
+    if shipment.polling_state != PollingState.NOT_POLLED:
+        await _poll_now(conn, shipment, actor, now, rng)
+
+
 async def poll_after_correction(
     conn: Connection,
     shipment: LockedShipment,
@@ -260,7 +286,8 @@ async def prepare_poll(
         case ShipmentPollDueV1():
             if not _due(shipment, wanted):
                 return NoCall(Stale())
-            if shipment.tracking_status in JOURNEY_ENDED:
+            of_return = isinstance(shipment.journey, OfReturn)
+            if journey_ended(shipment.tracking_status, of_return):
                 await end_polls(conn, shipment, PollingState.OVER, now)
                 return NoCall(Applied())
         case ShipmentEventsWantedV1():
@@ -334,6 +361,7 @@ async def complete_poll(
         last_news_at=last_news_at,
         has_news=_has_news(call, page, recorded),
         cancelled=shipment.booking_state == BookingState.CANCELLED,
+        of_return=isinstance(shipment.journey, OfReturn),
         interval=call.account.poll_interval,
     )
     following = next_poll(polled, now)

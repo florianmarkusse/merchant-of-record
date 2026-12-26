@@ -440,7 +440,7 @@ async def held_unbilled(
 ) -> list[HeldRow]:
     """What the buyers of parcels delivered before then paid for a group that no
     line has cleared, the longest ago first. Not of a cancelled order, whose buyer
-    got it back."""
+    got it back, nor of a return, for which nobody paid us."""
     kinds: list[str] = []
     collectors: list[str | None] = []
     groups: list[str] = []
@@ -466,7 +466,7 @@ async def held_unbilled(
           JOIN shipment_milestone e
             ON e.shipment_id = s.id AND e.milestone = %(milestone)s
           WHERE s.tracking_status = %(status)s
-            AND s.booking_state <> %(cancelled)s
+            AND s.booking_state <> %(cancelled)s AND s.return_id IS NULL
           GROUP BY s.id
         )
         SELECT d.id AS shipment_id, m.display_name AS merchant_name, d.carrier,

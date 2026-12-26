@@ -21,7 +21,7 @@ from starlette.responses import Response
 from mor.audit import Actor, ActorKind
 from mor.checkout.quotes import StoredQuote, read_made_quote, read_quote
 from mor.checkout.sessions import create_session, read_address, read_session
-from mor.config import Environment, Settings
+from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId, ApiIdempotencyKey, CountryCode
 from mor.invoices.store import invoice_for_order
@@ -52,10 +52,11 @@ from mor.quote.build import InputsMissing, Quote, QuoteLine, QuoteRequest
 from mor.quote.estimates import DayLimit, LimitReached, ask_within_limit, estimate
 from mor.quote.inputs import Asked
 from mor.quote.refusals import Refusal
+from mor.quote.returning import counts_placeholders
 from mor.refunds.requests import NotRefundable, request_refund
 from mor.refunds.review import merchant_refund, refunds_of_order
 from mor.shipments.cancellations import read_cancellation
-from mor.shipments.cancelling import OnItsWay, ask_cancel
+from mor.shipments.cancelling import IsAReturn, OnItsWay, ask_cancel
 from mor.shipments.records import (
     Cancellation,
     CancellationState,
@@ -454,6 +455,7 @@ async def cancel_order(
             now,
             rng,
         )
+        assert not isinstance(asked, IsAReturn)  # `order_shipment` gives no return
         if isinstance(asked, OnItsWay) or asked.state == CancellationState.TOO_LATE:
             tx.force_rollback = True
             return error_response(TOO_LATE_TO_CANCEL)
@@ -526,11 +528,6 @@ async def post_merchant_settings(
     return json_response(200, merchant_out(seller))
 
 
-def _placeholders_count(settings: Settings) -> bool:
-    """Whether a return service no carrier has agreed to yet may be offered."""
-    return settings.environment != Environment.PROD
-
-
 async def get_returns(
     request: Request, settings: Settings, open_connection: Connect, now: datetime
 ) -> Response:
@@ -548,7 +545,7 @@ async def get_returns(
         held = await return_settings_in_force(conn, auth.merchant.id)
     sold = sold_into(market, now.date())
     return json_response(
-        200, returns_out(market, held, sold, _placeholders_count(settings))
+        200, returns_out(market, held, sold, counts_placeholders(settings.environment))
     )
 
 
@@ -584,7 +581,7 @@ async def post_returns(
             await set_return_settings(conn, auth.merchant.id, choices, actor, now, rng)
         held = await return_settings_in_force(conn, auth.merchant.id)
     return json_response(
-        200, returns_out(market, held, sold, _placeholders_count(settings))
+        200, returns_out(market, held, sold, counts_placeholders(settings.environment))
     )
 
 

@@ -384,6 +384,7 @@ def test_the_polls_of_a_silent_parcel_come_to_an_end(
                 last_news_at=RUN_START,
                 has_news=False,
                 cancelled=False,
+                of_return=False,
                 interval=interval,
             ),
             now,

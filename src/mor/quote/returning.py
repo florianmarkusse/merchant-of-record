@@ -1,6 +1,7 @@
 """What the carriers do with a parcel that comes back (docs/design-refunds.md §8):
 one that cannot be delivered, and one its buyer returns. Pure."""
 
+from mor.config import Environment
 from mor.ids import CountryCode, ServiceCode
 from mor.markets.records import (
     MarketSet,
@@ -34,6 +35,11 @@ def undeliverable_outcome(
 
 def _covers(market: MarketSet, scope: Scope, country: CountryCode) -> bool:
     return scope.country == country or scope.group in groups_of(market, country)
+
+
+def counts_placeholders(environment: Environment) -> bool:
+    """Whether a return service no carrier has agreed to yet may be offered."""
+    return environment != Environment.PROD
 
 
 def return_services(

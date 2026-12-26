@@ -124,12 +124,23 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
 )
 
 HTTP_DELEGATES = "HTTP handler delegating to fuzzed flow, tested via web tests"
+RETURNS_COME_NEXT = (
+    "in tests/returns/ until step 9 of docs/plan-refunds-disputes.md builds the"
+    " return fuzzers, which then take its place"
+)
 
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
     {
         "markets/load.py::_main": "CLI loader for static market files",
         "merchants/__main__.py::_main": "CLI setup for merchant records",
         "probe/__main__.py::_main": "CLI entry point for the fuzzed probe flow",
+        "returns/flow.py::create_label": RETURNS_COME_NEXT,
+        "returns/flow.py::close_return": RETURNS_COME_NEXT,
+        "returns/requests.py::ask_return": RETURNS_COME_NEXT,
+        "returns/requests.py::_approved": RETURNS_COME_NEXT,
+        "returns/requests.py::reject_claim": RETURNS_COME_NEXT,
+        "returns/requests.py::reopen_return": RETURNS_COME_NEXT,
+        "returns/requests.py::schedule_close": RETURNS_COME_NEXT,
         "seed.py::_main": "dev-only seed script",
         "shipments/__main__.py::rule_run": (
             "the command's loop over run_rule, which the shipment fuzzers run"

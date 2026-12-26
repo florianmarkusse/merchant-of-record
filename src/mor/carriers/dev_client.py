@@ -233,6 +233,7 @@ def _book_body(request: BookRequest) -> dict[str, object]:
         },
         "incoterm": request.incoterm.value,
         "items": items,
+        "original_export_declaration_no": request.original_export_declaration_no,
     }
 
 

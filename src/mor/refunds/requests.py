@@ -31,6 +31,7 @@ from mor.ids import (
     OrderId,
     PaymentAttemptId,
     RefundId,
+    ReturnRequestId,
     new_uuid7,
 )
 from mor.ledger.store import record_entry
@@ -188,6 +189,7 @@ async def _insert_refund(
     conn: Connection,
     attempt_id: PaymentAttemptId,
     order_id: OrderId | None,
+    return_id: ReturnRequestId | None,
     reason: RefundReason,
     bearer: RefundBearer | None,
     amount: Money,
@@ -209,11 +211,13 @@ async def _insert_refund(
     await conn.execute(
         """
         INSERT INTO refund
-          (id, attempt_id, order_id, number, reason, bearer, amount_minor, currency,
+          (id, attempt_id, order_id, return_id, number, reason, bearer, amount_minor,
+          currency,
            state, passed_on_minor, merchant_amount_minor, merchant_currency,
            rate_numerator, rate_denominator, market_load_id, rounding, actor_kind,
            actor_id, requested_at, updated_at)
-        VALUES (%(id)s, %(attempt)s, %(order)s, %(number)s, %(reason)s, %(bearer)s,
+        VALUES (%(id)s, %(attempt)s, %(order)s, %(return_id)s, %(number)s,
+                %(reason)s, %(bearer)s,
                 %(amount_minor)s, %(currency)s, %(state)s, %(passed_on_minor)s,
                 %(merchant_amount_minor)s, %(merchant_currency)s, %(rate_numerator)s,
                 %(rate_denominator)s, %(load)s, %(rounding)s, %(actor_kind)s,
@@ -223,6 +227,7 @@ async def _insert_refund(
             "id": refund_id,
             "attempt": attempt_id,
             "order": order_id,
+            "return_id": return_id,
             "number": number,
             "reason": reason,
             "bearer": bearer,
@@ -289,9 +294,11 @@ async def request_refund(
     actor: Actor,
     now: datetime,
     rng: random.Random,
+    return_id: ReturnRequestId | None = None,
 ) -> RefundMade | NotRefundable:
     """The order's lock keeps its refunds together within what was captured, and a
-    unit is refunded once. Nothing is written before a refusal."""
+    unit is refunded once. Nothing is written before a refusal. `return_id`: the
+    return whose units these are, refunded once."""
     session = await session_by_id(conn, order.session_id)
     assert session is not None, order.id
     sold = session.lines
@@ -352,7 +359,17 @@ async def request_refund(
     assert address is not None, order.id
     service = quote.options[order.option_no].service
     refund_id = await _insert_refund(
-        conn, attempt.id, order.id, reason, bearer, amount, conversion, actor, now, rng
+        conn,
+        attempt.id,
+        order.id,
+        return_id,
+        reason,
+        bearer,
+        amount,
+        conversion,
+        actor,
+        now,
+        rng,
     )
     await _insert_lines(conn, refund_id, parts)
     await record_entry(
@@ -509,6 +526,7 @@ async def refund_second_capture(
     refund_id = await _insert_refund(
         conn,
         attempt.id,
+        None,
         None,
         RefundReason.SECOND_CAPTURE,
         None,

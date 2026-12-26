@@ -38,21 +38,22 @@ from mor.carrier_invoices.records import (
 )
 from mor.carriers.port import ChargeGroup
 from mor.db.connect import Connection
-from mor.ids import CarrierInvoiceId, MerchantId, VarianceCaseId
+from mor.ids import CarrierInvoiceId, MarketLoadId, MerchantId, VarianceCaseId
 from mor.ledger.store import record_entry
 from mor.markets.fx import FxMissing, chained_rate
 from mor.markets.store import read_fx_rates
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.shipments.records import LockedShipment, Shipment
+from mor.shipments.records import LockedShipment, OfReturn, Shipment
 
 
 # --- what the merchant would bear ---------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _Terms:
     merchant_id: MerchantId
+    load_id: MarketLoadId
     quote_currency: Currency
     merchant_currency: Currency
 
@@ -64,6 +65,8 @@ class MerchantShare:
     merchant_id: MerchantId
     charged: Money  # what it bears of the shipment's other cases, together
     rate: Fraction  # units of its currency per unit of the bill's
+    load_id: MarketLoadId  # the quote's, which the rate is from
+    of_return: bool
     passed: PassedOn | NotPassable
 
 
@@ -98,7 +101,8 @@ async def merchant_share(
     terms = await one_row(
         conn,
         """
-        SELECT o.merchant_id, q.currency AS quote_currency,
+        SELECT o.merchant_id, q.market_load_id AS load_id,
+               q.currency AS quote_currency,
                l.currency AS merchant_currency
         FROM order_ o
         JOIN quote q ON q.id = o.quote_id
@@ -108,7 +112,7 @@ async def merchant_share(
         {"order": shipment.order_id},
         _Terms,
     )
-    fx_rates = await read_fx_rates(conn, shipment.market_load_id)
+    fx_rates = await read_fx_rates(conn, terms.load_id)
     billed_in = chained_rate(fx_rates, difference.currency, terms.quote_currency)
     priced_in = chained_rate(fx_rates, terms.merchant_currency, terms.quote_currency)
     assert not isinstance(billed_in, FxMissing), case_id
@@ -119,6 +123,8 @@ async def merchant_share(
         merchant_id=terms.merchant_id,
         charged=Money(charged, terms.merchant_currency),
         rate=rate,
+        load_id=terms.load_id,
+        of_return=isinstance(shipment.journey, OfReturn),
         passed=passed_on(difference, charged, terms.merchant_currency, rate),
     )
 
@@ -177,7 +183,9 @@ def verdict_blocker(verdict: Verdict, share: MerchantShare) -> VerdictBlocker | 
                 return "credit_passed_on"
             return None
         case VarianceBearer.MERCHANT:
-            if not merchant_caused(verdict.cause):
+            if not merchant_caused(verdict.cause) or (
+                verdict.cause == VarianceCause.RETURN_LABEL and not share.of_return
+            ):
                 return "not_the_merchants_cause"
             if not isinstance(share.passed, PassedOn):
                 return share.passed
@@ -187,12 +195,11 @@ def verdict_blocker(verdict: Verdict, share: MerchantShare) -> VerdictBlocker | 
 
 async def _insert_decision(
     conn: Connection,
-    shipment: LockedShipment,
     case_id: VarianceCaseId,
     number: int,
     verdict: Verdict,
     passed: PassedOn | None,
-    rate: Fraction,
+    share: MerchantShare,
     actor: Actor,
     now: datetime,
 ) -> bool:
@@ -221,9 +228,9 @@ async def _insert_decision(
             "passed_on_minor": passed.of_difference.amount_minor if passed else None,
             "merchant_amount_minor": passed.merchant.amount_minor if passed else None,
             "merchant_currency": passed.merchant.currency if passed else None,
-            "rate_numerator": rate.numerator if passed else None,
-            "rate_denominator": rate.denominator if passed else None,
-            "load": shipment.market_load_id if passed else None,
+            "rate_numerator": share.rate.numerator if passed else None,
+            "rate_denominator": share.rate.denominator if passed else None,
+            "load": share.load_id if passed else None,
             "rounding": PASSING_ROUNDING if passed else None,
             "actor_kind": actor.kind,
             "actor_id": actor.id,
@@ -278,7 +285,7 @@ async def decide(
             assert isinstance(share.passed, PassedOn), "refused above"
             passed = share.passed
     if not await _insert_decision(
-        conn, shipment, case_id, number, verdict, passed, share.rate, actor, now
+        conn, case_id, number, verdict, passed, share, actor, now
     ):
         return NotDecided("decided_meanwhile")
     if before is not None and before.merchant_amount_minor is not None:

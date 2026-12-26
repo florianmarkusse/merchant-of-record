@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import fetch_all, fetch_one, one_row, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor
@@ -177,6 +177,48 @@ async def return_settings_in_force(
             countries.append(CountryChoice(row.buyer_country, _wanted(row)))
     assert default is not None, newest.id  # written with every settings
     return ReturnSettings(ReturnChoices(default, tuple(countries)), newest.created_at)
+
+
+@dataclass(frozen=True)
+class _ChoiceId:
+    id: MerchantReturnChoiceId
+
+
+async def choice_in_force(
+    conn: Connection, merchant_id: MerchantId, country: CountryCode
+) -> MerchantReturnChoiceId | None:
+    """The merchant's choice for a buyer's country, its default where it named no such
+    country: what a return copies. None: it set nothing."""
+    found = await fetch_one(
+        conn,
+        """
+        SELECT c.id
+        FROM merchant_return_choice c
+        WHERE c.settings_id = (SELECT s.id FROM merchant_return_settings s
+                               WHERE s.merchant_id = %(merchant)s
+                               ORDER BY s.number DESC LIMIT 1)
+          AND (c.buyer_country = %(country)s OR c.buyer_country IS NULL)
+        ORDER BY c.buyer_country NULLS LAST, c.id LIMIT 1
+        """,
+        {"merchant": merchant_id, "country": country},
+        _ChoiceId,
+    )
+    return None if found is None else found.id
+
+
+async def read_choice(conn: Connection, choice_id: MerchantReturnChoiceId) -> Wanted:
+    """In force or not: a return names the one it went by."""
+    row = await one_row(
+        conn,
+        """
+        SELECT buyer_country, choice, name, email, phone_dial_code, phone_number,
+               line1, line2, city, region, postcode, country
+        FROM merchant_return_choice WHERE id = %(choice)s
+        """,
+        {"choice": choice_id},
+        _ChoiceRow,
+    )
+    return _wanted(row)
 
 
 async def _insert_choice(

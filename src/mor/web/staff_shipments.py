@@ -150,6 +150,8 @@ def _not_retryable(reason: NotRetryableReason) -> str:
             return "it is booking or booked already"
         case "cancel_asked":
             return "its order is to be cancelled"
+        case "refunded_without":
+            return "its buyer was refunded without sending the goods back"
         case "ship_from_elsewhere":
             return (
                 "its ship-from is not where its service leaves from; book it"

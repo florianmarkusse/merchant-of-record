@@ -28,6 +28,7 @@ from mor.refunds.records import RefundReason, RefundState
 from mor.shipments.cancellations import read_cancellation
 from mor.shipments.cancelling import (
     CancelEnded,
+    IsAReturn,
     NotByHand,
     OnItsWay,
     ask_cancel,
@@ -89,7 +90,9 @@ RACES = 25
 async def _ask(setup: Setup, actor: Actor = BUYER) -> Cancellation | OnItsWay:
     shipment = await shipment_of_session(setup)
     async with await connect(setup.url) as conn, transaction(conn):
-        return await ask_cancel(conn, shipment.id, actor, setup.clock[0], setup.rng)
+        asked = await ask_cancel(conn, shipment.id, actor, setup.clock[0], setup.rng)
+        assert not isinstance(asked, IsAReturn), shipment.id
+        return asked
 
 
 async def _state(setup: Setup) -> CancellationState | None:

@@ -32,6 +32,7 @@ import mor.probe.flow
 import mor.refunds.flow
 import mor.refunds.inbound
 import mor.refunds.requests
+import mor.returns.flow
 import mor.settlement.fetch
 import mor.settlement.refund_lines
 import mor.settlement.store
@@ -84,6 +85,11 @@ from mor.messaging.facts import (
     RefundRequestedV1,
     RefundRetriedV1,
     RefundTryEndedV1,
+    ReturnApprovedV1,
+    ReturnCloseDueV1,
+    ReturnRefundDueV1,
+    ReturnReopenedV1,
+    ReturnSentV1,
     SettlementLineReceivedV1,
     SettlementPayoutReportedV1,
     ShipmentBookingRetriedV1,
@@ -91,6 +97,7 @@ from mor.messaging.facts import (
     ShipmentCancelRefusedV1,
     ShipmentCancelWantedV1,
     ShipmentCreatedV1,
+    ShipmentDeliveredV1,
     ShipmentEventsWantedV1,
     ShipmentLabelBookedV1,
     ShipmentPollDueV1,
@@ -107,7 +114,10 @@ from mor.messaging.routing import (
 from mor.orders.store import lock_order
 from mor.payments.attempts import lock_attempt
 from mor.refunds.store import lock_refund, refund_order
+from mor.returns.requests import lock_with_order
+from mor.returns.store import lock_return
 from mor.settlement.store import AlreadyBooked, PendingFor, PendingRefund, Unmatched
+from mor.shipments.records import OfReturn
 from mor.shipments.store import lock_shipment, read_shipment
 
 
@@ -515,6 +525,51 @@ async def run_local(
             assert invoiced is not None, f"no order {order_id}"
             return await mor.invoices.credit_notes.issue_credit_notes(
                 conn, invoiced, now, rng
+            )
+        case ConsumerName.RETURN_LABEL_CREATE:
+            approved = expect(fact, ReturnApprovedV1)
+            labelled = await lock_with_order(conn, approved.return_id)
+            return await mor.returns.flow.create_label(
+                conn, labelled.order, labelled.held, environment, now, rng
+            )
+        case ConsumerName.RETURN_SEND_BY:
+            booked_id = expect(fact, ShipmentLabelBookedV1).shipment_id
+            booked = await read_shipment(conn, booked_id)
+            assert booked is not None, f"no shipment {booked_id}"
+            if not isinstance(booked.journey, OfReturn):
+                return Stale()  # the parcel to the buyer
+            to_send = await lock_return(conn, booked.journey.return_id)
+            return await mor.returns.flow.start_send_by(conn, to_send, now, rng)
+        case ConsumerName.RETURN_CLOSE:
+            to_close = await lock_return(conn, expect(fact, ReturnCloseDueV1).return_id)
+            return await mor.returns.flow.close_return(conn, to_close, now, rng)
+        case ConsumerName.RETURN_REFUND:
+            if not isinstance(
+                fact,
+                ReturnApprovedV1
+                | ReturnSentV1
+                | ReturnRefundDueV1
+                | ReturnReopenedV1
+                | ShipmentDeliveredV1,
+            ):
+                raise WrongFact(expected="return_refund", actual=fact)
+            match fact:
+                case (
+                    ReturnApprovedV1(return_id=return_id)
+                    | ReturnSentV1(return_id=return_id)
+                    | ReturnRefundDueV1(return_id=return_id)
+                    | ReturnReopenedV1(return_id=return_id)
+                ):
+                    pass
+                case ShipmentDeliveredV1(shipment_id=delivered_id):
+                    delivered = await read_shipment(conn, delivered_id)
+                    assert delivered is not None, f"no shipment {delivered_id}"
+                    if not isinstance(delivered.journey, OfReturn):
+                        return Stale()  # the parcel to the buyer
+                    return_id = delivered.journey.return_id
+            owed = await lock_with_order(conn, return_id)
+            return await mor.returns.flow.refund_return(
+                conn, owed.order, owed.held, now, rng
             )
         case ConsumerName.CARRIER_INVOICE_DECODE:
             # Locks nothing: reads its inbox row, which never changes; each

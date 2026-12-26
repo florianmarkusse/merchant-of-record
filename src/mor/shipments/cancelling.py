@@ -49,7 +49,9 @@ from mor.shipments.records import (
     CancellationState,
     CarrierOperation,
     LockedShipment,
+    OfReturn,
     Shipment,
+    ToBuyer,
     TrackingStatus,
 )
 from mor.shipments.store import (
@@ -71,6 +73,11 @@ CANCEL_ACTOR = Actor(ActorKind.SYSTEM, ActorId("carrier_cancel"))
 @dataclass(frozen=True)
 class OnItsWay:
     """The carrier's scans say it has the parcel: nothing was asked."""
+
+
+@dataclass(frozen=True)
+class IsAReturn:
+    """Only the parcel to the buyer is cancelled, with its order."""
 
 
 async def _account(conn: Connection, shipment: Shipment) -> CarrierAccount:
@@ -96,10 +103,12 @@ async def ask_cancel(
     actor: Actor,
     now: datetime,
     rng: random.Random,
-) -> Cancellation | OnItsWay:
+) -> Cancellation | OnItsWay | IsAReturn:
     """How the cancellation stands. Asked again, by whomever, it is the same one.
     Never commits."""
     shipment = await lock_shipment(conn, shipment_id)
+    if isinstance(shipment.journey, OfReturn):
+        return IsAReturn()
     asked = await read_cancellation(conn, shipment.id)
     if asked is not None:
         return asked
@@ -143,6 +152,7 @@ def cancel_offered(shipment: Shipment | None, asked: Cancellation | None) -> boo
     made moments after the payment."""
     return (
         shipment is not None
+        and isinstance(shipment.journey, ToBuyer)
         and asked is None
         and shipment.tracking_status == TrackingStatus.NONE
     )

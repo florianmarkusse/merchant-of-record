@@ -45,6 +45,7 @@ from mor.ids import (
     PspRefundId,
     QuoteId,
     RefundId,
+    ReturnRequestId,
     SettlementLineId,
     SettlementPayoutId,
     ShipmentId,
@@ -71,6 +72,7 @@ class AggregateType(StrEnum):
     SHIPMENT = "shipment"
     CARRIER_ACCOUNT = "carrier_account"
     REFUND = "refund"
+    RETURN_REQUEST = "return_request"
 
 
 class MessageType(StrEnum):
@@ -152,6 +154,14 @@ class MessageType(StrEnum):
     REFUND_NEEDS_PERSON = "refund_needs_person"
     REFUND_TRY_ENDED = "refund_try_ended"
     CREDIT_NOTE_ISSUED = "credit_note_issued"
+    RETURN_REQUESTED = "return_requested"
+    RETURN_APPROVED = "return_approved"
+    RETURN_REJECTED = "return_rejected"
+    RETURN_SENT = "return_sent"
+    RETURN_REFUND_DUE = "return_refund_due"
+    RETURN_CLOSE_DUE = "return_close_due"
+    RETURN_CLOSED = "return_closed"
+    RETURN_REOPENED = "return_reopened"
 
 
 type AggregateId = (
@@ -168,6 +178,7 @@ type AggregateId = (
     | ShipmentId
     | CarrierAccountId
     | RefundId
+    | ReturnRequestId
 )
 
 
@@ -1013,6 +1024,87 @@ class CreditNoteIssuedV1(
     merchant_id: MerchantId
 
 
+class ReturnRequestedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A buyer wants to send goods back (docs/design-refunds.md §8)."""
+
+    message_type: ClassVar[MessageType] = MessageType.RETURN_REQUESTED
+    schema_version: ClassVar[int] = 1
+
+    return_id: ReturnRequestId
+    order_id: OrderId
+
+
+class ReturnApprovedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The buyer may send the goods back, or keeps them and is refunded."""
+
+    message_type: ClassVar[MessageType] = MessageType.RETURN_APPROVED
+    schema_version: ClassVar[int] = 1
+
+    return_id: ReturnRequestId
+    order_id: OrderId
+
+
+class ReturnRejectedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The merchant or staff refused the buyer's claim."""
+
+    message_type: ClassVar[MessageType] = MessageType.RETURN_REJECTED
+    schema_version: ClassVar[int] = 1
+
+    return_id: ReturnRequestId
+    order_id: OrderId
+
+
+class ReturnSentV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The carrier scanned the return's parcel, whatever the scan says: one first
+    seen in transit reaches no milestone. Again after a correction took that back."""
+
+    message_type: ClassVar[MessageType] = MessageType.RETURN_SENT
+    schema_version: ClassVar[int] = 1
+
+    return_id: ReturnRequestId
+    order_id: OrderId
+
+
+class ReturnRefundDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Scheduled: the buyer is refunded from now on if the carrier has the parcel."""
+
+    message_type: ClassVar[MessageType] = MessageType.RETURN_REFUND_DUE
+    schema_version: ClassVar[int] = 1
+
+    return_id: ReturnRequestId
+    order_id: OrderId
+
+
+class ReturnCloseDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Scheduled: the last moment to send the parcel, unless it was put off since."""
+
+    message_type: ClassVar[MessageType] = MessageType.RETURN_CLOSE_DUE
+    schema_version: ClassVar[int] = 1
+
+    return_id: ReturnRequestId
+    order_id: OrderId
+
+
+class ReturnClosedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The buyer did not send the parcel in time: nothing is refunded."""
+
+    message_type: ClassVar[MessageType] = MessageType.RETURN_CLOSED
+    schema_version: ClassVar[int] = 1
+
+    return_id: ReturnRequestId
+    order_id: OrderId
+
+
+class ReturnReopenedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A person gave the buyer more time, or lets a parcel sent too late count."""
+
+    message_type: ClassVar[MessageType] = MessageType.RETURN_REOPENED
+    schema_version: ClassVar[int] = 1
+
+    return_id: ReturnRequestId
+    order_id: OrderId
+
+
 type Fact = (
     ProbeStartedV1
     | ProbeEchoedV1
@@ -1089,6 +1181,14 @@ type Fact = (
     | RefundFailedV1
     | RefundNeedsPersonV1
     | RefundTryEndedV1
+    | ReturnRequestedV1
+    | ReturnApprovedV1
+    | ReturnRejectedV1
+    | ReturnSentV1
+    | ReturnRefundDueV1
+    | ReturnCloseDueV1
+    | ReturnClosedV1
+    | ReturnReopenedV1
     | CreditNoteIssuedV1
 )
 
@@ -1160,6 +1260,17 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | RefundTryEndedV1(refund_id=refund_id)
         ):
             return Aggregate(AggregateType.REFUND, refund_id)
+        case (
+            ReturnRequestedV1(return_id=return_id)
+            | ReturnApprovedV1(return_id=return_id)
+            | ReturnRejectedV1(return_id=return_id)
+            | ReturnSentV1(return_id=return_id)
+            | ReturnRefundDueV1(return_id=return_id)
+            | ReturnCloseDueV1(return_id=return_id)
+            | ReturnClosedV1(return_id=return_id)
+            | ReturnReopenedV1(return_id=return_id)
+        ):
+            return Aggregate(AggregateType.RETURN_REQUEST, return_id)
         case SettlementLineReceivedV1(settlement_line_id=line_id):
             return Aggregate(AggregateType.SETTLEMENT_LINE, line_id)
         case SettlementPayoutReportedV1(settlement_payout_id=payout_id):
@@ -1376,6 +1487,22 @@ def decode(
             decoded = decode_payload(payload, RefundTryEndedV1)
         case MessageType.CREDIT_NOTE_ISSUED:
             decoded = decode_payload(payload, CreditNoteIssuedV1)
+        case MessageType.RETURN_REQUESTED:
+            decoded = decode_payload(payload, ReturnRequestedV1)
+        case MessageType.RETURN_APPROVED:
+            decoded = decode_payload(payload, ReturnApprovedV1)
+        case MessageType.RETURN_REJECTED:
+            decoded = decode_payload(payload, ReturnRejectedV1)
+        case MessageType.RETURN_SENT:
+            decoded = decode_payload(payload, ReturnSentV1)
+        case MessageType.RETURN_REFUND_DUE:
+            decoded = decode_payload(payload, ReturnRefundDueV1)
+        case MessageType.RETURN_CLOSE_DUE:
+            decoded = decode_payload(payload, ReturnCloseDueV1)
+        case MessageType.RETURN_CLOSED:
+            decoded = decode_payload(payload, ReturnClosedV1)
+        case MessageType.RETURN_REOPENED:
+            decoded = decode_payload(payload, ReturnReopenedV1)
     if isinstance(decoded, str):
         return UndecodableFact(
             message_type=message_type,

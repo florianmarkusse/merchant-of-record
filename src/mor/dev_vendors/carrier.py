@@ -14,7 +14,9 @@ carrier-side accounts as a path segment
          404 {"error": "not_served", "detail"}
     POST A/shipments            book a label: {"reference", "service",
                                  "shipper", "receiver", "parcel",
-                                 "incoterm", "items"}, Idempotency-Key
+                                 "incoterm", "items",
+                                 "original_export_declaration_no"?}, Idempotency-Key;
+                                 the last for a parcel sent back
          201 {"tracking_number", "export_declaration_no", "label_pdf",
               "commercial_invoice_pdf"} (the PDFs in base64)
          422 {"error": "address_refused" | "customs_refused", "detail"}
@@ -342,6 +344,7 @@ class BookBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=
     parcel: ParcelBody
     incoterm: Literal["ddp", "dap"]
     items: list[ItemBody]
+    original_export_declaration_no: str | None = None
 
 
 class PriceLine(msgspec.Struct, frozen=True):
@@ -706,6 +709,7 @@ def label_page(booking: BookBody, tracking_number: str) -> Html:
 
 
 def invoice_page(booking: BookBody, export_declaration_no: str) -> Html:
+    original = booking.original_export_declaration_no
     rows: list[Child] = []
     for item in booking.items:
         rows.append(
@@ -724,6 +728,9 @@ def invoice_page(booking: BookBody, export_declaration_no: str) -> Html:
             {},
             h1({}, "Commercial invoice"),
             p({}, f"Export declaration {export_declaration_no}"),
+            None
+            if original is None
+            else p({}, f"Goods returned, sent under {original}"),
             _party("Exporter", booking.shipper),
             _party("Consignee", booking.receiver),
             table({}, rows),
@@ -835,12 +842,14 @@ async def handle_book(
               (tracking_number, flavour, account, reference, idempotency_key,
                service, origin, destination, export_declaration_no, state,
                script, label, commercial_invoice, created_at, weight_g,
-               volumetric_weight_g, duties_paid, goods_value_vnd)
+               volumetric_weight_g, duties_paid, goods_value_vnd,
+               original_export_declaration_no)
             VALUES (%(tracking_number)s, %(flavour)s, %(account)s, %(reference)s,
                     %(key)s, %(service)s, %(origin)s, %(destination)s,
                     %(export_declaration_no)s, 'live', %(script)s, %(label)s,
                     %(commercial_invoice)s, %(now)s, %(weight_g)s,
-                    %(volumetric_weight_g)s, %(duties_paid)s, %(goods_value_vnd)s)
+                    %(volumetric_weight_g)s, %(duties_paid)s, %(goods_value_vnd)s,
+                    %(original_export_declaration_no)s)
             ON CONFLICT (account, idempotency_key) WHERE flavour = 'keyed'
             DO NOTHING
             RETURNING tracking_number
@@ -865,6 +874,9 @@ async def handle_book(
                 ),
                 "duties_paid": booking.incoterm == "ddp",
                 "goods_value_vnd": goods_value,
+                "original_export_declaration_no": (
+                    booking.original_export_declaration_no
+                ),
             },
         )
         answer = LabelAnswer(

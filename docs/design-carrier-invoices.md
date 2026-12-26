@@ -18,8 +18,7 @@ Out of scope:
 - paying the carrier. The debit shows in `bank_suspense` with a note, as
   today; linking it to the invoices it pays comes after the payout rail
   (slice 9), so until then `carrier_payable` only grows;
-- return labels and refunds (slice 8), the merchant's statement (merchant
-  surfaces), a real carrier's file (slice 10).
+- the merchant's statement (merchant surfaces), a real carrier's file (slice 10).
 
 ## 2. What real carriers send
 
@@ -260,7 +259,11 @@ carrier_invoice_line_taken  line_id (PK), cause, note, actor, taken_at
 - Causes are those of `design-architecture.md` §9. `carrier_error` is a bill that
   is wrong and for which we ask a credit. There is no cause for the exchange
   rate, as §5 keeps it out of the difference. The merchant can bear only the
-  `merchant_*` causes; a CHECK holds that. We may take one of those as ours. The
+  `merchant_*` causes and `return_label`; a CHECK holds that, and only a return's own
+  shipment takes `return_label`. The bill of a return's label is decided so by itself
+  as it is matched, as we held nothing for it (`design-refunds.md` §8): an extra label
+  of it, a line a person linked, and a credit above what the merchant was charged wait
+  for a person. A bill is converted by the rates of the order's quote, a return's too. We may take one of those as ours. The
   cause `other` needs a note.
 - **Most parcels will differ by a little** (fuel changes weekly). The page lists
   the largest first, and one form decides all open cases of one invoice and

@@ -23,6 +23,7 @@ from mor.orders.store import lock_order
 from mor.refunds.records import OrderRefundReason, RefundReason
 from mor.refunds.requests import RefundUnits, request_refund
 from mor.shipments.cancelling import (
+    IsAReturn,
     OnItsWay,
     ask_cancel,
     carrier_has_it,
@@ -94,6 +95,7 @@ async def ask(
     """Refused at once only for a label that is scanned."""
     async with transaction(conn):
         asked = await ask_cancel(conn, shipment_id, actor, now, rng)
+        assert not isinstance(asked, IsAReturn), shipment_id
         if isinstance(asked, OnItsWay):
             shipment = await read_shipment(conn, shipment_id)
             assert shipment is not None

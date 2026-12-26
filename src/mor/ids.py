@@ -85,6 +85,9 @@ RefundRequestId = NewType("RefundRequestId", uuid.UUID)
 InvoiceId = NewType("InvoiceId", uuid.UUID)
 CreditNoteId = NewType("CreditNoteId", uuid.UUID)
 
+# Goods sent back
+ReturnRequestId = NewType("ReturnRequestId", uuid.UUID)
+
 # Shipments
 ShipmentId = NewType("ShipmentId", uuid.UUID)
 CarrierRequestId = NewType("CarrierRequestId", uuid.UUID)

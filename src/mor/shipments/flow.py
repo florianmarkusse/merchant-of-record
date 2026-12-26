@@ -44,7 +44,7 @@ from messaging_kit.outcome import (
     RetryLater,
     Stale,
 )
-from postgresql_kit.rows import one_row
+from postgresql_kit.rows import has_row, one_row
 
 from mor.audit import Actor, ActorKind
 from mor.carriers import registry
@@ -78,12 +78,15 @@ from mor.ids import (
     CarrierIdempotencyKey,
     CarrierRequestId,
     CountryCode,
+    ExportDeclarationNo,
     MarketLoadId,
+    ReturnRequestId,
     ServiceCode,
     ShipmentId,
     TrackingNumber,
 )
 from mor.markets.records import Collector
+from mor.merchants.return_settings import KeepIt, read_choice
 from mor.merchants.ship_from import ShipFrom, read_ship_from, ship_from_in_force
 from mor.messaging.facts import (
     ShipmentBookingRetriedV1,
@@ -107,7 +110,10 @@ from mor.shipments.records import (
     BookingState,
     CarrierOperation,
     LockedShipment,
+    OfReturn,
+    Shipment,
     ShipmentFailure,
+    ToBuyer,
 )
 from mor.shipments.store import (
     CustomsLine,
@@ -120,6 +126,7 @@ from mor.shipments.store import (
     lock_shipment,
     mark_sent,
     new_request,
+    order_shipment,
     refused_to_cancel,
     set_booking,
     store_documents,
@@ -250,8 +257,7 @@ async def create_shipment(
             service=option.service,
             market_load_id=quote.load_id,
             parcel=session.parcel,
-            ship_from_id=ship_from.id,
-            receiver_address_id=paid_order.address_id,
+            journey=ToBuyer(ship_from.id, paid_order.address_id),
             incoterm=incoterm_for(option),
             booking_state=(
                 BookingState.BOOKING if blocked is None else BookingState.LABEL_FAILED
@@ -298,13 +304,25 @@ class BookingRetried:
 
 
 type NotRetryableReason = Literal[
-    "not_stuck", "cancel_asked", "ship_from_elsewhere", "no_carrier_account"
+    "not_stuck",
+    "cancel_asked",
+    "refunded_without",  # a return, whose buyer has the money and keeps the goods
+    "ship_from_elsewhere",
+    "no_carrier_account",
 ]
 
 
 @dataclass(frozen=True)
 class NotRetryable:
     reason: NotRetryableReason
+
+
+async def _refunded_without(conn: Connection, return_id: ReturnRequestId) -> bool:
+    return await has_row(
+        conn,
+        "SELECT 1 FROM refund WHERE return_id = %(return_id)s",
+        {"return_id": return_id},
+    )
 
 
 async def book_again(
@@ -332,20 +350,28 @@ async def book_again(
             return NotRetryable("not_stuck")
     if await read_cancellation(conn, shipment.id) is not None:
         return NotRetryable("cancel_asked")
-    ship_from = await read_ship_from(conn, shipment.ship_from_id)
-    assert ship_from is not None  # the shipment's foreign key
-    service = await _service(conn, shipment.market_load_id, shipment.service)
     account = await carrier_account(conn, shipment.carrier)
-    blocked = cannot_book(
-        ship_from.country, shipment.service, service.origin_iso2, account
-    )
-    if blocked is not None:
-        match blocked.failure:
-            case ShipmentFailure.SHIP_FROM_ELSEWHERE:
-                return NotRetryable("ship_from_elsewhere")
-            case ShipmentFailure.NO_CARRIER_ACCOUNT:
-                return NotRetryable("no_carrier_account")
-    assert account is not None  # `cannot_book` said so
+    match shipment.journey:
+        case ToBuyer(ship_from_id=ship_from_id):
+            ship_from = await read_ship_from(conn, ship_from_id)
+            assert ship_from is not None  # the shipment's foreign key
+            service = await _service(conn, shipment.market_load_id, shipment.service)
+            blocked = cannot_book(
+                ship_from.country, shipment.service, service.origin_iso2, account
+            )
+            if blocked is not None:
+                match blocked.failure:
+                    case ShipmentFailure.SHIP_FROM_ELSEWHERE:
+                        return NotRetryable("ship_from_elsewhere")
+                    case ShipmentFailure.NO_CARRIER_ACCOUNT:
+                        return NotRetryable("no_carrier_account")
+        case OfReturn(return_id=return_id):
+            # Its service was chosen by where it leaves from. A person who refunds
+            # the buyer without it takes this shipment's lock first.
+            if await _refunded_without(conn, return_id):
+                return NotRetryable("refunded_without")
+    if account is None:
+        return NotRetryable("no_carrier_account")
     last = await latest_request(conn, shipment.id, CarrierOperation.BOOK)
     number = 1 if last is None else last.number + 1
     await new_request(conn, shipment.id, CarrierOperation.BOOK, number, None, now, rng)
@@ -445,13 +471,46 @@ async def _account(conn: Connection, shipment: LockedShipment) -> CarrierAccount
     return account
 
 
+async def shipper_of(conn: Connection, shipment: Shipment) -> Party:
+    match shipment.journey:
+        case ToBuyer(ship_from_id=ship_from_id):
+            ship_from = await read_ship_from(conn, ship_from_id)
+            assert ship_from is not None  # the shipment's foreign key
+            return _party_from_ship_from(ship_from)
+        case OfReturn(shipper_address_id=address_id):
+            buyer = await read_address(conn, address_id)
+            assert buyer is not None  # the shipment's foreign key
+            return _party_from_address(buyer)
+
+
+async def receiver_of(conn: Connection, shipment: Shipment) -> Party:
+    match shipment.journey:
+        case ToBuyer(receiver_address_id=address_id):
+            buyer = await read_address(conn, address_id)
+            assert buyer is not None  # the shipment's foreign key
+            return _party_from_address(buyer)
+        case OfReturn(receiver_choice_id=choice_id):
+            wanted = await read_choice(conn, choice_id)
+            # A return with a shipment goes back (`mor.returns.flow`).
+            assert not isinstance(wanted, KeepIt), shipment.id
+            return _party_from_address(wanted)
+
+
+async def _original_export(
+    conn: Connection, shipment: Shipment
+) -> ExportDeclarationNo | None:
+    match shipment.journey:
+        case ToBuyer():
+            return None
+        case OfReturn():
+            outbound = await order_shipment(conn, shipment.order_id)
+            assert outbound is not None, shipment.id  # it was on its way
+            return outbound.export_declaration_no
+
+
 async def _book_request(
     conn: Connection, shipment: LockedShipment, key: CarrierIdempotencyKey
 ) -> BookRequest:
-    ship_from = await read_ship_from(conn, shipment.ship_from_id)
-    assert ship_from is not None  # the shipment's foreign key
-    receiver = await read_address(conn, shipment.receiver_address_id)
-    assert receiver is not None  # the shipment's foreign key
     items: list[CustomsItem] = []
     for line in await customs_lines(conn, shipment.id):
         items.append(
@@ -467,11 +526,12 @@ async def _book_request(
         reference=str(shipment.id),
         key=key,
         service=shipment.service,
-        shipper=_party_from_ship_from(ship_from),
-        receiver=_party_from_address(receiver),
+        shipper=await shipper_of(conn, shipment),
+        receiver=await receiver_of(conn, shipment),
         parcel=shipment.parcel,
         incoterm=shipment.incoterm,
         items=tuple(items),
+        original_export_declaration_no=await _original_export(conn, shipment),
     )
 
 

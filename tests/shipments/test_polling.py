@@ -65,6 +65,7 @@ def _polled(
     closes_in: timedelta | None = None,
     has_news: bool = False,
     cancelled: bool = False,
+    of_return: bool = False,
     interval: timedelta = FIVE_MINUTES,
 ) -> Polled:
     return Polled(
@@ -73,6 +74,7 @@ def _polled(
         last_news_at=NOW - quiet,
         has_news=has_news,
         cancelled=cancelled,
+        of_return=of_return,
         interval=interval,
     )
 
@@ -96,6 +98,14 @@ def _polled(
         (_polled(45 * DAY, status=TrackingStatus.NONE, cancelled=True), PollingOver()),
         (_polled(45 * DAY, status=TrackingStatus.NONE), PollingStopped()),
         (_polled(45 * DAY, cancelled=True), PollingStopped()),
+        # A return's buyer may never send it; one that was sent is looked into.
+        (_polled(45 * DAY, status=TrackingStatus.NONE, of_return=True), PollingOver()),
+        (_polled(45 * DAY, of_return=True), PollingStopped()),
+        # Its delivery opens no window, so it is the end.
+        (
+            _polled(HOUR, status=TrackingStatus.DELIVERED, of_return=True),
+            PollingOver(),
+        ),
         # Never sooner than the account's own interval.
         (_polled(3 * DAY, interval=2 * DAY), PollAt(NOW + 2 * DAY)),
         (_polled(14 * DAY, interval=2 * DAY), PollAt(NOW + 2 * DAY)),

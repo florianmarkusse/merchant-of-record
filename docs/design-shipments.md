@@ -157,10 +157,12 @@ pays, not held after.
 ## 5. The shipment
 
 ```
-shipment               id, order_id, sequence (0 outbound; slice 8 adds
-                       returns), carrier, carrier_account_id, service,
+shipment               id, order_id, sequence (0 to the buyer, returns
+                       from 1), carrier, carrier_account_id, service,
                        market_load_id (the routing version), parcel
-                       columns, ship_from_id, receiver_address_id,
+                       columns, ship_from_id, receiver_address_id; of a
+                       return in their place return_id UNIQUE,
+                       shipper_address_id, receiver_choice_id;
                        incoterm, booking_state, failure, detail,
                        tracking_status, polling_state, polling_since,
                        poll_number, tracking_number,
@@ -180,7 +182,10 @@ shipment_document      shipment_id, kind (label | commercial_invoice),
 
 - The ship-from and the receiver are referenced, not copied: both tables
   are append-only, so the row in force when the shipment was made is its
-  copy, and a later change never alters a booked waybill.
+  copy, and a later change never alters a booked waybill. A return goes from the
+  buyer's address to the one in the merchant's return choice
+  (`design-refunds.md` §8): a CHECK keeps the two journeys apart, and in code they
+  are `ToBuyer` and `OfReturn`.
 - `carrier_account_id` is empty only on a shipment that failed for want
   of an account (`no_carrier_account`); a person books it again once the
   account exists.
@@ -390,7 +395,9 @@ when polling started:
   the table. `lost` ends nothing, as a lost parcel may turn up.
 - A failed fetch is tried again and is not silence: only an answered one ends the
   polling. What a thin webhook announced is always fetched, and schedules nothing.
-- A return is a shipment of its own (slice 8), followed by its own polls. Time
+- A return is a shipment of its own, followed by its own polls. Its delivery is
+  its end, and one never scanned is `over` after 45 days, not `stopped`: its buyer
+  may never send it. A person who opens the return again starts its polls again. Time
   only starts a poll; what follows is decided under the shipment's lock.
 
 The window's length per buyer country is legal input not yet given
@@ -407,8 +414,8 @@ and 9 read the same end as the polls.
   (`derive_return_window_end`), never set by a milestone: it counts from the
   latest delivery that no withdrawal follows, and is empty without one. A second
   delivery heard of before the withdrawal between them reaches no milestone, yet
-  the window has to run from it. A return after a delivery keeps it, and so does a
-  destroyed parcel's.
+  the window has to run from it. A parcel returned after a delivery keeps it, and so
+  does a destroyed one. The delivery of a buyer's return opens none.
 - It ends one day after `days` whole days: a period in law runs to the end of its
   last calendar day where the buyer is, and we do not know the buyer's time zone.
   So it may close up to a day late, never early.

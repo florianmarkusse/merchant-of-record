@@ -40,13 +40,13 @@ from mor.shipments.records import (
     TrackingStatus,
     label_of,
 )
-from mor.shipments.store import lock_shipment, return_window_days, shipment_events
+from mor.shipments.store import lock_shipment, shipment_events
 from mor.shipments.tracking import (
-    derive_return_window_end,
     derive_status,
     events_in_force,
     milestones_reached,
     move_tracking,
+    window_end_of,
 )
 
 
@@ -177,9 +177,7 @@ async def outcome_of(
         status_before=shipment.tracking_status,
         status=status,
         window_ends_at_before=shipment.return_window_ends_at,
-        window_ends_at=derive_return_window_end(
-            in_force, await return_window_days(conn, shipment)
-        ),
+        window_ends_at=await window_end_of(conn, shipment, in_force),
         milestones=milestones_reached(shipment.tracking_status, status),
         polls_now=polled_after_correction(shipment.polling_state),
     )

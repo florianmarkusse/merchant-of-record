@@ -5,7 +5,8 @@ refund with its amount and entries (§3 to §5) in `mor.refunds`, its settlement
 in `mor.settlement.refund_lines`, the credit note (§6) in `mor.invoices`, cancelling
 before pickup (§7) in `mor.shipments.cancelling`, the refund of a parcel that never
 arrived in `mor.refunds.undelivered`, what carriers can return and what merchants choose
-(§8), and the API, pages and fuzzers of these (§9, §11). Returns follow by the steps in
+(§8), and the API, pages and fuzzers of these (§9, §11). A return's flow (§8) is built
+in `mor.returns`; its API, pages and fuzzers follow by the steps in
 `plan-refunds-disputes.md`.
 Disputes are in `design-disputes.md`.
 
@@ -301,7 +302,8 @@ requested ─▶ approved ─▶ (keep it) refunded at once
 ```
 return_request  id, order_id, number, UNIQUE (order_id, number); reason, the buyer's
                 explanation, state, choice_id (the merchant's choice it went by, empty
-                when none was set), whether it goes back, answer_due_at, closes_at, who
+                when none was set), the market load that said whether a service
+                carries it, whether it goes back, answer_due_at, closes_at, who
                 asked and decided, when, and why it was rejected
 return_line     return_id, line_no, quantity; append-only
 shipment        gains return_id UNIQUE, from a buyer's address to a return choice's
@@ -324,7 +326,8 @@ refund          gains return_id UNIQUE
 - **Before the first scan the buyer is offered cancelling** (§7). When that comes too
   late, the page offers the withdrawal.
 - **A withdrawal inside the window is approved by itself**, decided under the
-  shipment's lock against `return_window_ends_at`. It may come before delivery.
+  shipment's lock against `return_window_ends_at`. It may come before delivery. A
+  parcel lost, brought back or destroyed is not returned: a person refunds it.
 - **A defect claim** needs a delivery and an explanation, and the page takes one
   whatever its age, as the law's guarantee runs for years: the merchant or staff judge
   it, and one made after the payout may take the balance below zero. It is approved or
@@ -342,7 +345,8 @@ refund          gains return_id UNIQUE
   merchant's by itself, with the cause `return_label`. What cannot be passed on, such as
   a credit above what it was charged, is left to a person.
 - **No label can be booked**: it is on the staff list, and a person books it again or
-  refunds the buyer without a return.
+  refunds the buyer without a return. That is offered only where the booking failed or
+  waits on a person, and once refunded no label is booked.
 - **When the buyer is refunded**: once the return is delivered, or 14 days after the
   request if the carrier has it by then, whichever is first; on a later pickup, at
   that pickup. A scheduled `return_refund_due` wakes the step; the lock decides.
@@ -428,8 +432,9 @@ Still to build:
 - Carrier: built are the refusal to cancel a label once it is scanned, a flavour
   without the call, a carrier asked by phone
   (`POST A/shipments/{tn}/cancel-by-phone`), an answer that cannot be read, events of a
-  cancelled label, a parcel destroyed and one lost that turns up. To build: returns from
-  a buyer's country.
+  cancelled label, a parcel destroyed and one lost that turns up, and a return's label,
+  which names the original export declaration and plays the tracking script its
+  receiver's address picks.
 
 ## 11. Testing
 
@@ -458,8 +463,9 @@ Still to build:
   to decide and those that turned up since. After draining none is left to decide.
 - Races pinned: two refunds of one order; a cancel beside the booking and beside
   the pickup scan (`tests/shipments/test_cancelling.py`); a refund beside the parcel
-  turning up, and two people confirming one (`tests/refunds/test_undelivered.py`). To pin: the return's
-  delivery beside its 14 days; a refund beside a dispute's opening.
+  turning up, and two people confirming one (`tests/refunds/test_undelivered.py`);
+  a return's delivery beside its 14 days (`tests/returns/test_returns.py`). To pin: a
+  refund beside a dispute's opening.
 
 ## 12. Compliance touchpoints (named, not answered)
 

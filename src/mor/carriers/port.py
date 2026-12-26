@@ -129,6 +129,8 @@ class BookRequest:
     parcel: Parcel
     incoterm: Incoterm
     items: tuple[CustomsItem, ...]
+    # Of the parcel a return brings back, which frees it of duty where the law says so.
+    original_export_declaration_no: ExportDeclarationNo | None
 
 
 @dataclass(frozen=True, kw_only=True)

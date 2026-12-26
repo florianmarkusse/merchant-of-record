@@ -18,8 +18,10 @@ from mor.ids import (
     CorrectionNumber,
     ExportDeclarationNo,
     MarketLoadId,
+    MerchantReturnChoiceId,
     MerchantShipFromId,
     OrderId,
+    ReturnRequestId,
     ServiceCode,
     ShipmentId,
     TrackingNumber,
@@ -120,8 +122,26 @@ class DocumentKind(StrEnum):
     COMMERCIAL_INVOICE = "commercial_invoice"
 
 
-# The outbound parcel; returns (slice 8) take the next numbers.
+# The parcel to the buyer; returns take the next numbers.
 OUTBOUND = 0
+
+
+@dataclass(frozen=True)
+class ToBuyer:
+    ship_from_id: MerchantShipFromId
+    receiver_address_id: CheckoutAddressId
+
+
+@dataclass(frozen=True)
+class OfReturn:
+    """From the buyer to the address the merchant chose (docs/design-refunds.md §8)."""
+
+    return_id: ReturnRequestId
+    shipper_address_id: CheckoutAddressId
+    receiver_choice_id: MerchantReturnChoiceId
+
+
+type Journey = ToBuyer | OfReturn
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -134,14 +154,13 @@ class Shipment:
     service: ServiceCode
     market_load_id: MarketLoadId
     parcel: Parcel
-    ship_from_id: MerchantShipFromId
-    receiver_address_id: CheckoutAddressId
+    journey: Journey
     incoterm: Incoterm
     booking_state: BookingState
     failure: ShipmentFailure | None
     detail: str | None
     tracking_status: TrackingStatus
-    return_window_ends_at: datetime | None  # none: no delivery stands
+    return_window_ends_at: datetime | None  # none: no delivery stands, or a return
     polling_state: PollingState
     polling_since: datetime | None  # when polling started, or started again
     poll_number: int  # the last poll scheduled

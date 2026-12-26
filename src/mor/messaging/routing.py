@@ -48,6 +48,10 @@ class ConsumerName(StrEnum):
     PSP_REFUND_POLL = "psp_refund_poll"
     REFUND_EVENT_APPLY = "refund_event_apply"
     CREDIT_NOTE_ISSUE = "credit_note_issue"
+    RETURN_LABEL_CREATE = "return_label_create"
+    RETURN_REFUND = "return_refund"
+    RETURN_SEND_BY = "return_send_by"
+    RETURN_CLOSE = "return_close"
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
@@ -80,6 +84,10 @@ type LocalConsumer = Literal[
     ConsumerName.REFUND_SECOND_CAPTURE,
     ConsumerName.REFUND_EVENT_APPLY,
     ConsumerName.CREDIT_NOTE_ISSUE,
+    ConsumerName.RETURN_LABEL_CREATE,
+    ConsumerName.RETURN_REFUND,
+    ConsumerName.RETURN_SEND_BY,
+    ConsumerName.RETURN_CLOSE,
 ]
 type EffectConsumer = Literal[
     ConsumerName.DUTY_RATE_ASK,
@@ -240,6 +248,7 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
                 ConsumerName.CARRIER_EVENT_MATCH,
                 ConsumerName.SHIPMENT_TRACKING_START,
                 ConsumerName.CARRIER_INVOICE_LINE_MATCH,
+                ConsumerName.RETURN_SEND_BY,
             )
         # Cancelling an order (docs/design-refunds.md §7). A bill's line for its
         # label waits for the carrier's answer, whichever it is.
@@ -252,6 +261,19 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             )
         case MessageType.SHIPMENT_CANCEL_REFUSED:
             return (ConsumerName.CARRIER_INVOICE_LINE_MATCH,)
+        # Returns (docs/design-refunds.md §8). Their label is a shipment like any
+        # other, so its facts reach them too.
+        case MessageType.RETURN_APPROVED:
+            return (ConsumerName.RETURN_LABEL_CREATE, ConsumerName.RETURN_REFUND)
+        case (
+            MessageType.RETURN_SENT
+            | MessageType.RETURN_REFUND_DUE
+            | MessageType.RETURN_REOPENED
+            | MessageType.SHIPMENT_DELIVERED
+        ):
+            return (ConsumerName.RETURN_REFUND,)
+        case MessageType.RETURN_CLOSE_DUE:
+            return (ConsumerName.RETURN_CLOSE,)
         case MessageType.SHIPMENT_POLL_DUE | MessageType.SHIPMENT_EVENTS_WANTED:
             return (ConsumerName.CARRIER_POLL,)
         case MessageType.CARRIER_EVENT_RECEIVED:
@@ -279,11 +301,10 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             # the staff page.
             | MessageType.SHIPMENT_LABEL_FAILED
             | MessageType.SHIPMENT_NEEDS_PERSON
-            # Records for now: the payout (slice 9) consumes the delivery ones,
+            # Records for now: the payout (slice 9) consumes those of deliveries,
             # merchant webhooks and emails the rest.
             | MessageType.SHIPMENT_PICKED_UP
             | MessageType.SHIPMENT_HELD_AT_CUSTOMS
-            | MessageType.SHIPMENT_DELIVERED
             | MessageType.SHIPMENT_DELIVERY_WITHDRAWN
             | MessageType.SHIPMENT_RETURNING
             | MessageType.SHIPMENT_RETURNED
@@ -297,6 +318,10 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             | MessageType.REFUND_SUCCEEDED
             | MessageType.REFUND_FAILED
             | MessageType.REFUND_NEEDS_PERSON
+            # Records for now, for merchant webhooks and emails.
+            | MessageType.RETURN_REQUESTED
+            | MessageType.RETURN_REJECTED
+            | MessageType.RETURN_CLOSED
         ):
             return ()
 
@@ -331,6 +356,10 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.REFUND_SECOND_CAPTURE
             | ConsumerName.REFUND_EVENT_APPLY
             | ConsumerName.CREDIT_NOTE_ISSUE
+            | ConsumerName.RETURN_LABEL_CREATE
+            | ConsumerName.RETURN_REFUND
+            | ConsumerName.RETURN_SEND_BY
+            | ConsumerName.RETURN_CLOSE
         ):
             return Local(consumer)
         case (

@@ -48,13 +48,19 @@ from mor.carrier_invoices.clearing import (
     held_groups,
     line_outcomes,
 )
+from mor.carrier_invoices.decisions import Verdict, decide
 from mor.carrier_invoices.entries import (
     UndoneClearing,
     line_entry,
     taken_entry,
     undone_entry,
 )
-from mor.carrier_invoices.records import VarianceCause, merchant_caused, unexplained
+from mor.carrier_invoices.records import (
+    VarianceBearer,
+    VarianceCause,
+    merchant_caused,
+    unexplained,
+)
 from mor.carriers.port import ChargeGroup
 from mor.checkout.quotes import read_made_quote
 from mor.db.connect import Connection
@@ -83,6 +89,7 @@ from mor.shipments.records import (
     WITH_LABEL,
     BookingState,
     LockedShipment,
+    OfReturn,
     Shipment,
 )
 
@@ -237,10 +244,11 @@ class _ClearedGroup:
 @dataclass(frozen=True)
 class _Uncleared:
     """What the buyer paid us for a shipment's carrier and no line has cleared, in
-    the currency it was quoted in."""
+    the currency it was quoted in: nothing for a return."""
 
     currency: Currency
     groups: tuple[HeldGroup, ...]
+    load_id: MarketLoadId  # the quote's, whose rates convert the bill
 
 
 async def _uncleared(conn: Connection, shipment: LockedShipment) -> _Uncleared:
@@ -251,6 +259,8 @@ async def _uncleared(conn: Connection, shipment: LockedShipment) -> _Uncleared:
         _PaidOption,
     )
     quote = await read_made_quote(conn, paid.quote_id)
+    if isinstance(shipment.journey, OfReturn):
+        return _Uncleared(quote.currency, (), quote.load_id)
     cleared_rows = await fetch_all(
         conn,
         """
@@ -267,7 +277,7 @@ async def _uncleared(conn: Connection, shipment: LockedShipment) -> _Uncleared:
     for held in held_groups(quote.options[paid.option_no].parts, quote.currency):
         if held.group not in cleared:
             open_groups.append(held)
-    return _Uncleared(quote.currency, tuple(open_groups))
+    return _Uncleared(quote.currency, tuple(open_groups), quote.load_id)
 
 
 async def _insert_clearing(
@@ -317,9 +327,10 @@ async def _open_case(
     of_cancelled: bool,
     now: datetime,
     rng: random.Random,
-) -> None:
+) -> VarianceCaseId:
     """`of_cancelled`: for what the line had cleared before its label was
     cancelled."""
+    case_id = VarianceCaseId(new_uuid7(now, rng))
     await conn.execute(
         """
         INSERT INTO variance_case
@@ -329,7 +340,7 @@ async def _open_case(
                 %(difference_minor)s, %(currency)s, %(of_cancelled)s, %(now)s)
         """,
         {
-            "id": VarianceCaseId(new_uuid7(now, rng)),
+            "id": case_id,
             "line": line_id,
             "charge_group": group,
             "shipment": shipment_id,
@@ -339,6 +350,7 @@ async def _open_case(
             "now": now,
         },
     )
+    return case_id
 
 
 async def _book_line(
@@ -347,12 +359,13 @@ async def _book_line(
     line: _OpenLine,
     outcomes: Sequence[GroupOutcome],
     rate: Fraction,
+    load_id: MarketLoadId,
     actor: Actor,
     now: datetime,
     rng: random.Random,
-) -> None:
+) -> list[VarianceCaseId]:
     """The line is the shipment's: recorded, booked, and a case opened for each
-    difference. Read unmatched under the shipment's lock."""
+    difference: those. Read unmatched under the shipment's lock."""
     await conn.execute(
         """
         INSERT INTO carrier_invoice_line_match
@@ -367,6 +380,7 @@ async def _book_line(
             "actor_id": actor.id,
         },
     )
+    opened: list[VarianceCaseId] = []
     for outcome in outcomes:
         cleared = outcome.cleared
         if cleared is not None:
@@ -377,10 +391,10 @@ async def _book_line(
                 cleared.held,
                 cleared.converted,
                 rate,
-                shipment.market_load_id,
+                load_id,
             )
         if outcome.difference.amount_minor != 0:
-            await _open_case(
+            case_id = await _open_case(
                 conn,
                 shipment.id,
                 line.id,
@@ -390,6 +404,7 @@ async def _book_line(
                 now,
                 rng,
             )
+            opened.append(case_id)
     entry = line_entry(
         line.id,
         line.vendor_invoice_no,
@@ -412,6 +427,21 @@ async def _book_line(
         now,
         rng,
     )
+    return opened
+
+
+async def _charge_return(
+    conn: Connection,
+    shipment: LockedShipment,
+    opened: Sequence[VarianceCaseId],
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """A return's bill is the merchant's (docs/design-refunds.md §8). What cannot be
+    passed on, such as a credit above what it was charged, stays open for a person."""
+    verdict = Verdict(VarianceBearer.MERCHANT, VarianceCause.RETURN_LABEL, "")
+    for case_id in opened:
+        await decide(conn, shipment, case_id, 1, verdict, MATCHER, now, rng)
 
 
 def _still_open(
@@ -445,7 +475,7 @@ async def match_shipment(
         return Stale()
     uncleared = await _uncleared(conn, shipment)
     open_groups = uncleared.groups
-    fx_rates = await read_fx_rates(conn, shipment.market_load_id)
+    fx_rates = await read_fx_rates(conn, uncleared.load_id)
     matched = False
     for line in lines:
         # Asked the way the quote converted the carrier's price, then inverted:
@@ -461,7 +491,12 @@ async def match_shipment(
         )
         bills = await _group_bills(conn, line)
         outcomes = line_outcomes(bills, open_groups if kept else (), rate)
-        await _book_line(conn, shipment, line, outcomes, rate, MATCHER, now, rng)
+        opened = await _book_line(
+            conn, shipment, line, outcomes, rate, uncleared.load_id, MATCHER, now, rng
+        )
+        # An extra label is our own doing, so its bill is for a person.
+        if kept and isinstance(shipment.journey, OfReturn):
+            await _charge_return(conn, shipment, opened, now, rng)
         open_groups = _still_open(open_groups, outcomes)
         matched = True
     return Applied() if matched else Stale()
@@ -572,7 +607,7 @@ async def _named_labels(
     kept = await fetch_all(
         conn,
         """
-        SELECT l.id AS line_id, i.currency, s.market_load_id,
+        SELECT l.id AS line_id, i.currency, q.market_load_id,
                q.currency AS quote_currency
         FROM carrier_invoice_line l
         JOIN carrier_invoice i ON i.id = l.invoice_id
@@ -589,7 +624,7 @@ async def _named_labels(
     extra = await fetch_all(
         conn,
         """
-        SELECT l.id AS line_id, i.currency, s.market_load_id,
+        SELECT l.id AS line_id, i.currency, q.market_load_id,
                q.currency AS quote_currency
         FROM carrier_invoice_line l
         JOIN carrier_invoice i ON i.id = l.invoice_id
@@ -765,7 +800,7 @@ async def link_line(
     if extra_of is not None and extra_of != shipment.id:
         return NotLinked("anothers_label")
     uncleared = await _uncleared(conn, shipment)
-    fx_rates = await read_fx_rates(conn, shipment.market_load_id)
+    fx_rates = await read_fx_rates(conn, uncleared.load_id)
     per_unit = chained_rate(fx_rates, line.currency, uncleared.currency)
     if isinstance(per_unit, FxMissing):
         return NotLinked("no_rate")
@@ -774,7 +809,9 @@ async def link_line(
     outcomes = line_outcomes(
         await _group_bills(conn, line), uncleared.groups if clears else (), rate
     )
-    await _book_line(conn, shipment, line, outcomes, rate, actor, now, rng)
+    await _book_line(
+        conn, shipment, line, outcomes, rate, uncleared.load_id, actor, now, rng
+    )
     return LineLinked()
 
 

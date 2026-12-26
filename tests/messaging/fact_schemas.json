@@ -1312,6 +1312,198 @@
     },
     "$ref": "#/$defs/RefundTryEndedV1"
   },
+  "return_approved/v1": {
+    "$defs": {
+      "ReturnApprovedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "return_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "return_id",
+          "order_id"
+        ],
+        "title": "ReturnApprovedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ReturnApprovedV1"
+  },
+  "return_close_due/v1": {
+    "$defs": {
+      "ReturnCloseDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "return_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "return_id",
+          "order_id"
+        ],
+        "title": "ReturnCloseDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ReturnCloseDueV1"
+  },
+  "return_closed/v1": {
+    "$defs": {
+      "ReturnClosedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "return_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "return_id",
+          "order_id"
+        ],
+        "title": "ReturnClosedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ReturnClosedV1"
+  },
+  "return_refund_due/v1": {
+    "$defs": {
+      "ReturnRefundDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "return_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "return_id",
+          "order_id"
+        ],
+        "title": "ReturnRefundDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ReturnRefundDueV1"
+  },
+  "return_rejected/v1": {
+    "$defs": {
+      "ReturnRejectedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "return_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "return_id",
+          "order_id"
+        ],
+        "title": "ReturnRejectedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ReturnRejectedV1"
+  },
+  "return_reopened/v1": {
+    "$defs": {
+      "ReturnReopenedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "return_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "return_id",
+          "order_id"
+        ],
+        "title": "ReturnReopenedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ReturnReopenedV1"
+  },
+  "return_requested/v1": {
+    "$defs": {
+      "ReturnRequestedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "return_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "return_id",
+          "order_id"
+        ],
+        "title": "ReturnRequestedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ReturnRequestedV1"
+  },
+  "return_sent/v1": {
+    "$defs": {
+      "ReturnSentV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "return_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "return_id",
+          "order_id"
+        ],
+        "title": "ReturnSentV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ReturnSentV1"
+  },
   "settlement_line_received/v1": {
     "$defs": {
       "SettlementLineReceivedV1": {

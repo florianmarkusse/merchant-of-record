@@ -21,6 +21,7 @@ class VarianceCause(StrEnum):
     MERCHANT_HS_CODE = "merchant_hs_code"
     MERCHANT_DESCRIPTION = "merchant_description"
     MERCHANT_ADDRESS = "merchant_address"
+    RETURN_LABEL = "return_label"  # of a return: we held nothing for it
     OUR_RATE_TABLE = "our_rate_table"
     OUR_DUTY_RATE = "our_duty_rate"
     UNLISTED_SURCHARGE = "unlisted_surcharge"
@@ -29,7 +30,8 @@ class VarianceCause(StrEnum):
 
 
 def merchant_caused(cause: VarianceCause) -> bool:
-    """By the merchant's own data: the only causes it can be made to bear."""
+    """By the merchant's own data, or the label of a return to it: the only causes it
+    can be made to bear."""
     match cause:
         case (
             VarianceCause.MERCHANT_WEIGHT
@@ -37,6 +39,7 @@ def merchant_caused(cause: VarianceCause) -> bool:
             | VarianceCause.MERCHANT_HS_CODE
             | VarianceCause.MERCHANT_DESCRIPTION
             | VarianceCause.MERCHANT_ADDRESS
+            | VarianceCause.RETURN_LABEL
         ):
             return True
         case (

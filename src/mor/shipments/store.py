@@ -26,8 +26,10 @@ from mor.ids import (
     HsCode,
     MarketLoadId,
     MerchantId,
+    MerchantReturnChoiceId,
     MerchantShipFromId,
     OrderId,
+    ReturnRequestId,
     ServiceCode,
     ShipmentId,
     TrackingNumber,
@@ -43,13 +45,16 @@ from mor.shipments.records import (
     CancellationState,
     CarrierOperation,
     DocumentKind,
+    Journey,
     LockedShipment,
+    OfReturn,
     PollingState,
     ReachedMilestone,
     Shipment,
     ShipmentEvent,
     ShipmentFailure,
     ShipmentMilestone,
+    ToBuyer,
     TrackingStatus,
 )
 
@@ -70,8 +75,11 @@ class _ShipmentRow:
     length_mm: int
     width_mm: int
     height_mm: int
-    ship_from_id: MerchantShipFromId
-    receiver_address_id: CheckoutAddressId
+    ship_from_id: MerchantShipFromId | None
+    receiver_address_id: CheckoutAddressId | None
+    return_id: ReturnRequestId | None
+    shipper_address_id: CheckoutAddressId | None
+    receiver_choice_id: MerchantReturnChoiceId | None
     incoterm: Incoterm
     booking_state: BookingState
     failure: ShipmentFailure | None
@@ -85,6 +93,17 @@ class _ShipmentRow:
     export_declaration_no: ExportDeclarationNo | None
     created_at: datetime
     updated_at: datetime
+
+
+def _journey(row: _ShipmentRow) -> Journey:
+    """`shipment_route`, a CHECK, keeps the two apart."""
+    if row.return_id is None:
+        assert row.ship_from_id is not None
+        assert row.receiver_address_id is not None
+        return ToBuyer(row.ship_from_id, row.receiver_address_id)
+    assert row.shipper_address_id is not None
+    assert row.receiver_choice_id is not None
+    return OfReturn(row.return_id, row.shipper_address_id, row.receiver_choice_id)
 
 
 def _shipment(row: _ShipmentRow) -> Shipment:
@@ -102,8 +121,7 @@ def _shipment(row: _ShipmentRow) -> Shipment:
             width_mm=row.width_mm,
             height_mm=row.height_mm,
         ),
-        ship_from_id=row.ship_from_id,
-        receiver_address_id=row.receiver_address_id,
+        journey=_journey(row),
         incoterm=row.incoterm,
         booking_state=row.booking_state,
         failure=row.failure,
@@ -131,8 +149,7 @@ class NewShipment:
     service: ServiceCode
     market_load_id: MarketLoadId
     parcel: Parcel
-    ship_from_id: MerchantShipFromId
-    receiver_address_id: CheckoutAddressId
+    journey: Journey
     incoterm: Incoterm
     booking_state: Literal[BookingState.BOOKING, BookingState.LABEL_FAILED]
     failure: ShipmentFailure | None
@@ -155,19 +172,26 @@ async def insert_shipment(
     key decides, never a read first)."""
     shipment_id = ShipmentId(new_uuid7(now, rng))
     parcel = new.parcel
+    match new.journey:
+        case ToBuyer() as out:
+            to_buyer, of_return = out, None
+        case OfReturn() as back:
+            to_buyer, of_return = None, back
     inserted = await has_row(
         conn,
         """
         INSERT INTO shipment
           (id, order_id, sequence, carrier, carrier_account_id, service,
            market_load_id, weight_g, length_mm, width_mm, height_mm,
-           ship_from_id, receiver_address_id, incoterm, booking_state, failure,
+           ship_from_id, receiver_address_id, return_id, shipper_address_id,
+           receiver_choice_id, incoterm, booking_state, failure,
            detail, tracking_status, polling_state, poll_number, created_at,
            updated_at)
         VALUES (%(id)s, %(order_id)s, %(sequence)s, %(carrier)s,
                 %(account_id)s, %(service)s, %(load_id)s, %(weight_g)s,
                 %(length_mm)s, %(width_mm)s, %(height_mm)s, %(ship_from_id)s,
-                %(address_id)s, %(incoterm)s, %(booking_state)s, %(failure)s,
+                %(address_id)s, %(return_id)s, %(shipper_address_id)s,
+                %(receiver_choice_id)s, %(incoterm)s, %(booking_state)s, %(failure)s,
                 %(detail)s, %(tracking_status)s, %(polling_state)s, 0, %(now)s,
                 %(now)s)
         ON CONFLICT (order_id, sequence) DO NOTHING
@@ -185,8 +209,11 @@ async def insert_shipment(
             "length_mm": parcel.length_mm,
             "width_mm": parcel.width_mm,
             "height_mm": parcel.height_mm,
-            "ship_from_id": new.ship_from_id,
-            "address_id": new.receiver_address_id,
+            "ship_from_id": to_buyer.ship_from_id if to_buyer else None,
+            "address_id": to_buyer.receiver_address_id if to_buyer else None,
+            "return_id": of_return.return_id if of_return else None,
+            "shipper_address_id": of_return.shipper_address_id if of_return else None,
+            "receiver_choice_id": of_return.receiver_choice_id if of_return else None,
             "incoterm": new.incoterm,
             "booking_state": new.booking_state,
             "failure": new.failure,
@@ -264,7 +291,8 @@ async def customs_lines(conn: Connection, shipment_id: ShipmentId) -> list[Custo
 _SHIPMENT_COLUMNS = """
 id, order_id, sequence, carrier, carrier_account_id, service,
 market_load_id, weight_g, length_mm, width_mm, height_mm, ship_from_id,
-receiver_address_id, incoterm, booking_state, failure, detail,
+receiver_address_id, return_id, shipper_address_id, receiver_choice_id, incoterm,
+booking_state, failure, detail,
 tracking_status, return_window_ends_at, polling_state, polling_since,
 poll_number, tracking_number, export_declaration_no, created_at, updated_at
 """
@@ -308,6 +336,34 @@ async def order_shipment(conn: Connection, order_id: OrderId) -> Shipment | None
         )
         row = await cur.fetchone()
     return None if row is None else _shipment(row)
+
+
+async def lock_return_shipment(
+    conn: Connection, return_id: ReturnRequestId
+) -> LockedShipment | None:
+    """The return's shipment under its row lock, once it exists. The caller holds the
+    return's lock, under which it is made."""
+    async with conn.cursor(row_factory=class_row(_ShipmentRow)) as cur:
+        await cur.execute(
+            f"""
+            SELECT {_SHIPMENT_COLUMNS}
+            FROM shipment WHERE return_id = %(return_id)s FOR UPDATE
+            """,
+            {"return_id": return_id},
+        )
+        row = await cur.fetchone()
+    return None if row is None else LockedShipment(_shipment(row))
+
+
+async def next_sequence(conn: Connection, order_id: OrderId) -> int:
+    """Under the order's lock."""
+    return await one_value(
+        conn,
+        "SELECT coalesce(max(sequence), 0) + 1 FROM shipment"
+        " WHERE order_id = %(order_id)s",
+        {"order_id": order_id},
+        int,
+    )
 
 
 async def set_booking(

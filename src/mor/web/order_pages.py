@@ -34,7 +34,12 @@ from mor.merchants.store import read_merchant
 from mor.orders.store import order_by_token
 from mor.refunds.review import refunds_of_order
 from mor.shipments.cancellations import read_cancellation
-from mor.shipments.cancelling import OnItsWay, ask_cancel, cancel_offered
+from mor.shipments.cancelling import (
+    IsAReturn,
+    OnItsWay,
+    ask_cancel,
+    cancel_offered,
+)
 from mor.shipments.records import BookingState, Cancellation, TrackingStatus
 from mor.shipments.store import order_shipment, reached_milestones
 from mor.web.forms import same_origin
@@ -199,6 +204,8 @@ async def post_cancel(
             match asked:
                 case Cancellation():
                     return _to_order(order.buyer_token)
+                case IsAReturn():
+                    raise AssertionError("`order_shipment` gives no return")
                 case OnItsWay():
                     refused = (
                         "It is too late: the carrier already has your parcel."
