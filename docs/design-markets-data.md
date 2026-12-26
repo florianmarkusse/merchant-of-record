@@ -33,7 +33,9 @@ a value waits on a re-fetch, an email or an adviser.
   carrier service carry it.
 - **A fixed list of product categories** in `categories.csv`: apparel,
   leather footwear, ceramics, keycaps, lacquerware, wooden goods. A fact
-  with no category applies to all. Adding a category is one row.
+  with no category applies to all. Adding a category is one row. `hs_prefixes` names
+  the HS prefixes that settle it, each in one category only, and is empty where a code
+  does not; `hs_hint` is for people.
 - **Carrier prices are split** into services, rate cards, zones, rates and
   surcharges, because each changes on its own (fuel monthly, rate cards
   yearly, zones rarely). Each rate card keeps its own weight breaks and

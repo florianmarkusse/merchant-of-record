@@ -10,6 +10,7 @@ from mor.catalog.needs import (
     CustomsFacts,
     Need,
     SellerFacts,
+    category_of_code,
     customs_facts,
     needs_of,
     shared_skus,
@@ -27,6 +28,7 @@ from mor.catalog.records import (
 from mor.ids import (
     CountryCode,
     GoodsCategory,
+    HsCode,
     LanguageCode,
     MakerId,
     MerchantId,
@@ -35,6 +37,7 @@ from mor.ids import (
     VariantId,
     new_uuid7,
 )
+from mor.markets.records import Category
 from mor.merchants.records import KybState
 from tests.catalog.support import LINEN_DRESS, dress_size
 
@@ -43,19 +46,26 @@ NOW = datetime(2026, 12, 26, 9, 30, tzinfo=UTC)
 MAKER = MakerId(new_uuid7(NOW, random.Random(1)))
 OTHER_MAKER = MakerId(new_uuid7(NOW, random.Random(2)))
 SKU = MerchantSku("DRESS-S")
+APPAREL = GoodsCategory("apparel")
+CERAMICS = GoodsCategory("ceramics")
 DEFAULTS = CatalogDefaults(origin_country=None, maker_id=MAKER, type_weights={})
 SELLER = SellerFacts(
     kyb_state=KybState.APPROVED,
     has_ship_from=True,
     defaults=DEFAULTS,
-    classified=frozenset({SKU}),
+    codes={SKU: HsCode("620449")},
+    categories=(
+        Category(APPAREL, "Apparel", (HsCode("61"), HsCode("62"))),
+        Category(CERAMICS, "Ceramics", (HsCode("6911"),)),
+        Category(GoodsCategory("boxes"), "Boxes", (HsCode("6210"),)),
+    ),
     shared=frozenset(),
 )
 SIZE_S = dress_size("S")
 
 
 def test_a_variant_with_everything_needs_nothing() -> None:
-    assert needs_of(SELLER, LINEN_DRESS, SIZE_S) == ()
+    assert needs_of(SELLER, LINEN_DRESS, SIZE_S, None) == ()
 
 
 @pytest.mark.parametrize(
@@ -74,10 +84,15 @@ def test_a_variant_with_everything_needs_nothing() -> None:
             Need.MERCHANT_APPROVAL,
         ),
         (replace(SELLER, has_ship_from=False), LINEN_DRESS, SIZE_S, Need.SHIP_FROM),
-        (SELLER, replace(LINEN_DRESS, category=None), SIZE_S, Need.CATEGORY),
         (
-            SELLER,
-            replace(LINEN_DRESS, category=GoodsCategory("ceramics")),
+            replace(SELLER, codes={SKU: HsCode("847330")}),
+            LINEN_DRESS,
+            SIZE_S,
+            Need.CATEGORY,
+        ),
+        (
+            replace(SELLER, codes={SKU: HsCode("691110")}),
+            LINEN_DRESS,
             SIZE_S,
             Need.OFFERED_CATEGORY,
         ),
@@ -90,7 +105,7 @@ def test_a_variant_with_everything_needs_nothing() -> None:
             Need.UNIQUE_SKU,
         ),
         (
-            replace(SELLER, classified=frozenset[MerchantSku]()),
+            replace(SELLER, codes={}),
             LINEN_DRESS,
             SIZE_S,
             Need.CLASSIFICATION,
@@ -114,12 +129,27 @@ def test_a_variant_with_everything_needs_nothing() -> None:
 def test_each_thing_missing_is_the_one_need(
     seller: SellerFacts, product: ProductDetails, variant: VariantDetails, need: Need
 ) -> None:
-    assert needs_of(seller, product, variant) == (need,)
+    assert needs_of(seller, product, variant, None) == (need,)
 
 
 def test_without_a_sku_there_is_no_code_either() -> None:
     variant = replace(SIZE_S, merchant_sku=None)
-    assert needs_of(SELLER, LINEN_DRESS, variant) == (Need.SKU, Need.CLASSIFICATION)
+    assert needs_of(SELLER, LINEN_DRESS, variant, None) == (
+        Need.SKU,
+        Need.CLASSIFICATION,
+    )
+
+
+def test_a_chosen_category_goes_before_the_codes() -> None:
+    unknown = replace(SELLER, codes={SKU: HsCode("847330")})
+    assert needs_of(unknown, LINEN_DRESS, SIZE_S, APPAREL) == ()
+    assert needs_of(SELLER, LINEN_DRESS, SIZE_S, CERAMICS) == (Need.OFFERED_CATEGORY,)
+
+
+def test_the_longest_prefix_of_a_code_gives_its_category() -> None:
+    assert category_of_code(SELLER.categories, HsCode("620449")) == APPAREL
+    assert category_of_code(SELLER.categories, HsCode("621010")) == "boxes"
+    assert category_of_code(SELLER.categories, HsCode("630110")) is None
 
 
 def test_a_variants_own_value_goes_before_its_products_and_that_before_the_shops() -> (

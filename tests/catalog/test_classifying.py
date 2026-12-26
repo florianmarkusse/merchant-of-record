@@ -13,6 +13,7 @@ from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all
 
 from mor.audit import Actor, ActorKind
+from mor.catalog.categories import choices_in_force
 from mor.catalog.classifying import (
     ChangedSince,
     Classified,
@@ -32,6 +33,7 @@ from mor.catalog.store import create_product, lock_product, products_of
 from mor.catalog.suggestions import suggest_merchant_code, suggestions_in_force
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId, CountryCode, HsCode, MerchantId, MerchantSku
+from mor.markets.store import load_market
 from mor.merchants.classifications import classifications_in_force
 from mor.merchants.records import KybState
 from mor.merchants.ship_from import set_ship_from
@@ -40,7 +42,7 @@ from mor.public_ids import product_public_id
 from tests.catalog.support import LINEN_DRESS, dress_size, shown_on
 from tests.helpers import Wired, wire
 from tests.payments.support import words
-from tests.quote.fixtures import WAREHOUSE
+from tests.quote.fixtures import WAREHOUSE, quote_market
 from tests.races import second_waits
 
 
@@ -81,6 +83,7 @@ async def _with_catalog(
         await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW, rng)
         maker_id = await add_maker(conn, seller.id, MAKER, ACTOR, NOW, rng)
         await set_shop_defaults(conn, seller.id, None, maker_id, ACTOR, NOW)
+        await load_market(conn, quote_market(), "test", ACTOR, NOW, rng)
     wired = wire(url, lambda: NOW, lambda: rng)
     async with wired.http, wired.control:
         await body(Catalog(url=url, wired=wired, merchant_id=seller.id, rng=rng))
@@ -369,5 +372,64 @@ def test_a_product_and_the_shops_defaults_read_back_as_stored(
                     type_weights={"Dresses": 420},
                 )
             )
+
+    asyncio.run(_with_catalog(database_url, rng, body))
+
+
+async def _choose(
+    catalog: Catalog,
+    product: Product,
+    raw_category: str,
+    seen: int,
+    origin: str = "http://mor",
+) -> httpx2.Response:
+    return await catalog.wired.control.post(
+        f"http://mor/staff/products/{product_public_id(product.id)}/category",
+        data={"category": raw_category, "seen": str(seen)},
+        headers={"origin": origin},
+    )
+
+
+def test_a_category_follows_from_the_code_until_a_person_chooses_one(
+    database_url: str, rng: random.Random
+) -> None:
+    async def body(catalog: Catalog) -> None:
+        product = await _add(catalog, SMALL)
+        page = await _page(catalog, product)
+        assert "nothing before the code is set" in words(page)
+        assert "a category" not in words(page)
+        # A code of no category we know: a person has to say.
+        await _send(catalog, product, "8473.30", shown_on(page))
+        page = await _page(catalog, product)
+        assert "a category, as its HS code gives none" in words(page)
+        assert _note(await _choose(catalog, product, "apparel", 0)) == (
+            "the category is now apparel"
+        )
+        page = await _page(catalog, product)
+        assert "Chosen: apparel" in words(page)
+        assert "Nothing: ready to sell" in words(page)
+        # The same form again, and back to the code, which now gives one.
+        again = await _choose(catalog, product, "", 0)
+        assert "changed since you opened the page" in _note(again)
+        await _send(catalog, product, CODE, shown_on(page))
+        assert "what the HS code gives" in _note(await _choose(catalog, product, "", 1))
+        page = await _page(catalog, product)
+        assert "Chosen:" not in words(page)
+        assert "As the HS code gives: apparel" in words(page)
+        assert "Nothing: ready to sell" in words(page)
+
+    asyncio.run(_with_catalog(database_url, rng, body))
+
+
+def test_a_category_that_is_none_of_ours_or_from_another_site_is_refused(
+    database_url: str, rng: random.Random
+) -> None:
+    async def body(catalog: Catalog) -> None:
+        product = await _add(catalog, SMALL)
+        assert (await _choose(catalog, product, "boats", 0)).status_code == 400
+        crossed = await _choose(catalog, product, "apparel", 0, "http://evil")
+        assert crossed.status_code == 403
+        async with await connect(catalog.url) as conn:
+            assert await choices_in_force(conn, catalog.merchant_id) == {}
 
     asyncio.run(_with_catalog(database_url, rng, body))

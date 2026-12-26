@@ -1,7 +1,7 @@
 """What a variant still needs before we can sell and ship it
 (docs/design-storefront.md §4). Pure: the caller read everything it takes."""
 
-from collections.abc import Set
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -13,7 +13,8 @@ from mor.catalog.records import (
     VariantDetails,
 )
 from mor.checkout.records import OFFERED_CATEGORIES
-from mor.ids import CountryCode, MakerId, MerchantSku
+from mor.ids import CountryCode, GoodsCategory, HsCode, MakerId, MerchantSku
+from mor.markets.records import Category
 from mor.merchants.records import KybState
 
 
@@ -39,7 +40,8 @@ class SellerFacts:
     kyb_state: KybState
     has_ship_from: bool
     defaults: CatalogDefaults
-    classified: Set[MerchantSku]
+    codes: Mapping[MerchantSku, HsCode]  # ours, in force
+    categories: tuple[Category, ...]  # of the market data in force
     shared: Set[MerchantSku]  # on more than one variant (`shared_skus`)
 
 
@@ -71,6 +73,31 @@ def customs_facts(
     return CustomsFacts(weight_g, origin_country, maker_id)
 
 
+def category_of_code(
+    categories: tuple[Category, ...], hs_code: HsCode
+) -> GoodsCategory | None:
+    """The category with the longest prefix of the code, if any has one."""
+    longest = 0
+    found: GoodsCategory | None = None
+    for listed in categories:
+        for prefix in listed.hs_prefixes:
+            if hs_code.startswith(prefix) and len(prefix) > longest:
+                longest = len(prefix)
+                found = listed.category
+    return found
+
+
+def category_of(
+    seller: SellerFacts, variant: VariantDetails, chosen: GoodsCategory | None
+) -> GoodsCategory | None:
+    """What a person chose for its product, else what our code for its SKU gives."""
+    if chosen is not None:
+        return chosen
+    if variant.merchant_sku is None or variant.merchant_sku not in seller.codes:
+        return None
+    return category_of_code(seller.categories, seller.codes[variant.merchant_sku])
+
+
 def shared_skus(products: list[Product]) -> frozenset[MerchantSku]:
     """SKUs that more than one of the merchant's variants carries, its inactive
     products' included: which one a code or an order means is not known."""
@@ -88,9 +115,14 @@ def shared_skus(products: list[Product]) -> frozenset[MerchantSku]:
 
 
 def needs_of(
-    seller: SellerFacts, product: ProductDetails, variant: VariantDetails
+    seller: SellerFacts,
+    product: ProductDetails,
+    variant: VariantDetails,
+    chosen: GoodsCategory | None,
 ) -> tuple[Need, ...]:
-    """Everything it lacks, in the order of `Need`; nothing when it is sellable."""
+    """Everything it lacks, in the order of `Need`; nothing when it is sellable.
+    `chosen`: the category a person chose for the product. Without our code the
+    category is not asked for, as the code most often gives it."""
     needs: list[Need] = []
     match seller.kyb_state:
         case KybState.APPROVED:
@@ -99,9 +131,12 @@ def needs_of(
             needs.append(Need.MERCHANT_APPROVAL)
     if not seller.has_ship_from:
         needs.append(Need.SHIP_FROM)
-    if product.category is None:
-        needs.append(Need.CATEGORY)
-    elif product.category not in OFFERED_CATEGORIES:
+    has_code = variant.merchant_sku is not None and variant.merchant_sku in seller.codes
+    category = category_of(seller, variant, chosen)
+    if category is None:
+        if has_code:
+            needs.append(Need.CATEGORY)
+    elif category not in OFFERED_CATEGORIES:
         needs.append(Need.OFFERED_CATEGORY)
     facts = customs_facts(seller.defaults, product, variant)
     if facts.weight_g is None:
@@ -112,7 +147,7 @@ def needs_of(
         needs.append(Need.SKU)
     elif variant.merchant_sku in seller.shared:
         needs.append(Need.UNIQUE_SKU)
-    if variant.merchant_sku is None or variant.merchant_sku not in seller.classified:
+    if not has_code:
         needs.append(Need.CLASSIFICATION)
     if facts.maker_id is None:
         needs.append(Need.MAKER)

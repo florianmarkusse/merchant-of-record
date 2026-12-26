@@ -9,7 +9,7 @@ from mor.catalog.records import (
     ProductText,
     VariantDetails,
 )
-from mor.ids import CountryCode, GoodsCategory, HsCode, MerchantSku
+from mor.ids import CountryCode, HsCode, MerchantSku
 from mor.money.amount import Money
 from mor.money.currency import Currency
 
@@ -19,7 +19,6 @@ LINEN_DRESS = ProductDetails(
     texts=(ProductText(ENGLISH, "Linen dress", "Woven, sleeveless."),),
     product_type="Dresses",
     material="100% linen",
-    category=GoodsCategory("apparel"),
     origin_country=CountryCode("VN"),
     weight_g=350,
     maker_id=None,

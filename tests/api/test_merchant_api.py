@@ -754,8 +754,8 @@ def test_a_category_we_do_not_sell_yet_is_refused(
         market = replace(
             quote_market(),
             categories=(
-                Category(GoodsCategory("apparel"), "Apparel"),
-                Category(GoodsCategory("ceramics"), "Ceramics"),
+                Category(GoodsCategory("apparel"), "Apparel", (HsCode("61"),)),
+                Category(GoodsCategory("ceramics"), "Ceramics", ()),
             ),
         )
         shop = await _shop(database_url, rng, market)

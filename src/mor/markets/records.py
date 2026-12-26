@@ -116,6 +116,9 @@ class DutyMode(StrEnum):
 class Category:
     category: GoodsCategory
     label: str
+    # An HS code under one of these is of this category; none where a code does not
+    # settle it.
+    hs_prefixes: tuple[HsCode, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -525,7 +528,8 @@ def _canonical_lines(market: MarketSet) -> list[str]:
     alone makes no new load."""
     lines: list[str] = []
     for category in market.categories:
-        lines.append(f"category|{category.category}|{category.label}")
+        prefixes = " ".join(category.hs_prefixes)
+        lines.append(f"category|{category.category}|{category.label}|{prefixes}")
     for country in market.countries:
         lines.append(
             f"country|{country.iso2}|{country.name}|{country.currency}"

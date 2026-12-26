@@ -866,6 +866,15 @@ async def _product_pages(setup: Setup) -> list[PageState]:
     )
     assert sent.status_code == 303, sent.text
     pages.append(await _open(setup, one, "classified", "620449 since", address))
+    chosen = await setup.wired.control.post(
+        f"http://mor{address}/category",
+        data={"category": "apparel", "seen": "0"},
+        headers=SAME_SITE,
+    )
+    assert chosen.status_code == 303, chosen.text
+    pages.append(
+        await _open(setup, one, "a category chosen", "Chosen: apparel", address)
+    )
     return pages
 
 

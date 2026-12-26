@@ -69,6 +69,17 @@ def test_a_rate_naming_an_unknown_category_is_refused_with_its_line() -> None:
     assert errors == [SourceError("landed_rates", 2, "unknown category toys")]
 
 
+def test_a_category_prefix_that_is_no_code_or_given_twice_is_refused() -> None:
+    header = "category,label,hs_prefixes,hs_hint,notes\n"
+    for rows, problem in (
+        ("apparel,Apparel,6x,,\n", "not 2 to 10 digits"),
+        ("apparel,Apparel,61,,\nother,Other,61 62,,\n", "HS 61 twice"),
+    ):
+        errors = parse(market_texts(SG_GST) | {"categories": header + rows})
+        assert isinstance(errors, list)
+        assert any(problem in error.problem for error in errors), errors
+
+
 def test_a_rate_that_does_not_parse_names_its_column() -> None:
     row = SG_GST.replace("percent,9,", "percent,nine,", 1)
     errors = parse(market_texts(row))

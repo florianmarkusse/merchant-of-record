@@ -5,7 +5,6 @@ from enum import StrEnum
 
 from mor.ids import (
     CountryCode,
-    GoodsCategory,
     HsCode,
     LanguageCode,
     MakerId,
@@ -49,7 +48,6 @@ class ProductDetails:
     texts: tuple[ProductText, ...]  # one per language, at least one
     product_type: str | None  # in the merchant's own words
     material: str | None
-    category: GoodsCategory | None
     origin_country: CountryCode | None
     weight_g: int | None
     maker_id: MakerId | None

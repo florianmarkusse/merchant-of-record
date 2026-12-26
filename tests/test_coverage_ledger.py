@@ -160,6 +160,11 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
             " unique on (merchant_id, merchant_sku, number): sent twice, the same"
             " code is in force, and lines already sold keep theirs"
         ),
+        "web/staff_products.py::set_category": (
+            "one product_category_choice, numbered under the product's lock: sent"
+            " twice, the second is refused, as the first changed what its form was"
+            " shown"
+        ),
         "web/staff_products.py::set_code": (
             "one product_classification with its SKUs' codes, numbered under the"
             " merchant's and the product's lock: sent twice, the second is refused,"

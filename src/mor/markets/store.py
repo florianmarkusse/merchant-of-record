@@ -191,10 +191,15 @@ async def _insert_rows(
 ) -> None:
     async with conn.cursor() as cur:
         await cur.executemany(
-            "INSERT INTO market_category (load_id, category, label)"
-            " VALUES (%(load_id)s, %(category)s, %(label)s)",
+            "INSERT INTO market_category (load_id, category, label, hs_prefixes)"
+            " VALUES (%(load_id)s, %(category)s, %(label)s, %(hs_prefixes)s)",
             [
-                {"load_id": load_id, "category": c.category, "label": c.label}
+                {
+                    "load_id": load_id,
+                    "category": c.category,
+                    "label": c.label,
+                    "hs_prefixes": list(c.hs_prefixes),
+                }
                 for c in market.categories
             ],
         )
@@ -691,17 +696,27 @@ def _landed_params(load_id: MarketLoadId, rate: LandedRate) -> dict[str, object]
 # columns, then turned into its domain record with keyword arguments.
 
 
+@dataclass(frozen=True)
+class _CategoryRow:
+    category: GoodsCategory
+    label: str
+    hs_prefixes: list[HsCode]
+
+
 async def read_market(conn: Connection, load_id: MarketLoadId) -> MarketSet:
     """The complete set of one load, sorted by key (landed rates by their
     line in the file). Its content hash is the stored one, never recomputed
     from this order."""
-    async with conn.cursor(row_factory=class_row(Category)) as cur:
+    async with conn.cursor(row_factory=class_row(_CategoryRow)) as cur:
         await cur.execute(
-            "SELECT category, label FROM market_category WHERE load_id = %(load_id)s"
-            " ORDER BY category",
+            "SELECT category, label, hs_prefixes FROM market_category"
+            " WHERE load_id = %(load_id)s ORDER BY category",
             {"load_id": load_id},
         )
-        categories = await cur.fetchall()
+        category_rows = await cur.fetchall()
+    categories: list[Category] = []
+    for row in category_rows:
+        categories.append(Category(row.category, row.label, tuple(row.hs_prefixes)))
     async with conn.cursor(row_factory=class_row(Country)) as cur:
         await cur.execute(
             "SELECT iso2, name, currency, status, status_note FROM market_country"

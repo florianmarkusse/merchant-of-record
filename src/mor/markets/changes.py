@@ -301,7 +301,11 @@ def _places(name: str, places: tuple[CountryCode | GroupCode, ...]) -> _Field:
 
 
 def _category_fields(row: Category) -> list[_Field]:
-    return [_f("category", row.category), _f("label", row.label)]
+    return [
+        _f("category", row.category),
+        _f("label", row.label),
+        _f("hs_prefixes", " ".join(row.hs_prefixes)),
+    ]
 
 
 def _country_fields(row: Country) -> list[_Field]:

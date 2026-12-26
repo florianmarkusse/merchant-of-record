@@ -6,7 +6,9 @@ for each of its SKUs.
     GET  /staff/products                          the list, per merchant
     GET  /staff/products/{product_id}             one product
     POST /staff/products/{product_id}/classify    {"hs_code", "shown"}
+    POST /staff/products/{product_id}/category    {"category", "seen"}
 
+The category follows from the code; a person may choose another, or go back to that.
 `shown` is what the person decided on: the code is refused if that changed since.
 Mounted outside prod only until staff sign-in exists, as the other staff pages; until
 then the actor is this page, not a person.
@@ -32,8 +34,10 @@ from html_builder import (
     input_,
     label,
     li,
+    option,
     p,
     section,
+    select,
     strong,
     table,
     tbody,
@@ -49,6 +53,11 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
+from mor.catalog.categories import (
+    CategoryChoice,
+    choices_in_force,
+    choose_category,
+)
 from mor.catalog.classifying import (
     ChangedSince,
     Classified,
@@ -62,6 +71,8 @@ from mor.catalog.defaults import Maker, catalog_defaults, makers_of
 from mor.catalog.needs import (
     Need,
     SellerFacts,
+    category_of,
+    category_of_code,
     customs_facts,
     needs_of,
     shared_skus,
@@ -70,7 +81,16 @@ from mor.catalog.records import Product, SuggestionSource, main_text
 from mor.catalog.store import merchant_of_product, products_of
 from mor.catalog.suggestions import Suggestion, suggestions_in_force
 from mor.db.connect import Connection, connect
-from mor.ids import ActorId, MakerId, MerchantSku, ProductId
+from mor.ids import (
+    ActorId,
+    GoodsCategory,
+    HsCode,
+    MakerId,
+    MerchantSku,
+    ProductId,
+)
+from mor.markets.records import Category
+from mor.markets.store import market_in_force
 from mor.merchants.classifications import (
     SkuClassification,
     classifications_in_force,
@@ -93,6 +113,12 @@ class ClassifyForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     shown: Annotated[str, Meta(pattern="^[0-9a-f]{64}$")]
 
 
+class CategoryForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    seen: Annotated[str, Meta(pattern="^[0-9]{1,9}$")]  # the newest choice shown
+    # Left out when empty (`read_form`): what the code gives.
+    category: Annotated[str, Meta(max_length=100)] = ""
+
+
 @dataclass(frozen=True, kw_only=True)
 class SellerCatalog:
     """A merchant's products and what we know of them."""
@@ -104,18 +130,30 @@ class SellerCatalog:
     codes: dict[ProductId, ProductClassification]
     sku_codes: dict[MerchantSku, SkuClassification]
     suggestions: dict[ProductId, list[Suggestion]]
+    choices: dict[ProductId, CategoryChoice]
 
 
-async def _catalog(conn: Connection, seller: Merchant) -> SellerCatalog:
+def _chosen(catalog: SellerCatalog, product: Product) -> GoodsCategory | None:
+    choice = catalog.choices.get(product.id)
+    return None if choice is None else choice.category
+
+
+async def _catalog(
+    conn: Connection, seller: Merchant, categories: tuple[Category, ...]
+) -> SellerCatalog:
     products = await products_of(conn, seller.id)
     sku_codes = await classifications_in_force(conn, seller.id)
+    codes: dict[MerchantSku, HsCode] = {}
+    for sku, classification in sku_codes.items():
+        codes[sku] = classification.hs_code
     return SellerCatalog(
         seller=seller,
         facts=SellerFacts(
             kyb_state=seller.kyb_state,
             has_ship_from=await ship_from_in_force(conn, seller.id) is not None,
             defaults=await catalog_defaults(conn, seller.id),
-            classified=sku_codes.keys(),
+            codes=codes,
+            categories=categories,
             shared=shared_skus(products),
         ),
         products=products,
@@ -123,7 +161,14 @@ async def _catalog(conn: Connection, seller: Merchant) -> SellerCatalog:
         codes=await product_codes_in_force(conn, seller.id),
         sku_codes=sku_codes,
         suggestions=await suggestions_in_force(conn, seller.id),
+        choices=await choices_in_force(conn, seller.id),
     )
+
+
+async def _categories(conn: Connection) -> tuple[Category, ...]:
+    """None before market data is loaded."""
+    market = await market_in_force(conn)
+    return () if market is None else market.categories
 
 
 def _need_text(need: Need) -> str:
@@ -133,7 +178,7 @@ def _need_text(need: Need) -> str:
         case Need.SHIP_FROM:
             return "a ship-from address"
         case Need.CATEGORY:
-            return "a category"
+            return "a category, as its HS code gives none"
         case Need.OFFERED_CATEGORY:
             return "a category we offer"
         case Need.WEIGHT:
@@ -189,8 +234,9 @@ def _address(product_id: ProductId) -> str:
 async def page(database_url: str, open_connection: Connect) -> Response:
     async with await connect(database_url, open_connection=open_connection) as conn:
         catalogs: list[SellerCatalog] = []
+        categories = await _categories(conn)
         for seller in await merchants(conn):
-            catalogs.append(await _catalog(conn, seller))
+            catalogs.append(await _catalog(conn, seller, categories))
     return HTMLResponse(render_list(catalogs).markup)
 
 
@@ -205,7 +251,9 @@ def _product_row(catalog: SellerCatalog, product: Product) -> Html:
     needs: set[Need] = set()
     ready = 0
     for variant in product.variants:
-        lacking = needs_of(catalog.facts, product.details, variant.details)
+        lacking = needs_of(
+            catalog.facts, product.details, variant.details, _chosen(catalog, product)
+        )
         if not lacking:
             ready += 1
         needs.update(lacking)
@@ -286,7 +334,7 @@ async def product_page(
             return Response("no such product", status_code=404)
         seller = await read_merchant(conn, merchant_id)
         assert seller is not None, "a product's merchant exists: a foreign key says so"
-        catalog = await _catalog(conn, seller)
+        catalog = await _catalog(conn, seller, await _categories(conn))
     for product in catalog.products:
         if product.id == product_id:
             note = request.query_params.get("note")
@@ -345,6 +393,42 @@ async def set_code(
             return _back(product_id, note)
 
 
+async def set_category(
+    request: Request, database_url: str, open_connection: Connect, now: datetime
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    product_id = parse_product_id(request.path_params["product_id"])
+    if product_id is None:
+        return Response("no such product", status_code=404)
+    sent = await read_form(request, CategoryForm)
+    if sent is None:
+        return Response("bad form", status_code=400)
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        if await merchant_of_product(conn, product_id) is None:
+            return Response("no such product", status_code=404)
+        chosen: GoodsCategory | None = None
+        for listed in await _categories(conn):
+            if str(listed.category) == sent.category:
+                chosen = listed.category
+        if sent.category and chosen is None:
+            return Response("no such category", status_code=400)
+        refused = await choose_category(
+            conn, product_id, chosen, int(sent.seen), PERSON, now
+        )
+    if refused is not None:
+        return _back(
+            product_id,
+            "not set: the category was changed since you opened the page, look again",
+        )
+    if chosen is None:
+        return _back(product_id, "the category is now what the HS code gives")
+    return _back(product_id, f"the category is now {chosen}")
+
+
 def _fact(name: str, value: Child) -> Html:
     return tr({}, th({}, name), td({}, value))
 
@@ -366,10 +450,6 @@ def _fact_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
         _fact("Material", evidence.material or "not given"),
         _fact("Merchant's own code", codes or "none"),
         _fact("Images", images if images else "none"),
-        _fact(
-            "Category",
-            "not given" if details.category is None else str(details.category),
-        ),
         _fact("In the shop", details.state.value),
     ]
 
@@ -442,6 +522,59 @@ def _form(
     )
 
 
+def _category_form(catalog: SellerCatalog, product: Product) -> Html:
+    """What the code gives, or the category a person chose over it."""
+    choice = catalog.choices.get(product.id)
+    chosen = _chosen(catalog, product)
+    code = catalog.codes.get(product.id)
+    given = "nothing before the code is set"
+    if code is not None:
+        found = category_of_code(catalog.facts.categories, code.hs_code)
+        given = "nothing for this code" if found is None else str(found)
+    options: list[Child] = [
+        option(
+            {"value": "", "selected": chosen is None}, f"As the HS code gives: {given}"
+        )
+    ]
+    listed: set[GoodsCategory] = set()
+    for category in catalog.facts.categories:
+        listed.add(category.category)
+        options.append(
+            option(
+                {
+                    "value": str(category.category),
+                    "selected": category.category == chosen,
+                },
+                category.label,
+            )
+        )
+    said: Child = None
+    if choice is not None and chosen is not None:
+        said = p(
+            {},
+            f"Chosen: {chosen}, since {nato_minute(choice.created_at)}, by"
+            f" {choice.actor_id}.",
+            None if chosen in listed else " Our market data no longer has it.",
+        )
+    return div(
+        {},
+        said,
+        form(
+            {"method": "post", "action": f"{_address(product.id)}/category"},
+            input_(
+                {
+                    "type": "hidden",
+                    "name": "seen",
+                    "value": "0" if choice is None else str(choice.number),
+                }
+            ),
+            label({}, "Category ", select({"name": "category"}, options)),
+            " ",
+            button({"type": "submit"}, "Set the category"),
+        ),
+    )
+
+
 def _variant_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
     rows: list[Child] = []
     for variant in product.variants:
@@ -454,6 +587,8 @@ def _variant_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
         code: SkuClassification | None = None
         if details.merchant_sku is not None:
             code = catalog.sku_codes.get(details.merchant_sku)
+        chosen = _chosen(catalog, product)
+        needs = needs_of(catalog.facts, product.details, details, chosen)
         rows.append(
             tr(
                 {},
@@ -465,7 +600,8 @@ def _variant_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
                 td({}, facts.origin_country or ""),
                 td({}, maker),
                 td({}, "" if code is None else code.hs_code),
-                td({}, _needs_text(needs_of(catalog.facts, product.details, details))),
+                td({}, str(category_of(catalog.facts, details, chosen) or "")),
+                td({}, _needs_text(needs)),
             )
         )
     return rows
@@ -495,6 +631,11 @@ def render_product(catalog: SellerCatalog, product: Product, note: str | None) -
         ),
         section(
             {},
+            h2({}, "Category"),
+            _category_form(catalog, product),
+        ),
+        section(
+            {},
             h2({}, "Variants"),
             _grid(
                 (
@@ -506,6 +647,7 @@ def render_product(catalog: SellerCatalog, product: Product, note: str | None) -
                     "Origin",
                     "Maker",
                     "HS code",
+                    "Category",
                     "Still needed",
                 ),
                 _variant_rows(catalog, product),

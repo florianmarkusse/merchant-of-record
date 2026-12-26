@@ -80,7 +80,7 @@ SCHEMA: Final = MappingProxyType[str, tuple[str, ...]](
             "status_note",
         ),
         "groups": ("group", "label", "kind", "members"),
-        "categories": ("category", "label", "hs_hint", "notes"),
+        "categories": ("category", "label", "hs_prefixes", "hs_hint", "notes"),
         "topics": ("topic", "group", "label", "description"),
         "facts": (
             "country",

@@ -305,13 +305,35 @@ def _choice[E: StrEnum](
 # --- files --------------------------------------------------------------------
 
 
+def _category_prefixes(
+    errors: list[SourceError], at: At
+) -> tuple[HsCode, ...] | Unparsed:
+    """Separated by spaces, in order; none where a code does not settle it."""
+    text = _text(errors, at, "hs_prefixes")
+    if isinstance(text, Unparsed):
+        return text
+    prefixes: list[HsCode] = []
+    for prefix in text.split():
+        if not _HS_PREFIX.fullmatch(prefix):
+            _fail(errors, at, f"hs_prefixes: {prefix!r} is not 2 to 10 digits")
+            return Unparsed()
+        prefixes.append(HsCode(prefix))
+    return tuple(sorted(prefixes))
+
+
 def _categories(text: str, errors: list[SourceError]) -> list[Category]:
     parsed: list[Category] = []
     for at in _rows("categories", text, errors):
         category = _required(errors, at, "category")
         label = _required(errors, at, "label")
-        if isinstance(category, str) and isinstance(label, str):
-            parsed.append(Category(GoodsCategory(category), label))
+        prefixes = _category_prefixes(errors, at)
+        if (
+            isinstance(category, Unparsed)
+            or isinstance(label, Unparsed)
+            or isinstance(prefixes, Unparsed)
+        ):
+            continue
+        parsed.append(Category(GoodsCategory(category), label, prefixes))
     return parsed
 
 
@@ -1122,10 +1144,15 @@ def _return_services(
 def _check_references(market: MarketSet, errors: list[SourceError]) -> None:
     """Every name a row uses exists in the set, and keys are unique."""
     categories: set[GoodsCategory] = set()
+    prefixes: set[HsCode] = set()
     for category in market.categories:
         if category.category in categories:
             errors.append(SourceError("categories", 0, f"{category.category} twice"))
         categories.add(category.category)
+        for prefix in category.hs_prefixes:
+            if prefix in prefixes:
+                errors.append(SourceError("categories", 0, f"HS {prefix} twice"))
+            prefixes.add(prefix)
     countries: set[CountryCode] = set()
     for country in market.countries:
         if country.iso2 in countries:

@@ -20,7 +20,6 @@ from mor.catalog.records import (
 from mor.db.connect import Connection
 from mor.ids import (
     CountryCode,
-    GoodsCategory,
     HsCode,
     LanguageCode,
     MakerId,
@@ -47,12 +46,12 @@ async def create_product(
     await conn.execute(
         """
         INSERT INTO product
-          (id, merchant_id, state, product_type, material, category,
+          (id, merchant_id, state, product_type, material,
            origin_country, weight_g, maker_id, option_names, image_urls,
            created_at, actor_kind, actor_id)
         VALUES
           (%(id)s, %(merchant)s, %(state)s, %(product_type)s, %(material)s,
-           %(category)s, %(origin)s, %(weight_g)s, %(maker)s, %(option_names)s,
+           %(origin)s, %(weight_g)s, %(maker)s, %(option_names)s,
            %(image_urls)s, %(now)s, %(actor_kind)s, %(actor_id)s)
         """,
         {
@@ -61,7 +60,6 @@ async def create_product(
             "state": details.state,
             "product_type": details.product_type,
             "material": details.material,
-            "category": details.category,
             "origin": details.origin_country,
             "weight_g": details.weight_g,
             "maker": details.maker_id,
@@ -154,7 +152,6 @@ class _ProductRow:
     state: ProductState
     product_type: str | None
     material: str | None
-    category: GoodsCategory | None
     origin_country: CountryCode | None
     weight_g: int | None
     maker_id: MakerId | None
@@ -190,7 +187,7 @@ async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product
     products = await fetch_all(
         conn,
         """
-        SELECT id, state, product_type, material, category, origin_country,
+        SELECT id, state, product_type, material, origin_country,
                weight_g, maker_id, option_names, image_urls
         FROM product WHERE merchant_id = %(merchant)s
         ORDER BY created_at DESC, id
@@ -253,7 +250,6 @@ async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product
                     texts=tuple(texts.get(product.id, [])),
                     product_type=product.product_type,
                     material=product.material,
-                    category=product.category,
                     origin_country=product.origin_country,
                     weight_g=product.weight_g,
                     maker_id=product.maker_id,

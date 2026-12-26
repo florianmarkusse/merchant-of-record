@@ -60,8 +60,8 @@ shop_connection     id, merchant_id, platform, shop_domain, state, capabilities,
                     UNIQUE (platform, shop_domain)
 product             id, merchant_id, connection_id (empty for one made by hand),
                     platform_product_id, version read, state, product_type, material,
-                    category, options, images, and its own origin_country, weight_g
-                    and maker_id
+                    options, images, and its own origin_country, weight_g and
+                    maker_id
 product_text        product_id, language, title, description
 variant             id, product_id, platform_variant_id, position, option values,
                     merchant_sku, price_minor, currency, weight_g, origin_country,
@@ -72,6 +72,8 @@ product_type_weight merchant_id, product_type, weight_g
 classification_suggestion
                     product_id, source, number, source_version, hs_code (empty when
                     the source has none any more), sureness_percent
+product_category_choice
+                    product_id, number, category (empty: as the code gives)
 product_classification
                     product_id, number, hs_code, and what it was decided from;
                     beside it the suggestions that were shown
@@ -116,6 +118,11 @@ merchant sees which of these is missing:
   weight per product type), each changeable per product. A variant's own value goes
   first, then its product's, then the shop's. They are kept per merchant, as its SKUs
   are, so two shops of one merchant share them.
+- **The category follows from our HS code**: `categories.csv` names the HS prefixes of
+  each category, and the longest one that fits decides, so nobody sets it for clothing.
+  Staff may choose another for a product, or go back to the code's. A choice stays when
+  the code changes. A code that settles no category (keycaps, lacquerware and wood have no
+  prefixes) needs that choice. API lines go on naming their own.
 - **A SKU left out or given twice is stored**, since a shop allows both, and is a thing
   the variant lacks. Twice counts over all the merchant's products, inactive ones too.
 - **A SKU given twice is told to both sides**, as only the merchant can mend it, in its

@@ -313,6 +313,9 @@ def make_app(
             request, url, open_connection, clock(), make_rng()
         )
 
+    async def staff_choose_category(request: Request) -> Response:
+        return await staff_products.set_category(request, url, open_connection, clock())
+
     async def staff_shipments_page(request: Request) -> Response:
         return await staff_shipments.page(request, url, open_connection, clock())
 
@@ -449,6 +452,11 @@ def make_app(
                 Route(
                     "/staff/products/{product_id}/classify",
                     staff_classify_product,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/products/{product_id}/category",
+                    staff_choose_category,
                     methods=["POST"],
                 ),
                 Route("/staff/shipments", staff_shipments_page, methods=["GET"]),

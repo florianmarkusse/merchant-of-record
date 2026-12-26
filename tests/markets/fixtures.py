@@ -32,7 +32,9 @@ def market_texts(
     """A small synthetic set: SG and TH open, DE in the EU and closed. A
     registration here is made up for the test, never real data."""
     return {
-        "categories": "category,label,hs_hint,notes\napparel,Apparel,,\n",
+        "categories": (
+            "category,label,hs_prefixes,hs_hint,notes\napparel,Apparel,62 61,,\n"
+        ),
         "countries": (
             "iso2,iso3,name,official_name,region,subregion,currency,"
             "market_status,status_note\n"
