@@ -28,7 +28,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
 
-from fuzz_check import replay
+from fuzz_check import replay, rounds
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -562,8 +562,16 @@ def test_every_bill_is_booked_once_and_each_difference_borne_by_one(
     hypothesis_profile: Profile,
 ) -> None:
     TALLY.clear()
-    replay.run_machine(
-        CarrierInvoiceFlow,
-        settings(max_examples=examples(hypothesis_profile, 30), deadline=None),
+    machine_settings = settings(deadline=None)
+
+    def one_round(each: rounds.Round) -> None:
+        replay.run_machine(CarrierInvoiceFlow, machine_settings, each=each)
+
+    rounds.run(
+        "carrier-invoice-flow",
+        MILESTONES,
+        TALLY,
+        one_round,
+        examples=examples(hypothesis_profile, 30),
+        reach_dir=reach.REACH_DIR,
     )
-    reach.finish("carrier-invoice-flow", MILESTONES, TALLY)

@@ -813,12 +813,13 @@ reaches the deep ones. Depth comes from structure, not search:
 - Swarm testing stays on (Hypothesis's `FeatureFlags`): runs differ in
   kind, not only in order.
 
-Reach is measured and has a floor (`tests/flow/reach.py`): a machine
-lists its milestones (fact types in the outbox before the final drain,
-plus what its actions met) and writes a reach table to
-`.hypothesis/reach/`, which the soak appends to its log. With 500 runs or
-more, a milestone reached by fewer than 1 run in 200 fails the test, so a
-drop in reach alerts like a bug.
+Reach is measured (`tests/flow/reach.py`): a machine lists its milestones
+(fact types in the outbox before the final drain, plus what its actions
+met) and writes a reach table to `.hypothesis/reach/`, which the soak
+appends to its log. Serial machines run in rounds (`fuzz_check.rounds`)
+until every milestone was reached 100 times or `most_examples` have run,
+and a milestone still short fails the target so a drop in reach alerts
+like a bug.
 
 `hypothesis.target()` is not used: one score makes each run climb toward
 whatever it finds first and starves the rest, and one label per milestone

@@ -112,8 +112,9 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   fuzzer's query that joins several tables orders by a unique key of each
   (`tests/row_order/test_row_order.py`).
 - A state machine fuzzer lists its milestones and records its reach
-  (`tests/flow/reach.py`); the soak fails a milestone reached by fewer than
-  1 run in 200. Depth comes from structure (machines split by stage, a deep
+  (`tests/flow/reach.py`), and runs in rounds (`fuzz_check.rounds`): the soak
+  adds rounds until every milestone was reached 100 times or `most_examples`
+  have run, and fails any milestone still short. Depth comes from structure (machines split by stage, a deep
   start, per-run fault plans, preconditioned rules), not from
   `hypothesis.target` (`docs/design-architecture.md` §10). Reach is in
   `.hypothesis/reach/`; judge a rare milestone on over 100 runs. A new rule can
