@@ -205,7 +205,7 @@ ledger accounts, not flags.
 | Checks | Beneficiary validation, status per transfer | More of it on us |
 | Cost | Fee per payout plus FX margin | Cheaper at scale |
 
-**Our own bank for v1**: weekly batched USD SWIFT
+**Our own bank for v1**: monthly batched USD SWIFT
 wires from our entity to each merchant's VN bank, with the instruction
 file generated from the ledger by a `bank_file` rail module.
 
@@ -215,12 +215,13 @@ file generated from the ledger by a `bank_file` rail module.
   statement or self-billed invoice. Early volume is low, so uploading
   files by hand is acceptable, and the build cost is minimal.
 - **Costs to manage**: fees are flat per wire, so payouts are batched
-  (weekly, with a minimum amount). Middle banks may deduct fees; OUR (we
+  (monthly, with a minimum amount that follows from
+  the bank's fees). Middle banks may deduct fees; OUR (we
   pay all fees) or SHA (shared) is to be decided. The wire takes 1–3
   days, and returned wires need a manual process (returned → reversing
   ledger entry → merchant notified).
-- **Risk controls for physical goods**: payout eligibility starts N days
-  after delivery (`design-architecture.md` §9), and a rolling reserve is
+- **Risk controls for physical goods**: payout eligibility starts 30 days
+  after delivery, or later with a longer return window (`design-architecture.md` §9), and a rolling reserve is
   kept as a ledger account.
 - **Later**: a provider rail (Wise, Airwallex, Payoneer, or Xendit/2C2P
   if they reach VN) behind the same port, for many small merchants or for

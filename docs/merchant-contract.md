@@ -36,7 +36,7 @@ named behind each term; a decision that changes one of them changes this page to
 | 12 | Lost by the carrier: we bear the refund, the merchant keeps its price, and any claim on the carrier is ours | `design-refunds.md` §4 |
 | 13 | Undeliverable, returned or destroyed: as 9, unless it was the carrier's fault, then as 12 | `design-refunds.md` §4 |
 | 14 | We keep our margin and the payment fee on a refund, except where we bear it | `design-refunds.md` §4 |
-| 15 | A withdrawal inside the legal window is approved without asking the merchant. A defect claim is decided by the merchant or by us | `design-refunds.md` §8 |
+| 15 | A withdrawal inside the legal window is approved without asking the merchant. The merchant has 3 days to answer a defect claim; after that we decide it | `design-refunds.md` §8 |
 | 16 | The merchant chooses per buyer country whether the buyer keeps the item or returns it to an address. Where no carrier can return it, or nothing is set, the buyer keeps it | `design-refunds.md` §8 |
 | 17 | The buyer is refunded once the return is delivered, or 14 days after asking if the carrier has it by then; so sometimes before the merchant has the item | `design-refunds.md` §8 |
 
@@ -51,11 +51,14 @@ named behind each term; a decision that changes one of them changes this page to
 
 | # | Term | From |
 |---|---|---|
-| 20 | Money is released after delivery plus a delay, at least the buyer's return window, and not while a return or dispute is open | `design-architecture.md` §9 |
+| 20 | We pay out once a month. An order's money is released 30 days after delivery, or at the end of the buyer's return window if that is later, and not while a return or dispute is open | `design-architecture.md` §9 |
 | 21 | We pay out only money that reached our bank | `design-payments.md` §7 |
 | 22 | Deductions come off the balance, which may go negative; the merchant then owes us the rest | `design-refunds.md` §4 |
 | 23 | What the merchant bears is converted at the rate of the buyer's quote, never a later one. Currency moves are ours | `design-refunds.md` §5, `design-carrier-invoices.md` §5 |
 | 24 | A deduction can be decided again; the old one is then reversed in full | `design-carrier-invoices.md` §6 |
+| 25 | We hold back a rolling reserve of 0 to 10%, set per merchant by its risk | this page |
+| 26 | A merchant has 14 days to object to a deduction, and we decide within 7 days of the objection | this page |
+| 27 | A negative balance is taken from the merchant's next sales first. Otherwise, when we choose to, we send an invoice or notice to pay, and in the last resort hand it to debt collection | this page |
 
 ## 2. Recommended by our research, not decided
 
@@ -64,7 +67,7 @@ The full list and its reasons are in
 
 - the merchant's warranties on product safety, labels and the data it sends;
 - its indemnity, and product liability insurance that names us;
-- a rolling reserve (5 to 10% for 90 to 180 days) and a right of set-off;
+- a right of set-off;
 - help with recalls, and an answer within 5 business days when asked who made an item;
 - our right to refuse or withdraw a product;
 - a cap on our own liability;
@@ -74,11 +77,15 @@ The full list and its reasons are in
 
 For us to decide:
 
-- the payout delay, the reserve, and a minimum payout;
-- how long a merchant has to object to a deduction, and who decides then;
-- when a negative balance must be paid, and what happens when a merchant leaves with
-  returns and disputes still to come;
-- how long a merchant has to answer a defect claim before we decide it.
+- how long the reserve is held: as long as a chargeback can still come in the worst
+  case, which each PSP and card network has to tell us. Our research says roughly 120
+  days; Xendit names up to 540 for some reasons;
+- the minimum payout: it follows from what the bank charges per transfer and for
+  exchange, so it waits for the bank;
+- what happens to the balance and the reserve when a merchant leaves with returns and
+  disputes still to come;
+- when a merchant's 14 days start: when the deduction is made, or when it is on the
+  monthly statement.
 
 For counsel and advisers:
 

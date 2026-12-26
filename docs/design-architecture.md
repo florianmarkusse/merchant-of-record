@@ -703,9 +703,10 @@ withdrawal sends `shipment_delivered` again and so schedules a check of its
 own, unless the second delivery is heard of before the withdrawal: then the
 status never changes, no fact is sent, and only the return window moves
 (`design-shipments.md` §7). So a check that finds the delay not passed schedules
-the next one for when it will have. The delay is at least the order's return
-window, so that money is
-rarely paid out and then refunded; its length is not decided. The payout run
+the next one for when it will have. The delay is 30 days, or the order's return
+window if that is longer, so that money is rarely paid out and then refunded.
+Payouts run once a month, less a rolling reserve of 0 to 10% set per merchant
+(`merchant-contract.md`). The payout run
 locks the merchant, reads the balance from the ledger, and writes the
 payout and its entry in one transaction.
 

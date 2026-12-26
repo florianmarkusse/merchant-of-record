@@ -196,7 +196,8 @@ requested ─▶ approved ─▶ label_issued ─▶ in_transit ─▶ received
 - **A withdrawal inside the window is approved by itself**, decided under the
   shipment's lock against `return_window_ends_at`. It may come before delivery.
   A defect claim is approved or refused, with a reason, by the merchant through the
-  API or by staff.
+  API. After 3 days without an answer (`return_answer_due`) it is for staff, and the
+  merchant can no longer decide it. Staff may decide earlier for a merchant who asks.
 - **The label** is a second `shipment` of the order (`sequence` 1 and up) on the
   same booking and tracking code, from the buyer to the return address, naming the
   original export declaration. We held nothing for it, so its bill is a difference
