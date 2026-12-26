@@ -48,6 +48,7 @@ from mor.messaging.worker import drain_once, find_candidates, run_one
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payments.attempts import Attempt, session_attempts
+from mor.payments.transitions import AttemptState
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.accounts import add_route, create_psp_account
 from mor.psp.port import (
@@ -150,6 +151,7 @@ async def make_shop(
             wiring.settlement_mode,
             NOW,
             rng,
+            partial_refunds=wiring.partial_refunds,
         )
         await add_route(conn, account.id, None, None, NOW, ACTOR, NOW, rng)
     pushes = wiring.status_mode != StatusMode.POLL
@@ -188,8 +190,9 @@ async def quoted_session(
     after_payment: AfterPayment = AfterPayment.OUR_PAGE,
     buyer: dict[str, str] = SG_ADDRESS,
     service: ServiceCode | None = None,
+    line_count: int = 1,
 ) -> QuotedSession:
-    """A session quoted for a Singapore address (`buyer`'s form fields):
+    """A session of alike lines, quoted for a Singapore address (`buyer`'s form fields):
     its id and the key of `service`'s option, or of the cheapest."""
     async with await connect(url) as conn:
         async with transaction(conn):
@@ -200,7 +203,7 @@ async def quoted_session(
                 conn,
                 merchant_id,
                 SessionDraft(
-                    lines=(line(price, classification_id),),
+                    lines=(line(price, classification_id),) * line_count,
                     parcel=PARCEL,
                     merchant_reference="order-1",
                     return_url="https://shop.example/thanks",
@@ -258,6 +261,7 @@ async def with_setup(
     price: Money = SGD_PRICE,
     after_payment: AfterPayment = AfterPayment.OUR_PAGE,
     buyer: dict[str, str] = SG_ADDRESS,
+    line_count: int = 1,
 ) -> None:
     rng = random.Random(1)
     clock = [NOW]
@@ -265,7 +269,14 @@ async def with_setup(
     try:
         shop = await make_shop(url, wired.control, wiring, rng)
         quoted = await quoted_session(
-            url, shop.merchant_id, price, rng, NOW, after_payment, buyer
+            url,
+            shop.merchant_id,
+            price,
+            rng,
+            NOW,
+            after_payment,
+            buyer,
+            line_count=line_count,
         )
         await body(
             Setup(
@@ -325,6 +336,21 @@ async def release(setup: Setup, attempt: Attempt, outcome: str) -> None:
         json={"outcome": outcome},
     )
     assert response.status_code == 200, response.text
+
+
+async def pay_after_a_decline(setup: Setup) -> None:
+    """The first attempt, declined, is wanted again at the PSP and paid: what a PSP
+    does that lets a buyer retry behind our back."""
+    declined = (await attempts_of(setup))[0]
+    assert declined.state == AttemptState.DECLINED
+    async with await connect(setup.url) as conn, transaction(conn):
+        await conn.execute(
+            "UPDATE fake_vendor.psp_fake_payment SET status = 'requires_action'"
+            " WHERE id = %(id)s",
+            {"id": declined.provider_payment_id},
+        )
+    await release(setup, declined, "paid")
+    await drain(setup)
 
 
 def words(page: str) -> str:

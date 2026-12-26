@@ -85,6 +85,8 @@ ENDED_OTHERWISE = (
     AttemptState.EXPIRED,
     AttemptState.CANCELLED,
     AttemptState.NEEDS_PERSON,
+    # Its money is booked; its line is from step 3 of plan-refunds-disputes.md on.
+    AttemptState.CAPTURED_AGAIN,
 )
 
 

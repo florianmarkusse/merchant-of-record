@@ -63,6 +63,7 @@ RANK = {
     AttemptState.EXPIRED: 3,
     AttemptState.CANCELLED: 3,
     AttemptState.NEEDS_PERSON: 4,
+    AttemptState.CAPTURED_AGAIN: 4,
 }
 
 

@@ -39,7 +39,7 @@ inquiry ─▶ needs_response ─▶ under_review ─▶ won | lost
   debit come apart: the state follows the status events, the ledger follows
   `funds_taken` and `funds_returned`, each once by the PSP's event id.
 - Our clock never closes one. The deadline is shown and sorts the staff list.
-- Opening takes the attempt's lock, as asking a refund does. A refund already on its
+- Opening takes the attempt's lock, as asking a refund does after the order's. A refund already on its
   way when a dispute opens goes on, and is shown beside it: money returned twice is
   for a person, and evidence that wins the dispute.
 

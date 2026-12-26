@@ -8,9 +8,9 @@
         a settlement report or page becomes its batch and lines
         (mor.settlement.store, docs/design-payments.md §7); an event or notice
         whose reference names no payment of the account is a
-        psp_event_unmatched row for a person, once by the PSP's event id, and
-        so is every one about a refund: we make none yet
-        (docs/plan-refunds-disputes.md, step 2)
+        psp_event_unmatched row for a person, once by the PSP's event id
+        A refund's news goes the same way: refund_events_wanted, and one
+        refund_event_received each (mor.refunds)
     payment_event_apply (per attempt): the event once, by the PSP's id,
         through the transition table
 
@@ -31,7 +31,6 @@ from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection
 from mor.ids import (
     ActorId,
-    PaymentAttemptId,
     PspAccountId,
     PspEventId,
     PspInboxId,
@@ -41,6 +40,8 @@ from mor.messaging.facts import (
     PaymentEventsWantedV1,
     PspEventReceivedV1,
     PspInboxStoredV1,
+    RefundEventReceivedV1,
+    RefundEventsWantedV1,
 )
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
@@ -53,7 +54,9 @@ from mor.psp.port import (
     InboundMode,
     RefundEvent,
     RefundNotice,
+    ThinNotice,
 )
+from mor.refunds.store import refund_of_account
 from mor.settlement.store import record_document
 from mor.vendor_failures import UndecodableBody
 from mor.vendor_inbox import (
@@ -166,11 +169,23 @@ async def decode_inbox(
         notice = registry.decode_thin_webhook(account, body)
         if isinstance(notice, UndecodableBody):
             raise UndecodableInbox(UndecodableKind.PSP_NOTICE, inbox_id, notice.detail)
-        attempt_id: PaymentAttemptId | None = None
-        if not isinstance(notice, RefundNotice):
-            attempt_id = await attempt_of_account(conn, account_id, notice.reference)
-        if attempt_id is None:
-            await _unmatched(
+        wanted: PaymentEventsWantedV1 | RefundEventsWantedV1 | None = None
+        match notice:
+            case RefundNotice():
+                refund_id = await refund_of_account(conn, account_id, notice.reference)
+                if refund_id is not None:
+                    wanted = RefundEventsWantedV1(
+                        refund_id=refund_id,
+                        provider_refund_id=notice.provider_refund_id,
+                    )
+            case ThinNotice():
+                attempt_id = await attempt_of_account(
+                    conn, account_id, notice.reference
+                )
+                if attempt_id is not None:
+                    wanted = PaymentEventsWantedV1(payment_attempt_id=attempt_id)
+        if wanted is None:
+            await record_unmatched(
                 conn,
                 account_id,
                 notice.vendor_event_id,
@@ -179,13 +194,7 @@ async def decode_inbox(
                 now,
             )
             return Applied()
-        await append_fact(
-            conn,
-            PaymentEventsWantedV1(payment_attempt_id=attempt_id),
-            DECODER,
-            now,
-            rng,
-        )
+        await append_fact(conn, wanted, DECODER, now, rng)
         return Applied()
 
     events = registry.decode_events(account, body)
@@ -193,13 +202,38 @@ async def decode_inbox(
         raise UndecodableInbox(UndecodableKind.PSP_EVENTS, inbox_id, events.detail)
     for event in events:
         if isinstance(event, RefundEvent):
-            await _unmatched(
-                conn, account_id, event.vendor_event_id, event.reference, inbox_id, now
+            refund_id = await refund_of_account(conn, account_id, event.reference)
+            if refund_id is None:
+                await record_unmatched(
+                    conn,
+                    account_id,
+                    event.vendor_event_id,
+                    event.reference,
+                    inbox_id,
+                    now,
+                )
+                continue
+            await append_fact(
+                conn,
+                RefundEventReceivedV1(
+                    refund_id=refund_id,
+                    vendor_event_id=event.vendor_event_id,
+                    provider_refund_id=event.provider_refund_id,
+                    kind=event.kind,
+                    amount_minor=event.amount.amount_minor,
+                    currency=event.amount.currency.value,
+                    failure=event.failure,
+                    occurred_at=event.occurred_at,
+                    inbox_id=inbox_id,
+                ),
+                DECODER,
+                now,
+                rng,
             )
             continue
         attempt_id = await attempt_of_account(conn, account_id, event.reference)
         if attempt_id is None:
-            await _unmatched(
+            await record_unmatched(
                 conn, account_id, event.vendor_event_id, event.reference, inbox_id, now
             )
             continue
@@ -222,7 +256,7 @@ async def decode_inbox(
     return Applied()
 
 
-async def _unmatched(
+async def record_unmatched(
     conn: Connection,
     account_id: PspAccountId,
     vendor_event_id: PspEventId,
@@ -230,8 +264,8 @@ async def _unmatched(
     inbox_id: PspInboxId,
     now: datetime,
 ) -> None:
-    """An event naming no payment or refund of ours, once by its id: the same
-    event in a later page or a resent webhook adds nothing."""
+    """An event about no payment of ours and no refund we asked for, once by
+    its id: the same event in a later page or a resent webhook adds nothing."""
     await conn.execute(
         """
         INSERT INTO psp_event_unmatched

@@ -59,6 +59,7 @@ from tests.payments.support import (
     drain,
     drain_all_but_invoices,
     line,
+    pay_after_a_decline,
     pay_on_page,
     quoted_session,
     release,
@@ -191,6 +192,8 @@ async def _checkout_pages(setup: Setup) -> list[PageState]:
     await release(paying, (await attempts_of(paying))[-1], "declined")
     await drain(paying)
     pages.append(await _checkout(paying, "declined", "Your payment was declined."))
+    await pay_after_a_decline(paying)
+    pages.append(await _checkout(paying, "paid after its end", "refunding it in full"))
     return pages
 
 

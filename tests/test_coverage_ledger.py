@@ -104,6 +104,18 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
     }
 )
 
+# Step 5 of docs/plan-refunds-disputes.md adds the refunds' fuzzers, and this list
+# goes; until then tests/refunds/ covers these alone.
+UNFUZZED = (
+    "refunds/flow.py::complete_poll",
+    "refunds/requests.py::_insert_refund",
+    "refunds/requests.py::request_refund",
+    "refunds/requests.py::refund_second_capture",
+    "refunds/requests.py::try_again",
+    "refunds/store.py::settle_try",
+    "refunds/store.py::apply_news",
+)
+
 HTTP_DELEGATES = "HTTP handler delegating to fuzzed flow, tested via web tests"
 
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
@@ -161,6 +173,7 @@ def test_every_flow_is_fuzzed_or_exempt() -> None:
         flow_calls=FLOW_CALLS,
         fuzzed=FUZZED,
         no_fuzzer_needed=NO_FUZZER_NEEDED,
+        unfuzzed=UNFUZZED,
         exclude_modules=EXCLUDE_MODULES,
         extra_fuzzer_marks=("run_concurrently",),
     )

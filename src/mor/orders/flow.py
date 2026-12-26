@@ -37,7 +37,7 @@ from mor.payments.transitions import AttemptState
 ACTOR = Actor(ActorKind.SYSTEM, ActorId("order_create"))
 
 
-async def _carrier(
+async def service_carrier(
     conn: Connection, load_id: MarketLoadId, service: ServiceCode
 ) -> CarrierCode:
     carrier = await one_value(
@@ -107,7 +107,7 @@ async def create_order(
         session.merchant_id,
         attempt.psp_account_id,
         address.country,
-        await _carrier(conn, quote.load_id, option.service),
+        await service_carrier(conn, quote.load_id, option.service),
         now,
         ACTOR,
         now,

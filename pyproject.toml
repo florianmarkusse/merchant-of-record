@@ -178,6 +178,8 @@ locked-row-made-by-its-lock = [
     "src/mor/orders/store.py::lock_order",
     "src/mor/payments/attempts.py::lock_attempt",
     "src/mor/payments/attempts.py::record_payment",
+    "src/mor/refunds/store.py::lock_refund",
+    "src/mor/refunds/store.py::set_state",
 ]
 # The test hands in a wrong type on purpose: the runtime check is what it tests.
 inline-suppression = [

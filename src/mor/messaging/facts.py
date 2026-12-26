@@ -41,14 +41,16 @@ from mor.ids import (
     PspEventId,
     PspInboxId,
     PspPaymentId,
+    PspRefundId,
     QuoteId,
+    RefundId,
     SettlementLineId,
     SettlementPayoutId,
     ShipmentId,
     ShippingPriceLookupId,
     TrackingNumber,
 )
-from mor.psp.port import PspEventKind
+from mor.psp.port import PspEventKind, RefundEventKind
 from mor.shipments.records import ShipmentFailure
 
 
@@ -67,6 +69,7 @@ class AggregateType(StrEnum):
     BANK_ACCOUNT = "bank_account"
     SHIPMENT = "shipment"
     CARRIER_ACCOUNT = "carrier_account"
+    REFUND = "refund"
 
 
 class MessageType(StrEnum):
@@ -133,6 +136,15 @@ class MessageType(StrEnum):
     CARRIER_INVOICE_INBOX_STORED = "carrier_invoice_inbox_stored"
     CARRIER_INVOICE_LINE_RECEIVED = "carrier_invoice_line_received"
     CARRIER_INVOICE_LINE_MATCHED = "carrier_invoice_line_matched"
+    PAYMENT_CAPTURED_AGAIN = "payment_captured_again"
+    REFUND_REQUESTED = "refund_requested"
+    REFUND_RETRIED = "refund_retried"
+    REFUND_EVENT_RECEIVED = "refund_event_received"
+    REFUND_EVENTS_WANTED = "refund_events_wanted"
+    REFUND_POLL_DUE = "refund_poll_due"
+    REFUND_SUCCEEDED = "refund_succeeded"
+    REFUND_FAILED = "refund_failed"
+    REFUND_NEEDS_PERSON = "refund_needs_person"
 
 
 type AggregateId = (
@@ -148,6 +160,7 @@ type AggregateId = (
     | BankAccountId
     | ShipmentId
     | CarrierAccountId
+    | RefundId
 )
 
 
@@ -815,6 +828,113 @@ class CarrierInvoiceLineMatchedV1(
     carrier_invoice_line_id: CarrierInvoiceLineId
 
 
+class PaymentCapturedAgainV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The PSP took the buyer's money where no order comes of it: on an attempt that
+    had ended, or beside the session's own capture. It is refunded in full
+    (docs/design-refunds.md §5)."""
+
+    message_type: ClassVar[MessageType] = MessageType.PAYMENT_CAPTURED_AGAIN
+    schema_version: ClassVar[int] = 1
+
+    payment_attempt_id: PaymentAttemptId
+    checkout_session_id: CheckoutSessionId
+
+
+class RefundRequestedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A buyer is owed this much back: ask the PSP."""
+
+    message_type: ClassVar[MessageType] = MessageType.REFUND_REQUESTED
+    schema_version: ClassVar[int] = 1
+
+    refund_id: RefundId
+    payment_attempt_id: PaymentAttemptId
+
+
+class RefundRetriedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The newest try is to be sent: a person tried again, or the earlier try that
+    had made it needless failed."""
+
+    message_type: ClassVar[MessageType] = MessageType.REFUND_RETRIED
+    schema_version: ClassVar[int] = 1
+
+    refund_id: RefundId
+    payment_attempt_id: PaymentAttemptId
+
+
+class RefundEventReceivedV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
+    """One PSP event about a refund, decoded from stored bytes. The amount is
+    ours, converted from the PSP's units."""
+
+    message_type: ClassVar[MessageType] = MessageType.REFUND_EVENT_RECEIVED
+    schema_version: ClassVar[int] = 1
+
+    refund_id: RefundId
+    vendor_event_id: PspEventId
+    provider_refund_id: PspRefundId
+    kind: RefundEventKind
+    amount_minor: int
+    currency: str
+    failure: str | None
+    occurred_at: datetime
+    inbox_id: PspInboxId
+
+
+class RefundEventsWantedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A thin webhook said the refund has news, without saying what."""
+
+    message_type: ClassVar[MessageType] = MessageType.REFUND_EVENTS_WANTED
+    schema_version: ClassVar[int] = 1
+
+    refund_id: RefundId
+    provider_refund_id: PspRefundId
+
+
+class RefundPollDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Scheduled: a poll account's turn to say how a pending refund stands."""
+
+    message_type: ClassVar[MessageType] = MessageType.REFUND_POLL_DUE
+    schema_version: ClassVar[int] = 1
+
+    refund_id: RefundId
+    provider_refund_id: PspRefundId
+
+
+class RefundSucceededV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The PSP paid the buyer. The money can still come back, days later."""
+
+    message_type: ClassVar[MessageType] = MessageType.REFUND_SUCCEEDED
+    schema_version: ClassVar[int] = 1
+
+    refund_id: RefundId
+    payment_attempt_id: PaymentAttemptId
+
+
+class RefundFailedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The PSP refused or failed the refund, or its money came back: the buyer is
+    still owed it, and a person tries again."""
+
+    message_type: ClassVar[MessageType] = MessageType.REFUND_FAILED
+    schema_version: ClassVar[int] = 1
+
+    refund_id: RefundId
+    payment_attempt_id: PaymentAttemptId
+    detail: str
+
+
+class RefundNeedsPersonV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The PSP's answer was lost and it shows no refund, or what it says does not
+    fit: a person looks there, then tries again."""
+
+    message_type: ClassVar[MessageType] = MessageType.REFUND_NEEDS_PERSON
+    schema_version: ClassVar[int] = 1
+
+    refund_id: RefundId
+    payment_attempt_id: PaymentAttemptId
+    detail: str
+
+
 type Fact = (
     ProbeStartedV1
     | ProbeEchoedV1
@@ -877,6 +997,15 @@ type Fact = (
     | CarrierInvoiceInboxStoredV1
     | CarrierInvoiceLineReceivedV1
     | CarrierInvoiceLineMatchedV1
+    | PaymentCapturedAgainV1
+    | RefundRequestedV1
+    | RefundRetriedV1
+    | RefundEventReceivedV1
+    | RefundEventsWantedV1
+    | RefundPollDueV1
+    | RefundSucceededV1
+    | RefundFailedV1
+    | RefundNeedsPersonV1
 )
 
 
@@ -927,6 +1056,7 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | PaymentPollDueV1(payment_attempt_id=attempt_id)
             | PaymentEventsWantedV1(payment_attempt_id=attempt_id)
             | PspEventReceivedV1(payment_attempt_id=attempt_id)
+            | PaymentCapturedAgainV1(payment_attempt_id=attempt_id)
         ):
             return Aggregate(AggregateType.PAYMENT_ATTEMPT, attempt_id)
         case (
@@ -934,6 +1064,17 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | PspSettlementDueV1(psp_account_id=account_id)
         ):
             return Aggregate(AggregateType.PSP_ACCOUNT, account_id)
+        case (
+            RefundRequestedV1(refund_id=refund_id)
+            | RefundRetriedV1(refund_id=refund_id)
+            | RefundEventReceivedV1(refund_id=refund_id)
+            | RefundEventsWantedV1(refund_id=refund_id)
+            | RefundPollDueV1(refund_id=refund_id)
+            | RefundSucceededV1(refund_id=refund_id)
+            | RefundFailedV1(refund_id=refund_id)
+            | RefundNeedsPersonV1(refund_id=refund_id)
+        ):
+            return Aggregate(AggregateType.REFUND, refund_id)
         case SettlementLineReceivedV1(settlement_line_id=line_id):
             return Aggregate(AggregateType.SETTLEMENT_LINE, line_id)
         case SettlementPayoutReportedV1(settlement_payout_id=payout_id):
@@ -1111,6 +1252,24 @@ def decode(
             decoded = decode_payload(payload, CarrierInvoiceLineReceivedV1)
         case MessageType.CARRIER_INVOICE_LINE_MATCHED:
             decoded = decode_payload(payload, CarrierInvoiceLineMatchedV1)
+        case MessageType.PAYMENT_CAPTURED_AGAIN:
+            decoded = decode_payload(payload, PaymentCapturedAgainV1)
+        case MessageType.REFUND_REQUESTED:
+            decoded = decode_payload(payload, RefundRequestedV1)
+        case MessageType.REFUND_RETRIED:
+            decoded = decode_payload(payload, RefundRetriedV1)
+        case MessageType.REFUND_EVENT_RECEIVED:
+            decoded = decode_payload(payload, RefundEventReceivedV1)
+        case MessageType.REFUND_EVENTS_WANTED:
+            decoded = decode_payload(payload, RefundEventsWantedV1)
+        case MessageType.REFUND_POLL_DUE:
+            decoded = decode_payload(payload, RefundPollDueV1)
+        case MessageType.REFUND_SUCCEEDED:
+            decoded = decode_payload(payload, RefundSucceededV1)
+        case MessageType.REFUND_FAILED:
+            decoded = decode_payload(payload, RefundFailedV1)
+        case MessageType.REFUND_NEEDS_PERSON:
+            decoded = decode_payload(payload, RefundNeedsPersonV1)
     if isinstance(decoded, str):
         return UndecodableFact(
             message_type=message_type,

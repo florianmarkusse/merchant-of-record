@@ -41,6 +41,10 @@ class ConsumerName(StrEnum):
     CARRIER_POLL = "carrier_poll"
     CARRIER_INVOICE_DECODE = "carrier_invoice_decode"
     CARRIER_INVOICE_LINE_MATCH = "carrier_invoice_line_match"
+    REFUND_SECOND_CAPTURE = "refund_second_capture"
+    PSP_REFUND_CREATE = "psp_refund_create"
+    PSP_REFUND_POLL = "psp_refund_poll"
+    REFUND_EVENT_APPLY = "refund_event_apply"
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
@@ -69,6 +73,8 @@ type LocalConsumer = Literal[
     ConsumerName.SHIPMENT_TRACKING_START,
     ConsumerName.CARRIER_INVOICE_DECODE,
     ConsumerName.CARRIER_INVOICE_LINE_MATCH,
+    ConsumerName.REFUND_SECOND_CAPTURE,
+    ConsumerName.REFUND_EVENT_APPLY,
 ]
 type EffectConsumer = Literal[
     ConsumerName.DUTY_RATE_ASK,
@@ -82,6 +88,8 @@ type EffectConsumer = Literal[
     ConsumerName.BANK_STATEMENT_FETCH,
     ConsumerName.CARRIER_BOOK,
     ConsumerName.CARRIER_POLL,
+    ConsumerName.PSP_REFUND_CREATE,
+    ConsumerName.PSP_REFUND_POLL,
 ]
 
 
@@ -168,6 +176,18 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             )
         case MessageType.PAYMENT_NEEDS_PERSON:
             return (ConsumerName.SETTLEMENT_LINE_BOOK,)
+        # Money taken that makes no order goes back (docs/design-refunds.md §5).
+        case MessageType.PAYMENT_CAPTURED_AGAIN:
+            return (
+                ConsumerName.REFUND_SECOND_CAPTURE,
+                ConsumerName.SETTLEMENT_LINE_BOOK,
+            )
+        case MessageType.REFUND_REQUESTED | MessageType.REFUND_RETRIED:
+            return (ConsumerName.PSP_REFUND_CREATE,)
+        case MessageType.REFUND_POLL_DUE | MessageType.REFUND_EVENTS_WANTED:
+            return (ConsumerName.PSP_REFUND_POLL,)
+        case MessageType.REFUND_EVENT_RECEIVED:
+            return (ConsumerName.REFUND_EVENT_APPLY,)
         case MessageType.PSP_SETTLEMENT_DUE:
             return (ConsumerName.PSP_SETTLEMENT_FETCH,)
         # A line and its payout arrive in any order; each runs the payout's
@@ -245,6 +265,11 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             | MessageType.SHIPMENT_LOST
             # A record for now: the merchant's statement consumes it.
             | MessageType.CARRIER_INVOICE_LINE_MATCHED
+            # Records for now: a person reads the failed and stuck ones, merchant
+            # webhooks and emails consume the rest.
+            | MessageType.REFUND_SUCCEEDED
+            | MessageType.REFUND_FAILED
+            | MessageType.REFUND_NEEDS_PERSON
         ):
             return ()
 
@@ -275,6 +300,8 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.SHIPMENT_TRACKING_START
             | ConsumerName.CARRIER_INVOICE_DECODE
             | ConsumerName.CARRIER_INVOICE_LINE_MATCH
+            | ConsumerName.REFUND_SECOND_CAPTURE
+            | ConsumerName.REFUND_EVENT_APPLY
         ):
             return Local(consumer)
         case (
@@ -289,5 +316,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.BANK_STATEMENT_FETCH
             | ConsumerName.CARRIER_BOOK
             | ConsumerName.CARRIER_POLL
+            | ConsumerName.PSP_REFUND_CREATE
+            | ConsumerName.PSP_REFUND_POLL
         ):
             return Effect(consumer)

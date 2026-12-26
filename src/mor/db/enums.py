@@ -83,11 +83,13 @@ from mor.psp.port import (
     PaymentMethod,
     PspEventKind,
     PspProvider,
+    RefundEventKind,
     SettlementMode,
     StatusMode,
 )
 from mor.quote.groups import PartKind
 from mor.quote.shipping import NotOfferedReason
+from mor.refunds.records import RefundBearer, RefundReason, RefundState
 from mor.settlement.records import (
     ExceptionKind,
     LineState,
@@ -194,6 +196,10 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("psp_status_mode", StatusMode),
     DatabaseEnum("quote_part_kind", PartKind),
     DatabaseEnum("quote_state", QuoteState),
+    DatabaseEnum("refund_bearer", RefundBearer),
+    DatabaseEnum("refund_event_kind", RefundEventKind),
+    DatabaseEnum("refund_reason", RefundReason),
+    DatabaseEnum("refund_state", RefundState),
     DatabaseEnum("research_status", ResearchStatus),
     DatabaseEnum("restriction_rule", RestrictionRule),
     DatabaseEnum("rounding_mode", RoundingMode),

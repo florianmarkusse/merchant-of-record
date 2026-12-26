@@ -112,7 +112,7 @@ verify_webhook, decode_events, decode_thin_webhook   (pure)
 
 - `psp_account (id, provider, kind, base_url, credentials_ref,
   status_mode, capture_mode, create_guard, capture_guard, refund_guard, methods,
-  settlement_mode, settlement_interval_s)`: capability values are enum
+  settlement_mode, settlement_interval_s, partial_refunds)`: capability values are enum
   columns, never a branch on the provider in feature code. `kind` is
   `fake`, `sandbox` or `live` (`design-architecture.md` §6).
 - `psp_route (id, number, merchant_id?, buyer_country?, currency?,
@@ -134,6 +134,7 @@ attempt:  requested ─created─▶ action_required ─approved─▶ authorise
               │                     │                          ▼
               └── declined ◀────────┴──── expired | cancelled  captured
           any state with a lost answer on a `none` guard ─▶ needs_person
+          a capture that makes no order ─▶ captured_again, and refunded
 ```
 
 **Pay** (`POST /c/{session}/pay`, a plain form with the option key and the
@@ -158,8 +159,9 @@ PSP has confirmed the cancel or reported a final state. So a buyer can
 never be charged twice for one cart by switching methods; letting
 attempts overlap would need refunds and cost a fee per mistake. A second
 unique index allows one `captured` attempt per session: a capture the
-PSP reports anyway (it broke its own cancel) becomes `needs_person`, for
-a refund in slice 8.
+PSP reports anyway (it broke its own cancel, or let the buyer retry behind our
+back) becomes `captured_again`, and is refunded in full by itself
+(`design-refunds.md` §5).
 
 **Capture at once after authorisation**, on every account: we are the seller, the total is final, and the buyer's bank
 sees one charge. Capturing at label booking would guard against a
@@ -174,11 +176,12 @@ and QR methods cannot hold at all.
 | `payment_attempt_created` | `psp_payment_create` | effect | create at the PSP; `action_required` with the redirect or QR, or `declined` |
 | `payment_authorised` | `psp_payment_capture` | effect | capture the attempt's amount (authorise accounts only) |
 | `payment_cancel_wanted` | `psp_payment_cancel` | effect | cancel; `AlreadyFinal` applies the PSP's real state |
-| `psp_inbox_stored` | `psp_inbox_decode` | local | the stored webhook, poll page or thin pointer to our events; an event naming no attempt of the account is a `psp_event_unmatched` row, once by the PSP's id, listed on the account's settlement page |
+| `psp_inbox_stored` | `psp_inbox_decode` | local | the stored webhook, poll page or thin pointer to our events; an event naming no attempt or refund of the account is a `psp_event_unmatched` row, once by the PSP's id, listed on the account's settlement page |
 | `payment_events_wanted` | `psp_payment_fetch` | effect | a thin webhook's fetch of the payment's state |
 | `psp_event_received` | `payment_event_apply` | local | lock the attempt, apply the event by the transition table |
 | `payment_poll_due` | `psp_payment_poll` | effect | fetch the state (poll accounts, and once at the action's expiry on every account) |
 | `payment_captured` | `order_create` | local | lock the session: `completed`, the order, the capture entry, `order_paid` |
+| `payment_captured_again` | `refund_second_capture` | local | lock the attempt: its refund and entry, `refund_requested` (`design-refunds.md` §5) |
 | `payment_declined`, `_expired`, `_cancelled` | `session_payment_ended` | local | lock the session: back to `quoted` (or `expired` if its time passed meanwhile), only for the session's newest attempt |
 
 - The transition table is pure: every (state, event) gives a new state or
@@ -560,7 +563,7 @@ still `in_progress` is looked at again after the account's interval.
   line.
 - Anything that does not fit is a `settlement_exception` and books
   nothing: `unknown_reference`, `not_captured` (the attempt ended
-  otherwise, or is a second capture already with a person),
+  otherwise, or is a second capture),
   `amount_differs`, `currency_differs`, `settled_twice`, `unknown_type`.
 - A line for an attempt still open (settlement got ahead of our webhook)
   asks for the payment's state (`payment_events_wanted`, as a thin

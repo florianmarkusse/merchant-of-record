@@ -53,12 +53,13 @@ _.subtract  # money.amount
 _.divide  # money.rounding
 _.retired  # db.enums: labels tests/db/test_schema.py holds the types to
 
-# Called by tests only until the refund's own steps are built
-# (docs/plan-refunds-disputes.md, step 2): these lines go with that step.
-_.create_refund  # psp.registry
-_.find_refunds
-_.fetch_refund_events
-_.AMOUNT_TOO_LARGE  # psp.port RefundRefusal: the PSP sends them
+# Called by tests only until the API and the staff pages make refunds
+# (docs/plan-refunds-disputes.md, step 4): these lines go with that step.
+_.request_refund  # refunds.requests
+_.try_again
+
+# psp.port RefundRefusal: the PSP sends them, and a refusal is kept by its text.
+_.AMOUNT_TOO_LARGE
 _.PARTIAL_NOT_SUPPORTED
 
 # Fields of Candidate (mor.messaging.delivery) satisfying

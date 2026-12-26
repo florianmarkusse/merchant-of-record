@@ -101,6 +101,7 @@ class PspAccount:
     webhook_secret: str
     settlement_mode: SettlementMode
     settlement_interval: timedelta
+    partial_refunds: bool  # a part of a capture, or only the whole
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -286,7 +287,8 @@ class ThinNotice:
 
 
 class RefundEventKind(StrEnum):
-    """What a PSP event says happened to a refund. A failure is the same
+    """Matches the `refund_event_kind` enum type: what a PSP event says
+    happened to a refund. A failure is the same
     news before a success and after it; where the refund stood tells which."""
 
     SUCCEEDED = "succeeded"

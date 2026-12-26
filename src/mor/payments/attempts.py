@@ -32,6 +32,7 @@ from mor.messaging.facts import (
     PaymentAuthorisedV1,
     PaymentCancelledV1,
     PaymentCancelWantedV1,
+    PaymentCapturedAgainV1,
     PaymentCapturedV1,
     PaymentDeclinedV1,
     PaymentExpiredV1,
@@ -337,16 +338,15 @@ async def move(
     captured: Money | None = None,
     actor: Actor = FLOW,
 ) -> AttemptState:
-    """Set the attempt's state and write its fact. A capture of another
-    amount than the attempt's, or a second capture in the session, is never
-    booked: it goes to a person. Returns the state set."""
-    if state == AttemptState.CAPTURED:
+    """Set the attempt's state and write its fact. A capture of another amount
+    than the attempt's is never booked: it goes to a person. A second capture in
+    the session makes no order and is refunded. Returns the state set."""
+    if state in (AttemptState.CAPTURED, AttemptState.CAPTURED_AGAIN):
         if captured is not None and captured != attempt.amount:
             state = AttemptState.NEEDS_PERSON
             reason = f"captured {captured}, expected {attempt.amount}"
-        elif await _other_capture(conn, attempt):
-            state = AttemptState.NEEDS_PERSON
-            reason = "a second capture for one session: refund it"
+        elif state == AttemptState.CAPTURED and await _other_capture(conn, attempt):
+            state = AttemptState.CAPTURED_AGAIN
     await conn.execute(
         """
         UPDATE payment_attempt SET state = %(state)s, ended_reason = %(reason)s,
@@ -387,6 +387,10 @@ async def move(
                 payment_attempt_id=attempt_id,
                 checkout_session_id=session_id,
                 detail=reason or "",
+            )
+        case AttemptState.CAPTURED_AGAIN:
+            fact = PaymentCapturedAgainV1(
+                payment_attempt_id=attempt_id, checkout_session_id=session_id
             )
         case AttemptState.CANCELLING:
             fact = PaymentCancelWantedV1(payment_attempt_id=attempt_id)

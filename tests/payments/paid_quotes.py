@@ -112,8 +112,9 @@ def paid_quotes(draw: strategies.DrawFn) -> PaidQuote:
         )
     for kind in draw(strategies.lists(strategies.sampled_from(TAX_KINDS), max_size=4)):
         collector = draw(strategies.sampled_from((Collector.BORDER, Collector.SELLER)))
+        taxed = draw(strategies.none() | strategies.integers(0, count - 1))
         option_parts.append(
-            _part(kind, draw(strategies.integers(0, 10**6)), None, collector)
+            _part(kind, draw(strategies.integers(0, 10**6)), taxed, collector)
         )
     total = sum(part.amount.amount_minor for part in goods + option_parts)
     if total == 0:

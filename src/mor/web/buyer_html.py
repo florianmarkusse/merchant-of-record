@@ -157,6 +157,9 @@ ENDED_WORDS: Final = MappingProxyType[AttemptState, str](
         AttemptState.DECLINED: "Your payment was declined. You can try again.",
         AttemptState.EXPIRED: "Your payment ran out of time. You can try again.",
         AttemptState.CANCELLED: "You can choose another way to pay.",
+        AttemptState.CAPTURED_AGAIN: (
+            "Your payment came in after it had ended. We are refunding it in full."
+        ),
     }
 )
 

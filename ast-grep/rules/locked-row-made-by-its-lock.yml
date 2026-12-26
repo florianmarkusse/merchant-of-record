@@ -3,7 +3,7 @@ language: python
 severity: error
 message: >-
   A Locked… row is made only by its lock function (`lock_attempt`,
-  `lock_session`, `lock_order`), which reads it FOR UPDATE: a value built
+  `lock_session`, `lock_order`, `lock_refund`), which reads it FOR UPDATE: a value built
   anywhere else would let a write run without the lock
   (docs/design-messaging.md §5).
 files:
@@ -13,4 +13,4 @@ rule:
   kind: call
   has:
     field: function
-    regex: ^Locked(Attempt|Session|Order)$
+    regex: ^Locked(Attempt|Session|Order|Refund)$

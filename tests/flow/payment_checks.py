@@ -167,6 +167,7 @@ async def check_the_psp_charged_nothing_twice_or_unseen(conn: Connection) -> Non
         # A charge we have not heard of yet leaves the attempt open.
         assert state in (
             "captured",
+            "captured_again",
             "needs_person",
             "requested",
             "action_required",
@@ -203,8 +204,8 @@ class _Moves:
 async def check_each_attempt_moves_once(conn: Connection) -> None:
     """The facts of an attempt's moves, in the order they were written: none
     twice, and none after its end but a capture the PSP made all the same, which
-    a person settles. Two steps that both moved it would else go unseen: the
-    order's unique key hides a second capture."""
+    is refunded, or a person's when its amount is another. Two steps that both
+    moved it would else go unseen: the order's unique key hides a second capture."""
     attempts = await fetch_all(
         conn,
         """
@@ -214,7 +215,7 @@ async def check_each_attempt_moves_once(conn: Connection) -> None:
         WHERE o.message_type IN (
           'payment_action_required', 'payment_authorised', 'payment_cancel_wanted',
           'payment_captured', 'payment_declined', 'payment_expired',
-          'payment_cancelled', 'payment_needs_person')
+          'payment_cancelled', 'payment_needs_person', 'payment_captured_again')
         GROUP BY o.aggregate_id ORDER BY o.aggregate_id
         """,
         {},
@@ -225,10 +226,18 @@ async def check_each_attempt_moves_once(conn: Connection) -> None:
         for number, moved in enumerate(attempt.moves):
             after = attempt.moves[number + 1 :]
             match moved:
-                case "payment_captured" | "payment_needs_person":
+                case (
+                    "payment_captured"
+                    | "payment_needs_person"
+                    | "payment_captured_again"
+                ):
                     assert after == [], attempt
                 case "payment_declined" | "payment_expired" | "payment_cancelled":
-                    assert after in ([], ["payment_needs_person"]), attempt
+                    assert after in (
+                        [],
+                        ["payment_needs_person"],
+                        ["payment_captured_again"],
+                    ), attempt
                 case _:
                     pass
 
@@ -580,8 +589,8 @@ class _UninvoicedOrder:
 
 
 async def check_drained(conn: Connection) -> None:
-    """No attempt stuck; every charge the PSP made is booked or waits on a
-    person; every order has its invoice."""
+    """No attempt stuck; every charge the PSP made is booked, refunded or
+    waits on a person; every order has its invoice."""
     stuck = await fetch_all(
         conn,
         "SELECT id, state::text AS state FROM payment_attempt"
@@ -595,7 +604,7 @@ async def check_drained(conn: Connection) -> None:
         """
         SELECT c.reference FROM fake_vendor.psp_fake_charge c
         JOIN payment_attempt a ON a.id::text = c.reference
-        WHERE a.state NOT IN ('captured', 'needs_person')
+        WHERE a.state NOT IN ('captured', 'captured_again', 'needs_person')
         ORDER BY c.reference
         """,
         {},
@@ -707,11 +716,12 @@ async def check_settlement_drained(conn: Connection) -> None:
     its fault says (docs/design-payments.md §7): a clean line booked, a
     faulty one its exception, a payment settled again booked by exactly one
     of its lines, a line whose payment went to a person (no
-    guard) `not_captured`, a balance transfer counted; every batch's
+    guard) or makes no order `not_captured`, a balance transfer counted; every batch's
     payout booked, and open exactly where the fake cut its net off, by
     that much (design-payments.md §7). `psp_clearing` then
     holds what the orders put in, less the fees booked and the nets the
-    fake paid out, plus the rounding booked (in SGD, where the fake's
+    fake paid out, plus the rounding booked, plus second captures less what
+    refunds paid (in SGD, where the fake's
     units are ours)."""
     async with conn.cursor(row_factory=class_row(_SettledLineRow)) as lines_cur:
         await lines_cur.execute(
@@ -739,7 +749,7 @@ async def check_settlement_drained(conn: Connection) -> None:
         kind = settled.kind
         attempt_state = settled.attempt_state
         assert state is not None, f"settled line {line_id} never stored"
-        if attempt_state == "needs_person":
+        if attempt_state in ("needs_person", "captured_again"):
             assert (state, kind) == ("exception", "not_captured"), line_id
         elif line_type == "balance_transfer":
             assert (state, kind) == ("counted", None), (line_id, state, kind)
@@ -803,6 +813,10 @@ async def check_settlement_drained(conn: Connection) -> None:
           - (SELECT coalesce(sum(net_minor), 0)
               FROM fake_vendor.psp_fake_settlement_batch)
           + (SELECT coalesce(sum(rounding_minor), 0) FROM settlement_payout)
+          + (SELECT coalesce(sum(amount_minor), 0) FROM refund
+              WHERE reason = 'second_capture')
+          - (SELECT coalesce(sum(r.amount_minor), 0) FROM refund_request t
+              JOIN refund r ON r.id = t.refund_id WHERE t.outcome = 'succeeded')
             AS expected
         """,
         {},

@@ -11,7 +11,8 @@ table only ever moves forward:
                      └─declined / expired / cancelled─▶ (that end)
     cancelling: the buyer chose another way; any end applies, and a
                 capture is honoured
-    a capture on an attempt we had already ended ─▶ needs_person
+    a capture on an attempt we had already ended ─▶ captured_again: no order
+                comes of it, and it is refunded (docs/design-refunds.md §5)
 """
 
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ class AttemptState(StrEnum):
     EXPIRED = "expired"
     CANCELLED = "cancelled"
     NEEDS_PERSON = "needs_person"
+    CAPTURED_AGAIN = "captured_again"
 
 
 # Not final: a session with one of these is `paying`, and only one may
@@ -98,9 +100,8 @@ def after_event(state: AttemptState, kind: PspEventKind) -> AttemptState | Stale
         case AttemptState.DECLINED | AttemptState.EXPIRED | AttemptState.CANCELLED:
             match kind:
                 case PspEventKind.CAPTURED:
-                    # Money taken on an attempt the PSP had ended: never
-                    # booked by itself.
-                    return AttemptState.NEEDS_PERSON
+                    # Money taken on an attempt the PSP had ended.
+                    return AttemptState.CAPTURED_AGAIN
                 case (
                     PspEventKind.AUTHORISED
                     | PspEventKind.DECLINED
@@ -108,5 +109,9 @@ def after_event(state: AttemptState, kind: PspEventKind) -> AttemptState | Stale
                     | PspEventKind.CANCELLED
                 ):
                     return StaleEvent()
-        case AttemptState.CAPTURED | AttemptState.NEEDS_PERSON:
+        case (
+            AttemptState.CAPTURED
+            | AttemptState.NEEDS_PERSON
+            | AttemptState.CAPTURED_AGAIN
+        ):
             return StaleEvent()

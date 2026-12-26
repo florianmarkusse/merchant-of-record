@@ -70,6 +70,8 @@ PaymentAttemptId = NewType("PaymentAttemptId", uuid.UUID)
 PspInboxId = NewType("PspInboxId", uuid.UUID)
 PspRequestId = NewType("PspRequestId", uuid.UUID)
 OrderId = NewType("OrderId", uuid.UUID)
+RefundId = NewType("RefundId", uuid.UUID)
+RefundRequestId = NewType("RefundRequestId", uuid.UUID)
 InvoiceId = NewType("InvoiceId", uuid.UUID)
 
 # Shipments

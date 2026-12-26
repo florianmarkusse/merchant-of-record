@@ -294,7 +294,7 @@ file            ─▶ effect consumer: fetch the file   ┘    + fact <port>_in
   aggregates), each event to its aggregate.
 - **An event naming none of ours is a row, never a raise.** Where our
   id reaches the vendor before it can send anything (the PSP's reference
-  is our attempt), an event naming none is the vendor's mistake: a row
+  is our attempt or refund), an event naming none is the vendor's mistake: a row
   for a person (`psp_event_unmatched`), once by the vendor's id, and the
   delivery succeeds. Where the vendor's own id is the key and we learn it
   only from its answer (a carrier's tracking number), an event can come

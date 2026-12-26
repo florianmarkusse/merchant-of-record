@@ -628,6 +628,30 @@
     },
     "$ref": "#/$defs/PaymentCapturedV1"
   },
+  "payment_captured_again/v1": {
+    "$defs": {
+      "PaymentCapturedAgainV1": {
+        "additionalProperties": false,
+        "properties": {
+          "checkout_session_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payment_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payment_attempt_id",
+          "checkout_session_id"
+        ],
+        "title": "PaymentCapturedAgainV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/PaymentCapturedAgainV1"
+  },
   "payment_declined/v1": {
     "$defs": {
       "PaymentDeclinedV1": {
@@ -984,6 +1008,246 @@
       }
     },
     "$ref": "#/$defs/QuoteRequestedV1"
+  },
+  "refund_event_received/v1": {
+    "$defs": {
+      "RefundEventKind": {
+        "enum": [
+          "failed",
+          "succeeded"
+        ],
+        "title": "RefundEventKind"
+      },
+      "RefundEventReceivedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inbox_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/RefundEventKind"
+          },
+          "occurred_at": {
+            "type": "string"
+          },
+          "provider_refund_id": {
+            "type": "string"
+          },
+          "refund_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "vendor_event_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "refund_id",
+          "vendor_event_id",
+          "provider_refund_id",
+          "kind",
+          "amount_minor",
+          "currency",
+          "failure",
+          "occurred_at",
+          "inbox_id"
+        ],
+        "title": "RefundEventReceivedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/RefundEventReceivedV1"
+  },
+  "refund_events_wanted/v1": {
+    "$defs": {
+      "RefundEventsWantedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "provider_refund_id": {
+            "type": "string"
+          },
+          "refund_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "refund_id",
+          "provider_refund_id"
+        ],
+        "title": "RefundEventsWantedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/RefundEventsWantedV1"
+  },
+  "refund_failed/v1": {
+    "$defs": {
+      "RefundFailedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "payment_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "refund_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "refund_id",
+          "payment_attempt_id",
+          "detail"
+        ],
+        "title": "RefundFailedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/RefundFailedV1"
+  },
+  "refund_needs_person/v1": {
+    "$defs": {
+      "RefundNeedsPersonV1": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "payment_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "refund_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "refund_id",
+          "payment_attempt_id",
+          "detail"
+        ],
+        "title": "RefundNeedsPersonV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/RefundNeedsPersonV1"
+  },
+  "refund_poll_due/v1": {
+    "$defs": {
+      "RefundPollDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "provider_refund_id": {
+            "type": "string"
+          },
+          "refund_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "refund_id",
+          "provider_refund_id"
+        ],
+        "title": "RefundPollDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/RefundPollDueV1"
+  },
+  "refund_requested/v1": {
+    "$defs": {
+      "RefundRequestedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "payment_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "refund_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "refund_id",
+          "payment_attempt_id"
+        ],
+        "title": "RefundRequestedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/RefundRequestedV1"
+  },
+  "refund_retried/v1": {
+    "$defs": {
+      "RefundRetriedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "payment_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "refund_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "refund_id",
+          "payment_attempt_id"
+        ],
+        "title": "RefundRetriedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/RefundRetriedV1"
+  },
+  "refund_succeeded/v1": {
+    "$defs": {
+      "RefundSucceededV1": {
+        "additionalProperties": false,
+        "properties": {
+          "payment_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "refund_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "refund_id",
+          "payment_attempt_id"
+        ],
+        "title": "RefundSucceededV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/RefundSucceededV1"
   },
   "settlement_line_received/v1": {
     "$defs": {

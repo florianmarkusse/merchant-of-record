@@ -11,8 +11,9 @@ from fractions import Fraction
 from typing import Literal
 
 from mor.money.amount import MAX_MINOR, Money
-from mor.money.currency import Currency, exponent
-from mor.money.rounding import RoundingMode, round_fraction
+from mor.money.convert import converted_minor
+from mor.money.currency import Currency
+from mor.money.rounding import RoundingMode
 
 
 PASSING_ROUNDING = RoundingMode.HALF_EVEN
@@ -31,17 +32,12 @@ class PassedOn:
 type NotPassable = Literal["nothing_charged", "no_amount"]
 
 
-def _converted(amount: Money, to: Currency, rate: Fraction) -> int:
-    major = Fraction(amount.amount_minor, 10 ** exponent(amount.currency))
-    return round_fraction(major * rate * 10 ** exponent(to), PASSING_ROUNDING)
-
-
 def passed_on(
     difference: Money, charged_minor: int, to: Currency, rate: Fraction
 ) -> PassedOn | NotPassable:
     """`charged_minor`: what the merchant bears of the shipment's other
     differences, in `to`. `rate`: units of `to` per unit of the bill's currency."""
-    whole = _converted(difference, to, rate)
+    whole = converted_minor(difference, to, rate, PASSING_ROUNDING)
     if whole == 0 or abs(whole) > MAX_MINOR:
         return "no_amount"
     if whole > 0 or -whole <= charged_minor:
@@ -49,5 +45,7 @@ def passed_on(
     if charged_minor <= 0:
         return "nothing_charged"
     given_back = Money(-charged_minor, to)
-    of_difference = _converted(given_back, difference.currency, 1 / rate)
+    of_difference = converted_minor(
+        given_back, difference.currency, 1 / rate, PASSING_ROUNDING
+    )
     return PassedOn(Money(of_difference, difference.currency), given_back)

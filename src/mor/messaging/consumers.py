@@ -28,6 +28,9 @@ import mor.orders.flow
 import mor.payments.flow
 import mor.payments.inbound
 import mor.probe.flow
+import mor.refunds.flow
+import mor.refunds.inbound
+import mor.refunds.requests
 import mor.settlement.fetch
 import mor.settlement.store
 import mor.shipments.flow
@@ -58,6 +61,7 @@ from mor.messaging.facts import (
     PaymentAuthorisedV1,
     PaymentCancelledV1,
     PaymentCancelWantedV1,
+    PaymentCapturedAgainV1,
     PaymentCapturedV1,
     PaymentDeclinedV1,
     PaymentEventsWantedV1,
@@ -70,6 +74,11 @@ from mor.messaging.facts import (
     PspInboxStoredV1,
     PspSettlementDueV1,
     QuoteInputsArrivedV1,
+    RefundEventReceivedV1,
+    RefundEventsWantedV1,
+    RefundPollDueV1,
+    RefundRequestedV1,
+    RefundRetriedV1,
     SettlementLineReceivedV1,
     SettlementPayoutReportedV1,
     ShipmentBookingRetriedV1,
@@ -89,6 +98,7 @@ from mor.messaging.routing import (
 )
 from mor.orders.store import lock_order
 from mor.payments.attempts import lock_attempt
+from mor.refunds.store import lock_refund
 from mor.settlement.store import AlreadyBooked, PendingFor, Unmatched
 from mor.shipments.store import lock_shipment
 
@@ -215,6 +225,26 @@ async def run_effect(
                 call=mor.shipments.polling.fetch_page,
                 complete=mor.shipments.polling.complete_poll,
             )
+        case ConsumerName.PSP_REFUND_CREATE:
+            if not isinstance(fact, RefundRequestedV1 | RefundRetriedV1):
+                raise WrongFact(expected="psp_refund_create", actual=fact)
+            return await run_steps(
+                run,
+                fact.refund_id,
+                prepare=mor.refunds.flow.prepare_create,
+                call=mor.refunds.flow.send_create,
+                complete=mor.refunds.flow.complete_create,
+            )
+        case ConsumerName.PSP_REFUND_POLL:
+            if not isinstance(fact, RefundPollDueV1 | RefundEventsWantedV1):
+                raise WrongFact(expected="psp_refund_poll", actual=fact)
+            return await run_steps(
+                run,
+                fact,
+                prepare=mor.refunds.flow.prepare_poll,
+                call=mor.refunds.flow.fetch_page,
+                complete=mor.refunds.flow.complete_poll,
+            )
 
 
 async def run_local(
@@ -303,7 +333,8 @@ async def run_local(
                 | PaymentDeclinedV1
                 | PaymentExpiredV1
                 | PaymentCancelledV1
-                | PaymentNeedsPersonV1,
+                | PaymentNeedsPersonV1
+                | PaymentCapturedAgainV1,
             ):
                 raise WrongFact(expected="settlement_line_book", actual=fact)
             match fact:
@@ -328,6 +359,7 @@ async def run_local(
                     | PaymentExpiredV1(payment_attempt_id=attempt_id)
                     | PaymentCancelledV1(payment_attempt_id=attempt_id)
                     | PaymentNeedsPersonV1(payment_attempt_id=attempt_id)
+                    | PaymentCapturedAgainV1(payment_attempt_id=attempt_id)
                 ):
                     pass
             attempt = await lock_attempt(conn, attempt_id)
@@ -415,6 +447,18 @@ async def run_local(
             shipment_id = expect(fact, ShipmentLabelBookedV1).shipment_id
             shipment = await lock_shipment(conn, shipment_id)
             return await mor.shipments.polling.start_tracking(conn, shipment, now, rng)
+        case ConsumerName.REFUND_SECOND_CAPTURE:
+            again = expect(fact, PaymentCapturedAgainV1)
+            attempt = await lock_attempt(conn, again.payment_attempt_id)
+            return await mor.refunds.requests.refund_second_capture(
+                conn, attempt, now, rng
+            )
+        case ConsumerName.REFUND_EVENT_APPLY:
+            refund_event = expect(fact, RefundEventReceivedV1)
+            owed = await lock_refund(conn, refund_event.refund_id)
+            return await mor.refunds.inbound.apply_event(
+                conn, owed, refund_event, now, rng
+            )
         case ConsumerName.CARRIER_INVOICE_DECODE:
             # Locks nothing: reads its inbox row, which never changes; each
             # invoice's insert is its own guard.

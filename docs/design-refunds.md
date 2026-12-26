@@ -1,7 +1,9 @@
 # Refunds, cancelling and returns (slice 8a to 8c)
 
-Status: decided; built so far are the fake PSP's refunds and the port (§3, §10), the
-rest by the steps in `plan-refunds-disputes.md`.
+Status: decided. Built are the fake PSP's refunds and the port (§3, §10), and the
+refund with its amount and entries (§3 to §5, without settlement) in `mor.refunds`;
+only tests start one so far. The rest follows by the steps in
+`plan-refunds-disputes.md`.
 Disputes are in `design-disputes.md`.
 
 ## 1. What this covers
@@ -46,22 +48,36 @@ the payment.
 ```
 requested ─▶ pending ─▶ succeeded ─(the money came back)─▶ failed
     │            └────▶ failed
-    └─ answer lost on a `none` guard, not found ─▶ needs_person
+    └─ answer lost on a `none` guard, not found ─▶ needs_person ─ news of it ─▶ any
 failed | needs_person ─ a person tries again ─▶ requested
 ```
 
+- **Each try stands on its own** by that table, so its money is booked once whatever
+  became of the others. The refund's state is read from its tries: one that paid, or
+  may still pay, counts before the newest. So when a person tried again and the first
+  try turns out to have paid, the second is not sent; and if that money then comes
+  back, the second goes out.
 - **The amount is computed**, from the reason and the lines and quantities, never
   typed in. The order's lock keeps the refunds together within what was captured,
-  and a unit is refunded once.
-- **A line's share** is its goods line on the invoice and its own tax and duty.
+  and a unit is refunded once. A failed refund keeps its units: its buyer is still
+  owed them, and trying again pays them.
+- **A line's share** is its goods line on the invoice and its own tax and duty. What
+  the goods line holds above the merchant's price is our fees and the conversion fee,
+  which the lines share by that excess.
   Shipping, and what belongs to no line, goes back with the last unit. Each
-  refund is the share so far less what was refunded before, so the parts always
-  add up to the whole, whatever their order.
+  refund is the share so far (half-even) less what was refunded before, so the parts
+  always add up to the whole, whatever their order.
+- **Refused before anything is written**: units that are not there or were refunded
+  already, `cancelled` with units left over, units that cost the buyer nothing, and a
+  part where the account gives none back (`psp_account.partial_refunds`). The PSP
+  may still refuse, which is a `failed` try.
 - **Try again** is the next `refund_request`, with a new key. After a lost answer
   the person first checks at the PSP: it may have paid already.
 - **The duplicate guard** is `refund_guard` on the account, `vendor_constraint` or
   `none`, never `compensable`. The reference we send is the refund's id, the same on
-  every try, so a lookup gives one refund for each try, oldest first.
+  every try, so a lookup gives one refund for each try, oldest first. One whose id
+  we do not know yet is taken to be of the oldest try without an answer, in a lookup
+  and in an event alike.
 - **The port** (`mor.psp.port`): `create_refund` answers with the refund (`pending`,
   `succeeded` or `failed`, a failure in the PSP's words) or with a refusal: not
   captured, more than is left, or a part where only the whole goes back.
@@ -70,17 +86,24 @@ failed | needs_person ─ a person tries again ─▶ requested
   before a success and after it: the state it meets tells which.
 - `psp_refund_create` (effect) makes the call. News comes by the account's status
   mode, through the PSP inbox, as for payments. The transition table is pure and
-  total. An event for a refund we do not have, such as one made on the PSP's own
-  dashboard, is a `psp_event_unmatched` row for a person.
+  total. An event for a refund we did not ask for, such as one made on the PSP's own
+  dashboard, is a `psp_event_unmatched` row for a person. One of another amount than
+  ours makes the try `needs_person` and books nothing.
+- A poll account is asked while a refund is pending, not after. That the money came
+  back later is learned there from the settlement line (§5), which asks for the
+  refund's events as a thin webhook does.
 - A refund is refused while the payment has an open dispute (`design-disputes.md`).
 
 ```
 refund          id, attempt_id, order_id (empty for a capture without an order),
-                number, reason, bearer, amount_minor, currency, state,
-                provider_refund_id, return_id, actor, requested_at
+                number, reason, bearer, amount_minor, currency, state, what the
+                merchant bears besides the goods and its rate, actor, requested_at
                 UNIQUE (attempt_id, number)
-refund_line     refund_id, line_no, quantity, amounts per group; append-only
-refund_request  refund_id, number, idempotency_key UNIQUE, state, result
+refund_line     refund_id, line_no (empty for what belongs to no line), quantity,
+                amounts per group; append-only
+refund_request  one try: refund_id, number, idempotency_key UNIQUE, state, sends,
+                outcome, provider_refund_id, detail
+refund_event    what the PSP said, once by its event id; append-only
 ```
 
 **Whether an order is refunded** is read from its refunds. `order_.state` stays
@@ -128,20 +151,23 @@ Cr refund_payable:{psp account}       the refund
 
 - What the merchant bears is booked in its own currency through `fx_position`: the
   goods at the exact price the capture credited, the rest at the quote's rate, in
-  the currency of the order's first line, half-even. The rate, its load and the
-  rounding are stored. A currency move stays ours, as for a carrier's difference.
+  the currency of the order's first line, half-even, as the sum so far less what
+  earlier refunds passed on. The rate, its load and the rounding are stored. A currency move stays ours, as for a carrier's difference.
 - After pickup, what we held for shipping and duty stays, for the carrier's bill.
 
-On success, keyed `refund-paid:{refund}:{request number}`:
+When a try paid, keyed `refund-paid:{refund}:{request number}`:
 
 ```
 Dr refund_payable:{psp account}   Cr psp_clearing:{psp account}
 ```
 
-- A failure after success posts the reverse, so `refund_payable` always says what
+- A failure after success posts the reverse, keyed `refund-returned:…`, so `refund_payable` always says what
   buyers are still owed.
-- **A second capture** on a session, today `needs_person` and in no entry, is booked
-  as `Dr psp_clearing, Cr refund_payable` and refunded in full by itself.
+- **A second capture**, one beside the session's own or on an attempt that had ended,
+  makes the attempt `captured_again`. It is booked as `Dr psp_clearing, Cr
+  refund_payable` and refunded in full by itself, once per attempt, with no order. The
+  buyer's page says so. A capture of another amount than the attempt's stays
+  `needs_person`.
 - **Settlement** gets the line types `refund` and `refund_returned`. The refund's
   own steps book the money; the line books only the PSP's fee, to
   `psp_fee_variance`. A line that comes first waits, as a capture's does. A second

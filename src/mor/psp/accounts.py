@@ -45,6 +45,7 @@ class _AccountRow:
     webhook_secret: str
     settlement_mode: SettlementMode
     settlement_interval_s: int
+    partial_refunds: bool
 
 
 def _account(row: _AccountRow) -> PspAccount:
@@ -65,6 +66,7 @@ def _account(row: _AccountRow) -> PspAccount:
         webhook_secret=row.webhook_secret,
         settlement_mode=row.settlement_mode,
         settlement_interval=timedelta(seconds=row.settlement_interval_s),
+        partial_refunds=row.partial_refunds,
     )
 
 
@@ -85,6 +87,7 @@ async def create_psp_account(
     rng: random.Random,
     poll_interval: timedelta = timedelta(seconds=30),
     settlement_interval: timedelta = timedelta(hours=1),
+    partial_refunds: bool = True,
 ) -> PspAccount:
     """One guard for creating, capturing and refunding: the fake keeps keys for
     all or for none. A real PSP's row can set them apart. Its settlement is read
@@ -100,12 +103,12 @@ async def create_psp_account(
           (id, name, provider, kind, base_url, timeout_ms, status_mode,
            capture_mode, create_guard, capture_guard, refund_guard, methods,
            poll_interval_s, webhook_secret, settlement_mode, settlement_interval_s,
-           created_at)
+           partial_refunds, created_at)
         VALUES (%(id)s, %(name)s, %(provider)s, %(kind)s, %(base_url)s, %(timeout_ms)s,
             %(status_mode)s, %(capture_mode)s, %(create_guard)s, %(capture_guard)s,
             %(refund_guard)s, %(methods)s::payment_method[], %(poll_interval_s)s,
                 %(webhook_secret)s, %(settlement_mode)s, %(settlement_interval_s)s,
-                    %(created_at)s)
+                    %(partial_refunds)s, %(created_at)s)
         """,
         {
             "id": account_id,
@@ -124,6 +127,7 @@ async def create_psp_account(
             "webhook_secret": webhook_secret,
             "settlement_mode": settlement_mode.value,
             "settlement_interval_s": int(settlement_interval.total_seconds()),
+            "partial_refunds": partial_refunds,
             "created_at": now,
         },
     )
@@ -144,13 +148,14 @@ async def create_psp_account(
         webhook_secret=webhook_secret,
         settlement_mode=settlement_mode,
         settlement_interval=settlement_interval,
+        partial_refunds=partial_refunds,
     )
 
 
 _ACCOUNT_COLUMNS = """
 id, name, provider, kind, base_url, timeout_ms, status_mode, capture_mode,
 create_guard, capture_guard, refund_guard, methods, poll_interval_s, webhook_secret,
-settlement_mode, settlement_interval_s
+settlement_mode, settlement_interval_s, partial_refunds
 """
 
 
