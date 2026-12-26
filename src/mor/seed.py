@@ -34,7 +34,8 @@ environment: the key is printed when it is created, and only then
 (docs/design-quote.md §5, 4d-1); a made-up ship-from address in VN and
 our codes for its SKUs SANDBOX-TEE and SANDBOX-SHIRT
 (docs/design-shipments.md §4). Its catalog holds the T-shirt, ready to be sold,
-and a dress that waits for our code, with the merchant's own as a suggestion
+and a dress that waits for our code, with the merchant's own as a suggestion, and
+two boxes to pack them in
 (docs/design-storefront.md §4).
 """
 
@@ -69,6 +70,7 @@ from mor.carriers.records import (
     CarrierTrackingMode,
     PriceExpiry,
 )
+from mor.catalog.boxes import Box, boxes_in_force, set_boxes
 from mor.catalog.defaults import (
     MakerDetails,
     add_maker,
@@ -627,6 +629,24 @@ DRESS = ProductDetails(
     option_names=("Size",),
     image_urls=(),
 )
+SANDBOX_BOXES = (
+    Box(
+        name="Mailer",
+        length_mm=300,
+        width_mm=230,
+        height_mm=60,
+        weight_g=40,
+        max_goods_g=1_000,
+    ),
+    Box(
+        name="Carton",
+        length_mm=400,
+        width_mm=300,
+        height_mm=200,
+        weight_g=350,
+        max_goods_g=5_000,
+    ),
+)
 DRESS_SIZES = ("S", "M")
 
 
@@ -693,6 +713,8 @@ async def seed_merchant(
             await classify(conn, merchant_id, sku, hs_code, SEEDER, now, rng)
     if not await products_of(conn, merchant_id):
         await _seed_catalog(conn, merchant_id, now, rng)
+    if not await boxes_in_force(conn, merchant_id):
+        await set_boxes(conn, merchant_id, SANDBOX_BOXES, SEEDER, now, rng)
     if await merchant_has_key(conn, merchant_id):
         return None
     return await create_api_key(

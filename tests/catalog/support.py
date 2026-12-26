@@ -2,6 +2,7 @@
 
 import re
 
+from mor.catalog.boxes import Box
 from mor.catalog.records import (
     ENGLISH,
     ProductDetails,
@@ -14,6 +15,14 @@ from mor.money.amount import Money
 from mor.money.currency import Currency
 
 
+MAILER = Box(
+    name="Mailer",
+    length_mm=200,
+    width_mm=150,
+    height_mm=100,
+    weight_g=50,
+    max_goods_g=2_000,
+)
 LINEN_DRESS = ProductDetails(
     state=ProductState.ACTIVE,
     texts=(ProductText(ENGLISH, "Linen dress", "Woven, sleeveless."),),

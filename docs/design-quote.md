@@ -712,7 +712,8 @@ not exist.
    - **Vendor asks, which cost money**: each merchant has a daily cap
      (`merchant.daily_vendor_asks`, default 100) on asks that are new.
      Asks the existing guards deduplicate are not new, so they don't
-     count. The count is a row per merchant and UTC day, read and raised
+     count. The count is a row per merchant, source (these estimates, or its
+     storefront with a limit of its own) and UTC day, read and raised
      under its row lock in the estimate's transaction, and raised only
      when an ask inserted a new lookup. Over the cap the ask is not made,
      and the answer is 429 `rate_limited` with `Retry-After` set to the

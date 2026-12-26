@@ -24,6 +24,7 @@ named behind each term; a decision that changes one of them changes this page to
 |---|---|---|
 | 6 | The carrier account is ours and we pay its bills | `design-architecture.md` §9 |
 | 7 | A bill higher than what the buyer paid is ours, unless its cause is the merchant's weight, dimensions, customs code, description or address: then it is deducted, per case, with the shipment and the invoice line shown | `design-carrier-invoices.md` §6 |
+| 43 | The merchant gives the outside size and weight of its boxes, and packs an order from its storefront in the one we name. A wrong one falls under 7 | `design-storefront.md` §4 |
 | 8 | A credit from the carrier goes to the merchant only up to what it was charged for that shipment | `design-carrier-invoices.md` §6 |
 
 **Refunds and returns** (built: 9, 11 to 14 and, but for the return itself, 16)

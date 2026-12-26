@@ -25,7 +25,6 @@ from mor.config import Environment, Settings
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId, ApiIdempotencyKey, CountryCode
 from mor.invoices.store import invoice_for_order
-from mor.markets.fx import FxMissing
 from mor.markets.store import market_in_force
 from mor.merchants.classifications import classifications_of
 from mor.merchants.idempotency import (
@@ -35,7 +34,7 @@ from mor.merchants.idempotency import (
     claim_key,
     store_response,
 )
-from mor.merchants.records import Authenticated
+from mor.merchants.records import Authenticated, VendorAskSource
 from mor.merchants.return_settings import (
     return_settings_in_force,
     set_return_settings,
@@ -47,31 +46,12 @@ from mor.merchants.store import (
     read_merchant,
     set_support_email,
 )
-from mor.merchants.vendor_asks import take_vendor_asks
 from mor.orders.store import lock_order, order_by_session, read_order
 from mor.public_ids import parse_order_id, parse_refund_id, parse_session_id
-from mor.quote.build import (
-    CountryClosed,
-    InputsMissing,
-    LineRateRefused,
-    NoCurrency,
-    NoFeeRule,
-    NoReturnWindow,
-    NoServiceForLane,
-    Quote,
-    QuoteLine,
-    QuoteRequest,
-    build_quote,
-)
-from mor.quote.inputs import (
-    Asked,
-    account_name,
-    ask_missing,
-    held_lookups,
-    held_prices,
-    new_asks,
-)
-from mor.quote.refusals import Refusal, offered_in, refusal_of
+from mor.quote.build import InputsMissing, Quote, QuoteLine, QuoteRequest
+from mor.quote.estimates import DayLimit, LimitReached, ask_within_limit, estimate
+from mor.quote.inputs import Asked
+from mor.quote.refusals import Refusal
 from mor.refunds.requests import NotRefundable, request_refund
 from mor.refunds.review import merchant_refund, refunds_of_order
 from mor.shipments.cancellations import read_cancellation
@@ -662,35 +642,14 @@ async def create_estimate(
             on=now.date(),
             now=now,
         )
-        lookups = await held_lookups(conn, market, quote_request)
-        prices = await held_prices(
-            conn,
-            market,
-            quote_request.origin,
-            quote_request.destination,
-            quote_request.parcel,
-        )
-        result = build_quote(market, quote_request, lookups, prices)
+        result = await estimate(conn, market, quote_request, settings.environment)
         match result:
             case Quote():
-                offered = offered_in(result, settings.environment)
-                if isinstance(offered, Refusal):
-                    return error_response(refusal_error(offered))
-                return json_response(200, estimate_out(offered))
+                return json_response(200, estimate_out(result))
+            case Refusal():
+                return error_response(refusal_error(result))
             case InputsMissing():
                 return error_response(await _ask(conn, auth, result, now, rng))
-            case (
-                CountryClosed()
-                | NoCurrency()
-                | FxMissing()
-                | NoFeeRule()
-                | NoReturnWindow()
-                | LineRateRefused()
-                | NoServiceForLane()
-            ):
-                return error_response(
-                    refusal_error(refusal_of(result, decoded.country))
-                )
 
 
 async def _ask(
@@ -710,30 +669,29 @@ async def _ask(
         message="prices are being fetched: send the same request again shortly",
         retry_after_s=ESTIMATE_RETRY_S,
     )
-    count = new_asks(missing)
-    if count == 0:
-        return pending
     seller = auth.merchant
-    actor = Actor(ActorKind.MERCHANT_API_KEY, ActorId(str(auth.key_id)))
     async with transaction(conn) as tx:
-        if not await take_vendor_asks(
-            conn, seller.id, now.date(), count, seller.daily_vendor_asks
-        ):
-            tx.force_rollback = True
-            return ApiError(
-                status=429,
-                type=ErrorType.RATE_LIMITED,
-                code="rate_limited",
-                message="today's limit of new duty and carrier lookups is reached",
-                retry_after_s=_next_utc_midnight_s(now),
-            )
-        asked = await ask_missing(conn, missing, actor, now, rng)
-        if not isinstance(asked, Asked):
-            tx.force_rollback = True
-            return ApiError(
-                status=503,
-                type=ErrorType.UNAVAILABLE,
-                code="pricing_unavailable",
-                message=f"pricing through {account_name(asked)} is not set up here",
-            )
-    return pending
+        asked = await ask_within_limit(
+            conn,
+            seller.id,
+            DayLimit(VendorAskSource.API, seller.daily_vendor_asks),
+            missing,
+            Actor(ActorKind.MERCHANT_API_KEY, ActorId(str(auth.key_id))),
+            now,
+            rng,
+        )
+        match asked:
+            case Asked():
+                return pending
+            case LimitReached():
+                tx.force_rollback = True
+                return ApiError(
+                    status=429,
+                    type=ErrorType.RATE_LIMITED,
+                    code="rate_limited",
+                    message="today's limit of new duty and carrier lookups is reached",
+                    retry_after_s=_next_utc_midnight_s(now),
+                )
+            case Refusal():
+                tx.force_rollback = True
+                return refusal_error(asked)

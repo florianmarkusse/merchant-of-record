@@ -5,6 +5,7 @@ from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from enum import StrEnum
 
+from mor.catalog.boxes import Box, box_for
 from mor.catalog.records import (
     CatalogDefaults,
     Product,
@@ -24,6 +25,7 @@ class Need(StrEnum):
     CATEGORY = "category"
     OFFERED_CATEGORY = "offered_category"
     WEIGHT = "weight"
+    BOX = "box"  # that takes at least one of it
     ORIGIN = "origin"
     SKU = "sku"
     UNIQUE_SKU = "unique_sku"
@@ -38,7 +40,8 @@ class SellerFacts:
     """What of the merchant bears on each of its variants."""
 
     kyb_state: KybState
-    has_ship_from: bool
+    ship_from: CountryCode | None  # where its parcels leave from
+    boxes: tuple[Box, ...]
     defaults: CatalogDefaults
     codes: Mapping[MerchantSku, HsCode]  # ours, in force
     categories: tuple[Category, ...]  # of the market data in force
@@ -129,7 +132,7 @@ def needs_of(
             pass
         case KybState.PENDING | KybState.SUSPENDED:
             needs.append(Need.MERCHANT_APPROVAL)
-    if not seller.has_ship_from:
+    if seller.ship_from is None:
         needs.append(Need.SHIP_FROM)
     has_code = variant.merchant_sku is not None and variant.merchant_sku in seller.codes
     category = category_of(seller, variant, chosen)
@@ -141,6 +144,10 @@ def needs_of(
     facts = customs_facts(seller.defaults, product, variant)
     if facts.weight_g is None:
         needs.append(Need.WEIGHT)
+        if not seller.boxes:
+            needs.append(Need.BOX)
+    elif box_for(seller.boxes, facts.weight_g) is None:
+        needs.append(Need.BOX)
     if facts.origin_country is None:
         needs.append(Need.ORIGIN)
     if variant.merchant_sku is None:

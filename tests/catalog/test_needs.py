@@ -39,7 +39,7 @@ from mor.ids import (
 )
 from mor.markets.records import Category
 from mor.merchants.records import KybState
-from tests.catalog.support import LINEN_DRESS, dress_size
+from tests.catalog.support import LINEN_DRESS, MAILER, dress_size
 
 
 NOW = datetime(2026, 12, 26, 9, 30, tzinfo=UTC)
@@ -51,7 +51,8 @@ CERAMICS = GoodsCategory("ceramics")
 DEFAULTS = CatalogDefaults(origin_country=None, maker_id=MAKER, type_weights={})
 SELLER = SellerFacts(
     kyb_state=KybState.APPROVED,
-    has_ship_from=True,
+    ship_from=CountryCode("VN"),
+    boxes=(MAILER,),
     defaults=DEFAULTS,
     codes={SKU: HsCode("620449")},
     categories=(
@@ -83,7 +84,7 @@ def test_a_variant_with_everything_needs_nothing() -> None:
             SIZE_S,
             Need.MERCHANT_APPROVAL,
         ),
-        (replace(SELLER, has_ship_from=False), LINEN_DRESS, SIZE_S, Need.SHIP_FROM),
+        (replace(SELLER, ship_from=None), LINEN_DRESS, SIZE_S, Need.SHIP_FROM),
         (
             replace(SELLER, codes={SKU: HsCode("847330")}),
             LINEN_DRESS,
@@ -97,6 +98,9 @@ def test_a_variant_with_everything_needs_nothing() -> None:
             Need.OFFERED_CATEGORY,
         ),
         (SELLER, replace(LINEN_DRESS, weight_g=None), SIZE_S, Need.WEIGHT),
+        (replace(SELLER, boxes=()), LINEN_DRESS, SIZE_S, Need.BOX),
+        # Heavier than the mailer takes.
+        (SELLER, replace(LINEN_DRESS, weight_g=2_001), SIZE_S, Need.BOX),
         (SELLER, replace(LINEN_DRESS, origin_country=None), SIZE_S, Need.ORIGIN),
         (
             replace(SELLER, shared=frozenset({SKU})),

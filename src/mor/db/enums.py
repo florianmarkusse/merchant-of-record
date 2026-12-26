@@ -67,7 +67,13 @@ from mor.markets.records import (
     SurchargeTrigger,
     UndeliverableOutcome,
 )
-from mor.merchants.records import KeyEnv, KeyState, KybState, ReturnChoice
+from mor.merchants.records import (
+    KeyEnv,
+    KeyState,
+    KybState,
+    ReturnChoice,
+    VendorAskSource,
+)
 from mor.messaging.facts import AggregateType, MessageType
 from mor.messaging.guard import DuplicateGuard, VendorRequestState
 from mor.messaging.routing import ConsumerName
@@ -233,6 +239,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("variance_bearer", VarianceBearer),
     DatabaseEnum("variance_cause", VarianceCause),
     DatabaseEnum("vendor_request_state", VendorRequestState),
+    DatabaseEnum("vendor_ask_source", VendorAskSource),
 )
 
 

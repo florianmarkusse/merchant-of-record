@@ -1,12 +1,14 @@
 """The staff Products pages (docs/design-storefront.md §4): every product with what
 its variants still need before they are sold, those without our code first, and one
 product with what its code is decided from, the suggestions, and a form that sets it
-for each of its SKUs.
+for each of its SKUs. It also shows what the product costs abroad
+(`mor.web.staff_prices`) and the boxes it may go in.
 
     GET  /staff/products                          the list, per merchant
     GET  /staff/products/{product_id}             one product
     POST /staff/products/{product_id}/classify    {"hs_code", "shown"}
     POST /staff/products/{product_id}/category    {"category", "seen"}
+    POST /staff/products/{product_id}/ask         {"variant", "country"}
 
 The category follows from the code; a person may choose another, or go back to that.
 `shown` is what the person decided on: the code is refused if that changed since.
@@ -53,6 +55,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
+from mor.catalog.boxes import Box, boxes_in_force
 from mor.catalog.categories import (
     CategoryChoice,
     choices_in_force,
@@ -80,28 +83,37 @@ from mor.catalog.needs import (
 from mor.catalog.records import Product, SuggestionSource, main_text
 from mor.catalog.store import merchant_of_product, products_of
 from mor.catalog.suggestions import Suggestion, suggestions_in_force
+from mor.config import Environment
 from mor.db.connect import Connection, connect
 from mor.ids import (
     ActorId,
+    CountryCode,
     GoodsCategory,
     HsCode,
     MakerId,
     MerchantSku,
     ProductId,
+    VariantId,
 )
-from mor.markets.records import Category
+from mor.markets.records import Category, MarketSet
 from mor.markets.store import market_in_force
 from mor.merchants.classifications import (
     SkuClassification,
     classifications_in_force,
     parse_our_code,
 )
-from mor.merchants.records import Merchant
+from mor.merchants.records import DAILY_STOREFRONT_ASKS, Merchant, VendorAskSource
 from mor.merchants.ship_from import ship_from_in_force
 from mor.merchants.store import merchants, read_merchant
 from mor.public_ids import merchant_public_id, parse_product_id, product_public_id
+from mor.quote.build import InputsMissing
+from mor.quote.estimates import DayLimit, LimitReached, ask_within_limit, estimate
+from mor.quote.inputs import Asked
+from mor.quote.refusals import Refusal
+from mor.web.api_returns import sold_into
 from mor.web.forms import read_form, same_origin
 from mor.web.staff_layout import money_text, staff_page
+from mor.web.staff_prices import Abroad, abroad, render_abroad, request_for_one
 
 
 PAGE = "/staff/products"
@@ -117,6 +129,11 @@ class CategoryForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     seen: Annotated[str, Meta(pattern="^[0-9]{1,9}$")]  # the newest choice shown
     # Left out when empty (`read_form`): what the code gives.
     category: Annotated[str, Meta(max_length=100)] = ""
+
+
+class AskForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    variant: VariantId
+    country: Annotated[str, Meta(pattern="^[A-Z]{2}$")]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -146,11 +163,13 @@ async def _catalog(
     codes: dict[MerchantSku, HsCode] = {}
     for sku, classification in sku_codes.items():
         codes[sku] = classification.hs_code
+    ship_from = await ship_from_in_force(conn, seller.id)
     return SellerCatalog(
         seller=seller,
         facts=SellerFacts(
             kyb_state=seller.kyb_state,
-            has_ship_from=await ship_from_in_force(conn, seller.id) is not None,
+            ship_from=None if ship_from is None else ship_from.country,
+            boxes=await boxes_in_force(conn, seller.id),
             defaults=await catalog_defaults(conn, seller.id),
             codes=codes,
             categories=categories,
@@ -165,9 +184,8 @@ async def _catalog(
     )
 
 
-async def _categories(conn: Connection) -> tuple[Category, ...]:
+def _categories(market: MarketSet | None) -> tuple[Category, ...]:
     """None before market data is loaded."""
-    market = await market_in_force(conn)
     return () if market is None else market.categories
 
 
@@ -183,6 +201,8 @@ def _need_text(need: Need) -> str:
             return "a category we offer"
         case Need.WEIGHT:
             return "a weight"
+        case Need.BOX:
+            return "a box that takes one"
         case Need.ORIGIN:
             return "a country of origin"
         case Need.SKU:
@@ -234,7 +254,7 @@ def _address(product_id: ProductId) -> str:
 async def page(database_url: str, open_connection: Connect) -> Response:
     async with await connect(database_url, open_connection=open_connection) as conn:
         catalogs: list[SellerCatalog] = []
-        categories = await _categories(conn)
+        categories = _categories(await market_in_force(conn))
         for seller in await merchants(conn):
             catalogs.append(await _catalog(conn, seller, categories))
     return HTMLResponse(render_list(catalogs).markup)
@@ -323,7 +343,11 @@ def render_list(catalogs: list[SellerCatalog]) -> Html:
 
 
 async def product_page(
-    request: Request, database_url: str, open_connection: Connect
+    request: Request,
+    database_url: str,
+    environment: Environment,
+    open_connection: Connect,
+    now: datetime,
 ) -> Response:
     product_id = parse_product_id(request.path_params["product_id"])
     if product_id is None:
@@ -334,11 +358,23 @@ async def product_page(
             return Response("no such product", status_code=404)
         seller = await read_merchant(conn, merchant_id)
         assert seller is not None, "a product's merchant exists: a foreign key says so"
-        catalog = await _catalog(conn, seller, await _categories(conn))
+        market = await market_in_force(conn)
+        catalog = await _catalog(conn, seller, _categories(market))
+        product = _of_id(catalog, product_id)
+        prices: Abroad | None = None
+        if market is not None:
+            chosen = _chosen(catalog, product)
+            prices = await abroad(
+                conn, market, catalog.facts, product, chosen, environment, now
+            )
+    note = request.query_params.get("note")
+    return HTMLResponse(render_product(catalog, product, prices, note).markup)
+
+
+def _of_id(catalog: SellerCatalog, product_id: ProductId) -> Product:
     for product in catalog.products:
         if product.id == product_id:
-            note = request.query_params.get("note")
-            return HTMLResponse(render_product(catalog, product, note).markup)
+            return product
     raise AssertionError(f"product {product_id} is not in its merchant's catalog")
 
 
@@ -411,7 +447,7 @@ async def set_category(
         if await merchant_of_product(conn, product_id) is None:
             return Response("no such product", status_code=404)
         chosen: GoodsCategory | None = None
-        for listed in await _categories(conn):
+        for listed in _categories(await market_in_force(conn)):
             if str(listed.category) == sent.category:
                 chosen = listed.category
         if sent.category and chosen is None:
@@ -427,6 +463,72 @@ async def set_category(
     if chosen is None:
         return _back(product_id, "the category is now what the HS code gives")
     return _back(product_id, f"the category is now {chosen}")
+
+
+async def ask_prices(
+    request: Request,
+    database_url: str,
+    environment: Environment,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    """Ask for what one of the variant's estimates lacks; the worker makes the calls."""
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    product_id = parse_product_id(request.path_params["product_id"])
+    if product_id is None:
+        return Response("no such product", status_code=404)
+    sent = await read_form(request, AskForm)
+    if sent is None:
+        return Response("bad form", status_code=400)
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn) as tx,
+    ):
+        merchant_id = await merchant_of_product(conn, product_id)
+        if merchant_id is None:
+            return Response("no such product", status_code=404)
+        seller = await read_merchant(conn, merchant_id)
+        assert seller is not None, "a product's merchant exists: a foreign key says so"
+        market = await market_in_force(conn)
+        country = CountryCode(sent.country)
+        if market is None or country not in sold_into(market, now.date()):
+            return Response("we do not sell there", status_code=400)
+        catalog = await _catalog(conn, seller, _categories(market))
+        product = _of_id(catalog, product_id)
+        for variant in product.variants:
+            if variant.id == sent.variant:
+                break
+        else:
+            return Response("no such variant", status_code=400)
+        wanted = request_for_one(
+            catalog.facts, product, variant, _chosen(catalog, product), country, now
+        )
+        if wanted is None:
+            return _back(product_id, "not asked: the product lacks what a price needs")
+        missing = await estimate(conn, market, wanted, environment)
+        if not isinstance(missing, InputsMissing):
+            return _back(product_id, f"nothing to ask for {country}")
+        asked = await ask_within_limit(
+            conn,
+            merchant_id,
+            DayLimit(VendorAskSource.STOREFRONT, DAILY_STOREFRONT_ASKS),
+            missing,
+            PERSON,
+            now,
+            rng,
+        )
+        match asked:
+            case Asked():
+                note = f"asked for {country}: look again in a moment"
+            case LimitReached():
+                tx.force_rollback = True
+                note = "not asked: today's limit of new lookups is reached"
+            case Refusal(message=message):
+                tx.force_rollback = True
+                note = f"not asked: {message}"
+    return _back(product_id, note)
 
 
 def _fact(name: str, value: Child) -> Html:
@@ -575,6 +677,23 @@ def _category_form(catalog: SellerCatalog, product: Product) -> Html:
     )
 
 
+def _boxes(boxes: tuple[Box, ...]) -> Html:
+    if not boxes:
+        return p({"class": "muted"}, "The merchant gave no boxes.")
+    rows: list[Child] = []
+    for box in boxes:
+        rows.append(
+            tr(
+                {},
+                td({}, box.name),
+                td({}, f"{box.length_mm} × {box.width_mm} × {box.height_mm}"),
+                td({"class": "num"}, box.weight_g),
+                td({"class": "num"}, box.max_goods_g),
+            )
+        )
+    return _grid(("Box", "Outside (mm)", "Empty (g)", "Most goods (g)"), rows)
+
+
 def _variant_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
     rows: list[Child] = []
     for variant in product.variants:
@@ -607,7 +726,9 @@ def _variant_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
     return rows
 
 
-def render_product(catalog: SellerCatalog, product: Product, note: str | None) -> Html:
+def render_product(
+    catalog: SellerCatalog, product: Product, prices: Abroad | None, note: str | None
+) -> Html:
     title = main_text(product.details).title
     suggestions = catalog.suggestions.get(product.id, [])
     code = catalog.codes.get(product.id)
@@ -653,4 +774,6 @@ def render_product(catalog: SellerCatalog, product: Product, note: str | None) -
                 _variant_rows(catalog, product),
             ),
         ),
+        render_abroad(_address(product.id), prices),
+        section({}, h2({}, "The merchant's boxes"), _boxes(catalog.facts.boxes)),
     )

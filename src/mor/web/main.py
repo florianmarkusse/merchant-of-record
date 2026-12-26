@@ -306,7 +306,9 @@ def make_app(
         return await staff_products.page(url, open_connection)
 
     async def staff_one_product(request: Request) -> Response:
-        return await staff_products.product_page(request, url, open_connection)
+        return await staff_products.product_page(
+            request, url, settings.environment, open_connection, clock()
+        )
 
     async def staff_classify_product(request: Request) -> Response:
         return await staff_products.set_code(
@@ -315,6 +317,11 @@ def make_app(
 
     async def staff_choose_category(request: Request) -> Response:
         return await staff_products.set_category(request, url, open_connection, clock())
+
+    async def staff_ask_prices(request: Request) -> Response:
+        return await staff_products.ask_prices(
+            request, url, settings.environment, open_connection, clock(), make_rng()
+        )
 
     async def staff_shipments_page(request: Request) -> Response:
         return await staff_shipments.page(request, url, open_connection, clock())
@@ -457,6 +464,11 @@ def make_app(
                 Route(
                     "/staff/products/{product_id}/category",
                     staff_choose_category,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/products/{product_id}/ask",
+                    staff_ask_prices,
                     methods=["POST"],
                 ),
                 Route("/staff/shipments", staff_shipments_page, methods=["GET"]),

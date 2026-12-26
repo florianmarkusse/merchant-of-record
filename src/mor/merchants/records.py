@@ -8,6 +8,17 @@ from mor.ids import ApiKeyId, CountryCode, MerchantId
 
 
 DEFAULT_DAILY_VENDOR_ASKS = 100  # decided 19-Nov-2026
+# For all visitors of a merchant's storefront together. Past it a cart leaves shipping
+# to checkout, which has no such limit, so no buyer is stopped.
+DAILY_STOREFRONT_ASKS = 1000
+
+
+class VendorAskSource(StrEnum):
+    """What a new vendor lookup was started for, each with a daily limit of its own.
+    Matches the `vendor_ask_source` enum type."""
+
+    API = "api"  # the merchant's estimates
+    STOREFRONT = "storefront"
 
 
 class KybState(StrEnum):

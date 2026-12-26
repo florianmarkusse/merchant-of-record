@@ -13,6 +13,7 @@ from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all
 
 from mor.audit import Actor, ActorKind
+from mor.catalog.boxes import set_boxes
 from mor.catalog.categories import choices_in_force
 from mor.catalog.classifying import (
     ChangedSince,
@@ -39,7 +40,7 @@ from mor.merchants.records import KybState
 from mor.merchants.ship_from import set_ship_from
 from mor.merchants.store import create_merchant, set_kyb_state
 from mor.public_ids import product_public_id
-from tests.catalog.support import LINEN_DRESS, dress_size, shown_on
+from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, shown_on
 from tests.helpers import Wired, wire
 from tests.payments.support import words
 from tests.quote.fixtures import WAREHOUSE, quote_market
@@ -81,6 +82,7 @@ async def _with_catalog(
         )
         await set_kyb_state(conn, seller.id, KybState.APPROVED, ACTOR, NOW, rng)
         await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW, rng)
+        await set_boxes(conn, seller.id, (MAILER,), ACTOR, NOW, rng)
         maker_id = await add_maker(conn, seller.id, MAKER, ACTOR, NOW, rng)
         await set_shop_defaults(conn, seller.id, None, maker_id, ACTOR, NOW)
         await load_market(conn, quote_market(), "test", ACTOR, NOW, rng)

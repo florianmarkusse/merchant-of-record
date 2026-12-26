@@ -49,6 +49,7 @@ MerchantId = NewType("MerchantId", uuid.UUID)
 MerchantShipFromId = NewType("MerchantShipFromId", uuid.UUID)
 MerchantReturnSettingsId = NewType("MerchantReturnSettingsId", uuid.UUID)
 MerchantReturnChoiceId = NewType("MerchantReturnChoiceId", uuid.UUID)
+MerchantBoxSetId = NewType("MerchantBoxSetId", uuid.UUID)
 SkuClassificationId = NewType("SkuClassificationId", uuid.UUID)
 
 # The catalog

@@ -16,6 +16,7 @@ from postgresql_kit.rows import fetch_all, one_value
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
+from mor.catalog.boxes import set_boxes
 from mor.catalog.store import create_product
 from mor.catalog.suggestions import suggest_merchant_code
 from mor.checkout import addresses
@@ -47,7 +48,7 @@ from mor.shipments.rule_run import record_run
 from mor.shipments.store import lock_shipment
 from tests.bank.support import book_at_bank, look_again, open_bank
 from tests.carrier_invoices.support import fake_charge, fake_invoice, fake_line
-from tests.catalog.support import LINEN_DRESS, dress_size, shown_on
+from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, shown_on
 from tests.helpers import VENDOR_TIMEOUT
 from tests.payments.support import (
     ACTOR,
@@ -848,6 +849,7 @@ async def _product_pages(setup: Setup) -> list[PageState]:
             setup.rng,
         )
         await suggest_merchant_code(conn, product, now, setup.rng)
+        await set_boxes(conn, setup.shop.merchant_id, (MAILER,), ACTOR, now, setup.rng)
     address = f"{route}/{product_public_id(product.id)}"
     one = f"{route}/{{product_id}}"
     pages.append(await _open(setup, route, "one to classify", "our HS code", route))

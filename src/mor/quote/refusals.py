@@ -62,6 +62,20 @@ def _ours(message: str) -> Refusal:
     return Refusal(code="pricing_unavailable", message=message, param=None, ours=True)
 
 
+def no_account(name: str) -> Refusal:
+    """A vendor or carrier the market data names has no account here."""
+    return _ours(f"pricing through {name} is not set up here")
+
+
+def placeholder_refusal(
+    placeholders: tuple[str, ...], environment: Environment
+) -> Refusal | None:
+    """Prod never prices on a placeholder (decided 17-Nov-2026, design-quote Q5)."""
+    if environment != Environment.PROD or not placeholders:
+        return None
+    return _ours("pricing for this country is not set up yet")
+
+
 NO_SERVICE = _order(
     "no_service_for_lane", "no shipping service carries this order to this country"
 )
@@ -137,8 +151,9 @@ def offered_in(quote: Quote, environment: Environment) -> Quote | Refusal:
     its placeholders named."""
     if environment != Environment.PROD:
         return quote
-    if quote.placeholders:
-        return _ours("pricing for this country is not set up yet")
+    refused = placeholder_refusal(quote.placeholders, environment)
+    if refused is not None:
+        return refused
     options: list[ShippingOption] = []
     not_offered = list(quote.not_offered)
     for option in quote.options:

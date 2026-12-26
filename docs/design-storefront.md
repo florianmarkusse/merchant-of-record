@@ -80,6 +80,9 @@ product_classification
 catalog_run         one full comparison: started, finished, counts
 storefront          merchant_id, slug UNIQUE, state, name, logo, accent colour,
                     support email
+merchant_box_set    merchant_id, number: the boxes whole, the newest in force
+merchant_box        box_set_id, position, name, outside size, own weight, most goods
+                    weight
 cart, cart_line     storefront_id, variant_id, quantity
 channel_order       order_id UNIQUE, connection_id, state, platform_order_id
 channel_request     one try to create or cancel it, as `carrier_request`
@@ -88,7 +91,8 @@ channel_request     one try to create or cancel it, as `carrier_request`
 - **`Product` is the one `design-merchant-surfaces.md` §3 names**, so payment links use
   it too. A synced product belongs to the platform: our pages never edit what comes
   from there, only add what the platform lacks.
-- **Built so far** (`mor.catalog`): `product` to `product_classification`, without the
+- **Built so far** (`mor.catalog`): `product` to `product_classification`, and the
+  boxes, without the
   platform's columns, which come with `shop_connection`.
 - **A sold line stays a snapshot** (`checkout_session_line`). No sync changes an order.
 
@@ -107,7 +111,7 @@ merchant sees which of these is missing:
 
 1. the merchant is approved (KYB) and has a ship-from address;
 2. the category is one we offer (apparel only today);
-3. weight and country of origin are known;
+3. weight and country of origin are known, and one of the merchant's boxes takes it;
 4. **we have classified it** (`design-shipments.md` §4);
 5. it has a `merchant_sku`, unique in the shop;
 6. the maker's name and address are known (merchant contract, term 33);
@@ -152,10 +156,16 @@ merchant sees which of these is missing:
   decide alone, per category and above a sureness set in data, only once it has proved
   itself on those examples.
 - **The parcel.** A session needs one, and a cart has none. The merchant gives its boxes
-  (inner size, own weight, most goods weight). A pure function takes the smallest box
-  whose weight limit holds the cart. A cart that fits none is refused with "order fewer
+  (outside size as packed, own weight, most goods weight): the outside is what a carrier
+  measures and bills. A pure function takes the smallest box whose weight limit holds
+  the cart. A cart that fits none is refused with "order fewer
   items". What a wrong box costs goes to the merchant, as wrong dimensions do today
   (term 7).
+- **Where the boxes come from** (docs read 26-Dec-2026). The merchant enters them in our
+  app: Shopify documents no query for a shop's saved packages, only changing them, and
+  Haravan's variant has no size. Both give a variant's weight. From API version 2027-01
+  Shopify also gives each item's packed size (`InventoryItemMeasurement.packedDimensions`,
+  zeros when not set), which can later rule out a box that is too small for the goods.
 
 ## 5. Sync
 
@@ -193,8 +203,11 @@ function as the API**, and the buyer goes on at the existing checkout.
 - **The cart** is a row, found by a random token in a host-only cookie. These are our
   first buyer cookies; it is strictly needed, so it asks for no consent, and nothing
   else is stored.
-- **Asks that cost money** are limited per storefront and day, or a script could run up
-  duty lookups. Over the limit the cart says shipping is worked out at checkout.
+  A product's price needs no vendor. A merchant sees both before it may sell.
+- **Asks that cost money** are limited per day, or a script could run up duty lookups:
+  1,000 new ones per merchant (`DAILY_STOREFRONT_ASKS`), counted apart from its API
+  estimates. Over the limit the cart says shipping is worked out at checkout, which has
+  no such limit, so no buyer is stopped.
 - **Address.** `{slug}.bordertabby.com`, the domain being configuration, with one wildcard
   certificate. The slug is approved with the merchant, so nobody takes another brand's
   name. A merchant's own domain comes later: the host is looked up in a table from the

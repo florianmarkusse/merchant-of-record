@@ -253,15 +253,25 @@ class InputsMissing:
 type QuoteResult = Quote | QuoteRefusal | InputsMissing
 
 
-def build_quote(
-    market: MarketSet,
-    request: QuoteRequest,
-    lookups: dict[RateQuestion, VendorLookup],
-    prices: dict[PriceQuestion, PriceHeld],
-) -> QuoteResult:
-    """`lookups`: what we hold from the destination's vendor, per question;
-    `prices`: what we hold from carriers, per question. Anything missing
-    from either, for any option, is gathered into one `InputsMissing`."""
+@dataclass(frozen=True, kw_only=True)
+class PricedGoods:
+    """What an order costs before shipping, duties and taxes."""
+
+    rules: dict[GoodsCategory, Open]
+    currency: Currency
+    parts: tuple[Part, ...]  # each line's price, then the fee components
+    merchant_exact: Fraction  # the merchant's price, in the currency
+    fee_total: int
+    value: Money  # the parts together: what the buyer pays for the goods
+    return_window_days: int
+    placeholders: tuple[str, ...]
+
+
+type GoodsRefusal = CountryClosed | NoCurrency | FxMissing | NoFeeRule | NoReturnWindow
+
+
+def price_goods(market: MarketSet, request: QuoteRequest) -> PricedGoods | GoodsRefusal:
+    """The goods with our fees inside. It needs nothing from a vendor or a carrier."""
     assert request.lines, "an order has lines: the edge checks this"
     destination = request.destination
     rules: dict[GoodsCategory, Open] = {}
@@ -332,11 +342,39 @@ def build_quote(
         return NoReturnWindow()
     if window.standing == Standing.PLACEHOLDER:
         placeholders.append(f"return_windows.csv line {window.line_no}")
+    return PricedGoods(
+        rules=rules,
+        currency=currency,
+        parts=tuple(goods_parts),
+        merchant_exact=merchant_exact,
+        fee_total=fee_total,
+        value=Money(sum(_rounded(goods_parts)), currency),
+        return_window_days=window.days,
+        placeholders=tuple(placeholders),
+    )
+
+
+def build_quote(
+    market: MarketSet,
+    request: QuoteRequest,
+    lookups: dict[RateQuestion, VendorLookup],
+    prices: dict[PriceQuestion, PriceHeld],
+) -> QuoteResult:
+    """`lookups`: what we hold from the destination's vendor, per question;
+    `prices`: what we hold from carriers, per question. Anything missing
+    from either, for any option, is gathered into one `InputsMissing`."""
+    goods = price_goods(market, request)
+    if not isinstance(goods, PricedGoods):
+        return goods
+    destination = request.destination
+    rules = goods.rules
+    currency = goods.currency
+    goods_parts = list(goods.parts)
+    merchant_exact = goods.merchant_exact
 
     # The goods value per line as the buyer pays it: the merchant's price
     # plus its share of our fees.
-    line_goods = _line_goods(goods_parts, len(request.lines), fee_total)
-    goods_value = Money(sum(_rounded(goods_parts)), currency)
+    line_goods = _line_goods(goods_parts, len(request.lines), goods.fee_total)
 
     categories = frozenset(rules)
     options: list[ShippingOption] = []
@@ -376,7 +414,7 @@ def build_quote(
             currency,
             goods_parts,
             line_goods,
-            goods_value,
+            goods.value,
             merchant_exact,
         )
         if isinstance(option, NotOffered):
@@ -404,11 +442,11 @@ def build_quote(
     return Quote(
         destination=destination,
         currency=currency,
-        goods=tuple(goods_parts),
+        goods=goods.parts,
         options=tuple(options),
         not_offered=tuple(not_offered),
-        return_window_days=window.days,
-        placeholders=tuple(placeholders),
+        return_window_days=goods.return_window_days,
+        placeholders=goods.placeholders,
     )
 
 
