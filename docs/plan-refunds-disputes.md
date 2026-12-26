@@ -5,17 +5,18 @@ What is left to build of `design-refunds.md` (R below) and `design-disputes.md`
 
 ## Where this stands
 
-The design is decided. Steps 1 to 4 are built: the fake PSP refunds and settles them,
+The design is decided. Steps 1 to 5 are built: the fake PSP refunds and settles them,
 `mor.refunds` owes, asks, books and tries again, a second capture included, its
 settlement lines are booked, and each refund of an order has its credit note. A
 merchant starts one through the API, and the buyer, staff and sandbox pages show it
-(R §9). **Next: step 5.** No decision blocks a step. What is still open in the merchant's contract (`merchant-contract.md` §2) is a
-talk of its own and changes no step here.
+(R §9). The refund fuzzers run over all of it (R §11). **Next: step 6.** No decision
+blocks a step. What is still open in the merchant's contract (`merchant-contract.md` §2)
+is a talk of its own and changes no step here.
 
-Before a fuzzer step, look at the last nightly soak: step 5 builds on the payment
-and settlement fuzzers, steps 6 to 9 on the shipment ones.
+Before a fuzzer step, look at the last nightly soak: steps 6 to 9 build on the shipment
+fuzzers, steps 9 and 13 on the refund ones, whose first night is after step 5.
 
-Known from steps 1 to 4:
+Known from steps 1 to 5:
 
 - `Wiring` in `tests/payments/support.py` draws `refunds` and `partial_refunds`; the
   fake's `refund` operation takes the call faults and `balance_short`. A pending refund
@@ -31,13 +32,13 @@ Known from steps 1 to 4:
   page states come from `_refund_pages` in `tests/web/page_states.py`.
 - The refund tests share `tests/refunds/support.py`. The fake cuts no batch under
   `SMALLEST_PAYOUT_MINOR`, so a test that refunds much needs a second payment.
-- Step 5: the refunds' functions are in `UNFUZZED` in `tests/test_coverage_ledger.py`,
-  a list that goes with that step. No fuzzer makes a capture after an end; a test does
-  it with `pay_after_a_decline`.
-- Step 5: `check_invoice_numbers` reads the numbers of `invoice` alone, so the series
-  `CN` needs `credit_note` there. `check_settlement_drained` takes a refund's clean
-  line as booked; a dashboard refund's is `unknown_reference`. Two tries that both
-  paid is the case that needs `refund_try_ended`.
+- What the refund fuzzers share is `tests/flow/refund_actions.py` (`Refunding`, the
+  PSP's and the staff's actions, `drain_refunds`) and `refund_checks.py`. `late` names
+  the refunds a call reached after we gave up on it: only those may be paid twice.
+- Steps 9 and 13: a concurrent run's start takes the payment that leaves something due
+  last, as taking the next one runs whatever is due. A pair that must meet is a milestone
+  of its own, or a dropped lock goes unseen. Walk to rare cases in one rule: random steps
+  alone reached six of the refunds' milestones in under 1 run in 100.
 - A second capture whose line came before its news keeps the exception
   `not_captured`, and its fee stays in `psp_clearing`.
 - Step 8 adds `refund.return_id`.
@@ -117,6 +118,8 @@ Done.
 Tier: heavy — a flow machine and a concurrent run.
 
 R §11 for refunds, each check seen to fail on a planted bug.
+
+Done.
 
 ### 6. Cancelling before pickup
 
