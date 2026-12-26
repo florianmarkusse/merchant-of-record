@@ -28,7 +28,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
 
-from fuzz_check import replay, replay_postgresql
+from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -40,6 +40,7 @@ from hypothesis.stateful import (
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
+from postgresql_test_kit.digest import table_digests_async
 
 from mor.audit import Actor
 from mor.carrier_invoices.records import VarianceBearer
@@ -455,7 +456,8 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        self.run(replay_postgresql.trace_state_async(self.worker))
+        if replay.tracing():
+            replay.write_table_digests(self.run(table_digests_async(self.worker)))
 
     @invariant()
     def the_ledger_says_what_the_rows_do(self) -> None:
@@ -551,7 +553,8 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
         )
         assert suspense == 0
         await check_moments(self.worker, T0, self.now)
-        await replay_postgresql.trace_state_async(self.worker)
+        if replay.tracing():
+            replay.write_table_digests(await table_digests_async(self.worker))
 
 
 def test_every_bill_is_booked_once_and_each_difference_borne_by_one(

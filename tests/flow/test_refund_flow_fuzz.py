@@ -28,7 +28,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
 
-from fuzz_check import replay, replay_postgresql
+from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -40,6 +40,7 @@ from hypothesis.stateful import (
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, has_row, one_value
+from postgresql_test_kit.digest import table_digests_async
 
 from mor.db.connect import Connection, connect
 from mor.ids import OrderId, RefundId
@@ -635,7 +636,8 @@ class RefundFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        self.run(replay_postgresql.trace_state_async(self.worker))
+        if replay.tracing():
+            replay.write_table_digests(self.run(table_digests_async(self.worker)))
 
     @precondition(lambda self: self.started)
     @invariant()
@@ -747,7 +749,8 @@ class RefundFlow(RuleBasedStateMachine):
         await check_refunds_drained(self.worker, self.world.late)
         await check_settlement_drained(self.worker)
         await check_moments(self.worker, RUN_START, self.clock[0])
-        await replay_postgresql.trace_state_async(self.worker)
+        if replay.tracing():
+            replay.write_table_digests(await table_digests_async(self.worker))
 
 
 def test_each_buyer_gets_their_money_back_once_through_crashes_and_faults(

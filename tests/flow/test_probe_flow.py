@@ -19,7 +19,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
 
-from fuzz_check import replay, replay_postgresql
+from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -31,6 +31,7 @@ from hypothesis.stateful import (
 from messaging_kit.outcome import Failed, Skipped
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
+from postgresql_test_kit.digest import table_digests_async
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -216,7 +217,8 @@ class ProbeFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        self.run(replay_postgresql.trace_state_async(self.worker))
+        if replay.tracing():
+            replay.write_table_digests(self.run(table_digests_async(self.worker)))
 
     @invariant()
     def states_only_move_forward(self) -> None:
@@ -315,7 +317,8 @@ class ProbeFlow(RuleBasedStateMachine):
         assert unfinished == 0
         assert await self._advisory_locks() == 0
         await check_moments(self.worker, T0, self.now)
-        await replay_postgresql.trace_state_async(self.worker)
+        if replay.tracing():
+            replay.write_table_digests(await table_digests_async(self.worker))
 
 
 def test_probe_flow_survives_any_order_of_steps_crashes_and_repeats(

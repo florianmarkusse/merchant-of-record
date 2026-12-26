@@ -30,7 +30,7 @@ the machine's class fails the same way in one run.
 
 ### The replay check
 
-The shared `fuzz_check.replay` and `fuzz_check.replay_postgresql`, and the
+The shared `fuzz_check.replay` and `postgresql_test_kit.digest`, and the
 `replay_targets` in `deploy/soak.toml`: each flow fuzzer runs
 twice on the soak's seed, and the two traces must be equal.
 

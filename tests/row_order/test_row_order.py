@@ -5,7 +5,7 @@ conventions' `row_order` package; this hands it what is particular to here."""
 
 from pathlib import Path
 
-import fuzz_check.replay_postgresql
+import postgresql_test_kit.digest
 import postgresql_test_kit.reset
 import pytest
 from postgresql_kit.rows_sync import has_row
@@ -85,21 +85,21 @@ def test_the_view_installers_give_and_touch_their_rows_in_one_order(
     schema: Schema,
 ) -> None:
     """The views' own queries are proven in the database, below."""
-    folder = Path(fuzz_check.replay_postgresql.__file__).parent
+    folder = Path(postgresql_test_kit.digest.__file__).parent
     outcome = code_refusals(
         Code(
             root=folder,
             files=[
-                folder / "replay_postgresql.py",
-                folder / "run_clock_postgresql.py",
+                folder / "digest.py",
+                folder / "moments.py",
             ],
             driver="psycopg",
             ignored=frozenset(),
             search_path=("public",),
             search_paths={},
             builds_views={
-                "replay_postgresql.py": ("test_support.table_digest",),
-                "run_clock_postgresql.py": ("test_support.moment",),
+                "digest.py": ("test_support.table_digest",),
+                "moments.py": ("test_support.moment",),
             },
         ),
         schema,

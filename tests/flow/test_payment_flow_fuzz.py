@@ -33,7 +33,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
 
-from fuzz_check import replay, replay_postgresql
+from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -45,6 +45,7 @@ from hypothesis.stateful import (
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, maybe_value, one_value
+from postgresql_test_kit.digest import table_digests_async
 
 from mor.checkout.flow import QUOTE_VALID_FOR, refresh_quote
 from mor.checkout.records import SESSION_LIFETIME
@@ -450,7 +451,8 @@ class PaymentFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        self.run(replay_postgresql.trace_state_async(self.worker))
+        if replay.tracing():
+            replay.write_table_digests(self.run(table_digests_async(self.worker)))
 
     @invariant()
     def the_payment_rules_hold(self) -> None:
@@ -502,7 +504,8 @@ class PaymentFlow(RuleBasedStateMachine):
             await catch_up(self.worker, self.http, self.now, self.rng)
         await check_drained(self.worker)
         await check_moments(self.worker, T0, self.now)
-        await replay_postgresql.trace_state_async(self.worker)
+        if replay.tracing():
+            replay.write_table_digests(await table_digests_async(self.worker))
 
 
 def test_payments_survive_faults_crashes_double_submits_and_deadlines(

@@ -11,12 +11,13 @@ named here only when its moment rightly lies outside the run."""
 from datetime import datetime
 from types import MappingProxyType
 
-from fuzz_check.run_clock import RUN_START, Moments, assert_moments_in_run
-from fuzz_check.run_clock_postgresql import (
+from fuzz_check.run_clock import RUN_START, assert_moments_in_run
+from postgresql_kit.connection import transaction
+from postgresql_test_kit.moments import (
+    Moments,
     make_moments_view_async,
     stored_moments_async,
 )
-from postgresql_kit.connection import transaction
 
 from mor.db.connect import Connection, connect
 from mor.messaging.facts import MessageType
@@ -29,7 +30,6 @@ __all__ = [
     "GIVEN",
     "RUN_START",
     "WHOLE_DAYS",
-    "Moments",
     "check_moments",
     "make_moments_view",
     "stored_moments",

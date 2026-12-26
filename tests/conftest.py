@@ -5,11 +5,11 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import pytest
-from fuzz_check.replay_postgresql import make_digest_view_async
 from hypothesis import HealthCheck, Phase, Verbosity, settings
 from postgresql_kit.administration import replace_database_async
 from postgresql_kit.connection import transaction
 from postgresql_kit.migration_runner import Migrated
+from postgresql_test_kit.digest import make_digest_view_async
 
 from mor.config import Environment
 from mor.db.connect import connect

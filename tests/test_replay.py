@@ -1,12 +1,12 @@
-"""The state digest the replay check compares (`fuzz_check.replay_postgresql`)."""
+"""The state digest the replay check compares (`postgresql_test_kit.digest`)."""
 
 import asyncio
 import random
 import uuid
 from datetime import UTC, datetime
 
-from fuzz_check.replay_postgresql import TableDigest, table_digests_async
 from postgresql_kit.connection import transaction
+from postgresql_test_kit.digest import TableDigest, table_digests_async
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect

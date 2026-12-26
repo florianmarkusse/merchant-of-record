@@ -24,7 +24,7 @@ from collections import Counter
 from collections.abc import Coroutine
 from datetime import timedelta
 
-from fuzz_check import replay, replay_postgresql
+from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -36,6 +36,7 @@ from hypothesis.stateful import (
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
+from postgresql_test_kit.digest import table_digests_async
 
 from mor.checkout.records import SESSION_LIFETIME
 from mor.db.connect import Connection, connect
@@ -280,7 +281,8 @@ class OrderFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        self.run(replay_postgresql.trace_state_async(self.worker))
+        if replay.tracing():
+            replay.write_table_digests(self.run(table_digests_async(self.worker)))
 
     @invariant()
     def the_payment_rules_hold(self) -> None:
@@ -325,7 +327,8 @@ class OrderFlow(RuleBasedStateMachine):
         await check_drained(self.worker)
         await check_each_approval_ended(self.worker, len(self.sessions), self.guard)
         await check_moments(self.worker, T0, self.now)
-        await replay_postgresql.trace_state_async(self.worker)
+        if replay.tracing():
+            replay.write_table_digests(await table_digests_async(self.worker))
 
 
 def test_what_follows_an_approval_survives_crashes_and_redeliveries(
