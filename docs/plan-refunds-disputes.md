@@ -181,6 +181,22 @@ fake carrier's part in it, when to refund, closing and opening again, the cause
 `NOT NULL`, its CHECK gives every delivery a return window, and `book_again` compares the
 ship-from with the service's origin: none of these fits a return.
 
+- `variance_decision` has a CHECK that names the causes a merchant can bear, as
+  `merchant_caused` does: `return_label` joins both. `decide` takes the case's shipment
+  under its lock, which `match_shipment` holds when it opens the case.
+- `_uncleared` in `mor.carrier_invoices.matching` reads what the order's option holds
+  for any shipment of the order: for a return it has to be nothing, or its bill clears
+  the outbound parcel's money.
+- `move_tracking` in `mor.shipments.tracking` is where the first scan's fact goes, and
+  gives every delivery a window by `return_window_days`. `next_poll` ends at a delivery
+  only by its window. The preview in `mor.shipments.corrections` derives the window too.
+- `ask_cancel` takes any shipment's id, from the staff page too: it refuses a return's.
+- The fake's `BookBody` refuses fields it does not know, so the original export
+  declaration joins it, the port's `BookRequest` and `dev_client` together. Its tracking
+  script follows the receiver's first line, for a return the merchant's address.
+- New enum values go in a migration of their own, before the one that uses them
+  (`0059`, `0060`).
+
 ### 8b. Returns through the API and the pages
 
 Tier: standard — the design names each page and route.
