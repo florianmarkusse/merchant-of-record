@@ -14,8 +14,9 @@ pickup by the merchant, the buyer or staff (R §7), under the shipment and carri
 invoice fuzzers. The market data says what a carrier does with a parcel it cannot deliver
 and which services carry a return, a merchant sets through the API what happens to
 returned goods, and a person of ours refunds a parcel lost, returned or destroyed (R §8),
-under the shipment fuzzers. **Next: step 8a.** Returns are
-designed down to their tables (R §8), and no decision blocks a step. What is still
+under the shipment fuzzers. A return's flow is built in `mor.returns`, under tests of its
+own (`tests/returns/`); nobody can ask for one yet. **Next: step 8b.** No decision blocks a
+step. What is still
 open in the merchant's contract (`merchant-contract.md` §2) is a talk of its own and
 changes no step here.
 
@@ -43,19 +44,32 @@ Known from steps 1 to 7 (what says step 8 is for 8a, and for 8b where it names a
 - Step 8: `what_applies` in `mor.merchants.return_settings` gives the choice for a
   buyer's country, and why; it needs the services that go there, from `return_services`
   in `mor.quote.returning`. Every row of `return_services.csv` is a placeholder, so on
-  prod every buyer keeps the item. A choice's row in `merchant_return_choice` has an id
-  that its record leaves out: a return that names the choice it went by needs it there.
-- Step 8: the fake carrier books no label from a buyer's country yet.
-- Step 8: `recent_shipments` and `mor.refunds.undelivered` take only an order's first
-  shipment (`sequence = 0`), so a lost return is on no staff list until it is added.
+  prod every buyer keeps the item.
+- Step 8b: what a person asks for is `mor.returns.requests`: `ask_return`, `approve_claim`,
+  `reject_claim`, `reopen_return`, `refund_without_return`. Each answers a refusal with a
+  closed set of reasons to word. They are in `vulture_whitelist.py` until 8b calls them:
+  take the lines out. `ask_return` takes the order locked, and the number the form named
+  (the order's returns plus one, from `order_returns`).
+- Step 8b: `recent_shipments` lists a return whose label failed, which a person books again
+  there. It keeps it listed after `refund_without_return`, so it has to leave out a return
+  that is refunded.
+- Step 8b: no staff list has these yet: claims past `answer_due_at`, returns scanned after
+  they closed, lost returns (`mor.refunds.undelivered` takes `sequence = 0` only).
+- Step 9: the seven functions listed as `RETURNS_COME_NEXT` in
+  `tests/test_coverage_ledger.py` get their fuzzer. A return whose only scan a person takes
+  back after its last day has no close due any more: see that a fuzzer reaches it, and
+  decide whether the correction asks for the close again.
+- Step 9: `shipment-runs` fails on seed 176226, before returns as after them: polled
+  events released at the moment the last poll stopped a silent parcel are never fetched,
+  as a person has to poll it again. `check_tracking_drained` leaves out what came after
+  polling was `over`, and not after it `stopped`: put that right first, with the seed as
+  an `@example`.
 - Steps 8 and 9: `tests/flow/undelivered_actions.py` checks that a parcel had not arrived
   when it was refunded as lost or undeliverable, and that the staff list is right. Its
   checks read all shipments of an order: a return's have to be left out.
 - Step 8: a buyer too late to cancel is sent to the merchant by `_too_late` in
   `mor.web.order_html` and `post_cancel` in `mor.web.order_pages`: the return starts
-  there. `shipment_cancellation` is of any shipment, so a return's label can be
-  cancelled by it, but `shipment_cancel_refund` refunds the order: a return has to be
-  left out of it.
+  there. `ask_cancel` refuses a return's label.
 - The checks about cancelling are `tests/flow/cancel_checks.py`, the actions
   `cancel_actions.py`. The fake scans one label of a shipment, as one parcel goes by
   one; it refuses to cancel that one.
@@ -72,16 +86,11 @@ Known from steps 1 to 7 (what says step 8 is for 8a, and for 8b where it names a
   alone reached six of the refunds' milestones in under 1 run in 100.
 - A second capture whose line came before its news keeps the exception
   `not_captured`, and its fee stays in `psp_clearing`.
-- Step 8 adds `refund.return_id`.
 - Step 11: `request_refund` holds the attempt's lock where the check for an open
   dispute goes.
 
 Known from reading the code:
 
-- `mor.shipments.flow.create_shipment` takes the service from the paid quote and the
-  shipper from the merchant's ship-from. A return has neither, nor a market service
-  from a buyer's country: every service in `docs/markets/services.csv` starts
-  in VN.
 - The conversion fee a capture collects is in `fx_fee_collected` (`FxFeeCollected`), apart
   from our margin. The merchant never bears it on a refund or a lost dispute (R §4, D §3),
   so steps 2 and 11 take it from there, not from `merchant_payable`. Where we bear the
@@ -177,25 +186,9 @@ Tier: heavy — a new aggregate over shipment and refund.
 
 R §8, started from tests only: the tables and facts, asking, deciding, the label and the
 fake carrier's part in it, when to refund, closing and opening again, the cause
-`return_label` decided by itself. `shipment.ship_from_id` and `receiver_address_id` are
-`NOT NULL`, its CHECK gives every delivery a return window, and `book_again` compares the
-ship-from with the service's origin: none of these fits a return.
+`return_label` decided by itself.
 
-- `variance_decision` has a CHECK that names the causes a merchant can bear, as
-  `merchant_caused` does: `return_label` joins both. `decide` takes the case's shipment
-  under its lock, which `match_shipment` holds when it opens the case.
-- `_uncleared` in `mor.carrier_invoices.matching` reads what the order's option holds
-  for any shipment of the order: for a return it has to be nothing, or its bill clears
-  the outbound parcel's money.
-- `move_tracking` in `mor.shipments.tracking` is where the first scan's fact goes, and
-  gives every delivery a window by `return_window_days`. `next_poll` ends at a delivery
-  only by its window. The preview in `mor.shipments.corrections` derives the window too.
-- `ask_cancel` takes any shipment's id, from the staff page too: it refuses a return's.
-- The fake's `BookBody` refuses fields it does not know, so the original export
-  declaration joins it, the port's `BookRequest` and `dev_client` together. Its tracking
-  script follows the receiver's first line, for a return the merchant's address.
-- New enum values go in a migration of their own, before the one that uses them
-  (`0059`, `0060`).
+Done.
 
 ### 8b. Returns through the API and the pages
 
