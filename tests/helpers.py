@@ -108,12 +108,22 @@ class WorkerCrash(BaseException):
 type CrashPoint = Literal["before_send", "after_answer"]
 
 
+@dataclass(frozen=True, kw_only=True)
+class HeldCall:
+    """A call for a refund still on its way when we gave up on its answer: the PSP
+    gets it whenever the test sends it on (`tests.flow.refund_actions`)."""
+
+    url: str
+    key: str | None
+    body: bytes
+
+
 class RefusingTransport(httpx2.AsyncBaseTransport):
-    """The network between us and the fakes: the fakes' app in-process,
-    plus "connection refused" and a worker's crash on demand, which no app
-    can produce. A fake of the network, not of our code. Inherits because
-    httpx2 transports must. A concurrent run gives other tasks their turns in
-    `answered`, between a vendor's answer and our code."""
+    """The network between us and the fakes: the fakes' app in-process, plus
+    "connection refused", a worker's crash and a call that arrives late, on
+    demand, which no app can produce. A fake of the network, not of our code.
+    Inherits because httpx2 transports must. A concurrent run gives other tasks
+    their turns in `answered`, between a vendor's answer and our code."""
 
     def __init__(
         self,
@@ -124,6 +134,8 @@ class RefusingTransport(httpx2.AsyncBaseTransport):
         self.answered = answered
         self.refuse_next = 0
         self.crash_next: CrashPoint | None = None
+        self.hold_next_refund = False
+        self.held: list[HeldCall] = []
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         if self.refuse_next > 0:
@@ -132,6 +144,17 @@ class RefusingTransport(httpx2.AsyncBaseTransport):
         if self.crash_next == "before_send":
             self.crash_next = None
             raise WorkerCrash
+        if self.hold_next_refund and request.method == "POST":
+            if request.url.path.endswith("/refunds"):
+                self.hold_next_refund = False
+                self.held.append(
+                    HeldCall(
+                        url=str(request.url),
+                        key=request.headers.get("idempotency-key"),
+                        body=await request.aread(),
+                    )
+                )
+                raise httpx2.ReadTimeout("no answer: still on its way", request=request)
         response = await self.inner.handle_async_request(request)
         if self.answered is not None:
             await self.answered()

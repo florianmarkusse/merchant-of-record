@@ -187,7 +187,7 @@ async def run_effect(
             return await run_steps(
                 run,
                 attempt_id,
-                prepare=mor.payments.flow.prepare_poll,
+                prepare=mor.payments.flow.prepare_fetch,
                 call=mor.payments.flow.fetch_events,
                 complete=mor.payments.flow.complete_fetch,
             )

@@ -540,7 +540,10 @@ async def _check_second_capture(setup: Setup) -> None:
     assert await balance_of(setup, "refund_payable") == 0
 
 
-def test_money_taken_on_an_ended_payment_goes_back_by_itself(database_url: str) -> None:
+@pytest.mark.parametrize("mode", [StatusMode.PUSH_FAT, StatusMode.PUSH_THIN])
+def test_money_taken_on_an_ended_payment_goes_back_by_itself(
+    database_url: str, mode: StatusMode
+) -> None:
     async def body(setup: Setup) -> None:
         await _decline(setup)
         await pay_after_a_decline(setup)
@@ -551,7 +554,9 @@ def test_money_taken_on_an_ended_payment_goes_back_by_itself(database_url: str) 
         page = await setup.wired.control.get(setup.page)
         assert "We are refunding it in full." in words(page.text)
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(
+        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body)
+    )
 
 
 def test_a_second_capture_beside_the_order_s_own_goes_back(database_url: str) -> None:

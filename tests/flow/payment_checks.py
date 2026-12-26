@@ -28,6 +28,7 @@ from mor.ids import (
     PaymentAttemptId,
     PspLineId,
     PspPayoutId,
+    PspRefundId,
     SettlementPayoutId,
 )
 from mor.messaging import consumers
@@ -140,6 +141,7 @@ class _ChargeRow:
     state: str | None
     charged: int
     amount: int | None
+    declined_first: bool
 
 
 async def check_the_psp_charged_nothing_twice_or_unseen(conn: Connection) -> None:
@@ -147,7 +149,11 @@ async def check_the_psp_charged_nothing_twice_or_unseen(conn: Connection) -> Non
         await cur.execute(
             """
             SELECT c.reference, a.state::text AS state, c.amount_minor AS charged,
-                   a.amount_minor AS amount
+                   a.amount_minor AS amount,
+                   EXISTS (SELECT 1 FROM fake_vendor.psp_fake_payment p
+                           JOIN fake_vendor.psp_fake_event v ON v.payment_id = p.id
+                           WHERE p.reference = c.reference AND v.kind = 'declined')
+                     AS declined_first
             FROM fake_vendor.psp_fake_charge c
             LEFT JOIN payment_attempt a ON a.id::text = c.reference
             ORDER BY c.seq, a.id
@@ -164,6 +170,8 @@ async def check_the_psp_charged_nothing_twice_or_unseen(conn: Connection) -> Non
         references.add(reference)
         assert state is not None, f"a charge for no attempt: {reference}"
         assert charged == amount, (reference, charged, amount)
+        if state == "declined" and charge.declined_first:
+            continue  # the PSP took it after all, and we have not heard yet
         # A charge we have not heard of yet leaves the attempt open.
         assert state in (
             "captured",
@@ -255,14 +263,16 @@ class _InvoiceNumber:
 
 
 async def check_invoice_numbers(conn: Connection) -> None:
-    """Per series 1…n, no gap and no repeat, and the counter one past the
-    last; each invoice for exactly what its payment captured."""
+    """Per series 1…n, the credit notes' too, no gap and no repeat, and the
+    counter one past the last; each invoice for exactly what its payment captured."""
     async with conn.cursor(row_factory=class_row(_SeriesRow)) as series_cur:
         await series_cur.execute(
             """
             SELECT s.code, s.next_number,
               coalesce((SELECT array_agg(i.number ORDER BY i.number)
-                        FROM invoice i WHERE i.series = s.code), '{}') AS numbers
+                        FROM (SELECT series, number FROM invoice
+                              UNION ALL SELECT series, number FROM credit_note) i
+                        WHERE i.series = s.code), '{}') AS numbers
             FROM invoice_series s
             ORDER BY s.code
             """
@@ -697,6 +707,8 @@ class _SettledLineRow:
     state: str | None
     kind: str | None
     attempt_state: str | None
+    refund_id: PspRefundId | None
+    asked: bool  # a try of ours is that refund
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -721,7 +733,8 @@ async def check_settlement_drained(conn: Connection) -> None:
     faulty one its exception, a payment settled again booked by exactly one
     of its lines, a line whose payment went to a person (no
     guard) `not_captured`, a second capture booked unless its line came before we
-    heard of the capture, a refund's line booked, a balance transfer counted;
+    heard of the capture, a refund's line booked if a try of ours is that refund
+    and `unknown_reference` if none is, a balance transfer counted;
     every batch's payout booked, and open exactly where the fake cut its net off, by
     that much (design-payments.md §7). `psp_clearing` then
     holds what the orders put in, less the fees booked and the nets the
@@ -736,7 +749,9 @@ async def check_settlement_drained(conn: Connection) -> None:
                            WHERE again.reference = f.reference
                              AND again.fault = 'settled_again') AS settled_again,
                    l.state::text AS state,
-                   x.kind::text AS kind, a.state::text AS attempt_state
+                   x.kind::text AS kind, a.state::text AS attempt_state,
+                   f.refund_id, EXISTS (SELECT 1 FROM refund_request t
+                     WHERE t.provider_refund_id = f.refund_id) AS asked
             FROM fake_vendor.psp_fake_settlement_line f
             LEFT JOIN settlement_line l ON l.vendor_line_id = f.id
             LEFT JOIN settlement_exception x ON x.line_id = l.id
@@ -768,6 +783,8 @@ async def check_settlement_drained(conn: Connection) -> None:
                 booked_of_settled_again[settled.reference] = booked_so_far + 1
             else:
                 assert (state, kind) == ("exception", "settled_twice"), line_id
+        elif settled.refund_id is not None and not settled.asked:
+            assert (state, kind) == ("exception", "unknown_reference"), line_id
         elif fault is None:
             assert (state, kind) == ("booked", None), (line_id, state, kind)
         else:

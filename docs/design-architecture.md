@@ -833,8 +833,9 @@ connections against the same rows. Two parts:
 - *Concurrent flow runs* (`tests/concurrent/`): one run per flow that
   has a layer 2 machine with money or a vendor in it. Shipments with
   tracking (`test_shipment_runs.py`), settlement with the bank
-  (`test_settlement_runs.py`), payment (`test_payment_runs.py`) and the order
-  with its invoice (`test_order_runs.py`). A shipment run starts with four
+  (`test_settlement_runs.py`), payment (`test_payment_runs.py`), the order
+  with its invoice (`test_order_runs.py`) and refunds (`test_refund_runs.py`: two
+  people asking units back and trying again at once). A shipment run starts with four
   quoted sessions over two carriers, each account in its own guard and
   tracking mode, some of them paid and waiting for their label to be
   booked. Then up to eight workers, each its own connection running the

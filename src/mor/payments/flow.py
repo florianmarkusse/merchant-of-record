@@ -842,13 +842,41 @@ async def complete_cancel(
 async def prepare_poll(
     conn: Connection, attempt_id: PaymentAttemptId, now: datetime, rng: random.Random
 ) -> NoCall | PollCall:
-    """A fetch only reads at the PSP: no request row, no guard. Not once
-    the attempt has an end, whatever started it."""
+    """`psp_payment_poll`: a fetch only reads at the PSP, so no request row and no
+    guard. The schedule stops once the attempt has an end."""
     attempt = await lock_attempt(conn, attempt_id)
     if attempt.state not in OPEN_STATES or attempt.provider_payment_id is None:
         return NoCall(Stale())
     account = await _account(conn, attempt)
     return PollCall(account, attempt.provider_payment_id)
+
+
+async def prepare_fetch(
+    conn: Connection, attempt_id: PaymentAttemptId, now: datetime, rng: random.Random
+) -> NoCall | PollCall:
+    """`psp_payment_fetch`: the PSP says there is news, also of an attempt that ended
+    without a capture, as it may have captured it after all
+    (docs/design-refunds.md §5)."""
+    attempt = await lock_attempt(conn, attempt_id)
+    if attempt.provider_payment_id is None:
+        return NoCall(Stale())
+    match attempt.state:
+        case (
+            AttemptState.REQUESTED
+            | AttemptState.ACTION_REQUIRED
+            | AttemptState.AUTHORISED
+            | AttemptState.CANCELLING
+            | AttemptState.DECLINED
+            | AttemptState.EXPIRED
+            | AttemptState.CANCELLED
+        ):
+            return PollCall(await _account(conn, attempt), attempt.provider_payment_id)
+        case (
+            AttemptState.CAPTURED
+            | AttemptState.CAPTURED_AGAIN
+            | AttemptState.NEEDS_PERSON
+        ):
+            return NoCall(Stale())  # no news moves it (mor.payments.transitions)
 
 
 async def fetch_events(
@@ -895,8 +923,8 @@ async def complete_fetch(
     now: datetime,
     rng: random.Random,
 ) -> Done | RetryLater:
-    """`psp_payment_fetch` (a QR's expiry, a thin webhook): the page
-    stored; schedules nothing."""
+    """`psp_payment_fetch` (a thin webhook, a settled line ahead of our books): the
+    page stored; schedules nothing."""
     await lock_attempt(conn, attempt_id)
     stored = await _store_page(conn, poll, result, now, rng)
     if stored is not None:

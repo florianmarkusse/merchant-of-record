@@ -3,7 +3,7 @@
 Status: decided. Built are the fake PSP's refunds and the port (§3, §10), the
 refund with its amount and entries (§3 to §5) in `mor.refunds`, its settlement lines
 in `mor.settlement.refund_lines`, the credit note (§6) in `mor.invoices`, and the API
-and pages for refunds (§9). The rest follows by the steps in
+and pages for refunds (§9), with their fuzzers (§11). The rest follows by the steps in
 `plan-refunds-disputes.md`.
 Disputes are in `design-disputes.md`.
 
@@ -187,7 +187,9 @@ Dr refund_payable:{psp account}   Cr psp_clearing:{psp account}
     refund or no try of ours, such as one made on the PSP's dashboard, is
     `unknown_reference`; a try that waits for a person is `not_refunded`.
   - A second capture's own line books its fee to `psp_fee_variance` too. One that
-    came before we heard of the capture is `not_captured`, and stays so.
+    came before we heard of the capture is `not_captured`, and stays so. A polled
+    account hears of it only so, as its polling stops at the attempt's end: a person
+    takes it from there.
 
 New account kinds: `refund_payable` (per PSP account) and `refund_borne`.
 
@@ -321,11 +323,15 @@ Still to build:
 - Properties: the transition tables are total; parts add up to the whole in any
   order; every entry balances; a full refund with the capture leaves the merchant
   what §4 says; decoders take any bytes.
-- Flow machines and concurrent runs for refunds and for returns with cancelling.
+- Flow machines and concurrent runs for refunds (built: `refund-flow` in
+  `tests/flow/test_refund_flow_fuzz.py`, `refund-runs` in
+  `tests/concurrent/test_refund_runs.py`) and for returns with cancelling.
   After every action: refunds within the capture; `refund_payable` equals what
   buyers are still owed; one credit note per refund, no gap in the numbers; no
   order both cancelled and travelling, unless staff have it listed. After
-  draining: the fake paid each refund once; `psp_clearing` clears.
+  draining: the fake paid each refund once; `psp_clearing` clears. Only a call that
+  arrives after we gave up on it may pay a refund twice, where no key holds it to its
+  try's refund; a person hears of each.
 - Races to pin: two refunds of one order; a cancel beside the booking and beside
   the pickup scan; the return's delivery beside its 14 days; a refund beside a
   dispute's opening.

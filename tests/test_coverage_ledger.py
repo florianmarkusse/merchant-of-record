@@ -101,21 +101,16 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "shipments/polling.py::_poll_now": "flow/test_shipment_flow_fuzz.py",
         "shipments/polling.py::complete_poll": "flow/test_shipment_flow_fuzz.py",
         "shipments/tracking.py::move_tracking": "flow/test_shipment_flow_fuzz.py",
+        "invoices/credit_notes.py::_issue": "flow/test_refund_flow_fuzz.py",
+        "refunds/flow.py::complete_poll": "flow/test_refund_flow_fuzz.py",
+        "refunds/requests.py::_insert_refund": "flow/test_refund_flow_fuzz.py",
+        "refunds/requests.py::refund_second_capture": "flow/test_refund_flow_fuzz.py",
+        "refunds/requests.py::request_refund": "flow/test_refund_flow_fuzz.py",
+        "refunds/requests.py::try_again": "flow/test_refund_flow_fuzz.py",
+        "refunds/store.py::apply_news": "flow/test_refund_flow_fuzz.py",
+        "refunds/store.py::settle_try": "flow/test_refund_flow_fuzz.py",
+        "settlement/refund_lines.py::_settle": "flow/test_refund_flow_fuzz.py",
     }
-)
-
-# Step 5 of docs/plan-refunds-disputes.md adds the refunds' fuzzers, and this list
-# goes; until then tests/refunds/ covers these alone.
-UNFUZZED = (
-    "refunds/flow.py::complete_poll",
-    "refunds/requests.py::_insert_refund",
-    "refunds/requests.py::request_refund",
-    "refunds/requests.py::refund_second_capture",
-    "refunds/requests.py::try_again",
-    "invoices/credit_notes.py::_issue",
-    "refunds/store.py::settle_try",
-    "settlement/refund_lines.py::_settle",
-    "refunds/store.py::apply_news",
 )
 
 HTTP_DELEGATES = "HTTP handler delegating to fuzzed flow, tested via web tests"
@@ -177,7 +172,6 @@ def test_every_flow_is_fuzzed_or_exempt() -> None:
         flow_calls=FLOW_CALLS,
         fuzzed=FUZZED,
         no_fuzzer_needed=NO_FUZZER_NEEDED,
-        unfuzzed=UNFUZZED,
         exclude_modules=EXCLUDE_MODULES,
         extra_fuzzer_marks=("run_concurrently",),
     )

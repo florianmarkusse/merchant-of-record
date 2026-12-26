@@ -13,6 +13,8 @@
 # - shipment-flow (25-Dec-2026): ~0.83 s/example (~55m)
 # - carrier-invoice-flow (26-Dec-2026, 12 fuzzers side by side): ~0.7 s/example (~47m)
 # - carrier-invoice-runs (26-Dec-2026, the same): ~1.5 s/run (~13m)
+# - refund-flow (26-Dec-2026, 12 fuzzers side by side): ~1.2 s/example (~80m)
+# - refund-runs (26-Dec-2026, 8 side by side): ~3 s/run (~25m)
 # - shipment-runs, settlement-runs (25-Dec-2026): ~4.3 s, ~3.5 s/run (~36m, ~29m)
 # - payment-runs, order-runs (25-Dec-2026): ~2.2 s, ~2.5 s/run (~18m, ~21m)
 # - probe-runs (25-Dec-2026): ~0.14 s/example (~7m)
@@ -87,6 +89,18 @@ name = "carrier-invoice-runs"
 examples = 500
 guard_minutes = 40
 paths = ["tests/concurrent/test_carrier_invoice_runs.py"]
+
+[[targets]]
+name = "refund-flow"
+examples = 4000
+guard_minutes = 150
+paths = ["tests/flow/test_refund_flow_fuzz.py"]
+
+[[targets]]
+name = "refund-runs"
+examples = 500
+guard_minutes = 60
+paths = ["tests/concurrent/test_refund_runs.py"]
 
 [[targets]]
 name = "shipment-runs"
@@ -202,3 +216,9 @@ name = "carrier-invoice-replay"
 examples = 100
 guard_minutes = 20
 paths = ["tests/flow/test_carrier_invoice_flow_fuzz.py"]
+
+[[replay_targets]]
+name = "refund-replay"
+examples = 100
+guard_minutes = 20
+paths = ["tests/flow/test_refund_flow_fuzz.py"]

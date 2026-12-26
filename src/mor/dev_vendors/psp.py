@@ -1967,9 +1967,11 @@ async def handle_cut_settlement(
         return _error(400, "invalid_body")
     faults = set(asked.faults)
     async with await open_connection(database_url) as conn, transaction(conn):
+        # One cut at a time. NO KEY: a refund that holds its payment, which a cut waits
+        # for, names the account too.
         known = await has_row(
             conn,
-            "SELECT 1 FROM psp_fake_account WHERE name = %(account)s FOR UPDATE",
+            "SELECT 1 FROM psp_fake_account WHERE name = %(account)s FOR NO KEY UPDATE",
             {"account": account},
         )
         if not known:

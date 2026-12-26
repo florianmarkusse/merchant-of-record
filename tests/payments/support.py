@@ -24,7 +24,7 @@ from mor.checkout.flow import submit_address
 from mor.checkout.quotes import MadeQuote, read_quote
 from mor.checkout.records import AfterPayment, Customs, SessionDraft, SoldLine
 from mor.checkout.sessions import create_session, session_by_id
-from mor.db.connect import connect
+from mor.db.connect import Connection, connect
 from mor.ids import (
     ActorId,
     CheckoutSessionId,
@@ -33,6 +33,7 @@ from mor.ids import (
     HsCode,
     MerchantId,
     MerchantSku,
+    PspPaymentId,
     ServiceCode,
     SkuClassificationId,
 )
@@ -338,17 +339,23 @@ async def release(setup: Setup, attempt: Attempt, outcome: str) -> None:
     assert response.status_code == 200, response.text
 
 
+async def want_again(conn: Connection, payment_id: PspPaymentId) -> None:
+    """At the PSP, an ended payment waits for its buyer once more."""
+    await conn.execute(
+        "UPDATE fake_vendor.psp_fake_payment SET status = 'requires_action'"
+        " WHERE id = %(id)s",
+        {"id": payment_id},
+    )
+
+
 async def pay_after_a_decline(setup: Setup) -> None:
     """The first attempt, declined, is wanted again at the PSP and paid: what a PSP
     does that lets a buyer retry behind our back."""
     declined = (await attempts_of(setup))[0]
     assert declined.state == AttemptState.DECLINED
+    assert declined.provider_payment_id is not None
     async with await connect(setup.url) as conn, transaction(conn):
-        await conn.execute(
-            "UPDATE fake_vendor.psp_fake_payment SET status = 'requires_action'"
-            " WHERE id = %(id)s",
-            {"id": declined.provider_payment_id},
-        )
+        await want_again(conn, declined.provider_payment_id)
     await release(setup, declined, "paid")
     await drain(setup)
 

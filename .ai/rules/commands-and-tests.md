@@ -80,7 +80,8 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   tests do not. For shipments, `HYPOTHESIS_PROFILE=soak` with
   `SOAK_EXAMPLES=130` for `shipment-flow` and 40 for `shipment-runs` (5 to 7
   minutes each on a busy machine); for carrier invoices, 130 for
-  `carrier-invoice-flow` and 60 for `carrier-invoice-runs` (about 2 minutes each).
+  `carrier-invoice-flow` and 60 for `carrier-invoice-runs` (about 2 minutes each);
+  for refunds, 130 for `refund-flow` and 60 for `refund-runs` (about 3 minutes each).
 - Fuzzer runs side by side need a copy of the tree each, with `PYTHONPATH` on
   it, as one checkout's runs wait for each other, and a `--hypothesis-seed`
   each, as `pyproject.toml` pins it to 0 and two runs would draw the same
