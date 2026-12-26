@@ -5,37 +5,40 @@ What is left to build of `design-refunds.md` (R below) and `design-disputes.md`
 
 ## Where this stands
 
-The design is decided. Step 1 is built: the fake PSP refunds, and the port, registry
-and client can ask for it. Nothing of ours makes a refund yet. **Next: step 2.** No
-decision blocks a step. What is still open in the merchant's contract
-(`merchant-contract.md` §2) is a talk of its own and changes no step here.
+The design is decided. Steps 1 and 2 are built: the fake PSP refunds, and `mor.refunds`
+owes, asks, books and tries again, a second capture included. Only tests start a
+refund: nothing in the API or on a page does. **Next: step 3.** No decision blocks a
+step. What is still open in the merchant's contract (`merchant-contract.md` §2) is a
+talk of its own and changes no step here.
 
-Before step 1, look at the last nightly soak: steps 2 to 5 build on the payment and
-settlement fuzzers, steps 6 to 9 on the shipment ones.
+Before a fuzzer step, look at the last nightly soak: steps 3 to 5 build on the payment
+and settlement fuzzers, steps 6 to 9 on the shipment ones.
 
-Known from step 1:
+Known from steps 1 and 2:
 
-- An event or a thin notice about a refund becomes a `psp_event_unmatched` row in
-  `mor.payments.inbound.decode_inbox`, as we have no refunds. Step 2 looks the refund
-  up there first, by its reference and account, and takes the `refund` lines
-  out of `vulture_whitelist.py`.
-- Every try sends the same reference. After a lost answer on a `none` guard, what
-  `find_refunds` gives includes the earlier tries, so step 2 leaves out those whose
-  `provider_refund_id` it has already.
-- `RefundRefused` says a PSP gives no parts back, but no account column does. Step 2
-  decides whether a refusal is enough or a merchant is told before asking.
 - `Wiring` in `tests/payments/support.py` draws `refunds` and `partial_refunds`; the
   fake's `refund` operation takes the call faults and `balance_short`. A pending refund
   ends only by `POST A/refunds/{id}/release`, which step 4's sandbox page needs; the
   seed's accounts all refund at once until then.
-- The fake's settlement cut leaves refunds out until step 3.
+- Step 3: the fake's settlement cut leaves refunds out. The line of an attempt that is
+  `captured_again` is still the exception `not_captured` (`ENDED_OTHERWISE` in
+  `mor.settlement.store`, and `check_settlement_drained`), and `payment_captured_again`
+  already wakes `settlement_line_book`. A `refund_returned` line on a poll account
+  appends `refund_events_wanted`: that is how a late failure is learned there (R §3).
+  Route `refund_succeeded` and `refund_failed`, which nothing consumes yet, to the
+  lines that wait.
+- Step 4: `mor.refunds.requests.request_refund` returns `NotRefundable` with its reason
+  for the API to answer with, and needs an idempotency key of the merchant's around it.
+  `request_refund` and `try_again` leave `vulture_whitelist.py` then.
+- Step 5: the refunds' functions are in `UNFUZZED` in `tests/test_coverage_ledger.py`,
+  a list that goes with that step. No fuzzer makes a capture after an end; a test does
+  it with `pay_after_a_decline`.
+- Step 8 adds `refund.return_id`.
+- Step 11: `request_refund` holds the attempt's lock where the check for an open
+  dispute goes.
 
 Known from reading the code:
 
-- A second capture ends as `needs_person` in `mor.payments.transitions`, and its
-  settlement line as the exception `not_captured` (`ENDED_OTHERWISE` in
-  `mor.settlement.store`). Step 2 books the money, step 3 the line. The other ways to
-  `needs_person` are not proven captures and stay as they are.
 - `CancelResult` in `mor.carriers.port` has no refusal today; only extra labels are
   cancelled, inside `carrier_book`.
 - `mor.shipments.flow.create_shipment` takes the service from the paid quote and the
@@ -82,6 +85,8 @@ R §3 to §5 without settlement: tables, the pure amount and bearer, the request
 the order's lock, `psp_refund_create`, events, trying again, a failure after success,
 the second capture. Started from tests only. A line's share includes its share of the
 conversion fee, and the parts still add up to what the capture collected.
+
+Done.
 
 ### 3. Refunds in settlement, and the credit note
 
