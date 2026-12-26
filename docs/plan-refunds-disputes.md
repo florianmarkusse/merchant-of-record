@@ -5,25 +5,29 @@ What is left to build of `design-refunds.md` (R below) and `design-disputes.md`
 
 ## Where this stands
 
-The design is decided. Steps 1 to 6 are built: the fake PSP refunds and settles them,
+The design is decided. Steps 1 to 7 are built: the fake PSP refunds and settles them,
 `mor.refunds` owes, asks, books and tries again, a second capture included, its
 settlement lines are booked, and each refund of an order has its credit note. A
 merchant starts one through the API, and the buyer, staff and sandbox pages show it
 (R §9). The refund fuzzers run over all of it (R §11). An order is cancelled before
 pickup by the merchant, the buyer or staff (R §7), under the shipment and carrier
-invoice fuzzers. **Next: step 7.** No decision blocks a step. What is still open in the merchant's contract (`merchant-contract.md` §2)
-is a talk of its own and changes no step here.
+invoice fuzzers. The market data says what a carrier does with a parcel it cannot deliver
+and which services carry a return, a merchant sets through the API what happens to
+returned goods, and a person of ours refunds a parcel lost, returned or destroyed (R §8),
+under the shipment fuzzers. **Next: step 8.** No decision blocks a step. What is still
+open in the merchant's contract (`merchant-contract.md` §2) is a talk of its own and
+changes no step here.
 
-Before a fuzzer step, look at the last nightly soak: steps 7 to 9 build on the shipment
-fuzzers, whose first night with cancelling is after step 6, steps 9 and 13 on the refund
-ones, whose first night is after step 5.
+Before a fuzzer step, look at the last nightly soak: steps 8 and 9 build on the shipment
+fuzzers, whose first night with cancelling and with parcels that never arrive is the one
+after 26-Dec-2026, steps 9 and 13 on the refund ones.
 
 **`plan-storefront.md` is built beside this one**, in another worktree. Its step 8
-changes the refund reasons, so never run it at once with step 7 or 8 here. Both add
+changes the refund reasons, so never run it at once with step 8 here. Both add
 migrations: take the next free number after a rebase on `origin/main`, and look again if
 the push has to rebase, as git sees no conflict between two files with one number.
 
-Known from steps 1 to 6:
+Known from steps 1 to 7:
 
 - `Wiring` in `tests/payments/support.py` draws `refunds` and `partial_refunds`; the
   fake's `refund` operation takes the call faults and `balance_short`. A pending refund
@@ -32,14 +36,20 @@ Known from steps 1 to 6:
   there is a newer one: a fuzzer's person passes it, stale at times.
 - What people read of refunds is `mor.refunds.review`. A waiting settlement line shows
   on its refund's staff page, not on its account's.
-- Step 7: the API takes a merchant's own reasons alone (`MerchantRefundReason` in
-  `mor.web.api_wire`).
-- Steps 7 and 8: the order page's refunds are `_refunds` in `mor.web.order_html`; its
+- Step 8: the order page's refunds are `_refunds` in `mor.web.order_html`; its
   page states come from `_refund_pages` and `_cancelled_pages` in
   `tests/web/page_states.py`.
-- Step 7: `recent_shipments` says of each shipment whether it `waits_for_person`, in one
-  place: the lost and undeliverable parcels are one more case there. A new end of a
-  journey is also one for a cancelled label, which is listed until it is `returned`.
+- Step 8: `what_applies` in `mor.merchants.return_settings` gives the choice for a
+  buyer's country, and why; it needs the services that go there, from `return_services`
+  in `mor.quote.returning`. Every row of `return_services.csv` is a placeholder, so on
+  prod every buyer keeps the item. A choice's row in `merchant_return_choice` has an id
+  that its record leaves out: a return that names the choice it went by needs it there.
+- Step 8: the fake carrier books no label from a buyer's country yet.
+- Step 8: `recent_shipments` and `mor.refunds.undelivered` take only an order's first
+  shipment (`sequence = 0`), so a lost return is on no staff list until it is added.
+- Steps 8 and 9: `tests/flow/undelivered_actions.py` checks that a parcel had not arrived
+  when it was refunded as lost or undeliverable, and that the staff list is right. Its
+  checks read all shipments of an order: a return's have to be left out.
 - Step 8: a buyer too late to cancel is sent to the merchant by `_too_late` in
   `mor.web.order_html` and `post_cancel` in `mor.web.order_pages`: the return starts
   there. `shipment_cancellation` is of any shipment, so a return's label can be
@@ -157,6 +167,8 @@ kind through tracking.
 R §8: the carrier data with `unknown` where no source says, the merchant's setting and
 its API, the event kind and milestone `destroyed`, the staff list of lost and
 undeliverable parcels with its confirmed refund.
+
+Done.
 
 ### 8. Returns
 
