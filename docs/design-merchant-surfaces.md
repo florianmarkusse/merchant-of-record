@@ -152,16 +152,10 @@ Still to build:
   Legally we are the seller, so buyers must be able to reach us. One
   contact route on every buyer page and on the invoice sends each
   question to the right side by topic.
-- **Return policy is a merchant setting** (it depends
-  on what the seller wants), per buyer country:
-  ```
-  ReturnPolicy { window_days, destination, conditions }
-    destination: return_to_origin (VN) | local_address { address } | refund_without_return
-  ```
-  The window can't be shorter than each buyer country's consumer-law
-  minimum; the system enforces that floor from the per-country rules.
-  `refund_without_return` suits cheap items whose return shipping costs
-  more than the goods.
+- **What happens to a return is a merchant setting** per buyer country, within what
+  the carriers there can do: the buyer keeps it, or it goes to an address
+  (`design-refunds.md` §8). The window comes from our market
+  data, never shorter than the law's minimum; a merchant's longer one comes later.
 - **The merchant pays return shipping**, deducted
   from the next payout. If the balance cannot cover it, the reserve does,
   or the balance goes negative and the merchant is invoiced. Where

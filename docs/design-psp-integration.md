@@ -1,8 +1,7 @@
 # Payment providers, merchant payouts and Shopify
 
 Status: input for what is not built: choosing real PSPs, stored payment
-methods, refunds and disputes (slice 8), merchant webhooks, payouts
-(slice 9) and Shopify. The payment flow against the fake PSP is built
+methods, merchant webhooks, payouts (slice 9) and Shopify. The payment flow against the fake PSP is built
 (`design-payments.md`); the port, the attempt, webhooks, settlement and the
 ledger entries are described there.
 
@@ -165,14 +164,7 @@ Never: storing PANs ourselves.
 
 ## 5. Refunds, disputes and failover
 
-- **Refund**: an aggregate, child of a captured attempt, always on the
-  account that took the payment: `requested | pending | succeeded |
-  failed`. Async refunds (`REFUND_PENDING`) and refunds that need extra
-  buyer data (PromptPay's bank account) are capabilities of the method,
-  not branches on the provider.
-- **Dispute**: an aggregate, `opened | evidence_required | submitted | won
-  | lost | accepted`.
-- Both are reversing ledger entries, never edits.
+- **Refunds and disputes** are designed: `design-refunds.md`, `design-disputes.md`.
 - **Failover** to another account happens only on a definite non-charge:
   `Unavailable` before the request reached the provider, or a decline
   class marked safe to retry elsewhere. Never on `OutcomeUnknown`.

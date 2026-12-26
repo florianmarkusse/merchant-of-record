@@ -285,30 +285,22 @@ registrations (§9).
 
 ## 5. Returns and refunds
 
-**One returns policy floor for every country** (proposed): a 14-day
-withdrawal right from delivery, and a full refund for defects. That meets
-the strictest law we sell into (EU, UK, NO, TW, KR), so no country needs
-its own return rules. The merchant can be more generous, never less.
+The design is `design-refunds.md`: who bears a refund (§4), and that a return goes
+where the carrier can bring it and the merchant wants it, or the buyer keeps the item
+(§8). What stays here:
 
-| Reason | Refund | Return transport |
-|---|---|---|
-| Withdrawal within 14 days | everything paid, duties and tax included | DHL return label on our account to the merchant in VN, cost deducted from the merchant's payout. Or the merchant's policy says "keep it" (refund without return) |
-| Defective, not as described, not delivered | everything paid | as above, never charged to the buyer |
-| Change of mind after 14 days | per the merchant's policy | per the merchant's policy |
+**One returns policy floor for every country** (proposed): a 14-day withdrawal right
+from delivery, and a full refund for defects, duties and tax included. That meets the
+strictest law we sell into (EU, UK, NO, TW, KR), so no country needs its own return
+rules. The merchant can be more generous, never less.
 
-- Refund amounts are computed from the reason, not typed in.
-- Tax we collected ourselves (UK VAT, later SG, AU and the others) is
-  reversed with a credit note.
-- Duty and import tax DHL paid at the border are usually lost on a
-  return. They are booked to the merchant's balance per the contract.
+- Duty and import tax the carrier paid at the border are usually lost on a return.
   Claiming them back (EU and UK reliefs, US drawback) is not in v1.
-- **Back in VN:** a returned item is re-imported. It is free of import duty
-  if the papers point to the original export declaration (Decree 134/2016
-  Art. 33), so we store DHL's export declaration number on every
-  shipment. Whether VN VAT applies on the re-import is UNVERIFIED
-  (adviser).
-- For cheap items, a DHL return costs more than the item. "Refund without
-  return" is the merchant's choice per country (surfaces plan §5).
+- **Back in VN:** a returned item is re-imported. It is free of import duty if the
+  papers point to the original export declaration (Decree 134/2016 Art. 33), so we
+  store the export declaration number on every shipment. That takes a customs file per
+  export, so single parcels to VN rarely pay. Whether VN VAT applies on the re-import
+  is UNVERIFIED (adviser).
 
 ## 6. The VN side
 
@@ -337,9 +329,8 @@ are `design-architecture.md` §7 to §9. On top of them:
   `deduplicating`, `label_failed` and `needs_person`. Tracking, derived
   from the carrier's events: `none`, `picked_up`, `in_transit`,
   `held_at_customs`, `delivered`, `returning`, `returned`, `lost`.
-  Cancelling a shipment comes with refunds (slice 8). **Return states**:
-  `requested → approved → label_issued → in_transit → received →
-  refunded`, with `rejected` and `refunded_without_return`.
+  Cancelling a shipment comes with refunds (slice 8). Return
+  states are in `design-refunds.md` §8.
 - **Facts**: `shipment_created`, `shipment_label_booked`,
   `shipment_label_failed`, `shipment_needs_person`,
   `shipment_booking_retried`, one per tracking milestone

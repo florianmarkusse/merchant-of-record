@@ -1,0 +1,119 @@
+# Disputes (slice 8d)
+
+Status: decided, not built yet; the steps are in `plan-refunds-disputes.md`.
+
+## 1. What real PSPs do
+
+Read 26-Dec-2026:
+
+- **Before the money moves** there may be an inquiry (Stripe `warning_*`, Adyen
+  `REQUEST_FOR_INFORMATION`). A full refund can settle it.
+- **A dispute takes the money when it opens** at Stripe, a few days after the notice
+  at Adyen, with a fee that is mostly not returned.
+- **Its amount can differ** from the payment's, and a payment can have more than
+  one.
+- **No separate refund while it is open** (Stripe).
+- **Evidence has a deadline**: 7 to 21 days at Stripe, 7 at Xendit for cards. After
+  Adyen's `defendDispute` nothing can be added.
+- **A result can change**: Stripe has late wins and appeals, Adyen second
+  chargebacks and pre-arbitration.
+
+Sources: [Stripe disputes](https://docs.stripe.com/disputes/how-disputes-work),
+[Stripe dispute object](https://docs.stripe.com/api/disputes/object),
+[Adyen dispute flow](https://docs.adyen.com/risk-management/understanding-disputes/dispute-process-and-flow),
+[Adyen disputes API](https://docs.adyen.com/risk-management/disputes-api),
+[Xendit disputes](https://docs.xendit.co/docs/dispute-chargeback-basics.md).
+
+## 2. The dispute
+
+One aggregate per dispute, by the PSP's own id, child of a captured attempt.
+
+```
+inquiry ─▶ needs_response ─▶ under_review ─▶ won | lost
+   └▶ closed        └▶ accepted           won ◀─▶ lost (a later round)
+```
+
+- Opened only by the PSP's event. One naming no payment of ours is a
+  `psp_event_unmatched` row.
+- **Where it stands and where the money is are two things**, as the notice and the
+  debit come apart: the state follows the status events, the ledger follows
+  `funds_taken` and `funds_returned`, each once by the PSP's event id.
+- Our clock never closes one. The deadline is shown and sorts the staff list.
+- Opening takes the attempt's lock, as asking a refund does. A refund already on its
+  way when a dispute opens goes on, and is shown beside it: money returned twice is
+  for a person, and evidence that wins the dispute.
+
+## 3. The entries
+
+```
+funds taken:     Dr dispute_held:{psp account}    Cr psp_clearing:{psp account}
+funds returned:  the reverse
+```
+
+`dispute_held` is what disputes hold and nobody bears yet. The settlement lines
+(`dispute`, `dispute_returned`) book only the fee, to `psp_fee_variance`.
+
+**A lost dispute is ours until a person decides**, as with a carrier's difference:
+the loss moves to `dispute_borne`, and `dispute_decision` (append-only, the highest
+number in force) names the bearer, cause and note.
+
+| Cause | Borne by |
+|---|---|
+| `not_received`, `not_as_described` | the merchant; ours if the carrier lost it |
+| `fraud`, `unrecognised`, `other` | us |
+
+The merchant's part, the dispute's fee included, is booked in its currency at the
+quote's rate. A changed decision reverses the one before, and a late win reverses
+both.
+
+**The tax we owe does not fall with a lost dispute**, and no credit note is issued:
+see §6.
+
+## 4. Evidence
+
+Staff write it on the dispute's page, with the invoice, the tracking and milestones,
+the delivery address and any refund filled in. Submitting is an effect
+consumer with a guard of its own (`evidence_guard`): it moves no money, yet at some
+PSPs it happens once, so a lost answer on `none` waits for a person. Accepting is a
+second one. The merchant reads its disputes through the API and sends us text; we
+submit, as the dispute is against us.
+
+## 5. The fake and testing
+
+- The fake opens an inquiry or a dispute, for all or part, a second one on the same
+  payment, the notice before or after the debit, wins, losses, a late win, events
+  twice and out of order, and the settlement rows.
+- The transition table is total; money entries balance; the flow machine and the
+  concurrent run check after every action that `dispute_held` equals what open
+  disputes took, that a loss is borne by exactly one side, and that no refund starts
+  while one is open.
+
+## 6. Tax on a lost dispute: later
+
+We go on owing the tax we collected, so we may pay too much and never too little.
+
+Looked into on 26-Dec-2026: no tax authority's page found says how to treat a card
+chargeback. The general rules differ per country:
+
+- **UK**: a credit note is for returned goods or wrong prices, not for a debt written
+  off; bad debt relief waits at least 6 months
+  ([HMRC manual](https://www.gov.uk/hmrc-internal-manuals/vat-bad-debt-relief)).
+- **SG**: bad debt relief has its own conditions and a limit of 5 years
+  ([IRAS](https://www.iras.gov.sg/taxes/goods-services-tax-(gst)/charging-gst-(output-tax)/common-scenarios---do-i-charge-gst/bad-debt-relief)).
+- **EU**: the taxable amount falls on cancellation or non-payment, on conditions each
+  member state sets ([Article 90](https://www.legislation.gov.uk/eudr/2006/112/article/90/data.html)).
+
+It likely depends on the cause: goods that came back or never arrived look like a
+cancelled sale, a buyer who kept them like a bad debt. It matters only where we
+collect the tax ourselves, not where the carrier pays it at the border. It comes back
+with the first tax filing: the disputes keep their cause, amount and country, so
+relief can be worked out afterwards.
+
+## 7. Compliance touchpoints (named, not answered)
+
+- The merchant contract must allow the deduction and its fee.
+- The buyer's data in evidence goes to the PSP and the card issuer (privacy notice).
+
+## 8. Rules this applies
+
+As `design-refunds.md` §13.

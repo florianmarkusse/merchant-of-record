@@ -1,0 +1,260 @@
+# Refunds, cancelling and returns (slice 8a to 8c)
+
+Status: decided, not built yet; the steps are in `plan-refunds-disputes.md`.
+Disputes are in `design-disputes.md`.
+
+## 1. What this covers
+
+Giving a buyer money back: the refund itself (8a), an order cancelled before the
+carrier has it (8b), and a parcel sent back or kept (8c).
+
+Out of scope: a real return carrier or hub (after slice 10), exchanges and store
+credit, reclaiming border duty, emails to the buyer (notify), collecting a
+buyer's bank details ourselves (the PSP asks for them), releasing the merchant's
+money (slice 9).
+
+## 2. What real PSPs do
+
+Read 26-Dec-2026:
+
+- **A refund can fail after it succeeded.** Adyen sends `REFUND_FAILED` "even a
+  few days after" a success, and `REFUNDED_REVERSED` for bank methods. At Stripe
+  the money returns as a new balance transaction, up to 30 days later.
+- **Refunds take time.** Stripe holds a card refund `pending` while the balance is
+  short, and fails it after 45 days; for other methods it fails at once. For
+  PromptPay it asks the buyer for a bank account (`requires_action`). Xendit
+  answers `PENDING`, `SUCCEEDED` or `FAILED`.
+- **Several partial refunds** are allowed up to what was captured, where the
+  method supports them.
+- **The original fee is not returned** (Stripe, Xendit). A refund may cost a fee
+  of its own (Adyen: a `Fee` row).
+- **How long a refund's key is honoured** was not on the pages read for Adyen and
+  Xendit. It is checked with the first real module, as for every guard.
+
+Sources: [Stripe refunds](https://docs.stripe.com/refunds),
+[Stripe refund object](https://docs.stripe.com/api/refunds/object),
+[Adyen refund](https://docs.adyen.com/online-payments/refund),
+[Adyen settlement details report](https://docs.adyen.com/reporting/settlement-reconciliation/transaction-level/settlement-details-report),
+[Xendit create a refund](https://docs.xendit.co/apidocs/create-a-refund.md).
+
+## 3. The refund
+
+One aggregate per refund of one captured attempt, always on the account that took
+the payment.
+
+```
+requested ─▶ pending ─▶ succeeded ─(the money came back)─▶ failed
+    │            └────▶ failed
+    └─ answer lost on a `none` guard, not found ─▶ needs_person
+failed | needs_person ─ a person tries again ─▶ requested
+```
+
+- **The amount is computed**, from the reason and the lines and quantities, never
+  typed in. The order's lock keeps the refunds together within what was captured,
+  and a unit is refunded once.
+- **A line's share** is its goods line on the invoice and its own tax and duty.
+  Shipping, and what belongs to no line, goes back with the last unit. Each
+  refund is the share so far less what was refunded before, so the parts always
+  add up to the whole, whatever their order.
+- **Try again** is the next `refund_request`, with a new key. After a lost answer
+  the person first checks at the PSP: it may have paid already.
+- **The duplicate guard** is `refund_guard` on the account, `vendor_constraint` or
+  `none`, never `compensable`. The reference we send is the refund's id.
+- `psp_refund_create` (effect) makes the call. News comes by the account's status
+  mode, through the PSP inbox, as for payments. The transition table is pure and
+  total. An event for a refund we do not have, such as one made on the PSP's own
+  dashboard, is a `psp_event_unmatched` row for a person.
+- A refund is refused while the payment has an open dispute (`design-disputes.md`).
+
+```
+refund          id, attempt_id, order_id (empty for a capture without an order),
+                number, reason, bearer, amount_minor, currency, state,
+                provider_refund_id, return_id, actor, requested_at
+                UNIQUE (attempt_id, number)
+refund_line     refund_id, line_no, quantity, amounts per group; append-only
+refund_request  refund_id, number, idempotency_key UNIQUE, state, result
+```
+
+**Whether an order is refunded** is read from its refunds. `order_.state` stays
+`paid`: a second copy could disagree.
+
+## 4. Who bears it
+
+The reason decides, by a table in code:
+
+| Reason | The merchant bears | We bear |
+|---|---|---|
+| `withdrawal`, `defective`, `not_as_described` | everything but the tax we collected, and the return label | nothing |
+| `cancelled` before pickup | its price and our fees | nothing |
+| `lost` by the carrier | nothing: it keeps its price | everything; a person claims it from the carrier |
+| `undeliverable`, returned or destroyed | everything but the tax we collected | nothing |
+| `second_capture` | nothing | nothing: the money was never ours |
+
+- Our margin and the PSP fee the buyer paid stay booked as ours, so the merchant
+  bears them in the first two rows and the fourth. Global-e does the same.
+- `undeliverable` when it is the carrier's fault is refunded as `lost`: the person
+  who confirms it (§8) picks.
+- **The merchant's balance may go negative.** We owe the buyer whatever it is, so a
+  refund takes no merchant lock. The payout run (slice 9) reads the balance under
+  that lock.
+
+## 5. The entries
+
+On request, keyed `refund:{refund}`, in the buyer's currency:
+
+```
+Dr tax_payable:{country}              the refunded lines' tax we collected
+Dr shipping_payable, duties_payable   only when cancelled before pickup: what we
+                                      held for the carrier
+Dr merchant_payable or refund_borne   the rest, by §4
+Cr refund_payable:{psp account}       the refund
+```
+
+- What the merchant bears is booked in its own currency through `fx_position`: the
+  goods at the exact price the capture credited, the rest at the quote's rate, in
+  the currency of the order's first line, half-even. The rate, its load and the
+  rounding are stored. A currency move stays ours, as for a carrier's difference.
+- After pickup, what we held for shipping and duty stays, for the carrier's bill.
+
+On success, keyed `refund-paid:{refund}:{request number}`:
+
+```
+Dr refund_payable:{psp account}   Cr psp_clearing:{psp account}
+```
+
+- A failure after success posts the reverse, so `refund_payable` always says what
+  buyers are still owed.
+- **A second capture** on a session, today `needs_person` and in no entry, is booked
+  as `Dr psp_clearing, Cr refund_payable` and refunded in full by itself.
+- **Settlement** gets the line types `refund` and `refund_returned`. The refund's
+  own steps book the money; the line books only the PSP's fee, to
+  `psp_fee_variance`. A line that comes first waits, as a capture's does. A second
+  capture's own line books its fee there too, no longer an exception.
+
+New account kinds: `refund_payable` (per PSP account) and `refund_borne`.
+
+## 6. The credit note
+
+One per refund of an order, `credit_note` with its lines, naming the invoice, in a
+series of its own (`CN`), gapless, append-only, `UNIQUE (refund_id)`. A local
+consumer issues it once both the refund and the invoice exist: both facts run it.
+It is issued on the request, as the money is owed from then, and a failed payout to
+the buyer does not undo it. Page and PDF as the invoice.
+
+## 7. Cancelling before pickup (8b)
+
+The merchant (API), the buyer (order page) or staff ask. The label is cancelled
+first, and only then is anything refunded.
+
+```
+booking | labelled ─ cancel asked ─▶ cancelling ─▶ cancelled ─▶ refund
+                                         └ the carrier has it ─▶ labelled again
+```
+
+- The carrier's answer decides, never our tracking alone: `CancelResult` gets
+  `NotCancellable`. A buyer's request then goes on as a return (§8); a merchant's
+  is answered "too late".
+- A label whose booking answer comes in after the request is cancelled at once.
+- A shipment that never got a label is cancelled without a call.
+- **Not every carrier can cancel**: ShipX's API has no such call. The account says
+  so (`cancel`: `api` or `by_hand`), and `by_hand` waits for a person who has asked
+  the carrier.
+- A scan on a cancelled label puts the shipment on the staff list.
+- A bill for the cancelled label clears nothing and opens a case, as today.
+
+## 8. Returns (8c)
+
+**What is possible is the carrier's, what happens is the merchant's choice.**
+
+- *Carrier data*, in the market data, per service and destination: what happens to
+  a parcel that cannot be delivered (`undeliverable`: `returned`, `destroyed` or
+  `unknown`), and which services carry a return from a buyer's country. ShipX's
+  documents disagree on the first (CON-9): EU duty-paid parcels are destroyed, US
+  ones after 30 days. So `unknown` is a value, and is never read as `returned`.
+- *The merchant's setting*, per buyer country with a default, append-only, through
+  the API: `keep_it`, or a return address, which may be local, a hub or in Vietnam.
+- **`keep_it` applies when nothing is set, and when no service carries a return
+  from that country.** The API answers with what applies per country and why.
+- The setting in force when the buyer asks is copied to the return. The buyer's
+  rights never depend on it.
+
+Why not always back to Vietnam: a single parcel costs US$15 to 40 (estimate), and is
+taxed on re-import without a customs file per original export
+(`research-logistics.md` §7).
+
+```
+requested ─▶ approved ─▶ label_issued ─▶ in_transit ─▶ received
+    │            └ keep it ─▶ refunded_without_return
+    └▶ rejected                       (the refund is its own record)
+```
+
+- **The buyer asks on the order page**, by the link they have, without signing in
+  and without JavaScript, in two steps: "Withdraw from contract here", then
+  "Confirm withdrawal". EU law asks for this since 19-Jun-2026
+  (`research/product-compliance/06-consumer-law-liability.md`). The request is an
+  append-only row with its moment. Its emailed confirmation comes with notify.
+- **A withdrawal inside the window is approved by itself**, decided under the
+  shipment's lock against `return_window_ends_at`. It may come before delivery.
+  A defect claim is approved or refused, with a reason, by the merchant through the
+  API or by staff.
+- **The label** is a second `shipment` of the order (`sequence` 1 and up) on the
+  same booking and tracking code, from the buyer to the return address, naming the
+  original export declaration. We held nothing for it, so its bill is a difference
+  in full; it is decided as the merchant's by itself, with the cause
+  `return_label`.
+- **When the buyer is refunded**: once the return is delivered, or 14 days after the
+  request if the carrier has it by then, whichever is first; on a later pickup, at
+  that pickup. A scheduled `return_refund_due` wakes the step; the lock decides.
+  With `keep_it`, on approval.
+- **Lost and undeliverable parcels are not refunded by themselves**: they go on a
+  staff list and a person confirms, as lost parcels turn up. A destroyed parcel is a
+  new event kind and milestone, `destroyed`, which ends the journey and the polling.
+- A parcel corrected to delivered after its refund is shown to staff; nothing is
+  taken back from the buyer.
+
+## 9. Pages and API
+
+- API: `POST /v1/refunds` (order, lines, reason) and get; cancel an order; list,
+  approve and reject returns; the return settings. Each POST has its idempotency
+  key. The order shows its refunds and returns.
+- Buyer: the request, where it stands, the return label, the credit note.
+- Staff: refunds with those failed or waiting first; returns; lost and
+  undeliverable parcels to confirm; one refund's history.
+
+## 10. The fakes
+
+- PSP: refunds that answer at once or `pending`, partial or whole only, under both
+  guards; a success that fails later, a balance too short, a refund made on its
+  dashboard, the usual call faults; refund rows in the settlement cut.
+- Carrier: `NotCancellable`, an account without cancelling, returns from a
+  buyer's country, a parcel destroyed.
+
+## 11. Testing
+
+- Properties: the transition tables are total; parts add up to the whole in any
+  order; every entry balances; a full refund with the capture leaves the merchant
+  what §4 says; decoders take any bytes.
+- Flow machines and concurrent runs for refunds and for returns with cancelling.
+  After every action: refunds within the capture; `refund_payable` equals what
+  buyers are still owed; one credit note per refund, no gap in the numbers; no
+  order both cancelled and travelling, unless staff have it listed. After
+  draining: the fake paid each refund once; `psp_clearing` clears.
+- Races to pin: two refunds of one order; a cancel beside the booking and beside
+  the pickup scan; the return's delivery beside its 14 days; a refund beside a
+  dispute's opening.
+
+## 12. Compliance touchpoints (named, not answered)
+
+- Return windows and who pays a return's postage, per country (consumer law
+  adviser); TW and KR ask more than the EU on collection and speed.
+- The merchant contract must allow these deductions, and a negative balance.
+- What a credit note must say, and whether it may be issued before the buyer has
+  the money (tax adviser). Whether border tax refunded to a buyer can be reclaimed.
+- Return addresses and claims are personal data; photos are not taken yet.
+
+## 13. Rules this applies
+
+Facts only; one aggregate per step under its row lock; vendor ids as the inbound
+guard; a duplicate guard per operation, never `compensable` for money; time only
+starts a step or is a promise; an append-only ledger with exact rates and named
+rounding; capabilities as data, never a branch on a provider.

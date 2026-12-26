@@ -1,0 +1,114 @@
+# Plan: refunds, returns and disputes (slice 8)
+
+What is left to build of `design-refunds.md` (R below) and `design-disputes.md`
+(D), in order. One step per session.
+
+## Where this stands
+
+The design is decided and nothing is built. **Next: step 1.** No decision is open.
+
+## How a step is done
+
+- Read first: the design, `.ai/rules/commands-and-tests.md`, and the conventions'
+  `testing.md`, `storage.md`, `postgresql.md` and `messaging.md`; with a fuzzer
+  `fuzzing.md`, with pages `web.md`, for the port and fakes `vendors.md`.
+- The code to follow: `mor.payments` (an effect with a guard, a transition table),
+  `mor.settlement.store` (lines), `mor.carrier_invoices.decisions` (a bearer, the
+  merchant's currency), `mor.shipments.flow` (a label and its cancel).
+- What a new thing has to join: a database enum `mor.db.enums`; an id `mor.ids`; a
+  string code `ast-grep/rules/typed-domain-codes.yml`; a function that sends facts
+  `tests/test_coverage_ledger.py`; a fact version its recorded schema; a page
+  `tests/web/page_states.py`; a fuzzer `deploy/soak.toml`.
+- A migration is applied to `mor_dev` and `mor_sandbox` once it is pushed.
+
+## Steps
+
+### 1. The fake's refunds, and the port
+
+Tier: heavy — the plan's first step, and it sets the records all others use.
+
+R §10 for the PSP: the refund calls in every mode and fault, their events by webhook
+and poll, `refund_guard` on the account; `create_refund` and the lookup in the port,
+registry and client; decoding. Nothing of ours uses it yet.
+
+### 2. The refund, its amount and its entries
+
+Tier: heavy — a money flow with new tables.
+
+R §3 to §5 without settlement: tables, the pure amount and bearer, the request under
+the order's lock, `psp_refund_create`, events, trying again, a failure after success,
+the second capture. Started from tests only.
+
+### 3. Refunds in settlement, and the credit note
+
+Tier: heavy — money and a gapless series.
+
+R §5 (settlement) and §6. The fake cuts refund rows.
+
+### 4. Refunds through the API and the pages
+
+Tier: standard — the design names each page and route.
+
+R §9 for refunds: the API, the staff pages, the order page and credit note as page and
+PDF, the sandbox page.
+
+### 5. The refund fuzzers
+
+Tier: heavy — a flow machine and a concurrent run.
+
+R §11 for refunds, each check seen to fail on a planted bug.
+
+### 6. Cancelling before pickup
+
+Tier: heavy — concurrency between a booking, a cancel and a scan.
+
+R §7, with the fake's `NotCancellable` and `by_hand`, the API, staff and buyer
+requests, and the shipment fuzzers extended. "Held and never billed" leaves out a
+cancelled shipment. Until step 8 a buyer's request that comes too late is refused.
+
+### 7. What carriers can return, and what merchants choose
+
+Tier: standard — market data and a setting, both designed.
+
+R §8: the carrier data with `unknown` where no source says, the merchant's setting and
+its API, the event kind and milestone `destroyed`, the staff list of lost and
+undeliverable parcels with its confirmed refund.
+
+### 8. Returns
+
+Tier: heavy — a new aggregate over shipment and refund.
+
+R §8: the buyer's two steps, approval, the return label, when to refund, the cause
+`return_label` decided by itself.
+
+### 9. The return fuzzers
+
+Tier: heavy — a flow machine and a concurrent run.
+
+R §11 for returns and cancelling.
+
+### 10. The fake's disputes, and the port
+
+Tier: heavy — it sets the records the last steps use.
+
+D §1, §5: opening, money, evidence, accepting, settlement rows, decoding.
+
+### 11. Disputes and their money
+
+Tier: heavy — money flow and concurrency with refunds.
+
+D §2 and §3: the aggregate, its entries, settlement lines, no refund while one is
+open, who bears a loss.
+
+### 12. Evidence, the pages and the API
+
+Tier: standard — the design names them.
+
+D §4, and the staff pages with the decision form.
+
+### 13. The dispute fuzzers
+
+Tier: heavy — a flow machine and a concurrent run.
+
+D §5. Then the slice is built: both designs describe what exists, `docs/README.md`
+moves slice 8 to Built, and this plan goes.

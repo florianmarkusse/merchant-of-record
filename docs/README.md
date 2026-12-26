@@ -43,7 +43,9 @@ lock, a deadlock, a webhook landing inside a worker's step.
 Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
 
-8. Returns and refunds, chargebacks (`design-psp-integration.md` §5).
+8. Refunds, cancelling, returns and disputes: designed
+   (`design-refunds.md`, `design-disputes.md`), built by
+   `plan-refunds-disputes.md`.
 9. Payout release and payout runs against the fake rail
    (`design-psp-integration.md` §7).
 10. The first real carrier module, once the quotes decide which
@@ -78,6 +80,8 @@ Slices of their own, placed when needed:
   carries no reference (Stripe's descriptor "STRIPE", its trace id) with
   the first PSP that needs it, never by amount alone.
 
+- Whether a lost dispute lowers the tax we owe (`design-disputes.md` §6): with the
+  first tax filing and a tax adviser. Until then we go on owing it.
 - Messaging: the message's own uuid, version draining, replay
   (`design-messaging.md` §12).
 - `src/mor/markets/source.py` decoded with msgspec structs instead of
@@ -110,6 +114,8 @@ Slices of their own, placed when needed:
 
 - `design-test-setup.md`, `design-quote.md`, `design-markets-data.md`,
   `design-payments.md`, `design-shipments.md`, `design-carrier-invoices.md`.
+
+**Decided, not built yet**: `design-refunds.md`, `design-disputes.md`.
 
 **Input for slices not built yet**:
 

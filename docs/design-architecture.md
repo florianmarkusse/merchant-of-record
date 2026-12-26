@@ -136,9 +136,10 @@ Rules:
 - **One step locks one aggregate.** Anything that must happen to another
   aggregate goes there as a fact. So lock order cannot cycle, and a
   deadlock PostgreSQL reports is a bug to fix, not something to retry.
-  The one planned exception is a decision on a merchant's balance (payout
-  run, covering a refund): it locks the `merchant` row first, then its
-  own row, always in that order.
+  The one planned exception is a payout run, which decides on a merchant's
+  balance: it locks the `merchant` row first, then its own row, always in
+  that order. A refund needs no such lock: we owe it whatever the balance
+  is, which may go negative (`design-refunds.md` §4).
 - **A row that is changed was read under its lock, checked by type.** A
   function that changes a row takes it as its `Locked…` type, which only
   the row's `lock_*` function makes (`design-messaging.md` §5).
@@ -687,11 +688,11 @@ VarianceDecision { case_id, number, bearer: ours | merchant, cause }
 - The merchant contract must allow these deductions and say how a
   merchant disputes one: named for counsel, not assumed.
 
-**Returns.** `return_request`: `requested → approved → label_issued →
-in_transit → received → refunded`, with `rejected` and
-`refunded_without_return` (`design-logistics.md` §5). The return label is a
-second shipment row through the same consumer and port (`book_return`).
-The refund amount is computed from the reason by a pure function.
+**Returns and refunds** (`design-refunds.md`). A parcel goes back only where the
+carrier can and the merchant wants it; otherwise the buyer keeps it. The return
+label is a second shipment row through the same consumer and port. The refund is an
+aggregate of its own, its amount and who bears it computed from the reason by pure
+functions. Disputes are in `design-disputes.md`.
 
 **Payout.** `shipment_delivered` schedules `payout_delay_passed`. That
 consumer locks the merchant, checks under the lock that the parcel is still
