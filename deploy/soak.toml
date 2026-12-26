@@ -15,7 +15,7 @@
 # - carrier-invoice-runs (26-Dec-2026, 12 fuzzers side by side): ~1.5 s/run (~13m)
 # - refund-flow (26-Dec-2026, 400 alone): ~1.36 s/example (~90m at 4000, ~204m at 9000)
 # - refund-runs (26-Dec-2026, 8 side by side): ~3 s/run (~25m)
-# - connecting-flow (26-Dec-2026, 8 fuzzers side by side): ~1.8 s/example (~2h)
+# - connecting-flow (26-Dec-2026, 450 alone): ~0.71 s/example (~47m at 4000, ~83m at 7000)
 # - shipment-runs, settlement-runs (25-Dec-2026): ~4.3 s, ~3.5 s/run (~36m, ~29m)
 # - payment-runs, order-runs (25-Dec-2026): ~2.2 s, ~2.5 s/run (~18m, ~21m)
 # - probe-runs (25-Dec-2026): ~0.14 s/example (~7m)
@@ -117,7 +117,8 @@ paths = ["tests/concurrent/test_refund_runs.py"]
 [[targets]]
 name = "connecting-flow"
 examples = 4000
-guard_minutes = 240
+most_examples = 7000
+guard_minutes = 170
 paths = ["tests/flow/test_connecting_flow_fuzz.py"]
 
 [[targets]]

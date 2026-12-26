@@ -30,7 +30,7 @@ from datetime import timedelta
 from typing import Literal
 
 import httpx2
-from fuzz_check import replay
+from fuzz_check import replay, rounds
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -812,8 +812,16 @@ def test_a_shop_is_connected_while_it_has_our_app_through_crashes_and_lost_answe
     hypothesis_profile: Profile,
 ) -> None:
     TALLY.clear()
-    replay.run_machine(
-        ConnectingFlow,
-        settings(max_examples=examples(hypothesis_profile, 30), deadline=None),
+    machine_settings = settings(deadline=None)
+
+    def one_round(each: rounds.Round) -> None:
+        replay.run_machine(ConnectingFlow, machine_settings, each=each)
+
+    rounds.run(
+        "connecting-flow",
+        MILESTONES,
+        TALLY,
+        one_round,
+        examples=examples(hypothesis_profile, 30),
+        reach_dir=reach.REACH_DIR,
     )
-    reach.finish("connecting-flow", MILESTONES, TALLY)

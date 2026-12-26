@@ -114,6 +114,9 @@ the three pinned races in `tests/shops/test_connecting.py`. Traps:
   removed our app during the last one.
 - `drain` of the payments' tests never reaches a renewal, 50 minutes ahead: move the
   clock.
+- The serial machine runs in rounds (`fuzz_check.rounds`). Its rarest milestone, a late
+  notice at a connected shop, came in 2% of 450 runs: a new rule can thin it out, so time
+  it again and set `most_examples` in `deploy/soak.toml`.
 
 A read takes its token from `lock_connection`, and a shop's refusal of it appends
 `shop_access_doubted`. `decode_inbox` (`mor.shops.inbound`) drops every topic but
