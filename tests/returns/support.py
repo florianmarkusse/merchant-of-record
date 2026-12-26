@@ -157,10 +157,13 @@ async def asked(
     return made.return_id
 
 
-async def claimed(setup: Setup, sold: Sold, *, quantity: int = 1) -> ReturnRequestId:
+async def claimed(
+    setup: Setup, sold: Sold, *, number: int = 1, quantity: int = 1
+) -> ReturnRequestId:
     made = await ask(
         setup,
         sold,
+        number=number,
         quantity=quantity,
         reason=RefundReason.DEFECTIVE,
         explanation="a seam is open",
@@ -226,3 +229,14 @@ async def paid_back(setup: Setup) -> list[PaidBack]:
             {},
             PaidBack,
         )
+
+
+async def carrier_leaves(setup: Setup) -> None:
+    """Our account with the carrier ends, so no return is booked with it."""
+    async with await connect(setup.url) as conn, transaction(conn):
+        await conn.execute("UPDATE carrier_account SET carrier = 'gone'")
+
+
+async def carrier_is_back(setup: Setup) -> None:
+    async with await connect(setup.url) as conn, transaction(conn):
+        await conn.execute("UPDATE carrier_account SET carrier = 'carrier'")

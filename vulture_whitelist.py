@@ -62,11 +62,3 @@ _.PARTIAL_NOT_SUPPORTED
 # class_row and read by messaging_kit.postgresql_sql.lock_name.
 _.aggregate_type
 _.aggregate_id
-
-# mor.returns.requests: what a buyer, a merchant or staff asks for. The API and the
-# pages of step 8b (docs/plan-refunds-disputes.md) call them, and these lines go then.
-_.ask_return
-_.approve_claim
-_.reject_claim
-_.reopen_return
-_.refund_without_return

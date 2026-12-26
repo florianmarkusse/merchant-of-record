@@ -1,5 +1,6 @@
 """Asking for a return and deciding it (docs/design-refunds.md §8):
 
+    may_return              what a page offers its buyer; `ask_return` decides again
     ask_return              the buyer, or staff for them, under the order's lock
     approve_claim, reject_claim   the merchant, or staff
     reopen_return           a person, once it closed
@@ -38,7 +39,7 @@ from mor.messaging.facts import (
     ReturnRequestedV1,
 )
 from mor.messaging.store import append_fact
-from mor.orders.store import LockedOrder, lock_order
+from mor.orders.store import LockedOrder, Order, lock_order
 from mor.quote.returning import counts_placeholders, return_services
 from mor.refunds.records import RefundReason
 from mor.refunds.requests import (
@@ -74,6 +75,7 @@ from mor.shipments.records import (
     BookingState,
     CancellationState,
     LockedShipment,
+    Shipment,
     TrackingStatus,
 )
 from mor.shipments.store import lock_return_shipment, lock_shipment, order_shipment
@@ -144,7 +146,7 @@ def _by_line(units: Sequence[ReturnUnits | RefundUnits]) -> dict[int, int]:
     return summed
 
 
-async def _units_free(conn: Connection, order: LockedOrder) -> dict[int, int]:
+async def _units_free(conn: Connection, order: Order) -> dict[int, int]:
     """Each line's units not refunded and in no open return, where there are any."""
     free = _by_line(await units_left(conn, order))
     for line, quantity in _by_line(await units_in_open_returns(conn, order.id)).items():
@@ -171,14 +173,10 @@ async def _units_refused(
     return None
 
 
-async def _reason_refused(
-    conn: Connection,
-    shipment: LockedShipment,
-    reason: ReturnReason,
-    explanation: str,
-    now: datetime,
+async def _parcel_refuses(
+    conn: Connection, shipment: Shipment, reason: ReturnReason, now: datetime
 ) -> NotReturnableReason | None:
-    """By where the parcel to the buyer is, under its lock."""
+    """By where the parcel to the buyer is: a step that decides holds its lock."""
     asked = await read_cancellation(conn, shipment.id)
     too_late = asked is not None and asked.state == CancellationState.TOO_LATE
     if shipment.booking_state != BookingState.LABELLED:
@@ -198,7 +196,33 @@ async def _reason_refused(
         case RefundReason.DEFECTIVE | RefundReason.NOT_AS_DESCRIBED:
             if shipment.tracking_status != TrackingStatus.DELIVERED:
                 return "not_delivered"
-            return None if explanation else "not_explained"
+            return None
+
+
+@dataclass(frozen=True)
+class MayReturn:
+    free: tuple[ReturnUnits, ...]  # by line, those with any
+    whole_only: bool  # all of them or none: the PSP gives no parts back
+
+
+async def may_return(
+    conn: Connection, order: Order, reason: ReturnReason, now: datetime
+) -> MayReturn | NotReturnable:
+    """What the buyer may ask for as it stands now, for the pages: nothing is held."""
+    shipment = await order_shipment(conn, order.id)
+    if shipment is None:
+        return NotReturnable("not_sent")  # paid a moment ago
+    refused = await _parcel_refuses(conn, shipment, reason, now)
+    if refused is not None:
+        return NotReturnable(refused)
+    left = await _units_free(conn, order)
+    free: list[ReturnUnits] = []
+    for line in sorted(left):
+        if left[line] > 0:
+            free.append(ReturnUnits(line, left[line]))
+    if not free:
+        return NotReturnable("more_than_left")
+    return MayReturn(tuple(free), not await gives_parts_back(conn, order.id))
 
 
 async def _goes_to(
@@ -245,9 +269,11 @@ async def ask_return(
     if outbound is None:
         return NotReturnable("not_sent")  # paid a moment ago
     shipment = await lock_shipment(conn, outbound.id)
-    refused = await _reason_refused(conn, shipment, reason, said, now)
+    refused = await _parcel_refuses(conn, shipment, reason, now)
     if refused is not None:
         return NotReturnable(refused)
+    if reason != RefundReason.WITHDRAWAL and not said:
+        return NotReturnable("not_explained")
 
     in_force = await load_in_force(conn)
     assert in_force is not None, order.id  # the order was quoted from a load

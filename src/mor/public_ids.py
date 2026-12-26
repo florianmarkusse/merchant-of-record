@@ -16,10 +16,12 @@ from mor.ids import (
     PublicProductId,
     PublicQuoteId,
     PublicRefundId,
+    PublicReturnId,
     PublicSessionId,
     PublicShipmentId,
     QuoteId,
     RefundId,
+    ReturnRequestId,
     ShipmentId,
 )
 
@@ -31,6 +33,7 @@ _QUOTE_PREFIX = "qt_"
 _ORDER_PREFIX = "ord_"
 _SHIPMENT_PREFIX = "shp_"
 _REFUND_PREFIX = "ref_"
+_RETURN_PREFIX = "ret_"
 
 
 def session_public_id(session_id: CheckoutSessionId) -> PublicSessionId:
@@ -59,6 +62,10 @@ def shipment_public_id(shipment_id: ShipmentId) -> PublicShipmentId:
 
 def refund_public_id(refund_id: RefundId) -> PublicRefundId:
     return PublicRefundId(f"{_REFUND_PREFIX}{refund_id.hex}")
+
+
+def return_public_id(return_id: ReturnRequestId) -> PublicReturnId:
+    return PublicReturnId(f"{_RETURN_PREFIX}{return_id.hex}")
 
 
 def parse_session_id(text: str) -> CheckoutSessionId | None:
@@ -101,6 +108,13 @@ def parse_refund_id(text: str) -> RefundId | None:
     if found is None:
         return None
     return RefundId(found)
+
+
+def parse_return_id(text: str) -> ReturnRequestId | None:
+    found = _parse(_RETURN_PREFIX, text)
+    if found is None:
+        return None
+    return ReturnRequestId(found)
 
 
 def _parse(prefix: str, text: str) -> uuid.UUID | None:

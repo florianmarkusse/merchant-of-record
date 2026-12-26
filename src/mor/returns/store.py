@@ -44,7 +44,7 @@ class _ReturnRow:
     rejected_because: str | None
 
 
-def _reason(reason: RefundReason) -> ReturnReason:
+def return_reason(reason: RefundReason) -> ReturnReason:
     match reason:
         case (
             RefundReason.WITHDRAWAL
@@ -66,7 +66,7 @@ def _return(row: _ReturnRow) -> ReturnRequest:
         id=row.id,
         order_id=row.order_id,
         number=row.number,
-        reason=_reason(row.reason),
+        reason=return_reason(row.reason),
         explanation=row.explanation,
         state=row.state,
         market_load_id=row.market_load_id,

@@ -174,6 +174,8 @@ def _action(shipment: ShipmentSummary) -> Html | None:
         )
     match shipment.booking_state:
         case BookingState.LABEL_FAILED | BookingState.NEEDS_PERSON:
+            if shipment.refunded_without:
+                return None
             return form(
                 {
                     "method": "post",
@@ -220,6 +222,8 @@ def _why(shipment: ShipmentSummary) -> str:
         parts.append("the buyer has no parcel and is not refunded yet")
     if shipment.turned_up:
         parts.append("delivered after its buyer was refunded for it")
+    if shipment.refunded_without:
+        parts.append(_not_retryable("refunded_without"))
     return ": ".join(parts)
 
 
@@ -411,8 +415,8 @@ def render(
         p({"role": "status"}, strong({}, note)) if note else None,
         p(
             {"class": "muted"},
-            "Each paid order's shipment, those waiting on a person first, then"
-            f" the newest {SHOWN}. Book again sends the next request to the"
+            "Each paid order's shipment and each return's, those waiting on a person"
+            f" first, then the newest {SHOWN}. Book again sends the next request to the"
             " carrier. A shipment that needs a person lost its answer on a"
             " carrier that keeps no keys: check with the carrier first, as it"
             " may hold a label already. A parcel its carrier has said nothing"

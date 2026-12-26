@@ -26,6 +26,7 @@ from mor.web import (
     buyer,
     csp,
     order_pages,
+    order_return_form,
     sandbox,
     staff_bank,
     staff_carrier_cases,
@@ -35,11 +36,13 @@ from mor.web import (
     staff_markets,
     staff_products,
     staff_refunds,
+    staff_returns,
     staff_settlement,
     staff_shipment,
     staff_shipments,
     webhooks,
 )
+from mor.web.api_wire import ApproveIn, RejectIn
 from mor.web.staff_layout import STATIC_DIR
 
 
@@ -98,7 +101,7 @@ def make_app(
         )
 
     async def api_get_order(request: Request) -> Response:
-        return await api.get_order(request, settings, open_connection)
+        return await api.get_order(request, settings, open_connection, clock())
 
     async def api_get_order_label(request: Request) -> Response:
         return await api.get_order_label(request, settings, open_connection)
@@ -115,6 +118,22 @@ def make_app(
 
     async def api_get_refund(request: Request) -> Response:
         return await api.get_refund(request, settings, open_connection)
+
+    async def api_list_returns(request: Request) -> Response:
+        return await api.list_returns(request, settings, open_connection, clock())
+
+    async def api_get_return(request: Request) -> Response:
+        return await api.get_return(request, settings, open_connection, clock())
+
+    async def api_approve_return(request: Request) -> Response:
+        return await api.decide_return(
+            request, settings, open_connection, ApproveIn, clock(), make_rng()
+        )
+
+    async def api_reject_return(request: Request) -> Response:
+        return await api.decide_return(
+            request, settings, open_connection, RejectIn, clock(), make_rng()
+        )
 
     async def api_get_merchant(request: Request) -> Response:
         return await api.get_merchant(request, settings, open_connection)
@@ -159,7 +178,7 @@ def make_app(
         return await buyer.get_status(request, settings, open_connection)
 
     async def order_page(request: Request) -> Response:
-        return await order_pages.order_page(request, settings, open_connection)
+        return await order_pages.order_page(request, settings, open_connection, clock())
 
     async def order_cancel_page(request: Request) -> Response:
         return await order_pages.cancel_page(request, settings, open_connection)
@@ -168,6 +187,29 @@ def make_app(
         return await order_pages.post_cancel(
             request, settings, open_connection, clock(), make_rng()
         )
+
+    async def withdraw_page(request: Request) -> Response:
+        return await order_return_form.return_page(
+            request, "withdraw", settings, open_connection, clock()
+        )
+
+    async def post_withdraw(request: Request) -> Response:
+        return await order_return_form.post_return(
+            request, "withdraw", settings, open_connection, clock(), make_rng()
+        )
+
+    async def claim_page(request: Request) -> Response:
+        return await order_return_form.return_page(
+            request, "claim", settings, open_connection, clock()
+        )
+
+    async def post_claim(request: Request) -> Response:
+        return await order_return_form.post_return(
+            request, "claim", settings, open_connection, clock(), make_rng()
+        )
+
+    async def return_label(request: Request) -> Response:
+        return await order_return_form.label_route(request, settings, open_connection)
 
     async def order_status(request: Request) -> Response:
         return await order_pages.order_status_route(request, settings, open_connection)
@@ -219,6 +261,17 @@ def make_app(
 
     async def staff_refund_again(request: Request) -> Response:
         return await staff_refunds.again(
+            request, url, open_connection, clock(), make_rng()
+        )
+
+    async def staff_returns_page(request: Request) -> Response:
+        return await staff_returns.page(url, open_connection, clock())
+
+    async def staff_one_return(request: Request) -> Response:
+        return await staff_returns.return_page(request, url, open_connection, clock())
+
+    async def staff_decide_return(request: Request) -> Response:
+        return await staff_returns.decide(
             request, url, open_connection, clock(), make_rng()
         )
 
@@ -373,6 +426,10 @@ def make_app(
         Route("/v1/orders/{order_id}/cancel", api_cancel_order, methods=["POST"]),
         Route("/v1/refunds", api_create_refund, methods=["POST"]),
         Route("/v1/refunds/{refund_id}", api_get_refund, methods=["GET"]),
+        Route("/v1/returns", api_list_returns, methods=["GET"]),
+        Route("/v1/returns/{return_id}", api_get_return, methods=["GET"]),
+        Route("/v1/returns/{return_id}/approve", api_approve_return, methods=["POST"]),
+        Route("/v1/returns/{return_id}/reject", api_reject_return, methods=["POST"]),
         Route("/v1/merchant", api_get_merchant, methods=["GET"]),
         Route("/v1/merchant/settings", api_merchant_settings, methods=["POST"]),
         Route("/v1/merchant/returns", api_get_returns, methods=["GET"]),
@@ -389,6 +446,11 @@ def make_app(
         Route("/o/{token}/status", order_status, methods=["GET"]),
         Route("/o/{token}/cancel", order_cancel_page, methods=["GET"]),
         Route("/o/{token}/cancel", order_cancel, methods=["POST"]),
+        Route("/o/{token}/withdraw", withdraw_page, methods=["GET"]),
+        Route("/o/{token}/withdraw", post_withdraw, methods=["POST"]),
+        Route("/o/{token}/claim", claim_page, methods=["GET"]),
+        Route("/o/{token}/claim", post_claim, methods=["POST"]),
+        Route("/o/{token}/returns/{number}/label.pdf", return_label, methods=["GET"]),
         Route("/o/{token}/invoice", invoice_page, methods=["GET"]),
         Route("/o/{token}/invoice.pdf", invoice_pdf, methods=["GET"]),
         # The PDF first: the page's path would take its name too.
@@ -429,6 +491,11 @@ def make_app(
                     "/staff/refunds/{refund_id}/again",
                     staff_refund_again,
                     methods=["POST"],
+                ),
+                Route("/staff/returns", staff_returns_page, methods=["GET"]),
+                Route("/staff/returns/{return_id}", staff_one_return, methods=["GET"]),
+                Route(
+                    "/staff/returns/{return_id}", staff_decide_return, methods=["POST"]
                 ),
                 Route("/staff/settlement", staff_settlement_accounts, methods=["GET"]),
                 Route(

@@ -17,9 +17,9 @@ pages are ours too, not the merchant's.
 | Group | Surface | Used by | State |
 |---|---|---|---|
 | Merchant | **Dashboard** (server-rendered HTML) | merchant staff | not built (§7) |
-| Merchant | **Merchant API** (JSON) + webhooks | merchant developers | sessions, estimates, orders and settings built; the rest §4 |
+| Merchant | **Merchant API** (JSON) + webhooks | merchant developers | sessions, estimates, orders, refunds, returns and settings built; the rest §4 |
 | Buyer | **Hosted checkout** | buyers | built |
-| Buyer | **Order page**: status, invoice, tracking, return request | buyers | status, invoice and tracking built; returns with their slice |
+| Buyer | **Order page**: status, invoice, tracking, return request | buyers | built |
 | Buyer | **Payment link pages** (a product page that leads to checkout) | buyers | not built (§3) |
 | Buyer | **International storefront**, hosted by us | buyers of merchants on a shop platform | being built (`design-storefront.md`) |
 | Channel | **Shopify and Haravan apps** | merchants on them | being built (`design-storefront.md`) |
@@ -116,7 +116,6 @@ Still to build:
 - `payment_links`: create (inline lines or product references), update,
   deactivate.
 - `orders/{id}/shipments`: book a label, get it (the shipment slice).
-- Returns (`design-refunds.md` §9, slice 8).
 - `disputes`: get, submit evidence (slice 8).
 - `balance`, `payouts`, `statements` (the per-payout document a VN
   merchant needs for its own tax treatment; slice 9).
@@ -174,8 +173,7 @@ Still to build:
   mode for routes where the merchant's carrier can do DDP with our
   numbers: the merchant enters carrier and tracking number, and tracking
   comes from an aggregator (AfterShip, 17TRACK or similar).
-- **The order page** gains a return or refund request inside the policy
-  window, with its slice; the buyer
+- **The order page** takes a return request (`design-refunds.md` §8, §9); the buyer
   gets its link by email with the `notify` slice.
 
 ## 6. Shopify and other platforms

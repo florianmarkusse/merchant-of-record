@@ -62,7 +62,12 @@ from mor.db.connect import Connection, connect
 from mor.ids import CarrierEventId, CorrectionNumber, ShipmentId
 from mor.markets.records import UndeliverableOutcome
 from mor.markets.store import market_in_force
-from mor.public_ids import order_public_id, parse_shipment_id, shipment_public_id
+from mor.public_ids import (
+    order_public_id,
+    parse_shipment_id,
+    return_public_id,
+    shipment_public_id,
+)
 from mor.quote.returning import undeliverable_outcome
 from mor.refunds.records import RefundReason
 from mor.refunds.requests import NotRefundable, RefundMade
@@ -116,6 +121,7 @@ from mor.shipments.records import (
     CorrectionAction,
     CountAgain,
     Disregard,
+    OfReturn,
     PollingState,
     ReachedMilestone,
     RuleRun,
@@ -123,6 +129,7 @@ from mor.shipments.records import (
     State,
     StatedTarget,
     Target,
+    ToBuyer,
     TrackingStatus,
     label_of,
 )
@@ -698,6 +705,31 @@ def _cancel_section(shipment: Shipment, asked: Cancellation | None) -> list[Chil
     return shown
 
 
+def _of_order_or_return(history: ShipmentHistory) -> Html:
+    """Only the parcel to the buyer is cancelled, with its order."""
+    shipment = history.shipment
+    match shipment.journey:
+        case ToBuyer():
+            return section(
+                {"id": "cancelling"},
+                h2({}, "Cancelling the order"),
+                _cancel_section(shipment, history.cancellation),
+            )
+        case OfReturn(return_id=return_id):
+            name = return_public_id(return_id)
+            return section(
+                {},
+                h2({}, "A buyer's return"),
+                p(
+                    {},
+                    "This parcel goes from the buyer to the merchant's return address,"
+                    " for ",
+                    a({"href": f"/staff/returns/{name}"}, name),
+                    ".",
+                ),
+            )
+
+
 def _status(status: TrackingStatus) -> str:
     return status.value.replace("_", " ")
 
@@ -857,11 +889,7 @@ def render_shipment(history: ShipmentHistory, note: str | None, now: datetime) -
             li({}, f"Polling: {_polling(shipment.polling_state)}"),
         ),
         _undelivered_section(history),
-        section(
-            {"id": "cancelling"},
-            h2({}, "Cancelling the order"),
-            _cancel_section(shipment, history.cancellation),
-        ),
+        _of_order_or_return(history),
         section(
             {},
             h2({}, "What the carrier said"),

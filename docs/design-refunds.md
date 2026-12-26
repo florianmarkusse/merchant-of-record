@@ -5,8 +5,8 @@ refund with its amount and entries (§3 to §5) in `mor.refunds`, its settlement
 in `mor.settlement.refund_lines`, the credit note (§6) in `mor.invoices`, cancelling
 before pickup (§7) in `mor.shipments.cancelling`, the refund of a parcel that never
 arrived in `mor.refunds.undelivered`, what carriers can return and what merchants choose
-(§8), and the API, pages and fuzzers of these (§9, §11). A return's flow (§8) is built
-in `mor.returns`; its API, pages and fuzzers follow by the steps in
+(§8), and the API, pages and fuzzers of these (§9, §11). Returns (§8) are built in
+`mor.returns`, with their API and pages (§9); their fuzzers follow by the steps in
 `plan-refunds-disputes.md`.
 Disputes are in `design-disputes.md`.
 
@@ -245,7 +245,7 @@ shipment_cancellation   shipment_id (PK), state (asked | by_hand | cancelled |
 - **The carrier's word decides**: its answer to the call (`NotCancellable`), or a scan
   it already sent, which is the same answer, so then nothing is asked. That we have
   heard of no scan proves nothing. Too late, a merchant is told so, and a buyer is
-  sent to the merchant, until returns are built (§8).
+  offered the withdrawal (§8), or sent to the merchant where that is not possible.
 - **While a booking's answer is out the shipment stays `booking`**, as its label may
   exist. The label is cancelled once it comes; a refusal ends in `cancelled`. Only a
   booking that was never sent, or once and surely did nothing, is cancelled at once,
@@ -377,7 +377,7 @@ refund          gains return_id UNIQUE
 
 ## 9. Pages and API
 
-Built, for refunds, cancelling, return settings and parcels that never arrived:
+For refunds, cancelling, returns and parcels that never arrived:
 
 - **API, cancelling**: `POST /v1/orders/{id}/cancel`, under an idempotency key, answers
   `asked` or `cancelled`. The order shows the same `cancellation`, or that it came
@@ -412,15 +412,26 @@ Built, for refunds, cancelling, return settings and parcels that never arrived:
 - **Staff, parcels that never arrived**: the list of shipments shows them first, with a
   link to the shipment's page, where the button names what is still owed and whose cost
   it is. The page also says what the carrier does with a parcel it cannot deliver.
-
-Still to build:
-
-- API: list, approve and reject returns. The order shows its returns.
-- Buyer: the request, the return label and the last day to send it, and whom to
-  contact once it is closed.
-- Staff: returns, first those that wait on a person: a claim past its 3 days, a label
-  that cannot be booked, a parcel scanned after its return was closed. A person decides
-  a claim, refunds without a return, or opens a closed one again.
+- **API, returns**: `GET /v1/returns` lists the merchant's returns, the newest first, 100
+  at a time (`has_more`, `starting_after`), of one `state` if asked: `requested` are the
+  claims to answer. `GET /v1/returns/{id}` (`ret_…`) is one. `POST
+  /v1/returns/{id}/approve`, and `/reject` with the `reason` the buyer reads, take an
+  idempotency key. Refused are a return decided before (`return_decided`), one past its
+  `answer_by` (`answer_time_over`) and an approval with nothing left to refund
+  (`refunded_already`). The order shows its `returns`.
+- **Buyer, returns**: the order page lists the order's returns, each with where it stands,
+  its label (`/o/{token}/returns/{number}/label.pdf`) and the last moment to send it, and
+  whom to contact once it is closed. Below them it leads to `/o/{token}/withdraw`
+  ("Withdraw from contract here", then "Confirm withdrawal") and `/o/{token}/claim`, each
+  only while it can be asked (`may_return`). A withdrawal starts with every unit, and asks
+  for no reason. A second form that names the same number but says something else is not
+  taken for the first sent twice: the buyer reads so and sends it again.
+- **Staff, returns**: `/staff/returns`, first those that wait on a person: a claim past its
+  3 days, a label that cannot be booked, a parcel scanned after its return was closed while
+  its units are owed. Then those whose parcel never came back, which wait on nobody. On a
+  return's page a person decides a claim, books the label again, refunds without a return,
+  or opens a closed one again. In the list of shipments, a return refunded without its
+  label waits on nobody.
 
 ## 10. The fakes
 

@@ -831,6 +831,7 @@ class ShipmentSummary:
     waits_for_person: bool
     refund_unconfirmed: bool  # ended without its buyer, who is not given all back
     turned_up: bool  # delivered after its buyer was refunded for it
+    refunded_without: bool  # a return no label is booked for: its buyer is refunded
     book_requests: int
     updated_at: datetime
 
@@ -839,7 +840,8 @@ async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary
     """The newest shipments first, and every one waiting on a person
     whatever its age: a cancelled one that travels all the same among them, and one
     that never reached its buyer until all they paid is given back. One that turned up
-    after that is listed too, and waits on nobody."""
+    after that is listed too, and waits on nobody. No label is booked for a return
+    whose buyer was refunded without it."""
     async with conn.cursor(row_factory=class_row(ShipmentSummary)) as cur:
         await cur.execute(
             """
@@ -847,7 +849,7 @@ async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary
                    s.service, s.incoterm, s.booking_state, s.failure, s.detail,
                    s.tracking_status, s.polling_state, s.tracking_number,
                    c.state AS cancellation, w.waits_for_person,
-                   u.refund_unconfirmed, u.turned_up,
+                   u.refund_unconfirmed, u.turned_up, u.refunded_without,
                    (SELECT count(*) FROM carrier_request r
                     WHERE r.shipment_id = s.id AND r.operation = 'book')::int
                      AS book_requests,
@@ -868,11 +870,15 @@ async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary
                      AND s.tracking_status IN ('lost', 'returned', 'destroyed')
                      AND r.refunded < a.amount_minor AS refund_unconfirmed,
                      s.sequence = 0 AND s.tracking_status = 'delivered'
-                     AND r.confirmed AS turned_up
+                     AND r.confirmed AS turned_up,
+                     s.booking_state IN ('label_failed', 'needs_person')
+                     AND EXISTS (SELECT 1 FROM refund g WHERE g.return_id = s.return_id)
+                       AS refunded_without
             ) u
             CROSS JOIN LATERAL (
               SELECT u.refund_unconfirmed
-                     OR s.booking_state IN ('label_failed', 'needs_person')
+                     OR (s.booking_state IN ('label_failed', 'needs_person')
+                         AND NOT u.refunded_without)
                      OR s.polling_state = 'stopped'
                      OR coalesce(c.state = 'by_hand', false)
                      OR (s.booking_state = 'cancelled'

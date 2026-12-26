@@ -40,6 +40,7 @@ MENU = (
     ("/staff/classifications", "Classifications"),
     ("/staff/products", "Products"),
     ("/staff/shipments", "Shipments"),
+    ("/staff/returns", "Returns"),
     ("/staff/refunds", "Refunds"),
     ("/staff/settlement", "Settlement"),
     ("/staff/bank", "Bank"),

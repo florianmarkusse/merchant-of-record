@@ -42,7 +42,7 @@ from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.orders.flow import service_carrier
-from mor.orders.store import LockedOrder
+from mor.orders.store import LockedOrder, Order
 from mor.payments.attempts import LockedAttempt, lock_attempt
 from mor.payments.transitions import AttemptState
 from mor.psp.accounts import read_psp_account
@@ -395,8 +395,9 @@ async def request_refund(
     return RefundMade(refund_id, amount)
 
 
-async def units_left(conn: Connection, order: LockedOrder) -> list[RefundUnits]:
-    """Every unit of the order not refunded yet."""
+async def units_left(conn: Connection, order: Order) -> list[RefundUnits]:
+    """Every unit of the order not refunded yet. A step that decides by it holds the
+    order's lock; a page only shows it."""
     session = await session_by_id(conn, order.session_id)
     assert session is not None, order.id
     before = await _refunded_lines(conn, order.id, len(session.lines))

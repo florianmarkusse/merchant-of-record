@@ -125,8 +125,9 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
 
 HTTP_DELEGATES = "HTTP handler delegating to fuzzed flow, tested via web tests"
 RETURNS_COME_NEXT = (
-    "in tests/returns/ until step 9 of docs/plan-refunds-disputes.md builds the"
-    " return fuzzers, which then take its place"
+    "in tests/returns/ and tests/web/test_return_pages.py until step 9 of"
+    " docs/plan-refunds-disputes.md builds the return fuzzers, which then take its"
+    " place"
 )
 
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
@@ -148,6 +149,7 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/api.py::create_checkout_session": HTTP_DELEGATES,
         "web/api.py::cancel_order": HTTP_DELEGATES,
         "web/api.py::create_refund": HTTP_DELEGATES,
+        "web/api.py::decide_return": RETURNS_COME_NEXT,
         "web/api.py::post_merchant_settings": (
             "overwrites the merchant's own row with the values sent: sending them"
             " again leaves the same settings"
@@ -185,8 +187,10 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/staff_markets.py::ask_vendor": HTTP_DELEGATES,
         "web/staff_markets.py::ask_carrier": HTTP_DELEGATES,
         "web/order_pages.py::post_cancel": HTTP_DELEGATES,
+        "web/order_return_form.py::post_return": RETURNS_COME_NEXT,
         "web/staff_shipment.py::post_cancel": HTTP_DELEGATES,
         "web/staff_refunds.py::again": HTTP_DELEGATES,
+        "web/staff_returns.py::decide": RETURNS_COME_NEXT,
         "web/staff_settlement.py::resolve": (
             "one settlement_exception_resolved, booking nothing: its primary key"
             " (exception_id) keeps the first note"

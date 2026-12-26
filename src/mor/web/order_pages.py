@@ -1,11 +1,11 @@
 """The buyer's order page, its cancelling, invoice and credit note handlers
 (`/o/{token}`, docs/design-payments.md §6, docs/design-refunds.md §6, §7). The
 token is the link's bearer secret: 32 random bytes, no cookies, no expiry for now
-(revisited with the notify slice). One form, to cancel the order: a POST guarded by
-its Origin.
+(revisited with the notify slice). Its forms cancel the order and ask for a return
+(`mor.web.order_return_form`): each a POST guarded by its Origin.
 
 The token is in the URL, so every answer here says `Referrer-Policy:
-no-referrer` (no link out may hand it to another site), but for the page of the
+no-referrer` (no link out may hand it to another site), but for the page of a
 form: under `no-referrer` a browser sends its POST with `Origin: null`, so that one
 says `same-origin`, which tells no other site either. Pages are neither indexed nor
 cached. The address is personal data: never logged.
@@ -31,8 +31,11 @@ from mor.invoices.credit_notes import credit_note_of_order
 from mor.invoices.records import CreditNote, Invoice
 from mor.invoices.store import invoice_for_order
 from mor.merchants.store import read_merchant
-from mor.orders.store import order_by_token
+from mor.orders.store import Order, order_by_token
+from mor.refunds.records import RefundReason
 from mor.refunds.review import refunds_of_order
+from mor.returns.requests import MayReturn, NotReturnable, may_return
+from mor.returns.review import returns_of_order
 from mor.shipments.cancellations import read_cancellation
 from mor.shipments.cancelling import (
     IsAReturn,
@@ -53,6 +56,7 @@ from mor.web.order_html import (
     render_cancel_page,
     render_order_page,
 )
+from mor.web.order_return_html import ReturnsView
 from mor.web.status_wire import status_response
 
 
@@ -71,7 +75,7 @@ WITH_FORM: Final = MappingProxyType[str, str](
 BUYER = Actor(ActorKind.BUYER, ActorId("order-page"))
 
 
-def _not_found() -> Response:
+def not_found() -> Response:
     return Response("This order link is not valid.", status_code=404, headers=PRIVATE)
 
 
@@ -87,6 +91,7 @@ async def _parcel(conn: Connection, order_id: OrderId) -> ParcelView:
             reached=(),
             cancellation=None,
             can_cancel=False,
+            window_ends_at=None,
         )
     tracking_number: TrackingNumber | None = None
     match shipment.booking_state:
@@ -108,11 +113,23 @@ async def _parcel(conn: Connection, order_id: OrderId) -> ParcelView:
         reached=tuple(await reached_milestones(conn, shipment.id)),
         cancellation=asked,
         can_cancel=cancel_offered(shipment, asked),
+        window_ends_at=shipment.return_window_ends_at,
+    )
+
+
+async def _returns(
+    conn: Connection, order: Order, parcel: ParcelView, now: datetime
+) -> ReturnsView:
+    return ReturnsView(
+        returns=tuple(await returns_of_order(conn, order.id, now)),
+        withdrawal=await may_return(conn, order, RefundReason.WITHDRAWAL, now),
+        claim=await may_return(conn, order, RefundReason.DEFECTIVE, now),
+        window_ends_at=parcel.window_ends_at,
     )
 
 
 async def order_page(
-    request: Request, settings: Settings, open_connection: Connect
+    request: Request, settings: Settings, open_connection: Connect, now: datetime
 ) -> Response:
     token = request.path_params["token"]
     async with await connect(
@@ -120,7 +137,7 @@ async def order_page(
     ) as conn:
         order = await order_by_token(conn, token)
         if order is None:
-            return _not_found()
+            return not_found()
         session = await session_by_id(conn, order.session_id)
         assert session is not None
         seller = await read_merchant(conn, order.merchant_id)
@@ -131,6 +148,7 @@ async def order_page(
         tax_invoice = await invoice_for_order(conn, order.id)
         parcel = await _parcel(conn, order.id)
         refunds = await refunds_of_order(conn, order.id)
+        returns = await _returns(conn, order, parcel, now)
     number = None if tax_invoice is None else tax_invoice.number_text
     view = OrderView(
         token=order.buyer_token,
@@ -143,6 +161,7 @@ async def order_page(
         address=address,
         parcel=parcel,
         refunds=tuple(refunds),
+        returns=returns,
         invoice_number=number,
         status=order_status(number),
     )
@@ -168,13 +187,21 @@ async def cancel_page(
     ) as conn:
         order = await order_by_token(conn, request.path_params["token"])
         if order is None:
-            return _not_found()
+            return not_found()
         parcel = await _parcel(conn, order.id)
         seller = await read_merchant(conn, order.merchant_id)
     assert seller is not None
     if not parcel.can_cancel:
         return _to_order(order.buyer_token)
-    return _cancel_answer(CancelView(order.buyer_token, seller.display_name, None), 200)
+    return _cancel_answer(
+        CancelView(
+            token=order.buyer_token,
+            merchant_name=seller.display_name,
+            refused=None,
+            may_withdraw=False,
+        ),
+        200,
+    )
 
 
 async def post_cancel(
@@ -193,10 +220,11 @@ async def post_cancel(
     ):
         order = await order_by_token(conn, request.path_params["token"])
         if order is None:
-            return _not_found()
+            return not_found()
         seller = await read_merchant(conn, order.merchant_id)
         assert seller is not None
         shipment = await order_shipment(conn, order.id)
+        may_withdraw = False
         if shipment is None:
             refused = "Your order was paid a moment ago. Try again in a few seconds."
         else:
@@ -207,12 +235,24 @@ async def post_cancel(
                 case IsAReturn():
                     raise AssertionError("`order_shipment` gives no return")
                 case OnItsWay():
-                    refused = (
-                        "It is too late: the carrier already has your parcel."
-                        f" Contact {seller.display_name} if you no longer want it."
-                    )
+                    refused = "It is too late: the carrier already has your parcel."
+                    match await may_return(conn, order, RefundReason.WITHDRAWAL, now):
+                        case MayReturn():
+                            may_withdraw = True
+                            refused = f"{refused} You can still change your mind."
+                        case NotReturnable():
+                            refused = (
+                                f"{refused} Contact {seller.display_name} if you no"
+                                " longer want it."
+                            )
     return _cancel_answer(
-        CancelView(order.buyer_token, seller.display_name, refused), 409
+        CancelView(
+            token=order.buyer_token,
+            merchant_name=seller.display_name,
+            refused=refused,
+            may_withdraw=may_withdraw,
+        ),
+        409,
     )
 
 
@@ -225,7 +265,7 @@ async def order_status_route(
     ) as conn:
         order = await order_by_token(conn, request.path_params["token"])
         if order is None:
-            return _not_found()
+            return not_found()
         tax_invoice = await invoice_for_order(conn, order.id)
     number = None if tax_invoice is None else tax_invoice.number_text
     return status_response(order_status(number), PRIVATE)
@@ -239,10 +279,10 @@ async def invoice_page(
     ) as conn:
         order = await order_by_token(conn, request.path_params["token"])
         if order is None:
-            return _not_found()
+            return not_found()
         tax_invoice = await invoice_for_order(conn, order.id)
     if tax_invoice is None:
-        return _not_found()
+        return not_found()
     return HTMLResponse(invoice_document(tax_invoice, False).markup, headers=PRIVATE)
 
 
@@ -254,15 +294,15 @@ async def invoice_pdf_route(
     ) as conn:
         order = await order_by_token(conn, request.path_params["token"])
         if order is None:
-            return _not_found()
+            return not_found()
         tax_invoice = await invoice_for_order(conn, order.id)
     if tax_invoice is None:
-        return _not_found()
+        return not_found()
     pdf = await invoice_pdf(invoice_document(tax_invoice, True).markup)
-    return _pdf(pdf, tax_invoice.number_text)
+    return pdf_response(pdf, tax_invoice.number_text)
 
 
-def _pdf(pdf: bytes, number_text: str) -> Response:
+def pdf_response(pdf: bytes, number_text: str) -> Response:
     return Response(
         pdf,
         media_type="application/pdf",
@@ -302,7 +342,7 @@ async def credit_note_page(
 ) -> Response:
     found = await _credited(request, settings, open_connection)
     if found is None:
-        return _not_found()
+        return not_found()
     page = credit_note_document(found.note, found.invoice, False)
     return HTMLResponse(page.markup, headers=PRIVATE)
 
@@ -312,6 +352,6 @@ async def credit_note_pdf_route(
 ) -> Response:
     found = await _credited(request, settings, open_connection)
     if found is None:
-        return _not_found()
+        return not_found()
     page = credit_note_document(found.note, found.invoice, True)
-    return _pdf(await invoice_pdf(page.markup), found.note.number_text)
+    return pdf_response(await invoice_pdf(page.markup), found.note.number_text)

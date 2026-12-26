@@ -65,6 +65,8 @@ from mor.public_ids import (
 from mor.refunds.records import OrderRefundReason, RefundReason, RefundState
 from mor.refunds.requests import NotRefundable, RefundUnits
 from mor.refunds.review import OrderRefund
+from mor.returns.requests import ClaimNotDecided
+from mor.returns.review import ReturnSeen
 from mor.shipments.records import (
     BookingState,
     Cancellation,
@@ -74,6 +76,7 @@ from mor.shipments.records import (
     ShipmentMilestone,
     TrackingStatus,
 )
+from mor.web.api_return_wire import ReturnOut, return_shown
 
 
 # --- what comes in -----------------------------------------------------------------
@@ -148,6 +151,19 @@ class RefundIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=
     lines: Annotated[list[RefundLineIn], Meta(min_length=1, max_length=100)]
 
 
+class ApproveIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Approving takes no field: a request without a body is this one."""
+
+
+class RejectIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """`reason` is what the buyer reads. A word of it at least, and no NUL, which
+    PostgreSQL stores in no text."""
+
+    reason: Annotated[
+        str, Meta(pattern=r"^[^\x00]*[^\s\x00][^\x00]*$", max_length=2000)
+    ]
+
+
 # --- errors ------------------------------------------------------------------------
 
 
@@ -188,6 +204,9 @@ type ErrorCode = Literal[
     "more_than_left",
     "partial_refund_not_supported",
     "nothing_to_refund",
+    "return_decided",
+    "answer_time_over",
+    "refunded_already",
 ]
 
 
@@ -481,6 +500,36 @@ def not_refundable_error(refused: NotRefundable) -> ApiError:
             raise AssertionError(refused.reason)
 
 
+def claim_not_decided_error(refused: ClaimNotDecided) -> ApiError:
+    match refused.reason:
+        case "decided_before":
+            return ApiError(
+                status=409,
+                type=ErrorType.INVALID_REQUEST,
+                code="return_decided",
+                message="this return is decided already: its `state` says how",
+                param="id",
+            )
+        case "staff_decide":
+            return ApiError(
+                status=409,
+                type=ErrorType.INVALID_REQUEST,
+                code="answer_time_over",
+                message="its `answer_by` has passed: we decide this return now",
+                param="id",
+            )
+        case "refunded":
+            return ApiError(
+                status=409,
+                type=ErrorType.INVALID_REQUEST,
+                code="refunded_already",
+                message="the buyer was refunded for all of its units already",
+                param="id",
+            )
+        case "reason_missing":
+            raise AssertionError("`RejectIn` takes no empty reason")
+
+
 # --- what goes out -----------------------------------------------------------------
 
 
@@ -763,6 +812,7 @@ class OrderOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=
     shipment: ShipmentOut | None  # made moments after payment
     cancellation: CancellationOut | None  # none: nobody asked
     refunds: list[RefundOut]  # oldest first
+    returns: list[ReturnOut]  # oldest first
 
 
 def _cancellation_shown(
@@ -854,8 +904,12 @@ def order_out(
     reached: list[ReachedMilestone],
     cancellation: Cancellation | None,
     refunds: list[OrderRefund],
+    returns: list[ReturnSeen],
     self_url: str,
 ) -> bytes:
+    returns_shown: list[ReturnOut] = []
+    for seen in returns:
+        returns_shown.append(return_shown(seen))
     refunds_shown: list[RefundOut] = []
     for refund in refunds:
         refunds_shown.append(_refund_shown(refund))
@@ -904,6 +958,7 @@ def order_out(
             else _cancellation_shown(order.id, cancellation)
         ),
         refunds=refunds_shown,
+        returns=returns_shown,
     )
     return msgspec.json.encode(out)
 

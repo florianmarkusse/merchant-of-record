@@ -29,12 +29,19 @@ from mor.dev_vendors.carrier_invoices import invoice_file
 from mor.ids import CarrierEventId, CarrierInvoiceId, HsCode, VarianceCaseId
 from mor.markets.store import load_market
 from mor.merchants.classifications import classify
+from mor.merchants.return_settings import ReturnChoices, set_return_settings
 from mor.messaging.guard import DuplicateGuard
 from mor.money.currency import Currency
 from mor.orders.store import order_by_session
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
-from mor.public_ids import product_public_id, refund_public_id, shipment_public_id
+from mor.public_ids import (
+    product_public_id,
+    refund_public_id,
+    return_public_id,
+    shipment_public_id,
+)
+from mor.returns.store import order_returns
 from mor.shipments.corrections import (
     Outcome,
     correct,
@@ -75,6 +82,7 @@ from tests.refunds.support import (
     script_refund_fault,
     tries_seen,
 )
+from tests.returns.support import depot
 from tests.shipments.support import CARRIER, fat_body, fault, shipment_of_session
 
 
@@ -956,9 +964,118 @@ async def _undelivered_pages(setup: Setup) -> list[PageState]:
     return pages
 
 
+async def _return_pages(setup: Setup) -> list[PageState]:
+    """An order of its own, delivered: a unit claimed about and refused, both withdrawn
+    from, then its label and its close, after which a person may open it again."""
+    asking = await _new_session(setup, HsCode("610910"))
+    assert (await _send_address(asking, SG_ADDRESS)).status_code == 303
+    await drain(asking)
+    order_of = replace(asking, option="live:exp")
+    now = setup.clock[0]
+    async with await connect(setup.url) as conn, transaction(conn):
+        await set_return_settings(
+            conn,
+            setup.shop.merchant_id,
+            ReturnChoices(depot(), ()),
+            ACTOR,
+            now,
+            setup.rng,
+        )
+    await approve_at_the_psp(order_of)
+    await drain(order_of)
+    async with await connect(setup.url) as conn:
+        order = await order_by_session(conn, order_of.session_id)
+    assert order is not None
+    url = f"/o/{order.buyer_token}"
+    shipment = await shipment_of_session(order_of)
+    released = await setup.wired.control.post(
+        f"{CARRIER_BASE}/events/release",
+        json={"tracking_number": shipment.tracking_number, "all": True},
+    )
+    assert released.status_code == 200, released.text
+    for _ in range(2):  # a poll reads the page, the next what came of it
+        setup.clock[0] += timedelta(hours=12)
+        await drain(order_of)
+
+    async def send(way: str, form: dict[str, str]) -> httpx2.Response:
+        return await setup.wired.control.post(
+            f"http://mor{url}/{way}", data=form, headers=SAME_SITE
+        )
+
+    async def newest() -> str:
+        async with await connect(setup.url) as conn:
+            made = (await order_returns(conn, order.id))[-1]
+        return f"/staff/returns/{return_public_id(made.id)}"
+
+    async def decide(address: str, form: dict[str, str]) -> str:
+        decided = await setup.wired.control.post(
+            f"http://mor{address}", data=form, headers=SAME_SITE
+        )
+        assert decided.status_code == 303, decided.text
+        return decided.headers["location"]
+
+    order_page = "/o/{token}"
+    staff = "/staff/returns/{return_id}"
+    claim = {
+        "number": "1",
+        "units-0": "1",
+        "reason": "defective",
+        "explanation": "a seam is open",
+    }
+    pages = [
+        await _open(setup, order_page, "to withdraw from", "Withdraw from", url),
+        await _open(
+            setup,
+            "/o/{token}/withdraw",
+            "asked",
+            "Confirm withdrawal",
+            f"{url}/withdraw",
+        ),
+        await _open(setup, "/o/{token}/claim", "asked", "Tell us more", f"{url}/claim"),
+        _state(
+            "/o/{token}/claim",
+            "refused",
+            "Choose what is wrong",
+            await send("claim", claim | {"reason": ""}),
+        ),
+    ]
+    assert (await send("claim", claim)).status_code == 303
+    claimed = await newest()
+    pages.append(await _open(setup, order_page, "claimed", "being looked at", url))
+    pages.append(await _open(setup, staff, "a claim", "Reject the claim", claimed))
+    noted = await decide(claimed, {"step": "reject", "because": "it was worn"})
+    pages.append(
+        await _open(setup, staff, "rejected, after a note", "it was worn", noted)
+    )
+    pages.append(await _open(setup, order_page, "rejected", "it was worn", url))
+
+    await drain(order_of)
+    assert (await send("withdraw", {"number": "2", "units-0": "1"})).status_code == 303
+    await drain(order_of)
+    pages.append(
+        await _open(setup, order_page, "a label to send", "with this label", url)
+    )
+    setup.clock[0] += timedelta(days=31)
+    await drain(order_of)
+    pages.append(await _open(setup, order_page, "closed", "return is closed", url))
+    closed = await newest()
+    pages.append(await _open(setup, staff, "closed", "Open it again", closed))
+    pages.append(
+        await _open(
+            setup, "/staff/returns", "some", "with the buyer, booking", "/staff/returns"
+        )
+    )
+    return pages
+
+
 async def page_states(setup: Setup) -> list[PageState]:
     pages = [
-        await _open(setup, "/staff/refunds", "none", "No refunds yet", "/staff/refunds")
+        await _open(
+            setup, "/staff/refunds", "none", "No refunds yet", "/staff/refunds"
+        ),
+        await _open(
+            setup, "/staff/returns", "none", "No returns yet", "/staff/returns"
+        ),
     ]
     pages.extend(await _product_pages(setup))
     pages.extend(await _checkout_pages(setup))
@@ -970,6 +1087,7 @@ async def page_states(setup: Setup) -> list[PageState]:
     pages.extend(await _refund_pages(paid))
     pages.extend(await _cancelled_pages(paid))
     pages.extend(await _undelivered_pages(paid))
+    pages.extend(await _return_pages(paid))
     # Once the session would have ended, its link no longer leads to the order.
     paid.clock[0] += SESSION_LIFETIME
     pages.append(await _checkout(paid, "paid", "Thank you, your order is paid"))

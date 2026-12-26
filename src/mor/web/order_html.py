@@ -2,12 +2,14 @@
 design-merchant-surfaces §5): what was bought, where it goes, where the parcel
 is (docs/design-shipments.md §7) or how its cancelling goes (docs/design-refunds.md
 §7, confirmed on a page of its own), the total, each refund with its credit note
-(docs/design-refunds.md §9), the invoice as a page and a PDF, what happens next,
+(docs/design-refunds.md §9), the returns and how to ask for one
+(`mor.web.order_return_html`), the invoice as a page and a PDF, what happens next,
 and whom to ask. Until the invoice is issued, moments after payment, the page waits
 for it like the checkout page waits (`ts/waiting.ts`, or a <meta> refresh without
 JavaScript)."""
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from conventions_core.dates import nato_minute
 from html_builder import (
@@ -49,6 +51,7 @@ from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.refunds.records import RefundState
 from mor.refunds.review import OrderRefund
+from mor.returns.requests import MayReturn, NotReturnable
 from mor.shipments.records import (
     Cancellation,
     CancellationState,
@@ -56,6 +59,7 @@ from mor.shipments.records import (
     ShipmentMilestone,
     TrackingStatus,
 )
+from mor.web.order_return_html import ReturnsView, returns_section
 from mor.web.staff_layout import money_text, static_url
 
 
@@ -69,6 +73,7 @@ class ParcelView:
     reached: tuple[ReachedMilestone, ...]
     cancellation: Cancellation | None
     can_cancel: bool
+    window_ends_at: datetime | None  # none: not delivered yet
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -83,6 +88,7 @@ class OrderView:
     address: Address
     parcel: ParcelView
     refunds: tuple[OrderRefund, ...]  # oldest first
+    returns: ReturnsView
     invoice_number: str | None  # None until issued
     status: str  # what the waiting script compares
 
@@ -202,11 +208,15 @@ def _too_late(view: OrderView) -> Child:
         or asked.asked_by.kind != ActorKind.BUYER
     ):
         return None
-    return p(
-        {},
-        "It was too late to cancel your order: the carrier already had your"
-        f" parcel. Contact {view.merchant_name} if you no longer want it.",
-    )
+    late = "It was too late to cancel your order: the carrier already had your parcel."
+    match view.returns.withdrawal:
+        case MayReturn():
+            return p({}, f"{late} You can still withdraw from the contract, below.")
+        case NotReturnable():
+            return p(
+                {},
+                f"{late} Contact {view.merchant_name} if you no longer want it.",
+            )
 
 
 def _parcel(view: OrderView) -> list[Child]:
@@ -354,7 +364,7 @@ def _help(view: OrderView) -> Html:
     )
 
 
-def _head(page_title: str, *extra: Child) -> Html:
+def buyer_head(page_title: str, *extra: Child) -> Html:
     return head(
         {},
         meta({"charset": "utf-8"}),
@@ -373,7 +383,7 @@ def _head(page_title: str, *extra: Child) -> Html:
     )
 
 
-def _footer(merchant_name: str) -> Html:
+def buyer_footer(merchant_name: str) -> Html:
     return footer(
         {}, f"Sold and invoiced by {ENTITY.legal_name} on behalf of {merchant_name}."
     )
@@ -386,11 +396,12 @@ def _paid_heading(view: OrderView) -> str:
     return "Thank you, your order is paid"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CancelView:
     token: str
     merchant_name: str
     refused: str | None  # why it could not be asked just now
+    may_withdraw: bool  # too late to cancel, and time to withdraw instead
 
 
 def render_cancel_page(view: CancelView) -> Html:
@@ -403,6 +414,12 @@ def render_cancel_page(view: CancelView) -> Html:
                 {},
                 h2({}, "Your order is not cancelled"),
                 p({"class": "notice", "role": "status"}, view.refused),
+                a(
+                    {"class": "button", "href": f"/o/{view.token}/withdraw"},
+                    "Withdraw from contract here",
+                )
+                if view.may_withdraw
+                else None,
             )
         ]
     else:
@@ -428,12 +445,12 @@ def render_cancel_page(view: CancelView) -> Html:
         ]
     page = html(
         {"lang": "en"},
-        _head(f"Cancel your order · {view.merchant_name}"),
+        buyer_head(f"Cancel your order · {view.merchant_name}"),
         body(
             {},
             header({}, h1({}, view.merchant_name)),
             main({}, shown, back),
-            _footer(view.merchant_name),
+            buyer_footer(view.merchant_name),
         ),
     )
     return document(page)
@@ -454,7 +471,7 @@ def render_order_page(view: OrderView) -> Html:
     option = view.option
     page = html(
         {"lang": "en"},
-        _head(f"Your order · {view.merchant_name}", refresh, waiting_script),
+        buyer_head(f"Your order · {view.merchant_name}", refresh, waiting_script),
         body(
             {"data-status-url": f"/o/{view.token}/status", "data-status": view.status},
             header({}, h1({}, view.merchant_name)),
@@ -480,6 +497,7 @@ def render_order_page(view: OrderView) -> Html:
                     p({}, f"{option.service_name}{_days(option)}, to:"),
                     _address(view.address),
                 ),
+                returns_section(view.token, view.lines, view.returns),
                 _invoice(view),
                 section(
                     {"class": "next"},
@@ -502,7 +520,7 @@ def render_order_page(view: OrderView) -> Html:
                     ),
                 ),
             ),
-            _footer(view.merchant_name),
+            buyer_footer(view.merchant_name),
         ),
     )
     return document(page)

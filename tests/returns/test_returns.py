@@ -59,6 +59,8 @@ from tests.returns.support import (
     Sold,
     ask,
     asked,
+    carrier_is_back,
+    carrier_leaves,
     claimed,
     depot,
     paid_back,
@@ -493,17 +495,6 @@ def test_the_buyers_wait_counts_from_the_claim(database_url: str) -> None:
 # --- no label -----------------------------------------------------------------------
 
 
-async def _carrier_leaves(setup: Setup) -> None:
-    """Our account with the carrier ends, so no return is booked with it."""
-    async with await connect(setup.url) as conn, transaction(conn):
-        await conn.execute("UPDATE carrier_account SET carrier = 'gone'")
-
-
-async def _carrier_is_back(setup: Setup) -> None:
-    async with await connect(setup.url) as conn, transaction(conn):
-        await conn.execute("UPDATE carrier_account SET carrier = 'carrier'")
-
-
 async def _book(
     setup: Setup, return_id: ReturnRequestId
 ) -> BookingRetried | NotRetryable:
@@ -518,13 +509,13 @@ def test_a_return_without_a_carrier_account_waits_for_a_person(
     database_url: str,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        await _carrier_leaves(setup)
+        await carrier_leaves(setup)
         return_id = await asked(setup, sold)
         failed = await sent_parcel(setup, return_id)
         assert failed.booking_state == BookingState.LABEL_FAILED
         assert failed.failure == ShipmentFailure.NO_CARRIER_ACCOUNT
         assert await _book(setup, return_id) == NotRetryable("no_carrier_account")
-        await _carrier_is_back(setup)
+        await carrier_is_back(setup)
         assert isinstance(await _book(setup, return_id), BookingRetried)
         booked = await sent_parcel(setup, return_id)
         assert booked.booking_state == BookingState.LABELLED
@@ -537,14 +528,14 @@ def test_a_return_without_a_carrier_account_waits_for_a_person(
 
 def test_a_buyer_refunded_without_a_return_gets_no_label(database_url: str) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        await _carrier_leaves(setup)
+        await carrier_leaves(setup)
         return_id = await asked(setup, sold)
         done = await step(setup, refund_without_return, return_id)
         assert isinstance(done, RefundMade), done
         assert await paid_back(setup) == [_back(return_id)]
         again = await step(setup, refund_without_return, return_id)
         assert again == NotRefundedWithout("refunded")
-        await _carrier_is_back(setup)
+        await carrier_is_back(setup)
         assert await _book(setup, return_id) == NotRetryable("refunded_without")
 
     with_sold(database_url, depot(), body)

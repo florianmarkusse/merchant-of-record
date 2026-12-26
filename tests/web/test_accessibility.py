@@ -27,10 +27,13 @@ NOT_PAGES = frozenset(
         "/v1/orders/{order_id}",
         "/v1/orders/{order_id}/label",
         "/v1/refunds/{refund_id}",
+        "/v1/returns",
+        "/v1/returns/{return_id}",
         "/v1/merchant",
         "/v1/merchant/returns",
         "/c/{session_id}/status",
         "/o/{token}/status",
+        "/o/{token}/returns/{number}/label.pdf",
         "/o/{token}/invoice.pdf",
         "/o/{token}/credit-notes/{number}.pdf",
     }
