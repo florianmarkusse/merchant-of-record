@@ -5,29 +5,30 @@ What is left to build of `design-refunds.md` (R below) and `design-disputes.md`
 
 ## Where this stands
 
-The design is decided. Steps 1 to 3 are built: the fake PSP refunds and settles them,
+The design is decided. Steps 1 to 4 are built: the fake PSP refunds and settles them,
 `mor.refunds` owes, asks, books and tries again, a second capture included, its
-settlement lines are booked, and each refund of an order has its credit note. Only
-tests start a refund: nothing in the API or on a page does. **Next: step 4.** No decision blocks a
-step. What is still open in the merchant's contract (`merchant-contract.md` §2) is a
+settlement lines are booked, and each refund of an order has its credit note. A
+merchant starts one through the API, and the buyer, staff and sandbox pages show it
+(R §9). **Next: step 5.** No decision blocks a step. What is still open in the merchant's contract (`merchant-contract.md` §2) is a
 talk of its own and changes no step here.
 
 Before a fuzzer step, look at the last nightly soak: step 5 builds on the payment
 and settlement fuzzers, steps 6 to 9 on the shipment ones.
 
-Known from steps 1 to 3:
+Known from steps 1 to 4:
 
 - `Wiring` in `tests/payments/support.py` draws `refunds` and `partial_refunds`; the
   fake's `refund` operation takes the call faults and `balance_short`. A pending refund
-  ends only by `POST A/refunds/{id}/release`, which step 4's sandbox page needs; the
-  seed's accounts all refund at once until then.
-- Step 4: `mor.refunds.requests.request_refund` returns `NotRefundable` with its reason
-  for the API to answer with, and needs an idempotency key of the merchant's around it.
-  `request_refund` and `try_again` leave `vulture_whitelist.py` then.
-- Step 4: nothing reads a credit note back yet. `credit_note` holds no seller or
-  buyer: the page takes them from the invoice it names. `invoice_for_order` and
-  `mor.web.invoice_html` are the pattern. The staff page of an account shows a
-  settlement exception by its kind, `not_refunded` included, but no waiting line.
+  ends only by `POST A/refunds/{id}/release`, which the sandbox page sends too.
+- `try_again` takes the newest try the person saw (`seen`) and answers `TriedSince` when
+  there is a newer one: a fuzzer's person passes it, stale at times.
+- What people read of refunds is `mor.refunds.review`. A waiting settlement line shows
+  on its refund's staff page, not on its account's.
+- Steps 6 and 7: the API takes a merchant's own reasons alone (`MerchantRefundReason` in
+  `mor.web.api_wire`). Its `not_refundable_error` takes `not_everything` as impossible
+  for that reason: cancelling an order needs an answer of its own for it.
+- Steps 6 to 8: the order page's refunds are `_refunds` in `mor.web.order_html`; its
+  page states come from `_refund_pages` in `tests/web/page_states.py`.
 - The refund tests share `tests/refunds/support.py`. The fake cuts no batch under
   `SMALLEST_PAYOUT_MINOR`, so a test that refunds much needs a second payment.
 - Step 5: the refunds' functions are in `UNFUZZED` in `tests/test_coverage_ledger.py`,
@@ -108,6 +109,8 @@ Tier: standard — the design names each page and route.
 
 R §9 for refunds: the API, the staff pages, the order page and credit note as page and
 PDF, the sandbox page.
+
+Done.
 
 ### 5. The refund fuzzers
 
