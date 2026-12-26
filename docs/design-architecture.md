@@ -712,6 +712,12 @@ to 10% set per merchant and held for 120 days (`merchant-contract.md`). The payo
 locks the merchant, reads the balance from the ledger, and writes the
 payout and its entry in one transaction.
 
+**Only our margin is revenue.** The ledger has no account for gross sales: the
+goods' price is owed to the merchant from the capture on. Registration thresholds
+and tax returns still count the full sale, taken from the orders and invoices.
+We are the seller in law, so an accountant confirms that the statutory accounts may
+show the margin alone.
+
 ## 10. Testing and fuzzing
 
 Three layers. The first two are Hypothesis tests, so they run in plain

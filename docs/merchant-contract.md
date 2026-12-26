@@ -53,7 +53,7 @@ named behind each term; a decision that changes one of them changes this page to
 |---|---|---|
 | 20 | We pay out once a month. An order is in the first payout after the buyer's return window closed, if its money reached our bank, and not while a return or dispute is open | `design-architecture.md` §9 |
 | 21 | We pay out only money that reached our bank | `design-payments.md` §7 |
-| 22 | Deductions come off the balance, which may go negative; the merchant then owes us the rest | `design-refunds.md` §4 |
+| 22 | Deductions come off the balance, then off the reserve as far as it goes; past that the balance goes negative and the merchant owes us the rest | this page; `design-refunds.md` §4 |
 | 23 | What the merchant bears is converted at the rate of the buyer's quote, never a later one. Currency moves are ours | `design-refunds.md` §5, `design-carrier-invoices.md` §5 |
 | 24 | A deduction can be decided again; the old one is then reversed in full | `design-carrier-invoices.md` §6 |
 | 25 | We hold back a rolling reserve of 0 to 10%, set per merchant by its risk, for 120 days. A chargeback that comes later (Xendit names up to 540 days for some reasons) is taken from the balance, and we carry the risk that there is none | this page |
