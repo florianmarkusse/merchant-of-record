@@ -384,9 +384,25 @@ delivery and duties included", a button, and a close button.
   keep. We delete its products with their texts and variants, the bodies of its
   webhooks, and the suggestions and texts our codes were decided from, though they are
   labelled examples (§4). We keep orders, invoices, the ledger and the codes of SKUs that
-  were sold. The append-only tables among them get one narrow way to delete, for this
-  alone. It runs under the locks that opening the app takes, and deletes nothing if the
-  shop is connected again by then; a shop we still think connected is doubted first.
+  a checkout line names.
+- **What the merchant entered in our app** (the default origin and maker, the weight per
+  product type, the makers, the boxes) goes with its last shop. It stays while another
+  shop of the merchant is not uninstalled or not deleted yet, or while the merchant has
+  products made by hand, which use the same defaults. **The maker of goods we sold
+  stays**, as we may have to name it years later (merchant contract, term 33). So a
+  checkout line of a storefront keeps its `maker_id`, which the product no longer tells.
+  A merchant that comes back enters the rest again.
+- **How it is deleted.** The webhook becomes a `shop_redaction` row (connection, the
+  inbox row that asked, when asked, how and when it ended) with its fact.
+  - The shop is uninstalled: all goes in one transaction, under the connection's row
+    lock, which whoever connects the shop again takes too.
+  - We think it connected: it is doubted first (above). Refused, the shop is uninstalled,
+    and that change comes with a fact which runs the same step, so whichever commits
+    second sees both (`design-messaging.md` §7). Granted, the shop has our app: the
+    redaction ends without deleting, so an old one cannot act on a later uninstall.
+  - The append-only tables let a row go only while its shop is uninstalled and has a
+    redaction not ended. The database checks that by itself, with no switch to set.
+  - A shop that never connected left only the bodies of its webhooks: those go.
 - **The two webhooks about customers** (`customers/data_request`, `customers/redact`) may
   carry an email address and a phone number. We hold no data of the shop's customers, so
   one is checked, answered with 200, and kept as its topic and delivery id without its

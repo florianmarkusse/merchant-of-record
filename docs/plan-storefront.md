@@ -13,11 +13,11 @@ fakes' `0021`, `0022`. A shop's products are read after its webhooks and compare
 night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
-the fake shops: `POST S/products` there does. **Next: step 5a**, which needs
-no Shopify account. Its one question to the owner, what of the merchant's own entries is
-deleted, blocks only its deletion part.
+the fake shops: `POST S/products` there does. **Next: step 5a**, then 5b; neither needs
+a Shopify account and no question to the owner is open. Of both only the design is
+written: no code yet.
 
-**5c waits on the owner's login.** The Partner organization BorderTabby exists (its id is in
+**5d waits on the owner's login.** The Partner organization BorderTabby exists (its id is in
 `npx -y @shopify/cli@latest organization list`; the organization "My Store" beside it is not
 ours to use, as an app made in a store's organization gets no public distribution). There
 is no store and no app in it yet. The Shopify CLI is logged in, but Shopify refuses to list
@@ -31,7 +31,7 @@ Trying it in the sandbox needs `SECRET_KEYS` from `.env.sandbox`, a file the own
 once (`design-test-setup.md` §2; the hooks refuse an agent's write to it), and then the
 seed, which installs our app in a fake shop per flavour. Tests have a key of their own
 (`tests.helpers.KEYS`). Opening the app at the fake is by hand (`POST S/open` at the fake, then `POST /shops/{app_id}/open`
-with the session as bearer), as no page does it before step 5b.
+with the session as bearer), as no page does it before step 5c.
 
 Before trying step 1 or 2 by hand: a database whose market data was loaded before
 migration `0061` knows no HS prefixes, so no product gets a category from its code. Load
@@ -49,7 +49,7 @@ it again (`mor.markets.load --write`), then seed.
 - Step 8 here adds to the refund reasons and who bears them, which returns (step 8a
   there) also changed: build on `main` as it is then.
 
-**Before the app can be listed** (after step 5c): a public server (Deploy) and staff
+**Before the app can be listed** (after step 5d): a public server (Deploy) and staff
 sign-in, slices of their own in `README.md`. They can be built beside this plan too.
 
 ## How a step is done
@@ -116,44 +116,78 @@ seen to fail on a planted bug. The concurrent run covers connecting too.
 
 Done.
 
-### 5a. The Shopify module, and deleting a shop's data
+### 5a. The Shopify module, and stock by item
 
-Tier: heavy — the first real platform, a change to how stock is matched, and deleting
-from append-only tables.
+Tier: heavy — the first real platform, and a change to how stock is matched.
 
-S §4 (stock not counted), §5 (stock by inventory item) and §9 (what we delete, the
-webhooks about customers), against the fake; no Shopify account is needed.
+S §4 (stock not counted) and §5 (stock by inventory item), against the fake.
 
 - **The module** (`ShopPlatform` gets `shopify`, every `match` in `mor.shops.registry` a
-  case): Admin GraphQL 2026-10, read against its docs that day (the `shopify-dev` MCP server
-  searches them, gives the schemas and validates each query). Scopes: products, inventory
-  and locales, all read-only. It gives a `ShopProduct` (`mor.shops.port`) through the pure
-  readers in `mor.shops.reading`; a change to how a product is read raises
-  `READING_VERSION` (`mor.shops.syncing`), and the next comparison reads all anew.
-- **Tokens**: `grant_type=client_credentials` with `client_assertion` and
-  `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, at
-  `/admin/oauth/access_token` of the shop, which is also the assertion's `aud`. RS256,
-  at most 300 seconds, each `jti` once. An app that is not installed answers
-  `app_not_installed`; read which status that comes with.
+  case): Admin GraphQL 2026-10. Scopes: products, inventory and locales, all read-only.
+  It gives a `ShopProduct` (`mor.shops.port`) through the pure readers in
+  `mor.shops.reading`. Three queries passed the `shopify-dev` server's `validate` on
+  27-Dec-2026, with these fields: `shop { currencyCode }`, `shopLocales(published: true)
+  { locale primary }`, and of a product `id title descriptionHtml productType status
+  options { name position }`, `media(first: 10, query: "media_type:IMAGE") { nodes { ...
+  on MediaImage { image { url } } } }`, `variants(first:) { pageInfo { hasNextPage
+  endCursor } nodes { id sku price inventoryQuantity selectedOptions { name value }
+  inventoryItem { id tracked countryCodeOfOrigin harmonizedSystemCode measurement {
+  weight { value unit } } } } }`; one by `product(id:)`, a page by `products(first:,
+  after:, sortKey: ID)`; the profile is `shop { name shopAddress { countryCodeV2 } }`.
+- **Tokens**: a form POST to `https://{shop}/admin/oauth/access_token` with
+  `grant_type=client_credentials`, `client_id`, `client_assertion` and
+  `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, and no
+  client secret, as two ways at once are refused. The assertion: RS256 with `kid`; `iss`
+  and `sub` our client id, `aud` that address, `iat`, `exp` at most 300 seconds later,
+  `jti` taken once over all shops. The answer has `expires_in`. The error is
+  `app_not_installed`; the docs read do not say with which HTTP status, nor list the
+  other codes, so only that code is a refusal and any other 4xx is `UndecodableBody`:
+  a wrong key of ours must not disconnect every shop. Step 5d sees the real answer.
 - **The ID token**: HS256 with the client secret; check `exp`, `nbf`, `aud`, and that `dest`
   is the shop's `https://` origin and `iss` the same with `/admin`.
-- **Traps.** A throttled GraphQL call answers 200 with `THROTTLED` in `errors`, not 429, and
-  its cost and restore rate are in `extensions`: a comparison costs one call per page
-  and one per product that differs. `Shop.billingAddress` is deprecated for `shopAddress`.
-  Prices are decimal text in the shop's currency; ids are `gid://` texts, while a webhook
-  also gives plain numbers. A product's variants come in pages. `inventoryItem.tracked` says
-  whether stock is counted. `ShopVariant` has no way to say that it is not yet.
+- **How a query ends.** 200 with `THROTTLED` in `errors[].extensions.code` is `RateLimited`:
+  the wait follows from `extensions.cost` (`requestedQueryCost`, and `throttleStatus`'s
+  `currentlyAvailable` and `restoreRate`). `INTERNAL_SERVER_ERROR` comes with a 200 too.
+  402 (frozen), 403 and 423 (locked) say nothing of our app: tried again, not a refusal.
+  One query may cost 1,000 points at most, asked and not used, so the pages of products
+  and of variants are small; what one costs is measured in step 5d.
+- **Traps.** `Shop.billingAddress` is deprecated for `shopAddress`. Prices are decimal text
+  in the shop's currency; ids are `gid://` texts, while a webhook also gives plain
+  numbers. A product's variants come in pages: a listed product with more than one page
+  is a `ListedProduct` without a product, and reading it alone gets them all. `status`
+  is also `UNLISTED` (sold by a direct link only): not active for us.
+- **Stock.** `VariantDetails.stock` becomes empty where the shop does not count it
+  (`tracked` false), which is in stock. `ShopVariant` and `variant` get the platform's
+  item id, `StockChanged` and `shop_stock_unmatched` name that, and the fact gets a
+  version 2. A change to how a product is read raises `READING_VERSION`
+  (`mor.shops.syncing`), and the next comparison reads all anew.
 - **Webhooks**: `X-Shopify-Webhook-Id` is the delivery id (`X-Shopify-Event-Id` is shared by
-  several), `X-Shopify-Hmac-Sha256` the signature, in base64.
-- **The fake** learns stock news by item, stock not counted, and the three privacy
-  webhooks; `test_connecting_flow_fuzz.py` and `test_catalog_flow_fuzz.py` cover them, with
-  an invariant that nothing of a shop is left after its deletion.
-- **To ask the owner before building the deletion**: whether the defaults, makers and boxes
-  the merchant entered in our app go too. They are kept per merchant, so another shop of it
-  may use them, and we may have to name the maker of goods we sold (merchant contract,
-  term 33).
+  several), `X-Shopify-Hmac-Sha256` the signature, in base64. `inventory_levels/update`
+  gives `inventory_item_id` as a number; whether stock is counted comes with
+  `inventory_items/update` (`id`, `tracked`), so that is stock news too.
+- **The fake** learns stock news by item and stock not counted;
+  `test_catalog_flow_fuzz.py` and `test_shop_runs.py` cover both.
 
-### 5b. The app's first pages
+### 5b. Deleting a shop's data
+
+Tier: heavy — deleting from append-only tables, against opening, reading and renewing.
+
+S §9 (what we delete, how, and the webhooks about customers), against the fake, which
+learns the three privacy webhooks. After 5a, as both change the fake and `variant`.
+
+- `checkout_session_line` gets its `maker_id` here, so that its foreign key keeps the
+  maker; step 6 fills it, as no storefront line exists before.
+- Whatever still runs for a deleted product must end as `Stale` and not raise:
+  `prepare_read` reads its `shop_product` with `one_row` today, and `complete_read`
+  would write a product back whose shop was deleted during the call.
+- `mor.catalog.store.lock_product`, `suggest_merchant_code` and `complete_page` say or
+  assume that no product is ever deleted: look at each.
+- `test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py` and the concurrent run cover
+  it, with the invariant that nothing of a shop is left after its deletion but what S §9
+  keeps, and that none is deleted of a connected shop. Each check seen to fail on a
+  planted bug.
+
+### 5c. The app's first pages
 
 Tier: heavy — the first merchant pages and their sign-in.
 
@@ -171,9 +205,9 @@ first. `mor.web.csp.with_policy` puts one policy on every response, so these pag
 their own. The shell knows its shop only from its address, which nothing vouches for: it may
 show nothing but itself.
 
-### 5c. On a development store, and the listing
+### 5d. On a development store, and the listing
 
-Tier: standard — trying what 5a and 5b built, and writing the listing.
+Tier: standard — trying what 5a to 5c built, and writing the listing.
 
 Waits on the owner (Where this stands). The app and store are made, the app's settings
 (scopes, webhooks with their compliance topics) deployed from `shopify.app.toml`, our public
@@ -196,7 +230,8 @@ S §6: the template with the merchant's look, cart, checkout, preview, `noindex`
 language, the cookie, and the browser smoke suite over it. A cart is priced by
 `mor.catalog.prices.cart_request` and `mor.quote.estimates` (`estimate` reads,
 `ask_within_limit` asks); the page checks `needs_of` itself, as what may not be sold yet
-is priced too. In prod a storefront stays in
+is priced too. The session's lines name each product's maker (`maker_id`, S §9), its
+own or the default. In prod a storefront stays in
 `preview` until step 8: before that an order would not take the shop's stock.
 
 ### 7. The banner

@@ -75,7 +75,7 @@ named behind each term; a decision that changes one of them changes this page to
 | 30 | The merchant warrants that its products are safe, lawful and correctly labelled in every country we sell them to, that the data it sends is right, and that nothing is counterfeit or made for children | this page |
 | 31 | The merchant pays us back in full what its product or its data costs us: injury, damage, recalls, claims on brands and designs, fines and customs penalties. This outlives the contract, as EU product claims can come up to 10 years later | this page |
 | 32 | We may set off anything the merchant owes us, 31 included, against its balance and reserve. It is shown and can be objected to as in 26 | this page |
-| 33 | The maker's name and address are given before a product is sold. Asked for more, such as the batch, the merchant answers within 5 business days; without an answer we stop selling the product | `design-merchant-surfaces.md` §3 |
+| 33 | The maker's name and address are given before a product is sold. Asked for more, such as the batch, the merchant answers within 5 business days; without an answer we stop selling the product. The maker of goods we sold stays on record after the merchant leaves | `design-merchant-surfaces.md` §3 |
 | 34 | We decide on a recall; the merchant helps and bears it, refunds as in 9 | this page |
 | 35 | We may refuse or withdraw a product, everywhere or per country, and owe nothing for it. Orders already paid run to their end | this page |
 | 36 | Our liability to the merchant is capped at our fees of the last 12 months. The cap never limits its payout and reserve, a parcel lost by the carrier (12) or our own tax mistakes | this page |
