@@ -41,7 +41,7 @@ migration `0061` knows no HS prefixes, so no product gets a category from its co
 it again (`mor.markets.load --write`), then seed.
 
 **Refunds, returns and disputes are built** (`design-refunds.md`, `design-disputes.md`).
-Step 8 here builds on cancelling before pickup (`design-refunds.md` §7) and adds to the
+Step 7 here builds on cancelling before pickup (`design-refunds.md` §7) and adds to the
 refund reasons and who bears them, which returns share.
 
 **Before the app can be listed**: a public server (Deploy) and staff
@@ -190,53 +190,46 @@ notes: `shopify-listing.md`.
 
 Done.
 
-### 6. The storefront
+### 6. The storefront and share guide
 
 Tier: heavy — public pages, the first buyer cookie and a host per merchant.
 
-S §6: the template with the merchant's look, cart, checkout, preview, `noindex`, paths by
-language, the cookie, and the browser smoke suite over it. A cart is priced by
+S §6 and §8: the template with the merchant's look, `marketplace_listed` opt-in setting,
+cart, checkout, preview, `noindex`, paths by language, the cookie, the "Share your
+international store" page (URLs, copy-paste text and guides for Shopify's announcement
+bar/menus and social bios), and the browser smoke suite over it. A cart is priced by
 `mor.catalog.prices.cart_request` and `mor.quote.estimates` (`estimate` reads,
 `ask_within_limit` asks); the page checks `needs_of` itself, as what may not be sold yet
 is priced too. The session's lines name each product's maker (`maker_id`, S §9), its
 own or the default. In prod a storefront stays in
-`preview` until step 8: before that an order would not take the shop's stock.
+`preview` until step 7: before that an order would not wait for merchant confirmation.
 
-### 7. The banner
+### 7. Merchant order confirmation and oversales
 
-Tier: standard — the design names its behaviour and settings.
+Tier: heavy — money, stock confirmation and concurrency with cancelling.
 
-S §8: the country endpoint, the shared script, the Shopify theme app extension (its
-Liquid checked by `shopify-dev`'s `validate_theme`). The
-country database is chosen first, with its licence.
-
-### 8. The order's way back, and oversales
-
-Tier: heavy — money, stock and concurrency with cancelling.
-
-S §7: `channel_order`, its guard, the label waiting for it, `out_of_stock` with its
-entries and credit note, `on_oversale` with the merchant's answer and the 2 days,
-cancelling in both directions, tracking written back.
-
-Settle with the owner first: Shopify's rule 1.1.2 prohibits apps that bypass its checkout
-and "register any transactions through the Shopify API in connection with such activity",
-which an order written back may be (`shopify-listing.md`). `order_back` can be off.
+S §7: `order_confirmation` (`awaiting_merchant`, `confirmed`, `out_of_stock`, `timed_out`,
+`cancelled`), the label waiting for confirmation, the Orders page in our portal /
+embedded app with "Confirm stock & get label" and "Out of stock — refund buyer",
+`out_of_stock` with its entries and credit note, and the 2-day timeout under the order's
+lock.
 
 Settle first: a cancellation is one per shipment (`shipment_cancellation`), and an order
-still waiting for the shop's answer, or for the merchant's after an oversale, has no
-shipment. A buyer who cancels then needs a way that does not go through one.
+still in `awaiting_merchant` has no shipment yet. A buyer who cancels then needs a way
+that transitions `order_confirmation` to `cancelled` and refunds without going through a
+shipment.
 
-### 9. The storefront's fuzzers
+### 8. The storefront's fuzzers
 
 Tier: heavy — a flow machine and a concurrent run.
 
-The rest of S §10. After step 8. Each check seen to fail on a planted bug.
+The rest of S §10. After step 7. Each check seen to fail on a planted bug.
 
-### 10. Haravan
+### 9. Haravan
 
-Tier: heavy — its docs left open how an app is installed, adds a script and refuses an
-order without stock.
+Tier: heavy — its docs left open how an app is installed and how it exposes products,
+inventory and webhooks.
 
-S §2: read its docs first and update S §12, then the module and the wrapper. Whatever it
+S §2: read its docs first and update S §12, then the read-only module. Whatever it
 cannot do becomes a capability value the fake offers too. Then the design describes what
 exists, `README.md` moves the slice to Built, and this plan goes.

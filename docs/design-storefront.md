@@ -11,20 +11,26 @@ international shop that we host:
 
 ```
 merchant's shop (Shopify, Haravan …)            ours
-┌───────────────────────────────┐   button   ┌──────────────────────────────┐
-│ banner for visitors from a    │ ─────────▶ │ merchant.bordertabby.com     │
-│ country we serve              │            │ catalog ▸ cart               │
-│                               │  products, │      │                       │
-│ products, stock               │ ─ stock ─▶ │      ▼                       │
-│                               │            │ checkout session ▸ quote ▸   │
-│ order, for the merchant to    │ ◀─ paid ── │ payment (exists today)       │
-│ pack                          │   order    │                              │
-└───────────────────────────────┘            └──────────────────────────────┘
+┌───────────────────────────────┐  merchant's  ┌──────────────────────────────┐
+│ merchant's own link (menu,    │  own link    │ merchant.bordertabby.com     │
+│ announcement bar, social bio) │ ───────────▶ │ (and optional marketplace)   │
+│                               │              │ catalog ▸ cart               │
+│ products, stock (read-only)   │ ─ read-only ▶│      │                       │
+│                               │              │      ▼                       │
+│ (untouched: no banner, no     │              │ checkout session ▸ quote ▸   │
+│  orders written back)         │              │ payment (exists today)       │
+└───────────────────────────────┘              │      │                       │
+                                               │      ▼                       │
+                                               │ merchant confirms stock ▸    │
+                                               │ carrier label in our portal  │
+                                               └──────────────────────────────┘
 ```
 
-The merchant's own checkout is never changed, replaced or redirected. A visitor who
-stays in the merchant's shop buys there as before. One who chooses the international
-shop buys from us, in our shop, by our terms.
+The merchant's own shop, theme and checkout are never changed, replaced or redirected,
+and we write no orders back into it. Our shop app is strictly read-only for products and
+stock. A visitor who stays in the merchant's shop buys there as before. One who follows
+the merchant's link to our international shop (or finds the brand on our optional
+multi-merchant marketplace) buys from us, in our shop, by our terms.
 
 It comes next to the two other ways in, and all three end in the same checkout session:
 
@@ -41,16 +47,16 @@ It comes next to the two other ways in, and all three end in the same checkout s
 | products, variants, stock, what is sellable (§4) | reading a product or the whole catalog |
 | the sync's inbox, order of events and full comparison (§5) | webhook signature and decoding |
 | storefront, cart, checkout (§6) | nothing |
-| the order's way back and an oversale (§7) | creating and cancelling an order |
-| the banner's script and its country answer (§8) | the wrapper that loads the script, and its settings form |
+| merchant order confirmation and oversales (§7) | nothing |
+| sharing links and setup guides (§8) | nothing |
 | connection, settings, uninstall (§9) | sign-in and token refresh |
 
 A platform is a **port** like a carrier or PSP (`design-architecture.md` §6): plain
 functions over frozen records, one registry that matches on `ShopPlatform`, differences
 as capability data on our app there (`shop_app`: one per platform and environment, as a
 carrier account), and a fake platform over HTTP that offers every mode. The code is `src/mor/shops/` (port, registry, one module per platform) and
-`src/mor/catalog/`; the storefront's pages are in `src/mor/web/`. The extension packages
-live in `extensions/<platform>/` and hold only the wrapper.
+`src/mor/catalog/`; the storefront's pages are in `src/mor/web/`. No theme extension
+package is needed.
 
 ## 3. Records
 
@@ -106,13 +112,14 @@ product_classification
 catalog_run         one full comparison of a shop: number, state, who asked, started,
                     ended, counts; one running per connection
 storefront          merchant_id, slug UNIQUE, state, name, logo, accent colour,
-                    support email
+                    support email, marketplace_listed (whether its sellable catalog may
+                    also appear on our shared marketplace; default off)
 merchant_box_set    merchant_id, number: the boxes whole, the newest in force
 merchant_box        box_set_id, position, name, outside size, own weight, most goods
                     weight
 cart, cart_line     storefront_id, variant_id, quantity
-channel_order       order_id UNIQUE, connection_id, state, platform_order_id
-channel_request     one try to create or cancel it, as `carrier_request`
+order_confirmation  order_id UNIQUE, state, expires_at (2 days from payment),
+                    decided_by, decided_at
 ```
 
 - **`Product` is the one `design-merchant-surfaces.md` §3 names**, so payment links use
@@ -123,11 +130,12 @@ channel_request     one try to create or cancel it, as `carrier_request`
 - **A sold line stays a snapshot** (`checkout_session_line`). No sync changes an order.
 
 ```
-connection:   connected ⇄ needs_reconnect ─▶ uninstalled ─▶ connected (installed again)
-storefront:   preview ─▶ live ⇄ paused ─▶ closed
-channel_order: creating ─▶ created ─▶ cancelling ─▶ cancelled
-                  ├─▶ refused_no_stock ─▶ creating (the merchant restocked) | refunded
-                  └─▶ needs_person
+connection:         connected ⇄ needs_reconnect ─▶ uninstalled ─▶ connected (installed again)
+storefront:         preview ─▶ live ⇄ paused ─▶ closed
+order_confirmation: awaiting_merchant ─▶ confirmed ─▶ book the label
+                                     ├─▶ out_of_stock ─▶ refund in full
+                                     ├─▶ timed_out (2 days) ─▶ refund in full
+                                     └─▶ cancelled (buyer cancelled before confirmation)
 ```
 
 ## 4. What is sellable
@@ -266,7 +274,8 @@ and contact pages. The cart's button makes a checkout session **through the same
 function as the API**, and the buyer goes on at the existing checkout.
 
 - **Prices come from our stored catalog**, never from the browser.
-- **What a price shows.** The buyer picks a country (the banner fills it in). The page
+- **What a price shows.** The buyer picks a country (a link may pre-select one with
+  `?country=SG`). The page
   shows the goods price with our fees inside, in that country's currency, by the same
   functions as the quote. The cart shows the estimate for that country: shipping, duties,
   taxes and total. So a buyer knows the total before typing an address. The quote at
@@ -294,71 +303,73 @@ function as the API**, and the buyer goes on at the existing checkout.
   Adding a language then changes no address and no table.
 - **Preview.** Before approval the merchant sees its storefront through a private link,
   with its real products and no way to pay.
+- **Open to a shared marketplace.** Because every merchant's synced products, variants,
+  pricing and sellability live in the same tables keyed by `merchant_id`, and checkout
+  already runs on one central host, a merchant can later opt into listing its sellable
+  catalog on a shared multi-brand BorderTabby marketplace (`storefront.marketplace_listed`)
+  with no change to the catalog or sync. Checking out one brand at a time uses the same
+  checkout session as today; a multi-merchant cart (one payment splitting into one order
+  and shipment per merchant) is a later layer on top of the same single-merchant orders.
 
-## 7. The order's way back, and stock
+## 7. Order confirmation and stock
 
 ```
-order_paid ─▶ channel_order `creating` ─▶ created ─▶ book the label
-                 ▲        └─ no stock ─▶ refused_no_stock
-                 │                          ├─ setting `refund` ────────▶ refund in full
-                 └── the merchant restocked ┴─ setting `ask_merchant` ──▶ refund in full
-                                                 (it says so, or 2 days without an answer)
+order_paid ─▶ order_confirmation `awaiting_merchant`
+                 ├─ merchant confirms ───────────▶ confirmed ──▶ book the label
+                 ├─ merchant marks out of stock ─▶ out_of_stock ─▶ refund in full
+                 ├─ 2 days without an answer ────▶ timed_out ───▶ refund in full
+                 └─ buyer cancels first ─────────▶ cancelled ───▶ refund in full
 ```
 
-- **Stock is checked twice.** The pay step compares the cart with our stored stock,
-  without a call. That copy can be seconds old, so the shop's own answer decides after
-  payment: we create the order asking the platform to refuse it when stock is short.
-- **The label waits for that answer.** Today `order_paid` books it at once. For an order
-  from a storefront, `channel_order_created` does, so an oversold order never has a label
-  to cancel. API orders do not change.
-- **The merchant chooses what an oversale does** (`storefront.on_oversale`):
-  - `refund`, the default: the buyer is refunded at once and in full.
-  - `ask_merchant`: the app shows the order, and the merchant answers "I have it, try
-    again" or "refund". After 2 days without an answer we refund. Time only starts that
-    step; the state under the order's lock decides, so a late answer meets a refund and
-    is told so.
-
-  Any missing line counts for the whole order in v1. Deferred: sending a part, or a
-  replacement.
-- **We bear what an oversale costs** (reason `out_of_stock`): the merchant is not paid for
-  goods it did not send, our margin is given up and the PSP's fee is ours. It is a row of
-  its own in `design-refunds.md` §4: `lost`, which we bear too, leaves the merchant its
-  price.
+- **We do not write orders back into the shop platform.** Shopify's API Terms 2.3.18 and
+  App Store rule 1.1.2 prohibit registering transactions through the Shopify API in
+  connection with an offsite checkout. Keeping our shop app strictly read-only avoids
+  that rule entirely, and merchants already come to our portal for carrier labels and
+  payouts.
+- **Stock is checked at payment, then confirmed by the merchant.** The pay step compares
+  the cart with our stored stock without a remote call, blocking obviously sold-out
+  variants. Because that copy can be seconds old and we do not reserve stock in the shop,
+  the merchant confirms stock before we book the carrier label.
+- **The label waits for confirmation.** Today `order_paid` books it at once. For an order
+  from a storefront, `order_confirmation_confirmed` does, so an oversold order never has
+  a label to cancel. API orders do not change.
+- **How the merchant confirms.** On `order_paid` the merchant is notified (email with the
+  notify slice, and in the Orders page of our portal / embedded app) with the items, SKUs,
+  payout amount and the 2-day deadline. Under the order's row lock it clicks either:
+  - **"Confirm stock & get label"**: transitions to `confirmed`, triggers carrier label
+    booking immediately, and shows the printable label (reminding the merchant to deduct
+    the unit in its own shop).
+  - **"Out of stock — refund buyer"**: transitions to `out_of_stock` and refunds the buyer
+    in full.
+- **2-day safety net.** A scheduled fact fires 2 days after payment. Time only starts
+  that step; the state under the order's lock decides, so a late confirmation meets a
+  refund and is told so.
+- **We bear what an oversale costs** (reason `out_of_stock`, covering both merchant
+  refusal and timeout): the merchant is not paid for goods it did not send, our margin is
+  given up and the PSP's fee is ours. It is a row of its own in `design-refunds.md` §4:
+  `lost`, which we bear too, leaves the merchant its price.
   How often it happens is counted per merchant, so we see when this gets expensive.
-- **What the merchant's order says must be true.** The merchant sells to us and we sell to
-  the buyer (term 1). So the order in its shop has us as the customer, the merchant's own
-  prices, no tax line, our order number, and payment `pending`, as we have not paid it
-  yet. A tag names it as ours. It carries no buyer email: the platform would otherwise
-  write to our buyer as if the merchant had sold.
-- **The guard.** Shopify's page states no idempotency for creating an order. A second one
-  moves no money and can be cancelled with its stock put back, so the operation is
-  `compensable`: send again, find both by our order number, cancel the extra one. The
-  merchant packs by our label, and there is one label.
-- **Cancelled or refunded with us** before pickup cancels the order there and puts the
-  stock back. Cancelled there by the merchant is a request to cancel with us
-  (`design-refunds.md` §7), never a silent change.
-- Tracking is written to the order there once the label exists.
+- **Buyer cancellation before confirmation.** An order still in `awaiting_merchant` has
+  no shipment yet, so a buyer who cancels then transitions `order_confirmation` to
+  `cancelled` and refunds directly without going through `shipment_cancellation`.
 
-## 8. The banner
+## 8. Sharing the storefront
 
-A small bar in the merchant's shop: "Shopping from Singapore? See prices in SGD with
-delivery and duties included", a button, and a close button.
+We inject no banner, popup or theme extension into the merchant's shop: Shopify's App
+Store rule 1.1.2 and Merchant Terms restrict diverting shoppers off a Shopify storefront
+to an external checkout.
 
-- **Never a redirect and never blocking the page.** Nothing happens without a click, and
-  a closed banner stays closed on that device. Crawlers see the shop unchanged, and the
-  link is `nofollow`.
-- It links to **the same product** in the storefront when that is sellable, else to its
-  home page.
-- **The country** comes from our own endpoint: it looks the address up in a country
-  database on our server, answers "show this link" or "nothing", and stores nothing. So
-  it is the same on every platform. Shopify's `localization.country` is the country
-  *selected*, not where the visitor is.
-- **It cannot hurt the shop**: it loads after the page, and with no answer in a short time
-  nothing is shown.
-- **The merchant's settings**: on or off, which of our open countries, text, position,
-  colours. They are the platform's own settings form, on Shopify a theme app extension.
-- One script in strict TypeScript for all platforms. It is an exception to "our pages work
-  without JavaScript": it runs on the merchant's page, which works without it.
+Instead, our app and portal give each merchant a **"Share your international store"**
+page with:
+
+- its storefront address (`{slug}.bordertabby.com`), and per-product links (optionally
+  with `?country=…` for country-targeted ads);
+- ready-to-copy wording and short steps for placing the link itself in:
+  - Shopify's built-in **Announcement Bar** and **Header / Footer menus**;
+  - **Instagram / TikTok bio**, Stories, Linktree and international ads.
+
+This requires zero theme code, keeps the Shopify app strictly read-only, and works
+identically across Shopify, Haravan and social-only merchants.
 
 ## 9. The app in the merchant's admin
 
@@ -366,7 +377,8 @@ delivery and duties included", a button, and a close button.
   installing, the merchant sees its products, what each still needs (§4), the full price
   per country, and its storefront's preview. That is useful before any sale is possible,
   so **it is what we list in the app store first**. The listing promises only that.
-- Then: the storefront's settings, go live or pause, and orders with their labels.
+- Then: the storefront's settings (including marketplace opt-in), go live or pause, the
+  share guide (§8), and orders awaiting confirmation with their labels.
 - Sign-in is the platform's own signed session, so no password of ours is needed. These
   are the first merchant pages, and later the dashboard's.
 - **Each request carries that session** (Shopify's docs read 27-Dec-2026). Shopify wants
@@ -489,21 +501,20 @@ delivery and duties included", a button, and a close button.
 
 ## 10. Testing
 
-The fake shop runs under `/_fake/shop/`: products, stock, orders, signed webhooks, and
+The fake shop runs under `/_fake/shop/`: products, stock, signed webhooks, and
 expiring tokens in every `token_mode`, one flavour where only the last refresh token
-given works. It offers webhooks lost, twice, late and badly signed; order creation that
-times out after doing the work; every guard; stock sold by the shop itself between our
-check and our order.
+given works. It offers webhooks lost, twice, late and badly signed, and stock sold by the
+shop itself before or after our checkout.
 
 The fuzzers' invariants, after draining with faults off:
 
 - a shop that has the app is connected, or is once its merchant opens the app; one that
   has not is not;
 - our catalog equals the shop's;
-- each paid storefront order has exactly one live order in the shop, or none and a full
-  refund;
-- no label exists for an order the shop refused;
-- the shop's stock is never taken twice for one order of ours;
+- each paid storefront order is confirmed with a label, or refunded in full
+  (`out_of_stock`, `timed_out` or `cancelled`);
+- no label exists for an order that was not confirmed or was refunded;
+- a late confirmation after timeout or buyer cancellation never books a label;
 - nothing unsellable was ever in a session;
 - after an uninstall, no payment starts;
 - nothing is left of a deleted shop but what §9 keeps, and one that asked is deleted
@@ -520,26 +531,31 @@ The fuzzers' invariants, after draining with faults off:
 | A | products, variants, what is sellable, classification per product, boxes | no |
 | B | the port, the fake shop, connecting, sync, their fuzzers | no |
 | C | the Shopify module and the app's first pages | **the first listing** |
-| D | the banner and its country endpoint | with E |
-| E | storefront pages, cart, preview | preview |
-| F | the order's way back, stock, `out_of_stock`, their fuzzers | selling |
-| G | the Haravan module and wrapper | Haravan's listing |
+| D | storefront pages, cart, preview, share guide | preview |
+| E | merchant order confirmation, `out_of_stock`, 2-day timeout, cancelling before confirmation, their fuzzers | selling |
+| F | the Haravan module | Haravan's listing |
 
-**Beside the refunds and disputes plan**, in a worktree of its own: A to E touch little of
-what that plan changes. F builds on cancelling before
+**Beside the refunds and disputes plan**, in a worktree of its own: A to D touch little of
+what that plan changes. E builds on cancelling before
 pickup, which is built. A listing also
 needs a public server and staff sign-in, slices of their own. Payouts, a real PSP and a
 real carrier are needed before the first real sale, not before the listing.
 
 ## 12. Open
 
-**Decided: we do not wait for Shopify.** A separate shop beside the merchant's own
-checkout is taken to be within its terms. The rules a reviewer would name are API Terms
-2.3.18 and 2.3.24 and app store rule 1.1.2, so the listing's text and review notes say
-plainly that the merchant's checkout is untouched, and that the international shop is
-ours and takes its own payments. Creating the order in the shop is a
-capability of the connection (`order_back`), so it can be switched off without a
-deploy: the merchant then finds the order in our app.
+**Decided: keep the Shopify app strictly read-only — no `order_back` and no injected
+banner.** Shopify's API Terms 2.3.18, App Store rule 1.1.2 and Merchant Terms prohibit
+bypassing Shopify Checkout or registering offsite-checkout transactions through the API.
+So we write no orders back into Shopify and inject no theme banner; our app only reads
+products and inventory (`read_products`, `read_inventory`, `read_locales`), merchants
+place their own links (§8), and they confirm orders and download carrier labels in our
+portal (§7). The listing's review notes disclose the separate international shop plainly.
+
+**Shopify API Terms 2.3.24 (AI/ML training).** Shopify prohibits using API / Merchant Data
+to train or fine-tune ML/AI models without Shopify's written consent or the specific
+merchant's consent. Before automated HS-code classification (§4) trains or fine-tunes on
+synced Shopify product text, capture explicit merchant consent (or keep training off
+Shopify-synced text).
 
 **The app is free.** Our margin is in the buyer's price, so nothing goes through
 Shopify's billing.
@@ -548,16 +564,18 @@ Shopify's billing.
 that leave the country (§4, a shop whose prices include tax). It is asked with the
 contract, per merchant country.
 
-**To read in the docs when the part starts:** the exact inventory options of Shopify's
-`orderCreate` and its webhook topics; how Haravan installs an app, lets it add a script,
-refuses an order without stock, and its app rules; the country database's licence.
+**To read in the docs when the part starts:** how Haravan installs an app and exposes
+products, inventory and webhooks.
 
 **Compliance, not answered:** showing prices before tax to buyers in countries that
 require the full price; the information a seller must show before a sale; what we owe as
-the publisher of product pages (`research/product-compliance/`); whether the
-country lookup from an IP address needs a line in the merchant's privacy notice.
+the publisher of product pages (`research/product-compliance/`).
 
-**Deferred by decision:** choosing products and countries, and other prices abroad;
+**Deferred by decision:** multi-merchant marketplace browse pages and a multi-merchant
+cart (one payment splitting into one order and shipment per merchant); optional
+`write_inventory` (`inventoryAdjustQuantities`) stock decrement if merchants ask for it;
+optional `auto_confirm` for high-stock merchants; CSV catalog import for merchants
+without a connected shop; choosing products and countries, and other prices abroad;
 sending part of an oversold order; other languages; the merchant's own domain; being
 found in search engines; more templates.
 

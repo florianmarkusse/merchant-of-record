@@ -45,10 +45,10 @@ of demand.
 2. **Hosted checkout via the API** (built). The merchant's own site
    creates a checkout session, redirects the buyer to us and reads the
    order through the API. The same shape as Stripe Checkout or Paddle.
-3. **International storefront** (`design-storefront.md`). An app in the
-   merchant's Shopify or Haravan shop syncs its catalog to a shop we host,
-   and a banner invites buyers from abroad to it. The merchant's own
-   checkout is not touched.
+3. **International storefront** (`design-storefront.md`). A read-only app in the
+   merchant's Shopify or Haravan shop syncs its catalog to a shop we host (and optionally
+   our shared marketplace), and the merchant links to it from its own announcement bar,
+   menu or social pages. The merchant's own theme and checkout are not touched.
 4. **Embedded checkout** inside the merchant's site. Not in v1 (v1 is API sessions plus payment links). Later it would be
    our own address, quote and payment steps in an iframe, so the price
    build-up and the seller line still come from us. It needs JavaScript

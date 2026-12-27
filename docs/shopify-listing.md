@@ -2,8 +2,8 @@
 
 Status: a draft, not submitted. The fields and their limits are Shopify's (docs read
 27-Dec-2026: its app store requirements and best practices). The listing promises only
-what is built (`design-storefront.md` §9, first version): no selling, no storefront and
-no banner until they are there. Each change to what the app does is checked against this.
+what is built (`design-storefront.md` §9, first version): no selling and no storefront
+until they are there. Each change to what the app does is checked against this.
 
 ## The listing
 
@@ -54,20 +54,24 @@ defaults, the boxes. From a development store with made-up products.
 > are done, with their prices abroad.
 >
 > What we plan, so that you hear it from us: merchants will be able to open a separate
-> international shop, on our own site, where we are the seller, take the payment and owe
-> the taxes. It is not in this version. The merchant's own checkout is not changed,
-> replaced or redirected, now or then.
+> international shop on our own site (and optionally list their catalog on our
+> multi-brand marketplace), where we are the seller, take the payment and owe the taxes.
+> It is not in this version. Our Shopify app stays strictly read-only: the merchant's own
+> theme and checkout are not changed, replaced or redirected, and we write no orders back
+> into Shopify, now or then. Merchants confirm orders and download carrier labels in our
+> portal.
 
 To add before submitting: the test store and how to get in, and a screencast in English
 of the steps above.
 
 ## What stands in the way
 
-- **Rule 1.1.2** prohibits apps that bypass Shopify's checkout, and also apps that
+- **Rule 1.1.2 / API Terms 2.3.18** prohibit apps that bypass Shopify's checkout or
   "register any transactions through the Shopify API in connection with such activity".
-  The first version does neither. The order we would write back (`design-storefront.md`
-  §7) is what the second half names, so `order_back` may have to stay off for shops on
-  Shopify. Decided is that we do not wait for Shopify (§12 there).
+  By decision (`design-storefront.md` §12), we dropped both `order_back` and the Shopify
+  theme banner so our app stays strictly read-only (`read_products`, `read_inventory`,
+  `read_locales`). App Review may still question the separate international shop
+  disclosed in the notes above.
 - A public server, staff sign-in, a privacy policy and a support address.
 - Public distribution of the app, which cannot be changed once chosen. Only then does our
   signed key open shops outside our own organization.
