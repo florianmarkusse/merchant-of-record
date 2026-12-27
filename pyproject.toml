@@ -126,7 +126,7 @@ candidates = [
     "one-json-reader",
     "one-json-writer",
     "one-postgresql-connect",
-    "plan-steps-name-tier",
+    
     "reads-inside-transaction",
     "rows-converted-in-persistence",
     "sleep-only-at-entry-points",
