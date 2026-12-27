@@ -18,6 +18,7 @@ from mor.carriers.accounts import create_carrier_account
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.catalog.boxes import set_boxes
+from mor.catalog.entering import lock_entry_by_hand
 from mor.catalog.store import create_product
 from mor.catalog.suggestions import suggest_merchant_code
 from mor.checkout import addresses
@@ -89,7 +90,15 @@ from tests.refunds.support import (
 from tests.returns.support import depot
 from tests.shipments.support import CARRIER, fat_body, fault, shipment_of_session
 from tests.shops.catalog import goods, put
-from tests.shops.support import install, open_app, register_app, uninstall, work
+from tests.shops.support import (
+    compare_now,
+    install,
+    open_app,
+    register_app,
+    set_taxes,
+    uninstall,
+    work,
+)
 
 
 WIRING = Wiring(
@@ -922,7 +931,8 @@ async def _product_pages(setup: Setup) -> list[PageState]:
             setup.rng,
         )
         await suggest_merchant_code(conn, product, now, setup.rng)
-        await set_boxes(conn, setup.shop.merchant_id, (MAILER,), ACTOR, now, setup.rng)
+        entry = await lock_entry_by_hand(conn, setup.shop.merchant_id)
+        await set_boxes(conn, entry, (MAILER,), ACTOR, now, setup.rng)
     address = f"{route}/{product_public_id(product.id)}"
     one = f"{route}/{{product_id}}"
     pages.append(await _open(setup, route, "one to classify", "our HS code", route))
@@ -966,6 +976,10 @@ async def _synced_shop_pages(setup: Setup) -> list[PageState]:
     pages = [await _open(setup, route, "a shop connected", "Not compared yet", route)]
     await work(shops)
     pages.append(await _open(setup, route, "a SKU twice", "SKUs given twice", route))
+    await set_taxes(shops, included=True)
+    await compare_now(shops)
+    asks = "the merchant has not said how to read them"
+    pages.append(await _open(setup, route, "prices with tax", asks, route))
     await uninstall(shops)
     await work(shops)
     pages.append(await _open(setup, route, "a shop gone", "removed our app", route))

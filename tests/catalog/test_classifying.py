@@ -26,9 +26,11 @@ from mor.catalog.defaults import (
     MakerDetails,
     add_maker,
     catalog_defaults,
+    remove_type_weight,
     set_shop_defaults,
     set_type_weight,
 )
+from mor.catalog.entering import lock_entry_by_hand
 from mor.catalog.records import CatalogDefaults, Product, VariantDetails
 from mor.catalog.store import create_product, lock_product, products_of
 from mor.catalog.suggestions import suggest_merchant_code, suggestions_in_force
@@ -82,9 +84,10 @@ async def _with_catalog(
         )
         await set_kyb_state(conn, seller.id, KybState.APPROVED, ACTOR, NOW, rng)
         await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW, rng)
-        await set_boxes(conn, seller.id, (MAILER,), ACTOR, NOW, rng)
-        maker_id = await add_maker(conn, seller.id, MAKER, ACTOR, NOW, rng)
-        await set_shop_defaults(conn, seller.id, None, maker_id, ACTOR, NOW)
+        entry = await lock_entry_by_hand(conn, seller.id)
+        await set_boxes(conn, entry, (MAILER,), ACTOR, NOW, rng)
+        maker_id = await add_maker(conn, entry, MAKER, ACTOR, NOW, rng)
+        await set_shop_defaults(conn, entry, None, maker_id, ACTOR, NOW)
         await load_market(conn, quote_market(), "test", ACTOR, NOW, rng)
     wired = wire(url, lambda: NOW, lambda: rng)
     async with wired.http, wired.control:
@@ -360,13 +363,12 @@ def test_a_product_and_the_shops_defaults_read_back_as_stored(
         product = await _add(catalog, SMALL, MEDIUM)
         async with await connect(catalog.url) as conn, transaction(conn):
             assert await products_of(conn, catalog.merchant_id) == [product]
+            entry = await lock_entry_by_hand(conn, catalog.merchant_id)
+            await set_type_weight(conn, entry, "Shoes", 900, ACTOR, NOW)
+            await remove_type_weight(conn, entry, "Shoes")
             for weight_g in (400, 420):
-                await set_type_weight(
-                    conn, catalog.merchant_id, "Dresses", weight_g, ACTOR, NOW
-                )
-            await set_shop_defaults(
-                conn, catalog.merchant_id, CountryCode("CN"), None, ACTOR, NOW
-            )
+                await set_type_weight(conn, entry, "Dresses", weight_g, ACTOR, NOW)
+            await set_shop_defaults(conn, entry, CountryCode("CN"), None, ACTOR, NOW)
             assert await catalog_defaults(conn, catalog.merchant_id) == (
                 CatalogDefaults(
                     origin_country=CountryCode("CN"),

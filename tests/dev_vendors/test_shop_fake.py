@@ -150,7 +150,17 @@ def test_products_and_stock_are_read_as_they_are_now_and_told_of(
         assert (read.json()["title"], read.json()["version"]) == ("Shirt", 2)
         assert read.json()["variants"][0]["stock"] == 3
         listed = await shops.wired.control.get(f"{base}/products", headers=headers)
-        assert listed.json() == {"products": [read.json()], "next": None}
+        assert listed.json() == {
+            "products": [read.json()],
+            "next": None,
+            "taxes_included": False,
+        }
+        await at_the_platform(shops, f"{base}/taxes", {"included": True})
+        for of_the_shop in ("shop", "products"):
+            told = await shops.wired.control.get(
+                f"{base}/{of_the_shop}", headers=headers
+            )
+            assert told.json()["taxes_included"] is True
         for number in ("p-2", "p-3"):
             await at_the_platform(
                 shops,

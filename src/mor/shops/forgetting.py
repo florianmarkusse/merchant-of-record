@@ -19,7 +19,12 @@ from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from postgresql_kit.rows import has_row, one_row
 
 from mor.audit import Actor, ActorKind
-from mor.catalog.forgetting import forget_entered, forget_products, has_products
+from mor.catalog.forgetting import (
+    forget_entered,
+    forget_prices,
+    forget_products,
+    has_products,
+)
 from mor.db.connect import Connection
 from mor.ids import ActorId, MerchantId, ShopAppId, ShopConnectionId, ShopDomain
 from mor.merchants.store import lock_merchant
@@ -84,6 +89,7 @@ async def forget_shop(
         await forget_products(
             conn, standing.merchant_id, standing.id, FORGETTER, now, rng
         )
+        await forget_prices(conn, standing.id)
         if await _was_its_last(conn, standing.merchant_id, standing.id):
             await forget_entered(conn, standing.merchant_id)
         await conn.execute(

@@ -255,7 +255,7 @@ def _product(
 
 def _data(currency: str = "SGD", locale: str = "en", **held: object) -> httpx2.Response:
     data: dict[str, object] = {
-        "shop": {"currencyCode": currency},
+        "shop": {"currencyCode": currency, "taxesIncluded": True},
         "shopLocales": [
             {"locale": "th", "primary": False},
             {"locale": locale, "primary": True},
@@ -507,6 +507,7 @@ def test_a_page_lists_what_it_cannot_read_whole_by_its_id() -> None:
     page = _call(answer, lambda http: shopify.read_page(http, APP, SHOP, "t", "p-1"))
     assert isinstance(page, CatalogPage)
     assert (page.next_page, asked) == ("p-2", ["p-1"])
+    assert page.prices_include_tax
     assert [each.platform_product_id for each in page.products] == [
         PRODUCT,
         other,
@@ -519,7 +520,11 @@ def test_a_page_lists_what_it_cannot_read_whole_by_its_id() -> None:
 
 
 def test_a_shop_is_called_by_its_name_and_country() -> None:
-    shop = {"name": " Linen & Co ", "shopAddress": {"countryCodeV2": "VN"}}
+    shop: dict[str, object] = {
+        "name": " Linen & Co ",
+        "taxesIncluded": True,
+        "shopAddress": {"countryCodeV2": "VN"},
+    }
 
     def read(answer: httpx2.Response) -> object:
         return _call(
@@ -527,7 +532,11 @@ def test_a_shop_is_called_by_its_name_and_country() -> None:
         )
 
     named = httpx2.Response(200, json={"data": {"shop": shop}})
-    assert read(named) == ShopProfile("Linen & Co", CountryCode("VN"))
+    assert read(named) == ShopProfile(
+        "Linen & Co", CountryCode("VN"), prices_include_tax=True
+    )
+    unsaid = httpx2.Response(200, json={"data": {"shop": shop | {"taxesIncluded": 1}}})
+    assert isinstance(read(unsaid), UndecodableBody)
     assert isinstance(read(_throttled(0, 100)), OutcomeUnknown)
 
 

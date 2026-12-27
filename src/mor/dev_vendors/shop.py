@@ -11,10 +11,10 @@ there as a path segment (`A` = /_fake/shop/{flavour}/{app}) and a shop by its ad
             signed with the app's own key (RS256), taken once by its `jti`
         `rotating`, `strict`: grant_type=token_exchange with the merchant's session as
             subject_token, then refresh_token; client_id and client_secret with both
-    GET  S/shop                 {"name", "country"}
-    GET  S/products?after=      {"products": [...], "next"}: a page of them, by their
-                                id, from the one after `after`; "next" is null after
-                                the last
+    GET  S/shop                 {"name", "country", "taxes_included"}
+    GET  S/products?after=      {"products": [...], "next", "taxes_included"}: a page of
+                                them, by their id, from the one after `after`; "next" is
+                                null after the last
     GET  S/products/{product}   one, or 404
         these three with the token in `Shop-Access-Token`; 429 with `Retry-After` when
         asked too often
@@ -38,6 +38,8 @@ What the merchant and its shop do, called by the seed, the tests and a person:
                                 null: the shop counts it no more
                                 these three also while our app is not installed, which
                                 sends us nothing
+    POST S/taxes                {"included"}: whether its prices include tax, which no
+                                webhook tells; not so at first
     POST A/webhooks/release     send the webhooks held or failed, the newest first, so
                                 an older one arrives later
     POST /_fake/shop/faults     {"operation", "fault"}: the next such call fails
@@ -161,6 +163,10 @@ class StockBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     push: PushHow = "once"
 
 
+class TaxesBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    included: bool
+
+
 class FaultBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     operation: Operation
     fault: Fault
@@ -181,6 +187,7 @@ class TokenAnswer(
 class ShopAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     name: str
     country: str
+    taxes_included: bool
 
 
 class Product(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
@@ -199,6 +206,7 @@ class Product(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=T
 class ProductsAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     products: list[Product]
     next: str | None
+    taxes_included: bool
 
 
 class PushedAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -257,6 +265,7 @@ class _Shop:
     country: str
     installed: bool
     install: int
+    taxes_included: bool
 
 
 @dataclass(frozen=True)
@@ -299,7 +308,8 @@ async def _lock_shop(conn: FakeConnection, at: _At) -> _Shop | None:
     async with conn.cursor(row_factory=class_row(_Shop)) as cur:
         await cur.execute(
             """
-            SELECT name, country, installed, install FROM shop_fake_shop
+            SELECT name, country, installed, install, taxes_included
+            FROM shop_fake_shop
             WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
             FOR UPDATE
             """,
@@ -390,8 +400,9 @@ async def handle_install(
         await conn.execute(
             """
             INSERT INTO shop_fake_shop AS s
-              (flavour, app, shop, name, country, installed, install)
-            VALUES (%(flavour)s, %(app)s, %(shop)s, %(name)s, %(country)s, true, 1)
+              (flavour, app, shop, name, country, installed, install, taxes_included)
+            VALUES (%(flavour)s, %(app)s, %(shop)s, %(name)s, %(country)s, true, 1,
+                false)
             ON CONFLICT (flavour, app, shop) DO UPDATE
             SET installed = true, install = s.install + 1
             WHERE NOT s.installed
@@ -839,6 +850,34 @@ async def handle_stock(
     return Response(status_code=204)
 
 
+async def handle_taxes(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    try:
+        asked = msgspec.json.decode(await request.body(), type=TaxesBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    async with await open_connection(database_url) as conn, transaction(conn):
+        if await _lock_shop(conn, at) is None:
+            return _error(404, "unknown_shop")
+        await conn.execute(
+            """
+            UPDATE shop_fake_shop SET taxes_included = %(included)s
+            WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+            """,
+            {
+                "included": asked.included,
+                "flavour": at.flavour,
+                "app": at.app,
+                "shop": at.shop,
+            },
+        )
+    return Response(status_code=204)
+
+
 # --- the platform's API --------------------------------------------------------------
 
 
@@ -1110,7 +1149,7 @@ async def handle_shop(
         return _error(401, "token")
     if fault == "timeout_after_work":
         await hang()
-    return json_answer(ShopAnswer(shop.name, shop.country))
+    return json_answer(ShopAnswer(shop.name, shop.country, shop.taxes_included))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1221,7 +1260,8 @@ async def handle_products(
             seconds = int(RETRY_AFTER.total_seconds())
             refused.headers["Retry-After"] = str(seconds)
             return refused
-        if await _shop_of_token(conn, at, request, clock()) is None:
+        shop = await _shop_of_token(conn, at, request, clock())
+        if shop is None:
             return _error(401, "token")
         products = await _products(conn, at)
     if fault == "timeout_after_work":
@@ -1235,7 +1275,7 @@ async def handle_products(
                 rest.append(product)
         page = rest[:PRODUCTS_PER_PAGE]
         following = page[-1].product if len(rest) > len(page) else None
-        return json_answer(ProductsAnswer(page, following))
+        return json_answer(ProductsAnswer(page, following, shop.taxes_included))
     for product in products:
         if product.product == wanted:
             return json_answer(product)
@@ -1305,6 +1345,9 @@ def make_app(
     async def stock(request: Request) -> Response:
         return await handle_stock(request, database_url, open_connection, outgoing)
 
+    async def taxes(request: Request) -> Response:
+        return await handle_taxes(request, database_url, open_connection)
+
     async def token(request: Request) -> Response:
         return await handle_token(request, database_url, open_connection, clock, hang)
 
@@ -1338,6 +1381,7 @@ def make_app(
                 f"{at}/products/{{product}}/delete", delete_product, methods=["POST"]
             ),
             Route(f"{at}/stock", stock, methods=["POST"]),
+            Route(f"{at}/taxes", taxes, methods=["POST"]),
             Route(f"{at}/token", token, methods=["POST"]),
             Route(f"{at}/shop", shop, methods=["GET"]),
         ]

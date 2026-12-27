@@ -11,6 +11,8 @@ DEFAULT_DAILY_VENDOR_ASKS = 100  # decided 19-Nov-2026
 # For all visitors of a merchant's storefront together. Past it a cart leaves shipping
 # to checkout, which has no such limit, so no buyer is stopped.
 DAILY_STOREFRONT_ASKS = 1000
+# While its KYB is not approved, as anyone who installs our app becomes a merchant.
+DAILY_STOREFRONT_ASKS_UNAPPROVED = 100
 
 
 class VendorAskSource(StrEnum):

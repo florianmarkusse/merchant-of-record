@@ -139,6 +139,28 @@ async def forget_products(
     )
 
 
+async def forget_prices(conn: Connection, connection_id: ShopConnectionId) -> None:
+    """How the shop's prices are read. One that comes back is read and asked anew."""
+    shop = {"connection": connection_id}
+    await conn.execute(
+        """
+        WITH gone AS (
+          SELECT connection_id, number FROM shop_price_answer
+          WHERE connection_id = %(connection)s
+          ORDER BY connection_id, number FOR UPDATE
+        )
+        DELETE FROM shop_price_answer a USING gone
+        WHERE a.connection_id = gone.connection_id AND a.number = gone.number
+        """,
+        shop,
+    )
+    await conn.execute(
+        "UPDATE shop_connection SET prices_include_tax = NULL"
+        " WHERE id = %(connection)s",
+        shop,
+    )
+
+
 async def _forget_codes(
     conn: Connection,
     merchant_id: MerchantId,

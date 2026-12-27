@@ -1,7 +1,6 @@
 """The merchant API's return settings (docs/design-refunds.md §8): what a merchant
 sends, and what then applies in each country we sell into, with why."""
 
-from datetime import date
 from typing import Annotated
 
 import msgspec
@@ -23,10 +22,8 @@ from mor.checkout.addresses import (
     Address,
     parse_address,
 )
-from mor.checkout.records import OFFERED_CATEGORIES
 from mor.ids import CountryCode
 from mor.markets.records import MarketSet
-from mor.markets.rules import Open, country_rules
 from mor.merchants.return_settings import (
     CountryChoice,
     KeepIt,
@@ -98,18 +95,6 @@ class ReturnsOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_onl
     countries: dict[CountryCode, Choice]
     set_at: str | None
     applies: list[AppliesOut]  # every country we sell into
-
-
-def sold_into(market: MarketSet, on: date) -> tuple[CountryCode, ...]:
-    """Where a buyer may live: a country with an address rule, open for something we
-    offer."""
-    found: list[CountryCode] = []
-    for rule in ADDRESS_RULES:
-        for category in sorted(OFFERED_CATEGORIES):
-            if isinstance(country_rules(market, rule.country, category, on), Open):
-                found.append(rule.country)
-                break
-    return tuple(sorted(found))
 
 
 def _parsed(sent: Choice, param: str) -> Wanted | ApiError:

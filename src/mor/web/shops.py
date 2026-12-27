@@ -211,6 +211,7 @@ async def _open_first(
             merchant_id,
             shop_domain,
             granted,
+            None if profile is None else profile.prices_include_tax,
             actor,
             now,
             rng,

@@ -9,11 +9,13 @@ run. Up to eight workers, a monitor, the driver and two people start on that at 
 
 The driver is the merchants' shops and the platform: products change, go and sell, with
 the webhook sent once, twice or later; our app is removed, and installed again; a shop
-asks for its data to be deleted, in some runs all of them at once; calls
+asks for its data to be deleted, in some runs all of them at once; its prices include
+tax from now, or no longer; calls
 fail, are refused or come too often; a worker dies at its call or in a local step; a
 fact is met again; the clock moves, now and then to a token's renewal or to the next
 night. The people open our app from a shop, also twice at once, classify a product some
-turns after they read its page, and ask for a comparison.
+turns after they read its page, ask for a comparison, and enter what a merchant does,
+some turns after they are shown the form.
 
 The monitor checks every connection's history, the rules of catalog_checks.py and that
 nothing is left of a deleted shop, one snapshot at a time. Drained, every shop that has
@@ -79,6 +81,7 @@ from tests.flow.catalog_actions import (
 from tests.flow.catalog_checks import (
     catalog_reached,
     check_catalog,
+    check_tax_setting,
     is_told_and_read,
 )
 from tests.flow.connecting_checks import (
@@ -89,6 +92,7 @@ from tests.flow.connecting_checks import (
     token_is_of_this_install,
     unhandled_but_renewals,
 )
+from tests.flow.entering_actions import WHATS, open_form, send_form
 from tests.flow.forgetting_checks import (
     check_forgotten,
     check_redactions,
@@ -123,6 +127,7 @@ from tests.shops.support import (
     open_with,
     register_app,
     release_webhooks,
+    set_taxes,
     uninstall,
 )
 
@@ -142,7 +147,7 @@ REPLAYED = (0, 1)
 NO_APP = 409
 # How many turns pass between two changes at a shop that belong together.
 TURNS_BETWEEN = (0, 1, 3, 10, 30)
-READING_TURNS = (0, 1, 1, 8)
+READING_TURNS = (0, 1, 1, 8, 30)
 PUSHES = ("once", "once", "once", "twice", "held")
 STEPS = (
     ConsumerName.SHOP_INBOX_DECODE,
@@ -186,6 +191,9 @@ ACTIONS = (
     "a shop is opened as its token is due",
     "the night comes",
 )
+# Drawn beside those, so that a run has as many of the others.
+MOST_TAX_CHANGES = 3
+MOST_ENTRIES = 3
 # A person's.
 VISITS = (
     "opens our app",
@@ -219,6 +227,10 @@ MILESTONES = (
     "a shop deleted beside one that stays",
     "a shop asked, and has our app",
     "what the merchant entered went",
+    "entered",
+    "answered",
+    "refused: the shop left",
+    "refused: the setting changed",
     "a task paused at a lock",
 )
 
@@ -391,6 +403,8 @@ async def _act(state: _World, action: str) -> None:
         case "every shop leaves for good":
             for each in SHOPS:
                 await _leave_for_good(state, each)
+        case "a shop changes its tax setting":
+            await set_taxes(state.shops, included=rng.randrange(2) == 0, shop=shop)
         case "held webhooks come":
             await release_webhooks(state.shops)
         case "a call goes wrong":
@@ -508,6 +522,8 @@ async def _open(state: _World, shop: ShopDomain) -> int | None:
 async def _opens_our_app(state: _World, rng: random.Random) -> None:
     shop = rng.choice(SHOPS)
     if shop in state.installed:
+        if rng.randrange(6) == 0:
+            state.network.crash_next = "before_send"  # this opening's call, mostly
         await _try_to_open(state, shop)
 
 
@@ -572,8 +588,27 @@ async def _asks_for_a_comparison(state: _World, rng: random.Random) -> None:
             state.met.add("a run was under way already")
 
 
+async def _enters_something(state: _World, rng: random.Random) -> None:
+    async with await open_ours(state.run) as conn:
+        found = await connections(conn)
+        if not found:
+            return
+        shop = rng.choice(found)
+        what = rng.choice(WHATS)
+        form = await open_form(conn, shop.id, shop.merchant_id, what, rng)
+        for _ in range(rng.choice(READING_TURNS)):
+            await postgresql_scheduler.gate(state.run.schedule, "turn: fills it in")
+        now = state.run.clock[0]
+        state.met.add(await send_form(conn, form, rng, now, stream(state.run)))
+
+
 async def _visit(state: _World, rng: random.Random) -> None:
-    for visit in rng.choices(VISITS, k=rng.randint(LEAST_VISITS, MOST_VISITS)):
+    visits: list[str] = list(
+        rng.choices(VISITS, k=rng.randint(LEAST_VISITS, MOST_VISITS))
+    )
+    visits.extend(["enters something"] * rng.randint(1, MOST_ENTRIES))
+    rng.shuffle(visits)
+    for visit in visits:
         await postgresql_scheduler.gate(state.run.schedule, f"turn: {visit}")
         match visit:
             case "opens our app":
@@ -582,6 +617,8 @@ async def _visit(state: _World, rng: random.Random) -> None:
                 await _classifies(state, rng)
             case "asks for a comparison":
                 await _asks_for_a_comparison(state, rng)
+            case "enters something":
+                await _enters_something(state, rng)
             case _:
                 raise AssertionError(f"unknown visit {visit!r}")
 
@@ -596,6 +633,7 @@ async def _start(state: _World) -> None:
     for shop in SHOPS:
         await link(state.shops, merchant_id, shop)
         await install(state.shops, shop)
+        await set_taxes(state.shops, included=rng.randrange(2) == 0, shop=shop)
         for product in PRODUCTS[: rng.randint(2, 4)]:
             await put(state.shops, new_goods(product, rng), "once", shop)
     async with await open_ours(state.run) as conn:
@@ -633,6 +671,7 @@ async def _check_drained(state: _World) -> None:
             assert connection.state == CONNECTED, connection
             assert await token_is_of_this_install(conn, connection), connection
             await check_same_as_the_shop(conn, connection.shop_domain)
+            await check_tax_setting(conn, connection.shop_domain)
         await check_moments(conn, RUN_START, state.run.clock[0])
 
 
@@ -651,7 +690,13 @@ async def _one_run(seed: int) -> ShopRun:
     """The seed decides every step: the start, what each task picks, the turns and
     the ids."""
     rng = parallel_run.seeded(seed, "picks")
-    actions = rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
+    actions: list[str] = list(
+        rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
+    )
+    actions.extend(
+        ["a shop changes its tax setting"] * rng.randint(0, MOST_TAX_CHANGES)
+    )
+    rng.shuffle(actions)
     await empty_tables(TEST_URL)
     clock = [RUN_START]
     run = new_run(TEST_URL, clock, seed, people=True)

@@ -1,17 +1,19 @@
 """A merchant's makers, and what holds for each of its products that does not say
-otherwise (docs/design-storefront.md §4). Persistence functions take the connection
-first and never commit."""
+otherwise (docs/design-storefront.md §4, §9). Persistence functions take the connection
+first and never commit; those that write take the entry's locks
+(`mor.catalog.entering`)."""
 
 import random
 from dataclasses import dataclass
 from datetime import datetime
 
-from postgresql_kit.rows import fetch_all
+from postgresql_kit.rows import fetch_all, has_row
 
 from mor.audit import Actor
-from mor.catalog.records import CatalogDefaults
+from mor.catalog.entering import LockedEntry
+from mor.catalog.records import CatalogDefaults, ProductState
 from mor.db.connect import Connection
-from mor.ids import CountryCode, MakerId, MerchantId, new_uuid7
+from mor.ids import CountryCode, MakerId, MerchantId, ProductId, new_uuid7
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -33,7 +35,7 @@ class Maker:
 
 async def add_maker(
     conn: Connection,
-    merchant_id: MerchantId,
+    entry: LockedEntry,
     maker: MakerDetails,
     actor: Actor,
     now: datetime,
@@ -53,7 +55,7 @@ async def add_maker(
         """,
         {
             "id": maker_id,
-            "merchant": merchant_id,
+            "merchant": entry.merchant_id,
             "name": maker.name,
             "line1": maker.line1,
             "line2": maker.line2,
@@ -108,15 +110,30 @@ async def makers_of(conn: Connection, merchant_id: MerchantId) -> dict[MakerId, 
     return makers
 
 
+@dataclass(frozen=True)
+class NoSuchMaker:
+    """Not the merchant's, or deleted since it was shown."""
+
+
+async def _has_maker(conn: Connection, entry: LockedEntry, maker_id: MakerId) -> bool:
+    return await has_row(
+        conn,
+        "SELECT 1 FROM maker WHERE id = %(maker)s AND merchant_id = %(merchant)s",
+        {"maker": maker_id, "merchant": entry.merchant_id},
+    )
+
+
 async def set_shop_defaults(
     conn: Connection,
-    merchant_id: MerchantId,
+    entry: LockedEntry,
     origin_country: CountryCode | None,
     maker_id: MakerId | None,
     actor: Actor,
     now: datetime,
-) -> None:
-    """Both as given, over what was there."""
+) -> NoSuchMaker | None:
+    """Both as given, over what was there. None: they hold from now."""
+    if maker_id is not None and not await _has_maker(conn, entry, maker_id):
+        return NoSuchMaker()
     await conn.execute(
         """
         INSERT INTO catalog_defaults
@@ -129,7 +146,7 @@ async def set_shop_defaults(
             actor_id = excluded.actor_id
         """,
         {
-            "merchant": merchant_id,
+            "merchant": entry.merchant_id,
             "origin": origin_country,
             "maker": maker_id,
             "now": now,
@@ -139,9 +156,72 @@ async def set_shop_defaults(
     )
 
 
+@dataclass(frozen=True)
+class OwnFacts:
+    """A product's own values; None goes back to the shop's default."""
+
+    origin_country: CountryCode | None
+    weight_g: int | None  # one unit's
+    maker_id: MakerId | None
+
+
+@dataclass(frozen=True)
+class NoSuchProduct:
+    """Not the merchant's, or gone since it was shown."""
+
+
+async def set_own_facts(
+    conn: Connection,
+    entry: LockedEntry,
+    product_id: ProductId,
+    own: OwnFacts,
+    actor: Actor,
+    now: datetime,
+) -> NoSuchProduct | NoSuchMaker | None:
+    """All three as given, over what the product had. No sync touches them. None: they
+    hold from now."""
+    if own.maker_id is not None and not await _has_maker(conn, entry, own.maker_id):
+        return NoSuchMaker()
+    changed = await has_row(
+        conn,
+        """
+        UPDATE product
+        SET origin_country = %(origin)s, weight_g = %(weight_g)s, maker_id = %(maker)s,
+            own_changed_at = %(now)s, own_actor_kind = %(actor_kind)s,
+            own_actor_id = %(actor_id)s
+        WHERE id = %(product)s AND merchant_id = %(merchant)s AND state <> %(removed)s
+        RETURNING id
+        """,
+        {
+            "origin": own.origin_country,
+            "weight_g": own.weight_g,
+            "maker": own.maker_id,
+            "now": now,
+            "actor_kind": actor.kind.value,
+            "actor_id": actor.id,
+            "product": product_id,
+            "merchant": entry.merchant_id,
+            "removed": ProductState.REMOVED,
+        },
+    )
+    return None if changed else NoSuchProduct()
+
+
+async def remove_type_weight(
+    conn: Connection, entry: LockedEntry, product_type: str
+) -> None:
+    await conn.execute(
+        """
+        DELETE FROM product_type_weight
+        WHERE merchant_id = %(merchant)s AND product_type = %(type)s
+        """,
+        {"merchant": entry.merchant_id, "type": product_type},
+    )
+
+
 async def set_type_weight(
     conn: Connection,
-    merchant_id: MerchantId,
+    entry: LockedEntry,
     product_type: str,
     weight_g: int,
     actor: Actor,
@@ -160,7 +240,7 @@ async def set_type_weight(
             actor_kind = excluded.actor_kind, actor_id = excluded.actor_id
         """,
         {
-            "merchant": merchant_id,
+            "merchant": entry.merchant_id,
             "type": product_type,
             "weight_g": weight_g,
             "now": now,

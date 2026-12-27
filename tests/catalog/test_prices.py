@@ -10,12 +10,14 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
+import pytest
 from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, Parcel, PriceExpiry
 from mor.catalog.boxes import Box, boxes_in_force, set_boxes
+from mor.catalog.entering import lock_entry_by_hand
 from mor.catalog.needs import Need, SellerFacts
 from mor.catalog.prices import (
     CartLine,
@@ -44,9 +46,14 @@ from mor.ids import (
 from mor.markets.records import Category, MarketSet
 from mor.markets.store import load_market
 from mor.merchants.classifications import classify
-from mor.merchants.records import DAILY_STOREFRONT_ASKS, KybState, VendorAskSource
+from mor.merchants.records import (
+    DAILY_STOREFRONT_ASKS,
+    DAILY_STOREFRONT_ASKS_UNAPPROVED,
+    KybState,
+    VendorAskSource,
+)
 from mor.merchants.ship_from import set_ship_from
-from mor.merchants.store import create_merchant
+from mor.merchants.store import create_merchant, set_kyb_state
 from mor.merchants.vendor_asks import take_vendor_asks
 from mor.messaging.worker import drain_once
 from mor.money.amount import Money
@@ -92,6 +99,7 @@ SELLER = SellerFacts(
     defaults=CatalogDefaults(origin_country=None, maker_id=None, type_weights={}),
     codes={MerchantSku("DRESS-S"): CODE, MerchantSku("DRESS-M"): CODE},
     categories=(Category(APPAREL, "Apparel", (HsCode("62"),)),),
+    shops={},
     shared=frozenset(),
 )
 
@@ -101,6 +109,7 @@ def _line(details: VariantDetails, quantity: int) -> CartLine:
     product = Product(
         id=ProductId(new_uuid7(NOW, _ids)),
         merchant_id=MerchantId(new_uuid7(NOW, _ids)),
+        connection_id=None,
         details=LINEN_DRESS,
         variants=(variant,),
     )
@@ -191,7 +200,8 @@ async def _with_shop(
             conn, "Test Shop Co.", "Test Shop", VN, 0, ACTOR, NOW, rng
         )
         await set_ship_from(conn, seller.id, WAREHOUSE, ACTOR, NOW, rng)
-        await set_boxes(conn, seller.id, (MAILER,), ACTOR, NOW, rng)
+        entry = await lock_entry_by_hand(conn, seller.id)
+        await set_boxes(conn, entry, (MAILER,), ACTOR, NOW, rng)
         await classify(conn, seller.id, MerchantSku("DRESS-S"), CODE, ACTOR, NOW, rng)
         product = await create_product(
             conn, seller.id, LINEN_DRESS, (SMALL,), ACTOR, NOW, rng
@@ -302,8 +312,16 @@ def test_a_missing_price_is_asked_once_and_counted_for_the_storefront(
     asyncio.run(_with_shop(database_url, rng, live_market(), body))
 
 
+@pytest.mark.parametrize(
+    ("state", "limit"),
+    [
+        (KybState.PENDING, DAILY_STOREFRONT_ASKS_UNAPPROVED),
+        (KybState.SUSPENDED, DAILY_STOREFRONT_ASKS_UNAPPROVED),
+        (KybState.APPROVED, DAILY_STOREFRONT_ASKS),
+    ],
+)
 def test_over_the_storefronts_limit_nothing_is_asked(
-    database_url: str, rng: random.Random
+    database_url: str, rng: random.Random, state: KybState, limit: int
 ) -> None:
     async def body(shop: Shop) -> None:
         await _carrier(shop)
@@ -313,13 +331,18 @@ def test_over_the_storefronts_limit_nothing_is_asked(
                 shop.merchant_id,
                 VendorAskSource.STOREFRONT,
                 NOW.date(),
-                DAILY_STOREFRONT_ASKS,
-                DAILY_STOREFRONT_ASKS,
+                limit - 1,
+                limit,
             )
+            await set_kyb_state(conn, shop.merchant_id, state, ACTOR, NOW, shop.rng)
+        assert _note(await _ask(shop)).startswith("asked for SG")  # the day's last
+        async with await connect(shop.url) as conn, transaction(conn):
+            entry = await lock_entry_by_hand(conn, shop.merchant_id)
+            await set_boxes(conn, entry, (CARTON,), ACTOR, NOW, shop.rng)
         assert "today's limit" in _note(await _ask(shop))
         lookups = "SELECT count(*) FROM shipping_price_lookup"
-        assert await count_rows(shop.url, lookups) == 0
-        assert await count_rows(shop.url, STOREFRONT_ASKS) == DAILY_STOREFRONT_ASKS
+        assert await count_rows(shop.url, lookups) == 1
+        assert await count_rows(shop.url, STOREFRONT_ASKS) == limit
 
     asyncio.run(_with_shop(database_url, rng, live_market(), body))
 
@@ -336,7 +359,8 @@ def test_an_ask_that_cannot_be_made_is_refused_and_not_counted(
             "not asked: pricing through carrier is not set up here"
         )
         async with await connect(shop.url) as conn, transaction(conn):
-            await set_boxes(conn, shop.merchant_id, (), ACTOR, NOW, shop.rng)
+            entry = await lock_entry_by_hand(conn, shop.merchant_id)
+            await set_boxes(conn, entry, (), ACTOR, NOW, shop.rng)
         assert "lacks what a price needs" in _note(await _ask(shop))
         page = await _page(shop)
         assert "a box that takes one" in page
@@ -377,9 +401,8 @@ def test_the_newest_boxes_are_in_force_and_the_same_again_write_nothing(
     async def body(shop: Shop) -> None:
         for _ in range(2):
             async with await connect(shop.url) as conn, transaction(conn):
-                await set_boxes(
-                    conn, shop.merchant_id, (CARTON, MAILER), ACTOR, NOW, shop.rng
-                )
+                entry = await lock_entry_by_hand(conn, shop.merchant_id)
+                await set_boxes(conn, entry, (CARTON, MAILER), ACTOR, NOW, shop.rng)
         async with await connect(shop.url) as conn:
             assert await boxes_in_force(conn, shop.merchant_id) == (CARTON, MAILER)
         sets = "SELECT count(*) FROM merchant_box_set"

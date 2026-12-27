@@ -16,6 +16,7 @@ from mor.catalog.defaults import (
     set_shop_defaults,
     set_type_weight,
 )
+from mor.catalog.entering import lock_entry_by_hand
 from mor.db.connect import Connection
 from mor.ids import CountryCode, MerchantId, ShopConnectionId, ShopDomain
 from mor.shops.records import RedactionEnd
@@ -29,6 +30,7 @@ class _Left:
     products: int
     named: int
     news: int
+    answers: int
     bodies: int
 
 
@@ -53,6 +55,8 @@ async def check_forgotten(conn: Connection) -> None:
           (SELECT count(*) FROM shop_product s WHERE s.connection_id = c.id) AS named,
           (SELECT count(*) FROM shop_stock_unmatched u
            WHERE u.connection_id = c.id) AS news,
+          (SELECT count(*) FROM shop_price_answer a
+           WHERE a.connection_id = c.id) AS answers,
           (SELECT count(*) FROM shop_inbox i
            JOIN outbox o ON o.aggregate_id = i.app_id
              AND o.message_type = 'shop_inbox_stored'
@@ -66,8 +70,8 @@ async def check_forgotten(conn: Connection) -> None:
         _Left,
     )
     for shop in left:
-        found = (shop.products, shop.named, shop.news, shop.bodies)
-        assert found == (0, 0, 0, 0), shop
+        found = (shop.products, shop.named, shop.news, shop.answers, shop.bodies)
+        assert found == (0, 0, 0, 0, 0), shop
     unconnected = await one_value(
         conn,
         """
@@ -276,11 +280,10 @@ async def enter(
             postcode=None,
             country=CountryCode("VN"),
         )
-        maker_id = await add_maker(conn, merchant_id, maker, STAFF, now, rng)
-        await set_shop_defaults(
-            conn, merchant_id, CountryCode("VN"), maker_id, STAFF, now
-        )
-        await set_type_weight(conn, merchant_id, "Shirts", 200, STAFF, now)
+        entry = await lock_entry_by_hand(conn, merchant_id)
+        maker_id = await add_maker(conn, entry, maker, STAFF, now, rng)
+        await set_shop_defaults(conn, entry, CountryCode("VN"), maker_id, STAFF, now)
+        await set_type_weight(conn, entry, "Shirts", 200, STAFF, now)
         box = Box(
             name="Small",
             length_mm=200,
@@ -289,7 +292,7 @@ async def enter(
             weight_g=40,
             max_goods_g=900,
         )
-        await set_boxes(conn, merchant_id, (box,), STAFF, now, rng)
+        await set_boxes(conn, entry, (box,), STAFF, now, rng)
 
 
 async def redactions_read(conn: Connection, shop: ShopDomain) -> int:

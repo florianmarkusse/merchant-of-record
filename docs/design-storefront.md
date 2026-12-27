@@ -59,10 +59,15 @@ shop_app            id, platform, kind, name, address, how it gets tokens, clien
                     client secret and signing key (encrypted)
 shop_connection     id, app_id, merchant_id, shop_domain, state, the tokens in force
                     (encrypted), their number and when they end, connected_at,
-                    forgotten_at (when its data was deleted; empty once it connects)
+                    forgotten_at (when its data was deleted; empty once it connects),
+                    prices_include_tax (empty: not read yet) and tax_setting_number,
+                    one more with each change of it
                     UNIQUE (app_id, shop_domain)
 shop_connection_change
                     connection_id, number, state, who and when; append-only
+shop_price_answer   connection_id, number, tax_setting_number (the one it was given
+                    for), reading (as_listed, tax_taken_out), the rate as an exact
+                    fraction, who and when; append-only, the newest in force
 shop_link           app_id, shop_domain, number, merchant_id: whose shop it is, set by
                     staff before it installs
 shop_inbox          app_id, delivery_id, shop_domain, topic, raw body (empty: about
@@ -80,7 +85,8 @@ shop_stock_unmatched
 product             id (its shop_product's, if a shop has it), merchant_id,
                     connection_id (empty for one made by hand), state (active, inactive,
                     removed), product_type, material, options, images, and its own
-                    origin_country, weight_g and maker_id
+                    origin_country, weight_g and maker_id, with who changed those last
+                    and when
 product_text        product_id, language, title, description
 variant             id, product_id, platform_variant_id, position, option values,
                     merchant_sku, price_minor, currency, weight_g, origin_country,
@@ -168,8 +174,11 @@ merchant sees which of these is missing:
     listed one without it, rounded half up to the minor unit. One rate per shop.
 
   The setting is read with every page of the comparison and at the first opening, so a
-  change shows by the next morning. An answer holds only while the shop's prices include
-  tax. The variant keeps the shop's own price, and one pure function gives the merchant's
+  change shows by the next morning. A shop that staff linked is not asked for its profile
+  as it opens, so its setting comes with the first page of its comparison. A setting not
+  read yet leaves the products waiting as an unanswered one does. An answer holds for the
+  setting it was given for: once the shop changes that, even to and fro, it is asked
+  anew, and a form shown before the change is refused. The variant keeps the shop's own price, and one pure function gives the merchant's
   from it for everything that prices, so an answer changes no stored product. The page
   tells the merchant that what it owes at home on its sale to us is its own to find out.
   An email about it comes with the notify slice (`README.md`).
@@ -265,7 +274,7 @@ function as the API**, and the buyer goes on at the existing checkout.
   A product's price needs no vendor. A merchant sees both before it may sell.
 - **Asks that cost money** are limited per day, or a script could run up duty lookups:
   1,000 new ones per merchant (`DAILY_STOREFRONT_ASKS`), counted apart from its API
-  estimates. A merchant whose KYB is not approved has 100, as anyone who installs the app
+  estimates. A merchant whose KYB is not approved (pending or suspended) has 100, as anyone who installs the app
   becomes a merchant. Over the limit the cart says shipping is worked out at checkout, which has
   no such limit, so no buyer is stopped.
 - **Address.** `{slug}.bordertabby.com`, the domain being configuration, with one wildcard
@@ -373,7 +382,7 @@ delivery and duties included", a button, and a close button.
   the address's, and a shop that is not connected is told to open the app again. The
   platform's module names its script and the origins that may frame us.
 - **What the merchant enters** is written under the connection's row lock, then the
-  merchant's, and refused once the shop is uninstalled, so nothing is entered while its
+  merchant's (`mor.catalog.entering.lock_entry`), and refused once the shop is uninstalled, so nothing is entered while its
   data is deleted. A product's own values keep who changed them last and when; a field
   left empty goes back to the shop's default.
 - **The pages**: the products and what each still needs, the SKUs given twice on top, each
@@ -482,7 +491,9 @@ The fuzzers' invariants, after draining with faults off:
 - nothing is left of a deleted shop but what §9 keeps, and one that asked is deleted
   unless it installed the app since;
 - nothing is deleted of a connected shop, and what its merchant entered stays while one
-  of its shops does.
+  of its shops does;
+- what a merchant enters is refused exactly when its shop is uninstalled;
+- whether a shop's prices include tax is what the shop says, once it was compared.
 
 ## 11. Order of the work
 

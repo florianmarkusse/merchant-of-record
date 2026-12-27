@@ -12,7 +12,12 @@ from mor.db.connect import Connection
 from mor.ids import MerchantId
 from mor.markets.fx import FxMissing
 from mor.markets.records import MarketSet
-from mor.merchants.records import VendorAskSource
+from mor.merchants.records import (
+    DAILY_STOREFRONT_ASKS,
+    DAILY_STOREFRONT_ASKS_UNAPPROVED,
+    KybState,
+    VendorAskSource,
+)
 from mor.merchants.vendor_asks import take_vendor_asks
 from mor.quote.build import (
     CountryClosed,
@@ -70,6 +75,15 @@ async def estimate(
 class DayLimit:
     source: VendorAskSource
     asks: int  # new lookups per UTC day
+
+
+def storefront_limit(kyb_state: KybState) -> DayLimit:
+    match kyb_state:
+        case KybState.APPROVED:
+            asks = DAILY_STOREFRONT_ASKS
+        case KybState.PENDING | KybState.SUSPENDED:
+            asks = DAILY_STOREFRONT_ASKS_UNAPPROVED
+    return DayLimit(VendorAskSource.STOREFRONT, asks)
 
 
 @dataclass(frozen=True)

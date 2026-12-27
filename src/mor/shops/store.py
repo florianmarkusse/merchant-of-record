@@ -123,17 +123,20 @@ async def lock_state(
     return found.state
 
 
-async def share_state(
+async def share_connection(
     conn: Connection, connection_id: ShopConnectionId
-) -> ConnectionState:
-    """As `share_connection_of_shop`."""
-    found = await one_row(
+) -> ShopStanding:
+    """As `share_connection_of_shop`, for one there is."""
+    return await one_row(
         conn,
-        "SELECT state FROM shop_connection WHERE id = %(connection)s FOR SHARE",
+        """
+        SELECT id, merchant_id, state, forgotten_at FROM shop_connection
+        WHERE id = %(connection)s
+        FOR SHARE
+        """,
         {"connection": connection_id},
-        _StateRow,
+        ShopStanding,
     )
-    return found.state
 
 
 def _access_place(connection_id: ShopConnectionId) -> str:
@@ -291,23 +294,27 @@ async def connect_shop(
     merchant_id: MerchantId,
     shop_domain: ShopDomain,
     granted: AccessGranted,
+    prices_include_tax: bool | None,
     actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> ShopConnectionId:
     """A shop's first connection, under its `opening_lock` and our app's row lock. The
     token answers every redaction: the caller saw that none came since it was asked
-    for (`redacted_since`)."""
+    for (`redacted_since`). `prices_include_tax`: None where the shop was not asked; its
+    comparison, which starts at once, then says."""
     connection_id = ShopConnectionId(new_uuid7(now, rng))
     sealed = _sealed(secret_keys, connection_id, granted, rng)
     await conn.execute(
         """
         INSERT INTO shop_connection
           (id, app_id, merchant_id, shop_domain, state, access_number, access_token,
-           access_ends_at, refresh_token, sealed_with, connected_at)
+           access_ends_at, refresh_token, sealed_with, connected_at,
+           prices_include_tax, tax_setting_number)
         VALUES
           (%(id)s, %(app)s, %(merchant)s, %(shop)s, %(state)s, 1, %(access_token)s,
-           %(ends_at)s, %(refresh_token)s, %(sealed_with)s, %(now)s)
+           %(ends_at)s, %(refresh_token)s, %(sealed_with)s, %(now)s, %(include_tax)s,
+           %(setting_number)s)
         """,
         {
             "id": connection_id,
@@ -320,6 +327,8 @@ async def connect_shop(
             "refresh_token": sealed.refresh_token,
             "sealed_with": secret_keys.current.number,
             "now": now,
+            "include_tax": prices_include_tax,
+            "setting_number": 0 if prices_include_tax is None else 1,
         },
     )
     await _record_change(conn, connection_id, ConnectionState.CONNECTED, actor, now)

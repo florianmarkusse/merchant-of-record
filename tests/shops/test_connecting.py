@@ -8,7 +8,6 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 import pytest
-from fuzz_check import scheduler
 from messaging_kit.postgresql_sql import lock_name
 from postgresql_kit.rows import one_value
 
@@ -32,6 +31,7 @@ from tests.races import (
     Race,
     new_race,
     run_race,
+    second_stops_at,
     turns_from,
     waited_at_a_lock,
     work_until_idle,
@@ -634,19 +634,6 @@ async def _opening_or_not(shops: Shops, racing: Wired, token: str) -> None:
     assert answer.status_code in (200, 503), answer.text
 
 
-def _second_stops_at(turn: int) -> scheduler.Pick:
-    """The second step goes first and stops after so many turns until the first one is
-    done, or waits for it."""
-    taken = 0
-
-    def pick(count: int, _locks: bool) -> int:
-        nonlocal taken
-        taken += 1
-        return count - 1 if taken <= turn else 0
-
-    return pick
-
-
 @pytest.mark.parametrize("stop", range(30))
 def test_a_redaction_read_while_its_shop_connects_never_waits_for_a_later_uninstall(
     database_url: str, stop: int
@@ -661,7 +648,7 @@ def test_a_redaction_read_while_its_shop_connects_never_waits_for_a_later_uninst
         await ask_redaction(shops)
         await install(shops)
         token = await session_token(shops)
-        race = new_race(_second_stops_at(stop))
+        race = new_race(second_stops_at(stop))
         async with _racing(shops, race) as racing:
             await run_race(
                 shops.url,

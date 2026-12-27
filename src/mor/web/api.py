@@ -20,6 +20,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from mor.audit import Actor, ActorKind
+from mor.checkout.countries import sold_into
 from mor.checkout.quotes import StoredQuote, read_made_quote, read_quote
 from mor.checkout.sessions import create_session, read_address, read_session
 from mor.config import Settings
@@ -98,7 +99,6 @@ from mor.web.api_returns import (
     ReturnsIn,
     return_choices,
     returns_out,
-    sold_into,
 )
 from mor.web.api_wire import (
     NO_SHIPMENT_YET,

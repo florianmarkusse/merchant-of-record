@@ -83,6 +83,7 @@ from mor.catalog.defaults import (
     set_shop_defaults,
     set_type_weight,
 )
+from mor.catalog.entering import lock_entry_by_hand
 from mor.catalog.records import (
     ENGLISH,
     ProductDetails,
@@ -783,9 +784,13 @@ DRESS_SIZES = ("S", "M")
 async def _seed_catalog(
     conn: Connection, merchant_id: MerchantId, now: datetime, rng: random.Random
 ) -> None:
-    maker_id = await add_maker(conn, merchant_id, SANDBOX_MAKER, SEEDER, now, rng)
-    await set_shop_defaults(conn, merchant_id, CountryCode("VN"), maker_id, SEEDER, now)
-    await set_type_weight(conn, merchant_id, "T-shirts", 180, SEEDER, now)
+    entry = await lock_entry_by_hand(conn, merchant_id)
+    maker_id = await add_maker(conn, entry, SANDBOX_MAKER, SEEDER, now, rng)
+    refused = await set_shop_defaults(
+        conn, entry, CountryCode("VN"), maker_id, SEEDER, now
+    )
+    assert refused is None, "the maker was added above"
+    await set_type_weight(conn, entry, "T-shirts", 180, SEEDER, now)
     await create_product(conn, merchant_id, TEE, TEE_VARIANTS, SEEDER, now, rng)
     sizes: list[VariantDetails] = []
     for size in DRESS_SIZES:
@@ -844,7 +849,8 @@ async def seed_merchant(
     if not await products_of(conn, merchant_id):
         await _seed_catalog(conn, merchant_id, now, rng)
     if not await boxes_in_force(conn, merchant_id):
-        await set_boxes(conn, merchant_id, SANDBOX_BOXES, SEEDER, now, rng)
+        entry = await lock_entry_by_hand(conn, merchant_id)
+        await set_boxes(conn, entry, SANDBOX_BOXES, SEEDER, now, rng)
     if await merchant_has_key(conn, merchant_id):
         return None
     return await create_api_key(

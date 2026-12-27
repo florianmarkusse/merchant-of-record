@@ -105,6 +105,19 @@ def turns_from(rng: random.Random) -> scheduler.Pick:
     return pick
 
 
+def second_stops_at(turn: int) -> scheduler.Pick:
+    """The second step goes first and stops after so many turns until the first one is
+    done, or waits for it."""
+    taken = 0
+
+    def pick(count: int, _locks: bool) -> int:
+        nonlocal taken
+        taken += 1
+        return count - 1 if taken <= turn else 0
+
+    return pick
+
+
 async def run_race(
     url: str, race: Race, steps: list[Coroutine[object, object, None]]
 ) -> None:

@@ -82,6 +82,7 @@ type AccessRequest = SignedRequest | RefreshRequest | SessionRequest
 class ShopProfile:
     name: str
     country: CountryCode
+    prices_include_tax: bool
 
 
 type ProfileResult = ShopProfile | AccessRefused | CallFailure
@@ -138,6 +139,7 @@ class ListedProduct:
 class CatalogPage:
     products: tuple[ListedProduct, ...]
     next_page: str | None  # the platform's own mark of it; None after the last
+    prices_include_tax: bool  # the shop's setting, for all its products
 
 
 type PageResult = CatalogPage | AccessRefused | RateLimited | CallFailure

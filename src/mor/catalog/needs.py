@@ -14,10 +14,19 @@ from mor.catalog.records import (
     Variant,
     VariantDetails,
 )
+from mor.catalog.shop_prices import ShopPrices, price_without_tax
 from mor.checkout.records import OFFERED_CATEGORIES
-from mor.ids import CountryCode, GoodsCategory, HsCode, MakerId, MerchantSku
+from mor.ids import (
+    CountryCode,
+    GoodsCategory,
+    HsCode,
+    MakerId,
+    MerchantSku,
+    ShopConnectionId,
+)
 from mor.markets.records import Category
 from mor.merchants.records import KybState
+from mor.money.amount import Money
 
 
 class Need(StrEnum):
@@ -32,6 +41,7 @@ class Need(StrEnum):
     UNIQUE_SKU = "unique_sku"
     CLASSIFICATION = "classification"
     MAKER = "maker"
+    PRICE_READING = "price_reading"  # the shop's prices include tax, or may
     ACTIVE = "active"
     STOCK = "stock"
 
@@ -46,6 +56,7 @@ class SellerFacts:
     defaults: CatalogDefaults
     codes: Mapping[MerchantSku, HsCode]  # ours, in force
     categories: tuple[Category, ...]  # of the market data in force
+    shops: Mapping[ShopConnectionId, ShopPrices]  # how each one's prices are read
     shared: Set[MerchantSku]  # on more than one variant (`skus_given_twice`)
 
 
@@ -75,6 +86,16 @@ def customs_facts(
     if maker_id is None:
         maker_id = defaults.maker_id
     return CustomsFacts(weight_g, origin_country, maker_id)
+
+
+def merchant_price(
+    seller: SellerFacts, product: Product, variant: VariantDetails
+) -> Money | None:
+    """What the merchant is paid for one, without tax: what every price of ours starts
+    from. None while it has not said how to read its shop's prices."""
+    if product.connection_id is None:
+        return variant.price
+    return price_without_tax(variant.price, seller.shops[product.connection_id])
 
 
 def category_of_code(
@@ -129,7 +150,7 @@ def skus_given_twice(
 
 def needs_of(
     seller: SellerFacts,
-    product: ProductDetails,
+    product: Product,
     variant: VariantDetails,
     chosen: GoodsCategory | None,
 ) -> tuple[Need, ...]:
@@ -151,7 +172,7 @@ def needs_of(
             needs.append(Need.CATEGORY)
     elif category not in OFFERED_CATEGORIES:
         needs.append(Need.OFFERED_CATEGORY)
-    facts = customs_facts(seller.defaults, product, variant)
+    facts = customs_facts(seller.defaults, product.details, variant)
     if facts.weight_g is None:
         needs.append(Need.WEIGHT)
         if not seller.boxes:
@@ -168,7 +189,9 @@ def needs_of(
         needs.append(Need.CLASSIFICATION)
     if facts.maker_id is None:
         needs.append(Need.MAKER)
-    match product.state:
+    if merchant_price(seller, product, variant) is None:
+        needs.append(Need.PRICE_READING)
+    match product.details.state:
         case ProductState.ACTIVE:
             pass
         case ProductState.INACTIVE | ProductState.REMOVED:

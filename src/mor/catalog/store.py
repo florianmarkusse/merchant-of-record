@@ -26,6 +26,7 @@ from mor.ids import (
     MerchantId,
     MerchantSku,
     ProductId,
+    ShopConnectionId,
     VariantId,
     new_uuid7,
 )
@@ -103,6 +104,7 @@ async def create_product(
     return Product(
         id=product_id,
         merchant_id=merchant_id,
+        connection_id=None,
         details=details,
         variants=tuple(stored),
     )
@@ -159,6 +161,7 @@ async def merchant_of_product(
 @dataclass(frozen=True, kw_only=True)
 class _ProductRow:
     id: ProductId
+    connection_id: ShopConnectionId | None
     state: ProductState
     product_type: str | None
     material: str | None
@@ -198,7 +201,7 @@ async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product
     products = await fetch_all(
         conn,
         """
-        SELECT id, state, product_type, material, origin_country,
+        SELECT id, connection_id, state, product_type, material, origin_country,
                weight_g, maker_id, option_names, image_urls
         FROM product WHERE merchant_id = %(merchant)s AND state <> 'removed'
         ORDER BY created_at DESC, id
@@ -258,6 +261,7 @@ async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product
             Product(
                 id=product.id,
                 merchant_id=merchant_id,
+                connection_id=product.connection_id,
                 details=ProductDetails(
                     state=product.state,
                     texts=tuple(texts[product.id]),

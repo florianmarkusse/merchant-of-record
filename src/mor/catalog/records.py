@@ -11,6 +11,7 @@ from mor.ids import (
     MerchantId,
     MerchantSku,
     ProductId,
+    ShopConnectionId,
     VariantId,
 )
 from mor.money.amount import Money
@@ -31,6 +32,14 @@ class SuggestionSource(StrEnum):
     """Who suggests a product's code. Matches the `suggestion_source` enum type."""
 
     MERCHANT_CODE = "merchant_code"
+
+
+class PriceReading(StrEnum):
+    """How a merchant says to read prices that include tax. Matches the `price_reading`
+    enum type."""
+
+    AS_LISTED = "as_listed"
+    TAX_TAKEN_OUT = "tax_taken_out"
 
 
 @dataclass(frozen=True)
@@ -66,7 +75,7 @@ class ProductDetails:
 class VariantDetails:
     option_values: tuple[str, ...]  # `M`, `Red`: one per name of the product's
     merchant_sku: MerchantSku | None
-    price: Money  # tax-exclusive
+    price: Money  # as listed: `mor.catalog.needs.merchant_price` is the merchant's
     weight_g: int | None  # one unit's
     origin_country: CountryCode | None
     merchant_hs_code: HsCode | None  # only a hint
@@ -84,6 +93,7 @@ class Variant:
 class Product:
     id: ProductId
     merchant_id: MerchantId
+    connection_id: ShopConnectionId | None  # None: made by hand
     details: ProductDetails
     variants: tuple[Variant, ...]  # in the shop's order
 

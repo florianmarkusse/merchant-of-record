@@ -7,7 +7,14 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from mor.catalog.boxes import box_for, packed
-from mor.catalog.needs import Need, SellerFacts, category_of, customs_facts, needs_of
+from mor.catalog.needs import (
+    Need,
+    SellerFacts,
+    category_of,
+    customs_facts,
+    merchant_price,
+    needs_of,
+)
 from mor.catalog.records import Product, Variant
 from mor.config import Environment
 from mor.ids import CountryCode, GoodsCategory, VariantId
@@ -30,6 +37,7 @@ PRICE_NEEDS = frozenset(
         Need.SKU,
         Need.UNIQUE_SKU,
         Need.CLASSIFICATION,
+        Need.PRICE_READING,
     }
 )
 
@@ -76,7 +84,7 @@ def cart_request(
     for line in lines:
         details = line.variant.details
         needs: list[Need] = []
-        for need in needs_of(seller, line.product.details, details, line.chosen):
+        for need in needs_of(seller, line.product, details, line.chosen):
             if need in PRICE_NEEDS:
                 needs.append(need)
         if needs:
@@ -84,10 +92,12 @@ def cart_request(
             continue
         facts = customs_facts(seller.defaults, line.product.details, details)
         category = category_of(seller, details, line.chosen)
+        price = merchant_price(seller, line.product, details)
         # `needs_of` names each of these that is missing.
         assert facts.weight_g is not None
         assert facts.origin_country is not None
         assert category is not None
+        assert price is not None
         assert details.merchant_sku is not None
         goods_g += facts.weight_g * line.quantity
         quote_lines.append(
@@ -96,7 +106,7 @@ def cart_request(
                 hs_code=seller.codes[details.merchant_sku],
                 origin=facts.origin_country,
                 quantity=line.quantity,
-                unit_price=details.price,
+                unit_price=price,
             )
         )
     if lacking:

@@ -10,6 +10,7 @@ from typing import LiteralString
 
 import psycopg
 import pytest
+from fuzz_check import scheduler
 from messaging_kit.outcome import Applied, Done, NoCall, Stale
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import has_row, one_value
@@ -30,6 +31,8 @@ from mor.catalog.defaults import (
     set_shop_defaults,
     set_type_weight,
 )
+from mor.catalog.entering import ShopLeft, lock_entry, lock_entry_by_hand
+from mor.catalog.shop_prices import Answered, AsListed, answer_prices
 from mor.catalog.store import products_of
 from mor.catalog.suggestions import suggestions_in_force
 from mor.db.connect import Connection, connect
@@ -49,6 +52,7 @@ from mor.merchants.classifications import classify
 from mor.messaging.facts import ShopAccessDueV1
 from mor.messaging.worker import drain_once
 from mor.shops.port import ShopProduct
+from mor.shops.records import ConnectionState
 from mor.shops.renewing import (
     Renewal,
     RenewCall,
@@ -69,6 +73,7 @@ from tests.helpers import ENV, KEYS, count_rows, empty_tables
 from tests.races import (
     new_race,
     run_race,
+    second_stops_at,
     turns_from,
     waited_at_a_lock,
     work_until_idle,
@@ -85,6 +90,7 @@ from tests.shops.support import (
     release_webhooks,
     sellers,
     session_token,
+    set_taxes,
     tell_of_a_customer,
     the_connection,
     uninstall,
@@ -122,6 +128,8 @@ REFUSED: tuple[LiteralString, ...] = (
     "DELETE FROM maker",
     "UPDATE shop_inbox SET body = NULL",
     "DELETE FROM shop_inbox",
+    "DELETE FROM shop_price_answer",
+    "UPDATE shop_price_answer SET reading = 'as_listed'",
 )
 BODIES = "SELECT count(*) FROM shop_inbox WHERE body IS NOT NULL"
 
@@ -148,9 +156,10 @@ async def _enter(shops: Shops, merchant_id: MerchantId) -> MakerId:
     """What a merchant enters in our app."""
     now, rng = shops.clock[0], shops.rng
     async with await connect(shops.url) as conn, transaction(conn):
+        entry = await lock_entry_by_hand(conn, merchant_id)
         maker_id = await add_maker(
             conn,
-            merchant_id,
+            entry,
             MakerDetails(
                 name="Weaver Co.",
                 line1="1 Loom Street",
@@ -164,10 +173,8 @@ async def _enter(shops: Shops, merchant_id: MerchantId) -> MakerId:
             now,
             rng,
         )
-        await set_shop_defaults(
-            conn, merchant_id, CountryCode("VN"), maker_id, STAFF, now
-        )
-        await set_type_weight(conn, merchant_id, "Shirts", 200, STAFF, now)
+        await set_shop_defaults(conn, entry, CountryCode("VN"), maker_id, STAFF, now)
+        await set_type_weight(conn, entry, "Shirts", 200, STAFF, now)
         box = Box(
             name="Small",
             length_mm=200,
@@ -176,7 +183,7 @@ async def _enter(shops: Shops, merchant_id: MerchantId) -> MakerId:
             weight_g=40,
             max_goods_g=900,
         )
-        await set_boxes(conn, merchant_id, (box,), STAFF, now, rng)
+        await set_boxes(conn, entry, (box,), STAFF, now, rng)
     return maker_id
 
 
@@ -515,6 +522,86 @@ def test_a_read_that_ends_as_its_shop_is_deleted_comes_before_it_or_not_at_all(
     assert waited > 0, "they never met"
 
 
+async def _enter_beside_the_deletion(
+    shops: Shops, rng: random.Random, pick: scheduler.Pick, later: int
+) -> bool:
+    """The entry comes `later` statements late. True if one waited for the other."""
+    await install(shops)
+    await set_taxes(shops, included=True)
+    await _open(shops)
+    connection = await the_connection(shops)
+    now = shops.clock[0]
+    await uninstall(shops)
+    await ask_redaction(shops)
+    async with await connect(shops.url) as conn:
+        await drain_once(conn, shops.wired.http, ENV, KEYS, now, rng)  # both are read
+    race = new_race(pick)
+
+    async def enters() -> None:
+        async with (
+            await connect(shops.url, open_connection=race.open_connection) as conn,
+            transaction(conn),
+        ):
+            for _ in range(later):
+                await conn.execute("SELECT 1")
+            entry = await lock_entry(conn, connection.id)
+            if isinstance(entry, ShopLeft):
+                return
+            await set_type_weight(conn, entry, "Shirts", 200, STAFF, now)
+            answered = await answer_prices(
+                conn, entry, connection.id, 1, AsListed(), STAFF, now
+            )
+            assert answered == Answered()
+
+    async def deletion() -> None:
+        async with await connect(
+            shops.url, open_connection=race.open_connection
+        ) as conn:
+            await work_until_idle(conn, shops.wired.http, now, rng, [])
+
+    await run_race(shops.url, race, [deletion(), enters()])
+    await work(shops)
+    async with await connect(shops.url) as conn:
+        assert (await the_connection(shops)).state == ConnectionState.UNINSTALLED
+        await check_forgotten(conn)
+    return waited_at_a_lock(race)
+
+
+def test_what_is_entered_as_its_shop_is_deleted_goes_with_it_or_is_refused(
+    database_url: str, rng: random.Random
+) -> None:
+    waited = 0
+    for _ in range(25):
+        asyncio.run(empty_tables(database_url))
+
+        async def body(shops: Shops) -> None:
+            nonlocal waited
+            # Late, so that it also comes as the token is asked for, and after.
+            waited += await _enter_beside_the_deletion(
+                shops, rng, turns_from(rng), rng.randrange(40)
+            )
+
+        asyncio.run(with_shops(database_url, "signed", body))
+    assert waited > 0, "they never met"
+
+
+def test_an_entry_that_stops_anywhere_holds_its_shop_until_it_ends(
+    database_url: str, rng: random.Random
+) -> None:
+    """The entry goes first and stops after each number of turns, until the uninstall
+    and the deletion are done or wait for it."""
+    waited: list[int] = []
+    for stop in range(16):
+        asyncio.run(empty_tables(database_url))
+
+        async def body(shops: Shops, stop: int = stop) -> None:
+            if await _enter_beside_the_deletion(shops, rng, second_stops_at(stop), 0):
+                waited.append(stop)
+
+        asyncio.run(with_shops(database_url, "signed", body))
+    assert waited != [], "they never met"
+
+
 def test_the_maker_and_the_code_of_what_was_sold_stay_and_the_code_holds_no_longer(
     database_url: str,
 ) -> None:
@@ -639,9 +726,16 @@ def test_the_database_lets_nothing_go_of_a_shop_that_is_connected_or_did_not_ask
 
     async def body(shops: Shops) -> None:
         await put(shops, SHIRT)
+        await set_taxes(shops, included=True)
         await _open(shops)
-        merchant_id = (await the_connection(shops)).merchant_id
+        connection = await the_connection(shops)
+        merchant_id = connection.merchant_id
         await _enter(shops, merchant_id)
+        async with await connect(shops.url) as conn, transaction(conn):
+            entry = await lock_entry_by_hand(conn, merchant_id)
+            await answer_prices(
+                conn, entry, connection.id, 1, AsListed(), STAFF, shops.clock[0]
+            )
         await _classify_all(shops, merchant_id)
         await uninstall(shops, "held")
         if asked:

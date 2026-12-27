@@ -37,7 +37,7 @@ from mor.carriers.records import (
     PricePartKind,
     PriceState,
 )
-from mor.catalog.records import ProductState, SuggestionSource
+from mor.catalog.records import PriceReading, ProductState, SuggestionSource
 from mor.checkout.records import AfterPayment, QuoteState, SessionState
 from mor.disputes.records import DisputeAnswerOutcome, DisputeBearer, DisputeCause
 from mor.duties.port import DutyProvider
@@ -254,6 +254,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("shipping_price_state", PriceState),
     DatabaseEnum("catalog_run_state", CatalogRunState),
     DatabaseEnum("shop_connection_state", ConnectionState),
+    DatabaseEnum("price_reading", PriceReading),
     DatabaseEnum("shop_platform", ShopPlatform),
     DatabaseEnum("shop_redaction_end", RedactionEnd),
     DatabaseEnum("shop_token_mode", TokenMode),

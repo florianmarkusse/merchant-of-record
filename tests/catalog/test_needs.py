@@ -3,6 +3,7 @@
 import random
 from dataclasses import replace
 from datetime import UTC, datetime
+from fractions import Fraction
 
 import pytest
 
@@ -25,6 +26,7 @@ from mor.catalog.records import (
     VariantDetails,
     main_text,
 )
+from mor.catalog.shop_prices import AsListed, ShopPrices, TaxAnswer, TaxTakenOut
 from mor.ids import (
     CountryCode,
     GoodsCategory,
@@ -34,6 +36,7 @@ from mor.ids import (
     MerchantId,
     MerchantSku,
     ProductId,
+    ShopConnectionId,
     VariantId,
     new_uuid7,
 )
@@ -45,6 +48,7 @@ from tests.catalog.support import LINEN_DRESS, MAILER, dress_size
 NOW = datetime(2026, 12, 26, 9, 30, tzinfo=UTC)
 MAKER = MakerId(new_uuid7(NOW, random.Random(1)))
 OTHER_MAKER = MakerId(new_uuid7(NOW, random.Random(2)))
+SHOP = ShopConnectionId(new_uuid7(NOW, random.Random(5)))
 SKU = MerchantSku("DRESS-S")
 APPAREL = GoodsCategory("apparel")
 CERAMICS = GoodsCategory("ceramics")
@@ -60,13 +64,24 @@ SELLER = SellerFacts(
         Category(CERAMICS, "Ceramics", (HsCode("6911"),)),
         Category(GoodsCategory("boxes"), "Boxes", (HsCode("6210"),)),
     ),
+    shops={},
     shared=frozenset(),
 )
 SIZE_S = dress_size("S")
 
 
+def _of(details: ProductDetails, shop: ShopConnectionId | None = None) -> Product:
+    return Product(
+        id=ProductId(new_uuid7(NOW, random.Random(3))),
+        merchant_id=MerchantId(new_uuid7(NOW, random.Random(4))),
+        connection_id=shop,
+        details=details,
+        variants=(),
+    )
+
+
 def test_a_variant_with_everything_needs_nothing() -> None:
-    assert needs_of(SELLER, LINEN_DRESS, SIZE_S, None) == ()
+    assert needs_of(SELLER, _of(LINEN_DRESS), SIZE_S, None) == ()
 
 
 @pytest.mark.parametrize(
@@ -133,16 +148,34 @@ def test_a_variant_with_everything_needs_nothing() -> None:
 def test_each_thing_missing_is_the_one_need(
     seller: SellerFacts, product: ProductDetails, variant: VariantDetails, need: Need
 ) -> None:
-    assert needs_of(seller, product, variant, None) == (need,)
+    assert needs_of(seller, _of(product), variant, None) == (need,)
+
+
+@pytest.mark.parametrize(
+    ("include_tax", "answer", "needs"),
+    [
+        (None, None, (Need.PRICE_READING,)),
+        (False, None, ()),
+        (True, None, (Need.PRICE_READING,)),
+        (True, AsListed(), ()),
+        (True, TaxTakenOut(Fraction(1, 10)), ()),
+    ],
+)
+def test_a_price_that_may_include_tax_needs_the_merchants_answer(
+    include_tax: bool | None, answer: TaxAnswer | None, needs: tuple[Need, ...]
+) -> None:
+    prices = ShopPrices(include_tax=include_tax, setting_number=1, answer=answer)
+    seller = replace(SELLER, shops={SHOP: prices})
+    assert needs_of(seller, _of(LINEN_DRESS, SHOP), SIZE_S, None) == needs
 
 
 def test_stock_the_shop_does_not_count_is_in_stock() -> None:
-    assert needs_of(SELLER, LINEN_DRESS, replace(SIZE_S, stock=None), None) == ()
+    assert needs_of(SELLER, _of(LINEN_DRESS), replace(SIZE_S, stock=None), None) == ()
 
 
 def test_without_a_sku_there_is_no_code_either() -> None:
     variant = replace(SIZE_S, merchant_sku=None)
-    assert needs_of(SELLER, LINEN_DRESS, variant, None) == (
+    assert needs_of(SELLER, _of(LINEN_DRESS), variant, None) == (
         Need.SKU,
         Need.CLASSIFICATION,
     )
@@ -150,8 +183,10 @@ def test_without_a_sku_there_is_no_code_either() -> None:
 
 def test_a_chosen_category_goes_before_the_codes() -> None:
     unknown = replace(SELLER, codes={SKU: HsCode("847330")})
-    assert needs_of(unknown, LINEN_DRESS, SIZE_S, APPAREL) == ()
-    assert needs_of(SELLER, LINEN_DRESS, SIZE_S, CERAMICS) == (Need.OFFERED_CATEGORY,)
+    assert needs_of(unknown, _of(LINEN_DRESS), SIZE_S, APPAREL) == ()
+    assert needs_of(SELLER, _of(LINEN_DRESS), SIZE_S, CERAMICS) == (
+        Need.OFFERED_CATEGORY,
+    )
 
 
 def test_the_longest_prefix_of_a_code_gives_its_category() -> None:
@@ -189,6 +224,7 @@ def _product(rng: random.Random, *variants: VariantDetails) -> Product:
     return Product(
         id=ProductId(new_uuid7(NOW, rng)),
         merchant_id=MerchantId(new_uuid7(NOW, rng)),
+        connection_id=None,
         details=LINEN_DRESS,
         variants=tuple(stored),
     )

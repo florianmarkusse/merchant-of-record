@@ -28,6 +28,7 @@ from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
 from mor.seed import public_pem
 from mor.shops.apps import NewApp, create_app, read_app
+from mor.shops.comparing import RunStarted, ask_for_run
 from mor.shops.records import (
     ConnectionState,
     LockedConnection,
@@ -155,6 +156,21 @@ async def install(shops: Shops, shop: ShopDomain = SHOP) -> None:
 async def uninstall(shops: Shops, push: str = "once", shop: ShopDomain = SHOP) -> None:
     url = f"{shops.app.base_url}/{shop}/uninstall"
     await at_the_platform(shops, url, {"push": push})
+
+
+async def set_taxes(shops: Shops, *, included: bool, shop: ShopDomain = SHOP) -> None:
+    """Whether the shop's prices include tax, which no webhook tells."""
+    url = f"{shops.app.base_url}/{shop}/taxes"
+    await at_the_platform(shops, url, {"included": included})
+
+
+async def compare_now(shops: Shops) -> None:
+    """A person asks for the only shop's comparison, and the worker makes it."""
+    connection = await the_connection(shops)
+    async with await connect(shops.url) as conn, transaction(conn):
+        asked = await ask_for_run(conn, connection.id, STAFF, shops.clock[0], shops.rng)
+        assert isinstance(asked, RunStarted), asked
+    await work(shops)
 
 
 async def release_webhooks(shops: Shops) -> int:

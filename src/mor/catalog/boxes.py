@@ -10,9 +10,9 @@ from postgresql_kit.rows import fetch_all, one_value
 
 from mor.audit import Actor
 from mor.carriers.records import Parcel
+from mor.catalog.entering import LockedEntry
 from mor.db.connect import Connection
 from mor.ids import MerchantBoxSetId, MerchantId, new_uuid7
-from mor.merchants.store import lock_merchant
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -72,16 +72,15 @@ async def boxes_in_force(conn: Connection, merchant_id: MerchantId) -> tuple[Box
 
 async def set_boxes(
     conn: Connection,
-    merchant_id: MerchantId,
+    entry: LockedEntry,
     boxes: tuple[Box, ...],
     actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> None:
     """In force from now, in place of all the earlier ones. The same as those in force
-    write nothing. The merchant's lock gives the number."""
-    known = await lock_merchant(conn, merchant_id)
-    assert known, "the caller read the merchant, and one is never removed"
+    write nothing. The merchant's lock, which the entry holds, gives the number."""
+    merchant_id = entry.merchant_id
     if await boxes_in_force(conn, merchant_id) == boxes:
         return
     number = await one_value(

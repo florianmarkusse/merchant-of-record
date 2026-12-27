@@ -68,7 +68,7 @@ from mor.shops.port import (
     ShopProduct,
 )
 from mor.shops.records import ConnectionState, ShopApp
-from mor.shops.store import lock_connection, share_state
+from mor.shops.store import lock_connection, share_connection
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 
 
@@ -261,7 +261,7 @@ async def complete_read(
         case ProductGone() | ShopProduct():
             pass
     # Shared, so that the shop is not deleted while its product is written here.
-    await share_state(conn, call.connection_id)
+    await share_connection(conn, call.connection_id)
     if not await _is_named(conn, product_id):
         return Done(Stale())  # its shop was deleted while we asked
     match result:

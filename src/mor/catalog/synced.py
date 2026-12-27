@@ -187,6 +187,7 @@ async def write_product(
     product = Product(
         id=product_id,
         merchant_id=merchant_id,
+        connection_id=connection_id,
         details=ProductDetails(
             state=state,
             texts=(text,),

@@ -147,7 +147,7 @@ query Product($id: ID!, $variants: Int!, $after: String) {
 PAGE_QUERY = (
     """
 query Products($first: Int!, $page: String, $variants: Int!, $after: String) {
-  shop { currencyCode }
+  shop { currencyCode taxesIncluded }
   shopLocales(published: true) { locale primary }
   products(first: $first, after: $page, sortKey: ID) {
     pageInfo { hasNextPage endCursor }
@@ -157,7 +157,9 @@ query Products($first: Int!, $page: String, $variants: Int!, $after: String) {
 """
     + _GOODS
 )
-SHOP_QUERY = "query Shop { shop { name shopAddress { countryCodeV2 } } }"
+SHOP_QUERY = """
+query Shop { shop { name taxesIncluded shopAddress { countryCodeV2 } } }
+"""
 
 
 # --- whose session, and our own signature --------------------------------------------
@@ -339,7 +341,10 @@ async def read_shop(
     country = json_utils.get_nested_safe(shop, ("shopAddress", "countryCodeV2"))
     if not isinstance(country, str) or _COUNTRY.fullmatch(country) is None:
         return UndecodableBody(f"country {country!r}")
-    return ShopProfile(name, CountryCode(country))
+    include_tax = shop.get("taxesIncluded")
+    if not isinstance(include_tax, bool):
+        return UndecodableBody(f"taxesIncluded {include_tax!r}")
+    return ShopProfile(name, CountryCode(country), include_tax)
 
 
 # --- a product -----------------------------------------------------------------------
@@ -660,6 +665,9 @@ async def read_page(
         return currency
     if isinstance(language, UndecodableBody):
         return language
+    include_tax = json_utils.get_nested_safe(data, ("shop", "taxesIncluded"))
+    if not isinstance(include_tax, bool):
+        return UndecodableBody(f"taxesIncluded {include_tax!r}")
     listed = _nodes_of(data.get("products"))
     if listed is None:
         return UndecodableBody("no products")
@@ -676,7 +684,7 @@ async def read_page(
             if isinstance(read, ShopProduct):
                 product = read
         products.append(ListedProduct(ShopProductId(product_id), product))
-    return CatalogPage(tuple(products), listed.following)
+    return CatalogPage(tuple(products), listed.following, include_tax)
 
 
 # --- webhooks ------------------------------------------------------------------------

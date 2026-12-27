@@ -37,6 +37,7 @@ from messaging_kit.outcome import (
 from postgresql_kit.rows import fetch_all, fetch_one, has_row, one_row, one_value
 
 from mor.audit import Actor, ActorKind
+from mor.catalog.shop_prices import record_tax_setting
 from mor.config import Environment
 from mor.db.connect import Connection
 from mor.ids import (
@@ -55,7 +56,7 @@ from mor.shops import registry
 from mor.shops.apps import read_app
 from mor.shops.port import AccessRefused, CatalogPage, PageResult, RateLimited
 from mor.shops.records import CatalogRunState, ConnectionState, ShopApp
-from mor.shops.store import lock_connection, lock_state, share_state
+from mor.shops.store import lock_connection, lock_state
 from mor.shops.syncing import (
     digest_of,
     doubt_product,
@@ -416,14 +417,15 @@ async def complete_page(
             return RetryLater("the shop refused our token")
         case CatalogPage():
             pass
-    # Shared, so that the shop is not deleted while its products are named here.
-    state = await share_state(conn, call.connection_id)
+    # So that the shop is not deleted while its products are named here.
+    state = await lock_state(conn, call.connection_id)
     run = await lock_run(conn, due.catalog_run_id)
     if not _still_due(run, due):
         return Done(Stale())  # replaced while we asked
     if state != ConnectionState.CONNECTED:
         await _end(conn, run, CatalogRunState.STOPPED, now)
         return Done(Applied())
+    await record_tax_setting(conn, call.connection_id, result.prices_include_tax)
     differing = 0
     # In the order of their ids, as another run's page locks them too.
     for listed in sorted(result.products, key=lambda each: each.platform_product_id):

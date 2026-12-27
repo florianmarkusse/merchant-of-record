@@ -248,7 +248,10 @@ async def read_shop(
         return UndecodableBody("a shop without a name")
     if not isinstance(country, str) or COUNTRY.fullmatch(country) is None:
         return UndecodableBody(f"country {country!r}")
-    return ShopProfile(name, CountryCode(country))
+    include_tax = answer.get("taxes_included")
+    if not isinstance(include_tax, bool):
+        return UndecodableBody(f"taxes_included {include_tax!r}")
+    return ShopProfile(name, CountryCode(country), include_tax)
 
 
 def verify_webhook(app: ShopApp, body: bytes, signature: str | None) -> bool:
@@ -395,6 +398,9 @@ async def read_page(
         return UndecodableBody("no products")
     if following is not None and (not isinstance(following, str) or following == ""):
         return UndecodableBody(f"next {following!r}")
+    include_tax = answer.get("taxes_included")
+    if not isinstance(include_tax, bool):
+        return UndecodableBody(f"taxes_included {include_tax!r}")
     products: list[ListedProduct] = []
     for each in listed:
         if not json_utils.is_object(each):
@@ -406,7 +412,7 @@ async def read_page(
         if isinstance(product, UndecodableBody):
             product = None
         products.append(ListedProduct(ShopProductId(platform_product_id), product))
-    return CatalogPage(tuple(products), following)
+    return CatalogPage(tuple(products), following, include_tax)
 
 
 def read_notice(topic: ShopTopic, body: bytes | None) -> ShopNotice:

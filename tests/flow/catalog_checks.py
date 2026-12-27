@@ -169,7 +169,65 @@ async def _check_codes(conn: Connection) -> None:
         assert decided == in_force, (sku, decided, in_force)
 
 
+@dataclass(frozen=True, kw_only=True)
+class _AnswersRow:
+    id: ShopConnectionId
+    include_tax: bool | None
+    setting_number: int
+    forgotten: bool
+    answers: int
+    newest: int
+    newest_setting: int
+
+
+async def _check_answers(conn: Connection) -> None:
+    """Numbered without a gap, none for a setting the shop never had, and of a deleted
+    shop we know no setting."""
+    shops = await fetch_all(
+        conn,
+        """
+        SELECT c.id, c.prices_include_tax AS include_tax,
+               c.tax_setting_number AS setting_number,
+               c.forgotten_at IS NOT NULL AS forgotten, count(a.number) AS answers,
+               coalesce(max(a.number), 0) AS newest,
+               coalesce(max(a.tax_setting_number), 0) AS newest_setting
+        FROM shop_connection c LEFT JOIN shop_price_answer a ON a.connection_id = c.id
+        GROUP BY c.id ORDER BY c.id
+        """,
+        {},
+        _AnswersRow,
+    )
+    for shop in shops:
+        assert shop.answers == shop.newest, shop
+        assert shop.newest_setting <= shop.setting_number, shop
+        assert not shop.forgotten or shop.include_tax is None, shop
+
+
+async def check_tax_setting(conn: Connection, shop: ShopDomain) -> None:
+    """After a comparison: whether its prices include tax is what the shop says."""
+    ours = await one_value(
+        conn,
+        """
+        SELECT coalesce(prices_include_tax::text, 'not read') AS setting
+        FROM shop_connection WHERE shop_domain = %(shop)s ORDER BY id
+        """,
+        {"shop": shop},
+        str,
+    )
+    theirs = await one_value(
+        conn,
+        """
+        SELECT coalesce(max(taxes_included::text), 'no shop') AS setting
+        FROM fake_vendor.shop_fake_shop WHERE shop = %(shop)s
+        """,
+        {"shop": shop},
+        str,
+    )
+    assert ours == theirs, f"{shop}: we hold {ours}, the shop has {theirs}"
+
+
 async def check_catalog(conn: Connection) -> None:
+    await _check_answers(conn)
     await _check_runs(conn)
     await _check_next_night(conn)
     await _check_products(conn)
@@ -311,6 +369,15 @@ async def catalog_reached(conn: Connection) -> set[str]:
         """,
     ):
         reached.add("a SKU given twice")
+    if await _some(
+        conn,
+        """
+        SELECT count(*) FROM shop_price_answer a
+        JOIN shop_connection c ON c.id = a.connection_id
+        WHERE a.tax_setting_number < c.tax_setting_number
+        """,
+    ):
+        reached.add("an answer lapsed")
     if await _some(
         conn,
         "SELECT count(*) FROM shop_connection WHERE shop_domain = 'wool.example'",
