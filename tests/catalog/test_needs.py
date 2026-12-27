@@ -65,6 +65,7 @@ SELLER = SellerFacts(
         Category(GoodsCategory("boxes"), "Boxes", (HsCode("6210"),)),
     ),
     shops={},
+    left=frozenset(),
     shared=frozenset(),
 )
 SIZE_S = dress_size("S")

@@ -6,17 +6,19 @@ An answer is given for the setting as the merchant saw it, by its number: one th
 shop changed since, or changed back, asks anew. Persistence functions take the
 connection first and never commit."""
 
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 
-from postgresql_kit.rows import fetch_all, one_row, one_value
+from postgresql_kit.rows import fetch_all, maybe_value, one_row, one_value
 
 from mor.audit import Actor
 from mor.catalog.entering import LockedEntry
 from mor.catalog.records import PriceReading
 from mor.db.connect import Connection
 from mor.ids import MerchantId, ShopConnectionId
+from mor.merchants.store import lock_merchant
 from mor.money.amount import Money
 from mor.money.rounding import RoundingMode, divide
 
@@ -121,14 +123,27 @@ async def shop_prices_of(
 async def record_tax_setting(
     conn: Connection, connection_id: ShopConnectionId, include_tax: bool
 ) -> None:
-    """What the shop says now, under the connection's row lock."""
+    """What the shop says now, under the connection's row lock. A change takes the
+    merchant's too, as it bears on what may be sold."""
+    changed_of = await maybe_value(
+        conn,
+        """
+        SELECT merchant_id FROM shop_connection
+        WHERE id = %(connection)s
+          AND prices_include_tax IS DISTINCT FROM %(include_tax)s
+        """,
+        {"include_tax": include_tax, "connection": connection_id},
+        uuid.UUID,
+    )
+    if changed_of is None:
+        return
+    await lock_merchant(conn, MerchantId(changed_of))
     await conn.execute(
         """
         UPDATE shop_connection
         SET prices_include_tax = %(include_tax)s,
             tax_setting_number = tax_setting_number + 1
         WHERE id = %(connection)s
-          AND prices_include_tax IS DISTINCT FROM %(include_tax)s
         """,
         {"include_tax": include_tax, "connection": connection_id},
     )

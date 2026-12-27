@@ -29,10 +29,12 @@ from mor.ids import (
     CountryCode,
     GoodsCategory,
     HsCode,
+    MakerId,
     MerchantId,
     MerchantSku,
     QuoteId,
     SkuClassificationId,
+    StorefrontId,
     new_uuid7,
 )
 from mor.messaging.facts import CheckoutSessionCreatedV1, CheckoutSessionExpiryDueV1
@@ -57,11 +59,11 @@ async def create_session(
         INSERT INTO checkout_session
           (id, merchant_id, state, merchant_reference, return_url, cancel_url,
            after_payment, weight_g, length_mm, width_mm, height_mm, created_at,
-           expires_at, actor_kind, actor_id)
+           expires_at, actor_kind, actor_id, storefront_id)
         VALUES (%(session_id)s, %(merchant_id)s, 'open', %(merchant_reference)s,
             %(return_url)s, %(cancel_url)s, %(after_payment)s, %(weight_g)s,
             %(length_mm)s, %(width_mm)s, %(height_mm)s, %(now)s, %(expires_at)s,
-            %(kind)s, %(id)s)
+            %(kind)s, %(id)s, %(storefront_id)s)
         """,
         {
             "session_id": session_id,
@@ -78,6 +80,7 @@ async def create_session(
             "expires_at": expires_at,
             "kind": actor.kind.value,
             "id": actor.id,
+            "storefront_id": draft.storefront_id,
         },
     )
     for line_no, line in enumerate(draft.lines):
@@ -86,11 +89,12 @@ async def create_session(
             INSERT INTO checkout_session_line
               (session_id, line_no, name, quantity, unit_price_minor, currency,
                category, merchant_sku, customs_description, origin_country,
-               weight_g, merchant_hs_code, classification_id, hs_code)
+               weight_g, merchant_hs_code, classification_id, hs_code, maker_id)
             VALUES (%(session_id)s, %(line_no)s, %(name)s, %(quantity)s,
                 %(unit_price_minor)s, %(currency)s, %(category)s, %(merchant_sku)s,
                 %(customs_description)s, %(origin_country)s, %(weight_g)s,
-                %(merchant_hs_code)s, %(classification_id)s, %(hs_code)s)
+                %(merchant_hs_code)s, %(classification_id)s, %(hs_code)s,
+                %(maker_id)s)
             """,
             {
                 "session_id": session_id,
@@ -107,6 +111,7 @@ async def create_session(
                 "merchant_hs_code": line.customs.merchant_hs_code,
                 "classification_id": line.classification_id,
                 "hs_code": line.customs.hs_code,
+                "maker_id": line.maker_id,
             },
         )
     await append_fact(
@@ -137,6 +142,7 @@ async def create_session(
         return_url=draft.return_url,
         cancel_url=draft.cancel_url,
         after_payment=draft.after_payment,
+        storefront_id=draft.storefront_id,
         created_at=now,
         expires_at=expires_at,
         address_id=None,
@@ -161,6 +167,7 @@ class _SessionRow:
     expires_at: datetime
     address_id: CheckoutAddressId | None
     quote_id: QuoteId | None
+    storefront_id: StorefrontId | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -177,6 +184,7 @@ class _LineRow:
     merchant_hs_code: HsCode | None
     classification_id: SkuClassificationId
     hs_code: HsCode
+    maker_id: MakerId | None
 
 
 async def _session(conn: Connection, row: _SessionRow | None) -> CheckoutSession | None:
@@ -187,7 +195,7 @@ async def _session(conn: Connection, row: _SessionRow | None) -> CheckoutSession
             """
             SELECT name, quantity, unit_price_minor, currency, category,
                    merchant_sku, customs_description, origin_country, weight_g,
-                   merchant_hs_code, classification_id, hs_code
+                   merchant_hs_code, classification_id, hs_code, maker_id
             FROM checkout_session_line WHERE session_id = %(id)s ORDER BY line_no
             """,
             {"id": row.id},
@@ -210,6 +218,7 @@ async def _session(conn: Connection, row: _SessionRow | None) -> CheckoutSession
                     merchant_hs_code=line.merchant_hs_code,
                 ),
                 classification_id=line.classification_id,
+                maker_id=line.maker_id,
             )
         )
     return CheckoutSession(
@@ -227,6 +236,7 @@ async def _session(conn: Connection, row: _SessionRow | None) -> CheckoutSession
         return_url=row.return_url,
         cancel_url=row.cancel_url,
         after_payment=row.after_payment,
+        storefront_id=row.storefront_id,
         created_at=row.created_at,
         expires_at=row.expires_at,
         address_id=row.address_id,
@@ -237,7 +247,7 @@ async def _session(conn: Connection, row: _SessionRow | None) -> CheckoutSession
 _SESSION_COLUMNS = """
 id, merchant_id, state, merchant_reference, return_url, cancel_url,
 after_payment, weight_g, length_mm, width_mm, height_mm, created_at,
-expires_at, address_id, quote_id
+expires_at, address_id, quote_id, storefront_id
 """
 
 

@@ -78,6 +78,7 @@ def _line(classification_id: SkuClassificationId, hs_code: HsCode) -> SoldLine:
             merchant_hs_code=None,
         ),
         classification_id=classification_id,
+        maker_id=None,
     )
 
 
@@ -146,6 +147,7 @@ async def _with_setup(
                 return_url="https://shop.example/thanks",
                 cancel_url="https://shop.example/cart",
                 after_payment=AfterPayment.OUR_PAGE,
+                storefront_id=None,
             ),
             ACTOR,
             NOW,

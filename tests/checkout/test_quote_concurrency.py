@@ -124,6 +124,7 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                 classification_id=await classify(
                     conn, seller.id, sku, hs_code, ACTOR, NOW, rng
                 ),
+                maker_id=None,
             )
             for _ in range(2):
                 session = await create_session(
@@ -136,6 +137,7 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                         return_url="https://s/t",
                         cancel_url="https://s/c",
                         after_payment=AfterPayment.OUR_PAGE,
+                        storefront_id=None,
                     ),
                     ACTOR,
                     NOW,

@@ -324,6 +324,8 @@ def _need_text(need: Need) -> str:
             return "who makes it"
         case Need.PRICE_READING:
             return "how to read its price"
+        case Need.INSTALLED:
+            return "our app in its shop"
         case Need.ACTIVE:
             return "to be active in your shop"
         case Need.STOCK:
@@ -349,6 +351,7 @@ def _is_ours(need: Need) -> bool:
             | Need.UNIQUE_SKU
             | Need.MAKER
             | Need.PRICE_READING
+            | Need.INSTALLED
             | Need.ACTIVE
             | Need.STOCK
         ):

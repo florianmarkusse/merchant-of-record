@@ -138,7 +138,8 @@ class BuyerView:
     now: datetime
     attempt: Attempt | None  # the newest payment attempt
     methods: tuple[PaymentMethod, ...]  # what routing offers; none: no route
-    takes_payments: bool  # the merchant's KYB is approved
+    # The merchant's KYB is approved, and the storefront it started in is open.
+    takes_payments: bool
     status: str  # what the waiting script compares (`buyer.status_text`)
     # The PSP's card form for the newest attempt's action, if it has one
     # (docs/design-payments.md §4, card fields).

@@ -46,6 +46,7 @@ from mor.shops.records import (
     ShopAccess,
 )
 from mor.shops.redactions import end_redactions, redacted_since
+from mor.storefront.store import shop_came, shop_left
 
 
 # A token is renewed so long before its end, or halfway if it lasts too short.
@@ -364,6 +365,7 @@ async def connect_shop(
     )
     await end_redactions(conn, app_id, shop_domain, RedactionEnd.STILL_INSTALLED, now)
     await _schedule_renewal(conn, connection_id, 1, granted.lasts, actor, now, rng)
+    await shop_came(conn, merchant_id, shop_domain, actor, now, rng)
     return connection_id
 
 
@@ -412,6 +414,9 @@ async def store_access(
         case ConnectionState.CONNECTED:
             pass
         case ConnectionState.NEEDS_RECONNECT | ConnectionState.UNINSTALLED:
+            await shop_came(
+                conn, connection.merchant_id, connection.shop_domain, actor, now, rng
+            )
             await _record_change(
                 conn, connection.id, ConnectionState.CONNECTED, actor, now
             )
@@ -450,6 +455,7 @@ async def end_access(
     )
     await _record_change(conn, connection.id, ended, actor, now)
     if ended == ConnectionState.UNINSTALLED:
+        await shop_left(conn, connection.merchant_id, actor, now)
         await append_fact(
             conn, ShopUninstalledV1(shop_connection_id=connection.id), actor, now, rng
         )

@@ -29,6 +29,7 @@ from mor.ids import (
     CarrierInboxId,
     CarrierInvoiceInboxId,
     CarrierInvoiceLineId,
+    CartId,
     CatalogRunId,
     CheckoutAddressId,
     CheckoutSessionId,
@@ -101,6 +102,7 @@ class AggregateType(StrEnum):
     SHOP_CONNECTION = "shop_connection"
     PRODUCT = "product"
     CATALOG_RUN = "catalog_run"
+    CART = "cart"
     DISPUTE = "dispute"
     MERCHANT = "merchant"
     RAIL_ACCOUNT = "rail_account"
@@ -206,6 +208,7 @@ class MessageType(StrEnum):
     SHOP_STOCK_UNMATCHED = "shop_stock_unmatched"
     CATALOG_PAGE_DUE = "catalog_page_due"
     CATALOG_RUN_DUE = "catalog_run_due"
+    CART_EXPIRY_DUE = "cart_expiry_due"
     PSP_DISPUTES_DUE = "psp_disputes_due"
     DISPUTE_EVENT_RECEIVED = "dispute_event_received"
     DISPUTE_EVENTS_WANTED = "dispute_events_wanted"
@@ -228,6 +231,7 @@ class MessageType(StrEnum):
 
 type AggregateId = (
     ProbeId
+    | CartId
     | DutyLookupId
     | ShippingPriceLookupId
     | CheckoutSessionId
@@ -419,6 +423,15 @@ class CheckoutSessionExpiryDueV1(
     schema_version: ClassVar[int] = 1
 
     checkout_session_id: CheckoutSessionId
+
+
+class CartExpiryDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Delivered when the cart's time is over, unless it changed since."""
+
+    message_type: ClassVar[MessageType] = MessageType.CART_EXPIRY_DUE
+    schema_version: ClassVar[int] = 1
+
+    cart_id: CartId
 
 
 class CheckoutSessionExpiredV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -1611,6 +1624,7 @@ type Fact = (
     | PayoutPollDueV1
     | RailInboxStoredV1
     | RailEventReceivedV1
+    | CartExpiryDueV1
 )
 
 
@@ -1789,6 +1803,8 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | MerchantPayoutWithdrawnV1(merchant_id=merchant_id)
         ):
             return Aggregate(AggregateType.MERCHANT, merchant_id)
+        case CartExpiryDueV1(cart_id=cart_id):
+            return Aggregate(AggregateType.CART, cart_id)
 
 
 def decode(
@@ -2039,6 +2055,8 @@ def decode(
             decoded = decode_payload(payload, RailInboxStoredV1)
         case MessageType.RAIL_EVENT_RECEIVED:
             decoded = decode_payload(payload, RailEventReceivedV1)
+        case MessageType.CART_EXPIRY_DUE:
+            decoded = decode_payload(payload, CartExpiryDueV1)
     if isinstance(decoded, str):
         return UndecodableFact(
             message_type=message_type,

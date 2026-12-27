@@ -393,6 +393,7 @@ def sold_lines(
                     merchant_hs_code=customs.hs_code,
                 ),
                 classification_id=classification.id,
+                maker_id=None,
             )
         )
     return tuple(sold)
@@ -422,6 +423,7 @@ def session_draft(
         return_url=request.return_url,
         cancel_url=request.cancel_url,
         after_payment=AfterPayment(request.after_payment),
+        storefront_id=None,
     )
 
 

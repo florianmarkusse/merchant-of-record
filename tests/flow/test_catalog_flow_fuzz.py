@@ -5,21 +5,22 @@ The run draws in which of its three ways the platform gives tokens. It starts wi
 connected shops of one merchant, or of two, that have products not read yet. Actions:
 the merchant changes, deletes or sells a product, with the webhook sent once, twice,
 badly signed or held back; it removes our app, asks for its data to be deleted or not,
-and installs it again, and changes
-products in between, which tells us nothing; it says now and then that its prices
-include tax, or no longer, enters what our app asks and says how to read its prices, on
-a form it was shown now or before; staff classify a product on what they saw
-now or some steps ago, and ask for a comparison; a call fails, loses its answer, is
-refused or comes too often; webhooks come late, the newest first; run a delivery, crash
-around a read or in a local step, let one meet its fact again; the clock moves, now and
-then to the next night. While a read waits for its answer, the merchant changes the
-same product, removes our app, asks for its deletion too, or the worker runs.
+and installs it again, and changes products in between, which tells us nothing; it says
+now and then that its prices include tax, or no longer, enters what our app asks and
+says how to read its prices, on a form it was shown now or before; staff classify a
+product on what they saw now or some steps ago, and ask for a comparison; a call fails,
+loses its answer, is refused or comes too often; webhooks come late, the newest first;
+run a delivery, crash around a read or in a local step, let one meet its fact again; the
+clock moves, now and then to the next night. While a read waits for its answer, the
+merchant changes the same product, removes our app, asks for its deletion too, or the
+worker runs. Its storefront goes live or pauses, and a buyer fills a cart there, starts
+a checkout from it and pays, then or some steps later.
 
-After every action: the rules of `catalog_checks.py`. Whenever a shop told us all and
-nothing is left to do, what we hold is what it has. After draining with faults off: it
-is so for every shop that has our app, its tax setting too, once a night has passed,
-whatever got lost. Of
-a shop we deleted nothing is left, and what its merchant entered goes with its last.
+After every action: the rules of `catalog_checks.py` and `storefront_checks.py`.
+Whenever a shop told us all and nothing is left to do, what we hold is what it has.
+After draining with faults off: it is so for every shop that has our app, its tax
+setting too, once a night has passed, whatever got lost. Of a shop we deleted nothing is
+left, and what its merchant entered goes with its last.
 """
 
 import asyncio
@@ -48,6 +49,7 @@ from mor.catalog.classifying import ChangedSince, Classified
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.shop import FLAVOURS, Flavour
 from mor.ids import (
+    CartId,
     HsCode,
     MerchantId,
     MerchantSku,
@@ -106,6 +108,23 @@ from tests.flow.payment_checks import (
     meet_again,
 )
 from tests.flow.run_rng import run_rngs
+from tests.flow.storefront_actions import (
+    MOVES,
+    STOREFRONT_MILESTONES,
+    Move,
+    check_out,
+    fill_a_cart,
+    merchants_selling,
+    move_storefront,
+    open_for_business,
+    pay_for,
+    quoted_sessions,
+)
+from tests.flow.storefront_checks import (
+    check_carts_end,
+    check_storefronts,
+    storefronts_reached,
+)
 from tests.helpers import (
     ENV,
     KEYS,
@@ -210,6 +229,9 @@ MILESTONES = (
     "an answer went with its shop",
     "crash in shop_redact",
     "met again: shop_redact",
+    *STOREFRONT_MILESTONES,
+    "a sold maker outlived its shop",
+    "a cart ended",
 )
 TALLY: Counter[str] = Counter()
 
@@ -251,6 +273,7 @@ class CatalogFlow(RuleBasedStateMachine):
         self.product_during = PRODUCTS[0]
         self.open_page: _Page | None = None
         self.open_form: Form | None = None
+        self.open_cart: CartId | None = None
         self.answered: set[ShopConnectionId] = set()  # who said how to read its prices
         self.install_asked: dict[str, int] = {}  # `check_redactions`
         self.entered: set[MerchantId] = set()  # who has what it entered in our app
@@ -305,6 +328,8 @@ class CatalogFlow(RuleBasedStateMachine):
             for merchant_id in await merchant_ids(self.worker):
                 await enter(self.worker, merchant_id, self.clock[0], rng)
                 self.entered.add(merchant_id)
+            sellers = sorted(await merchant_ids(self.worker))
+            await open_for_business(self.worker, sellers, self.clock[0], rng)
             if ran:
                 await catch_up(self.worker, self.wired.http, self.clock[0], rng)
 
@@ -636,6 +661,90 @@ class CatalogFlow(RuleBasedStateMachine):
 
         self.run(step())
 
+    # --- the storefront and its buyers -----------------------------------
+
+    @rule(shop=strategies.sampled_from(SHOPS), move=strategies.sampled_from(MOVES))
+    def a_merchant_opens_or_pauses_its_storefront(
+        self, shop: ShopDomain, move: Move
+    ) -> None:
+        self.run(self._move_storefront(shop, move))
+
+    @rule(picks=run_rngs())
+    def a_buyer_fills_a_cart(self, picks: random.Random) -> None:
+        async def step() -> None:
+            seller = picks.choice(await merchants_selling(self.worker))
+            now = self.clock[0]
+            self.open_cart = await fill_a_cart(
+                self.worker, seller, picks, now, self.rng
+            )
+
+        self.run(step())
+
+    @precondition(lambda self: self.open_cart is not None)
+    @rule()
+    def a_buyer_checks_out(self) -> None:
+        cart_id = self.open_cart
+        assert cart_id is not None
+        self.met.add(self.run(check_out(self.worker, cart_id, self.clock[0], self.rng)))
+
+    @rule(picks=run_rngs())
+    def a_buyer_pays(self, picks: random.Random) -> None:
+        self.run(self._pay(picks))
+
+    @rule(
+        shop=strategies.sampled_from(SHOPS),
+        picks=run_rngs(),
+        then=strategies.sampled_from(
+            (
+                "nothing",
+                "every shop leaves",
+                "every shop is deleted",
+                "every shop is deleted",
+                "it alone leaves",
+                "it pauses",
+                "it changes",
+                "it sells",
+            )
+        ),
+        before_checkout=strategies.booleans(),
+    )
+    def a_shop_sells_abroad(
+        self, shop: ShopDomain, picks: random.Random, then: str, before_checkout: bool
+    ) -> None:
+        """Walked whole: all it has is classified, it goes live, a buyer fills a cart
+        and pays, and something happens on the way."""
+
+        async def step() -> None:
+            await self._install(shop)
+            await self._open(shop)
+            await self._compare_with(shop, taxed=False)
+            sku = MerchantSku(f"ABROAD-{shop}")  # that nothing else has
+            await self._put_one_size(shop, PRODUCTS[0], sku, picks)
+            for product_id in await known_products(self.worker):
+                shown = await shown_now(self.worker, product_id)
+                assert shown is not None, product_id
+                await self._classify(_Page(product_id, shown), CODES[0])
+            await self._move_storefront(shop, "go live")
+            cart_id: CartId | None = None
+            for connection in await connections(self.worker):
+                if connection.shop_domain == shop:
+                    seller, now = connection.merchant_id, self.clock[0]
+                    cart_id = await fill_a_cart(
+                        self.worker, seller, picks, now, self.rng
+                    )
+            if before_checkout:
+                await self._happens(shop, then, picks)
+            if cart_id is not None:
+                self.met.add(
+                    await check_out(self.worker, cart_id, self.clock[0], self.rng)
+                )
+            if not before_checkout:
+                await self._happens(shop, then, picks)
+            self.met |= await storefronts_reached(self.worker)
+            await self._pay(picks)
+
+        self.run(step())
+
     # --- staff -----------------------------------------------------------
 
     @rule(picks=run_rngs())
@@ -822,6 +931,7 @@ class CatalogFlow(RuleBasedStateMachine):
         await check_connections(self.worker)
         await check_catalog(self.worker)
         await check_forgotten(self.worker)
+        await check_storefronts(self.worker)
         await check_redactions(self.worker, self.install_asked, all_ended=False)
         entered = await still_entered(self.worker, self.entered)
         if entered != self.entered:
@@ -877,6 +987,46 @@ class CatalogFlow(RuleBasedStateMachine):
             self.answered.add(form.connection_id)
         if ended == "entered" and form.what == "defaults":
             self.entered.add(form.merchant_id)
+
+    async def _move_storefront(self, shop: ShopDomain, move: Move) -> None:
+        for connection in await connections(self.worker):
+            if connection.shop_domain == shop:
+                self.met.add(
+                    await move_storefront(
+                        self.worker, connection.id, move, self.clock[0]
+                    )
+                )
+
+    async def _pay(self, picks: random.Random) -> None:
+        sessions = await quoted_sessions(self.worker)
+        if sessions:
+            session_id = picks.choice(sessions)
+            self.met.add(
+                await pay_for(self.worker, session_id, self.clock[0], self.rng)
+            )
+
+    async def _happens(self, shop: ShopDomain, what: str, picks: random.Random) -> None:
+        match what:
+            case "nothing":
+                return
+            case "it alone leaves":  # of a merchant with another, in some runs
+                await self._uninstall(shop, "once")
+            case "every shop leaves" | "every shop is deleted":
+                for each in SHOPS:
+                    if self.shops[each].installed:
+                        await self._uninstall(each, "once")
+                    if what == "every shop is deleted":
+                        await self._redact(each)
+            case "it pauses":
+                await self._move_storefront(shop, "pause")
+            case "it changes":
+                await self._change(shop, PRODUCTS[0], picks, "once")
+            case "it sells":  # so that one is left
+                variant = ShopVariantId(f"{PRODUCTS[0]}-0")
+                await set_stock(self.world, variant, 1, "once", shop)
+            case _:
+                raise AssertionError(what)
+        await self._catch_up()
 
     async def _compare_with(self, shop: ShopDomain, *, taxed: bool) -> None:
         """The shop's setting is so, and read."""
@@ -1064,6 +1214,7 @@ class CatalogFlow(RuleBasedStateMachine):
                 await check_same_as_the_shop(self.worker, shop)
                 await check_tax_setting(self.worker, shop)
         await check_redactions(self.worker, self.install_asked, all_ended=True)
+        self.met |= await check_carts_end(self.worker, self.wired, self.clock, self.rng)
         await check_moments(self.worker, RUN_START, self.clock[0])
         if replay.tracing():
             replay.write_table_digests(await table_digests_async(self.worker))
@@ -1078,6 +1229,7 @@ class CatalogFlow(RuleBasedStateMachine):
     async def _reached(self) -> set[str]:
         reached = self.met | await reach.facts_sent(self.worker)
         reached |= await catalog_reached(self.worker)
+        reached |= await storefronts_reached(self.worker)
         return reached & set(MILESTONES)
 
 

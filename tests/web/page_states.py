@@ -193,6 +193,7 @@ async def _new_session(setup: Setup, hs_code: HsCode) -> Setup:
                 return_url="https://shop.example/thanks",
                 cancel_url="https://shop.example/cart",
                 after_payment=AfterPayment.OUR_PAGE,
+                storefront_id=None,
             ),
             ACTOR,
             now,

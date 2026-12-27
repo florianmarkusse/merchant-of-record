@@ -174,6 +174,8 @@ def _need_text(need: Need) -> str:
             return "the maker"
         case Need.PRICE_READING:
             return "how to read its price, which may include tax"
+        case Need.INSTALLED:
+            return "our app in its shop"
         case Need.ACTIVE:
             return "to be active in the shop"
         case Need.STOCK:

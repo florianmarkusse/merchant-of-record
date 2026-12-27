@@ -526,6 +526,7 @@ class QuoteFlow(RuleBasedStateMachine):
                         merchant_hs_code=None,
                     ),
                     classification_id=classification_id,
+                    maker_id=None,
                 )
                 session = await create_session(
                     conn,
@@ -537,6 +538,7 @@ class QuoteFlow(RuleBasedStateMachine):
                         return_url="https://shop.example/thanks",
                         cancel_url="https://shop.example/cart",
                         after_payment=AfterPayment.OUR_PAGE,
+                        storefront_id=None,
                     ),
                     ACTOR,
                     T0,

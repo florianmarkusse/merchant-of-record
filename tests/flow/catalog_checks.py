@@ -18,6 +18,7 @@ from mor.ids import (
     ShopProductId,
 )
 from mor.shops.records import CatalogRunState, ConnectionState
+from tests.flow.connecting_checks import unhandled_but_renewals
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -254,16 +255,7 @@ async def is_told_and_read(conn: Connection, shop: ShopDomain) -> bool:
         {"shop": shop},
         int,
     )
-    undone = await one_value(
-        conn,
-        """
-        SELECT count(*) FROM outbox_delivery d JOIN outbox o ON o.id = d.message_id
-        WHERE d.handled_at IS NULL
-          AND o.message_type NOT IN ('shop_access_due', 'catalog_run_due')
-        """,
-        {},
-        int,
-    )
+    undone = await unhandled_but_renewals(conn)
     return connected and waiting == 0 and undone == 0
 
 

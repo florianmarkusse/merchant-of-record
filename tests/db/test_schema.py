@@ -17,6 +17,7 @@ ALLOWED_BLOBS: Final = MappingProxyType[str, str](
         "api_idempotency.response": "cached raw HTTP response bytes for replay",
         "api_key.secret_sha256": "SHA-256 digest of the API key secret",
         "bank_inbox.body": "raw inbound bank payload bytes",
+        "cart.token_digest": "SHA-256 digest of the buyer's cart cookie",
         "carrier_inbox.body": "raw inbound carrier webhook bytes",
         "carrier_invoice_inbox.body": "raw uploaded carrier invoice file",
         "fake_vendor.carrier_shipment.commercial_invoice": "generated PDF bytes",

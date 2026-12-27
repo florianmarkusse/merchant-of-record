@@ -54,6 +54,7 @@ import mor.shops.forgetting
 import mor.shops.inbound
 import mor.shops.renewing
 import mor.shops.syncing
+import mor.storefront.carts
 from mor.checkout.sessions import lock_session
 from mor.config import Environment
 from mor.db.connect import Connection
@@ -67,6 +68,7 @@ from mor.messaging.facts import (
     CarrierInboxStoredV1,
     CarrierInvoiceInboxStoredV1,
     CarrierInvoiceLineReceivedV1,
+    CartExpiryDueV1,
     CatalogPageDueV1,
     CatalogRunDueV1,
     CheckoutSessionExpiryDueV1,
@@ -804,6 +806,9 @@ async def run_local(
             return await mor.payouts.inbound.apply_event(
                 conn, payout, rail_event, now, rng
             )
+        case ConsumerName.CART_EXPIRE:
+            cart_due = expect(fact, CartExpiryDueV1)
+            return await mor.storefront.carts.expire_cart(conn, cart_due, now, rng)
         case ConsumerName.CATALOG_RUN_START:
             # Locks the connection, which numbers its runs.
             if not isinstance(fact, ShopConnectedV1 | CatalogRunDueV1):

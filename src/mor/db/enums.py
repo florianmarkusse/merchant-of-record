@@ -138,6 +138,7 @@ from mor.shops.records import (
     ShopPlatform,
     TokenMode,
 )
+from mor.storefront.records import StorefrontState
 
 
 @dataclass(frozen=True)
@@ -274,6 +275,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("shipping_price_state", PriceState),
     DatabaseEnum("catalog_run_state", CatalogRunState),
     DatabaseEnum("shop_connection_state", ConnectionState),
+    DatabaseEnum("storefront_state", StorefrontState),
     DatabaseEnum("price_reading", PriceReading),
     DatabaseEnum("shop_platform", ShopPlatform),
     DatabaseEnum("shop_redaction_end", RedactionEnd),

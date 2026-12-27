@@ -100,6 +100,7 @@ SELLER = SellerFacts(
     codes={MerchantSku("DRESS-S"): CODE, MerchantSku("DRESS-M"): CODE},
     categories=(Category(APPAREL, "Apparel", (HsCode("62"),)),),
     shops={},
+    left=frozenset(),
     shared=frozenset(),
 )
 

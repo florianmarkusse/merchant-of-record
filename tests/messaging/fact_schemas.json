@@ -241,6 +241,25 @@
     },
     "$ref": "#/$defs/CarrierInvoiceLineReceivedV1"
   },
+  "cart_expiry_due/v1": {
+    "$defs": {
+      "CartExpiryDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "cart_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cart_id"
+        ],
+        "title": "CartExpiryDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/CartExpiryDueV1"
+  },
   "catalog_page_due/v1": {
     "$defs": {
       "CatalogPageDueV1": {

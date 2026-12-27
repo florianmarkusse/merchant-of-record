@@ -13,12 +13,20 @@ from mor.catalog.shop_prices import shop_prices_of
 from mor.catalog.store import products_of
 from mor.catalog.suggestions import Suggestion, suggestions_in_force
 from mor.db.connect import Connection
-from mor.ids import GoodsCategory, HsCode, MakerId, MerchantSku, ProductId
+from mor.ids import (
+    GoodsCategory,
+    HsCode,
+    MakerId,
+    MerchantSku,
+    ProductId,
+    ShopConnectionId,
+)
 from mor.markets.records import Category, MarketSet
 from mor.merchants.classifications import SkuClassification, classifications_in_force
 from mor.merchants.records import Merchant
 from mor.merchants.ship_from import ship_from_in_force
 from mor.shops.comparing import ComparedShop, compared_shops
+from mor.shops.records import ConnectionState
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -53,6 +61,10 @@ async def read_seller_catalog(
     ship_from = await ship_from_in_force(conn, seller.id)
     given_twice = skus_given_twice(products)
     shops = await compared_shops(conn, seller.id)
+    left: set[ShopConnectionId] = set()
+    for shop in shops:
+        if shop.state == ConnectionState.UNINSTALLED:
+            left.add(shop.connection_id)
     return SellerCatalog(
         seller=seller,
         facts=SellerFacts(
@@ -64,6 +76,7 @@ async def read_seller_catalog(
             categories=categories,
             # After the products and the shops, so that it has each one of theirs.
             shops=await shop_prices_of(conn, seller.id),
+            left=left,
             shared=given_twice.keys(),
         ),
         products=products,

@@ -42,6 +42,7 @@ class Need(StrEnum):
     CLASSIFICATION = "classification"
     MAKER = "maker"
     PRICE_READING = "price_reading"  # the shop's prices include tax, or may
+    INSTALLED = "installed"  # our app, in its shop
     ACTIVE = "active"
     STOCK = "stock"
 
@@ -57,6 +58,7 @@ class SellerFacts:
     codes: Mapping[MerchantSku, HsCode]  # ours, in force
     categories: tuple[Category, ...]  # of the market data in force
     shops: Mapping[ShopConnectionId, ShopPrices]  # how each one's prices are read
+    left: Set[ShopConnectionId]  # the shops that removed our app
     shared: Set[MerchantSku]  # on more than one variant (`skus_given_twice`)
 
 
@@ -191,6 +193,8 @@ def needs_of(
         needs.append(Need.MAKER)
     if merchant_price(seller, product, variant) is None:
         needs.append(Need.PRICE_READING)
+    if product.connection_id in seller.left:
+        needs.append(Need.INSTALLED)
     match product.details.state:
         case ProductState.ACTIVE:
             pass

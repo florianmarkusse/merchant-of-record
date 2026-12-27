@@ -230,14 +230,17 @@ async def webhooks_waiting(conn: Connection, shop: ShopDomain) -> int:
 
 
 async def unhandled_but_renewals(conn: Connection) -> int:
-    """Deliveries left beside the renewals and the next night's comparison, which
-    always wait for their moment."""
+    """Deliveries left beside the renewals, the next night's comparison, and the ends of
+    checkouts and carts, which always wait for their moment."""
     return await one_value(
         conn,
         """
         SELECT count(*) FROM outbox_delivery d JOIN outbox o ON o.id = d.message_id
         WHERE d.handled_at IS NULL
-          AND o.message_type NOT IN ('shop_access_due', 'catalog_run_due')
+          AND o.message_type NOT IN (
+            'shop_access_due', 'catalog_run_due', 'checkout_session_expiry_due',
+            'cart_expiry_due'
+          )
         """,
         {},
         int,

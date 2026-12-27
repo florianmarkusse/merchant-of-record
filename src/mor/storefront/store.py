@@ -1,0 +1,196 @@
+"""Storefronts and their states (docs/design-storefront.md §3, §6). Whoever changes a
+state holds the merchant's row lock, so paying and starting a checkout, which take it
+shared, see a storefront that stands still. Never commits.
+
+    preview ─▶ live ⇄ paused; each ─▶ closed (the merchant's last shop uninstalled)
+    closed ─▶ preview (a shop installed our app again)
+"""
+
+import base64
+import random
+from datetime import datetime
+
+from postgresql_kit.rows import fetch_one, has_row, one_value
+
+from mor.audit import Actor
+from mor.db.connect import Connection
+from mor.ids import (
+    MerchantId,
+    ShopDomain,
+    StorefrontId,
+    StorefrontSlug,
+    new_uuid7,
+)
+from mor.merchants.store import lock_merchant, read_merchant
+from mor.storefront.records import Storefront, StorefrontState
+from mor.storefront.slugs import numbered, slug_from
+
+
+_COLUMNS = "id, merchant_id, slug, state, preview_token, marketplace_listed"
+
+
+async def storefront_of(conn: Connection, merchant_id: MerchantId) -> Storefront | None:
+    """None for a merchant that never had a shop."""
+    return await fetch_one(
+        conn,
+        f"SELECT {_COLUMNS} FROM storefront WHERE merchant_id = %(merchant)s",
+        {"merchant": merchant_id},
+        Storefront,
+    )
+
+
+async def storefront_by_id(conn: Connection, storefront_id: StorefrontId) -> Storefront:
+    found = await fetch_one(
+        conn,
+        f"SELECT {_COLUMNS} FROM storefront WHERE id = %(id)s",
+        {"id": storefront_id},
+        Storefront,
+    )
+    assert found is not None, "a foreign key names it, and none is ever removed"
+    return found
+
+
+async def _record_change(
+    conn: Connection,
+    storefront_id: StorefrontId,
+    state: StorefrontState,
+    actor: Actor,
+    now: datetime,
+) -> None:
+    """Under the merchant's lock, which gives the number."""
+    number = await one_value(
+        conn,
+        "SELECT coalesce(max(number), 0) + 1 AS number FROM storefront_change"
+        " WHERE storefront_id = %(storefront)s",
+        {"storefront": storefront_id},
+        int,
+    )
+    await conn.execute(
+        """
+        INSERT INTO storefront_change
+          (storefront_id, number, state, changed_at, actor_kind, actor_id)
+        VALUES (%(storefront)s, %(number)s, %(state)s, %(now)s, %(actor_kind)s,
+                %(actor_id)s)
+        """,
+        {
+            "storefront": storefront_id,
+            "number": number,
+            "state": state,
+            "now": now,
+            "actor_kind": actor.kind,
+            "actor_id": actor.id,
+        },
+    )
+
+
+async def move(
+    conn: Connection,
+    storefront: Storefront,
+    state: StorefrontState,
+    actor: Actor,
+    now: datetime,
+) -> None:
+    """Under the merchant's lock, which `storefront` was read under."""
+    await conn.execute(
+        "UPDATE storefront SET state = %(state)s WHERE id = %(id)s",
+        {"state": state, "id": storefront.id},
+    )
+    await _record_change(conn, storefront.id, state, actor, now)
+
+
+async def _insert(
+    conn: Connection,
+    merchant_id: MerchantId,
+    slug: StorefrontSlug,
+    now: datetime,
+    rng: random.Random,
+) -> StorefrontId:
+    """Under the first of the slug's numbers that nobody has."""
+    storefront_id = StorefrontId(new_uuid7(now, rng))
+    token = base64.urlsafe_b64encode(rng.randbytes(32)).decode().rstrip("=")
+    number = 1
+    while True:
+        made = await has_row(
+            conn,
+            """
+            INSERT INTO storefront
+              (id, merchant_id, slug, state, preview_token, marketplace_listed,
+               created_at)
+            VALUES (%(id)s, %(merchant)s, %(slug)s, %(state)s, %(token)s, false,
+                    %(now)s)
+            ON CONFLICT (slug) DO NOTHING
+            RETURNING id
+            """,
+            {
+                "id": storefront_id,
+                "merchant": merchant_id,
+                "slug": numbered(slug, number),
+                "state": StorefrontState.PREVIEW,
+                "token": token,
+                "now": now,
+            },
+        )
+        if made:
+            return storefront_id
+        number += 1
+
+
+async def shop_came(
+    conn: Connection,
+    merchant_id: MerchantId,
+    shop_domain: ShopDomain,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """A shop of the merchant connected, for the first time or after it had left: its
+    storefront is there, and open to be made live again if it was closed. After the
+    connection's row lock."""
+    known = await lock_merchant(conn, merchant_id)
+    assert known, "the connection's foreign key"
+    storefront = await storefront_of(conn, merchant_id)
+    if storefront is None:
+        seller = await read_merchant(conn, merchant_id)
+        assert seller is not None
+        slug = slug_from(seller.display_name, shop_domain)
+        storefront_id = await _insert(conn, merchant_id, slug, now, rng)
+        await _record_change(conn, storefront_id, StorefrontState.PREVIEW, actor, now)
+    elif storefront.state == StorefrontState.CLOSED:
+        await move(conn, storefront, StorefrontState.PREVIEW, actor, now)
+
+
+async def shop_left(
+    conn: Connection, merchant_id: MerchantId, actor: Actor, now: datetime
+) -> None:
+    """A shop of the merchant uninstalled our app, which the caller wrote: with its last
+    one the storefront closes. After the connection's row lock. The merchant's is taken
+    whichever shop it is: of two that leave at once the second sees the first, and who
+    starts a checkout holds it shared and so sees none of them leave."""
+    known = await lock_merchant(conn, merchant_id)
+    assert known, "the connection's foreign key"
+    has_shop = await has_row(
+        conn,
+        """
+        SELECT 1 FROM shop_connection
+        WHERE merchant_id = %(merchant)s AND state <> 'uninstalled'
+        """,
+        {"merchant": merchant_id},
+    )
+    if has_shop:
+        return
+    storefront = await storefront_of(conn, merchant_id)
+    assert storefront is not None, "made with the merchant's first shop"
+    if storefront.state != StorefrontState.CLOSED:
+        await move(conn, storefront, StorefrontState.CLOSED, actor, now)
+
+
+async def may_be_paid(conn: Connection, storefront_id: StorefrontId) -> bool:
+    """Whether a checkout started there can still be paid. The pay step asks it under
+    the merchant's lock, shared; a page asks it only to show it."""
+    storefront = await storefront_by_id(conn, storefront_id)
+    match storefront.state:
+        case StorefrontState.LIVE | StorefrontState.PAUSED:
+            return True
+        # In preview again: it closed since the checkout started.
+        case StorefrontState.CLOSED | StorefrontState.PREVIEW:
+            return False

@@ -42,11 +42,13 @@ class _Entered:
     makers: int
     boxes: int
     codes: int
+    in_force: int
 
 
 async def check_forgotten(conn: Connection) -> None:
-    """In any snapshot. A webhook that is not read yet may still have its body. Nothing
-    in these runs is sold, so no maker or code of a SKU has a reason to stay."""
+    """In any snapshot. A webhook that is not read yet may still have its body. The
+    maker and the code that a checkout's line names stay, and a row says of the code
+    that it holds no longer."""
     left = await fetch_all(
         conn,
         """
@@ -102,11 +104,27 @@ async def check_forgotten(conn: Connection) -> None:
            WHERE e.merchant_id = m.id) AS defaults,
           (SELECT count(*) FROM product_type_weight e
            WHERE e.merchant_id = m.id) AS weights,
-          (SELECT count(*) FROM maker e WHERE e.merchant_id = m.id) AS makers,
+          (SELECT count(*) FROM maker e WHERE e.merchant_id = m.id
+             AND NOT EXISTS (SELECT 1 FROM checkout_session_line l
+                             WHERE l.maker_id = e.id)) AS makers,
           (SELECT count(*) FROM merchant_box_set e
            WHERE e.merchant_id = m.id) AS boxes,
           (SELECT count(*) FROM sku_classification e
-           WHERE e.merchant_id = m.id) AS codes
+           WHERE e.merchant_id = m.id
+             AND NOT EXISTS (SELECT 1 FROM checkout_session_line l
+                             WHERE l.classification_id = e.id)
+             AND NOT (e.hs_code IS NULL AND EXISTS (
+               SELECT 1 FROM checkout_session_line l
+               JOIN sku_classification s ON s.id = l.classification_id
+               WHERE s.merchant_id = e.merchant_id
+                 AND s.merchant_sku = e.merchant_sku
+             ))) AS codes,
+          (SELECT count(*) FROM sku_classification e
+           WHERE e.merchant_id = m.id AND e.hs_code IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM sku_classification n
+                             WHERE n.merchant_id = e.merchant_id
+                               AND n.merchant_sku = e.merchant_sku
+                               AND n.number > e.number)) AS in_force
         FROM merchant m
         WHERE EXISTS (SELECT 1 FROM shop_connection c WHERE c.merchant_id = m.id)
           AND NOT EXISTS (
@@ -125,8 +143,9 @@ async def check_forgotten(conn: Connection) -> None:
             left_over.makers,
             left_over.boxes,
             left_over.codes,
+            left_over.in_force,
         )
-        assert kept == (0, 0, 0, 0, 0), left_over
+        assert kept == (0, 0, 0, 0, 0, 0), left_over
 
 
 async def still_entered(

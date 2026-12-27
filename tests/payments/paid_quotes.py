@@ -93,6 +93,7 @@ def paid_quotes(draw: strategies.DrawFn) -> PaidQuote:
                 ),
                 # Pure: no row stands behind it.
                 classification_id=SkuClassificationId(uuid.UUID(int=1)),
+                maker_id=None,
             )
         )
         goods.append(

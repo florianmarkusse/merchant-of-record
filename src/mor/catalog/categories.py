@@ -8,9 +8,10 @@ from datetime import datetime
 from postgresql_kit.rows import fetch_all, maybe_value
 
 from mor.audit import Actor
-from mor.catalog.store import lock_product
+from mor.catalog.store import lock_product, merchant_of_product
 from mor.db.connect import Connection
 from mor.ids import ActorId, GoodsCategory, MerchantId, ProductId
+from mor.merchants.store import lock_merchant
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -36,7 +37,12 @@ async def choose_category(
     now: datetime,
 ) -> ChosenSince | None:
     """`seen`: the number in force when the person looked, 0 for none. Decided under
-    the product's lock. The caller knows the category is one of ours."""
+    the merchant's lock, as it bears on what may be sold, and then the product's. The
+    caller knows the category is one of ours."""
+    merchant_id = await merchant_of_product(conn, product_id)
+    if merchant_id is None:
+        return ChosenSince()  # its shop removed it since the caller read it
+    await lock_merchant(conn, merchant_id)
     known = await lock_product(conn, product_id)
     if not known:
         return ChosenSince()  # deleted with its shop since the caller read it

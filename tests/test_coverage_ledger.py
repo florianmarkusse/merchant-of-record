@@ -145,6 +145,8 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "shops/syncing.py::complete_read": "flow/test_catalog_flow_fuzz.py",
         "shops/syncing.py::doubt_product": "flow/test_catalog_flow_fuzz.py",
         "shops/syncing.py::doubt_refused_access": "flow/test_catalog_flow_fuzz.py",
+        "storefront/carts.py::open_cart": "flow/test_catalog_flow_fuzz.py",
+        "storefront/carts.py::expire_cart": "flow/test_catalog_flow_fuzz.py",
         "shops/inbound.py::store_inbox": "flow/test_connecting_flow_fuzz.py",
         "shops/inbound.py::_doubt": "flow/test_connecting_flow_fuzz.py",
         "shops/inbound.py::_ask_redaction": "flow/test_connecting_flow_fuzz.py",

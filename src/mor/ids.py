@@ -71,6 +71,11 @@ ShopConnectionId = NewType("ShopConnectionId", uuid.UUID)
 ShopInboxId = NewType("ShopInboxId", uuid.UUID)
 CatalogRunId = NewType("CatalogRunId", uuid.UUID)
 
+# Storefronts
+StorefrontId = NewType("StorefrontId", uuid.UUID)
+CartId = NewType("CartId", uuid.UUID)
+StorefrontSlug = NewType("StorefrontSlug", str)  # its name in its address
+
 # Market data
 MarketLoadId = NewType("MarketLoadId", uuid.UUID)
 

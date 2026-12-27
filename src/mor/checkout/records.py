@@ -13,10 +13,12 @@ from mor.ids import (
     CountryCode,
     GoodsCategory,
     HsCode,
+    MakerId,
     MerchantId,
     MerchantSku,
     QuoteId,
     SkuClassificationId,
+    StorefrontId,
 )
 from mor.money.amount import Money
 
@@ -85,6 +87,7 @@ class SoldLine:
     merchant_sku: MerchantSku
     customs: Customs
     classification_id: SkuClassificationId  # gave `customs.hs_code`
+    maker_id: MakerId | None  # None: a line of the API, which names none
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -95,6 +98,7 @@ class SessionDraft:
     return_url: str
     cancel_url: str
     after_payment: AfterPayment
+    storefront_id: StorefrontId | None  # None: of the API
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -108,6 +112,7 @@ class CheckoutSession:
     return_url: str
     cancel_url: str
     after_payment: AfterPayment
+    storefront_id: StorefrontId | None
     created_at: datetime
     expires_at: datetime
     address_id: CheckoutAddressId | None  # the newest address given

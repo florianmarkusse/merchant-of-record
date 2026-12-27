@@ -65,6 +65,7 @@ class ConsumerName(StrEnum):
     RAIL_TRANSFER_POLL = "rail_transfer_poll"
     RAIL_INBOX_DECODE = "rail_inbox_decode"
     RAIL_EVENT_APPLY = "rail_event_apply"
+    CART_EXPIRE = "cart_expire"
     PSP_DISPUTE_LIST = "psp_dispute_list"
     PSP_DISPUTE_POLL = "psp_dispute_poll"
     DISPUTE_EVENT_APPLY = "dispute_event_apply"
@@ -116,6 +117,7 @@ type LocalConsumer = Literal[
     ConsumerName.MERCHANT_PAYOUT_RUN,
     ConsumerName.RAIL_INBOX_DECODE,
     ConsumerName.RAIL_EVENT_APPLY,
+    ConsumerName.CART_EXPIRE,
 ]
 type EffectConsumer = Literal[
     ConsumerName.DUTY_RATE_ASK,
@@ -367,6 +369,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.RAIL_EVENT_APPLY,)
         case MessageType.CATALOG_RUN_DUE:
             return (ConsumerName.CATALOG_RUN_START,)
+        case MessageType.CART_EXPIRY_DUE:
+            return (ConsumerName.CART_EXPIRE,)
         case (
             MessageType.DUTY_RATE_DISAGREED
             # Records for now; payments (slice 5) and merchant webhooks
@@ -461,6 +465,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.MERCHANT_PAYOUT_RUN
             | ConsumerName.RAIL_INBOX_DECODE
             | ConsumerName.RAIL_EVENT_APPLY
+            | ConsumerName.CART_EXPIRE
         ):
             return Local(consumer)
         case (

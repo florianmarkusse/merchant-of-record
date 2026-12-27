@@ -5,7 +5,6 @@ import random
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import timedelta
 from typing import LiteralString
 
 import psycopg
@@ -32,6 +31,8 @@ from mor.catalog.defaults import (
     set_type_weight,
 )
 from mor.catalog.entering import ShopLeft, lock_entry, lock_entry_by_hand
+from mor.catalog.needs import Need, needs_of
+from mor.catalog.seller_catalog import read_seller_catalog
 from mor.catalog.shop_prices import Answered, AsListed, answer_prices
 from mor.catalog.store import products_of
 from mor.catalog.suggestions import suggestions_in_force
@@ -49,6 +50,7 @@ from mor.ids import (
     ShopDomain,
 )
 from mor.merchants.classifications import classify
+from mor.merchants.store import merchants
 from mor.messaging.facts import ShopAccessDueV1
 from mor.messaging.worker import drain_once
 from mor.shops.port import ShopProduct
@@ -97,6 +99,7 @@ from tests.shops.support import (
     with_shops,
     work,
 )
+from tests.storefront.support import sell, sell_abroad
 
 
 SHIRT = goods("p-1", "LIN-S", "LIN-M")
@@ -224,46 +227,6 @@ async def _classify_all(
             assert isinstance(outcome, Classified)
             found.append(product.id)
     return found
-
-
-async def _sell(
-    shops: Shops, merchant_id: MerchantId, sku: str, maker_id: MakerId
-) -> None:
-    """A checkout line of a storefront, as step 6 of the plan will write it."""
-    async with await connect(shops.url) as conn, transaction(conn):
-        named = {
-            "session": uuid.UUID(int=1),
-            "merchant": merchant_id,
-            "sku": sku,
-            "maker": maker_id,
-            "now": shops.clock[0],
-            "later": shops.clock[0] + timedelta(hours=1),
-        }
-        await conn.execute(
-            """
-            INSERT INTO checkout_session
-              (id, merchant_id, state, return_url, cancel_url, weight_g, length_mm,
-               width_mm, height_mm, created_at, expires_at, actor_kind, actor_id,
-               after_payment)
-            VALUES (%(session)s, %(merchant)s, 'open', 'https://a.example',
-               'https://a.example', 200, 1, 1, 1, %(now)s, %(later)s, 'staff', 'test',
-               'our_page')
-            """,
-            named,
-        )
-        await conn.execute(
-            """
-            INSERT INTO checkout_session_line
-              (session_id, line_no, name, quantity, unit_price_minor, currency,
-               category, merchant_sku, customs_description, origin_country, weight_g,
-               classification_id, hs_code, maker_id)
-            SELECT %(session)s, 0, 'Shirt', 1, 100, 'VND', 'apparel', k.merchant_sku,
-                   'Shirt', 'VN', 200, k.id, k.hs_code, %(maker)s
-            FROM sku_classification k
-            WHERE k.merchant_id = %(merchant)s AND k.merchant_sku = %(sku)s
-            """,
-            named,
-        )
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
@@ -609,10 +572,11 @@ def test_the_maker_and_the_code_of_what_was_sold_stay_and_the_code_holds_no_long
         await put(shops, SHIRT)
         await _open(shops)
         merchant_id = (await the_connection(shops)).merchant_id
-        sold = await _enter(shops, merchant_id)
+        await sell_abroad(shops, merchant_id)
+        async with await connect(shops.url) as conn:
+            sold = await one_value(conn, "SELECT id FROM maker", {}, uuid.UUID)
+        await sell(shops, merchant_id, MerchantSku("LIN-S"))
         await _enter(shops, merchant_id)  # another maker, whose goods nobody bought
-        await _classify_all(shops, merchant_id)
-        await _sell(shops, merchant_id, "LIN-S", sold)
         await uninstall(shops)
         await ask_redaction(shops)
         await work(shops)
@@ -796,5 +760,32 @@ def test_a_badly_signed_privacy_webhook_is_refused(
         )
         assert answer.status_code == 401
         assert await count_rows(shops.url, INBOX) == 0
+
+    _run(database_url, body)
+
+
+def test_a_shop_that_left_sells_nothing_before_it_asks_for_deletion(
+    database_url: str,
+) -> None:
+    async def lacks_its_shop() -> bool:
+        async with await connect(database_url) as conn:
+            (seller,) = await merchants(conn)
+            catalog = await read_seller_catalog(conn, seller, ())
+        (shirt,) = catalog.products
+        found = needs_of(catalog.facts, shirt, shirt.variants[0].details, None)
+        return Need.INSTALLED in found
+
+    async def body(shops: Shops) -> None:
+        await put(shops, SHIRT)
+        await _open(shops)
+        assert not await lacks_its_shop()
+        await uninstall(shops)
+        await work(shops)
+        assert await count_rows(shops.url, PRODUCTS) == 1, "nobody asked yet"
+        assert await lacks_its_shop()
+
+        await install(shops)
+        await _open(shops)
+        assert not await lacks_its_shop()
 
     _run(database_url, body)

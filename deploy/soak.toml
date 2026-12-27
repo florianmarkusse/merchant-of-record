@@ -16,8 +16,8 @@
 # - refund-flow (26-Dec-2026, 400 alone): ~1.36 s/example (~90m at 4000, ~204m at 9000)
 # - refund-runs (26-Dec-2026, 100 alone): ~1.48 s/run (~31m at 1250; rarest 13%)
 # - connecting-flow (27-Dec-2026, 6 side by side): ~1.4 s/example (~93m at 4000, ~163m at 7000; rarest 3%)
-# - catalog-flow (27-Dec-2026, 150 beside 6 others): ~1.5 s/example (~50m at 2000, ~75m at 3000; rarest 5%)
-# - shop-runs (27-Dec-2026, 3 side by side): ~3.4 s/run (~28m at 500, ~128m at 2250; rarest 6%)
+# - catalog-flow (27-Dec-2026, 100 beside 3 others): ~2.6 s/example (~87m at 2000, ~173m at 4000; rarest 4%)
+# - shop-runs (27-Dec-2026, 3 side by side): ~3.4 s/run (~28m at 500, ~170m at 3000; rarest 5%)
 # - return-flow (26-Dec-2026, 6 side by side): ~1.5 s/example (~75m at 3000, ~225m at 9000)
 # - return-runs (26-Dec-2026, 8 side by side): ~2.7 s/run (~23m)
 # - dispute-flow (27-Dec-2026, 100 alone): ~1.94 s/example (~65m at 2000, ~97m at 3000; rarest 6%)
@@ -134,15 +134,15 @@ paths = ["tests/flow/test_connecting_flow_fuzz.py"]
 [[targets]]
 name = "catalog-flow"
 examples = 2000
-most_examples = 3000
-guard_minutes = 150
+most_examples = 4000
+guard_minutes = 260
 paths = ["tests/flow/test_catalog_flow_fuzz.py"]
 
 [[targets]]
 name = "shop-runs"
 examples = 500
-most_examples = 2250
-guard_minutes = 260
+most_examples = 3000
+guard_minutes = 340
 paths = ["tests/concurrent/test_shop_runs.py"]
 
 [[targets]]
@@ -229,6 +229,7 @@ paths = [
     "tests/catalog/test_price_properties.py",
     "tests/shops/test_reading_properties.py",
     "tests/shops/test_shopify.py",
+    "tests/storefront/test_slugs.py",
     "tests/quote/test_return_choices.py",
     "tests/api/test_api_properties.py",
     "tests/checkout/test_addresses.py",

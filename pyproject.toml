@@ -185,6 +185,7 @@ locked-row-made-by-its-lock = [
     "src/mor/refunds/store.py::lock_refund",
     "src/mor/refunds/store.py::set_state",
     "src/mor/shops/store.py::lock_connection",
+    "src/mor/storefront/carts.py::lock_cart",
 ]
 # A call to the platform sits between the read and the write: the shop's
 # `opening_lock`, and on a second opening the connection's lock, span both

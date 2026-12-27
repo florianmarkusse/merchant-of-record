@@ -1,0 +1,138 @@
+"""A merchant whose shop is synced and classified and whose storefront is live, at the
+fake platform (docs/design-storefront.md §6). Every shop and person is made up."""
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+from postgresql_kit.connection import transaction
+from postgresql_kit.rows import one_row, one_value
+
+from mor.catalog.entering import lock_entry_by_hand
+from mor.checkout.records import CheckoutSession
+from mor.db.connect import Connection, connect
+from mor.ids import CartId, HsCode, MerchantId, MerchantSku, VariantId
+from mor.storefront.carts import lock_cart, open_cart, set_quantity
+from mor.storefront.records import Storefront
+from mor.storefront.selling import NoCheckout, start_checkout
+from mor.storefront.settings import Moved, go_live
+from mor.storefront.store import storefront_of
+from tests.flow.catalog_actions import classify, known_products, shown_now
+from tests.flow.entering_actions import MERCHANT
+from tests.flow.forgetting_checks import enter
+from tests.flow.storefront_actions import CART_URL, open_for_business
+from tests.helpers import ENV
+from tests.shops.catalog import Goods, put
+from tests.shops.support import (
+    Shops,
+    install,
+    open_app,
+    the_connection,
+    with_shops,
+    work,
+)
+
+
+CODE = HsCode("620449")
+
+
+def run_shops(database_url: str, body: Callable[[Shops], Awaitable[None]]) -> None:
+    asyncio.run(with_shops(database_url, "signed", body))
+
+
+async def open_shop(shops: Shops, *products: Goods) -> MerchantId:
+    """The shop installs our app, and its products are read."""
+    await install(shops)
+    for product in products:
+        await put(shops, product)
+    answer = await open_app(shops)
+    assert answer.status_code == 200, answer.text
+    await work(shops)
+    return (await the_connection(shops)).merchant_id
+
+
+async def sell_abroad(shops: Shops, merchant_id: MerchantId) -> None:
+    """Whatever its products need, the merchant approved, and its storefront live."""
+    now, rng = shops.clock[0], shops.rng
+    async with await connect(shops.url) as conn:
+        await enter(conn, merchant_id, now, rng)
+        await open_for_business(conn, [merchant_id], now, rng)
+        for product_id in await known_products(conn):
+            shown = await shown_now(conn, product_id)
+            assert shown is not None
+            await classify(conn, product_id, CODE, shown, now, rng)
+        async with transaction(conn):
+            entry = await lock_entry_by_hand(conn, merchant_id)
+            assert await go_live(conn, entry, ENV, MERCHANT, now) == Moved()
+
+
+async def live_shop(shops: Shops, *products: Goods) -> MerchantId:
+    merchant_id = await open_shop(shops, *products)
+    await sell_abroad(shops, merchant_id)
+    return merchant_id
+
+
+async def storefront(conn: Connection, merchant_id: MerchantId) -> Storefront:
+    found = await storefront_of(conn, merchant_id)
+    assert found is not None
+    return found
+
+
+@dataclass(frozen=True)
+class _IdRow:
+    id: VariantId
+
+
+async def variant_of(conn: Connection, sku: str) -> VariantId:
+    found = await one_row(
+        conn,
+        "SELECT id FROM variant WHERE merchant_sku = %(sku)s ORDER BY id",
+        {"sku": sku},
+        _IdRow,
+    )
+    return found.id
+
+
+async def cart_with(
+    shops: Shops, merchant_id: MerchantId, quantities: dict[MerchantSku, int]
+) -> CartId:
+    now, rng = shops.clock[0], shops.rng
+    async with await connect(shops.url) as conn, transaction(conn):
+        where = await storefront(conn, merchant_id)
+        opened = await open_cart(conn, where.id, now, rng)
+        for sku, quantity in quantities.items():
+            cart = await lock_cart(conn, opened.id, now)
+            assert cart is not None
+            variant_id = await variant_of(conn, sku)
+            await set_quantity(conn, cart, variant_id, quantity, now)
+    return opened.id
+
+
+async def check_out_on(
+    conn: Connection, shops: Shops, cart_id: CartId
+) -> CheckoutSession | NoCheckout:
+    """In the caller's transaction."""
+    cart = await lock_cart(conn, cart_id, shops.clock[0])
+    assert cart is not None
+    return await start_checkout(conn, cart, CART_URL, shops.clock[0], shops.rng)
+
+
+async def check_out(shops: Shops, cart_id: CartId) -> CheckoutSession | NoCheckout:
+    async with await connect(shops.url) as conn, transaction(conn):
+        return await check_out_on(conn, shops, cart_id)
+
+
+async def sell(shops: Shops, merchant_id: MerchantId, sku: MerchantSku) -> None:
+    """One of it, into a checkout."""
+    started = await check_out(shops, await cart_with(shops, merchant_id, {sku: 1}))
+    assert isinstance(started, CheckoutSession), started
+
+
+async def count(conn: Connection, table: str) -> int:
+    match table:
+        case "cart":
+            return await one_value(conn, "SELECT count(*) FROM cart", {}, int)
+        case "cart_line":
+            return await one_value(conn, "SELECT count(*) FROM cart_line", {}, int)
+        case _:
+            raise AssertionError(table)

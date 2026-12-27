@@ -99,6 +99,7 @@ def line(price: Money, classification_id: SkuClassificationId) -> SoldLine:
             merchant_hs_code=None,
         ),
         classification_id=classification_id,
+        maker_id=None,
     )
 
 
@@ -210,6 +211,7 @@ async def quoted_session(
                     return_url="https://shop.example/thanks",
                     cancel_url="https://shop.example/cart",
                     after_payment=after_payment,
+                    storefront_id=None,
                 ),
                 ACTOR,
                 now,

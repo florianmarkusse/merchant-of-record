@@ -1,0 +1,366 @@
+"""A merchant's storefront and its buyers, for the serial and the concurrent runs of the
+sync (docs/design-storefront.md §6, §10): it goes live or pauses, a buyer fills a cart,
+starts a checkout from it and pays, now or some steps later, whatever its shop does.
+
+What a checkout or a payment was decided on is looked up again in the same transaction,
+by statements of its own: under the locks it still has to be so."""
+
+import random
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal
+
+from postgresql_kit.connection import transaction
+from postgresql_kit.rows import fetch_all, one_value
+
+from mor.catalog.entering import ShopLeft, lock_entry
+from mor.catalog.needs import needs_of
+from mor.catalog.seller_catalog import (
+    categories_of,
+    chosen_category,
+    read_seller_catalog,
+)
+from mor.checkout import addresses
+from mor.checkout.addresses import parse_address
+from mor.checkout.flow import submit_address
+from mor.checkout.records import CheckoutSession
+from mor.db.connect import Connection
+from mor.ids import (
+    CartId,
+    CheckoutSessionId,
+    CountryCode,
+    MerchantId,
+    ShopConnectionId,
+    StorefrontId,
+    VariantId,
+)
+from mor.markets.store import load_market, market_in_force
+from mor.merchants.records import KybState
+from mor.merchants.ship_from import set_ship_from
+from mor.merchants.store import read_merchant, set_kyb_state
+from mor.messaging.guard import DuplicateGuard
+from mor.payments.flow import AlreadyPaying, NotPayable, Paying, pay
+from mor.provider_accounts import ProviderAccountKind
+from mor.psp.accounts import add_route, create_psp_account
+from mor.psp.port import (
+    CaptureMode,
+    PaymentMethod,
+    PspProvider,
+    SettlementMode,
+    StatusMode,
+)
+from mor.shops.records import ConnectionState
+from mor.storefront.carts import lock_cart, open_cart, set_quantity
+from mor.storefront.records import StorefrontState
+from mor.storefront.selling import (
+    BUYER,
+    EmptyCart,
+    LinesRefused,
+    NotSelling,
+    TooHeavy,
+    start_checkout,
+)
+from mor.storefront.settings import Moved, NotMoved, go_live, pause
+from mor.storefront.store import storefront_of
+from tests.flow.catalog_actions import STAFF
+from tests.flow.entering_actions import MERCHANT
+from tests.helpers import ENV, VENDOR_TIMEOUT
+from tests.quote.fixtures import WAREHOUSE, quote_market
+
+
+CART_URL = "https://linen.shop.example/en/sg/cart"
+BUYERS_ADDRESS = {
+    addresses.NAME: "Tan Mei Ling",
+    addresses.EMAIL: "mei@example.test",
+    addresses.PHONE: "9123 4567",
+    addresses.LINE1: "1 Example Road",
+    addresses.CITY: "Singapore",
+    addresses.POSTCODE: "123456",
+    addresses.COUNTRY: "SG",
+}
+
+type Move = Literal["go live", "pause"]
+MOVES: tuple[Move, ...] = ("go live", "go live", "go live", "pause")
+STOREFRONT_MILESTONES = (
+    "a storefront went live",
+    "a storefront paused",
+    "a storefront closed",
+    "a closed storefront opened again",
+    "a checkout started from a cart",
+    "no checkout: not selling",
+    "no checkout: a line cannot be sold",
+    "a checkout can be paid",
+    "no payment: the storefront closed",
+)
+
+
+async def open_for_business(
+    conn: Connection,
+    merchant_ids: Sequence[MerchantId],
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """All a sale needs beside the products: market data, a PSP to pay at, and merchants
+    we approved that say where they send from."""
+    async with transaction(conn):
+        await load_market(conn, quote_market(), "test", STAFF, now, rng)
+        account = await create_psp_account(
+            conn,
+            "acct",
+            PspProvider.FAKE,
+            ProviderAccountKind.FAKE,
+            "http://mor/_fake/psp/acct",
+            VENDOR_TIMEOUT,
+            StatusMode.PUSH_FAT,
+            CaptureMode.SALE,
+            DuplicateGuard.VENDOR_CONSTRAINT,
+            (PaymentMethod.CARD,),
+            "whsec-test",
+            SettlementMode.FILE,
+            now,
+            rng,
+            partial_refunds=True,
+        )
+        await add_route(conn, account.id, None, None, now, STAFF, now, rng)
+        for merchant_id in merchant_ids:
+            await set_ship_from(conn, merchant_id, WAREHOUSE, STAFF, now, rng)
+            await set_kyb_state(conn, merchant_id, KybState.APPROVED, STAFF, now, rng)
+
+
+async def move_storefront(
+    conn: Connection, connection_id: ShopConnectionId, move: Move, now: datetime
+) -> str:
+    """The merchant's own step, from our app in its shop."""
+    async with transaction(conn):
+        entry = await lock_entry(conn, connection_id)
+        if isinstance(entry, ShopLeft):
+            return "refused: the shop left"
+        moved: Moved | NotMoved
+        match move:
+            case "go live":
+                moved = await go_live(conn, entry, ENV, MERCHANT, now)
+                done = "a storefront went live"
+            case "pause":
+                moved = await pause(conn, entry, MERCHANT, now)
+                done = "a storefront paused"
+    match moved:
+        case Moved():
+            return done
+        case NotMoved(reason=reason):
+            # The entry's shop has our app, so its storefront is there and open.
+            assert reason == "not_live" and move == "pause", (move, reason)
+            return "not paused: it was not live"
+
+
+@dataclass(frozen=True)
+class _StorefrontRow:
+    id: StorefrontId
+    merchant_id: MerchantId
+
+
+async def _variants(
+    conn: Connection, merchant_id: MerchantId, *, sellable: bool
+) -> list[VariantId]:
+    """Of the merchant's products; `sellable`: only those that need nothing now."""
+    seller = await read_merchant(conn, merchant_id)
+    assert seller is not None
+    categories = categories_of(await market_in_force(conn))
+    catalog = await read_seller_catalog(conn, seller, categories)
+    found: list[VariantId] = []
+    for product in catalog.products:
+        for variant in product.variants:
+            chosen = chosen_category(catalog, product)
+            needs = needs_of(catalog.facts, product, variant.details, chosen)
+            if not sellable or not needs:
+                found.append(variant.id)
+    return found
+
+
+async def merchants_selling(conn: Connection) -> list[MerchantId]:
+    """Those with a storefront, in any state."""
+    storefronts = await fetch_all(
+        conn, "SELECT id, merchant_id FROM storefront ORDER BY id", {}, _StorefrontRow
+    )
+    return [each.merchant_id for each in storefronts]
+
+
+async def fill_a_cart(
+    conn: Connection,
+    merchant_id: MerchantId,
+    picks: random.Random,
+    now: datetime,
+    rng: random.Random,
+) -> CartId | None:
+    """A buyer's new cart in the merchant's storefront, mostly of what is sold there.
+    None: there is nothing to put in it."""
+    shown = await _variants(conn, merchant_id, sellable=picks.random() < 0.8)
+    if not shown:
+        return None
+    where = await storefront_of(conn, merchant_id)
+    assert where is not None
+    async with transaction(conn):
+        cart = await open_cart(conn, where.id, now, rng)
+    for variant_id in picks.sample(shown, picks.randint(1, min(2, len(shown)))):
+        await put_in_the_cart(conn, cart.id, variant_id, picks.choice((1, 2, 2)), now)
+    return cart.id
+
+
+async def put_in_the_cart(
+    conn: Connection,
+    cart_id: CartId,
+    variant_id: VariantId,
+    quantity: int,
+    now: datetime,
+) -> None:
+    async with transaction(conn):
+        cart = await lock_cart(conn, cart_id, now)
+        if cart is not None:
+            await set_quantity(conn, cart, variant_id, quantity, now)
+
+
+async def _state_of(
+    conn: Connection, session_or_cart: CartId | CheckoutSessionId
+) -> StorefrontState:
+    return await one_value(
+        conn,
+        """
+        SELECT s.state FROM storefront s WHERE s.id = coalesce(
+          (SELECT c.storefront_id FROM cart c WHERE c.id = %(id)s),
+          (SELECT k.storefront_id FROM checkout_session k WHERE k.id = %(id)s)
+        )
+        """,
+        {"id": session_or_cart},
+        StorefrontState,
+    )
+
+
+async def _unsellable_lines(conn: Connection, session: CheckoutSession) -> int:
+    """How many of its lines name what may not be sold now, or not so."""
+    return await one_value(
+        conn,
+        """
+        SELECT count(*) FROM checkout_session_line l
+        WHERE l.session_id = %(session)s AND NOT EXISTS (
+          SELECT 1 FROM variant v
+          JOIN product p ON p.id = v.product_id
+          JOIN shop_connection c ON c.id = p.connection_id
+          LEFT JOIN catalog_defaults d ON d.merchant_id = p.merchant_id
+          WHERE p.merchant_id = %(merchant)s AND v.merchant_sku = l.merchant_sku
+            AND p.state = 'active' AND c.state <> 'uninstalled'
+            AND (v.stock IS NULL OR v.stock >= l.quantity)
+            AND l.maker_id = coalesce(p.maker_id, d.maker_id)
+            AND l.currency = v.currency
+            AND (l.unit_price_minor = v.price_minor OR c.prices_include_tax)
+            AND (NOT c.prices_include_tax OR EXISTS (
+              SELECT 1 FROM shop_price_answer a WHERE a.connection_id = c.id
+                AND a.tax_setting_number = c.tax_setting_number
+            ))
+            AND l.classification_id = (
+              SELECT k.id FROM sku_classification k
+              WHERE k.merchant_id = p.merchant_id AND k.merchant_sku = l.merchant_sku
+              ORDER BY k.number DESC LIMIT 1
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM variant o JOIN product q ON q.id = o.product_id
+              WHERE q.merchant_id = p.merchant_id AND o.merchant_sku = v.merchant_sku
+                AND o.id <> v.id AND q.state <> 'removed'
+            )
+        )
+        """,
+        {"session": session.id, "merchant": session.merchant_id},
+        int,
+    )
+
+
+async def check_out(
+    conn: Connection, cart_id: CartId, now: datetime, rng: random.Random
+) -> str:
+    """The buyer goes from its cart to checkout, and gives its address there."""
+    async with transaction(conn):
+        cart = await lock_cart(conn, cart_id, now)
+        if cart is None:
+            return "no checkout: the cart is over"
+        started = await start_checkout(conn, cart, CART_URL, now, rng)
+        state = await _state_of(conn, cart_id)
+        match started:
+            case NotSelling():
+                assert state != StorefrontState.LIVE, cart
+                return "no checkout: not selling"
+            case EmptyCart():
+                return "no checkout: an empty cart"
+            case LinesRefused():
+                return "no checkout: a line cannot be sold"
+            case TooHeavy():
+                return "no checkout: too heavy"
+            case CheckoutSession():
+                assert state == StorefrontState.LIVE, started
+                assert await _unsellable_lines(conn, started) == 0, started
+    address = parse_address(BUYERS_ADDRESS, frozenset({CountryCode("SG")}))
+    assert not isinstance(address, dict), address
+    async with transaction(conn):
+        await submit_address(conn, started.id, address, ENV, now, rng)
+    return "a checkout started from a cart"
+
+
+@dataclass(frozen=True)
+class _SessionRow:
+    id: CheckoutSessionId
+
+
+async def quoted_sessions(conn: Connection) -> list[CheckoutSessionId]:
+    found = await fetch_all(
+        conn,
+        "SELECT id FROM checkout_session WHERE state = 'quoted' ORDER BY id",
+        {},
+        _SessionRow,
+    )
+    return [each.id for each in found]
+
+
+async def first_option(conn: Connection, session_id: CheckoutSessionId) -> str:
+    return await one_value(
+        conn,
+        """
+        SELECT o.key FROM quote_option o
+        JOIN checkout_session s ON s.quote_id = o.quote_id
+        WHERE s.id = %(session)s ORDER BY o.quote_id, o.option_no LIMIT 1
+        """,
+        {"session": session_id},
+        str,
+    )
+
+
+async def pay_for(
+    conn: Connection, session_id: CheckoutSessionId, now: datetime, rng: random.Random
+) -> str:
+    """The pay step up to its commit, which these runs leave out: what a payment does
+    from there is the payment runs' to check."""
+    async with transaction(conn) as tx:
+        tx.force_rollback = True
+        option = await first_option(conn, session_id)
+        paid = await pay(conn, session_id, option, "card", CART_URL, BUYER, now, rng)
+        state = await _state_of(conn, session_id)
+        with_our_app = await one_value(
+            conn,
+            """
+            SELECT count(*) FROM shop_connection c
+            JOIN checkout_session s ON s.merchant_id = c.merchant_id
+            WHERE s.id = %(session)s AND c.state <> %(uninstalled)s
+            """,
+            {"session": session_id, "uninstalled": ConnectionState.UNINSTALLED},
+            int,
+        )
+        match paid:
+            case Paying():
+                assert state in (StorefrontState.LIVE, StorefrontState.PAUSED), state
+                assert with_our_app > 0, "paid at a merchant without a shop"
+                return "a checkout can be paid"
+            case NotPayable(reason="storefront_closed"):
+                assert state in (StorefrontState.CLOSED, StorefrontState.PREVIEW), state
+                return "no payment: the storefront closed"
+            case NotPayable(reason=reason):
+                assert reason in ("session_over", "quote_lapsed", "not_quoted"), reason
+                return f"no payment: {reason}"
+            case AlreadyPaying():
+                raise AssertionError("no payment of these runs is ever committed")

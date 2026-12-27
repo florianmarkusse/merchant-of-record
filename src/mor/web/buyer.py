@@ -53,6 +53,7 @@ from mor.psp import registry
 from mor.psp.accounts import read_psp_account, route_for
 from mor.psp.port import CardFields, PaymentMethod
 from mor.public_ids import parse_session_id, session_public_id
+from mor.storefront.store import may_be_paid
 from mor.web.buyer_html import BuyerView, address_values, render_buyer_page
 from mor.web.forms import read_form, same_origin
 from mor.web.status_wire import status_response
@@ -159,6 +160,9 @@ async def _view(
             address = await read_address(conn, session.address_id)
             if address is not None:
                 values = address_values(address)
+    storefront_open = session.storefront_id is None or await may_be_paid(
+        conn, session.storefront_id
+    )
     attempt = await _latest_attempt(conn, session.id)
     card_fields: CardFields | None = None
     if attempt is not None and attempt.action is not None:
@@ -180,7 +184,7 @@ async def _view(
         now=now,
         attempt=attempt,
         methods=methods,
-        takes_payments=seller.kyb_state == KybState.APPROVED,
+        takes_payments=seller.kyb_state == KybState.APPROVED and storefront_open,
         status=status_text(session, attempt),
         card_fields=card_fields,
     )
@@ -377,6 +381,7 @@ async def post_pay(
                     | "quote_lapsed"
                     | "no_route"
                     | "merchant_not_approved"
+                    | "storefront_closed"
                 ):
                     pass  # the page shows why, as it now stands
     return RedirectResponse(page, status_code=303)

@@ -111,13 +111,15 @@ product_classification
                     beside it the suggestions that were shown
 catalog_run         one full comparison of a shop: number, state, who asked, started,
                     ended, counts; one running per connection
-storefront          merchant_id, slug UNIQUE, state, name, logo, accent colour,
-                    support email, marketplace_listed (whether its sellable catalog may
-                    also appear on our shared marketplace; default off)
+storefront          id, merchant_id UNIQUE, slug UNIQUE, state, the preview link's token,
+                    marketplace_listed (whether its sellable catalog may also appear on
+                    our shared marketplace; default off), its look
+storefront_change   storefront_id, number, state, who and when; append-only
 merchant_box_set    merchant_id, number: the boxes whole, the newest in force
 merchant_box        box_set_id, position, name, outside size, own weight, most goods
                     weight
-cart, cart_line     storefront_id, variant_id, quantity
+cart, cart_line     storefront_id, a digest of its token, the newest session made from
+                    it, when it changed last; variant_id, quantity
 order_confirmation  order_id UNIQUE, state, expires_at (2 days from payment),
                     decided_by, decided_at
 ```
@@ -131,7 +133,8 @@ order_confirmation  order_id UNIQUE, state, expires_at (2 days from payment),
 
 ```
 connection:         connected ⇄ needs_reconnect ─▶ uninstalled ─▶ connected (installed again)
-storefront:         preview ─▶ live ⇄ paused ─▶ closed
+storefront:         preview ─▶ live ⇄ paused; each ─▶ closed (its last shop uninstalled)
+                    closed ─▶ preview (installed again)
 order_confirmation: awaiting_merchant ─▶ confirmed ─▶ book the label
                                      ├─▶ out_of_stock ─▶ refund in full
                                      ├─▶ timed_out (2 days) ─▶ refund in full
@@ -150,9 +153,9 @@ merchant sees which of these is missing:
 5. it has a `merchant_sku`, unique in the shop;
 6. the maker's name and address are known (merchant contract, term 33);
 7. its merchant said how to read its price, where the shop's prices include tax (below);
-8. it is active in the shop and in stock. A variant whose stock the shop does not
-   count is in stock. One that the shop goes on selling at zero is not: that is often a
-   pre-order, which we do not ship abroad.
+8. its shop still has our app, and it is active there and in stock. A variant whose
+   stock the shop does not count is in stock. One that the shop goes on selling at zero
+   is not: that is often a pre-order, which we do not ship abroad.
 
 - Shopify has fields for origin and HS code, which many shops leave empty; Haravan's docs
   show neither where we looked. So the app has **shop-wide defaults** (origin, maker,
@@ -267,7 +270,17 @@ merchant sees which of these is missing:
 ## 6. The storefront
 
 One template for all, server-rendered, mobile first, working without JavaScript. The
-merchant sets name, logo, accent colour (checked for contrast) and support email.
+merchant types in as little as possible.
+
+- **Name and support email are the merchant's** `display_name` and `support_email`, which
+  checkout and the order pages show too, so there is one of each. The name is the shop's,
+  read as it installs our app. The merchant may change it until we approve it; after that
+  only staff do, so nobody is approved and then takes a brand's name.
+- **Logo and accent colour** (checked for contrast) come from the shop where its platform
+  gives them, never as an upload to us or an address to paste. Without a logo the name
+  stands there as text. Shopify has both in its Storefront API (`Shop.brand`, docs read
+  27-Dec-2026), which needs one permission more than §12 names, and in its Admin API only
+  in the unstable version.
 
 Pages: home with the collection, product with its variants, cart, and the terms, returns
 and contact pages. The cart's button makes a checkout session **through the same
@@ -289,20 +302,43 @@ function as the API**, and the buyer goes on at the existing checkout.
   estimates. A merchant whose KYB is not approved (pending or suspended) has 100, as anyone who installs the app
   becomes a merchant. Over the limit the cart says shipping is worked out at checkout, which has
   no such limit, so no buyer is stopped.
-- **Address.** `{slug}.bordertabby.com`, the domain being configuration, with one wildcard
-  certificate. The slug is approved with the merchant, so nobody takes another brand's
-  name. A merchant's own domain comes later: the host is looked up in a table from the
-  start. Staff and merchant pages live on another host, and no cookie is ever set for
-  the parent domain, as every storefront shares it.
+- **Address.** `{slug}.bordertabby.com`, the domain being configuration, with one
+  wildcard certificate. The slug is made from the merchant's name as it installs our app
+  (`Linen House`: `linen-house`), or from its shop's address where the name has no Latin
+  letters, with a number where it is taken. Until we approve the merchant only the
+  preview is there, and staff may change the slug as they approve, so nobody takes
+  another brand's name. One that was ever live is never given to another merchant. A
+  merchant's own domain comes later: the host is looked up in a table from the start.
+  Staff and merchant pages live on another host, and no cookie is ever set for the
+  parent domain, as every storefront shares it.
 - **Checkout stays on one host of ours in v1**: wallets register each domain with the PSP.
 - **Search engines.** Every storefront page is `noindex` by default, so it never competes
   with the merchant's own shop. Being found abroad, with `hreflang` between the two
   shops, is a later setting the merchant turns on.
 - **Languages.** English first. Product text has a language on its row, our own words are
-  a typed table per language, and paths begin with the language (`/en/…`) from day one.
+  a typed table per language, and paths begin with the language and the country the buyer
+  picked (`/en/sg/…`) from day one, where a link with `?country=SG` leads too. So looking
+  around needs no cookie.
   Adding a language then changes no address and no table.
 - **Preview.** Before approval the merchant sees its storefront through a private link,
-  with its real products and no way to pay.
+  with its real products and no way to pay. It shows every active product and marks those
+  that buyers would not see yet, or a new merchant's would be empty.
+- **Our example storefront** is a merchant of our own with made-up products, in `preview`
+  with an open link. Each page says that it is an example, and it takes no payment.
+- **Going live** is the merchant's own step, once it is approved. Prod refuses it until
+  orders wait for the merchant's confirmation (§7).
+- **Paused** starts no new checkout; one that is open can still be paid until it expires.
+- **Closed** once the merchant's last shop uninstalled our app: its open checkouts can no
+  longer be paid, also after it installs the app again, until it is live again. Whoever
+  changes a storefront's state holds the merchant's row lock, and paying takes that
+  shared, as for its KYB state.
+- **A session from a cart** is made under the cart's row lock and then the merchant's,
+  shared. Every write of the merchant's products, codes and boxes, and a shop's leaving,
+  takes that lock, so the session holds what may be sold at that moment, and no more than
+  our stored stock. Its prices then hold as those of an API session do.
+- **A cart ends** 30 days after its last change, and starts empty once its newest session
+  is paid. Its lines name variants without a foreign key: one that the shop took away
+  must not wait for a cart. A page only reads; what costs an ask starts from a form.
 - **Open to a shared marketplace.** Because every merchant's synced products, variants,
   pricing and sellability live in the same tables keyed by `merchant_id`, and checkout
   already runs on one central host, a merchant can later opt into listing its sellable

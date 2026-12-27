@@ -5,23 +5,26 @@ the product's lock, or two products that a SKU moves between, each read at once.
 
 A run starts with three shops of one merchant that have products. Two have opened our
 app, in one run of two read already, and changed since; the third opens it during the
-run. Up to eight workers, a monitor, the driver and two people start on that at once.
+run. In two runs of three goods of theirs sell abroad already: a checkout is quoted and
+carts are full, and in half of those both shops have just removed our app, which we are
+about to find out as the buyers go on. Up to eight workers, a monitor, the driver and
+two people start on that at once.
 
 The driver is the merchants' shops and the platform: products change, go and sell, with
 the webhook sent once, twice or later; our app is removed, and installed again; a shop
 asks for its data to be deleted, in some runs all of them at once; its prices include
-tax from now, or no longer; calls
-fail, are refused or come too often; a worker dies at its call or in a local step; a
-fact is met again; the clock moves, now and then to a token's renewal or to the next
-night. The people open our app from a shop, also twice at once, classify a product some
-turns after they read its page, ask for a comparison, and enter what a merchant does,
-some turns after they are shown the form.
+tax from now, or no longer; calls fail, are refused or come too often; a worker dies at
+its call or in a local step; a fact is met again; the clock moves, now and then to a
+token's renewal or to the next night. The people open our app from a shop, also twice at
+once, classify a product some turns after they read its page, ask for a comparison,
+enter what a merchant does, some turns after they are shown the form, let its storefront
+go live or pause, and buy there: a cart, a checkout from it, and the pay step.
 
 The monitor checks every connection's history, the rules of catalog_checks.py and that
-nothing is left of a deleted shop, one snapshot at a time. Drained, every shop that has
-our app is connected with a token it takes, and what we hold is what the shop has: first
-with every webhook told and no comparison since, where nothing was missed, then after a
-night, whatever got lost.
+nothing is left of a deleted shop, and those of storefront_checks.py, one snapshot at a
+time. Drained, every shop that has our app is connected with a token it takes, and what
+we hold is what the shop has: first with every webhook told and no comparison since,
+where nothing was missed, then after a night, whatever got lost.
 """
 
 import asyncio
@@ -39,7 +42,7 @@ from postgresql_kit.connection import transaction
 from mor.catalog.classifying import ChangedSince, Classified
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.shop import FLAVOURS
-from mor.ids import MerchantSku, ShopDomain, ShopProductId
+from mor.ids import CartId, MerchantId, MerchantSku, ShopDomain, ShopProductId
 from mor.messaging.routing import ConsumerName
 from mor.shops.comparing import RunStarted, ask_for_run, next_night
 from mor.shops.records import RedactionEnd
@@ -100,9 +103,26 @@ from tests.flow.forgetting_checks import (
     has_entered,
     note_redaction,
 )
+from tests.flow.storefront_actions import (
+    MOVES,
+    STOREFRONT_MILESTONES,
+    check_out,
+    fill_a_cart,
+    merchants_selling,
+    move_storefront,
+    open_for_business,
+    pay_for,
+    quoted_sessions,
+)
+from tests.flow.storefront_checks import (
+    check_carts_end,
+    check_storefronts,
+    storefronts_reached,
+)
 from tests.helpers import (
     TEST_URL,
     RefusingTransport,
+    Wired,
     WorkerCrash,
     empty_tables,
     wire,
@@ -139,8 +159,8 @@ SHOPS = (
 )
 LEAST_ACTIONS = 8
 MOST_ACTIONS = 18
-LEAST_VISITS = 3
-MOST_VISITS = 7
+LEAST_VISITS = 5
+MOST_VISITS = 11
 # The seeds the replay test runs twice; at least one pauses a task at a lock.
 REPLAYED = (0, 1)
 # The platform's answer for a shop without our app.
@@ -198,10 +218,20 @@ MOST_ENTRIES = 3
 VISITS = (
     "opens our app",
     "opens our app",
+    "opens our app",
+    "opens our app",
+    "opens our app",
     "classifies",
     "classifies",
     "classifies",
     "asks for a comparison",
+    "opens or pauses its storefront",
+    "buys",
+    "buys",
+    "buys",
+    "buys",
+    "pays",
+    "pays",
 )
 MILESTONES = (
     "a shop connected during the run",
@@ -232,6 +262,8 @@ MILESTONES = (
     "refused: the shop left",
     "refused: the setting changed",
     "a task paused at a lock",
+    *STOREFRONT_MILESTONES,
+    "a cart ended",
 )
 
 
@@ -262,6 +294,8 @@ class _World:
     install_asked: dict[str, int]  # `check_redactions`
     opening: int  # how many people are at it
     met: set[str]
+    carts: list[CartId]  # full, for the buyers
+    leaving: bool  # both shops removed our app before the tasks start
 
 
 # --- the driver: the shops and the platform ------------------------------------------
@@ -602,12 +636,47 @@ async def _enters_something(state: _World, rng: random.Random) -> None:
         state.met.add(await send_form(conn, form, rng, now, stream(state.run)))
 
 
+async def _moves_its_storefront(state: _World, rng: random.Random) -> None:
+    async with await open_ours(state.run) as conn:
+        found = await connections(conn)
+        if found:
+            shop, move = rng.choice(found), rng.choice(MOVES)
+            now = state.run.clock[0]
+            state.met.add(await move_storefront(conn, shop.id, move, now))
+
+
+async def _buys(state: _World, rng: random.Random) -> None:
+    async with await open_ours(state.run) as conn:
+        now, ids = state.run.clock[0], stream(state.run)
+        cart_id: CartId | None
+        if state.carts:
+            cart_id = state.carts.pop()
+        else:
+            sellers = await merchants_selling(conn)
+            cart_id = await fill_a_cart(conn, rng.choice(sellers), rng, now, ids)
+        if cart_id is None:
+            return
+        for _ in range(rng.choice(READING_TURNS)):
+            await postgresql_scheduler.gate(state.run.schedule, "turn: looks around")
+        state.met.add(await check_out(conn, cart_id, state.run.clock[0], ids))
+
+
+async def _pays(state: _World, rng: random.Random) -> None:
+    async with await open_ours(state.run) as conn:
+        sessions = await quoted_sessions(conn)
+        if sessions:
+            now, ids = state.run.clock[0], stream(state.run)
+            state.met.add(await pay_for(conn, rng.choice(sessions), now, ids))
+
+
 async def _visit(state: _World, rng: random.Random) -> None:
     visits: list[str] = list(
         rng.choices(VISITS, k=rng.randint(LEAST_VISITS, MOST_VISITS))
     )
     visits.extend(["enters something"] * rng.randint(1, MOST_ENTRIES))
     rng.shuffle(visits)
+    if state.leaving:
+        visits.insert(0, rng.choice(("buys", "pays")))
     for visit in visits:
         await postgresql_scheduler.gate(state.run.schedule, f"turn: {visit}")
         match visit:
@@ -617,6 +686,12 @@ async def _visit(state: _World, rng: random.Random) -> None:
                 await _classifies(state, rng)
             case "asks for a comparison":
                 await _asks_for_a_comparison(state, rng)
+            case "opens or pauses its storefront":
+                await _moves_its_storefront(state, rng)
+            case "buys":
+                await _buys(state, rng)
+            case "pays":
+                await _pays(state, rng)
             case "enters something":
                 await _enters_something(state, rng)
             case _:
@@ -626,18 +701,54 @@ async def _visit(state: _World, rng: random.Random) -> None:
 # --- the run -------------------------------------------------------------------------
 
 
+async def _start_selling(state: _World, merchant_id: MerchantId) -> None:
+    """Of each of the two shops one product that sells abroad, a checkout that can be
+    paid and carts to check out."""
+    rng = state.rng
+    for shop in SHOPS[:2]:
+        abroad = _one_size(ShopProductId("abroad"), MerchantSku(f"ABROAD-{shop}"), rng)
+        await put(state.shops, abroad, "once", shop)
+    async with await open_ours(state.run) as conn:
+        await run_all_but(state.run, conn, state.shops.wired.http, ())
+        now, ids = state.run.clock[0], stream(state.run)
+        for product_id in await known_products(conn):
+            shown = await shown_now(conn, product_id)
+            assert shown is not None, product_id
+            await classify(conn, product_id, CODES[0], shown, now, ids)
+        for connection in await connections(conn):
+            await move_storefront(conn, connection.id, "go live", now)
+        for _ in range(4):
+            cart_id = await fill_a_cart(conn, merchant_id, rng, now, ids)
+            if cart_id is not None:
+                state.carts.append(cart_id)
+        for cart_id in state.carts[:2]:
+            state.met.add(await check_out(conn, cart_id, now, ids))
+        state.leaving = rng.randrange(2) == 0
+        if state.leaving:
+            for shop in SHOPS[:2]:
+                state.installed.remove(shop)
+                state.faithful.discard(shop)
+                await uninstall(state.shops, "once", shop)
+            renewal = (ConsumerName.SHOP_ACCESS_RENEW,)
+            await run_all_but(state.run, conn, state.shops.wired.http, renewal)
+
+
 async def _start(state: _World) -> None:
     """Before the tasks start; see the module's docstring."""
     rng = state.rng
+    sells_abroad = rng.randrange(3) != 0
     merchant_id = await new_merchant(state.shops)
     for shop in SHOPS:
         await link(state.shops, merchant_id, shop)
         await install(state.shops, shop)
-        await set_taxes(state.shops, included=rng.randrange(2) == 0, shop=shop)
+        included = not sells_abroad and rng.randrange(2) == 0
+        await set_taxes(state.shops, included=included, shop=shop)
         for product in PRODUCTS[: rng.randint(2, 4)]:
             await put(state.shops, new_goods(product, rng), "once", shop)
     async with await open_ours(state.run) as conn:
         await enter(conn, merchant_id, state.run.clock[0], stream(state.run))
+        now, ids = state.run.clock[0], stream(state.run)
+        await open_for_business(conn, [merchant_id], now, ids)
     for shop in SHOPS[:2]:
         assert await _open(state, shop) == 200
     if rng.randrange(2) == 0:
@@ -650,11 +761,18 @@ async def _start(state: _World) -> None:
                     code = rng.choice(CODES)
                     now, ids = state.run.clock[0], stream(state.run)
                     await classify(conn, product_id, code, shown, now, ids)
+    if rng.randrange(4) != 0:
+        async with await open_ours(state.run) as conn:
+            shop = rng.choice(await connections(conn))
+            await move_storefront(conn, shop.id, "go live", state.run.clock[0])
+    if sells_abroad:
+        await _start_selling(state, merchant_id)
+        return
     for shop in SHOPS[:2]:
         await _change(state, shop, 2)
 
 
-async def _check_drained(state: _World) -> None:
+async def _check_drained(state: _World, wired: Wired) -> None:
     async with await connect(TEST_URL) as conn:
         assert await unhandled_but_renewals(conn) == 0
         await check_connections(conn)
@@ -672,6 +790,8 @@ async def _check_drained(state: _World) -> None:
             assert await token_is_of_this_install(conn, connection), connection
             await check_same_as_the_shop(conn, connection.shop_domain)
             await check_tax_setting(conn, connection.shop_domain)
+        await check_storefronts(conn)
+        state.met |= await check_carts_end(conn, wired, state.run.clock, state.rng)
         await check_moments(conn, RUN_START, state.run.clock[0])
 
 
@@ -679,6 +799,7 @@ async def _reached(state: _World) -> set[str]:
     reached = set(state.met)
     async with await connect(TEST_URL) as conn:
         reached |= await catalog_reached(conn)
+        reached |= await storefronts_reached(conn)
     if state.run.crashes > 0:
         reached.add("a worker crashed")
     if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
@@ -724,6 +845,8 @@ async def _one_run(seed: int) -> ShopRun:
             install_asked={},
             opening=0,
             met=set(),
+            carts=[],
+            leaving=False,
         )
         await _start(state)
 
@@ -731,6 +854,7 @@ async def _one_run(seed: int) -> ShopRun:
             await check_every_connection(conn)
             await check_catalog(conn)
             await check_forgotten(conn)
+            await check_storefronts(conn)
 
         async def drive() -> None:
             await _drive(state, actions)
@@ -739,7 +863,7 @@ async def _one_run(seed: int) -> ShopRun:
             await _visit(state, picks)
 
         await run_concurrently(run, wired.http, every_moment, drive, visit)
-        await _check_drained(state)
+        await _check_drained(state, wired)
         return ShopRun(run.schedule["core"]["steps"], await _reached(state))
     except (AssertionError, psycopg.Error) as error:
         error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
