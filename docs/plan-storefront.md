@@ -5,13 +5,14 @@ session.
 
 ## Where this stands
 
-Steps 1 to 6b are built and not deployed: `mor.catalog` and `/staff/products`;
+Steps 1 to 6c are built and not deployed: `mor.catalog` and `/staff/products`;
 `mor.shops` (port, registry, apps, store, inbound, renewing, syncing, comparing, redactions,
 forgetting),
 `mor.shops.shopify`, `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
-(the merchant's pages), `mor.sealed`, the fake platform
-`mor.dev_vendors.shop`, `mor.storefront` (addresses, slugs, store, settings, carts,
-selling, showing), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
+(the merchant's pages) with `mor.web.shop_storefront` (its storefront, and sharing it),
+`mor.web.staff_merchants` (`/staff/merchants`), `mor.sealed`, the fake platform
+`mor.dev_vendors.shop`, `mor.storefront` (addresses, slugs, store, settings, approving,
+carts, selling, showing), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
 `0072`, `0078`, `0079` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`. Shopify's module was tried on
 a development store on 27-Dec-2026. A shop's products are read after its webhooks and compared every
@@ -19,11 +20,13 @@ night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
-prices include tax. **Next: step 6c.**
+prices include tax. **Next: step 6d**, which waits for nothing; its deploy at
+Shopify needs the owner.
 
-Our example storefront is at `http://example.localhost:8741` once seeded. No page makes a
-storefront live yet: `tests_browser/go_live.py` does it for the smoke suite, and goes with
-6c, whose page the suite then uses.
+Our example storefront is at `http://example.localhost:8741` once seeded. The Sandbox
+Shop's goes live from our app in its fake shop's admin (Storefront, Go live), as
+`tests_browser/test_storefront_smoke.py` does. In prod `live_blocker`
+(`mor.storefront.settings`) answers `not_yet` until step 7, which takes that away.
 
 **At Shopify** the Partner organization BorderTabby has the app BorderTabby and the
 development store `bordertabby-dev.myshopify.com` (demo products, prices with tax), which
@@ -231,14 +234,7 @@ is the main way; `python -m mor.merchants kyb` calls the same function, to autom
 later. In prod a storefront stays in `preview` until step 7: before that an order would
 not wait for merchant confirmation.
 
-What 6b left: `mor.storefront.store.change_slug` gives a new address under the merchant's
-lock, and returns False where it is another's; it does not refuse the names in
-`slugs.RESERVED`, which the form has to. A link to share is
-`mor.storefront.addresses.storefront_origin`, with `/products/{id}` and `?country=SG`; the
-preview's is `/preview/{token}/`. The names of 6a and 6b left in `vulture_whitelist.py`
-go. The changes of slug join the shop and catalog fuzzers (`check_storefronts` holds that
-one in use is kept). The merchants that had a shop before `0078` have a slug of their id
-(`shop-…`), in `mor_dev` and `mor_sandbox` only.
+Done.
 
 ### 6d. The shop's logo and colours
 
