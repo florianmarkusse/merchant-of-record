@@ -16,7 +16,8 @@ and which services carry a return, a merchant sets through the API what happens 
 returned goods, and a person of ours refunds a parcel lost, returned or destroyed (R §8),
 under the shipment fuzzers. Returns are built in `mor.returns`, with the API and the
 buyer's and staff pages (R §8, §9), under a flow machine and concurrent runs of their own
-(R §11). **Next: step 10.** No decision blocks a step. What is still
+(R §11). The fake PSP has disputes, and the port reads and answers them (D §5).
+**Next: step 11.** No decision blocks a step. What is still
 open in the merchant's contract (`merchant-contract.md` §2) is a talk of its own and
 changes no step here.
 
@@ -30,8 +31,27 @@ other. Both add
 migrations: take the next free number after a rebase on `origin/main`, and look again if
 the push has to rebase, as git sees no conflict between two files with one number.
 
-Known from steps 1 to 9:
+Known from steps 1 to 10:
 
+- Step 11 replaces three stand-ins: `decode_inbox` (`mor.payments.inbound`) keeps every
+  `DisputeEvent` and `DisputeNotice` as a `psp_event_unmatched` row;
+  `book_unmatched_line` (`mor.settlement.store`) makes a dispute's line an `unknown_type`
+  exception; `settlement_line` has no column yet for `SettledLine.provider_dispute_id`.
+  `DisputeEventKind` and `DisputeReason` have no database enum yet.
+- A dispute's reference is its payment's, our attempt id, so a dispute's line names an
+  attempt too: `settle_pending` books every line of an attempt as a capture, and must
+  not meet it.
+- `funds_taken` can come before the notice and after a win, so any event may be the first.
+  An account that is polled hears of a dispute only through `list_disputes`: step 11 asks
+  on a schedule, from the last id it has.
+- What the bank does at the fake is `POST A/payments/{id}/dispute` and
+  `A/disputes/{id}/release`; `tests/payments/test_psp_disputes.py` drives all of it, with
+  helpers in `tests/payments/psp_calls.py`. No page of the sandbox sends them yet.
+- The fake refuses a refund while a dispute is open. A refund of ours asked just before
+  one opens then ends as a `failed` try, with `disputed`: a person tries it again.
+- Without keys, evidence sent again after a lost answer is refused `already_submitted`,
+  which says it arrived; an acceptance sent again is refused `not_open`, which does not
+  say who ended it.
 - `Wiring` in `tests/payments/support.py` draws `refunds` and `partial_refunds`; the
   fake's `refund` operation takes the call faults and `balance_short`. A pending refund
   ends only by `POST A/refunds/{id}/release`, which the sandbox page sends too.
@@ -202,6 +222,8 @@ Done.
 Tier: heavy — it sets the records the last steps use.
 
 D §1, §5: opening, money, evidence, accepting, settlement rows, decoding.
+
+Done.
 
 ### 11. Disputes and their money
 
