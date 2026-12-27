@@ -5,19 +5,20 @@ session.
 
 ## Where this stands
 
-Steps 1 to 5e are built and not deployed: `mor.catalog` and `/staff/products`;
+Steps 1 to 6a are built and not deployed: `mor.catalog` and `/staff/products`;
 `mor.shops` (port, registry, apps, store, inbound, renewing, syncing, comparing, redactions,
 forgetting),
 `mor.shops.shopify`, `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
 (the merchant's pages), `mor.sealed`, the fake platform
-`mor.dev_vendors.shop`, and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`. Shopify's module was tried on
+`mor.dev_vendors.shop`, `mor.storefront` (slugs, store, settings, carts, selling; no page
+calls it yet), and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
+`0072`, `0078` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`. Shopify's module was tried on
 a development store on 27-Dec-2026. A shop's products are read after its webhooks and compared every
 night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
-prices include tax. **Next: step 6**, which waits on nothing.
+prices include tax. **Next: step 6b**, which has a question for the owner.
 
 **At Shopify** the Partner organization BorderTabby has the app BorderTabby and the
 development store `bordertabby-dev.myshopify.com` (demo products, prices with tax), which
@@ -138,7 +139,7 @@ Tier: heavy — deleting from append-only tables, against opening, reading and r
 
 S §9 (what we delete, how, and the webhooks about customers), against the fake, which
 learned the three privacy webhooks (`POST S/redact`, `POST S/customers`).
-`checkout_session_line` has its `maker_id`, which step 6 fills.
+`checkout_session_line` has its `maker_id`, which step 6a fills.
 
 Done.
 
@@ -190,19 +191,44 @@ notes: `shopify-listing.md`.
 
 Done.
 
-### 6. The storefront and share guide
+### 6a. The storefront and the cart, without pages
+
+Tier: heavy — sessions made against a shop's changes, and paying against its uninstall.
+
+S §3 and §6: `storefront` with its states, slug and `marketplace_listed`, `cart`, a session
+made from a cart through `create_session` (its lines name each product's `maker_id`, S §9,
+its own or the default), and paying refused once closed. The session checks `needs_of`
+itself, as what may not be sold yet is priced too, and `needs_of` learns that a product's
+shop is uninstalled. The new writes join the shop and catalog fuzzers, each check seen to
+fail on a planted bug.
+
+Done.
+
+### 6b. The storefront's pages and the share guide
 
 Tier: heavy — public pages, the first buyer cookie and a host per merchant.
 
-S §6 and §8: the template with the merchant's look, `marketplace_listed` opt-in setting,
-cart, checkout, preview, `noindex`, paths by language, the cookie, the "Share your
-international store" page (URLs, copy-paste text and guides for Shopify's announcement
-bar/menus and social bios), and the browser smoke suite over it. A cart is priced by
-`mor.catalog.prices.cart_request` and `mor.quote.estimates` (`estimate` reads,
-`ask_within_limit` asks); the page checks `needs_of` itself, as what may not be sold yet
-is priced too. The session's lines name each product's maker (`maker_id`, S §9), its
-own or the default. In prod a storefront stays in
-`preview` until step 7: before that an order would not wait for merchant confirmation.
+S §6 and §8: the template, a host per merchant, paths by language and country, the cookie,
+checkout, preview, `noindex`, our example storefront, the merchant's page in our app
+(name, support email, going live, `marketplace_listed`), the staff's approval of the slug,
+the "Share your international store" page (URLs, copy-paste text and guides for Shopify's
+announcement bar/menus and social bios), and the browser smoke suite over it. A cart is
+priced by `mor.catalog.prices.cart_request` and `mor.quote.estimates` (`estimate` reads,
+`ask_within_limit` asks). The policy's `form-action` has to name checkout's host too, as
+the cart's form is redirected there. In prod a storefront stays in `preview` until step 7:
+before that an order would not wait for merchant confirmation.
+
+What 6a left for it: a storefront has no columns for its look, and no history of slugs,
+which changing one on approval needs, as one that was live is never given away. A step of
+the merchant's is `mor.storefront.settings`, a cart's `carts` and `selling`: a page opens
+the transaction, and shows the lines that `LinesRefused` names. The checkout page says that
+a closed storefront takes no payment. The names of 6a in `vulture_whitelist.py` go. The
+merchants that had a shop before `0078` have a slug of their id (`shop-…`), in `mor_dev` and
+`mor_sandbox` only.
+
+Settle with the owner first: whether our app asks Shopify for a fourth read permission,
+`unauthenticated_read_product_listings`, for the shop's logo and colours. S §12 and the
+listing's review notes name three. Without it the storefront shows the name as text.
 
 ### 7. Merchant order confirmation and oversales
 
