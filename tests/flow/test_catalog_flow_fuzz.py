@@ -6,7 +6,8 @@ connected shops of one merchant, or of two, that have products not read yet. Act
 the merchant changes, deletes or sells a product, with the webhook sent once, twice,
 badly signed or held back; it removes our app, asks for its data to be deleted or not,
 and installs it again, and changes products in between, which tells us nothing; it says
-now and then that its prices include tax, or no longer, enters what our app asks and
+now and then that its prices include tax, or no longer, and changes its logo and
+color, enters what our app asks and
 says how to read its prices, on a form it was shown now or before; staff classify a
 product on what they saw now or some steps ago, and ask for a comparison; a call fails,
 loses its answer, is refused or comes too often; webhooks come late, the newest first;
@@ -20,8 +21,8 @@ they saw now or before.
 After every action: the rules of `catalog_checks.py` and `storefront_checks.py`.
 Whenever a shop told us all and nothing is left to do, what we hold is what it has.
 After draining with faults off: it is so for every shop that has our app, its tax
-setting too, once a night has passed, whatever got lost. Of a shop we deleted nothing is
-left, and what its merchant entered goes with its last.
+setting and its look too, once a night has passed, whatever got lost. Of a shop we
+deleted nothing is left, and what its merchant entered goes with its last.
 """
 
 import asyncio
@@ -66,10 +67,12 @@ from mor.messaging.delivery import Candidate
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import drain_once, find_candidates, run_one
 from mor.shops.comparing import RunStarted, ask_for_run, next_night
+from mor.shops.port import ShopBrand
 from mor.storefront.approving import Naming
 from tests.budget import Profile, examples
 from tests.flow import reach
 from tests.flow.catalog_actions import (
+    BRANDS,
     CODES,
     PRODUCTS,
     SKUS,
@@ -84,6 +87,7 @@ from tests.flow.catalog_actions import (
 )
 from tests.flow.catalog_checks import (
     catalog_reached,
+    check_brand,
     check_catalog,
     check_tax_setting,
     is_told_and_read,
@@ -159,6 +163,7 @@ from tests.shops.support import (
     register_app,
     release_webhooks,
     session_token,
+    set_brand,
     set_taxes,
     uninstall,
 )
@@ -182,7 +187,11 @@ MEANWHILES: tuple[Meanwhile, ...] = (
     "gone",
     "worked",
 )
-READS = (ConsumerName.SHOP_PRODUCT_READ, ConsumerName.CATALOG_PAGE_READ)
+READS = (
+    ConsumerName.SHOP_PRODUCT_READ,
+    ConsumerName.CATALOG_PAGE_READ,
+    ConsumerName.SHOP_BRAND_READ,
+)
 LOCAL_STEPS = (
     ConsumerName.SHOP_INBOX_DECODE,
     ConsumerName.SHOP_STOCK_MATCH,
@@ -216,6 +225,7 @@ MILESTONES = (
     "changed while our app was away",
     "crash around shop_product_read",
     "crash around catalog_page_read",
+    "crash around shop_brand_read",
     "crash in shop_inbox_decode",
     "crash in shop_stock_match",
     "crash in catalog_run_start",
@@ -602,11 +612,19 @@ class CatalogFlow(RuleBasedStateMachine):
 
         self.run(step())
 
-    @rule(shop=strategies.sampled_from(SHOPS), included=strategies.booleans())
-    def a_shop_changes_whether_its_prices_include_tax(
-        self, shop: ShopDomain, included: bool
+    @rule(
+        shop=strategies.sampled_from(SHOPS),
+        included=strategies.booleans(),
+        brand=strategies.sampled_from(BRANDS),
+    )
+    def a_shop_changes_whether_its_prices_include_tax_and_how_it_looks(
+        self, shop: ShopDomain, included: bool, brand: ShopBrand
     ) -> None:
-        self.run(set_taxes(self.world, included=included, shop=shop))
+        async def step() -> None:
+            await set_taxes(self.world, included=included, shop=shop)
+            await set_brand(self.world, brand, shop)
+
+        self.run(step())
 
     @rule(
         shop=strategies.sampled_from(SHOPS),
@@ -1252,6 +1270,7 @@ class CatalogFlow(RuleBasedStateMachine):
                 assert connection.state == CONNECTED, connection
                 await check_same_as_the_shop(self.worker, shop)
                 await check_tax_setting(self.worker, shop)
+                await check_brand(self.worker, shop)
         await check_redactions(self.worker, self.install_asked, all_ended=True)
         self.met |= await check_carts_end(self.worker, self.wired, self.clock, self.rng)
         await check_moments(self.worker, RUN_START, self.clock[0])

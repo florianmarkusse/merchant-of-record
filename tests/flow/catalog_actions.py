@@ -23,6 +23,7 @@ from mor.catalog.suggestions import suggestions_in_force
 from mor.db.connect import Connection
 from mor.ids import (
     ActorId,
+    BrandColor,
     HsCode,
     MerchantSku,
     ProductId,
@@ -30,6 +31,7 @@ from mor.ids import (
     ShopProductId,
     ShopVariantId,
 )
+from mor.shops.port import ShopBrand
 from tests.shops.catalog import Goods, Size
 
 
@@ -119,6 +121,15 @@ async def shop_has(conn: Connection, shop: ShopDomain) -> InShop:
 @dataclass(frozen=True)
 class _IdRow:
     id: ProductId
+
+
+# How a shop may look: its logo, and its color.
+BRANDS: tuple[ShopBrand, ...] = (
+    ShopBrand(None, None),
+    ShopBrand(None, BrandColor("#1d5fd1")),
+    ShopBrand("https://shop.example/logo.png", None),
+    ShopBrand("https://shop.example/new-logo.png", BrandColor("#ffcc00")),
+)
 
 
 async def known_products(conn: Connection) -> list[ProductId]:

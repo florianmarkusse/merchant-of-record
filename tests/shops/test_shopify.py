@@ -22,6 +22,7 @@ from joserfc.jwk import OctKey, RSAKey
 
 from mor.catalog.records import VariantDetails
 from mor.ids import (
+    BrandColor,
     CountryCode,
     HsCode,
     LanguageCode,
@@ -43,6 +44,7 @@ from mor.shops.port import (
     AccessGranted,
     AccessRefused,
     AccessResult,
+    BrandResult,
     CatalogPage,
     OtherNotice,
     ProductChanged,
@@ -51,6 +53,7 @@ from mor.shops.port import (
     RateLimited,
     RedactionAsked,
     SessionRefused,
+    ShopBrand,
     ShopProduct,
     ShopProfile,
     ShopVariant,
@@ -550,6 +553,59 @@ def test_a_shop_is_called_by_its_name_and_country() -> None:
     unsaid = httpx2.Response(200, json={"data": {"shop": shop | {"taxesIncluded": 1}}})
     assert isinstance(read(unsaid), UndecodableBody)
     assert isinstance(read(_throttled(0, 100)), OutcomeUnknown)
+
+
+def _brand(answer: Answer) -> BrandResult:
+    return _call(answer, lambda http: shopify.read_brand(http, APP, SHOP, "t"))
+
+
+def _look(brand: object) -> httpx2.Response:
+    return httpx2.Response(200, json={"data": {"shop": {"brand": brand}}})
+
+
+def test_a_shops_logo_and_main_color_are_read_with_the_admin_token() -> None:
+    logo = "https://cdn.shopify.com/s/files/1/logo.png?width=720"
+    asked: list[httpx2.Request] = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        asked.append(request)
+        colors = {"primary": [{"background": "#1D5FD1"}, {"background": "#000000"}]}
+        return _look({"logo": {"image": {"url": logo}}, "colors": colors})
+
+    assert _brand(answer) == ShopBrand(logo, BrandColor("#1d5fd1"))
+    assert str(asked[0].url) == f"https://{SHOP}/api/2026-10/graphql.json"
+    assert asked[0].headers["Shopify-Storefront-Private-Token"] == "t"
+
+
+@pytest.mark.parametrize(
+    "brand",
+    [
+        None,
+        {"logo": None, "colors": {"primary": []}},
+        {"logo": {"image": None}, "colors": {"primary": [{"background": None}]}},
+        {
+            "logo": {"image": {"url": "http://cdn.shopify.com/logo.png"}},
+            "colors": {"primary": [{"background": "red; } body { display: none"}]},
+        },
+    ],
+)
+def test_a_shop_without_a_brand_we_can_use_has_none(brand: object) -> None:
+    assert _brand(lambda _: _look(brand)) == ShopBrand(None, None)
+
+
+def test_a_brand_we_may_not_read_is_none_and_never_costs_the_shop_its_connection() -> (
+    None
+):
+    denied = {"errors": [{"extensions": {"code": "ACCESS_DENIED"}}]}
+    assert _brand(lambda _: httpx2.Response(403)) == ShopBrand(None, None)
+    in_errors = httpx2.Response(200, json=denied)
+    assert _brand(lambda _: in_errors) == ShopBrand(None, None)
+    assert isinstance(_brand(lambda _: httpx2.Response(401)), AccessRefused)
+    assert isinstance(_brand(lambda _: httpx2.Response(429)), RateLimited)
+    assert isinstance(_brand(lambda _: httpx2.Response(500)), OutcomeUnknown)
+    assert isinstance(_brand(lambda _: _throttled(0, 100)), RateLimited)
+    nothing = httpx2.Response(200, json={"data": {}})
+    assert isinstance(_brand(lambda _: nothing), UndecodableBody)
 
 
 # Where one value of the answer is another: the path to it.

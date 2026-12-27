@@ -52,6 +52,7 @@ import mor.shipments.flow
 import mor.shipments.inbound
 import mor.shipments.polling
 import mor.shipments.tracking
+import mor.shops.branding
 import mor.shops.comparing
 import mor.shops.forgetting
 import mor.shops.inbound
@@ -390,6 +391,16 @@ async def run_effect(
                 prepare=mor.shops.comparing.prepare_page,
                 call=mor.shops.comparing.ask_page,
                 complete=mor.shops.comparing.complete_page,
+            )
+        case ConsumerName.SHOP_BRAND_READ:
+            return await run_steps(
+                run,
+                mor.shops.branding.BrandWanted(
+                    expect(fact, CatalogPageDueV1), run.secret_keys
+                ),
+                prepare=mor.shops.branding.prepare_brand,
+                call=mor.shops.branding.ask_brand,
+                complete=mor.shops.branding.complete_brand,
             )
         case ConsumerName.PAYOUT_FUND:
             if not isinstance(

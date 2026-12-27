@@ -67,7 +67,7 @@ shop_connection     id, app_id, merchant_id, shop_domain, state, the tokens in f
                     (encrypted), their number and when they end, connected_at,
                     forgotten_at (when its data was deleted; empty once it connects),
                     prices_include_tax (empty: not read yet) and tax_setting_number,
-                    one more with each change of it
+                    one more with each change of it; the shop's logo and color
                     UNIQUE (app_id, shop_domain)
 shop_connection_change
                     connection_id, number, state, who and when; append-only
@@ -122,6 +122,7 @@ merchant_box        box_set_id, position, name, outside size, own weight, most g
                     weight
 cart, cart_line     storefront_id, a digest of its token, the newest session made from
                     it, when it changed last; variant_id, quantity
+storefront_quantity how many of a variant, or of each, the merchant lets us sell (§7)
 order_confirmation  order_id UNIQUE, state, expires_at (2 days from payment),
                     decided_by, decided_at
 ```
@@ -284,12 +285,22 @@ merchant types in as little as possible.
   (`mor.storefront.approving`), under its row lock. The form is refused if one of them
   changed since it was shown, as the merchant may rename itself meanwhile. `python -m
   mor.merchants kyb` calls the same function and leaves the names as they are.
-- **Logo and accent colour** (checked for contrast) come from the shop where its platform
-  gives them, never as an upload to us or an address to paste. Without a logo the name
-  stands there as text, as it does everywhere until `plan-storefront.md` 6d. Shopify has
-  both in its Storefront API (`Shop.brand`, docs read 27-Dec-2026), which needs
-  `unauthenticated_read_product_listings`. We ask for it, as merchants approve three read
-  permissions as it is, and before the app is listed, so that nobody has to approve twice.
+- **Logo and color** come from the shop where its platform gives them, never as an upload
+  to us or an address to paste. Without a logo the name stands there as text.
+  - They are read with each comparison (§5), in a step of its own (`mor.shops.branding`),
+    so no product waits for a logo. They are kept on the shop's connection, as they are
+    the shop's data and go with it (§9). Of a merchant's several shops the first that has
+    any gives both.
+  - The color is the buttons', unchanged. What stands on it, a button's edge and the links
+    are chosen by contrast, light and dark apart, so any color can be read
+    (`mor.web.brand_css`). It comes as a stylesheet named after the color
+    (`/brand/1d5fd1.css`), as the pages' policy allows no style of their own. A logo has a
+    white ground, as most are made for a white page; a white one is not seen there.
+  - Shopify has both in its Storefront API alone (`Shop.brand`, docs read 27-Dec-2026),
+    which needs `unauthenticated_read_product_listings`. The shop's Admin token carries
+    it, and opens that API in the header `Shopify-Storefront-Private-Token`: no second
+    token. We ask for it before the app is listed, so that nobody has to approve twice. A
+    shop that has not granted it has no brand for us.
 
 Pages: home with the collection, product with its variants, cart, and the terms, returns
 and contact pages. The cart's button makes a checkout session **through the same
@@ -373,25 +384,37 @@ function as the API**, and the buyer goes on at the existing checkout.
 ## 7. Order confirmation and stock
 
 ```
-order_paid ─▶ order_confirmation `awaiting_merchant`
+order_paid ─┬─ each line has a number the merchant set ─▶ book the label at once
+            └─ else order_confirmation `awaiting_merchant`
                  ├─ merchant confirms ───────────▶ confirmed ──▶ book the label
                  ├─ merchant marks out of stock ─▶ out_of_stock ─▶ refund in full
                  ├─ 2 days without an answer ────▶ timed_out ───▶ refund in full
                  └─ buyer cancels first ─────────▶ cancelled ───▶ refund in full
 ```
 
+- **The merchant may set how many our storefront sells**, per variant or one number for
+  each variant of the shop. It sets them aside for us, so its orders wait for nobody.
+  Where it set none, we sell from the shop's stock and the order waits for its word. An
+  order with a line of each kind waits.
+- **What we sold is taken off, under a lock, as a buyer pays**, whichever way a variant is
+  sold: from the number the merchant set, for good, until it sets another; from the
+  shop's stock while the order waits, as the shop's own count falls only once the merchant
+  deducts it there. A payment that fails gives it back. So two of our buyers never pay for
+  the same last one.
+- **A number the merchant set is its promise.** If it cannot send after all (sold
+  elsewhere, damaged), it cancels before pickup as for any order, and bears that as there:
+  its price and our fees (`design-refunds.md` §4, §7). No reason of its own is needed.
 - **We do not write orders back into the shop platform.** Shopify's API Terms 2.3.18 and
   App Store rule 1.1.2 prohibit registering transactions through the Shopify API in
   connection with an offsite checkout. Keeping our shop app strictly read-only avoids
   that rule entirely, and merchants already come to our portal for carrier labels and
   payouts.
-- **Stock is checked at payment, then confirmed by the merchant.** The pay step compares
-  the cart with our stored stock without a remote call, blocking obviously sold-out
-  variants. Because that copy can be seconds old and we do not reserve stock in the shop,
-  the merchant confirms stock before we book the carrier label.
+- **Without a number, stock is checked at payment, then confirmed by the merchant.** The
+  pay step makes no remote call. Our copy of the shop's stock can be seconds old and we do
+  not reserve stock in the shop, so the merchant confirms before we book the label.
 - **The label waits for confirmation.** Today `order_paid` books it at once. For an order
-  from a storefront, `order_confirmation_confirmed` does, so an oversold order never has
-  a label to cancel. API orders do not change.
+  from a storefront that waits, `order_confirmation_confirmed` does, so an oversold order
+  never has a label to cancel. API orders do not change.
 - **How the merchant confirms.** On `order_paid` the merchant is notified (email with the
   notify slice, and in the Orders page of our portal / embedded app) with the items, SKUs,
   payout amount and the 2-day deadline. Under the order's row lock it clicks either:
@@ -403,8 +426,8 @@ order_paid ─▶ order_confirmation `awaiting_merchant`
 - **2-day safety net.** A scheduled fact fires 2 days after payment. Time only starts
   that step; the state under the order's lock decides, so a late confirmation meets a
   refund and is told so.
-- **We bear what an oversale costs** (reason `out_of_stock`, covering both merchant
-  refusal and timeout): the merchant is not paid for goods it did not send, our margin is
+- **We bear what an oversale costs of an order that waited** (reason `out_of_stock`,
+  covering both merchant refusal and timeout): the merchant is not paid for goods it did not send, our margin is
   given up and the PSP's fee is ours. It is a row of its own in `design-refunds.md` §4:
   `lost`, which we bear too, leaves the merchant its price.
   How often it happens is counted per merchant, so we see when this gets expensive.
@@ -578,9 +601,10 @@ The fuzzers' invariants, after draining with faults off:
 - a shop that has the app is connected, or is once its merchant opens the app; one that
   has not is not;
 - our catalog equals the shop's;
-- each paid storefront order is confirmed with a label, or refunded in full
+- we never sold more of a variant than the merchant set, or than its shop had for us;
+- each paid storefront order that waits is confirmed with a label, or refunded in full
   (`out_of_stock`, `timed_out` or `cancelled`);
-- no label exists for an order that was not confirmed or was refunded;
+- no label exists for an order that waits and was not confirmed, or was refunded;
 - a late confirmation after timeout or buyer cancellation never books a label;
 - nothing unsellable was ever in a session;
 - after an uninstall, no payment starts;
@@ -589,7 +613,8 @@ The fuzzers' invariants, after draining with faults off:
 - nothing is deleted of a connected shop, and what its merchant entered stays while one
   of its shops does;
 - what a merchant enters is refused exactly when its shop is uninstalled;
-- whether a shop's prices include tax is what the shop says, once it was compared.
+- whether a shop's prices include tax, and how it looks, is what the shop says, once it
+  was compared.
 
 ## 11. Order of the work
 
@@ -614,7 +639,8 @@ real carrier are needed before the first real sale, not before the listing.
 banner.** Shopify's API Terms 2.3.18, App Store rule 1.1.2 and Merchant Terms prohibit
 bypassing Shopify Checkout or registering offsite-checkout transactions through the API.
 So we write no orders back into Shopify and inject no theme banner; our app only reads
-products and inventory (`read_products`, `read_inventory`, `read_locales`), merchants
+products, inventory and the shop's brand (`read_products`, `read_inventory`,
+`read_locales`, `unauthenticated_read_product_listings`), merchants
 place their own links (§8), and they confirm orders and download carrier labels in our
 portal (§7). The listing's review notes disclose the separate international shop plainly.
 
@@ -641,7 +667,7 @@ the publisher of product pages (`research/product-compliance/`).
 **Deferred by decision:** multi-merchant marketplace browse pages and a multi-merchant
 cart (one payment splitting into one order and shipment per merchant); optional
 `write_inventory` (`inventoryAdjustQuantities`) stock decrement if merchants ask for it;
-optional `auto_confirm` for high-stock merchants; CSV catalog import for merchants
+CSV catalog import for merchants
 without a connected shop; choosing products and countries, and other prices abroad;
 sending part of an oversold order; other languages; the merchant's own domain; being
 found in search engines; more templates.

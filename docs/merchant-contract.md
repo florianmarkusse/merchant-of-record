@@ -42,7 +42,7 @@ named behind each term; a decision that changes one of them changes this page to
 | 17 | The buyer is refunded once the return is delivered, or 14 days after asking if the carrier has it by then; so sometimes before the merchant has the item | `design-refunds.md` §8 |
 | 41 | A return the buyer does not send within 30 days of getting the label is closed: nothing is refunded and it no longer holds up the payout. We may open it again when the buyer contacts us | `design-refunds.md` §8 |
 | 42 | A return parcel the carrier loses or destroys is still refunded, and the merchant bears it as in 9; 12 is only for the parcel to the buyer. What the carrier pays us for it goes to the merchant | `design-refunds.md` §8 |
-| 40 | For an order from the international storefront, the merchant confirms stock in our portal before we book the shipping label. If it is out of stock, or the merchant does not answer within 2 days, the order is refunded in full; the merchant is not paid for it, and we bear the fees | `design-storefront.md` §7 |
+| 40 | The merchant may set how many of a product the international storefront sells, and keeps those for it: we book the label as the buyer pays, and if the merchant cannot send, that is a cancellation it bears (11). For any other storefront order the merchant confirms stock in our portal before we book the label. If it is out of stock, or the merchant does not answer within 2 days, the order is refunded in full; the merchant is not paid for it, and we bear the fees | `design-storefront.md` §7 |
 
 **Disputes with the buyer's bank**
 

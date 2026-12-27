@@ -44,6 +44,7 @@ NOT_PAGES = frozenset(
         "/o/{token}/returns/{number}/label.pdf",
         "/o/{token}/invoice.pdf",
         "/o/{token}/credit-notes/{number}.pdf",
+        "/brand/{color}.css",
     }
 )
 
@@ -79,6 +80,8 @@ class _Reader(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         element = _Element(tag=tag, attributes=dict(attrs))
         self.elements.append(element)
+        if tag == "img":  # it reads as its `alt`, for the link around it too
+            self.handle_data(element.attributes.get("alt") or "")
         if tag in FIELDS and element.attributes.get("type") != "hidden":
             for outer in self.open:
                 if outer.tag == "label":
@@ -217,6 +220,8 @@ def _page(content: str) -> str:
 def test_the_structure_check_finds_each_fault() -> None:
     assert structure_faults(_page('<label>Name <input type="text" /></label>')) == []
     assert structure_faults(_page('<input type="hidden" />')) == []
+    logo = '<a href="/x"><img src="x.png" alt="Linen" /></a>'
+    assert structure_faults(_page(logo)) == []
     for content, fault in (
         ("<h1>Another</h1>", "2 h1, not one"),
         ("<h3>Deep</h3>", "h3 follows h1"),
@@ -228,6 +233,7 @@ def test_the_structure_check_finds_each_fault() -> None:
         # A label names its first control only.
         ("<label>Size <input /><input /></label>", "has no name"),
         ('<a href="/x"></a>', "has no name"),
+        ('<a href="/x"><img src="x.png" alt="" /></a>', "has no name"),
         ('<button type="submit"> </button>', "has no name"),
         ('<svg role="img"></svg>', "has no name"),
         ('<img src="x.png" />', "an <img> without alt"),
@@ -293,11 +299,12 @@ def pairs_of(stylesheet: str) -> list[Pair]:
             return [
                 *_pairs(TEXT, "text", "bg", "surface", "soft", "bad-soft"),
                 *_pairs(TEXT, "muted", "bg", "surface"),
-                *_pairs(TEXT, "accent", "bg", "surface"),
+                *_pairs(TEXT, "link", "bg", "surface"),
                 *_pairs(TEXT, "bad", "surface"),
                 *_pairs(TEXT, "on-accent", "accent"),
+                *_pairs(TEXT, "on-plate", "plate"),
                 *_pairs(BOUNDARY, "edge", "bg", "surface"),
-                *_pairs(BOUNDARY, "accent", "bg", "surface"),
+                *_pairs(BOUNDARY, "accent-edge", "bg", "surface"),
             ]
         case "staff.css":
             return [
@@ -356,7 +363,7 @@ def contrast(first: str, second: str) -> float:
     return (lighter + 0.05) / (darker + 0.05)
 
 
-def _themes(css: str) -> list[dict[str, str]]:
+def themes_of(css: str) -> list[dict[str, str]]:
     """The colors by name, light first; the dark block changes some."""
     themes: list[dict[str, str]] = []
     colors: dict[str, str] = {}
@@ -368,7 +375,7 @@ def _themes(css: str) -> list[dict[str, str]]:
 
 def contrast_faults(css: str, pairs: list[Pair]) -> list[str]:
     faults: list[str] = []
-    for theme, colors in zip(("light", "dark"), _themes(css), strict=False):
+    for theme, colors in zip(("light", "dark"), themes_of(css), strict=False):
         for pair in pairs:
             ratio = contrast(colors[pair.foreground], colors[pair.background])
             if ratio < pair.minimum:

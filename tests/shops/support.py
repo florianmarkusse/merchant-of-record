@@ -28,6 +28,7 @@ from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
 from mor.shops.apps import NewApp, create_app, read_app
 from mor.shops.comparing import RunStarted, ask_for_run
+from mor.shops.port import ShopBrand
 from mor.shops.records import (
     ConnectionState,
     LockedConnection,
@@ -163,6 +164,14 @@ async def set_taxes(shops: Shops, *, included: bool, shop: ShopDomain = SHOP) ->
     """Whether the shop's prices include tax, which no webhook tells."""
     url = f"{shops.app.base_url}/{shop}/taxes"
     await at_the_platform(shops, url, {"included": included})
+
+
+async def set_brand(shops: Shops, brand: ShopBrand, shop: ShopDomain = SHOP) -> None:
+    """How the shop looks, which no webhook tells."""
+    url = f"{shops.app.base_url}/{shop}/brand"
+    await at_the_platform(
+        shops, url, {"logo_url": brand.logo_url, "color": brand.brand_color}
+    )
 
 
 async def compare_now(shops: Shops) -> None:

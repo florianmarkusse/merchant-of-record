@@ -60,6 +60,7 @@ class ConsumerName(StrEnum):
     SHOP_STOCK_MATCH = "shop_stock_match"
     CATALOG_PAGE_READ = "catalog_page_read"
     CATALOG_RUN_START = "catalog_run_start"
+    SHOP_BRAND_READ = "shop_brand_read"
     MERCHANT_PAYOUT_RUN = "merchant_payout_run"
     PAYOUT_FUND = "payout_fund"
     RAIL_CONVERT = "rail_convert"
@@ -142,6 +143,7 @@ type EffectConsumer = Literal[
     ConsumerName.SHOP_ACCESS_RENEW,
     ConsumerName.SHOP_PRODUCT_READ,
     ConsumerName.CATALOG_PAGE_READ,
+    ConsumerName.SHOP_BRAND_READ,
     ConsumerName.PAYOUT_FUND,
     ConsumerName.RAIL_CONVERT,
     ConsumerName.RAIL_TRANSFER_CREATE,
@@ -359,7 +361,7 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
         case MessageType.SHOP_STOCK_UNMATCHED | MessageType.PRODUCT_VARIANTS_ADDED:
             return (ConsumerName.SHOP_STOCK_MATCH,)
         case MessageType.CATALOG_PAGE_DUE:
-            return (ConsumerName.CATALOG_PAGE_READ,)
+            return (ConsumerName.CATALOG_PAGE_READ, ConsumerName.SHOP_BRAND_READ)
         case MessageType.MERCHANT_PAYOUT_DUE | MessageType.MERCHANT_PAYOUT_WITHDRAWN:
             return (ConsumerName.MERCHANT_PAYOUT_RUN,)
         # An approved payout's money (docs/design-payouts.md §7): the two take turns
@@ -512,6 +514,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.SHOP_ACCESS_RENEW
             | ConsumerName.SHOP_PRODUCT_READ
             | ConsumerName.CATALOG_PAGE_READ
+            | ConsumerName.SHOP_BRAND_READ
             | ConsumerName.PAYOUT_FUND
             | ConsumerName.RAIL_CONVERT
             | ConsumerName.RAIL_TRANSFER_CREATE

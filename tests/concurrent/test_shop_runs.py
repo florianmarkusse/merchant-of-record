@@ -79,6 +79,7 @@ from tests.concurrent.run import (
 )
 from tests.flow import reach
 from tests.flow.catalog_actions import (
+    BRANDS,
     CODES,
     PRODUCTS,
     SKUS,
@@ -92,6 +93,7 @@ from tests.flow.catalog_actions import (
 )
 from tests.flow.catalog_checks import (
     catalog_reached,
+    check_brand,
     check_catalog,
     check_tax_setting,
     is_told_and_read,
@@ -159,6 +161,7 @@ from tests.shops.support import (
     open_with,
     register_app,
     release_webhooks,
+    set_brand,
     set_taxes,
     uninstall,
 )
@@ -451,8 +454,9 @@ async def _act(state: _World, action: str) -> None:
         case "every shop leaves for good":
             for each in SHOPS:
                 await _leave_for_good(state, each)
-        case "a shop changes its tax setting":
+        case "a shop changes its tax setting and its look":
             await set_taxes(state.shops, included=rng.randrange(2) == 0, shop=shop)
+            await set_brand(state.shops, rng.choice(BRANDS), shop)
         case "held webhooks come":
             await release_webhooks(state.shops)
         case "a call goes wrong":
@@ -819,6 +823,7 @@ async def _check_drained(state: _World, wired: Wired) -> None:
             assert await token_is_of_this_install(conn, connection), connection
             await check_same_as_the_shop(conn, connection.shop_domain)
             await check_tax_setting(conn, connection.shop_domain)
+            await check_brand(conn, connection.shop_domain)
         await check_storefronts(conn)
         state.met |= await check_carts_end(conn, wired, state.run.clock, state.rng)
         await check_moments(conn, RUN_START, state.run.clock[0])
@@ -844,7 +849,8 @@ async def _one_run(seed: int) -> ShopRun:
         rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
     )
     actions.extend(
-        ["a shop changes its tax setting"] * rng.randint(0, MOST_TAX_CHANGES)
+        ["a shop changes its tax setting and its look"]
+        * rng.randint(0, MOST_TAX_CHANGES)
     )
     rng.shuffle(actions)
     await empty_tables(TEST_URL)

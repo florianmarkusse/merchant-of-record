@@ -1,5 +1,6 @@
 """The shop port: whose session opened our app, a shop's tokens, what the shop is
-called, its products, and what its webhooks say (docs/design-storefront.md §2, §5, §9).
+called and looks like, its products, and what its webhooks say
+(docs/design-storefront.md §2, §5, §9).
 Our records and result unions, no platform's words.
 
 A token call moves nothing and may always be sent again: a platform either gives a new
@@ -12,6 +13,7 @@ from datetime import timedelta
 
 from mor.catalog.records import VariantDetails
 from mor.ids import (
+    BrandColor,
     CountryCode,
     LanguageCode,
     ShopDomain,
@@ -138,6 +140,16 @@ class RateLimited:
 
     retry_after: timedelta
 
+
+@dataclass(frozen=True)
+class ShopBrand:
+    """How the shop looks. None where it has none, or does not let us read it."""
+
+    logo_url: str | None  # https only
+    brand_color: BrandColor | None
+
+
+type BrandResult = ShopBrand | AccessRefused | RateLimited | CallFailure
 
 type ProductResult = (
     ShopProduct | ProductGone | AccessRefused | RateLimited | CallFailure

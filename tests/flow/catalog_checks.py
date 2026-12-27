@@ -227,6 +227,31 @@ async def check_tax_setting(conn: Connection, shop: ShopDomain) -> None:
     assert ours == theirs, f"{shop}: we hold {ours}, the shop has {theirs}"
 
 
+async def check_brand(conn: Connection, shop: ShopDomain) -> None:
+    """After a comparison: its storefront looks as the shop does."""
+    ours = await one_value(
+        conn,
+        """
+        SELECT concat_ws(' ', coalesce(brand_logo_url, 'no logo'),
+                         coalesce(brand_color, 'no color')) AS brand
+        FROM shop_connection WHERE shop_domain = %(shop)s ORDER BY id
+        """,
+        {"shop": shop},
+        str,
+    )
+    theirs = await one_value(
+        conn,
+        """
+        SELECT concat_ws(' ', coalesce(max(logo_url), 'no logo'),
+                         coalesce(max(color), 'no color')) AS brand
+        FROM fake_vendor.shop_fake_shop WHERE shop = %(shop)s
+        """,
+        {"shop": shop},
+        str,
+    )
+    assert ours == theirs, f"{shop}: we hold {ours}, the shop has {theirs}"
+
+
 async def check_catalog(conn: Connection) -> None:
     await _check_answers(conn)
     await _check_runs(conn)

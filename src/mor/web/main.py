@@ -709,6 +709,8 @@ def make_app(
     storefronts = Starlette(
         routes=[
             static,
+            # Before the pages: `/{language}/{country}` would take it.
+            Route("/brand/{color}.css", storefront.brand_stylesheet, methods=["GET"]),
             Mount("/preview/{token}", routes=storefront_pages),
             *storefront_pages,
         ]

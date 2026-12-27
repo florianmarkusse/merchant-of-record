@@ -1,6 +1,9 @@
 """Shopify (docs/design-storefront.md §2, §5, §9): its Admin GraphQL API and its signed
 sessions and webhooks. Its docs were read on 27-Dec-2026. Our app there may read
-products, inventory and locales, and changes nothing.
+products, inventory, locales and the shop's brand, and changes nothing.
+
+The brand is in the Storefront API alone. The shop's Admin token opens that too, in a
+header of its own, as it carries the permission `unauthenticated_read_product_listings`.
 
 How a call ends, beside `mor.shops.calling`:
 
@@ -9,7 +12,9 @@ How a call ends, beside `mor.shops.calling`:
 - a query: 401 is `AccessRefused`. 402 (a frozen shop), 403 and 423 (a locked one) say
   nothing of our app: `UndecodableBody`, so it is asked again;
 - a 200 may still be a failure, in `errors`: `THROTTLED` is `RateLimited`, and
-  `INTERNAL_SERVER_ERROR` is `OutcomeUnknown`.
+  `INTERNAL_SERVER_ERROR` is `OutcomeUnknown`;
+- the brand: a refusal for want of the permission (403, or `ACCESS_DENIED`) is a shop
+  without one, as its merchant has not granted it yet.
 
 An id there is a `gid://` text, and we keep it so. A webhook gives the number alone.
 
@@ -54,6 +59,7 @@ from mor.shops.port import (
     AccessRequest,
     AccessResult,
     AdminFrame,
+    BrandResult,
     CatalogPage,
     ListedProduct,
     OtherNotice,
@@ -68,6 +74,7 @@ from mor.shops.port import (
     RetryHeader,
     SessionRefused,
     SessionRequest,
+    ShopBrand,
     ShopNotice,
     ShopProduct,
     ShopProfile,
@@ -169,6 +176,18 @@ query Products($first: Int!, $page: String, $variants: Int!, $after: String) {
 SHOP_QUERY = """
 query Shop { shop { name taxesIncluded shopAddress { countryCodeV2 } } }
 """
+# As large as a storefront's header shows it on a sharp screen.
+BRAND_QUERY = """
+query Brand {
+  shop {
+    brand {
+      logo { image { url(transform: { maxWidth: 720, maxHeight: 144 }) } }
+      colors { primary { background } }
+    }
+  }
+}
+"""
+_NO_BRAND = ShopBrand(None, None)
 
 
 # --- whose session, and our own signature --------------------------------------------
@@ -305,16 +324,21 @@ def _throttled_for(answer: Mapping[str, object]) -> timedelta:
     return reading.wait_of((asked - there) / restored)
 
 
+def _codes_of(errors: object) -> list[str]:
+    codes: list[str] = []
+    for error in json_utils.list_or_empty(errors):
+        code = json_utils.get_nested_safe(error, ("extensions", "code"))
+        codes.append(code if isinstance(code, str) else "")
+    return codes
+
+
 def data_of(
     answer: Mapping[str, object],
 ) -> dict[str, object] | RateLimited | OutcomeUnknown | UndecodableBody:
     """What a 200 holds. An answer with any error is none, whatever came with it."""
     errors = answer.get("errors")
     if errors:
-        codes: list[str] = []
-        for error in json_utils.list_or_empty(errors):
-            code = json_utils.get_nested_safe(error, ("extensions", "code"))
-            codes.append(code if isinstance(code, str) else "")
+        codes = _codes_of(errors)
         if "THROTTLED" in codes:
             return RateLimited(_throttled_for(answer))
         if "INTERNAL_SERVER_ERROR" in codes:
@@ -374,6 +398,53 @@ async def read_shop(
     if not isinstance(include_tax, bool):
         return UndecodableBody(f"taxesIncluded {include_tax!r}")
     return ShopProfile(name, CountryCode(country), include_tax)
+
+
+async def read_brand(
+    http: httpx2.AsyncClient, app: ShopApp, shop_domain: ShopDomain, access_token: str
+) -> BrandResult:
+    """Of its main colors the first."""
+    request = http.build_request(
+        "POST",
+        f"https://{shop_domain}/api/{API_VERSION}/graphql.json",
+        json={"query": BRAND_QUERY},
+        headers={"Shopify-Storefront-Private-Token": access_token},
+    )
+    response = await answer_to(http, app, request)
+    if not isinstance(response, httpx2.Response):
+        return response
+    match response.status_code:
+        case 200:
+            pass
+        case 401:
+            return AccessRefused("status 401")
+        case 403:
+            return _NO_BRAND
+        case 429 | 430:
+            return RateLimited(reading.retry_after(response.headers.get("retry-after")))
+        case status:
+            return UndecodableBody(f"status {status}")
+    answer = object_of(response.content)
+    if isinstance(answer, UndecodableBody):
+        return answer
+    if "ACCESS_DENIED" in _codes_of(answer.get("errors")):
+        return _NO_BRAND
+    data = data_of(answer)
+    if not json_utils.is_object(data):
+        return data
+    shop = data.get("shop")
+    if not json_utils.is_object(shop):
+        return UndecodableBody("no shop")
+    primary = json_utils.list_or_empty(
+        json_utils.get_nested_safe(shop, ("brand", "colors", "primary"))
+    )
+    color = json_utils.object_or_empty(primary[0]) if primary else {}
+    return ShopBrand(
+        reading.picture(
+            json_utils.get_nested_safe(shop, ("brand", "logo", "image", "url"))
+        ),
+        reading.brand_color(color.get("background")),
+    )
 
 
 # --- a product -----------------------------------------------------------------------

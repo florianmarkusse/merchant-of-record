@@ -186,6 +186,7 @@ ShopTopic = NewType("ShopTopic", str)  # what a webhook is about
 ShopProductId = NewType("ShopProductId", str)  # a product, as the platform names it
 ShopVariantId = NewType("ShopVariantId", str)
 ShopItemId = NewType("ShopItemId", str)  # what of a variant the stock is counted of
+BrandColor = NewType("BrandColor", str)  # a shop's own, `#1d5fd1`, in lower case
 
 # The PSP's ids for what it reports
 PspPaymentId = NewType("PspPaymentId", str)

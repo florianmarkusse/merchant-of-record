@@ -9,13 +9,14 @@ from typing import TypeIs
 
 from conventions_core import json_utils
 
-from mor.ids import CountryCode, HsCode, MerchantSku
+from mor.ids import BrandColor, CountryCode, HsCode, MerchantSku
 
 
 # No character of these belongs in a name, and PostgreSQL stores no NUL.
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 _COUNTRY = re.compile(r"[A-Z]{2}")
 _HS_CODE = re.compile(r"[0-9]{4,10}")
+_COLOR = re.compile(r"#[0-9a-f]{6}")
 _SECONDS = re.compile(r"[0-9]{1,4}")
 _BIGGEST = 2**31 - 1  # an `integer` column's
 _MOST_MINOR = 2**53  # far over any price, and exact in every JSON reader
@@ -91,6 +92,19 @@ def https_only(urls: tuple[str, ...]) -> tuple[str, ...]:
         if url.startswith("https://"):
             kept.append(url)
     return tuple(kept)
+
+
+def brand_color(value: object) -> BrandColor | None:
+    if not isinstance(value, str) or _COLOR.fullmatch(value.lower()) is None:
+        return None
+    return BrandColor(value.lower())
+
+
+def picture(value: object) -> str | None:
+    """The address of one, as `https_only` takes it."""
+    if not isinstance(value, str) or not value.startswith("https://"):
+        return None
+    return value
 
 
 def retry_after(header: str | None) -> timedelta:

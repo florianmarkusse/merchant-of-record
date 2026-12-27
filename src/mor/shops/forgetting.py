@@ -93,7 +93,11 @@ async def forget_shop(
         if await _was_its_last(conn, standing.merchant_id, standing.id):
             await forget_entered(conn, standing.merchant_id)
         await conn.execute(
-            "UPDATE shop_connection SET forgotten_at = %(now)s WHERE id = %(id)s",
+            """
+            UPDATE shop_connection
+            SET forgotten_at = %(now)s, brand_logo_url = NULL, brand_color = NULL
+            WHERE id = %(id)s
+            """,
             {"now": now, "id": standing.id},
         )
     await _forget_bodies(conn, shop.app_id, shop.shop_domain)

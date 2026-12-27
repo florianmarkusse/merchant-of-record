@@ -12,11 +12,12 @@ there as a path segment (`A` = /_fake/shop/{flavour}/{app}) and a shop by its ad
         `rotating`, `strict`: grant_type=token_exchange with the merchant's session as
             subject_token, then refresh_token; client_id and client_secret with both
     GET  S/shop                 {"name", "country", "taxes_included"}
+    GET  S/brand                {"logo_url", "color"}, null where it has none
     GET  S/products?after=      {"products": [...], "next", "taxes_included"}: a page of
                                 them, by their id, from the one after `after`; "next" is
                                 null after the last
     GET  S/products/{product}   one, or 404
-        these three with the token in `Shop-Access-Token`; 429 with `Retry-After` when
+        these four with the token in `Shop-Access-Token`; 429 with `Retry-After` when
         asked too often
 
 What the merchant and its shop do, called by the seed, the tests and a person:
@@ -49,6 +50,8 @@ What the merchant and its shop do, called by the seed, the tests and a person:
                                 sends us nothing
     POST S/taxes                {"included"}: whether its prices include tax, which no
                                 webhook tells; not so at first
+    POST S/brand                {"logo_url", "color"}: how it looks, which no webhook
+                                tells; neither at first
     POST A/webhooks/release     send the webhooks held or failed, the newest first, so
                                 an older one arrives later
     POST /_fake/shop/faults     {"operation", "fault"}: the next such call fails
@@ -106,7 +109,7 @@ from mor.dev_vendors.hang import Hang
 
 type Flavour = Literal["signed", "rotating", "strict"]
 FLAVOURS: tuple[Flavour, ...] = ("signed", "rotating", "strict")
-type Operation = Literal["token", "shop", "products"]
+type Operation = Literal["token", "shop", "brand", "products"]
 type Fault = Literal["fail_500", "timeout_after_work", "rate_limited"]
 type PushHow = Literal["once", "twice", "bad_signature", "held"]
 
@@ -191,6 +194,13 @@ class StockBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 class TaxesBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     included: bool
+
+
+class Brand(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """As the merchant sets it, and as our app reads it."""
+
+    logo_url: str | None
+    color: str | None
 
 
 class FaultBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -293,6 +303,8 @@ class _Shop:
     installed: bool
     install: int
     taxes_included: bool
+    logo_url: str | None
+    color: str | None
 
 
 @dataclass(frozen=True)
@@ -336,7 +348,7 @@ async def _lock_shop(conn: FakeConnection, at: _At) -> _Shop | None:
     async with conn.cursor(row_factory=class_row(_Shop)) as cur:
         await cur.execute(
             """
-            SELECT name, country, installed, install, taxes_included
+            SELECT name, country, installed, install, taxes_included, logo_url, color
             FROM shop_fake_shop
             WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
             FOR UPDATE
@@ -987,6 +999,35 @@ async def handle_taxes(
     return Response(status_code=204)
 
 
+async def handle_set_brand(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    try:
+        asked = msgspec.json.decode(await request.body(), type=Brand)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    async with await open_connection(database_url) as conn, transaction(conn):
+        if await _lock_shop(conn, at) is None:
+            return _error(404, "unknown_shop")
+        await conn.execute(
+            """
+            UPDATE shop_fake_shop SET logo_url = %(logo_url)s, color = %(color)s
+            WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+            """,
+            {
+                "logo_url": asked.logo_url,
+                "color": asked.color,
+                "flavour": at.flavour,
+                "app": at.app,
+                "shop": at.shop,
+            },
+        )
+    return Response(status_code=204)
+
+
 # --- the platform's API --------------------------------------------------------------
 
 
@@ -1261,6 +1302,28 @@ async def handle_shop(
     return json_answer(ShopAnswer(shop.name, shop.country, shop.taxes_included))
 
 
+async def handle_brand(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    clock: Callable[[], datetime],
+    hang: Hang,
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    async with await open_connection(database_url) as conn, transaction(conn):
+        fault = await _take_fault(conn, "brand")
+        if fault == "fail_500":
+            return _error(500, "internal")
+        shop = await _shop_of_token(conn, at, request, clock())
+    if shop is None:
+        return _error(401, "token")
+    if fault == "timeout_after_work":
+        await hang()
+    return json_answer(Brand(shop.logo_url, shop.color))
+
+
 @dataclass(frozen=True, kw_only=True)
 class _ProductRow:
     product: str
@@ -1457,11 +1520,17 @@ def make_app(
     async def taxes(request: Request) -> Response:
         return await handle_taxes(request, database_url, open_connection)
 
+    async def set_brand(request: Request) -> Response:
+        return await handle_set_brand(request, database_url, open_connection)
+
     async def token(request: Request) -> Response:
         return await handle_token(request, database_url, open_connection, clock, hang)
 
     async def shop(request: Request) -> Response:
         return await handle_shop(request, database_url, open_connection, clock, hang)
+
+    async def brand(request: Request) -> Response:
+        return await handle_brand(request, database_url, open_connection, clock, hang)
 
     async def products(request: Request) -> Response:
         return await handle_products(
@@ -1507,6 +1576,8 @@ def make_app(
             ),
             Route(f"{at}/stock", stock, methods=["POST"]),
             Route(f"{at}/taxes", taxes, methods=["POST"]),
+            Route(f"{at}/brand", set_brand, methods=["POST"]),
+            Route(f"{at}/brand", brand, methods=["GET"]),
             Route(f"{at}/token", token, methods=["POST"]),
             Route(f"{at}/shop", shop, methods=["GET"]),
         ]

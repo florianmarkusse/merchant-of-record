@@ -10,6 +10,10 @@
   --edge: #7d8590; /* a control's border: 3:1 on the surface */
   --accent: #1d5fd1;
   --on-accent: #ffffff;
+  --link: #1d5fd1; /* it, the edge and the two above follow a shop's own color */
+  --accent-edge: #1d5fd1;
+  --plate: #ffffff; /* under a logo, which is made for a white page: light and dark */
+  --on-plate: #1c2026;
   --bad: #b3261e;
   --bad-soft: #fbe5e3;
   --soft: #e8effb;
@@ -47,6 +51,8 @@
     --edge: #727b87;
     --accent: #7aa7ff;
     --on-accent: #0b1220;
+    --link: #7aa7ff;
+    --accent-edge: #7aa7ff;
     --bad: #ff8a80;
     --bad-soft: #3d1c1a;
   --soft: #1b2a45;
@@ -82,7 +88,7 @@ h1, h2, li, .name { overflow-wrap: anywhere; } /* a shop names itself and its go
 .name { font-size: var(--text-2xl); font-weight: 700; color: var(--text); text-decoration: none; }
 h1 { font-size: var(--text-3xl); }
 h2 { font-size: var(--text-xl); }
-a { color: var(--accent); }
+a { color: var(--link); }
 
 .banner {
   background: var(--soft);
@@ -119,6 +125,18 @@ img {
   background: var(--surface);
 }
 
+.logo {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: var(--space-11);
+  aspect-ratio: auto;
+  object-fit: contain;
+  padding: var(--space-2);
+  background: var(--plate);
+  color: var(--on-plate);
+}
+
 .pictures { display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
 .price { font-size: var(--text-xl); font-weight: 700; }
 .muted, .waiting, footer { color: var(--muted); font-size: var(--text-m); }
@@ -150,13 +168,13 @@ input, select, button {
 button {
   background: var(--accent);
   color: var(--on-accent);
-  border-color: var(--accent);
+  border-color: var(--accent-edge);
   cursor: pointer;
 }
 
 button.secondary {
   background: var(--surface);
-  color: var(--accent);
+  color: var(--link);
   border-color: var(--edge);
 }
 

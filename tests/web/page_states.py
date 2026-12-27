@@ -31,6 +31,7 @@ from mor.db.connect import connect
 from mor.dev_vendors.carrier_invoices import invoice_file
 from mor.disputes.answers import StatementAdded, add_statement
 from mor.ids import (
+    BrandColor,
     CarrierEventId,
     CarrierInvoiceId,
     HsCode,
@@ -84,6 +85,7 @@ from mor.shipments.inbound import store_inbox
 from mor.shipments.records import Reading, State
 from mor.shipments.rule_run import record_run
 from mor.shipments.store import lock_shipment
+from mor.shops.port import ShopBrand
 from tests.bank.support import bank_day, book_at_bank, look_again, open_bank, show_rail
 from tests.carrier_invoices.support import fake_charge, fake_invoice, fake_line
 from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, shown_on
@@ -126,6 +128,7 @@ from tests.shops.support import (
     install,
     open_app,
     register_app,
+    set_brand,
     set_taxes,
     the_connection,
     uninstall,
@@ -1153,6 +1156,13 @@ async def storefront_pages(database_url: str) -> list[PageState]:
             hidden = await visitor.get(f"/preview/{where.preview_token}/en/sg")
             pages.append(_state(STOREFRONT, "a preview", "private preview", hidden))
             await sell_abroad(shops, merchant_id)
+            await set_brand(
+                shops,
+                ShopBrand("https://cdn.shopify.com/logo.png", BrandColor("#1d5fd1")),
+            )
+            await compare_now(shops)
+            branded = await visitor.get("/en/sg")
+            pages.append(_state(STOREFRONT, "with a logo", "logo.png", branded))
             first = await visitor.get("/")
             pages.append(_state("/", "live", "Where should we deliver", first))
             linked = await visitor.get(one)

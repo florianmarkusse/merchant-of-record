@@ -204,6 +204,15 @@ def storefront_page(stand: Stand) -> Response:
             _look(stand),
         ),
         section({}, h2({}, "Name"), _name(stand)),
+        section(
+            {},
+            h2({}, "Logo and color"),
+            p(
+                {},
+                "Your storefront takes both from the brand settings of your shop, and"
+                " looks there every night. Without a logo it shows your name.",
+            ),
+        ),
         section({}, h2({}, "Contact"), _email_form(stand)),
         section(
             {},

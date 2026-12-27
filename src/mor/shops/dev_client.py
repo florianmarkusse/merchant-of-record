@@ -45,6 +45,7 @@ from mor.shops.port import (
     AccessRequest,
     AccessResult,
     AdminFrame,
+    BrandResult,
     CatalogPage,
     ListedProduct,
     OtherNotice,
@@ -59,6 +60,7 @@ from mor.shops.port import (
     RetryHeader,
     SessionRefused,
     SessionRequest,
+    ShopBrand,
     ShopNotice,
     ShopProduct,
     ShopProfile,
@@ -274,6 +276,28 @@ async def read_shop(
     if not isinstance(include_tax, bool):
         return UndecodableBody(f"taxes_included {include_tax!r}")
     return ShopProfile(name, CountryCode(country), include_tax)
+
+
+async def read_brand(
+    http: httpx2.AsyncClient, app: ShopApp, shop_domain: ShopDomain, access_token: str
+) -> BrandResult:
+    body = await _send(
+        http,
+        app,
+        "GET",
+        f"{_shop_url(app, shop_domain)}/brand",
+        None,
+        {"Shop-Access-Token": access_token},
+    )
+    if not isinstance(body, bytes):
+        return body
+    answer = object_of(body)
+    if isinstance(answer, UndecodableBody):
+        return answer
+    return ShopBrand(
+        reading.picture(answer.get("logo_url")),
+        reading.brand_color(answer.get("color")),
+    )
 
 
 def verify_webhook(app: ShopApp, body: bytes, signature: str | None) -> bool:

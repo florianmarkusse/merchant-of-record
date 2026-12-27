@@ -43,9 +43,13 @@ defaults, the boxes. From a development store with made-up products.
 ## Notes for the review
 
 > BorderTabby is a readiness and pricing tool for merchants who consider selling abroad.
-> It asks for `read_products`, `read_inventory` and `read_locales`, and writes nothing.
+> It asks for `read_products`, `read_inventory`, `read_locales` and
+> `unauthenticated_read_product_listings`, and writes nothing. The last is for the shop's
+> logo and color (`Shop.brand`, which only the Storefront API has): the merchant's preview
+> in our app shows them. We read no listing with it.
 > The install page also names the store owner's contact details; we did not ask for them,
-> and the app reads only the shop's name, country, currency and tax setting.
+> and of the shop itself the app reads only its name, country, currency, tax setting,
+> logo and color.
 >
 > To try it: install the app and open it. Your products appear within a minute. Open
 > "Shop defaults" and enter an origin and a maker, then "Boxes" and enter one box. Open a
@@ -70,8 +74,8 @@ of the steps above.
   "register any transactions through the Shopify API in connection with such activity".
   By decision (`design-storefront.md` §12), we dropped both `order_back` and the Shopify
   theme banner so our app stays strictly read-only (`read_products`, `read_inventory`,
-  `read_locales`). App Review may still question the separate international shop
-  disclosed in the notes above.
+  `read_locales`, `unauthenticated_read_product_listings`). App Review may still question
+  the separate international shop disclosed in the notes above.
 - A public server, staff sign-in, a privacy policy and a support address.
 - Public distribution of the app, which cannot be changed once chosen. Only then does our
   signed key open shops outside our own organization.

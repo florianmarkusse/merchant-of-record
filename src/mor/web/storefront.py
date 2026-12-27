@@ -9,9 +9,10 @@
     POST /{language}/{country}/cart/total      asks for what the estimate lacks
     POST /{language}/{country}/cart/checkout   on to checkout, on our own host
     GET  /{language}/{country}/terms, /returns, /contact
+    GET  /brand/{color}.css                    a merchant's color, as a stylesheet
 
-`?country=SG` on the first two answers where the buyer is. All of them are under
-`/preview/{token}` too, the merchant's private link before its storefront is live.
+`?country=SG` on the first two answers where the buyer is. All of them but the last are
+under `/preview/{token}` too, the merchant's private link before its storefront is live.
 
 The cart's cookie is the only one we set: a random token, for this host alone. A page
 only reads; whatever costs an ask starts from a form. All storefronts share a parent
@@ -47,7 +48,9 @@ from mor.merchants.store import read_merchant
 from mor.public_ids import parse_product_id, product_public_id, session_public_id
 from mor.quote.inputs import Asked
 from mor.quote.return_windows import return_window_for
+from mor.shops import reading
 from mor.storefront.addresses import slug_at, storefront_origin
+from mor.storefront.brands import brand_of
 from mor.storefront.carts import (
     CartRefused,
     CartSet,
@@ -80,6 +83,7 @@ from mor.storefront.showing import (
     shown_products,
 )
 from mor.storefront.store import storefront_at
+from mor.web.brand_css import brand_css
 from mor.web.forms import read_form, same_origin
 from mor.web.storefront_html import (
     LANGUAGE,
@@ -185,6 +189,7 @@ async def _visit(
         Shop(
             storefront=found,
             seller=seller,
+            brand=await brand_of(conn, seller.id),
             base=entrance.base,
             preview=entrance.preview,
             selling=found.state == StorefrontState.LIVE,
@@ -309,6 +314,19 @@ async def info(
     market = stand.visit.market
     window = return_window_for(market, stand.place.country.iso2, now.date())
     return _page(info_page(stand.place, page, window))
+
+
+async def brand_stylesheet(request: Request) -> Response:
+    """Of any color: it says nothing of a shop, so it needs no look at one. A page's
+    policy allows no style of its own (`mor.web.csp`)."""
+    color = reading.brand_color(f"#{request.path_params['color']}")
+    if color is None:
+        return Response(status_code=404)
+    return Response(
+        brand_css(color),
+        media_type="text/css",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 # --- the cart ------------------------------------------------------------------------

@@ -7,7 +7,7 @@ application_url = "https://app.example/shops/00000000-0000-0000-0000-00000000000
 embedded = true
 
 [access_scopes]
-scopes = "read_products,read_inventory,read_locales"
+scopes = "read_products,read_inventory,read_locales,unauthenticated_read_product_listings"
 
 [auth]
 redirect_urls = []

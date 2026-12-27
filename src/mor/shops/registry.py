@@ -14,6 +14,7 @@ from mor.shops.port import (
     AccessRequest,
     AccessResult,
     AdminFrame,
+    BrandResult,
     PageResult,
     ProductResult,
     ProfileResult,
@@ -54,6 +55,21 @@ async def read_shop(
             return await dev_client.read_shop(http, app, shop_domain, access_token)
         case ShopPlatform.SHOPIFY:
             return await shopify.read_shop(http, app, shop_domain, access_token)
+
+
+async def read_brand(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    access_token: str,
+) -> BrandResult:
+    require_allowed(environment, app.kind, f"shop app {app.name}")
+    match app.platform:
+        case ShopPlatform.FAKE:
+            return await dev_client.read_brand(http, app, shop_domain, access_token)
+        case ShopPlatform.SHOPIFY:
+            return await shopify.read_brand(http, app, shop_domain, access_token)
 
 
 async def read_product(

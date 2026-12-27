@@ -56,9 +56,12 @@ from mor.quote.build import InputsMissing, Part, Quote
 from mor.quote.groups import PartGroup, group_of
 from mor.quote.inputs import new_asks
 from mor.quote.refusals import Refusal
+from mor.shops.port import ShopBrand
+from mor.storefront.brands import NO_BRAND
 from mor.storefront.records import MOST_OF_ONE, Cart, CartItem, Storefront
 from mor.storefront.selling import Gone, LineRefusal, NotSellable, TooFew, line_name
 from mor.storefront.showing import NoTotal, ShownCart, ShownProduct, ShownVariant
+from mor.web.brand_css import brand_css_path
 from mor.web.staff_layout import money_text, static_url
 
 
@@ -77,6 +80,7 @@ class Shop:
 
     storefront: Storefront
     seller: Merchant
+    brand: ShopBrand
     base: str  # before each path: empty, or a preview's private link
     preview: bool
     selling: bool  # whether a checkout can start
@@ -101,8 +105,12 @@ def _path(place: Place, rest: str = "") -> str:
 # --- the frame -----------------------------------------------------------------------
 
 
-def _document(page_title: str, again: bool, *content: Child) -> Html:
+def _document(page_title: str, brand: ShopBrand, again: bool, *content: Child) -> Html:
     """`again`: the page changes by itself soon."""
+    own_color: Child = None
+    if brand.brand_color is not None:
+        href = brand_css_path(brand.brand_color)
+        own_color = link({"rel": "stylesheet", "href": href})
     refresh: Child = None
     if again:
         refresh = meta({"http-equiv": "refresh", "content": str(LOOK_AGAIN_SECONDS)})
@@ -132,10 +140,19 @@ def _document(page_title: str, again: bool, *content: Child) -> Html:
                     }
                 ),
                 link({"rel": "stylesheet", "href": static_url("css/storefront.css")}),
+                own_color,
             ),
             body({}, content),
         )
     )
+
+
+def _named(shop: Shop) -> Child:
+    """Its logo, which says its name where it is not seen."""
+    name = shop.seller.display_name
+    if shop.brand.logo_url is None:
+        return name
+    return img({"src": shop.brand.logo_url, "alt": name, "class": "logo"})
 
 
 def _banner(shop: Shop) -> Child:
@@ -156,11 +173,12 @@ def _in_shop(place: Place, heading: str, *content: Child, again: bool = False) -
     name = place.shop.seller.display_name
     return _document(
         f"{heading} · {name}",
+        place.shop.brand,
         again,
         _banner(place.shop),
         header(
             {},
-            a({"href": _path(place), "class": "name"}, name),
+            a({"href": _path(place), "class": "name"}, _named(place.shop)),
             nav(
                 {"aria-label": "Shop"},
                 a({"href": f"{place.shop.base}/"}, f"To {place.country.name}: change"),
@@ -183,7 +201,7 @@ def _in_shop(place: Place, heading: str, *content: Child, again: bool = False) -
 
 def message_page(heading: str, words: str) -> Html:
     """Where there is no shop to show."""
-    return _document(heading, False, main({}, h1({}, heading), p({}, words)))
+    return _document(heading, NO_BRAND, False, main({}, h1({}, heading), p({}, words)))
 
 
 def countries_page(shop: Shop, countries: tuple[Country, ...], rest: str) -> Html:
@@ -195,9 +213,10 @@ def countries_page(shop: Shop, countries: tuple[Country, ...], rest: str) -> Htm
     name = shop.seller.display_name
     return _document(
         name,
+        shop.brand,
         False,
         _banner(shop),
-        header({}, span({"class": "name"}, name)),
+        header({}, span({"class": "name"}, _named(shop))),
         main(
             {},
             h1({}, "Where should we deliver?"),
