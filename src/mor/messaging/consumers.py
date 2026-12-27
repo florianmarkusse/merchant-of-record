@@ -41,8 +41,10 @@ import mor.shipments.flow
 import mor.shipments.inbound
 import mor.shipments.polling
 import mor.shipments.tracking
+import mor.shops.comparing
 import mor.shops.inbound
 import mor.shops.renewing
+import mor.shops.syncing
 from mor.checkout.sessions import lock_session
 from mor.config import Environment
 from mor.db.connect import Connection
@@ -56,6 +58,8 @@ from mor.messaging.facts import (
     CarrierInboxStoredV1,
     CarrierInvoiceInboxStoredV1,
     CarrierInvoiceLineReceivedV1,
+    CatalogPageDueV1,
+    CatalogRunDueV1,
     CheckoutSessionExpiryDueV1,
     DutyRateFoundV1,
     DutyRateNeededV1,
@@ -77,6 +81,8 @@ from mor.messaging.facts import (
     PaymentPollDueV1,
     ProbeEchoedV1,
     ProbeStartedV1,
+    ProductDoubtedV1,
+    ProductVariantsAddedV1,
     PspEventReceivedV1,
     PspInboxStoredV1,
     PspSettlementDueV1,
@@ -112,6 +118,7 @@ from mor.messaging.facts import (
     ShopConnectedV1,
     ShopInboxStoredV1,
     ShopNoticeUnmatchedV1,
+    ShopStockUnmatchedV1,
 )
 from mor.messaging.routing import (
     ConsumerName,
@@ -290,6 +297,25 @@ async def run_effect(
                 prepare=mor.shops.renewing.prepare_renew,
                 call=mor.shops.renewing.ask_renew,
                 complete=mor.shops.renewing.complete_renew,
+            )
+        case ConsumerName.SHOP_PRODUCT_READ:
+            product_id = expect(fact, ProductDoubtedV1).product_id
+            return await run_steps(
+                run,
+                mor.shops.syncing.Reading(product_id, run.secret_keys),
+                prepare=mor.shops.syncing.prepare_read,
+                call=mor.shops.syncing.ask_product,
+                complete=mor.shops.syncing.complete_read,
+            )
+        case ConsumerName.CATALOG_PAGE_READ:
+            return await run_steps(
+                run,
+                mor.shops.comparing.PageWanted(
+                    expect(fact, CatalogPageDueV1), run.secret_keys
+                ),
+                prepare=mor.shops.comparing.prepare_page,
+                call=mor.shops.comparing.ask_page,
+                complete=mor.shops.comparing.complete_page,
             )
 
 
@@ -638,3 +664,13 @@ async def run_local(
             if not isinstance(fact, ShopNoticeUnmatchedV1 | ShopConnectedV1):
                 raise WrongFact(expected="shop_notice_match", actual=fact)
             return await mor.shops.inbound.match_notice(conn, fact, now, rng)
+        case ConsumerName.SHOP_STOCK_MATCH:
+            # Locks nothing: it only doubts a product, whose reader decides.
+            if not isinstance(fact, ShopStockUnmatchedV1 | ProductVariantsAddedV1):
+                raise WrongFact(expected="shop_stock_match", actual=fact)
+            return await mor.shops.syncing.match_stock(conn, fact, now, rng)
+        case ConsumerName.CATALOG_RUN_START:
+            # Locks the connection, which numbers its runs.
+            if not isinstance(fact, ShopConnectedV1 | CatalogRunDueV1):
+                raise WrongFact(expected="catalog_run_start", actual=fact)
+            return await mor.shops.comparing.start_wanted_run(conn, fact, now, rng)

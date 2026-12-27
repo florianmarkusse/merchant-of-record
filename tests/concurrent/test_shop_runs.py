@@ -1,0 +1,678 @@
+"""Shops connected and their products kept under real concurrency
+(docs/design-storefront.md §4, §5, §10; docs/design-architecture.md §10, layer 3): what
+the serial connecting-flow and catalog-flow cannot show, such as a read written without
+the product's lock, or two products that a SKU moves between, each read at once.
+
+A run starts with three shops of one merchant that have products. Two have opened our
+app, in one run of two read already, and changed since; the third opens it during the
+run. Up to eight workers, a monitor, the driver and two people start on that at once.
+
+The driver is the merchants' shops and the platform: products change, go and sell, with
+the webhook sent once, twice or later; our app is removed, and installed again; calls
+fail, are refused or come too often; a worker dies at its call or in a local step; a
+fact is met again; the clock moves, now and then to a token's renewal or to the next
+night. The people open our app from a shop, also twice at once, classify a product some
+turns after they read its page, and ask for a comparison.
+
+The monitor checks every connection's history and the rules of catalog_checks.py, one
+snapshot at a time. Drained, every shop that has our app is connected with a token it
+takes, and what we hold is what the shop has: first with every webhook told and no
+comparison since, where nothing was missed, then after a night, whatever got lost.
+"""
+
+import asyncio
+import random
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from datetime import timedelta
+
+import psycopg
+from fuzz_check import parallel_run, postgresql_scheduler
+from hypothesis import Phase, given, settings, strategies
+from postgresql_kit.connection import transaction
+
+from mor.catalog.classifying import ChangedSince, Classified
+from mor.db.connect import Connection, connect
+from mor.dev_vendors.shop import FLAVOURS
+from mor.ids import MerchantSku, ShopDomain, ShopProductId
+from mor.messaging.routing import ConsumerName
+from mor.shops.comparing import RunStarted, ask_for_run, next_night
+from tests.budget import Profile, examples
+from tests.concurrent.actions import (
+    a_due_fact_is_met_twice,
+    a_fact_is_met_again,
+    a_local_step_crashes,
+    run_all_but,
+)
+from tests.concurrent.run import (
+    LOOKS,
+    Run,
+    answered,
+    drain,
+    due_now,
+    idle,
+    move_clock,
+    new_run,
+    open_ours,
+    run_concurrently,
+    stream,
+    until_people_left,
+    until_quiet,
+)
+from tests.flow import reach
+from tests.flow.catalog_actions import (
+    CODES,
+    PRODUCTS,
+    SKUS,
+    STAFF,
+    classify,
+    known_products,
+    new_goods,
+    shop_has,
+    shown_now,
+)
+from tests.flow.catalog_checks import (
+    catalog_reached,
+    check_catalog,
+    is_told_and_read,
+)
+from tests.flow.connecting_checks import (
+    CONNECTED,
+    check_connections,
+    check_every_connection,
+    connections,
+    token_is_of_this_install,
+    unhandled_but_renewals,
+)
+from tests.helpers import (
+    TEST_URL,
+    RefusingTransport,
+    WorkerCrash,
+    empty_tables,
+    wire,
+)
+from tests.run_clock import RUN_START, check_moments
+from tests.shops.catalog import (
+    Goods,
+    check_same_as_the_shop,
+    delete,
+    put,
+    set_stock,
+    size,
+)
+from tests.shops.support import (
+    PERSON,
+    Shops,
+    fault,
+    install,
+    link,
+    new_merchant,
+    open_with,
+    register_app,
+    release_webhooks,
+    uninstall,
+)
+
+
+SHOPS = (
+    ShopDomain("linen.example"),
+    ShopDomain("silk.example"),
+    ShopDomain("wool.example"),
+)
+LEAST_ACTIONS = 8
+MOST_ACTIONS = 18
+LEAST_VISITS = 3
+MOST_VISITS = 7
+# The seeds the replay test runs twice; at least one pauses a task at a lock.
+REPLAYED = (0, 1)
+# The platform's answer for a shop without our app.
+NO_APP = 409
+# How many turns pass between two changes at a shop that belong together.
+TURNS_BETWEEN = (0, 1, 3, 10, 30)
+READING_TURNS = (0, 1, 1, 8)
+PUSHES = ("once", "once", "once", "twice", "held")
+STEPS = (
+    ConsumerName.SHOP_INBOX_DECODE,
+    ConsumerName.SHOP_NOTICE_MATCH,
+    ConsumerName.SHOP_STOCK_MATCH,
+    ConsumerName.CATALOG_RUN_START,
+)
+# The driver's.
+ACTIONS = (
+    "a product changes",
+    "a product changes",
+    "a product changes",
+    "a product changes twice",
+    "a product changes twice",
+    "a sku moves",
+    "a sku moves",
+    "a sku moves",
+    "a new product sells at once",
+    "a new product sells at once",
+    "a product goes",
+    "a product sells",
+    "a product sells",
+    "a shop removes our app",
+    "a shop installs our app anew",
+    "held webhooks come",
+    "a call goes wrong",
+    "a connection refused",
+    "a worker dies at its call",
+    "a step crashes",
+    "a fact met again",
+    "a stock match met twice",
+    "the clock moves",
+    "the clock moves",
+    "a shop is opened as its token is due",
+    "a shop is opened as its token is due",
+    "the night comes",
+)
+# A person's.
+VISITS = (
+    "opens our app",
+    "opens our app",
+    "classifies",
+    "classifies",
+    "classifies",
+    "asks for a comparison",
+)
+MILESTONES = (
+    "a shop connected during the run",
+    "opened while it was removed",
+    "an opening died",
+    "kept news matched",
+    "a run replaced",
+    "a run stopped",
+    "a run of several pages",
+    "a night's run",
+    "a person asked for a run",
+    "a run was under way already",
+    "classified",
+    "changed since it was shown",
+    "a code withdrawn",
+    "a code followed a SKU",
+    "a product removed",
+    "a token renewed",
+    "a worker crashed",
+    "told and read, so the same",
+    "never lost its access",
+    "a task paused at a lock",
+)
+
+
+@dataclass(frozen=True)
+class ShopRun:
+    steps: list[str]
+    reached: set[str]
+
+
+@dataclass(kw_only=True)
+class _World:
+    """One run: what its tasks share."""
+
+    run: Run
+    shops: Shops
+    network: RefusingTransport
+    rng: random.Random  # the driver's picks
+    installed: set[ShopDomain]
+    # Changed while our app was away, which no webhook tells.
+    untold: set[ShopDomain]
+    # Never removed our app, so that only we could lose their access.
+    faithful: set[ShopDomain]
+    # No answer of the platform is lost in this run: one that is lost may have ended the
+    # refresh token we hold, and the merchant must then open our app again. Nor does
+    # the clock move under a call: a request for a token is signed for a minute only.
+    calm: bool
+    new_products: int
+    opening: int  # how many people are at it
+    met: set[str]
+
+
+# --- the driver: the shops and the platform ------------------------------------------
+
+
+async def _change(state: _World, shop: ShopDomain, times: int) -> None:
+    product = state.rng.choice(PRODUCTS)
+    for _ in range(times):
+        push = state.rng.choice(PUSHES)
+        await put(state.shops, new_goods(product, state.rng), push, shop)
+    _changed(state, shop)
+
+
+def _one_size(
+    product: ShopProductId, sku: MerchantSku | None, rng: random.Random
+) -> Goods:
+    return replace(new_goods(product, rng), sizes=(size(product, "0", sku),))
+
+
+async def _move_a_sku(state: _World, shop: ShopDomain) -> None:
+    """From one product to another, of that shop or of the merchant's others: the two
+    are read at once, and each decides the SKU's code from who carries it."""
+    rng = state.rng
+    first, second = rng.sample(PRODUCTS, 2)
+    sku = rng.choice(SKUS)
+    other = rng.choice(SHOPS)
+    await put(state.shops, _one_size(first, sku, rng), "once", shop)
+    _changed(state, shop)
+    for _ in range(rng.choice(TURNS_BETWEEN)):
+        await idle(state.run)
+    await put(state.shops, _one_size(second, sku, rng), "once", other)
+    await put(state.shops, _one_size(first, None, rng), "once", shop)
+    _changed(state, other)
+
+
+async def _sell_a_new_product(state: _World, shop: ShopDomain) -> None:
+    """The news of its stock may come between the answer to its first read and the
+    write of that, when we know no such variant."""
+    state.new_products += 1
+    product = ShopProductId(f"n-{state.new_products}")
+    goods = _one_size(product, None, state.rng)
+    await put(state.shops, goods, "once", shop)
+    for _ in range(state.rng.choice(TURNS_BETWEEN)):
+        await postgresql_scheduler.gate(state.run.schedule, "turn: before it sells")
+    sold = goods.sizes[0].stock - 1
+    await set_stock(state.shops, goods.sizes[0].platform_variant_id, sold, "once", shop)
+    _changed(state, shop)
+
+
+async def _pass_time(state: _World, by: timedelta) -> None:
+    if not state.calm:
+        move_clock(state.run, by)
+        return
+    async with await open_ours(state.run) as conn:
+        for _ in range(LOOKS):
+            # No other task goes between this look and the move.
+            if await due_now(conn, state.run.clock[0]) == 0 and state.opening == 0:
+                move_clock(state.run, by)
+                return
+            await idle(state.run)
+    raise AssertionError("somebody was always calling")
+
+
+async def _open_as_the_token_is_due(state: _World, shop: ShopDomain) -> None:
+    """A worker renews it at that moment."""
+    await _pass_time(state, timedelta(minutes=55))
+    if shop in state.installed:
+        await _try_to_open(state, shop)
+
+
+def _changed(state: _World, shop: ShopDomain) -> None:
+    if shop not in state.installed:
+        state.untold.add(shop)
+
+
+async def _act(state: _World, action: str) -> None:
+    rng = state.rng
+    shop = rng.choice(SHOPS)
+    match action:
+        case "a product changes":
+            await _change(state, shop, 1)
+        case "a product changes twice":
+            await _change(state, shop, 2)
+        case "a sku moves":
+            await _move_a_sku(state, shop)
+        case "a new product sells at once":
+            await _sell_a_new_product(state, shop)
+        case "a product goes":
+            async with await open_ours(state.run) as conn:
+                there = (await shop_has(conn, shop)).products
+            if there:
+                await delete(state.shops, rng.choice(there), rng.choice(PUSHES), shop)
+                _changed(state, shop)
+        case "a product sells":
+            async with await open_ours(state.run) as conn:
+                variants = (await shop_has(conn, shop)).variants
+            if variants:
+                await set_stock(
+                    state.shops,
+                    rng.choice(variants),
+                    rng.randint(-1, 3),
+                    rng.choice(PUSHES),
+                    shop,
+                )
+                _changed(state, shop)
+        case "a shop removes our app":
+            if shop in state.installed:
+                state.installed.remove(shop)
+                state.faithful.discard(shop)
+                await uninstall(state.shops, rng.choice(PUSHES), shop)
+        case "a shop installs our app anew":
+            state.faithful.discard(shop)
+            if shop in state.installed:
+                await uninstall(state.shops, rng.choice(PUSHES), shop)
+            await install(state.shops, shop)
+            state.installed.add(shop)
+        case "held webhooks come":
+            await release_webhooks(state.shops)
+        case "a call goes wrong":
+            operation = rng.choice(("products", "products", "token"))
+            kinds = ["fail_500"]
+            if not state.calm:
+                kinds.append("timeout_after_work")
+            if operation == "products":
+                kinds.append("rate_limited")
+            await fault(state.shops, operation, rng.choice(kinds))
+        case "a connection refused":
+            state.network.refuse_next = min(state.network.refuse_next + 1, 2)
+        case "a worker dies at its call":
+            state.network.crash_next = (
+                "before_send"
+                if state.calm
+                else rng.choice(("before_send", "after_answer"))
+            )
+        case "a step crashes":
+            await a_local_step_crashes(state.run, rng, STEPS)
+        case "a fact met again":
+            await a_fact_is_met_again(state.run, rng, STEPS)
+        case "a stock match met twice":
+            await a_due_fact_is_met_twice(state.run, rng, ConsumerName.SHOP_STOCK_MATCH)
+        case "the clock moves":
+            await _pass_time(state, timedelta(seconds=rng.randint(0, 120)))
+        case "a shop is opened as its token is due":
+            await _open_as_the_token_is_due(state, rng.choice(SHOPS[:2]))
+        case "the night comes":
+            now = state.run.clock[0]
+            await _pass_time(state, next_night(now) - now)
+        case _:
+            raise AssertionError(f"unknown action {action!r}")
+
+
+async def _drive(state: _World, actions: Sequence[str]) -> None:
+    for action in actions:
+        await postgresql_scheduler.gate(state.run.schedule, f"turn: {action}")
+        await _act(state, action)
+    await until_people_left(state.run)
+    state.network.refuse_next = 0
+    state.network.crash_next = None
+    await _faults_off(state)
+    await release_webhooks(state.shops)
+    await _settle(state)
+    await _check_still_connected(state)
+    # A shop whose app came back while nobody opened it stays away until someone does.
+    for shop in SHOPS:
+        if shop not in state.installed:
+            await install(state.shops, shop)
+            state.installed.add(shop)
+        assert await _open(state, shop) == 200, shop
+    await _settle(state)
+    await _check_told(state)
+    now = state.run.clock[0]
+    move_clock(state.run, next_night(now) - now)
+    await _settle(state)
+
+
+async def _settle(state: _World) -> None:
+    """Past every retry and renewal, with no call under way as the clock moves."""
+    await until_quiet(state.run)
+    await drain(state.run, 14)
+
+
+async def _check_still_connected(state: _World) -> None:
+    """Every token was renewed since, which the platform refuses for one that we let an
+    older answer overwrite."""
+    if not state.calm:
+        return
+    async with await open_ours(state.run) as conn:
+        for connection in await connections(conn):
+            if connection.shop_domain in state.faithful:
+                assert connection.state == CONNECTED, connection
+                state.met.add("never lost its access")
+
+
+async def _faults_off(state: _World) -> None:
+    async with await open_ours(state.run) as conn, transaction(conn):
+        await conn.execute(
+            """
+            WITH faults AS (
+              SELECT seq FROM fake_vendor.shop_fake_fault ORDER BY seq FOR UPDATE
+            )
+            DELETE FROM fake_vendor.shop_fake_fault f
+            USING faults WHERE f.seq = faults.seq
+            """
+        )
+
+
+async def _check_told(state: _World) -> None:
+    """Before any night's comparison could mend what a read missed."""
+    async with await open_ours(state.run) as conn:
+        for shop in SHOPS:
+            if shop in state.untold or not await is_told_and_read(conn, shop):
+                continue
+            await check_same_as_the_shop(conn, shop)
+            state.met.add("told and read, so the same")
+
+
+# --- the people ----------------------------------------------------------------------
+
+
+async def _open(state: _World, shop: ShopDomain) -> int | None:
+    """What we answer; None if the shop has not got our app to click on."""
+    url = f"{state.shops.app.base_url}/{shop}/open"
+    clicked = await state.shops.wired.control.post(url, json={"person": PERSON})
+    if clicked.status_code == NO_APP:
+        return None
+    assert clicked.status_code == 200, clicked.text
+    token = clicked.json()["session_token"]
+    return (await open_with(state.shops, token)).status_code
+
+
+async def _opens_our_app(state: _World, rng: random.Random) -> None:
+    shop = rng.choice(SHOPS)
+    if shop in state.installed:
+        await _try_to_open(state, shop)
+
+
+async def _try_to_open(state: _World, shop: ShopDomain) -> None:
+    state.opening += 1
+    try:
+        status = await _open(state, shop)
+    except WorkerCrash:
+        state.met.add("an opening died")
+        return
+    finally:
+        state.opening -= 1
+    # 401: the clock moved past the session's minute. 409: removed meanwhile.
+    assert status in (None, 200, 401, 409, 503), status
+    if status in (None, 409):
+        state.met.add("opened while it was removed")
+
+
+async def _classifies(state: _World, rng: random.Random) -> None:
+    async with await open_ours(state.run) as conn:
+        known = await known_products(conn)
+        if not known:
+            return
+        product_id = rng.choice(known)
+        shown = await shown_now(conn, product_id)
+        if shown is None:
+            return
+        for _ in range(rng.choice(READING_TURNS)):
+            await postgresql_scheduler.gate(state.run.schedule, "turn: reads the page")
+        match await classify(
+            conn,
+            product_id,
+            rng.choice(CODES),
+            shown,
+            state.run.clock[0],
+            stream(state.run),
+        ):
+            case Classified():
+                state.met.add("classified")
+            case ChangedSince():
+                state.met.add("changed since it was shown")
+            case None:
+                pass
+
+
+async def _asks_for_a_comparison(state: _World, rng: random.Random) -> None:
+    async with await open_ours(state.run) as conn:
+        found = await connections(conn)
+        if not found:
+            return
+        async with transaction(conn):
+            asked = await ask_for_run(
+                conn,
+                rng.choice(found).id,
+                STAFF,
+                state.run.clock[0],
+                stream(state.run),
+            )
+        if isinstance(asked, RunStarted):
+            state.met.add("a person asked for a run")
+        else:
+            state.met.add("a run was under way already")
+
+
+async def _visit(state: _World, rng: random.Random) -> None:
+    for visit in rng.choices(VISITS, k=rng.randint(LEAST_VISITS, MOST_VISITS)):
+        await postgresql_scheduler.gate(state.run.schedule, f"turn: {visit}")
+        match visit:
+            case "opens our app":
+                await _opens_our_app(state, rng)
+            case "classifies":
+                await _classifies(state, rng)
+            case "asks for a comparison":
+                await _asks_for_a_comparison(state, rng)
+            case _:
+                raise AssertionError(f"unknown visit {visit!r}")
+
+
+# --- the run -------------------------------------------------------------------------
+
+
+async def _start(state: _World) -> None:
+    """Before the tasks start; see the module's docstring."""
+    rng = state.rng
+    merchant_id = await new_merchant(state.shops)
+    for shop in SHOPS:
+        await link(state.shops, merchant_id, shop)
+        await install(state.shops, shop)
+        for product in PRODUCTS[: rng.randint(2, 4)]:
+            await put(state.shops, new_goods(product, rng), "once", shop)
+    for shop in SHOPS[:2]:
+        assert await _open(state, shop) == 200
+    if rng.randrange(2) == 0:
+        async with await open_ours(state.run) as conn:
+            await run_all_but(state.run, conn, state.shops.wired.http, ())
+            for product_id in await known_products(conn):
+                shown = await shown_now(conn, product_id)
+                assert shown is not None, product_id
+                if rng.randrange(3) != 0:
+                    code = rng.choice(CODES)
+                    now, ids = state.run.clock[0], stream(state.run)
+                    await classify(conn, product_id, code, shown, now, ids)
+    for shop in SHOPS[:2]:
+        await _change(state, shop, 2)
+
+
+async def _check_drained(state: _World) -> None:
+    async with await connect(TEST_URL) as conn:
+        assert await unhandled_but_renewals(conn) == 0
+        await check_connections(conn)
+        await check_catalog(conn)
+        found = await connections(conn)
+        assert [each.shop_domain for each in found] == list(SHOPS)
+        for connection in found:
+            assert connection.state == CONNECTED, connection
+            assert await token_is_of_this_install(conn, connection), connection
+            await check_same_as_the_shop(conn, connection.shop_domain)
+        await check_moments(conn, RUN_START, state.run.clock[0])
+
+
+async def _reached(state: _World) -> set[str]:
+    reached = set(state.met)
+    async with await connect(TEST_URL) as conn:
+        reached |= await catalog_reached(conn)
+    if state.run.crashes > 0:
+        reached.add("a worker crashed")
+    if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
+        reached.add("a task paused at a lock")
+    return reached & set(MILESTONES)
+
+
+async def _one_run(seed: int) -> ShopRun:
+    """The seed decides every step: the start, what each task picks, the turns and
+    the ids."""
+    rng = parallel_run.seeded(seed, "picks")
+    actions = rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
+    await empty_tables(TEST_URL)
+    clock = [RUN_START]
+    run = new_run(TEST_URL, clock, seed, people=True)
+    wired = wire(
+        TEST_URL,
+        lambda: clock[0],
+        lambda: stream(run),
+        open_connection=run.open_connection,
+        open_at_fakes=run.open_at_fakes,
+        answered=lambda: answered(run),
+    )
+    try:
+        state = _World(
+            run=run,
+            shops=await register_app(
+                TEST_URL, rng.choice(FLAVOURS), wired, clock, stream(run)
+            ),
+            network=wired.network,
+            rng=rng,
+            installed=set(SHOPS),
+            untold=set(),
+            faithful=set(SHOPS[:2]),
+            calm=rng.randrange(2) == 0,
+            new_products=0,
+            opening=0,
+            met=set(),
+        )
+        await _start(state)
+
+        async def every_moment(conn: Connection) -> None:
+            await check_every_connection(conn)
+            await check_catalog(conn)
+
+        async def drive() -> None:
+            await _drive(state, actions)
+
+        async def visit(picks: random.Random) -> None:
+            await _visit(state, picks)
+
+        await run_concurrently(run, wired.http, every_moment, drive, visit)
+        await _check_drained(state)
+        return ShopRun(run.schedule["core"]["steps"], await _reached(state))
+    except (AssertionError, psycopg.Error) as error:
+        error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
+        raise
+    finally:
+        await wired.http.aclose()
+        await wired.control.aclose()
+
+
+def test_shops_connect_and_are_synced_concurrently_and_end_as_they_are(
+    migrated_test_database: str,
+    hypothesis_profile: Profile,
+) -> None:
+    tally: Counter[str] = Counter()
+
+    # The seed is the only draw, and nothing shrinks: see
+    # `test_shipment_runs.py`. A failing seed goes into `@example`.
+    @settings(
+        max_examples=examples(hypothesis_profile, 15),
+        phases=[Phase.explicit, Phase.reuse, Phase.generate],
+    )
+    @given(seed=strategies.integers(0, 2**32 - 1))
+    def fuzz(seed: int) -> None:
+        ended = asyncio.run(_one_run(seed))
+        reach.record(tally, ended.reached)
+
+    fuzz()
+    reach.finish("shop-runs", MILESTONES, tally)
+
+
+def test_a_shop_run_replays_the_same_steps_twice(migrated_test_database: str) -> None:
+    """The same seed again, each run emptied before it."""
+    paused = 0
+    for seed in REPLAYED:
+        first = asyncio.run(_one_run(seed))
+        assert asyncio.run(_one_run(seed)) == first
+        if "a task paused at a lock" in first.reached:
+            paused += 1
+    assert paused > 0, "no run paused a task"

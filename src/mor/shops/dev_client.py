@@ -6,6 +6,7 @@ How a call ends:
 - a timeout (bounded by the app's timeout), a dropped connection or a 5xx:
   `OutcomeUnknown`;
 - 401: `AccessRefused`;
+- 429, for the products alone: `RateLimited`;
 - anything else it does not document: `UndecodableBody`.
 
 A session is a JWT signed with the app's client secret (HS256), and a request for a
@@ -18,6 +19,7 @@ import random
 import re
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from urllib.parse import quote
 
 import httpx2
 from conventions_core import json_utils
@@ -25,19 +27,45 @@ from joserfc import jwt
 from joserfc.errors import JoseError
 from joserfc.jwk import OctKey, RSAKey
 
-from mor.ids import CountryCode, ShopDomain, ShopPersonId, ShopTopic, new_uuid7
+from mor.catalog.records import VariantDetails
+from mor.ids import (
+    CountryCode,
+    LanguageCode,
+    ShopDomain,
+    ShopPersonId,
+    ShopProductId,
+    ShopTopic,
+    ShopVariantId,
+    new_uuid7,
+)
+from mor.money.amount import Money
+from mor.money.currency import Currency
+from mor.shops import reading
 from mor.shops.port import (
     AccessGranted,
     AccessRefused,
     AccessRequest,
     AccessResult,
-    NoticeKind,
+    CatalogPage,
+    ListedProduct,
+    OtherNotice,
+    PageResult,
+    ProductChanged,
+    ProductGone,
+    ProductResult,
     ProfileResult,
+    RateLimited,
     RefreshRequest,
     SessionRefused,
     SessionRequest,
+    ShopNotice,
+    ShopProduct,
     ShopProfile,
+    ShopVariant,
     SignedRequest,
+    StockChanged,
+    UndecodableNotice,
+    Uninstalled,
     WebhookHeaders,
     parse_shop_domain,
 )
@@ -59,6 +87,9 @@ HEADERS = WebhookHeaders(
 )
 ASSERTION_LASTS = timedelta(minutes=1)
 COUNTRY = re.compile(r"[A-Z]{2}")
+LANGUAGE = re.compile(r"[a-z]{2}")
+PRODUCT_TOPICS = ("products/create", "products/update", "products/delete")
+STOCK_TOPIC = "inventory/update"
 
 
 def _shop_url(app: ShopApp, shop_domain: ShopDomain) -> str:
@@ -136,15 +167,15 @@ def _form(app: ShopApp, request: AccessRequest) -> dict[str, str]:
             }
 
 
-async def _send(
+async def _answer(
     http: httpx2.AsyncClient,
     app: ShopApp,
     method: str,
     url: str,
     form: Mapping[str, str] | None,
     headers: Mapping[str, str],
-) -> bytes | AccessRefused | CallFailure:
-    """The body of a 200, or how the call ended otherwise."""
+) -> httpx2.Response | AccessRefused | CallFailure:
+    """An answer that is neither a refusal nor a failure of the platform's."""
     try:
         async with asyncio.timeout(app.timeout.total_seconds()):
             response = await http.request(method, url, data=form, headers=headers)
@@ -156,6 +187,21 @@ async def _send(
         return OutcomeUnknown(f"status {response.status_code}")
     if response.status_code == 401:
         return AccessRefused(response.text)
+    return response
+
+
+async def _send(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    method: str,
+    url: str,
+    form: Mapping[str, str] | None,
+    headers: Mapping[str, str],
+) -> bytes | AccessRefused | CallFailure:
+    """The body of a 200, or how the call ended otherwise."""
+    response = await _answer(http, app, method, url, form, headers)
+    if not isinstance(response, httpx2.Response):
+        return response
     if response.status_code != 200:
         return UndecodableBody(f"status {response.status_code}")
     return response.content
@@ -231,7 +277,168 @@ def verify_webhook(app: ShopApp, body: bytes, signature: str | None) -> bool:
     return hmac_sha256_signed(app.client_secret, body, signature)
 
 
-def notice_kind(topic: ShopTopic) -> NoticeKind:
+def _variant(answer: object) -> ShopVariant | UndecodableBody:
+    if not json_utils.is_object(answer):
+        return UndecodableBody("a variant that is no object")
+    platform_variant_id = answer.get("variant")
+    if not isinstance(platform_variant_id, str) or platform_variant_id == "":
+        return UndecodableBody("a variant without an id")
+    price_minor, stock = answer.get("price_minor"), answer.get("stock")
+    if not reading.is_price(price_minor):
+        return UndecodableBody(f"price {price_minor!r} of {platform_variant_id}")
+    if not reading.is_count(stock):
+        return UndecodableBody(f"stock {stock!r} of {platform_variant_id}")
+    currency = answer.get("currency")
+    if not isinstance(currency, str) or currency not in Currency:
+        return UndecodableBody(f"currency {currency!r} of {platform_variant_id}")
+    option_values = reading.texts(answer.get("option_values"))
+    if option_values is None:
+        return UndecodableBody(f"option values of {platform_variant_id}")
+    return ShopVariant(
+        ShopVariantId(platform_variant_id),
+        VariantDetails(
+            option_values=option_values,
+            merchant_sku=reading.sku(answer.get("sku")),
+            price=Money(price_minor, Currency(currency)),
+            weight_g=reading.weight_g(answer.get("weight_g")),
+            origin_country=reading.country(answer.get("origin_country")),
+            merchant_hs_code=reading.hs_code(answer.get("hs_code")),
+            stock=stock,
+        ),
+    )
+
+
+def product_of(answer: Mapping[str, object]) -> ShopProduct | UndecodableBody:
+    """The fake's prices are in our minor units."""
+    platform_product_id = answer.get("product")
+    if not isinstance(platform_product_id, str) or platform_product_id == "":
+        return UndecodableBody("a product without an id")
+    title, description = answer.get("title"), answer.get("description")
+    if not isinstance(title, str) or reading.text(title) is None:
+        return UndecodableBody(f"no title of {platform_product_id}")
+    if not isinstance(description, str):
+        return UndecodableBody(f"no description of {platform_product_id}")
+    active, language = answer.get("active"), answer.get("locale")
+    if not isinstance(active, bool):
+        return UndecodableBody(f"active {active!r} of {platform_product_id}")
+    if not isinstance(language, str) or LANGUAGE.fullmatch(language) is None:
+        return UndecodableBody(f"language {language!r} of {platform_product_id}")
+    option_names = reading.texts(answer.get("option_names"))
+    image_urls = reading.texts(answer.get("image_urls"))
+    if option_names is None or image_urls is None:
+        return UndecodableBody(f"options or images of {platform_product_id}")
+    listed = answer.get("variants")
+    if not json_utils.is_list(listed):
+        return UndecodableBody(f"no variants of {platform_product_id}")
+    variants: list[ShopVariant] = []
+    seen: set[ShopVariantId] = set()
+    for each in listed:
+        variant = _variant(each)
+        if isinstance(variant, UndecodableBody):
+            return variant
+        if variant.platform_variant_id in seen:
+            return UndecodableBody(f"{variant.platform_variant_id} twice")
+        seen.add(variant.platform_variant_id)
+        variants.append(variant)
+    return ShopProduct(
+        platform_product_id=ShopProductId(platform_product_id),
+        active=active,
+        language=LanguageCode(language),
+        title=reading.text(title) or title,
+        description_html=description,
+        product_type=reading.text(answer.get("product_type")),
+        option_names=option_names,
+        image_urls=reading.https_only(image_urls),
+        variants=tuple(variants),
+    )
+
+
+async def _read(
+    http: httpx2.AsyncClient, app: ShopApp, url: str, access_token: str
+) -> dict[str, object] | ProductGone | AccessRefused | RateLimited | CallFailure:
+    """The object of a 200 to a question about products."""
+    response = await _answer(
+        http, app, "GET", url, None, {"Shop-Access-Token": access_token}
+    )
+    if not isinstance(response, httpx2.Response):
+        return response
+    match response.status_code:
+        case 200:
+            return _object(response.content)
+        case 404:
+            return ProductGone()
+        case 429:
+            return RateLimited(reading.retry_after(response.headers.get("retry-after")))
+        case status:
+            return UndecodableBody(f"status {status}")
+
+
+async def read_product(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    access_token: str,
+    platform_product_id: ShopProductId,
+) -> ProductResult:
+    url = (
+        f"{_shop_url(app, shop_domain)}/products/{quote(platform_product_id, safe='')}"
+    )
+    answer = await _read(http, app, url, access_token)
+    if not json_utils.is_object(answer):
+        return answer
+    product = product_of(answer)
+    if isinstance(product, UndecodableBody):
+        return product
+    if product.platform_product_id != platform_product_id:
+        return UndecodableBody(f"{product.platform_product_id} was not asked for")
+    return product
+
+
+async def read_page(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    access_token: str,
+    page: str | None,
+) -> PageResult:
+    url = f"{_shop_url(app, shop_domain)}/products"
+    if page is not None:
+        url += f"?after={quote(page, safe='')}"
+    answer = await _read(http, app, url, access_token)
+    if isinstance(answer, ProductGone):
+        return UndecodableBody("status 404")
+    if not json_utils.is_object(answer):
+        return answer
+    listed, following = answer.get("products"), answer.get("next")
+    if not json_utils.is_list(listed):
+        return UndecodableBody("no products")
+    if following is not None and (not isinstance(following, str) or following == ""):
+        return UndecodableBody(f"next {following!r}")
+    products: list[ListedProduct] = []
+    for each in listed:
+        if not json_utils.is_object(each):
+            return UndecodableBody("a product that is no object")
+        platform_product_id = each.get("product")
+        if not isinstance(platform_product_id, str) or platform_product_id == "":
+            return UndecodableBody("a product without an id")
+        product = product_of(each)
+        if isinstance(product, UndecodableBody):
+            product = None
+        products.append(ListedProduct(ShopProductId(platform_product_id), product))
+    return CatalogPage(tuple(products), following)
+
+
+def read_notice(topic: ShopTopic, body: bytes) -> ShopNotice:
     if topic == "app/uninstalled":
-        return NoticeKind.UNINSTALLED
-    return NoticeKind.OTHER
+        return Uninstalled()
+    if topic not in PRODUCT_TOPICS and topic != STOCK_TOPIC:
+        return OtherNotice()
+    answer = _object(body)
+    if isinstance(answer, UndecodableBody):
+        return UndecodableNotice(answer.detail)
+    named = answer.get("variant" if topic == STOCK_TOPIC else "product")
+    if not isinstance(named, str) or named == "":
+        return UndecodableNotice(f"{topic} names nothing")
+    if topic == STOCK_TOPIC:
+        return StockChanged(ShopVariantId(named))
+    return ProductChanged(ShopProductId(named))

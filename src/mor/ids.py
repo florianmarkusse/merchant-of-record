@@ -69,6 +69,7 @@ DutyVendorAccountId = NewType("DutyVendorAccountId", uuid.UUID)
 ShopAppId = NewType("ShopAppId", uuid.UUID)
 ShopConnectionId = NewType("ShopConnectionId", uuid.UUID)
 ShopInboxId = NewType("ShopInboxId", uuid.UUID)
+CatalogRunId = NewType("CatalogRunId", uuid.UUID)
 
 # Market data
 MarketLoadId = NewType("MarketLoadId", uuid.UUID)
@@ -162,6 +163,8 @@ ShopSigningKeyId = NewType("ShopSigningKeyId", str)  # our key, as it names that
 ShopPersonId = NewType("ShopPersonId", str)  # who opened our app
 ShopDeliveryId = NewType("ShopDeliveryId", str)  # one webhook, retries included
 ShopTopic = NewType("ShopTopic", str)  # what a webhook is about
+ShopProductId = NewType("ShopProductId", str)  # a product, as the platform names it
+ShopVariantId = NewType("ShopVariantId", str)
 
 # The PSP's ids for what it reports
 PspPaymentId = NewType("PspPaymentId", str)

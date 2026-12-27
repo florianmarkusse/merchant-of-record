@@ -39,6 +39,15 @@ class ConnectionState(StrEnum):
     UNINSTALLED = "uninstalled"
 
 
+class CatalogRunState(StrEnum):
+    """Matches the `catalog_run_state` enum type."""
+
+    RUNNING = "running"
+    FINISHED = "finished"
+    STOPPED = "stopped"  # the shop was lost while it ran
+    REPLACED = "replaced"  # by a newer one, once the shop connected again
+
+
 @dataclass(frozen=True)
 class SigningKey:
     key_id: ShopSigningKeyId

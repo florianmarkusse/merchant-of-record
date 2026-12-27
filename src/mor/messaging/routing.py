@@ -55,6 +55,10 @@ class ConsumerName(StrEnum):
     SHOP_INBOX_DECODE = "shop_inbox_decode"
     SHOP_NOTICE_MATCH = "shop_notice_match"
     SHOP_ACCESS_RENEW = "shop_access_renew"
+    SHOP_PRODUCT_READ = "shop_product_read"
+    SHOP_STOCK_MATCH = "shop_stock_match"
+    CATALOG_PAGE_READ = "catalog_page_read"
+    CATALOG_RUN_START = "catalog_run_start"
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
@@ -93,6 +97,8 @@ type LocalConsumer = Literal[
     ConsumerName.RETURN_CLOSE,
     ConsumerName.SHOP_INBOX_DECODE,
     ConsumerName.SHOP_NOTICE_MATCH,
+    ConsumerName.SHOP_STOCK_MATCH,
+    ConsumerName.CATALOG_RUN_START,
 ]
 type EffectConsumer = Literal[
     ConsumerName.DUTY_RATE_ASK,
@@ -110,6 +116,8 @@ type EffectConsumer = Literal[
     ConsumerName.PSP_REFUND_CREATE,
     ConsumerName.PSP_REFUND_POLL,
     ConsumerName.SHOP_ACCESS_RENEW,
+    ConsumerName.SHOP_PRODUCT_READ,
+    ConsumerName.CATALOG_PAGE_READ,
 ]
 
 
@@ -292,10 +300,22 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
         # is connected: the stored notice and the connection each run the match.
         case MessageType.SHOP_INBOX_STORED:
             return (ConsumerName.SHOP_INBOX_DECODE,)
-        case MessageType.SHOP_NOTICE_UNMATCHED | MessageType.SHOP_CONNECTED:
+        case MessageType.SHOP_NOTICE_UNMATCHED:
             return (ConsumerName.SHOP_NOTICE_MATCH,)
+        case MessageType.SHOP_CONNECTED:
+            return (ConsumerName.SHOP_NOTICE_MATCH, ConsumerName.CATALOG_RUN_START)
         case MessageType.SHOP_ACCESS_DUE | MessageType.SHOP_ACCESS_DOUBTED:
             return (ConsumerName.SHOP_ACCESS_RENEW,)
+        # A shop's products (docs/design-storefront.md §5). News of a variant's stock
+        # may come before the variant: the kept news and the variant run the match.
+        case MessageType.PRODUCT_DOUBTED:
+            return (ConsumerName.SHOP_PRODUCT_READ,)
+        case MessageType.SHOP_STOCK_UNMATCHED | MessageType.PRODUCT_VARIANTS_ADDED:
+            return (ConsumerName.SHOP_STOCK_MATCH,)
+        case MessageType.CATALOG_PAGE_DUE:
+            return (ConsumerName.CATALOG_PAGE_READ,)
+        case MessageType.CATALOG_RUN_DUE:
+            return (ConsumerName.CATALOG_RUN_START,)
         case (
             MessageType.DUTY_RATE_DISAGREED
             # Records for now; payments (slice 5) and merchant webhooks
@@ -376,6 +396,8 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.RETURN_CLOSE
             | ConsumerName.SHOP_INBOX_DECODE
             | ConsumerName.SHOP_NOTICE_MATCH
+            | ConsumerName.SHOP_STOCK_MATCH
+            | ConsumerName.CATALOG_RUN_START
         ):
             return Local(consumer)
         case (
@@ -394,5 +416,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.PSP_REFUND_CREATE
             | ConsumerName.PSP_REFUND_POLL
             | ConsumerName.SHOP_ACCESS_RENEW
+            | ConsumerName.SHOP_PRODUCT_READ
+            | ConsumerName.CATALOG_PAGE_READ
         ):
             return Effect(consumer)

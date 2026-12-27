@@ -1,0 +1,371 @@
+"""A shop's products, read one at a time (docs/design-storefront.md §5):
+
+    a webhook names a product ─────────────┐
+    a comparison finds it otherwise ───────┤
+    a webhook names a variant's stock ──┬──┴▶ product_doubted ▶ shop_product_read
+        (kept while we know no such     │        (effect): the product as it is now
+        variant: shop_stock_unmatched)  │        ├─ given ─▶ written over ours
+    product_variants_added ─────────────┘        ├─ gone ──▶ taken off sale
+        ▶ shop_stock_match                       ├─ refused ▶ the token is doubted,
+                                                 │            and it is read again
+                                                 └─ asked too often ▶ again when the
+                                                              platform says
+
+Nothing a webhook says is believed: they come late, twice and in any order. The worker
+holds the product's advisory lock from the read to the write, so an older answer never
+overwrites a newer one, and a change during the read brings its own webhook, which reads
+after it. Reading changes nothing at the shop, so it has no duplicate guard.
+
+A shop that is not connected is not read: connecting it starts a comparison."""
+
+import hashlib
+import random
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+
+import httpx2
+from messaging_kit.outcome import (
+    Applied,
+    ConsumerOutcome,
+    Done,
+    NoCall,
+    RetryLater,
+    Stale,
+    StepResult,
+)
+from postgresql_kit.rows import has_row, maybe_value, one_row, one_value
+
+from mor.audit import Actor, ActorKind
+from mor.catalog.synced import remove_product, write_product
+from mor.config import Environment
+from mor.db.connect import Connection
+from mor.ids import (
+    ActorId,
+    MerchantId,
+    ProductId,
+    ShopConnectionId,
+    ShopDomain,
+    ShopProductId,
+    ShopVariantId,
+    new_uuid7,
+)
+from mor.messaging.facts import (
+    ProductDoubtedV1,
+    ProductVariantsAddedV1,
+    ShopAccessDoubtedV1,
+    ShopStockUnmatchedV1,
+)
+from mor.messaging.store import append_fact
+from mor.sealed import SecretKeys
+from mor.shops import registry
+from mor.shops.apps import read_app
+from mor.shops.port import (
+    AccessRefused,
+    ProductGone,
+    ProductResult,
+    RateLimited,
+    ShopProduct,
+)
+from mor.shops.records import ConnectionState, ShopApp
+from mor.shops.store import lock_connection
+from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
+
+
+READER = Actor(ActorKind.SYSTEM, ActorId("shop_product_read"))
+STOCK_MATCHER = Actor(ActorKind.SYSTEM, ActorId("shop_stock_match"))
+# How a product is read into our tables: a change to it is a new version, so that the
+# next comparison finds every product otherwise and reads it anew.
+READING_VERSION = 1
+
+
+def digest_of(product: ShopProduct) -> str:
+    """The same for the same product, whichever call brought it."""
+    return hashlib.sha256(f"{READING_VERSION}:{product!r}".encode()).hexdigest()
+
+
+async def name_product(
+    conn: Connection,
+    connection_id: ShopConnectionId,
+    platform_product_id: ShopProductId,
+    now: datetime,
+    rng: random.Random,
+) -> ProductId:
+    """Our id for a product of the shop, given when it is first named."""
+    given = await maybe_value(
+        conn,
+        """
+        INSERT INTO shop_product (id, connection_id, platform_product_id, named_at)
+        VALUES (%(id)s, %(connection)s, %(platform_id)s, %(now)s)
+        ON CONFLICT (connection_id, platform_product_id) DO NOTHING
+        RETURNING id
+        """,
+        {
+            "id": new_uuid7(now, rng),
+            "connection": connection_id,
+            "platform_id": platform_product_id,
+            "now": now,
+        },
+        uuid.UUID,
+    )
+    if given is None:
+        given = await one_value(
+            conn,
+            """
+            SELECT id FROM shop_product
+            WHERE connection_id = %(connection)s
+              AND platform_product_id = %(platform_id)s
+            """,
+            {"connection": connection_id, "platform_id": platform_product_id},
+            uuid.UUID,
+        )
+    return ProductId(given)
+
+
+async def doubt_product(
+    conn: Connection,
+    product_id: ProductId,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    await append_fact(conn, ProductDoubtedV1(product_id=product_id), actor, now, rng)
+
+
+# --- reading one ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Reading:
+    """Which product is read, and what opens the shop's token."""
+
+    product_id: ProductId
+    secret_keys: SecretKeys
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReadCall:
+    app: ShopApp
+    connection_id: ShopConnectionId
+    shop_domain: ShopDomain
+    access_number: int
+    token: str = field(repr=False)
+    platform_product_id: ShopProductId
+
+
+@dataclass(frozen=True)
+class _NamedRow:
+    connection_id: ShopConnectionId
+    platform_product_id: ShopProductId
+
+
+async def prepare_read(
+    conn: Connection, reading: Reading, now: datetime, rng: random.Random
+) -> NoCall | ReadCall:
+    named = await one_row(
+        conn,
+        """
+        SELECT connection_id, platform_product_id FROM shop_product
+        WHERE id = %(product)s
+        """,
+        {"product": reading.product_id},
+        _NamedRow,
+    )
+    connection = await lock_connection(conn, reading.secret_keys, named.connection_id)
+    if connection.access is None:
+        return NoCall(Stale())  # connecting again compares the whole catalog
+    app = await read_app(conn, reading.secret_keys, connection.app_id)
+    assert app is not None  # the connection's foreign key
+    return ReadCall(
+        app=app,
+        connection_id=connection.id,
+        shop_domain=connection.shop_domain,
+        access_number=connection.access_number,
+        token=connection.access.token,
+        platform_product_id=named.platform_product_id,
+    )
+
+
+async def ask_product(
+    http: httpx2.AsyncClient, environment: Environment, call: ReadCall
+) -> ProductResult:
+    return await registry.read_product(
+        http,
+        environment,
+        call.app,
+        call.shop_domain,
+        call.token,
+        call.platform_product_id,
+    )
+
+
+async def doubt_refused_access(
+    conn: Connection,
+    secret_keys: SecretKeys,
+    connection_id: ShopConnectionId,
+    access_number: int,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """The shop refused the token with this number. Only the one in force is doubted: a
+    newer one may be good."""
+    connection = await lock_connection(conn, secret_keys, connection_id)
+    if (
+        connection.state == ConnectionState.CONNECTED
+        and connection.access_number == access_number
+    ):
+        await append_fact(
+            conn, ShopAccessDoubtedV1(shop_connection_id=connection_id), actor, now, rng
+        )
+
+
+async def complete_read(
+    conn: Connection,
+    reading: Reading,
+    call: ReadCall,
+    result: ProductResult,
+    now: datetime,
+    rng: random.Random,
+) -> StepResult:
+    """Takes the merchant's lock, then the product's."""
+    product_id = reading.product_id
+    match result:
+        case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):
+            return RetryLater(detail)
+        case UndecodableBody(detail=detail):
+            return RetryLater(f"undecodable: {detail}")
+        case RateLimited(retry_after=retry_after):
+            await append_fact(
+                conn,
+                ProductDoubtedV1(product_id=product_id),
+                READER,
+                now,
+                rng,
+                deliver_at=now + retry_after,
+            )
+            return Done(Applied())
+        case AccessRefused():
+            await doubt_refused_access(
+                conn,
+                reading.secret_keys,
+                call.connection_id,
+                call.access_number,
+                READER,
+                now,
+                rng,
+            )
+            return RetryLater("the shop refused our token")
+        case ProductGone():
+            merchant_id = await _merchant_of(conn, call.connection_id)
+            removed = await remove_product(
+                conn, merchant_id, product_id, READER, now, rng
+            )
+            await _record_read(conn, product_id, None)
+            return Done(Applied() if removed else Stale())
+        case ShopProduct():
+            pass
+    digest = digest_of(result)
+    held = await maybe_value(
+        conn,
+        "SELECT read_digest FROM shop_product WHERE id = %(product)s",
+        {"product": product_id},
+        str,
+    )
+    if held == digest:
+        return Done(Stale())  # only we write it, and we hold the product's lock
+    written = await write_product(
+        conn,
+        await _merchant_of(conn, call.connection_id),
+        call.connection_id,
+        product_id,
+        result,
+        READER,
+        now,
+        rng,
+    )
+    await _record_read(conn, product_id, digest)
+    if written.added_variants:
+        await append_fact(
+            conn, ProductVariantsAddedV1(product_id=product_id), READER, now, rng
+        )
+    return Done(Applied())
+
+
+async def _merchant_of(conn: Connection, connection_id: ShopConnectionId) -> MerchantId:
+    """A shop's merchant is the same for good."""
+    return MerchantId(
+        await one_value(
+            conn,
+            "SELECT merchant_id FROM shop_connection WHERE id = %(connection)s",
+            {"connection": connection_id},
+            uuid.UUID,
+        )
+    )
+
+
+async def _record_read(
+    conn: Connection, product_id: ProductId, digest: str | None
+) -> None:
+    await conn.execute(
+        "UPDATE shop_product SET read_digest = %(digest)s WHERE id = %(product)s",
+        {"digest": digest, "product": product_id},
+    )
+
+
+# --- a variant's stock ---------------------------------------------------------------
+
+
+async def product_with_variant(
+    conn: Connection,
+    connection_id: ShopConnectionId,
+    platform_variant_id: ShopVariantId,
+) -> ProductId | None:
+    found = await maybe_value(
+        conn,
+        """
+        SELECT product_id FROM variant
+        WHERE connection_id = %(connection)s AND platform_variant_id = %(platform_id)s
+        """,
+        {"connection": connection_id, "platform_id": platform_variant_id},
+        uuid.UUID,
+    )
+    return None if found is None else ProductId(found)
+
+
+async def _has_kept_news(conn: Connection, product_id: ProductId) -> bool:
+    return await has_row(
+        conn,
+        """
+        SELECT 1 FROM shop_stock_unmatched u
+        JOIN variant v ON v.connection_id = u.connection_id
+          AND v.platform_variant_id = u.platform_variant_id
+        WHERE v.product_id = %(product)s
+        """,
+        {"product": product_id},
+    )
+
+
+async def match_stock(
+    conn: Connection,
+    fact: ShopStockUnmatchedV1 | ProductVariantsAddedV1,
+    now: datetime,
+    rng: random.Random,
+) -> ConsumerOutcome:
+    """Consumer `shop_stock_match`. News of the stock of a variant we did not know, and
+    the variant, are each committed with the fact that runs this, so whichever commits
+    second sees both. Locks nothing: a doubt too many costs one more read."""
+    match fact:
+        case ShopStockUnmatchedV1(
+            shop_connection_id=connection_id, platform_variant_id=platform_variant_id
+        ):
+            product_id = await product_with_variant(
+                conn, connection_id, platform_variant_id
+            )
+            if product_id is None:
+                return Stale()  # its product, once read, runs the match
+        case ProductVariantsAddedV1(product_id=product_id):
+            if not await _has_kept_news(conn, product_id):
+                return Stale()
+    await doubt_product(conn, product_id, STOCK_MATCHER, now, rng)
+    return Applied()

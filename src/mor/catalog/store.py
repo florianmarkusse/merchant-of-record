@@ -71,18 +71,7 @@ async def create_product(
         },
     )
     for text in details.texts:
-        await conn.execute(
-            """
-            INSERT INTO product_text (product_id, language, title, description)
-            VALUES (%(product)s, %(language)s, %(title)s, %(description)s)
-            """,
-            {
-                "product": product_id,
-                "language": text.language,
-                "title": text.title,
-                "description": text.description,
-            },
-        )
+        await insert_text(conn, product_id, text)
     stored: list[Variant] = []
     for position, variant in enumerate(variants):
         variant_id = VariantId(new_uuid7(now, rng))
@@ -119,6 +108,23 @@ async def create_product(
     )
 
 
+async def insert_text(
+    conn: Connection, product_id: ProductId, text: ProductText
+) -> None:
+    await conn.execute(
+        """
+        INSERT INTO product_text (product_id, language, title, description)
+        VALUES (%(product)s, %(language)s, %(title)s, %(description)s)
+        """,
+        {
+            "product": product_id,
+            "language": text.language,
+            "title": text.title,
+            "description": text.description,
+        },
+    )
+
+
 async def lock_product(conn: Connection, product_id: ProductId) -> bool:
     """The product's row lock, to the end of the transaction. Whoever changes the
     product, its texts or its variants takes it, so what a decision is made from
@@ -137,9 +143,13 @@ async def lock_product(conn: Connection, product_id: ProductId) -> bool:
 async def merchant_of_product(
     conn: Connection, product_id: ProductId
 ) -> MerchantId | None:
+    """None for one that its shop removed, too."""
     found = await maybe_value(
         conn,
-        "SELECT merchant_id FROM product WHERE id = %(product)s",
+        """
+        SELECT merchant_id FROM product
+        WHERE id = %(product)s AND state <> 'removed'
+        """,
         {"product": product_id},
         uuid.UUID,
     )
@@ -182,14 +192,15 @@ class _VariantRow:
 
 
 async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product]:
-    """Every product of the merchant, the newest first. The whole catalog at once:
-    whether a SKU is given twice shows only there (`mor.catalog.needs`)."""
+    """Every product of the merchant, the newest first, but those its shop removed.
+    The whole catalog at once: whether a SKU is given twice shows only there
+    (`mor.catalog.needs`)."""
     products = await fetch_all(
         conn,
         """
         SELECT id, state, product_type, material, origin_country,
                weight_g, maker_id, option_names, image_urls
-        FROM product WHERE merchant_id = %(merchant)s
+        FROM product WHERE merchant_id = %(merchant)s AND state <> 'removed'
         ORDER BY created_at DESC, id
         """,
         {"merchant": merchant_id},

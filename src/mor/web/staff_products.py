@@ -9,6 +9,10 @@ for each of its SKUs. It also shows what the product costs abroad
     POST /staff/products/{product_id}/classify    {"hs_code", "shown"}
     POST /staff/products/{product_id}/category    {"category", "seen"}
     POST /staff/products/{product_id}/ask         {"variant", "country"}
+    POST /staff/products/compare                  {"connection"}
+
+The list opens with what only the merchant can mend, the SKUs it gave twice, and when
+each of its shops was last compared with what we hold (`mor.shops.comparing`).
 
 The category follows from the code; a person may choose another, or go back to that.
 `shown` is what the person decided on: the code is refused if that changed since.
@@ -33,6 +37,7 @@ from html_builder import (
     form,
     h1,
     h2,
+    h3,
     input_,
     label,
     li,
@@ -72,13 +77,14 @@ from mor.catalog.classifying import (
 )
 from mor.catalog.defaults import Maker, catalog_defaults, makers_of
 from mor.catalog.needs import (
+    Carrier,
     Need,
     SellerFacts,
     category_of,
     category_of_code,
     customs_facts,
     needs_of,
-    shared_skus,
+    skus_given_twice,
 )
 from mor.catalog.records import Product, SuggestionSource, main_text
 from mor.catalog.store import merchant_of_product, products_of
@@ -93,6 +99,7 @@ from mor.ids import (
     MakerId,
     MerchantSku,
     ProductId,
+    ShopConnectionId,
     VariantId,
 )
 from mor.markets.records import Category, MarketSet
@@ -110,6 +117,16 @@ from mor.quote.build import InputsMissing
 from mor.quote.estimates import DayLimit, LimitReached, ask_within_limit, estimate
 from mor.quote.inputs import Asked
 from mor.quote.refusals import Refusal
+from mor.shops.comparing import (
+    AlreadyRunning,
+    ComparedShop,
+    NotConnected,
+    RunStarted,
+    ask_for_run,
+    compared_shops,
+    connection_known,
+)
+from mor.shops.records import CatalogRunState, ConnectionState
 from mor.web.api_returns import sold_into
 from mor.web.forms import read_form, same_origin
 from mor.web.staff_layout import money_text, staff_page
@@ -136,6 +153,10 @@ class AskForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     country: Annotated[str, Meta(pattern="^[A-Z]{2}$")]
 
 
+class CompareForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    connection: ShopConnectionId
+
+
 @dataclass(frozen=True, kw_only=True)
 class SellerCatalog:
     """A merchant's products and what we know of them."""
@@ -143,6 +164,8 @@ class SellerCatalog:
     seller: Merchant
     facts: SellerFacts
     products: list[Product]
+    given_twice: dict[MerchantSku, tuple[Carrier, ...]]
+    shops: list[ComparedShop]
     makers: dict[MakerId, Maker]
     codes: dict[ProductId, ProductClassification]
     sku_codes: dict[MerchantSku, SkuClassification]
@@ -164,6 +187,7 @@ async def _catalog(
     for sku, classification in sku_codes.items():
         codes[sku] = classification.hs_code
     ship_from = await ship_from_in_force(conn, seller.id)
+    given_twice = skus_given_twice(products)
     return SellerCatalog(
         seller=seller,
         facts=SellerFacts(
@@ -173,9 +197,11 @@ async def _catalog(
             defaults=await catalog_defaults(conn, seller.id),
             codes=codes,
             categories=categories,
-            shared=shared_skus(products),
+            shared=given_twice.keys(),
         ),
         products=products,
+        given_twice=given_twice,
+        shops=await compared_shops(conn, seller.id),
         makers=await makers_of(conn, seller.id),
         codes=await product_codes_in_force(conn, seller.id),
         sku_codes=sku_codes,
@@ -251,13 +277,45 @@ def _address(product_id: ProductId) -> str:
 # --- the list ------------------------------------------------------------------------
 
 
-async def page(database_url: str, open_connection: Connect) -> Response:
+async def page(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
     async with await connect(database_url, open_connection=open_connection) as conn:
         catalogs: list[SellerCatalog] = []
         categories = _categories(await market_in_force(conn))
         for seller in await merchants(conn):
             catalogs.append(await _catalog(conn, seller, categories))
-    return HTMLResponse(render_list(catalogs).markup)
+    note = request.query_params.get("note")
+    return HTMLResponse(render_list(catalogs, note).markup)
+
+
+async def compare_shop(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    sent = await read_form(request, CompareForm)
+    if sent is None:
+        return Response("bad form", status_code=400)
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        if not await connection_known(conn, sent.connection):
+            return Response("no such shop", status_code=404)
+        asked = await ask_for_run(conn, sent.connection, PERSON, now, rng)
+    match asked:
+        case RunStarted():
+            note = "comparing: look again in a moment"
+        case AlreadyRunning():
+            note = "a comparison is under way already"
+        case NotConnected():
+            note = "not compared: the merchant has to open our app in its shop first"
+    return RedirectResponse(f"{PAGE}?{urlencode({'note': note})}", status_code=303)
 
 
 def _suggested(suggestions: list[Suggestion]) -> str:
@@ -293,10 +351,91 @@ def _product_row(catalog: SellerCatalog, product: Product) -> Html:
     )
 
 
-def render_list(catalogs: list[SellerCatalog]) -> Html:
+def _given_twice(given_twice: dict[MerchantSku, tuple[Carrier, ...]]) -> Child:
+    if not given_twice:
+        return None
+    items: list[Child] = []
+    for sku, carriers in given_twice.items():
+        said: list[Child] = [strong({}, sku), ": "]
+        for number, carrier in enumerate(carriers):
+            if number > 0:
+                said.append(", ")
+            options = " / ".join(carrier.variant.details.option_values)
+            said.append(
+                a(
+                    {"href": _address(carrier.product.id)},
+                    main_text(carrier.product.details).title,
+                )
+            )
+            said.append(f" ({options or 'the only one'})")
+        items.append(li({}, said))
+    return div(
+        {},
+        h3({}, "SKUs given twice"),
+        p({}, "Not sold until the merchant gives each its own, in its shop."),
+        ul({}, items),
+    )
+
+
+def _run_text(shop: ComparedShop) -> str:
+    if shop.run_state is None or shop.started_at is None:
+        return "Not compared yet"
+    match shop.run_state:
+        case CatalogRunState.RUNNING:
+            return f"Running since {nato_minute(shop.started_at)}"
+        case CatalogRunState.STOPPED | CatalogRunState.REPLACED:
+            return f"Not finished, from {nato_minute(shop.started_at)}"
+        case CatalogRunState.FINISHED:
+            return (
+                f"{nato_minute(shop.started_at)}: {shop.listed} products,"
+                f" {shop.differing} not as we held them, {shop.missing} not listed"
+            )
+
+
+def _connection_text(state: ConnectionState) -> str:
+    match state:
+        case ConnectionState.CONNECTED:
+            return "connected"
+        case ConnectionState.NEEDS_RECONNECT:
+            return "waits for the merchant to open our app"
+        case ConnectionState.UNINSTALLED:
+            return "removed our app"
+
+
+def _shops(shops: list[ComparedShop]) -> Child:
+    if not shops:
+        return None
+    rows: list[Child] = []
+    for shop in shops:
+        ask: Child = None
+        if shop.state == ConnectionState.CONNECTED:
+            ask = form(
+                {"method": "post", "action": f"{PAGE}/compare"},
+                input_(
+                    {
+                        "type": "hidden",
+                        "name": "connection",
+                        "value": str(shop.connection_id),
+                    }
+                ),
+                button({"type": "submit"}, f"Compare {shop.shop_domain}"),
+            )
+        rows.append(
+            tr(
+                {},
+                td({}, shop.shop_domain),
+                td({}, _connection_text(shop.state)),
+                td({}, _run_text(shop)),
+                td({}, ask),
+            )
+        )
+    return _grid(("Shop", "State", "Last compared", "Compare now"), rows)
+
+
+def render_list(catalogs: list[SellerCatalog], note: str | None) -> Html:
     sections: list[Child] = []
     for catalog in catalogs:
-        if not catalog.products:
+        if not catalog.products and not catalog.shops:
             continue
         to_classify: list[Child] = []
         classified: list[Child] = []
@@ -311,6 +450,8 @@ def render_list(catalogs: list[SellerCatalog]) -> Html:
             section(
                 {},
                 h2({}, f"{seller.display_name} ({merchant_public_id(seller.id)})"),
+                _shops(catalog.shops),
+                _given_twice(catalog.given_twice),
                 _grid(
                     (
                         "Product",
@@ -329,6 +470,7 @@ def render_list(catalogs: list[SellerCatalog]) -> Html:
         PAGE,
         (),
         h1({}, "Products"),
+        p({"role": "status"}, strong({}, note)) if note else None,
         p(
             {"class": "muted"},
             "What each product still needs before we can sell and ship it, those"
@@ -361,6 +503,8 @@ async def product_page(
         market = await market_in_force(conn)
         catalog = await _catalog(conn, seller, _categories(market))
         product = _of_id(catalog, product_id)
+        if product is None:
+            return Response("no such product", status_code=404)
         prices: Abroad | None = None
         if market is not None:
             chosen = _chosen(catalog, product)
@@ -371,11 +515,12 @@ async def product_page(
     return HTMLResponse(render_product(catalog, product, prices, note).markup)
 
 
-def _of_id(catalog: SellerCatalog, product_id: ProductId) -> Product:
+def _of_id(catalog: SellerCatalog, product_id: ProductId) -> Product | None:
+    """None if its shop removed it since the caller asked whose it is."""
     for product in catalog.products:
         if product.id == product_id:
             return product
-    raise AssertionError(f"product {product_id} is not in its merchant's catalog")
+    return None
 
 
 def _back(product_id: ProductId, note: str) -> Response:
@@ -497,6 +642,8 @@ async def ask_prices(
             return Response("we do not sell there", status_code=400)
         catalog = await _catalog(conn, seller, _categories(market))
         product = _of_id(catalog, product_id)
+        if product is None:
+            return Response("no such product", status_code=404)
         for variant in product.variants:
             if variant.id == sent.variant:
                 break

@@ -1,17 +1,23 @@
 """The shop port: whose session opened our app, a shop's tokens, what the shop is
-called, and what its webhooks say (docs/design-storefront.md §2, §9). Our records and
-result unions, no platform's words.
+called, its products, and what its webhooks say (docs/design-storefront.md §2, §5, §9).
+Our records and result unions, no platform's words.
 
 A token call moves nothing and may always be sent again: a platform either gives a new
 token, or refuses. So it has no duplicate guard, and a lost answer is only asked
-again."""
+again. Reading changes nothing either."""
 
 import re
 from dataclasses import dataclass, field
 from datetime import timedelta
-from enum import StrEnum
 
-from mor.ids import CountryCode, ShopDomain
+from mor.catalog.records import VariantDetails
+from mor.ids import (
+    CountryCode,
+    LanguageCode,
+    ShopDomain,
+    ShopProductId,
+    ShopVariantId,
+)
 from mor.vendor_failures import CallFailure
 
 
@@ -80,11 +86,92 @@ class ShopProfile:
 type ProfileResult = ShopProfile | AccessRefused | CallFailure
 
 
-class NoticeKind(StrEnum):
-    """What a webhook tells us. Never stored: the topic is."""
+@dataclass(frozen=True)
+class ShopVariant:
+    platform_variant_id: ShopVariantId
+    details: VariantDetails
 
-    UNINSTALLED = "uninstalled"
-    OTHER = "other"
+
+@dataclass(frozen=True, kw_only=True)
+class ShopProduct:
+    """A product as the shop has it now, whole."""
+
+    platform_product_id: ShopProductId
+    active: bool
+    language: LanguageCode
+    title: str
+    description_html: str  # foreign: `mor.catalog.descriptions`
+    product_type: str | None
+    option_names: tuple[str, ...]
+    image_urls: tuple[str, ...]  # https only
+    variants: tuple[ShopVariant, ...]  # in the shop's order, each id once
+
+
+@dataclass(frozen=True)
+class ProductGone:
+    """The shop has no such product any more."""
+
+
+@dataclass(frozen=True)
+class RateLimited:
+    """Asked too often: the platform says when to ask again."""
+
+    retry_after: timedelta
+
+
+type ProductResult = (
+    ShopProduct | ProductGone | AccessRefused | RateLimited | CallFailure
+)
+
+
+@dataclass(frozen=True)
+class ListedProduct:
+    """`product` is None where we cannot read it: reading it alone says why."""
+
+    platform_product_id: ShopProductId
+    product: ShopProduct | None
+
+
+@dataclass(frozen=True)
+class CatalogPage:
+    products: tuple[ListedProduct, ...]
+    next_page: str | None  # the platform's own mark of it; None after the last
+
+
+type PageResult = CatalogPage | AccessRefused | RateLimited | CallFailure
+
+
+@dataclass(frozen=True)
+class Uninstalled:
+    """Said of the shop that sent it."""
+
+
+@dataclass(frozen=True)
+class ProductChanged:
+    """Made, changed or deleted."""
+
+    platform_product_id: ShopProductId
+
+
+@dataclass(frozen=True)
+class StockChanged:
+    platform_variant_id: ShopVariantId
+
+
+@dataclass(frozen=True)
+class OtherNotice:
+    """Nothing of ours listens to it."""
+
+
+@dataclass(frozen=True)
+class UndecodableNotice:
+    detail: str
+
+
+# What a webhook tells us. Never stored: its bytes are.
+type ShopNotice = (
+    Uninstalled | ProductChanged | StockChanged | OtherNotice | UndecodableNotice
+)
 
 
 @dataclass(frozen=True, kw_only=True)

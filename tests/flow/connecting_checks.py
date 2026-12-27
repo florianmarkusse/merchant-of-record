@@ -87,7 +87,16 @@ async def _facts(
     )
 
 
-async def _check_connection(conn: Connection, connection: LockedConnection) -> None:
+@dataclass(frozen=True)
+class _Standing:
+    """A connection without its tokens, read without a lock."""
+
+    id: ShopConnectionId
+    state: ConnectionState
+    access_number: int
+
+
+async def _check_connection(conn: Connection, connection: _Standing) -> None:
     states = await history(conn, connection.id)
     before: ConnectionState | None = None
     for state in states:
@@ -113,9 +122,21 @@ async def _check_connection(conn: Connection, connection: LockedConnection) -> N
         assert waits, f"nothing will renew {connection}"
 
 
-async def check_connections(conn: Connection) -> None:
-    for connection in await connections(conn):
+async def check_every_connection(conn: Connection) -> None:
+    """What holds in any snapshot, also while workers and requests are at it."""
+    standing = await fetch_all(
+        conn,
+        "SELECT id, state, access_number FROM shop_connection ORDER BY id",
+        {},
+        _Standing,
+    )
+    for connection in standing:
         await _check_connection(conn, connection)
+
+
+async def check_connections(conn: Connection) -> None:
+    """And what holds while nobody is at work."""
+    await check_every_connection(conn)
     # Each webhook the platform counts as taken is stored once, and no other is.
     taken = await one_value(
         conn,
@@ -207,12 +228,14 @@ async def webhooks_waiting(conn: Connection, shop: ShopDomain) -> int:
 
 
 async def unhandled_but_renewals(conn: Connection) -> int:
-    """Deliveries left beside the renewals, which always wait for their moment."""
+    """Deliveries left beside the renewals and the next night's comparison, which
+    always wait for their moment."""
     return await one_value(
         conn,
         """
         SELECT count(*) FROM outbox_delivery d JOIN outbox o ON o.id = d.message_id
-        WHERE d.handled_at IS NULL AND o.message_type <> 'shop_access_due'
+        WHERE d.handled_at IS NULL
+          AND o.message_type NOT IN ('shop_access_due', 'catalog_run_due')
         """,
         {},
         int,

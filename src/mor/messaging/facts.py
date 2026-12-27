@@ -29,6 +29,7 @@ from mor.ids import (
     CarrierInboxId,
     CarrierInvoiceInboxId,
     CarrierInvoiceLineId,
+    CatalogRunId,
     CheckoutAddressId,
     CheckoutSessionId,
     CreditNoteId,
@@ -38,6 +39,7 @@ from mor.ids import (
     OrderId,
     PaymentAttemptId,
     ProbeId,
+    ProductId,
     PspAccountId,
     PspEventId,
     PspInboxId,
@@ -54,6 +56,7 @@ from mor.ids import (
     ShopConnectionId,
     ShopDomain,
     ShopInboxId,
+    ShopVariantId,
     TrackingNumber,
 )
 from mor.psp.port import PspEventKind, RefundEventKind
@@ -79,6 +82,8 @@ class AggregateType(StrEnum):
     RETURN_REQUEST = "return_request"
     SHOP_APP = "shop_app"
     SHOP_CONNECTION = "shop_connection"
+    PRODUCT = "product"
+    CATALOG_RUN = "catalog_run"
 
 
 class MessageType(StrEnum):
@@ -173,6 +178,11 @@ class MessageType(StrEnum):
     SHOP_CONNECTED = "shop_connected"
     SHOP_ACCESS_DUE = "shop_access_due"
     SHOP_ACCESS_DOUBTED = "shop_access_doubted"
+    PRODUCT_DOUBTED = "product_doubted"
+    PRODUCT_VARIANTS_ADDED = "product_variants_added"
+    SHOP_STOCK_UNMATCHED = "shop_stock_unmatched"
+    CATALOG_PAGE_DUE = "catalog_page_due"
+    CATALOG_RUN_DUE = "catalog_run_due"
 
 
 type AggregateId = (
@@ -192,6 +202,8 @@ type AggregateId = (
     | ReturnRequestId
     | ShopAppId
     | ShopConnectionId
+    | ProductId
+    | CatalogRunId
 )
 
 
@@ -1167,6 +1179,55 @@ class ShopAccessDoubtedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=Tru
     shop_connection_id: ShopConnectionId
 
 
+class ProductDoubtedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Something says that a shop's product is not as we hold it: reading it tells."""
+
+    message_type: ClassVar[MessageType] = MessageType.PRODUCT_DOUBTED
+    schema_version: ClassVar[int] = 1
+
+    product_id: ProductId
+
+
+class ProductVariantsAddedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A shop's product was read and has variants we did not know."""
+
+    message_type: ClassVar[MessageType] = MessageType.PRODUCT_VARIANTS_ADDED
+    schema_version: ClassVar[int] = 1
+
+    product_id: ProductId
+
+
+class ShopStockUnmatchedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A shop says that the stock changed of a variant we do not know yet."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHOP_STOCK_UNMATCHED
+    schema_version: ClassVar[int] = 1
+
+    shop_connection_id: ShopConnectionId
+    platform_variant_id: ShopVariantId
+
+
+class CatalogPageDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A run is to read its page with this number, the first being 1."""
+
+    message_type: ClassVar[MessageType] = MessageType.CATALOG_PAGE_DUE
+    schema_version: ClassVar[int] = 1
+
+    catalog_run_id: CatalogRunId
+    page: int
+
+
+class CatalogRunDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Scheduled: the shop's run with this number was a night ago. Nothing to do once
+    there is a newer one."""
+
+    message_type: ClassVar[MessageType] = MessageType.CATALOG_RUN_DUE
+    schema_version: ClassVar[int] = 1
+
+    shop_connection_id: ShopConnectionId
+    run_number: int
+
+
 type Fact = (
     ProbeStartedV1
     | ProbeEchoedV1
@@ -1257,6 +1318,11 @@ type Fact = (
     | ShopConnectedV1
     | ShopAccessDueV1
     | ShopAccessDoubtedV1
+    | ProductDoubtedV1
+    | ProductVariantsAddedV1
+    | ShopStockUnmatchedV1
+    | CatalogPageDueV1
+    | CatalogRunDueV1
 )
 
 
@@ -1394,8 +1460,17 @@ def aggregate_of(fact: Fact) -> Aggregate:
             ShopConnectedV1(shop_connection_id=connection_id)
             | ShopAccessDueV1(shop_connection_id=connection_id)
             | ShopAccessDoubtedV1(shop_connection_id=connection_id)
+            | ShopStockUnmatchedV1(shop_connection_id=connection_id)
+            | CatalogRunDueV1(shop_connection_id=connection_id)
         ):
             return Aggregate(AggregateType.SHOP_CONNECTION, connection_id)
+        case (
+            ProductDoubtedV1(product_id=product_id)
+            | ProductVariantsAddedV1(product_id=product_id)
+        ):
+            return Aggregate(AggregateType.PRODUCT, product_id)
+        case CatalogPageDueV1(catalog_run_id=run_id):
+            return Aggregate(AggregateType.CATALOG_RUN, run_id)
 
 
 def decode(
@@ -1591,6 +1666,16 @@ def decode(
             decoded = decode_payload(payload, ShopAccessDueV1)
         case MessageType.SHOP_ACCESS_DOUBTED:
             decoded = decode_payload(payload, ShopAccessDoubtedV1)
+        case MessageType.PRODUCT_DOUBTED:
+            decoded = decode_payload(payload, ProductDoubtedV1)
+        case MessageType.PRODUCT_VARIANTS_ADDED:
+            decoded = decode_payload(payload, ProductVariantsAddedV1)
+        case MessageType.SHOP_STOCK_UNMATCHED:
+            decoded = decode_payload(payload, ShopStockUnmatchedV1)
+        case MessageType.CATALOG_PAGE_DUE:
+            decoded = decode_payload(payload, CatalogPageDueV1)
+        case MessageType.CATALOG_RUN_DUE:
+            decoded = decode_payload(payload, CatalogRunDueV1)
     if isinstance(decoded, str):
         return UndecodableFact(
             message_type=message_type,

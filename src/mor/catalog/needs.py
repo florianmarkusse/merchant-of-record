@@ -11,6 +11,7 @@ from mor.catalog.records import (
     Product,
     ProductDetails,
     ProductState,
+    Variant,
     VariantDetails,
 )
 from mor.checkout.records import OFFERED_CATEGORIES
@@ -45,7 +46,7 @@ class SellerFacts:
     defaults: CatalogDefaults
     codes: Mapping[MerchantSku, HsCode]  # ours, in force
     categories: tuple[Category, ...]  # of the market data in force
-    shared: Set[MerchantSku]  # on more than one variant (`shared_skus`)
+    shared: Set[MerchantSku]  # on more than one variant (`skus_given_twice`)
 
 
 @dataclass(frozen=True)
@@ -101,20 +102,29 @@ def category_of(
     return category_of_code(seller.categories, seller.codes[variant.merchant_sku])
 
 
-def shared_skus(products: list[Product]) -> frozenset[MerchantSku]:
-    """SKUs that more than one of the merchant's variants carries, its inactive
-    products' included: which one a code or an order means is not known."""
-    seen: set[MerchantSku] = set()
-    shared: set[MerchantSku] = set()
+@dataclass(frozen=True)
+class Carrier:
+    product: Product
+    variant: Variant
+
+
+def skus_given_twice(
+    products: list[Product],
+) -> dict[MerchantSku, tuple[Carrier, ...]]:
+    """Each SKU that more than one of the merchant's variants carries, in order, with
+    all of them, its inactive products' included: which one a code or an order means is
+    not known. Only the merchant can mend it, in its shop."""
+    carriers: dict[MerchantSku, list[Carrier]] = {}
     for product in products:
         for variant in product.variants:
             sku = variant.details.merchant_sku
-            if sku is None:
-                continue
-            if sku in seen:
-                shared.add(sku)
-            seen.add(sku)
-    return frozenset(shared)
+            if sku is not None:
+                carriers.setdefault(sku, []).append(Carrier(product, variant))
+    twice: dict[MerchantSku, tuple[Carrier, ...]] = {}
+    for sku in sorted(carriers):
+        if len(carriers[sku]) > 1:
+            twice[sku] = tuple(carriers[sku])
+    return twice
 
 
 def needs_of(
@@ -161,7 +171,7 @@ def needs_of(
     match product.state:
         case ProductState.ACTIVE:
             pass
-        case ProductState.INACTIVE:
+        case ProductState.INACTIVE | ProductState.REMOVED:
             needs.append(Need.ACTIVE)
     if variant.stock <= 0:
         needs.append(Need.STOCK)

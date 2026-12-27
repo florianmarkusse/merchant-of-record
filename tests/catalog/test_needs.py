@@ -13,7 +13,7 @@ from mor.catalog.needs import (
     category_of_code,
     customs_facts,
     needs_of,
-    shared_skus,
+    skus_given_twice,
 )
 from mor.catalog.records import (
     CatalogDefaults,
@@ -197,7 +197,17 @@ def test_a_sku_is_shared_within_a_product_and_between_two(rng: random.Random) ->
         _product(rng, small, small, medium, no_sku, no_sku),
         _product(rng, medium, large),
     ]
-    assert shared_skus(products) == {"DRESS-S", "DRESS-M"}
+    twice = skus_given_twice(products)
+    assert list(twice) == ["DRESS-M", "DRESS-S"]
+    first, second = products
+    assert [carrier.product for carrier in twice[MerchantSku("DRESS-S")]] == [
+        first,
+        first,
+    ]
+    assert [carrier.product for carrier in twice[MerchantSku("DRESS-M")]] == [
+        first,
+        second,
+    ]
 
 
 def test_the_title_is_the_english_one_else_the_first_language() -> None:

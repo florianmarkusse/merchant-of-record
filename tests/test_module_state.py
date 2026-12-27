@@ -10,8 +10,10 @@ from module_state.scan import ModuleRoot, findings, keyword_only_findings, unlis
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
-# A subclass psycopg's API requires: on the list for good.
-LIBRARY_CLASSES = frozenset({"mor.db.numeric.WholeNumericLoader"})
+# Subclasses that the API of psycopg and of html.parser requires: on the list for good.
+LIBRARY_CLASSES = frozenset(
+    {"mor.db.numeric.WholeNumericLoader", "mor.catalog.descriptions._Reader"}
+)
 
 
 def test_no_module_keeps_state_but_the_library_classes() -> None:

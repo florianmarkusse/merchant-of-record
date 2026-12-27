@@ -34,7 +34,7 @@ SHIRT = {
     "variants": [
         {
             "variant": "v-1",
-            "title": "M",
+            "option_values": ["M"],
             "sku": "LIN-M",
             "price_minor": 890_000,
             "currency": "VND",
@@ -147,7 +147,24 @@ def test_products_and_stock_are_read_as_they_are_now_and_told_of(
         assert (read.json()["title"], read.json()["version"]) == ("Shirt", 2)
         assert read.json()["variants"][0]["stock"] == 3
         listed = await shops.wired.control.get(f"{base}/products", headers=headers)
-        assert listed.json() == {"products": [read.json()]}
+        assert listed.json() == {"products": [read.json()], "next": None}
+        for number in ("p-2", "p-3"):
+            await at_the_platform(
+                shops,
+                f"{base}/products",
+                {**SHIRT, "product": number, "variants": [], "push": "held"},
+            )
+        listed = await shops.wired.control.get(f"{base}/products", headers=headers)
+        assert (len(listed.json()["products"]), listed.json()["next"]) == (2, "p-2")
+        rest = await shops.wired.control.get(
+            f"{base}/products?after=p-2", headers=headers
+        )
+        assert rest.json()["products"][0]["product"] == "p-3"
+        assert rest.json()["next"] is None
+        for number in ("p-2", "p-3"):
+            await at_the_platform(
+                shops, f"{base}/products/{number}/delete", {"push": "bad_signature"}
+            )
         missing = await shops.wired.control.get(f"{base}/products/p-2", headers=headers)
         assert missing.status_code == 404
         refused = await shops.wired.control.get(f"{base}/products")
@@ -155,10 +172,14 @@ def test_products_and_stock_are_read_as_they_are_now_and_told_of(
         await fault(shops, "products", "fail_500")
         failed = await shops.wired.control.get(f"{base}/products", headers=headers)
         assert failed.status_code == 500
+        await fault(shops, "products", "rate_limited")
+        limited = await shops.wired.control.get(f"{base}/products", headers=headers)
+        assert (limited.status_code, limited.headers["retry-after"]) == (429, "30")
         stored = "SELECT count(*) FROM shop_inbox WHERE topic = "
         assert await count_rows(shops.url, stored + "'products/create'") == 1
+        assert await count_rows(shops.url, stored + "'products/delete'") == 0
         assert await count_rows(shops.url, stored + "'products/update'") == 0
-        assert await release_webhooks(shops) == 1
+        assert await release_webhooks(shops) == 5
         assert await count_rows(shops.url, stored + "'products/update'") == 1
         assert await count_rows(shops.url, stored + "'inventory/update'") == 1
 

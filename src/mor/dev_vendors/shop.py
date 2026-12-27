@@ -12,9 +12,12 @@ there as a path segment (`A` = /_fake/shop/{flavour}/{app}) and a shop by its ad
         `rotating`, `strict`: grant_type=token_exchange with the merchant's session as
             subject_token, then refresh_token; client_id and client_secret with both
     GET  S/shop                 {"name", "country"}
-    GET  S/products             {"products": [...]}, all of them
+    GET  S/products?after=      {"products": [...], "next"}: a page of them, by their
+                                id, from the one after `after`; "next" is null after
+                                the last
     GET  S/products/{product}   one, or 404
-        these three with the token in `Shop-Access-Token`
+        these three with the token in `Shop-Access-Token`; 429 with `Retry-After` when
+        asked too often
 
 What the merchant and its shop do, called by the seed, the tests and a person:
 
@@ -26,7 +29,10 @@ What the merchant and its shop do, called by the seed, the tests and a person:
     POST S/uninstall            {"push"?}: every token given is refused from now on
     POST S/products             {"product", ..., "variants", "push"?}: a new product, or
                                 the next version of one
-    POST S/stock                {"variant", "stock", "push"?}
+    POST S/products/{product}/delete  {"push"?}
+    POST S/stock                {"variant", "stock", "push"?}: no new version
+                                these three also while our app is not installed, which
+                                sends us nothing
     POST A/webhooks/release     send the webhooks held or failed, the newest first, so
                                 an older one arrives later
     POST /_fake/shop/faults     {"operation", "fault"}: the next such call fails
@@ -69,11 +75,14 @@ from mor.dev_vendors.hang import Hang
 type Flavour = Literal["signed", "rotating", "strict"]
 FLAVOURS: tuple[Flavour, ...] = ("signed", "rotating", "strict")
 type Operation = Literal["token", "shop", "products"]
-type Fault = Literal["fail_500", "timeout_after_work"]
+type Fault = Literal["fail_500", "timeout_after_work", "rate_limited"]
 type PushHow = Literal["once", "twice", "bad_signature", "held"]
 
 ACCESS_LASTS = timedelta(hours=1)
 SESSION_LASTS = timedelta(minutes=1)
+# So few that a handful of products makes several pages.
+PRODUCTS_PER_PAGE = 2
+RETRY_AFTER = timedelta(seconds=30)
 
 
 class SetupBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
@@ -98,12 +107,14 @@ class UninstallBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 class Variant(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     variant: str
-    title: str
+    option_values: list[str]
     sku: str | None
     price_minor: int
     currency: str
     weight_g: int | None
     stock: int
+    origin_country: str | None = None
+    hs_code: str | None = None
 
 
 class ProductBody(
@@ -115,6 +126,13 @@ class ProductBody(
     product_type: str
     active: bool
     variants: list[Variant]
+    locale: str = "en"
+    option_names: list[str] = []
+    image_urls: list[str] = []
+    push: PushHow = "once"
+
+
+class DeleteBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     push: PushHow = "once"
 
 
@@ -153,11 +171,15 @@ class Product(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=T
     description: str
     product_type: str
     active: bool
+    locale: str
+    option_names: list[str]
+    image_urls: list[str]
     variants: list[Variant]
 
 
 class ProductsAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     products: list[Product]
+    next: str | None
 
 
 class PushedAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -177,6 +199,10 @@ class ShopNews(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 class ProductNews(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     product: str
     version: int
+
+
+class DeletedNews(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    product: str
 
 
 class StockNews(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -276,7 +302,7 @@ async def _take_fault(conn: FakeConnection, operation: Operation) -> Fault | Non
         str,
     )
     match taken:
-        case None | "fail_500" | "timeout_after_work":
+        case None | "fail_500" | "timeout_after_work" | "rate_limited":
             return taken
         case _:
             raise AssertionError(f"unknown fault {taken!r}")
@@ -545,20 +571,24 @@ async def handle_put_product(
         async with transaction(conn):
             app = await _read_app(conn, at.flavour, at.app)
             shop = await _lock_shop(conn, at)
-            if app is None or shop is None or not shop.installed:
-                return _error(409, "not_installed")
+            if app is None or shop is None:
+                return _error(404, "unknown_shop")
             version = await one_value(
                 conn,
                 """
                 INSERT INTO shop_fake_product AS p
                   (flavour, app, shop, product, version, title, description,
-                   product_type, active)
+                   product_type, active, locale, option_names, image_urls)
                 VALUES (%(flavour)s, %(app)s, %(shop)s, %(product)s, 1, %(title)s,
-                    %(description)s, %(product_type)s, %(active)s)
+                    %(description)s, %(product_type)s, %(active)s, %(locale)s,
+                    %(option_names)s, %(image_urls)s)
                 ON CONFLICT (flavour, app, shop, product) DO UPDATE
                 SET version = p.version + 1, title = EXCLUDED.title,
                     description = EXCLUDED.description,
-                    product_type = EXCLUDED.product_type, active = EXCLUDED.active
+                    product_type = EXCLUDED.product_type, active = EXCLUDED.active,
+                    locale = EXCLUDED.locale,
+                    option_names = EXCLUDED.option_names,
+                    image_urls = EXCLUDED.image_urls
                 RETURNING version
                 """,
                 {
@@ -570,10 +600,16 @@ async def handle_put_product(
                     "description": asked.description,
                     "product_type": asked.product_type,
                     "active": asked.active,
+                    "locale": asked.locale,
+                    "option_names": asked.option_names,
+                    "image_urls": asked.image_urls,
                 },
                 int,
             )
-            await _replace_variants(conn, at, asked)
+            await _remove_variants(conn, at, asked.product)
+            await _add_variants(conn, at, asked)
+            if not shop.installed:
+                return Response(status_code=204)
             about = "products/create" if version == 1 else "products/update"
             news = ProductNews(asked.product, version)
             webhook = await _hold(conn, at, about, news)
@@ -581,7 +617,53 @@ async def handle_put_product(
     return Response(status_code=204)
 
 
-async def _replace_variants(conn: FakeConnection, at: _At, asked: ProductBody) -> None:
+async def handle_delete_product(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    try:
+        asked = msgspec.json.decode(await request.body() or b"{}", type=DeleteBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    product = request.path_params["product"]
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            app = await _read_app(conn, at.flavour, at.app)
+            shop = await _lock_shop(conn, at)
+            if app is None or shop is None:
+                return _error(404, "unknown_shop")
+            await _remove_variants(conn, at, product)
+            deleted = await has_row(
+                conn,
+                """
+                DELETE FROM shop_fake_product
+                WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+                  AND product = %(product)s
+                RETURNING product
+                """,
+                {
+                    "flavour": at.flavour,
+                    "app": at.app,
+                    "shop": at.shop,
+                    "product": product,
+                },
+            )
+            if not deleted:
+                return _error(404, "unknown_product")
+            if not shop.installed:
+                return Response(status_code=204)
+            news = DeletedNews(product)
+            webhook = await _hold(conn, at, "products/delete", news)
+        await _push(conn, app, webhook, asked.push, outgoing)
+    return Response(status_code=204)
+
+
+async def _remove_variants(conn: FakeConnection, at: _At, product: str) -> None:
     await conn.execute(
         """
         WITH old AS (
@@ -598,18 +680,21 @@ async def _replace_variants(conn: FakeConnection, at: _At, asked: ProductBody) -
             "flavour": at.flavour,
             "app": at.app,
             "shop": at.shop,
-            "product": asked.product,
+            "product": product,
         },
     )
-    for variant in asked.variants:
+
+
+async def _add_variants(conn: FakeConnection, at: _At, asked: ProductBody) -> None:
+    for position, variant in enumerate(asked.variants):
         await conn.execute(
             """
             INSERT INTO shop_fake_variant
-              (flavour, app, shop, product, variant, title, sku, price_minor, currency,
-               weight_g, stock)
+              (flavour, app, shop, product, variant, position, option_values, sku,
+               price_minor, currency, weight_g, stock, origin_country, hs_code)
             VALUES (%(flavour)s, %(app)s, %(shop)s, %(product)s, %(variant)s,
-                %(title)s, %(sku)s, %(price_minor)s, %(currency)s, %(weight_g)s,
-                %(stock)s)
+                %(position)s, %(option_values)s, %(sku)s, %(price_minor)s,
+                %(currency)s, %(weight_g)s, %(stock)s, %(origin_country)s, %(hs_code)s)
             """,
             {
                 "flavour": at.flavour,
@@ -617,12 +702,15 @@ async def _replace_variants(conn: FakeConnection, at: _At, asked: ProductBody) -
                 "shop": at.shop,
                 "product": asked.product,
                 "variant": variant.variant,
-                "title": variant.title,
+                "position": position,
+                "option_values": variant.option_values,
                 "sku": variant.sku,
                 "price_minor": variant.price_minor,
                 "currency": variant.currency,
                 "weight_g": variant.weight_g,
                 "stock": variant.stock,
+                "origin_country": variant.origin_country,
+                "hs_code": variant.hs_code,
             },
         )
 
@@ -644,8 +732,8 @@ async def handle_stock(
         async with transaction(conn):
             app = await _read_app(conn, at.flavour, at.app)
             shop = await _lock_shop(conn, at)
-            if app is None or shop is None or not shop.installed:
-                return _error(409, "not_installed")
+            if app is None or shop is None:
+                return _error(404, "unknown_shop")
             changed = await has_row(
                 conn,
                 """
@@ -664,6 +752,8 @@ async def handle_stock(
             )
             if not changed:
                 return _error(404, "unknown_variant")
+            if not shop.installed:
+                return Response(status_code=204)
             news = StockNews(asked.variant, asked.stock)
             webhook = await _hold(conn, at, "inventory/update", news)
         await _push(conn, app, webhook, asked.push, outgoing)
@@ -952,25 +1042,31 @@ class _ProductRow:
     description: str
     product_type: str
     active: bool
+    locale: str
+    option_names: list[str]
+    image_urls: list[str]
 
 
 @dataclass(frozen=True, kw_only=True)
 class _VariantRow:
     product: str
     variant: str
-    title: str
+    option_values: list[str]
     sku: str | None
     price_minor: int
     currency: str
     weight_g: int | None
     stock: int
+    origin_country: str | None
+    hs_code: str | None
 
 
 async def _products(conn: FakeConnection, at: _At) -> list[Product]:
     found = await fetch_all(
         conn,
         """
-        SELECT product, version, title, description, product_type, active
+        SELECT product, version, title, description, product_type, active, locale,
+               option_names, image_urls
         FROM shop_fake_product
         WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
         ORDER BY product
@@ -981,10 +1077,11 @@ async def _products(conn: FakeConnection, at: _At) -> list[Product]:
     variant_rows = await fetch_all(
         conn,
         """
-        SELECT product, variant, title, sku, price_minor, currency, weight_g, stock
+        SELECT product, variant, option_values, sku, price_minor, currency, weight_g,
+               stock, origin_country, hs_code
         FROM shop_fake_variant
         WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
-        ORDER BY variant
+        ORDER BY position, variant
         """,
         {"flavour": at.flavour, "app": at.app, "shop": at.shop},
         _VariantRow,
@@ -994,12 +1091,14 @@ async def _products(conn: FakeConnection, at: _At) -> list[Product]:
         variants.setdefault(row.product, []).append(
             Variant(
                 variant=row.variant,
-                title=row.title,
+                option_values=row.option_values,
                 sku=row.sku,
                 price_minor=row.price_minor,
                 currency=row.currency,
                 weight_g=row.weight_g,
                 stock=row.stock,
+                origin_country=row.origin_country,
+                hs_code=row.hs_code,
             )
         )
     products: list[Product] = []
@@ -1012,6 +1111,9 @@ async def _products(conn: FakeConnection, at: _At) -> list[Product]:
                 description=row.description,
                 product_type=row.product_type,
                 active=row.active,
+                locale=row.locale,
+                option_names=row.option_names,
+                image_urls=row.image_urls,
                 variants=variants.get(row.product, []),
             )
         )
@@ -1025,7 +1127,7 @@ async def handle_products(
     clock: Callable[[], datetime],
     hang: Hang,
 ) -> Response:
-    """All products, or the one the path names."""
+    """A page of the products, or the one the path names."""
     at = _at(request)
     if at is None:
         return _error(404, "unknown_flavour")
@@ -1033,6 +1135,11 @@ async def handle_products(
         fault = await _take_fault(conn, "products")
         if fault == "fail_500":
             return _error(500, "internal")
+        if fault == "rate_limited":
+            refused = _error(429, "asked_too_often")
+            seconds = int(RETRY_AFTER.total_seconds())
+            refused.headers["Retry-After"] = str(seconds)
+            return refused
         if await _shop_of_token(conn, at, request, clock()) is None:
             return _error(401, "token")
         products = await _products(conn, at)
@@ -1040,7 +1147,14 @@ async def handle_products(
         await hang()
     wanted = request.path_params.get("product")
     if wanted is None:
-        return json_answer(ProductsAnswer(products))
+        after = request.query_params.get("after", "")
+        rest: list[Product] = []
+        for product in products:
+            if product.product > after:
+                rest.append(product)
+        page = rest[:PRODUCTS_PER_PAGE]
+        following = page[-1].product if len(rest) > len(page) else None
+        return json_answer(ProductsAnswer(page, following))
     for product in products:
         if product.product == wanted:
             return json_answer(product)
@@ -1054,6 +1168,8 @@ async def handle_script_fault(
         asked = msgspec.json.decode(await request.body(), type=FaultBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
+    if asked.fault == "rate_limited" and asked.operation != "products":
+        return _error(400, "only_reading_products_is_limited")
     async with await open_connection(database_url) as conn, transaction(conn):
         await conn.execute(
             """
@@ -1094,6 +1210,11 @@ def make_app(
             request, database_url, open_connection, outgoing
         )
 
+    async def delete_product(request: Request) -> Response:
+        return await handle_delete_product(
+            request, database_url, open_connection, outgoing
+        )
+
     async def stock(request: Request) -> Response:
         return await handle_stock(request, database_url, open_connection, outgoing)
 
@@ -1124,6 +1245,9 @@ def make_app(
             Route(f"{at}/products", put_product, methods=["POST"]),
             Route(f"{at}/products", products, methods=["GET"]),
             Route(f"{at}/products/{{product}}", products, methods=["GET"]),
+            Route(
+                f"{at}/products/{{product}}/delete", delete_product, methods=["POST"]
+            ),
             Route(f"{at}/stock", stock, methods=["POST"]),
             Route(f"{at}/token", token, methods=["POST"]),
             Route(f"{at}/shop", shop, methods=["GET"]),

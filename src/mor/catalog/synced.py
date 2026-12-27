@@ -1,0 +1,322 @@
+"""A product as its shop has it now, written over what we held
+(docs/design-storefront.md §5). What the platform does not say (material, and the
+product's own origin, weight and maker) stays as it was. A variant the shop has no more
+goes, as what was sold of it is in the order's own lines. Never commits."""
+
+import random
+from dataclasses import dataclass
+from datetime import datetime
+
+from postgresql_kit.rows import fetch_all, fetch_one, has_row
+
+from mor.audit import Actor
+from mor.catalog.classifying import carriers_of, follow_the_products
+from mor.catalog.descriptions import text_of_html
+from mor.catalog.records import (
+    Product,
+    ProductDetails,
+    ProductState,
+    ProductText,
+    Variant,
+    VariantDetails,
+)
+from mor.catalog.store import insert_text, lock_product
+from mor.catalog.suggestions import suggest_merchant_code
+from mor.db.connect import Connection
+from mor.ids import (
+    CountryCode,
+    MakerId,
+    MerchantId,
+    MerchantSku,
+    ProductId,
+    ShopConnectionId,
+    ShopVariantId,
+    VariantId,
+    new_uuid7,
+)
+from mor.merchants.store import lock_merchant
+from mor.shops.port import ShopProduct
+
+
+@dataclass(frozen=True)
+class Written:
+    added_variants: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class _KeptRow:
+    """What of a product is ours, not the platform's."""
+
+    material: str | None
+    origin_country: CountryCode | None
+    weight_g: int | None
+    maker_id: MakerId | None
+
+
+@dataclass(frozen=True)
+class _VariantRow:
+    id: VariantId
+    platform_variant_id: ShopVariantId
+    merchant_sku: MerchantSku | None
+
+
+async def _held_variants(conn: Connection, product_id: ProductId) -> list[_VariantRow]:
+    return await fetch_all(
+        conn,
+        """
+        SELECT id, platform_variant_id, merchant_sku FROM variant
+        WHERE product_id = %(product)s ORDER BY id
+        """,
+        {"product": product_id},
+        _VariantRow,
+    )
+
+
+def _skus(found: list[MerchantSku | None]) -> list[MerchantSku]:
+    skus: set[MerchantSku] = set()
+    for sku in found:
+        if sku is not None:
+            skus.add(sku)
+    return sorted(skus)
+
+
+async def write_product(
+    conn: Connection,
+    merchant_id: MerchantId,
+    connection_id: ShopConnectionId,
+    product_id: ProductId,
+    read: ShopProduct,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> Written:
+    """Under the merchant's lock and then the product's: which products carry a SKU
+    decides its code."""
+    merchant_known = await lock_merchant(conn, merchant_id)
+    assert merchant_known, "the connection's foreign key"
+    known = await lock_product(conn, product_id)
+    held = await _held_variants(conn, product_id)
+    skus = _skus(
+        [variant.merchant_sku for variant in held]
+        + [variant.details.merchant_sku for variant in read.variants]
+    )
+    before = await carriers_of(conn, merchant_id, skus)
+    state = ProductState.ACTIVE if read.active else ProductState.INACTIVE
+    if known:
+        await conn.execute(
+            """
+            UPDATE product
+            SET state = %(state)s, product_type = %(product_type)s,
+                option_names = %(option_names)s, image_urls = %(image_urls)s
+            WHERE id = %(product)s
+            """,
+            {
+                "state": state,
+                "product_type": read.product_type,
+                "option_names": list(read.option_names),
+                "image_urls": list(read.image_urls),
+                "product": product_id,
+            },
+        )
+        await _remove_texts(conn, product_id)
+    else:
+        await conn.execute(
+            """
+            INSERT INTO product
+              (id, merchant_id, connection_id, state, product_type, option_names,
+               image_urls, created_at, actor_kind, actor_id)
+            VALUES
+              (%(id)s, %(merchant)s, %(connection)s, %(state)s, %(product_type)s,
+               %(option_names)s, %(image_urls)s, %(now)s, %(actor_kind)s, %(actor_id)s)
+            """,
+            {
+                "id": product_id,
+                "merchant": merchant_id,
+                "connection": connection_id,
+                "state": state,
+                "product_type": read.product_type,
+                "option_names": list(read.option_names),
+                "image_urls": list(read.image_urls),
+                "now": now,
+                "actor_kind": actor.kind.value,
+                "actor_id": actor.id,
+            },
+        )
+    text = ProductText(read.language, read.title, text_of_html(read.description_html))
+    await insert_text(conn, product_id, text)
+    ids: dict[ShopVariantId, VariantId] = {}
+    for variant in held:
+        ids[variant.platform_variant_id] = variant.id
+    added = False
+    variants: list[Variant] = []
+    for position, variant in enumerate(read.variants):
+        variant_id = ids.pop(variant.platform_variant_id, None)
+        if variant_id is None:
+            added = True
+            variant_id = VariantId(new_uuid7(now, rng))
+            await _insert_variant(
+                conn,
+                variant_id,
+                product_id,
+                connection_id,
+                variant.platform_variant_id,
+                position,
+                variant.details,
+            )
+        else:
+            await _update_variant(conn, variant_id, position, variant.details)
+        variants.append(Variant(variant_id, variant.details))
+    for variant in held:
+        if variant.platform_variant_id in ids:
+            await _remove_variant(conn, variant.id)
+    await follow_the_products(conn, merchant_id, before, actor, now, rng)
+    kept = await fetch_one(
+        conn,
+        """
+        SELECT material, origin_country, weight_g, maker_id FROM product
+        WHERE id = %(product)s
+        """,
+        {"product": product_id},
+        _KeptRow,
+    )
+    assert kept is not None, "written above"
+    product = Product(
+        id=product_id,
+        merchant_id=merchant_id,
+        details=ProductDetails(
+            state=state,
+            texts=(text,),
+            product_type=read.product_type,
+            material=kept.material,
+            origin_country=kept.origin_country,
+            weight_g=kept.weight_g,
+            maker_id=kept.maker_id,
+            option_names=read.option_names,
+            image_urls=read.image_urls,
+        ),
+        variants=tuple(variants),
+    )
+    await suggest_merchant_code(conn, product, now, rng)
+    return Written(added)
+
+
+async def remove_product(
+    conn: Connection,
+    merchant_id: MerchantId,
+    product_id: ProductId,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> bool:
+    """The shop has it no more: it carries no SKU from now, and what we decided of it
+    stays, should the shop bring it back. False if we never had it, or had it so."""
+    merchant_known = await lock_merchant(conn, merchant_id)
+    assert merchant_known, "the connection's foreign key"
+    await lock_product(conn, product_id)
+    held = await _held_variants(conn, product_id)
+    removed = await has_row(
+        conn,
+        """
+        UPDATE product SET state = %(removed)s
+        WHERE id = %(product)s AND state <> %(removed)s
+        RETURNING id
+        """,
+        {"removed": ProductState.REMOVED, "product": product_id},
+    )
+    if not removed:
+        return False
+    before = await carriers_of(
+        conn, merchant_id, _skus([variant.merchant_sku for variant in held])
+    )
+    for variant in held:
+        await _remove_variant(conn, variant.id)
+    await follow_the_products(conn, merchant_id, before, actor, now, rng)
+    return True
+
+
+async def _remove_texts(conn: Connection, product_id: ProductId) -> None:
+    """Under the product's lock, which every writer of a text takes."""
+    await conn.execute(
+        """
+        WITH held AS (
+          SELECT product_id, language FROM product_text
+          WHERE product_id = %(product)s
+          ORDER BY product_id, language FOR UPDATE
+        )
+        DELETE FROM product_text t USING held
+        WHERE t.product_id = held.product_id AND t.language = held.language
+        """,
+        {"product": product_id},
+    )
+
+
+async def _remove_variant(conn: Connection, variant_id: VariantId) -> None:
+    await conn.execute(
+        "DELETE FROM variant WHERE id = %(variant)s", {"variant": variant_id}
+    )
+
+
+async def _insert_variant(
+    conn: Connection,
+    variant_id: VariantId,
+    product_id: ProductId,
+    connection_id: ShopConnectionId,
+    platform_variant_id: ShopVariantId,
+    position: int,
+    details: VariantDetails,
+) -> None:
+    await conn.execute(
+        """
+        INSERT INTO variant
+          (id, product_id, connection_id, platform_variant_id, position, option_values,
+           merchant_sku, price_minor, currency, weight_g, origin_country,
+           merchant_hs_code, stock)
+        VALUES
+          (%(id)s, %(product)s, %(connection)s, %(platform_id)s, %(position)s,
+           %(option_values)s, %(sku)s, %(price_minor)s, %(currency)s, %(weight_g)s,
+           %(origin)s, %(merchant_hs_code)s, %(stock)s)
+        """,
+        {
+            "id": variant_id,
+            "product": product_id,
+            "connection": connection_id,
+            "platform_id": platform_variant_id,
+            "position": position,
+            "option_values": list(details.option_values),
+            "sku": details.merchant_sku,
+            "price_minor": details.price.amount_minor,
+            "currency": details.price.currency,
+            "weight_g": details.weight_g,
+            "origin": details.origin_country,
+            "merchant_hs_code": details.merchant_hs_code,
+            "stock": details.stock,
+        },
+    )
+
+
+async def _update_variant(
+    conn: Connection, variant_id: VariantId, position: int, details: VariantDetails
+) -> None:
+    await conn.execute(
+        """
+        UPDATE variant
+        SET position = %(position)s, option_values = %(option_values)s,
+            merchant_sku = %(sku)s, price_minor = %(price_minor)s,
+            currency = %(currency)s, weight_g = %(weight_g)s,
+            origin_country = %(origin)s, merchant_hs_code = %(merchant_hs_code)s,
+            stock = %(stock)s
+        WHERE id = %(id)s
+        """,
+        {
+            "id": variant_id,
+            "position": position,
+            "option_values": list(details.option_values),
+            "sku": details.merchant_sku,
+            "price_minor": details.price.amount_minor,
+            "currency": details.price.currency,
+            "weight_g": details.weight_g,
+            "origin": details.origin_country,
+            "merchant_hs_code": details.merchant_hs_code,
+            "stock": details.stock,
+        },
+    )

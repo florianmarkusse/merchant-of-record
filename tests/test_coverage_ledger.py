@@ -120,6 +120,12 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "refunds/store.py::apply_news": "flow/test_refund_flow_fuzz.py",
         "refunds/store.py::settle_try": "flow/test_refund_flow_fuzz.py",
         "settlement/refund_lines.py::_settle": "flow/test_refund_flow_fuzz.py",
+        "shops/comparing.py::_start": "flow/test_catalog_flow_fuzz.py",
+        "shops/comparing.py::complete_page": "flow/test_catalog_flow_fuzz.py",
+        "shops/inbound.py::_doubt_stock": "flow/test_catalog_flow_fuzz.py",
+        "shops/syncing.py::complete_read": "flow/test_catalog_flow_fuzz.py",
+        "shops/syncing.py::doubt_product": "flow/test_catalog_flow_fuzz.py",
+        "shops/syncing.py::doubt_refused_access": "flow/test_catalog_flow_fuzz.py",
         "shops/inbound.py::store_inbox": "flow/test_connecting_flow_fuzz.py",
         "shops/inbound.py::_doubt": "flow/test_connecting_flow_fuzz.py",
         "shops/inbound.py::decode_inbox": "flow/test_connecting_flow_fuzz.py",
@@ -202,6 +208,7 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/order_return_form.py::post_return": RETURNS_COME_NEXT,
         "web/staff_shipment.py::post_cancel": HTTP_DELEGATES,
         "web/staff_refunds.py::again": HTTP_DELEGATES,
+        "web/staff_products.py::compare_shop": HTTP_DELEGATES,
         "web/staff_returns.py::decide": RETURNS_COME_NEXT,
         "web/staff_settlement.py::resolve": (
             "one settlement_exception_resolved, booking nothing: its primary key"

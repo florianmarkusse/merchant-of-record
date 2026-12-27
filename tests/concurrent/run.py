@@ -205,7 +205,7 @@ async def run_concurrently(
         await postgresql_scheduler.run(run.schedule, work, observer)
 
 
-async def _due(conn: Connection, now: datetime) -> int:
+async def due_now(conn: Connection, now: datetime) -> int:
     return await one_value(
         conn,
         "SELECT count(*)::int FROM outbox_delivery"
@@ -220,7 +220,7 @@ async def until_quiet(run: Run) -> None:
     open still counts: it is handled once committed."""
     async with await open_ours(run) as conn:
         for _ in range(LOOKS):
-            if await _due(conn, run.clock[0]) == 0:
+            if await due_now(conn, run.clock[0]) == 0:
                 return
             await idle(run)
     raise AssertionError("the workers never went quiet")

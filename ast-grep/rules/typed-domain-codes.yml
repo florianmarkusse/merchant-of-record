@@ -8,7 +8,8 @@ message: >-
   (InvoiceSeriesCode) and its entity (EntityCode), an id as the API shows it
   (Public…Id), a carrier's invoice number (CarrierInvoiceNo) and its charge
   codes (CarrierChargeCode), a shop's address (ShopDomain) and a webhook's topic there
-  (ShopTopic). Annotate it with that type, given where the value
+  (ShopTopic), and its products and their variants (ShopProductId, ShopVariantId).
+  Annotate it with that type, given where the value
   is made or parsed; name text not checked yet for what it is (`raw_category`,
   `card_text`).
 files:
@@ -22,7 +23,7 @@ utils:
       - kind: assignment
   one-code:
     kind: identifier
-    regex: ^((ask_)?vendor|vendor_name|(goods_)?category|(own_)?rate_card|own_card|zone|(invoice_)?series|entity|public_id|(vendor|original)_invoice_no|(vendor_)?charge_code|language|shop_domain|topic)$
+    regex: ^((ask_)?vendor|vendor_name|(goods_)?category|(own_)?rate_card|own_card|zone|(invoice_)?series|entity|public_id|(vendor|original)_invoice_no|(vendor_)?charge_code|language|shop_domain|topic|platform_(product|variant)_id)$
   many-codes:
     kind: identifier
     regex: ^(vendors|vendor_names|(goods_)?categories|rate_cards|zones|entities|public_ids|charge_codes)$

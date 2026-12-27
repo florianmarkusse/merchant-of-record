@@ -24,6 +24,7 @@ class ProductState(StrEnum):
 
     ACTIVE = "active"
     INACTIVE = "inactive"
+    REMOVED = "removed"  # the shop has it no more: no variants, and shown nowhere
 
 
 class SuggestionSource(StrEnum):

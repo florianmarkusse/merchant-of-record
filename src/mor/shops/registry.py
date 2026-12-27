@@ -7,15 +7,17 @@ from datetime import datetime
 import httpx2
 
 from mor.config import Environment
-from mor.ids import ShopDomain, ShopTopic
+from mor.ids import ShopDomain, ShopProductId, ShopTopic
 from mor.provider_accounts import require_allowed
 from mor.shops import dev_client
 from mor.shops.port import (
     AccessRequest,
     AccessResult,
-    NoticeKind,
+    PageResult,
+    ProductResult,
     ProfileResult,
     SessionRefused,
+    ShopNotice,
     SignedRequest,
     WebhookHeaders,
 )
@@ -46,6 +48,39 @@ async def read_shop(
     match app.platform:
         case ShopPlatform.FAKE:
             return await dev_client.read_shop(http, app, shop_domain, access_token)
+
+
+async def read_product(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    access_token: str,
+    platform_product_id: ShopProductId,
+) -> ProductResult:
+    require_allowed(environment, app.kind, f"shop app {app.name}")
+    match app.platform:
+        case ShopPlatform.FAKE:
+            return await dev_client.read_product(
+                http, app, shop_domain, access_token, platform_product_id
+            )
+
+
+async def read_page(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    access_token: str,
+    page: str | None,
+) -> PageResult:
+    """A page of the shop's products; the first one for None."""
+    require_allowed(environment, app.kind, f"shop app {app.name}")
+    match app.platform:
+        case ShopPlatform.FAKE:
+            return await dev_client.read_page(
+                http, app, shop_domain, access_token, page
+            )
 
 
 # What a shop sends us, and what we sign: pure, no environment check.
@@ -79,7 +114,7 @@ def verify_webhook(app: ShopApp, body: bytes, signature: str | None) -> bool:
             return dev_client.verify_webhook(app, body, signature)
 
 
-def notice_kind(platform: ShopPlatform, topic: ShopTopic) -> NoticeKind:
+def read_notice(platform: ShopPlatform, topic: ShopTopic, body: bytes) -> ShopNotice:
     match platform:
         case ShopPlatform.FAKE:
-            return dev_client.notice_kind(topic)
+            return dev_client.read_notice(topic, body)

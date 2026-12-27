@@ -68,10 +68,15 @@ shop_inbox          app_id, delivery_id, shop_domain, topic, raw body
                     UNIQUE (app_id, delivery_id)
 shop_notice_unmatched
                     a notice for a shop that is no connection yet
-product             id, merchant_id, connection_id (empty for one made by hand),
-                    platform_product_id, version read, state, product_type, material,
-                    options, images, and its own origin_country, weight_g and
-                    maker_id
+shop_product        id, connection_id, platform_product_id, a digest of what was read
+                    last (empty: the shop has none such), the run that saw it last
+                    UNIQUE (connection_id, platform_product_id)
+shop_stock_unmatched
+                    news of the stock of a variant we did not know yet
+product             id (its shop_product's, if a shop has it), merchant_id,
+                    connection_id (empty for one made by hand), state (active, inactive,
+                    removed), product_type, material, options, images, and its own
+                    origin_country, weight_g and maker_id
 product_text        product_id, language, title, description
 variant             id, product_id, platform_variant_id, position, option values,
                     merchant_sku, price_minor, currency, weight_g, origin_country,
@@ -87,7 +92,8 @@ product_category_choice
 product_classification
                     product_id, number, hs_code, and what it was decided from;
                     beside it the suggestions that were shown
-catalog_run         one full comparison: started, finished, counts
+catalog_run         one full comparison of a shop: number, state, who asked, started,
+                    ended, counts; one running per connection
 storefront          merchant_id, slug UNIQUE, state, name, logo, accent colour,
                     support email
 merchant_box_set    merchant_id, number: the boxes whole, the newest in force
@@ -101,9 +107,8 @@ channel_request     one try to create or cancel it, as `carrier_request`
 - **`Product` is the one `design-merchant-surfaces.md` §3 names**, so payment links use
   it too. A synced product belongs to the platform: our pages never edit what comes
   from there, only add what the platform lacks.
-- **Built so far**: `shop_app` to `shop_notice_unmatched` (`mor.shops`), `product` to
-  `product_classification` and the boxes (`mor.catalog`). Nothing writes a product's
-  platform columns before the sync.
+- **Built so far**: `shop_app` to `shop_stock_unmatched` and `catalog_run` (`mor.shops`),
+  `product` to `product_classification` and the boxes (`mor.catalog`).
 - **A sold line stays a snapshot** (`checkout_session_line`). No sync changes an order.
 
 ```
@@ -150,6 +155,11 @@ merchant sees which of these is missing:
   colours share one. Each SKU still gets its own `sku_classification` row, so orders
   explain themselves as before. A SKU that another product carries too gets none, as the
   code would hold for that one as well.
+- **A SKU's code follows its product.** One that joins a product we classified gets that
+  code. One that ends up on a product we have not classified, while its code was decided
+  for another, has none any more: a row without a code withdraws it, as we would else
+  sell goods under a code set for others. A code set for the SKU by itself stays until
+  the SKU joins a classified product.
 - **A code is set on what the person saw.** The form brings back a digest of the
   evidence, the suggestions and the code in force; if one changed since, it is refused
   and the page shown again. Whoever changes a product, its texts or its variants takes
@@ -189,10 +199,22 @@ merchant sees which of these is missing:
   on the body's hash as the other inboxes are: a shop uninstalled twice may send the
   same bytes, and the second must count. Where none is documented (Haravan), a
   repeated webhook only costs one more read, so nothing depends on it.
-- **A full comparison** (`catalog_run`) at connecting, then nightly, and when a person
-  asks. It finds what a lost webhook left out. A product it did not see is read once by
-  its id before it is taken off sale, so one created during the run is never lost.
-- **Rate limits** are the platform's answer: the delivery is deferred as the answer says.
+- **A stock webhook names only a variant.** One we do not know may be in a product that
+  is being read at that moment, from before its stock changed. So the news is kept, and
+  the match runs from both sides (`design-messaging.md` §7).
+- **A product the shop deleted** becomes `removed`: it loses its variants and is shown
+  nowhere, and its row and the decisions on it stay. Brought back, it is the same one.
+- **A full comparison** (`catalog_run`) at connecting, then nightly (01:00 in Hanoi), and
+  when a person asks. It finds what a lost webhook left out. It writes no product: one
+  that differs from the digest of what we read, or that the shop did not list, is read
+  by its id as after a webhook, so a page that is old by then does no harm and a product
+  created during the run is never lost. Connecting again replaces a run under way.
+- **A shop that is not connected is not read**, and news of its products is dropped, as
+  connecting compares everything.
+- **Rate limits** are the platform's answer: the read is asked for again at the moment
+  the answer names, at most an hour later.
+- **A read we cannot decode** (a currency we do not support, say) changes nothing and is
+  tried again, its error kept on the delivery.
 - **Descriptions are foreign HTML.** They are read into our own small set of blocks
   (paragraph, list, bold) and never passed on as markup.
 - **Images** stay on the platform's image servers; the storefront's CSP names them.

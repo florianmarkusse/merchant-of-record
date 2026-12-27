@@ -1,0 +1,302 @@
+"""What holds of every shop's products as we hold them (docs/design-storefront.md §4,
+§5, §10), whatever the merchant, the platform and the worker did, in whatever order.
+Each check reads only, so a concurrent run's monitor makes them too."""
+
+from dataclasses import dataclass
+from typing import LiteralString
+
+from postgresql_kit.rows import fetch_all, has_row, one_value
+
+from mor.db.connect import Connection
+from mor.ids import (
+    MerchantId,
+    MerchantSku,
+    ProductClassificationId,
+    ProductId,
+    ShopConnectionId,
+    ShopDomain,
+    ShopProductId,
+)
+from mor.shops.records import CatalogRunState, ConnectionState
+
+
+@dataclass(frozen=True, kw_only=True)
+class _RunRow:
+    connection_id: ShopConnectionId
+    number: int
+    state: CatalogRunState
+    due: int
+
+
+async def _check_runs(conn: Connection) -> None:
+    """Numbered without a gap, only the newest under way, and that one has a page to
+    come: a run that nothing goes on with would keep the next night's from starting."""
+    runs = await fetch_all(
+        conn,
+        """
+        SELECT r.connection_id, r.number, r.state,
+               (SELECT count(*) FROM outbox o
+                JOIN outbox_delivery d ON d.message_id = o.id
+                WHERE o.aggregate_id = r.id AND d.handled_at IS NULL) AS due
+        FROM catalog_run r ORDER BY r.connection_id, r.number
+        """,
+        {},
+        _RunRow,
+    )
+    newest: dict[ShopConnectionId, int] = {}
+    for run in runs:
+        assert run.number == newest.get(run.connection_id, 0) + 1, runs
+        newest[run.connection_id] = run.number
+    for run in runs:
+        if run.state != CatalogRunState.RUNNING:
+            continue
+        assert run.number == newest[run.connection_id], runs
+        assert run.due >= 1, f"nothing goes on with {run}"
+
+
+@dataclass(frozen=True, kw_only=True)
+class _NewestRun:
+    shop_domain: ShopDomain
+    number: int
+    next_due: bool
+
+
+async def _check_next_night(conn: Connection) -> None:
+    """After a finished comparison the next one waits, if none was made since."""
+    finished = await fetch_all(
+        conn,
+        """
+        SELECT c.shop_domain, r.number, EXISTS (
+                 SELECT 1 FROM outbox o JOIN outbox_delivery d ON d.message_id = o.id
+                 WHERE o.aggregate_id = c.id AND o.message_type = 'catalog_run_due'
+                   AND (o.payload ->> 'run_number')::integer = r.number
+               ) AS next_due
+        FROM catalog_run r JOIN shop_connection c ON c.id = r.connection_id
+        WHERE r.state = 'finished' ORDER BY c.id, r.number
+        """,
+        {},
+        _NewestRun,
+    )
+    for run in finished:
+        assert run.next_due, run
+
+
+@dataclass(frozen=True, kw_only=True)
+class _HeldRow:
+    platform_product_id: ShopProductId
+    read: bool
+    state: str | None
+    variants: int
+
+
+async def _check_products(conn: Connection) -> None:
+    """A product is there exactly when it was read last as one the shop has, and one
+    that the shop removed carries nothing."""
+    held = await fetch_all(
+        conn,
+        """
+        SELECT s.platform_product_id, s.read_digest IS NOT NULL AS read,
+               p.state::text AS state,
+               (SELECT count(*) FROM variant v WHERE v.product_id = p.id) AS variants
+        FROM shop_product s LEFT JOIN product p ON p.id = s.id
+        ORDER BY s.connection_id, s.platform_product_id
+        """,
+        {},
+        _HeldRow,
+    )
+    for product in held:
+        assert product.read == (product.state not in (None, "removed")), product
+        assert product.state != "removed" or product.variants == 0, product
+
+
+@dataclass(frozen=True, kw_only=True)
+class _SkuRow:
+    merchant_id: MerchantId
+    merchant_sku: MerchantSku
+    carriers: int
+    product_id: ProductId
+
+
+@dataclass(frozen=True)
+class _CodeRow:
+    decided_by: ProductClassificationId | None
+
+
+async def _check_codes(conn: Connection) -> None:
+    """The code of a SKU that one product alone carries is that product's, and none
+    where that has none: we would else sell goods under a code set for others. Nothing
+    in these runs sets the code of a SKU by itself."""
+    skus = await fetch_all(
+        conn,
+        """
+        SELECT p.merchant_id, v.merchant_sku, count(DISTINCT p.id) AS carriers,
+               min(p.id::text)::uuid AS product_id
+        FROM variant v JOIN product p ON p.id = v.product_id
+        WHERE v.merchant_sku IS NOT NULL
+        GROUP BY p.merchant_id, v.merchant_sku
+        ORDER BY p.merchant_id, v.merchant_sku
+        """,
+        {},
+        _SkuRow,
+    )
+    for sku in skus:
+        if sku.carriers != 1:
+            continue
+        decided = await fetch_all(
+            conn,
+            """
+            SELECT id AS decided_by FROM product_classification
+            WHERE product_id = %(product)s ORDER BY number DESC LIMIT 1
+            """,
+            {"product": sku.product_id},
+            _CodeRow,
+        )
+        in_force = await fetch_all(
+            conn,
+            """
+            SELECT product_classification_id AS decided_by FROM sku_classification
+            WHERE merchant_id = %(merchant)s AND merchant_sku = %(sku)s
+              AND hs_code IS NOT NULL
+              AND number = (
+                SELECT max(number) FROM sku_classification
+                WHERE merchant_id = %(merchant)s AND merchant_sku = %(sku)s
+              )
+            ORDER BY id
+            """,
+            {"merchant": sku.merchant_id, "sku": sku.merchant_sku},
+            _CodeRow,
+        )
+        assert decided == in_force, (sku, decided, in_force)
+
+
+async def check_catalog(conn: Connection) -> None:
+    await _check_runs(conn)
+    await _check_next_night(conn)
+    await _check_products(conn)
+    await _check_codes(conn)
+
+
+async def is_told_and_read(conn: Connection, shop: ShopDomain) -> bool:
+    """Whether the shop is connected, every webhook of it reached us, and nothing is
+    left to do that is due before the next night: what we hold is then the shop's."""
+    connected = await has_row(
+        conn,
+        """
+        SELECT 1 FROM shop_connection
+        WHERE shop_domain = %(shop)s AND state = %(connected)s
+        """,
+        {"shop": shop, "connected": ConnectionState.CONNECTED},
+    )
+    waiting = await one_value(
+        conn,
+        """
+        SELECT count(*) FROM fake_vendor.shop_fake_webhook
+        WHERE shop = %(shop)s AND push <> 'delivered'
+        """,
+        {"shop": shop},
+        int,
+    )
+    undone = await one_value(
+        conn,
+        """
+        SELECT count(*) FROM outbox_delivery d JOIN outbox o ON o.id = d.message_id
+        WHERE d.handled_at IS NULL
+          AND o.message_type NOT IN ('shop_access_due', 'catalog_run_due')
+        """,
+        {},
+        int,
+    )
+    return connected and waiting == 0 and undone == 0
+
+
+async def _some(conn: Connection, counted: LiteralString) -> bool:
+    return await one_value(conn, counted, {}, int) > 0
+
+
+async def catalog_reached(conn: Connection) -> set[str]:
+    """The milestones that the run's own rows tell of."""
+    reached: set[str] = set()
+    if await _some(
+        conn,
+        """
+        SELECT count(*) FROM outbox
+        WHERE message_type = 'product_doubted' AND actor_id = 'shop_stock_match'
+        """,
+    ):
+        reached.add("kept news matched")
+    if await _some(
+        conn,
+        "SELECT count(*) FROM catalog_run WHERE state = 'finished'",
+    ):
+        reached.add("a run finished")
+    if await _some(
+        conn,
+        "SELECT count(*) FROM catalog_run WHERE state = 'stopped'",
+    ):
+        reached.add("a run stopped")
+    if await _some(
+        conn,
+        "SELECT count(*) FROM catalog_run WHERE state = 'replaced'",
+    ):
+        reached.add("a run replaced")
+    if await _some(
+        conn,
+        "SELECT count(*) FROM catalog_run WHERE pages > 1",
+    ):
+        reached.add("a run of several pages")
+    if await _some(
+        conn,
+        "SELECT count(*) FROM catalog_run WHERE missing > 0",
+    ):
+        reached.add("a run found what was missing")
+    if await _some(
+        conn,
+        """
+        SELECT count(*) FROM outbox_delivery d JOIN outbox o ON o.id = d.message_id
+        WHERE o.message_type = 'catalog_run_due' AND d.handled_at IS NOT NULL
+        """,
+    ):
+        reached.add("a night's run")
+    if await _some(
+        conn,
+        "SELECT count(*) FROM product WHERE state = 'removed'",
+    ):
+        reached.add("a product removed")
+    if await _some(
+        conn,
+        "SELECT count(*) FROM sku_classification WHERE hs_code IS NULL",
+    ):
+        reached.add("a code withdrawn")
+    if await _some(
+        conn,
+        """
+        SELECT count(*) FROM sku_classification
+        WHERE actor_id = 'shop_product_read' AND hs_code IS NOT NULL
+        """,
+    ):
+        reached.add("a code followed a SKU")
+    if await _some(
+        conn,
+        """
+        SELECT count(*) FROM (
+          SELECT p.merchant_id, v.merchant_sku FROM variant v
+          JOIN product p ON p.id = v.product_id WHERE v.merchant_sku IS NOT NULL
+          GROUP BY p.merchant_id, v.merchant_sku HAVING count(DISTINCT p.id) > 1
+        ) AS twice
+        """,
+    ):
+        reached.add("a SKU given twice")
+    if await _some(
+        conn,
+        "SELECT count(*) FROM shop_connection WHERE shop_domain = 'wool.example'",
+    ):
+        reached.add("a shop connected during the run")
+    if await _some(
+        conn,
+        """
+        SELECT count(*) FROM outbox_delivery d JOIN outbox o ON o.id = d.message_id
+        WHERE o.message_type = 'shop_access_due' AND d.handled_at IS NOT NULL
+        """,
+    ):
+        reached.add("a token renewed")
+    return reached

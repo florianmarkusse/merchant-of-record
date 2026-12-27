@@ -369,7 +369,12 @@ def make_app(
         )
 
     async def staff_products_page(request: Request) -> Response:
-        return await staff_products.page(url, open_connection)
+        return await staff_products.page(request, url, open_connection)
+
+    async def staff_compare_shop(request: Request) -> Response:
+        return await staff_products.compare_shop(
+            request, url, open_connection, clock(), make_rng()
+        )
 
     async def staff_one_product(request: Request) -> Response:
         return await staff_products.product_page(
@@ -536,6 +541,7 @@ def make_app(
                 ),
                 Route("/staff/classifications", staff_classify, methods=["POST"]),
                 Route("/staff/products", staff_products_page, methods=["GET"]),
+                Route("/staff/products/compare", staff_compare_shop, methods=["POST"]),
                 Route(
                     "/staff/products/{product_id}", staff_one_product, methods=["GET"]
                 ),

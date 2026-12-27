@@ -84,6 +84,8 @@ from tests.refunds.support import (
 )
 from tests.returns.support import depot
 from tests.shipments.support import CARRIER, fat_body, fault, shipment_of_session
+from tests.shops.catalog import goods, put
+from tests.shops.support import install, open_app, register_app, uninstall, work
 
 
 WIRING = Wiring(
@@ -888,6 +890,24 @@ async def _product_pages(setup: Setup) -> list[PageState]:
     return pages
 
 
+async def _synced_shop_pages(setup: Setup) -> list[PageState]:
+    """A merchant's shop before it is compared with ours, then with a SKU given twice,
+    and gone."""
+    route = "/staff/products"
+    shops = await register_app(setup.url, "signed", setup.wired, setup.clock, setup.rng)
+    await install(shops)
+    for product in ("p-1", "p-2"):
+        await put(shops, goods(product, "LIN-S"))
+    assert (await open_app(shops)).status_code == 200
+    pages = [await _open(setup, route, "a shop connected", "Not compared yet", route)]
+    await work(shops)
+    pages.append(await _open(setup, route, "a SKU twice", "SKUs given twice", route))
+    await uninstall(shops)
+    await work(shops)
+    pages.append(await _open(setup, route, "a shop gone", "removed our app", route))
+    return pages
+
+
 async def _undelivered_pages(setup: Setup) -> list[PageState]:
     """An order of its own, whose parcel is lost, refunded, and turns up."""
     asking = await _new_session(setup, HsCode("610910"))
@@ -1078,6 +1098,7 @@ async def page_states(setup: Setup) -> list[PageState]:
         ),
     ]
     pages.extend(await _product_pages(setup))
+    pages.extend(await _synced_shop_pages(setup))
     pages.extend(await _checkout_pages(setup))
     paid = await _quoted(setup)
     pages.extend(await _order_pages(paid))

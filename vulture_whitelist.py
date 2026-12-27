@@ -62,3 +62,10 @@ _.PARTIAL_NOT_SUPPORTED
 # class_row and read by messaging_kit.postgresql_sql.lock_name.
 _.aggregate_type
 _.aggregate_id
+
+# Called by the standard library's HTMLParser (mor.catalog.descriptions).
+_.handle_starttag
+_.handle_startendtag
+_.handle_endtag
+_.handle_data
+_.attrs

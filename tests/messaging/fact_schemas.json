@@ -241,6 +241,52 @@
     },
     "$ref": "#/$defs/CarrierInvoiceLineReceivedV1"
   },
+  "catalog_page_due/v1": {
+    "$defs": {
+      "CatalogPageDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "catalog_run_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "page": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "catalog_run_id",
+          "page"
+        ],
+        "title": "CatalogPageDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/CatalogPageDueV1"
+  },
+  "catalog_run_due/v1": {
+    "$defs": {
+      "CatalogRunDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "run_number": {
+            "type": "integer"
+          },
+          "shop_connection_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shop_connection_id",
+          "run_number"
+        ],
+        "title": "CatalogRunDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/CatalogRunDueV1"
+  },
   "checkout_session_completed/v1": {
     "$defs": {
       "CheckoutSessionCompletedV1": {
@@ -842,6 +888,44 @@
       }
     },
     "$ref": "#/$defs/ProbeStartedV1"
+  },
+  "product_doubted/v1": {
+    "$defs": {
+      "ProductDoubtedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "product_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id"
+        ],
+        "title": "ProductDoubtedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ProductDoubtedV1"
+  },
+  "product_variants_added/v1": {
+    "$defs": {
+      "ProductVariantsAddedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "product_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id"
+        ],
+        "title": "ProductVariantsAddedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ProductVariantsAddedV1"
   },
   "psp_event_received/v1": {
     "$defs": {
@@ -2247,5 +2331,28 @@
       }
     },
     "$ref": "#/$defs/ShopNoticeUnmatchedV1"
+  },
+  "shop_stock_unmatched/v1": {
+    "$defs": {
+      "ShopStockUnmatchedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "platform_variant_id": {
+            "type": "string"
+          },
+          "shop_connection_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shop_connection_id",
+          "platform_variant_id"
+        ],
+        "title": "ShopStockUnmatchedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShopStockUnmatchedV1"
   }
 }
