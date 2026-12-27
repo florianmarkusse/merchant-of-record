@@ -38,6 +38,8 @@ class AccountKind(StrEnum):
     REFUND_BORNE = "refund_borne"
     DISPUTE_HELD = "dispute_held"
     DISPUTE_BORNE = "dispute_borne"
+    MERCHANT_PAYOUT_IN_TRANSIT = "merchant_payout_in_transit"
+    TRANSFER_FEE_COLLECTED = "transfer_fee_collected"
 
 
 @dataclass(frozen=True)
@@ -190,6 +192,19 @@ class DisputeBorne:
     merchant bears one."""
 
 
+@dataclass(frozen=True)
+class MerchantPayoutInTransit:
+    """What a payout sends a merchant and our bank has not shown as gone yet
+    (docs/design-payouts.md §3)."""
+
+    merchant_id: MerchantId
+
+
+@dataclass(frozen=True)
+class TransferFeeCollected:
+    """What merchants bore of our transfer fees, for payouts below the minimum."""
+
+
 type Account = (
     PspClearing
     | TaxPayable
@@ -213,6 +228,8 @@ type Account = (
     | RefundBorne
     | DisputeHeld
     | DisputeBorne
+    | MerchantPayoutInTransit
+    | TransferFeeCollected
 )
 
 
@@ -262,6 +279,10 @@ def kind_of(account: Account) -> AccountKind:
             return AccountKind.DISPUTE_HELD
         case DisputeBorne():
             return AccountKind.DISPUTE_BORNE
+        case MerchantPayoutInTransit():
+            return AccountKind.MERCHANT_PAYOUT_IN_TRANSIT
+        case TransferFeeCollected():
+            return AccountKind.TRANSFER_FEE_COLLECTED
 
 
 def scope_of(account: Account) -> str:
@@ -278,7 +299,9 @@ def scope_of(account: Account) -> str:
         ):
             return str(psp_account_id)
         case (
-            MerchantPayable(merchant_id=merchant_id) | Reserve(merchant_id=merchant_id)
+            MerchantPayable(merchant_id=merchant_id)
+            | Reserve(merchant_id=merchant_id)
+            | MerchantPayoutInTransit(merchant_id=merchant_id)
         ):
             return str(merchant_id)
         case (
@@ -303,5 +326,6 @@ def scope_of(account: Account) -> str:
             | FxPosition()
             | RefundBorne()
             | DisputeBorne()
+            | TransferFeeCollected()
         ):
             return ""

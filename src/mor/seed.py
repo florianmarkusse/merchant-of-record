@@ -125,6 +125,8 @@ from mor.merchants.store import (
 from mor.messaging.guard import DuplicateGuard
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.payouts.records import PayoutCurrency, PayoutMethod
+from mor.payouts.settings import add_payout_currency, payout_currencies
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.accounts import add_route, create_psp_account, psp_account_by_name
 from mor.psp.port import (
@@ -418,6 +420,31 @@ def bank_name(currency: Currency) -> str:
     return f"sandbox-bank-{currency.value.lower()}"
 
 
+async def seed_payout_currencies(
+    conn: Connection, settings: Settings, now: datetime
+) -> SeedInProd | None:
+    """What paying a merchant in VND and in USD takes, made if missing: the contract's
+    minimums, and made-up transfer fees. Never commits."""
+    if settings.environment == Environment.PROD:
+        return SeedInProd()
+    known = await payout_currencies(conn)
+    for new in (
+        PayoutCurrency(
+            PayoutMethod.LOCAL_TRANSFER,
+            minimum=Money(1_300_000, Currency.VND),
+            transfer_fee=Money(10_000, Currency.VND),
+        ),
+        PayoutCurrency(
+            PayoutMethod.SWIFT,
+            minimum=Money(50_000, Currency.USD),
+            transfer_fee=Money(2_500, Currency.USD),
+        ),
+    ):
+        if new.minimum.currency not in known:
+            await add_payout_currency(conn, new, SEEDER, now)
+    return None
+
+
 async def seed_bank_accounts(
     conn: Connection,
     settings: Settings,
@@ -642,6 +669,8 @@ async def _main() -> int:
         assert not isinstance(psps, SeedInProd)
         banks = await seed_bank_accounts(conn, settings, psps, now, rng)
         assert not isinstance(banks, SeedInProd)
+        paid_in = await seed_payout_currencies(conn, settings, now)
+        assert not isinstance(paid_in, SeedInProd)
     async with httpx2.AsyncClient() as http:
         unreachable = await subscribe_carrier_webhooks(http, settings, carriers)
         if unreachable is None:

@@ -83,6 +83,12 @@ from mor.money.rounding import RoundingMode
 from mor.orders.records import OrderState
 from mor.payments.records import PspOperation
 from mor.payments.transitions import AttemptState
+from mor.payouts.records import (
+    PayoutMethod,
+    PayoutState,
+    ReserveUseReason,
+    RunState,
+)
 from mor.probe.records import ProbeState
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import (
@@ -209,6 +215,9 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("payment_action_kind", ActionKind),
     DatabaseEnum("payment_attempt_state", AttemptState),
     DatabaseEnum("payment_method", PaymentMethod),
+    DatabaseEnum("payout_method", PayoutMethod),
+    DatabaseEnum("payout_run_state", RunState),
+    DatabaseEnum("payout_state", PayoutState),
     DatabaseEnum("preference_condition", PreferenceCondition),
     DatabaseEnum("price_expiry", PriceExpiry),
     DatabaseEnum("price_source", PriceSource),
@@ -231,6 +240,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("refund_reason", RefundReason),
     DatabaseEnum("refund_state", RefundState),
     DatabaseEnum("return_state", ReturnState),
+    DatabaseEnum("reserve_use_reason", ReserveUseReason),
     DatabaseEnum("research_status", ResearchStatus),
     DatabaseEnum("restriction_rule", RestrictionRule),
     DatabaseEnum("return_choice", ReturnChoice),

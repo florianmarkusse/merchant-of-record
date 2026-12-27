@@ -1,18 +1,19 @@
 """The staff Payouts pages (docs/design-payouts.md §1, §2): what we owe each merchant,
-how much of it may be paid now, and per order why it is held.
+how much of it may be paid now, per order why it is held, and what became of each
+monthly run.
 
     GET  /staff/payouts                 every merchant
-    GET  /staff/payouts/{merchant_id}   one merchant's balance and its orders
+    GET  /staff/payouts/{merchant_id}   one merchant's balance, runs and orders
 
-They only read. Mounted outside prod only until staff sign-in exists, as the other staff
-pages.
+They only read; the forms are `mor.web.staff_payout_settings`. Mounted outside prod only
+until staff sign-in exists, as the other staff pages.
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from conventions_core.dates import nato_minute
+from conventions_core.dates import nato_date, nato_minute
 from html_builder import (
     Child,
     Html,
@@ -21,6 +22,7 @@ from html_builder import (
     h1,
     h2,
     p,
+    strong,
     table,
     tbody,
     td,
@@ -43,7 +45,15 @@ from mor.payouts.balance import (
     OrderOwed,
     merchant_balance,
 )
+from mor.payouts.records import Destination, Hold, PayoutTerms, RunState
 from mor.payouts.release import Held, HoldReason, Releasable
+from mor.payouts.review import RunSeen, recent_runs
+from mor.payouts.run import holds_left
+from mor.payouts.settings import (
+    destination_in_force,
+    payout_currencies,
+    payout_terms,
+)
 from mor.public_ids import (
     merchant_public_id,
     order_public_id,
@@ -51,10 +61,12 @@ from mor.public_ids import (
     shipment_public_id,
 )
 from mor.web.staff_layout import money_text, staff_page
+from mor.web.staff_payout_settings import render_settings
 
 
 PAGE = "/staff/payouts"
 ORDERS_SHOWN = 200
+RUNS_SHOWN = 24
 
 
 @dataclass(frozen=True)
@@ -135,7 +147,8 @@ def render_merchants(shown: Sequence[MerchantRow]) -> Html:
             {"class": "muted"},
             "What we owe each merchant, per currency it prices in. Held is the money"
             " of orders that are not safe to pay yet. A negative amount is what the"
-            " merchant owes us. Nothing is paid out yet.",
+            " merchant owes us. Payouts are made up on the 1st of the month; none is"
+            " sent yet.",
         ),
         listing,
     )
@@ -169,7 +182,82 @@ def _order_row(order: OrderOwed) -> Html:
     )
 
 
-def render_merchant(seller: Merchant, balance: MerchantBalance) -> Html:
+@dataclass(frozen=True, kw_only=True)
+class MerchantPaid:
+    """All that a merchant's page shows."""
+
+    seller: Merchant
+    balance: MerchantBalance
+    runs: tuple[RunSeen, ...]
+    holds: tuple[Hold, ...]
+    terms: PayoutTerms | None
+    destination: Destination | None
+    currencies: tuple[Currency, ...]  # we can pay in
+
+
+def _became(run: RunSeen) -> str:
+    match run.state:
+        case RunState.WAITING_FOR_RATE:
+            return "waits for an exchange rate of the last 5 days, looked for daily"
+        case RunState.NOT_APPROVED:
+            return "stopped: the merchant was not approved"
+        case RunState.NO_TERMS:
+            return "stopped: no reserve was set"
+        case RunState.NOTHING_DUE:
+            return "nothing was due"
+        case RunState.CARRIED_OVER:
+            # `merchant_payout_run_left`, a CHECK.
+            assert run.left_minor is not None
+            assert run.currency is not None
+            left = _money(run.left_minor, run.currency)
+            return f"carried over: {left} is below the minimum"
+        case RunState.PAYOUT_MADE:
+            # Written with the run, in one transaction.
+            assert run.paid_minor is not None
+            assert run.transfer_fee_minor is not None
+            assert run.currency is not None
+            text = f"{_money(run.paid_minor, run.currency)} waits for approval"
+            if run.transfer_fee_minor > 0:
+                fee = _money(run.transfer_fee_minor, run.currency)
+                text += f", the transfer fee of {fee} already taken off"
+            return text
+
+
+def _runs(runs: Sequence[RunSeen]) -> Child:
+    if not runs:
+        return p({"class": "muted"}, "No runs yet.")
+    rows: list[Child] = []
+    for run in runs:
+        rows.append(
+            tr(
+                {},
+                td({}, nato_date(run.month)),
+                td({}, _became(run)),
+                td({"class": "num"}, str(run.orders)),
+                td({}, nato_minute(run.updated_at)),
+            )
+        )
+    return _table(("Month from", "What became of it", "Orders paid", "Looked at"), rows)
+
+
+def _holds(holds: Sequence[Hold]) -> Child:
+    if not holds:
+        return p({"class": "muted"}, "Nothing is held in reserve.")
+    rows: list[Child] = []
+    for hold in holds:
+        rows.append(
+            tr(
+                {},
+                td({"class": "num"}, money_text(hold.left)),
+                td({}, nato_minute(hold.ends_at)),
+            )
+        )
+    return _table(("Held in reserve", "Given back by the first run after"), rows)
+
+
+def render_merchant(shown: MerchantPaid, note: str | None) -> Html:
+    seller = shown.seller
+    balance = shown.balance
     totals: list[Child] = []
     for each in balance.currencies:
         totals.append(tr({}, td({}, each.currency.value), _amounts(each)))
@@ -178,8 +266,9 @@ def render_merchant(seller: Merchant, balance: MerchantBalance) -> Html:
         rows.append(_order_row(order))
     orders: Child = p({"class": "muted"}, "No orders yet.")
     summary: Child = None
-    if rows:
+    if totals:
         summary = _table(("Currency", "Owed", "Held", "Payable now"), totals)
+    if rows:
         orders = _table(("Order", "Paid", "Left for the merchant", "State"), rows)
     left_out = len(balance.orders) - len(rows)
     return staff_page(
@@ -188,8 +277,13 @@ def render_merchant(seller: Merchant, balance: MerchantBalance) -> Html:
         ("table_filter.js",),
         p({}, a({"href": PAGE}, "All merchants")),
         h1({}, f"Payouts: {seller.display_name}"),
+        p({"role": "status"}, strong({}, note)) if note else None,
         summary,
-        h2({}, "Orders"),
+        h2({}, "Monthly runs"),
+        _runs(shown.runs),
+        _holds(shown.holds),
+        render_settings(seller.id, shown.terms, shown.destination, shown.currencies),
+        h2({}, "Orders not paid out yet"),
         p({"class": "muted"}, f"{left_out} older orders are not shown.")
         if left_out > 0
         else None,
@@ -218,5 +312,14 @@ async def merchant_page(
         seller = await read_merchant(conn, merchant_id)
         if seller is None:
             return Response("no such merchant", status_code=404)
-        balance = await merchant_balance(conn, merchant_id, now)
-    return HTMLResponse(render_merchant(seller, balance).markup)
+        shown = MerchantPaid(
+            seller=seller,
+            balance=await merchant_balance(conn, merchant_id, now),
+            runs=tuple(await recent_runs(conn, merchant_id, RUNS_SHOWN)),
+            holds=await holds_left(conn, merchant_id),
+            terms=await payout_terms(conn, merchant_id),
+            destination=await destination_in_force(conn, merchant_id),
+            currencies=tuple(await payout_currencies(conn)),
+        )
+    note = request.query_params.get("note")
+    return HTMLResponse(render_merchant(shown, note).markup)

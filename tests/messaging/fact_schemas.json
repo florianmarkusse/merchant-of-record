@@ -786,6 +786,30 @@
     },
     "$ref": "#/$defs/InvoiceIssuedV1"
   },
+  "merchant_payout_due/v1": {
+    "$defs": {
+      "MerchantPayoutDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "merchant_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "month": {
+            "format": "date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "merchant_id",
+          "month"
+        ],
+        "title": "MerchantPayoutDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/MerchantPayoutDueV1"
+  },
   "order_paid/v1": {
     "$defs": {
       "OrderPaidV1": {

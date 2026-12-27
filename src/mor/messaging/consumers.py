@@ -32,6 +32,7 @@ import mor.invoices.store
 import mor.orders.flow
 import mor.payments.flow
 import mor.payments.inbound
+import mor.payouts.run
 import mor.probe.flow
 import mor.refunds.flow
 import mor.refunds.inbound
@@ -79,6 +80,7 @@ from mor.messaging.facts import (
     DutyRateUnknownCodeV1,
     Fact,
     InvoiceIssuedV1,
+    MerchantPayoutDueV1,
     OrderPaidV1,
     PaymentAttemptCreatedV1,
     PaymentAuthorisedV1,
@@ -142,6 +144,7 @@ from mor.messaging.routing import (
 )
 from mor.orders.store import lock_order
 from mor.payments.attempts import lock_attempt
+from mor.payouts.settings import lock_payee
 from mor.refunds.store import lock_refund, refund_order
 from mor.returns.requests import lock_with_order
 from mor.returns.store import lock_return
@@ -750,6 +753,13 @@ async def run_local(
             if not isinstance(fact, ShopStockUnmatchedV2 | ProductVariantsAddedV1):
                 raise WrongFact(expected="shop_stock_match", actual=fact)
             return await mor.shops.syncing.match_stock(conn, fact, now, rng)
+        case ConsumerName.MERCHANT_PAYOUT_RUN:
+            payout_due = expect(fact, MerchantPayoutDueV1)
+            payee = await lock_payee(conn, payout_due.merchant_id)
+            assert payee is not None, "a merchant is never removed"
+            return await mor.payouts.run.run_month(
+                conn, payee, payout_due.month, now, rng
+            )
         case ConsumerName.CATALOG_RUN_START:
             # Locks the connection, which numbers its runs.
             if not isinstance(fact, ShopConnectedV1 | CatalogRunDueV1):

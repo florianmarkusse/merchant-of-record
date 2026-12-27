@@ -60,6 +60,7 @@ class ConsumerName(StrEnum):
     SHOP_STOCK_MATCH = "shop_stock_match"
     CATALOG_PAGE_READ = "catalog_page_read"
     CATALOG_RUN_START = "catalog_run_start"
+    MERCHANT_PAYOUT_RUN = "merchant_payout_run"
     PSP_DISPUTE_LIST = "psp_dispute_list"
     PSP_DISPUTE_POLL = "psp_dispute_poll"
     DISPUTE_EVENT_APPLY = "dispute_event_apply"
@@ -108,6 +109,7 @@ type LocalConsumer = Literal[
     ConsumerName.SHOP_REDACT,
     ConsumerName.SHOP_STOCK_MATCH,
     ConsumerName.CATALOG_RUN_START,
+    ConsumerName.MERCHANT_PAYOUT_RUN,
 ]
 type EffectConsumer = Literal[
     ConsumerName.DUTY_RATE_ASK,
@@ -342,6 +344,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.SHOP_STOCK_MATCH,)
         case MessageType.CATALOG_PAGE_DUE:
             return (ConsumerName.CATALOG_PAGE_READ,)
+        case MessageType.MERCHANT_PAYOUT_DUE:
+            return (ConsumerName.MERCHANT_PAYOUT_RUN,)
         case MessageType.CATALOG_RUN_DUE:
             return (ConsumerName.CATALOG_RUN_START,)
         case (
@@ -431,6 +435,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.SHOP_REDACT
             | ConsumerName.SHOP_STOCK_MATCH
             | ConsumerName.CATALOG_RUN_START
+            | ConsumerName.MERCHANT_PAYOUT_RUN
         ):
             return Local(consumer)
         case (

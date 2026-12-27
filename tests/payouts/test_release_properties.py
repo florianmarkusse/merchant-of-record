@@ -155,10 +155,26 @@ def _orders(draw: strategies.DrawFn) -> OrderOwed:
     )
 
 
-@given(strategies.lists(_orders(), max_size=8))
-def test_payable_is_what_is_released_less_every_debt(orders: list[OrderOwed]) -> None:
+@given(
+    strategies.lists(_orders(), max_size=8),
+    strategies.lists(
+        strategies.builds(
+            Money,
+            strategies.integers(-10_000, 10_000),
+            strategies.sampled_from([Currency.SGD, Currency.VND]),
+        ),
+        max_size=3,
+    ),
+)
+def test_payable_is_what_is_released_less_every_debt(
+    orders: list[OrderOwed], rest: list[Money]
+) -> None:
     released: dict[Currency, int] = {}
     owed: dict[Currency, int] = {}
+    for amount in rest:  # payable in full, or a debt
+        currency = amount.currency
+        owed[currency] = owed.get(currency, 0) + amount.amount_minor
+        released[currency] = released.get(currency, 0) + amount.amount_minor
     for order in orders:
         for amount in order.owed:
             currency = amount.currency
@@ -166,7 +182,7 @@ def test_payable_is_what_is_released_less_every_debt(orders: list[OrderOwed]) ->
             owed[currency] = owed.get(currency, 0) + minor
             counts = order.release == Releasable() or minor < 0
             released[currency] = released.get(currency, 0) + (minor if counts else 0)
-    balances = sum_balances(orders)
+    balances = sum_balances(orders, rest)
     assert {each.currency for each in balances} == set(owed)
     for each in balances:
         assert each.owed_minor == owed[each.currency]

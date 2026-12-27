@@ -9,7 +9,7 @@ from mor.ids import ActorId, JournalKey, MerchantId, OrderId, PspAccountId
 from mor.ledger.account import MerchantPayable, PspClearing, RevenueMorMargin
 from mor.ledger.entry import (
     Line,
-    NoOrderNamed,
+    NothingNamed,
     UnbalancedEntry,
     build_entry,
     credit,
@@ -90,7 +90,7 @@ def test_naive_or_non_utc_timestamps_are_refused(rng: random.Random) -> None:
 def test_a_merchants_balance_changes_only_for_an_order(rng: random.Random) -> None:
     owed = MerchantPayable(MerchantId(uuid.UUID(int=2)))
     lines = [debit(CLEARING, _sgd(500)), credit(owed, _sgd(500))]
-    with pytest.raises(NoOrderNamed):
+    with pytest.raises(NothingNamed):
         build_entry(JournalKey("k"), "test", NOW, SYSTEM, lines, NOW, rng)
     order_id = OrderId(uuid.UUID(int=3))
     entry = build_entry(

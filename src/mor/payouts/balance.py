@@ -5,6 +5,9 @@ Orders and amounts are read in one statement, so from one snapshot. In two, a re
 that commits between them would be missing from the balance and still release its order,
 and we would pay too much. So no lock is needed to look, and a refund that commits after
 it is as one made just after a payout.
+
+Orders a payout has taken stay released, so the query sums them, with what the payout
+runs moved themselves, into one amount per currency.
 """
 
 from collections.abc import Sequence
@@ -49,8 +52,12 @@ class CurrencyBalance:
 
 @dataclass(frozen=True)
 class MerchantBalance:
+    """`rest` is what no order below accounts for: deductions from orders paid out
+    before, and what a run gave back or carried over."""
+
     currencies: tuple[CurrencyBalance, ...]
-    orders: tuple[OrderOwed, ...]  # the latest paid first
+    orders: tuple[OrderOwed, ...]  # that no payout took yet, the latest paid first
+    rest: tuple[Money, ...]
 
 
 def held_of(owed_minor: int, release: Release) -> int:
@@ -63,13 +70,19 @@ def held_of(owed_minor: int, release: Release) -> int:
             return max(0, owed_minor)
 
 
-def sum_balances(orders: Sequence[OrderOwed]) -> tuple[CurrencyBalance, ...]:
+def sum_balances(
+    orders: Sequence[OrderOwed], rest: Sequence[Money]
+) -> tuple[CurrencyBalance, ...]:
     """In the currencies' own order."""
     balances: list[CurrencyBalance] = []
     for currency in Currency:
         owed = 0
         held = 0
         seen = False
+        for amount in rest:
+            if amount.currency == currency:
+                seen = True
+                owed += amount.amount_minor
         for order in orders:
             for amount in order.owed:
                 if amount.currency == currency:
@@ -90,8 +103,8 @@ def sum_balances(orders: Sequence[OrderOwed]) -> tuple[CurrencyBalance, ...]:
 
 @dataclass(frozen=True, kw_only=True)
 class _OrderRow:
-    order_id: OrderId
-    paid_at: datetime
+    order_id: OrderId | None  # none: the rest
+    paid_at: datetime | None
     currency: Currency
     owed_minor: int
     shipment_id: ShipmentId | None
@@ -111,18 +124,24 @@ class _OrderRow:
 
 
 async def _order_rows(conn: Connection, merchant_id: MerchantId) -> list[_OrderRow]:
-    """A row per order and currency. Every order has its capture's entry."""
+    """A row per order and currency, and one per currency for the rest. Every order has
+    its capture's entry."""
     return await fetch_all(
         conn,
         """
-        WITH owed AS (
-          SELECT e.order_id, l.currency, -sum(l.amount_minor)::bigint AS owed_minor
+        WITH moved AS (
+          SELECT CASE WHEN t.order_id IS NULL THEN e.order_id END AS order_id,
+                 l.currency, l.amount_minor
           FROM journal_line l JOIN journal_entry e ON e.id = l.entry_id
+          LEFT JOIN merchant_payout_order t ON t.order_id = e.order_id
           WHERE l.account_kind = 'merchant_payable'
             AND l.account_scope = %(merchant)s::text
-          GROUP BY e.order_id, l.currency
+        ), owed AS (
+          SELECT m.order_id, m.currency, -sum(m.amount_minor)::bigint AS owed_minor
+          FROM moved m
+          GROUP BY m.order_id, m.currency
         )
-        SELECT o.id AS order_id, o.paid_at, w.currency, w.owed_minor,
+        SELECT w.order_id, o.paid_at, w.currency, w.owed_minor,
                s.id AS shipment_id, s.booking_state, s.tracking_status,
                s.return_window_ends_at, s.polling_state,
                EXISTS (SELECT 1 FROM refund r
@@ -168,9 +187,9 @@ async def _order_rows(conn: Connection, merchant_id: MerchantId) -> list[_OrderR
                          AND l.state = 'booked')
                  AS in_bank
         FROM owed w
-        JOIN order_ o ON o.id = w.order_id
+        LEFT JOIN order_ o ON o.id = w.order_id
         LEFT JOIN shipment s ON s.order_id = o.id AND s.sequence = 0
-        ORDER BY o.paid_at DESC, o.id DESC, w.currency
+        ORDER BY o.paid_at DESC, w.order_id DESC, w.currency
         """,
         {"merchant": merchant_id},
         _OrderRow,
@@ -208,8 +227,13 @@ async def merchant_balance(
     conn: Connection, merchant_id: MerchantId, now: datetime
 ) -> MerchantBalance:
     orders: list[OrderOwed] = []
+    rest: list[Money] = []
     for row in await _order_rows(conn, merchant_id):
         amount = Money(row.owed_minor, row.currency)
+        if row.order_id is None:
+            rest.append(amount)
+            continue
+        assert row.paid_at is not None, row.order_id  # an order's, never empty
         if orders and orders[-1].order_id == row.order_id:
             before = orders.pop()
             amounts = (*before.owed, amount)
@@ -224,4 +248,4 @@ async def merchant_balance(
                 release=release_of(_facts(row), now),
             )
         )
-    return MerchantBalance(sum_balances(orders), tuple(orders))
+    return MerchantBalance(sum_balances(orders, rest), tuple(orders), tuple(rest))

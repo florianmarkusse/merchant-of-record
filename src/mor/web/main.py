@@ -37,6 +37,7 @@ from mor.web import (
     staff_classifications,
     staff_disputes,
     staff_markets,
+    staff_payout_settings,
     staff_payouts,
     staff_products,
     staff_refunds,
@@ -426,6 +427,16 @@ def make_app(
     async def staff_payout_merchant(request: Request) -> Response:
         return await staff_payouts.merchant_page(request, url, open_connection, clock())
 
+    async def staff_payout_terms(request: Request) -> Response:
+        return await staff_payout_settings.post_terms(
+            request, url, open_connection, clock(), make_rng()
+        )
+
+    async def staff_payout_destination(request: Request) -> Response:
+        return await staff_payout_settings.post_destination(
+            request, url, settings.secret_keys, open_connection, clock(), make_rng()
+        )
+
     async def staff_carrier_invoices_page(request: Request) -> Response:
         return await staff_carrier_invoices.page(request, url, open_connection)
 
@@ -751,6 +762,16 @@ def make_app(
                     "/staff/payouts/{merchant_id}",
                     staff_payout_merchant,
                     methods=["GET"],
+                ),
+                Route(
+                    "/staff/payouts/{merchant_id}/terms",
+                    staff_payout_terms,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/payouts/{merchant_id}/destination",
+                    staff_payout_destination,
+                    methods=["POST"],
                 ),
                 Route("/staff/bank", staff_bank_accounts, methods=["GET"]),
                 Route("/staff/bank/{account_id}", staff_bank_account, methods=["GET"]),

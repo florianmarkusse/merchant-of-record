@@ -119,6 +119,13 @@ BankAccountId = NewType("BankAccountId", uuid.UUID)
 BankInboxId = NewType("BankInboxId", uuid.UUID)
 BankEntryId = NewType("BankEntryId", uuid.UUID)
 
+# Paying merchants
+MerchantPayoutTermsId = NewType("MerchantPayoutTermsId", uuid.UUID)
+MerchantPayoutDestinationId = NewType("MerchantPayoutDestinationId", uuid.UUID)
+MerchantPayoutRunId = NewType("MerchantPayoutRunId", uuid.UUID)
+MerchantPayoutId = NewType("MerchantPayoutId", uuid.UUID)
+ReserveHoldId = NewType("ReserveHoldId", uuid.UUID)
+
 # Ledger
 JournalEntryId = NewType("JournalEntryId", uuid.UUID)
 

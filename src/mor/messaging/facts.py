@@ -12,7 +12,7 @@ records a new version's.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import ClassVar
 
@@ -93,6 +93,7 @@ class AggregateType(StrEnum):
     PRODUCT = "product"
     CATALOG_RUN = "catalog_run"
     DISPUTE = "dispute"
+    MERCHANT = "merchant"
 
 
 class MessageType(StrEnum):
@@ -202,6 +203,7 @@ class MessageType(StrEnum):
     DISPUTE_FUNDS_MOVED = "dispute_funds_moved"
     DISPUTE_ENDED = "dispute_ended"
     DISPUTE_ANSWER_DECIDED = "dispute_answer_decided"
+    MERCHANT_PAYOUT_DUE = "merchant_payout_due"
 
 
 type AggregateId = (
@@ -224,6 +226,7 @@ type AggregateId = (
     | ShopConnectionId
     | ProductId
     | CatalogRunId
+    | MerchantId
 )
 
 
@@ -1362,6 +1365,17 @@ class CatalogRunDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     run_number: int
 
 
+class MerchantPayoutDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Scheduled: the merchant's payout run of the month, from its first day on, and
+    again each day that it waits for an exchange rate (docs/design-payouts.md §3)."""
+
+    message_type: ClassVar[MessageType] = MessageType.MERCHANT_PAYOUT_DUE
+    schema_version: ClassVar[int] = 1
+
+    merchant_id: MerchantId
+    month: date  # its first day
+
+
 type Fact = (
     ProbeStartedV1
     | ProbeEchoedV1
@@ -1467,6 +1481,7 @@ type Fact = (
     | ShopStockUnmatchedV2
     | CatalogPageDueV1
     | CatalogRunDueV1
+    | MerchantPayoutDueV1
 )
 
 
@@ -1628,6 +1643,8 @@ def aggregate_of(fact: Fact) -> Aggregate:
             return Aggregate(AggregateType.PRODUCT, product_id)
         case CatalogPageDueV1(catalog_run_id=run_id):
             return Aggregate(AggregateType.CATALOG_RUN, run_id)
+        case MerchantPayoutDueV1(merchant_id=merchant_id):
+            return Aggregate(AggregateType.MERCHANT, merchant_id)
 
 
 def decode(
@@ -1858,6 +1875,8 @@ def decode(
             decoded = decode_payload(payload, CatalogPageDueV1)
         case MessageType.CATALOG_RUN_DUE:
             decoded = decode_payload(payload, CatalogRunDueV1)
+        case MessageType.MERCHANT_PAYOUT_DUE:
+            decoded = decode_payload(payload, MerchantPayoutDueV1)
     if isinstance(decoded, str):
         return UndecodableFact(
             message_type=message_type,

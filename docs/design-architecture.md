@@ -710,7 +710,7 @@ story is over and the return window closed, no return or dispute is open, and th
 money is in our bank. The orders where nothing can are paid together, less a rolling
 reserve of 0 to 10% set per merchant and held for 120 days (`merchant-contract.md`). The run
 locks the merchant, reads the balance from the ledger, and writes the payout and its entry
-in one transaction. A delivery withdrawn before the run keeps its order held; after it, what
+in one transaction; a person approves it before anything is sent. A delivery withdrawn before the run keeps its order held; after it, what
 follows is a deduction like any other.
 
 **Only our margin is revenue.** The ledger has no account for gross sales: the

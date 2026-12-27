@@ -35,8 +35,18 @@ from mor.markets.store import load_market
 from mor.merchants.classifications import classify
 from mor.merchants.return_settings import ReturnChoices, set_return_settings
 from mor.messaging.guard import DuplicateGuard
+from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.orders.store import order_by_session
+from mor.payouts.records import PayoutCurrency, PayoutMethod
+from mor.payouts.run import run_month
+from mor.payouts.settings import (
+    NewDestination,
+    add_payout_currency,
+    lock_payee,
+    set_destination,
+    set_payout_terms,
+)
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from mor.public_ids import (
@@ -63,7 +73,7 @@ from tests.bank.support import book_at_bank, look_again, open_bank
 from tests.carrier_invoices.support import fake_charge, fake_invoice, fake_line
 from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, shown_on
 from tests.disputes.support import dispute, our_dispute
-from tests.helpers import VENDOR_TIMEOUT
+from tests.helpers import KEYS, VENDOR_TIMEOUT
 from tests.payments.support import (
     ACTOR,
     PARCEL,
@@ -1245,6 +1255,40 @@ async def _return_pages(setup: Setup) -> list[PageState]:
     return pages
 
 
+async def _payout_pages(setup: Setup) -> list[PageState]:
+    """A merchant we can pay, and a month of it run."""
+    route = "/staff/payouts/{merchant_id}"
+    url = f"/staff/payouts/{merchant_public_id(setup.shop.merchant_id)}"
+    now = setup.clock[0]
+    in_vnd = PayoutCurrency(
+        PayoutMethod.LOCAL_TRANSFER,
+        Money(1_300_000, Currency.VND),
+        Money(10_000, Currency.VND),
+    )
+    account = NewDestination(
+        currency=Currency.VND,
+        holder="Synthetic Co",
+        bank="Test Bank",
+        account_number="0123456789",
+    )
+    async with await connect(setup.url) as conn, transaction(conn):
+        await add_payout_currency(conn, in_vnd, ACTOR, now)
+        payee = await lock_payee(conn, setup.shop.merchant_id)
+        assert payee is not None
+        assert await set_payout_terms(conn, payee, 1, 750, ACTOR, now, setup.rng)
+        refused = await set_destination(
+            conn, payee, 1, account, KEYS, ACTOR, now, setup.rng
+        )
+        assert refused is None
+    pages = [await _open(setup, route, "set up", "account ending in 6789", url)]
+    async with await connect(setup.url) as conn, transaction(conn):
+        payee = await lock_payee(conn, setup.shop.merchant_id)
+        assert payee is not None
+        await run_month(conn, payee, now.date().replace(day=1), now, setup.rng)
+    pages.append(await _open(setup, route, "a month run", "nothing was due", url))
+    return pages
+
+
 async def page_states(setup: Setup) -> list[PageState]:
     pages = [
         await _open(
@@ -1264,6 +1308,7 @@ async def page_states(setup: Setup) -> list[PageState]:
             f"/staff/payouts/{merchant_public_id(setup.shop.merchant_id)}",
         ),
     ]
+    pages.extend(await _payout_pages(setup))
     pages.extend(await _product_pages(setup))
     pages.extend(await _synced_shop_pages(setup))
     pages.extend(await _checkout_pages(setup))

@@ -166,6 +166,12 @@ ENTERED = (
     " tests/shops/test_shop_pages.py"
 )
 
+# Its fuzzers need the rail to have anything to compare with.
+PAYOUT_RUNS = (
+    "docs/plan-payouts.md step 6 fuzzes it, which takes this line away; until then it"
+    " is tested in tests/payouts/test_run.py"
+)
+
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
     {
         "markets/load.py::_main": "CLI loader for static market files",
@@ -239,6 +245,11 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/staff_products.py::compare_shop": HTTP_DELEGATES,
         "web/staff_disputes.py::answer": HTTP_DELEGATES,
         "web/staff_disputes.py::decide": HTTP_DELEGATES,
+        "payouts/run.py::_write_payout": PAYOUT_RUNS,
+        "payouts/run.py::_write_uses": PAYOUT_RUNS,
+        "payouts/settings.py::schedule_run": PAYOUT_RUNS,
+        "web/staff_payout_settings.py::post_destination": PAYOUT_RUNS,
+        "web/staff_payout_settings.py::post_terms": PAYOUT_RUNS,
         "web/staff_returns.py::decide": HTTP_DELEGATES,
         "web/staff_settlement.py::resolve": (
             "one settlement_exception_resolved, booking nothing: its primary key"
