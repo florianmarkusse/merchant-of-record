@@ -15,6 +15,7 @@ from fractions import Fraction
 
 from mor.ids import (
     PspAccountId,
+    PspDisputeId,
     PspEventId,
     PspIdempotencyKey,
     PspLineId,
@@ -96,6 +97,7 @@ class PspAccount:
     create_guard: DuplicateGuard
     capture_guard: DuplicateGuard
     refund_guard: DuplicateGuard
+    evidence_guard: DuplicateGuard  # of any answer to a dispute, accepting it too
     methods: tuple[PaymentMethod, ...]
     poll_interval: timedelta
     webhook_secret: str
@@ -235,6 +237,7 @@ class RefundRefusal(StrEnum):
     NOT_CAPTURED = "not_captured"
     AMOUNT_TOO_LARGE = "amount_too_large"  # more than is left of the capture
     PARTIAL_NOT_SUPPORTED = "partial_not_supported"  # whole or not at all
+    DISPUTED = "disputed"  # none while a dispute of the payment is open
 
 
 @dataclass(frozen=True)
@@ -317,6 +320,136 @@ class RefundNotice:
     reference: str
 
 
+# --- disputes (docs/design-disputes.md §5) -------------------------
+
+
+class DisputeStatus(StrEnum):
+    """A dispute at the PSP. Where its money is, is not said here: only its
+    events and its settlement lines tell. `won` and `lost` can still change
+    places in a later round."""
+
+    INQUIRY = "inquiry"  # the bank only asks: no money moves
+    NEEDS_RESPONSE = "needs_response"
+    UNDER_REVIEW = "under_review"  # we answered, and the bank decides
+    WON = "won"
+    LOST = "lost"
+    ACCEPTED = "accepted"  # we let it go
+    CLOSED = "closed"  # an inquiry that never became a dispute
+
+
+class DisputeReason(StrEnum):
+    """Why the buyer's bank says it is there, from the PSP's longer list. Not
+    the cause a person decides on once it is lost."""
+
+    NOT_RECEIVED = "not_received"
+    NOT_AS_DESCRIBED = "not_as_described"
+    FRAUD = "fraud"
+    UNRECOGNISED = "unrecognised"
+    OTHER = "other"
+
+
+@dataclass(frozen=True, kw_only=True)
+class ProviderDispute:
+    provider_dispute_id: PspDisputeId
+    provider_payment_id: PspPaymentId
+    reference: str  # the payment's: our attempt id
+    amount: Money
+    status: DisputeStatus
+    reason: DisputeReason
+    vendor_reason: str
+    respond_by: datetime  # after this the PSP takes no answer
+    evidence_submitted: bool  # at this stage: of the inquiry, or of the dispute
+
+
+@dataclass(frozen=True, kw_only=True)
+class DisputeEvidence:
+    """What the buyer's bank reads. Only `explanation` is always there; a refund
+    already made is told in it."""
+
+    explanation: str
+    invoice_number: str | None
+    carrier_name: str | None
+    tracking_number: str | None
+    delivered_at: datetime | None
+    delivery_address: str | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class EvidenceRequest:
+    provider_dispute_id: PspDisputeId
+    evidence: DisputeEvidence
+    idempotency_key: PspIdempotencyKey
+
+
+class DisputeRefusal(StrEnum):
+    NOT_OPEN = "not_open"  # it ended, or it is an inquiry, which nobody accepts
+    ALREADY_SUBMITTED = "already_submitted"  # evidence goes once, and is final
+    PAST_DEADLINE = "past_deadline"
+
+
+@dataclass(frozen=True)
+class DisputeRefused:
+    """A documented refusal: the PSP did not take this answer."""
+
+    reason: DisputeRefusal
+
+
+@dataclass(frozen=True)
+class DisputeList:
+    """The account's disputes after the one named, oldest first."""
+
+    disputes: tuple[PspDisputeId, ...]
+
+
+type DisputeResult = ProviderDispute | DisputeRefused | CallFailure
+type ListDisputesResult = DisputeList | CallFailure
+
+
+class DisputeEventKind(StrEnum):
+    """What a PSP event says of a dispute. The first seven say where it stands,
+    the last two where its money is; they come apart, in any order."""
+
+    INQUIRY_OPENED = "inquiry_opened"
+    INQUIRY_CLOSED = "inquiry_closed"
+    OPENED = "opened"  # at once, or out of an inquiry
+    UNDER_REVIEW = "under_review"
+    WON = "won"
+    LOST = "lost"
+    ACCEPTED = "accepted"
+    FUNDS_TAKEN = "funds_taken"
+    FUNDS_RETURNED = "funds_returned"
+
+
+@dataclass(frozen=True, kw_only=True)
+class DisputeEvent:
+    """Each carries all that opens a dispute, as any may be the first we hear."""
+
+    vendor_event_id: PspEventId
+    provider_dispute_id: PspDisputeId
+    provider_payment_id: PspPaymentId
+    reference: str  # the payment's: our attempt id
+    kind: DisputeEventKind
+    amount: Money  # the dispute's, without the PSP's fee
+    reason: DisputeReason
+    vendor_reason: str
+    respond_by: datetime
+    occurred_at: datetime
+
+
+@dataclass(frozen=True)
+class DisputeNotice:
+    """A thin webhook about a dispute: its news is on the dispute, not on the
+    payment."""
+
+    vendor_event_id: PspEventId
+    provider_dispute_id: PspDisputeId
+    reference: str
+
+
+type PspNews = PspEvent | RefundEvent | DisputeEvent
+type PspNotice = ThinNotice | RefundNotice | DisputeNotice
+
+
 # --- settlement (docs/design-payments.md §7) ----------------------
 
 
@@ -360,14 +493,16 @@ type LinesResult = LinesPage | Unavailable | OutcomeUnknown
 
 
 class LineType(StrEnum):
-    """Matches `settlement_line_type`. A type we do not book yet (chargebacks
-    come in slice 8, a PSP's own charges) is `unknown`, with the
+    """Matches `settlement_line_type`. A type we do not book (a
+    PSP's own charges) is `unknown`, with the
     PSP's word kept beside it. A balance transfer moves money between a
     PSP's batches: it books nothing and counts towards its payout."""
 
     CAPTURE = "capture"
     REFUND = "refund"  # its gross is negative
     REFUND_RETURNED = "refund_returned"  # a refund's money that came back
+    DISPUTE = "dispute"  # what one took: its gross is negative, its fee beside it
+    DISPUTE_RETURNED = "dispute_returned"
     UNKNOWN = "unknown"
     BALANCE_TRANSFER = "balance_transfer"
 
@@ -392,6 +527,7 @@ class SettledLine:
     provider_payment_id: PspPaymentId
     # Of a refund line: one refund of ours has a line for each try that paid.
     provider_refund_id: PspRefundId | None
+    provider_dispute_id: PspDisputeId | None  # of a dispute's line
     reference: str
     currency: Currency
     gross: Fraction

@@ -351,6 +351,7 @@ def test_a_line_that_does_not_fit_its_refund_books_nothing(
             "net_minor": "0",
             "date": "2043-11-18T09:30:00+00:00",
             "refund_id": str(tried.provider_refund_id),
+            "dispute_id": "",
             **changed,
         }
         payout = {

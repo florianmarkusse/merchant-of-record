@@ -17,8 +17,6 @@ from mor.psp.port import (
     FoundRefunds,
     Page,
     PaymentMethod,
-    PaymentRequest,
-    ProviderPayment,
     ProviderRefund,
     RefundEvent,
     RefundEventKind,
@@ -31,64 +29,12 @@ from mor.psp.port import (
 )
 from mor.vendor_failures import OutcomeUnknown, Unavailable
 from tests.helpers import ENV, count_rows
+from tests.payments.psp_calls import PAID, captured, payment, script, sgd, tell
 from tests.payments.support import FAT_SALE_KEYED, Setup, drain, with_setup
 
 
-PAID = Money(5000, Currency.SGD)
 PENDING = replace(FAT_SALE_KEYED, refunds="pending")
 UNKEYED = replace(FAT_SALE_KEYED, guard=DuplicateGuard.NONE)
-
-
-def _sgd(amount_minor: int) -> Money:
-    return Money(amount_minor, Currency.SGD)
-
-
-async def _payment(
-    setup: Setup, amount: Money = PAID, method: PaymentMethod = PaymentMethod.CARD
-) -> PspPaymentId:
-    """A payment the buyer still has to approve."""
-    made = await registry.create_payment(
-        setup.wired.http,
-        ENV,
-        setup.shop.account,
-        PaymentRequest(
-            reference="not-an-attempt",
-            amount=amount,
-            method=method,
-            return_url="http://mor/back",
-            idempotency_key=PspIdempotencyKey("payment-1"),
-        ),
-    )
-    assert isinstance(made, ProviderPayment), made
-    return made.provider_payment_id
-
-
-async def _captured(
-    setup: Setup, amount: Money = PAID, method: PaymentMethod = PaymentMethod.CARD
-) -> PspPaymentId:
-    payment_id = await _payment(setup, amount, method)
-    await _tell(setup, f"payments/{payment_id}/release", {"outcome": "paid"})
-    return payment_id
-
-
-async def _tell(setup: Setup, path: str, body: dict[str, str | int]) -> None:
-    """What happens at the PSP without us."""
-    told = await setup.wired.control.post(
-        f"{setup.shop.account.base_url}/{path}", json=body
-    )
-    assert told.status_code in (200, 201), told.text
-
-
-async def _script(setup: Setup, operation: str, fault: str) -> None:
-    scripted = await setup.wired.control.post(
-        "http://mor/_fake/psp/faults",
-        json={
-            "account": setup.shop.account.name,
-            "operation": operation,
-            "fault": fault,
-        },
-    )
-    assert scripted.status_code == 204, scripted.text
 
 
 async def _refund(
@@ -140,7 +86,7 @@ def test_a_refund_at_once_is_answered_found_and_reported(database_url: str) -> N
     async def body(setup: Setup) -> None:
         # The fake counts a rupiah in hundredths, and we do not.
         amount = Money(75_000, Currency.IDR)
-        payment_id = await _captured(setup, amount)
+        payment_id = await captured(setup, amount)
         refund = await _made(setup, payment_id, amount)
         assert refund.status == RefundStatus.SUCCEEDED
         assert refund.amount == amount
@@ -156,14 +102,14 @@ def test_a_refund_at_once_is_answered_found_and_reported(database_url: str) -> N
 
 def test_a_pending_refund_succeeds_and_can_still_fail_later(database_url: str) -> None:
     async def body(setup: Setup) -> None:
-        payment_id = await _captured(setup)
+        payment_id = await captured(setup)
         waiting = await _made(setup, payment_id)
         refund_id = waiting.provider_refund_id
         assert waiting.status == RefundStatus.PENDING
         assert await _news(setup, refund_id) == []
 
-        await _tell(setup, f"refunds/{refund_id}/release", {"outcome": "succeeded"})
-        await _tell(setup, f"refunds/{refund_id}/release", {"outcome": "failed"})
+        await tell(setup, f"refunds/{refund_id}/release", {"outcome": "succeeded"})
+        await tell(setup, f"refunds/{refund_id}/release", {"outcome": "failed"})
         kinds = [event.kind for event in await _news(setup, refund_id)]
         assert kinds == [RefundEventKind.SUCCEEDED, RefundEventKind.FAILED]
         (failed,) = await _found(setup)
@@ -183,15 +129,15 @@ def test_a_pending_refund_succeeds_and_can_still_fail_later(database_url: str) -
 
 def test_parts_are_refunded_up_to_what_was_captured(database_url: str) -> None:
     async def body(setup: Setup) -> None:
-        payment_id = await _captured(setup)
-        await _made(setup, payment_id, _sgd(3000), "key-1")
-        assert await _refund(setup, payment_id, _sgd(2001), "key-2") == RefundRefused(
+        payment_id = await captured(setup)
+        await _made(setup, payment_id, sgd(3000), "key-1")
+        assert await _refund(setup, payment_id, sgd(2001), "key-2") == RefundRefused(
             RefundRefusal.AMOUNT_TOO_LARGE
         )
-        await _made(setup, payment_id, _sgd(2000), "key-3")
+        await _made(setup, payment_id, sgd(2000), "key-3")
         assert [refund.amount for refund in await _found(setup)] == [
-            _sgd(3000),
-            _sgd(2000),
+            sgd(3000),
+            sgd(2000),
         ]
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
@@ -201,12 +147,12 @@ def test_what_was_not_captured_or_only_goes_back_whole_is_refused(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        payment_id = await _payment(setup)
+        payment_id = await payment(setup)
         assert await _refund(setup, payment_id) == RefundRefused(
             RefundRefusal.NOT_CAPTURED
         )
-        await _tell(setup, f"payments/{payment_id}/release", {"outcome": "paid"})
-        assert await _refund(setup, payment_id, _sgd(4999)) == RefundRefused(
+        await tell(setup, f"payments/{payment_id}/release", {"outcome": "paid"})
+        assert await _refund(setup, payment_id, sgd(4999)) == RefundRefused(
             RefundRefusal.PARTIAL_NOT_SUPPORTED
         )
         await _made(setup, payment_id)
@@ -227,12 +173,12 @@ def test_a_refund_sent_again_after_a_lost_answer_follows_the_guard(
         async with await connect(setup.url) as conn:
             account = await read_psp_account(conn, setup.shop.account.id)
         assert account is not None and account.refund_guard == guard
-        payment_id = await _captured(setup)
-        await _script(setup, "refund", fault)
-        lost = await _refund(setup, payment_id, _sgd(1000))
+        payment_id = await captured(setup)
+        await script(setup, "refund", fault)
+        lost = await _refund(setup, payment_id, sgd(1000))
         assert isinstance(lost, OutcomeUnknown), lost
         assert len(await _found(setup)) == 1, "the work was done"
-        await _made(setup, payment_id, _sgd(1000))
+        await _made(setup, payment_id, sgd(1000))
         assert len(await _found(setup)) == refunds
 
     asyncio.run(with_setup(database_url, replace(FAT_SALE_KEYED, guard=guard), body))
@@ -240,10 +186,10 @@ def test_a_refund_sent_again_after_a_lost_answer_follows_the_guard(
 
 def test_a_refund_that_never_reached_the_psp_made_nothing(database_url: str) -> None:
     async def body(setup: Setup) -> None:
-        payment_id = await _captured(setup)
+        payment_id = await captured(setup)
         setup.wired.network.refuse_next = 1
         assert isinstance(await _refund(setup, payment_id), Unavailable)
-        await _script(setup, "refund", "fail_500")
+        await script(setup, "refund", "fail_500")
         assert isinstance(await _refund(setup, payment_id), OutcomeUnknown)
         assert await _found(setup) == ()
 
@@ -261,8 +207,8 @@ def test_a_balance_too_short_holds_a_card_refund_and_fails_a_qr_one(
     database_url: str, method: PaymentMethod, status: RefundStatus
 ) -> None:
     async def body(setup: Setup) -> None:
-        payment_id = await _captured(setup, method=method)
-        await _script(setup, "refund", "balance_short")
+        payment_id = await captured(setup, method=method)
+        await script(setup, "refund", "balance_short")
         refund = await _made(setup, payment_id)
         assert refund.status == status
         assert (refund.failure is not None) == (status == RefundStatus.FAILED)
@@ -275,11 +221,11 @@ def test_a_refund_made_on_the_dashboard_is_kept_once_for_a_person(
     database_url: str, mode: StatusMode
 ) -> None:
     async def body(setup: Setup) -> None:
-        payment_id = await _captured(setup)
+        payment_id = await captured(setup)
         await drain(setup)
         unmatched = "SELECT count(*) FROM psp_event_unmatched"
         before = await count_rows(setup.url, unmatched)
-        await _tell(
+        await tell(
             setup, f"payments/{payment_id}/dashboard-refund", {"amount_minor": 700}
         )
         resent = await setup.wired.control.post(

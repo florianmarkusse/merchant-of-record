@@ -1,10 +1,12 @@
 # Disputes (slice 8d)
 
-Status: decided, not built yet; the steps are in `plan-refunds-disputes.md`.
+Status: the fake PSP's disputes and the port are built (§5). Until the dispute of §2
+is, news of one is a `psp_event_unmatched` row and its settlement line an exception. The
+steps are in `plan-refunds-disputes.md`.
 
 ## 1. What real PSPs do
 
-Read 26-Dec-2026:
+Read 26 and 27-Dec-2026:
 
 - **Before the money moves** there may be an inquiry (Stripe `warning_*`, Adyen
   `REQUEST_FOR_INFORMATION`). A full refund can settle it.
@@ -15,6 +17,10 @@ Read 26-Dec-2026:
 - **No separate refund while it is open** (Stripe).
 - **Evidence has a deadline**: 7 to 21 days at Stripe, 7 at Xendit for cards. After
   Adyen's `defendDispute` nothing can be added.
+- **Accepting is for good**, and evidence is refused once the time is over or it was
+  sent (Adyen's `Dispute defense period has ended`, `Dispute already defended`).
+- **One id for all news of a dispute** at Adyen. Stripe does not say whether an
+  inquiry keeps its id when it becomes a dispute.
 - **A result can change**: Stripe has late wins and appeals, Adyen second
   chargebacks and pre-arbitration.
 
@@ -22,6 +28,7 @@ Sources: [Stripe disputes](https://docs.stripe.com/disputes/how-disputes-work),
 [Stripe dispute object](https://docs.stripe.com/api/disputes/object),
 [Adyen dispute flow](https://docs.adyen.com/risk-management/understanding-disputes/dispute-process-and-flow),
 [Adyen disputes API](https://docs.adyen.com/risk-management/disputes-api),
+[Adyen dispute webhooks](https://docs.adyen.com/risk-management/disputes-api/dispute-notifications),
 [Xendit disputes](https://docs.xendit.co/docs/dispute-chargeback-basics.md).
 
 ## 2. The dispute
@@ -76,14 +83,40 @@ Staff write it on the dispute's page, with the invoice, the tracking and milesto
 the delivery address and any refund filled in. Submitting is an effect
 consumer with a guard of its own (`evidence_guard`): it moves no money, yet at some
 PSPs it happens once, so a lost answer on `none` waits for a person. Accepting is a
-second one. The merchant reads its disputes through the API and sends us text; we
-submit, as the dispute is against us.
+second one, under the same guard, as neither can be taken back. The merchant reads its
+disputes through the API and sends us text; we submit, as the dispute is against us.
 
 ## 5. The fake and testing
 
-- The fake opens an inquiry or a dispute, for all or part, a second one on the same
-  payment, the notice before or after the debit, wins, losses, a late win, events
-  twice and out of order, and the settlement rows.
+**The port** (`mor.psp.port`):
+
+- An event names the PSP's dispute, the payment and our attempt, and carries the amount,
+  the reason and the deadline, as any of them may be the first we hear. Seven kinds say
+  where the dispute stands, `funds_taken` and `funds_returned` where its money is.
+- The reason is one of ours with the PSP's own word beside it. It is what the buyer's
+  bank says, not the cause a person decides on (§3).
+- `submit_evidence` and `accept_dispute` answer with the dispute or a refusal:
+  `not_open`, `already_submitted`, `past_deadline`. Evidence is typed fields; files are
+  not sent yet, and a refund already made is told in the explanation.
+- `list_disputes` gives the disputes after one we name, for an account that is polled: a
+  dispute opens months after its payment, which nobody asks about any more.
+  `fetch_dispute_events` is the poll of one, and what a thin webhook leads to.
+
+**The fake** (`mor.dev_vendors.psp`):
+
+- It opens an inquiry or a dispute, for all or part, and a second one on the same
+  payment, together for no more than the payment. The notice comes with the debit, after
+  it or before it. A person of the bank then decides: won, lost, and either turned around
+  in a later round. Events come twice and out of order.
+- An inquiry that becomes a dispute keeps its id, and gets a new deadline of 7 days and
+  room for evidence once more. An answered inquiry stays an inquiry, without news of it.
+- It refuses a refund while a dispute is open (`disputed`), not during an inquiry, and
+  counts what a lost one took as given back.
+- The settlement has a row each time money moved, `dispute` and `dispute_returned`. The
+  fee is on the first, and stays with the PSP on a win.
+
+**Testing**:
+
 - The transition table is total; money entries balance; the flow machine and the
   concurrent run check after every action that `dispute_held` equals what open
   disputes took, that a loss is borne by exactly one side, and that no refund starts

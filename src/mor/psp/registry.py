@@ -8,6 +8,7 @@ import httpx2
 
 from mor.config import Environment, Settings
 from mor.ids import (
+    PspDisputeId,
     PspIdempotencyKey,
     PspLineId,
     PspPaymentId,
@@ -22,24 +23,25 @@ from mor.psp.port import (
     CaptureResult,
     CardFields,
     CreateResult,
+    DisputeResult,
+    EvidenceRequest,
     FetchResult,
     FindRefundsResult,
     FindResult,
     InboundMode,
     LinesResult,
+    ListDisputesResult,
     PaymentRequest,
     PayoutResult,
     PspAccount,
-    PspEvent,
+    PspNews,
+    PspNotice,
     PspProvider,
-    RefundEvent,
-    RefundNotice,
     RefundRequest,
     RefundResult,
     SettlementDocument,
     SettlementFileResult,
     SettlementListResult,
-    ThinNotice,
 )
 from mor.vendor_failures import UndecodableBody
 
@@ -173,6 +175,64 @@ async def fetch_refund_events(
             )
 
 
+async def list_disputes(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    account: PspAccount,
+    after: PspDisputeId | None,
+) -> ListDisputesResult:
+    """How an account that is polled hears of a dispute: one opens months after
+    its payment, which nobody asks about any more."""
+    _check(environment, account)
+    match account.provider:
+        case PspProvider.FAKE:
+            return await dev_client.list_disputes(http, account, after)
+
+
+async def fetch_dispute_events(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    account: PspAccount,
+    provider_dispute_id: PspDisputeId,
+) -> FetchResult:
+    _check(environment, account)
+    match account.provider:
+        case PspProvider.FAKE:
+            return await dev_client.fetch_dispute_events(
+                http, account, provider_dispute_id
+            )
+
+
+async def submit_evidence(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    account: PspAccount,
+    request: EvidenceRequest,
+) -> DisputeResult:
+    """Final once taken. What a lost answer means is the account's
+    `evidence_guard` to say."""
+    _check(environment, account)
+    match account.provider:
+        case PspProvider.FAKE:
+            return await dev_client.submit_evidence(http, account, request)
+
+
+async def accept_dispute(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    account: PspAccount,
+    provider_dispute_id: PspDisputeId,
+    key: PspIdempotencyKey,
+) -> DisputeResult:
+    """Lets the buyer keep the money, for good; under `evidence_guard` too."""
+    _check(environment, account)
+    match account.provider:
+        case PspProvider.FAKE:
+            return await dev_client.accept_dispute(
+                http, account, provider_dispute_id, key
+            )
+
+
 def signature_header(account: PspAccount) -> str:
     match account.provider:
         case PspProvider.FAKE:
@@ -187,7 +247,7 @@ def verify_webhook(account: PspAccount, body: bytes, signature: str | None) -> b
 
 def decode_events(
     account: PspAccount, body: bytes
-) -> tuple[PspEvent | RefundEvent, ...] | UndecodableBody:
+) -> tuple[PspNews, ...] | UndecodableBody:
     match account.provider:
         case PspProvider.FAKE:
             return dev_client.decode_events(body)
@@ -195,7 +255,7 @@ def decode_events(
 
 def decode_thin_webhook(
     account: PspAccount, body: bytes
-) -> ThinNotice | RefundNotice | UndecodableBody:
+) -> PspNotice | UndecodableBody:
     match account.provider:
         case PspProvider.FAKE:
             return dev_client.decode_thin_webhook(body)

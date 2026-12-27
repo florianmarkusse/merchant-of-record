@@ -169,6 +169,7 @@ ShopVariantId = NewType("ShopVariantId", str)
 # The PSP's ids for what it reports
 PspPaymentId = NewType("PspPaymentId", str)
 PspRefundId = NewType("PspRefundId", str)
+PspDisputeId = NewType("PspDisputeId", str)
 PspPayoutId = NewType("PspPayoutId", str)
 PspLineId = NewType("PspLineId", str)
 PspEventId = NewType("PspEventId", str)

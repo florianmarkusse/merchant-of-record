@@ -84,7 +84,8 @@ failed | needs_person ─ a person tries again ─▶ requested
   and in an event alike.
 - **The port** (`mor.psp.port`): `create_refund` answers with the refund (`pending`,
   `succeeded` or `failed`, a failure in the PSP's words) or with a refusal: not
-  captured, more than is left, or a part where only the whole goes back.
+  captured, more than is left, a part where only the whole goes back, or an open
+  dispute.
   `find_refunds` is the lookup, `fetch_refund_events` the poll. A refund's events are
   records of their own and carry the PSP's refund id. A failure is one kind of event,
   before a success and after it: the state it meets tells which.

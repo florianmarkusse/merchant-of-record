@@ -56,6 +56,15 @@ _.retired  # db.enums: labels tests/db/test_schema.py holds the types to
 # psp.port RefundRefusal: the PSP sends them, and a refusal is kept by its text.
 _.AMOUNT_TOO_LARGE
 _.PARTIAL_NOT_SUPPORTED
+_.DISPUTED
+
+# psp.port DisputeStatus and DisputeRefusal: the PSP sends them, and the client
+# decodes a word straight into its member.
+_.INQUIRY
+_.NEEDS_RESPONSE
+_.NOT_OPEN
+_.ALREADY_SUBMITTED
+_.PAST_DEADLINE
 
 # Fields of Candidate (mor.messaging.delivery) satisfying
 # messaging_kit.postgresql_sql.DeliveryCandidate: populated by psycopg's

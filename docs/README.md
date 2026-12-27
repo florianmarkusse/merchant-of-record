@@ -124,8 +124,8 @@ Slices of their own, placed when needed:
 - `design-test-setup.md`, `design-quote.md`, `design-markets-data.md`,
   `design-payments.md`, `design-shipments.md`, `design-carrier-invoices.md`.
 
-**Being built**: `design-refunds.md` (its status line says what is there).
-**Decided, not built yet**: `design-disputes.md`.
+**Being built**: `design-refunds.md` and `design-disputes.md` (their status lines say
+what is there).
 
 **Input for slices not built yet**:
 

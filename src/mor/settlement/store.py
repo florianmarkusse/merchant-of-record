@@ -169,7 +169,12 @@ async def record_document(
                     refund_id = await refund_of_account(
                         conn, account.id, line.reference
                     )
-            case LineType.BALANCE_TRANSFER | LineType.UNKNOWN:
+            case (
+                LineType.DISPUTE
+                | LineType.DISPUTE_RETURNED
+                | LineType.BALANCE_TRANSFER
+                | LineType.UNKNOWN
+            ):
                 pass
         line_id = await maybe_value(
             conn,
@@ -545,7 +550,7 @@ async def book_unmatched_line(
             # Money moved between the PSP's batches: nothing to book, its
             # payout's reconciliation counts it.
             await set_line_state(conn, line.id, LineState.COUNTED, now)
-        case LineType.UNKNOWN:
+        case LineType.UNKNOWN | LineType.DISPUTE | LineType.DISPUTE_RETURNED:
             await record_exception(
                 conn,
                 line,

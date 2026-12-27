@@ -80,7 +80,7 @@ the seed can draw them (`design-architecture.md` §6):
 |---|---|
 | status reaches us by | `push_fat`, `push_thin`, `poll` |
 | capture | `sale`, `authorise_capture` |
-| guard on create, capture and refund | `vendor_constraint` (keyed), `none` (plain). Never `compensable`: these move money |
+| guard on create, capture, refund and an answer to a dispute | `vendor_constraint` (keyed), `none` (plain). Never `compensable`: these move money, or cannot be undone |
 | methods | `card` (redirect to the hosted page), `qr` |
 | settlement reaches us by | `api` (Stripe's shape), `file` (Adyen's shape), §7 |
 
@@ -111,8 +111,8 @@ verify_webhook, decode_events, decode_thin_webhook   (pure)
 ```
 
 - `psp_account (id, provider, kind, base_url, credentials_ref,
-  status_mode, capture_mode, create_guard, capture_guard, refund_guard, methods,
-  settlement_mode, settlement_interval_s, partial_refunds)`: capability values are enum
+  status_mode, capture_mode, create_guard, capture_guard, refund_guard, evidence_guard,
+  methods, settlement_mode, settlement_interval_s, partial_refunds)`: capability values are enum
   columns, never a branch on the provider in feature code. `kind` is
   `fake`, `sandbox` or `live` (`design-architecture.md` §6).
 - `psp_route (id, number, merchant_id?, buyer_country?, currency?,

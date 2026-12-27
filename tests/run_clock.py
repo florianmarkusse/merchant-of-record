@@ -50,6 +50,8 @@ CARRIER_DATE_FACTS = frozenset({MessageType.CARRIER_EVENT_RECEIVED})
 AHEAD = frozenset(
     {
         "fake_vendor.carrier_bill.due_on",
+        "fake_vendor.psp_fake_dispute.respond_by",
+        "fake_vendor.psp_fake_event.respond_by",
         "fake_vendor.psp_fake_payment.qr_expires_at",
         "fake_vendor.psp_fake_settlement_batch.reconciled_at",
         "fake_vendor.shop_fake_access.ends_at",

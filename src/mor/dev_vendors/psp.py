@@ -33,7 +33,8 @@ A made-up acquirer API, with PSP-side accounts as a path segment
                                  card's refund waits and a QR's fails at once,
                                  as at Stripe (docs/design-refunds.md §2)
          409 {"error": "not_captured" | "amount_too_large" |
-              "partial_not_supported"}      no refund was made
+              "partial_not_supported" | "disputed"}
+                                 no refund was made
     GET  A/refunds?reference=…   {"refunds": [...]} (lookup)
     GET  A/refunds/{id}          {"refund", "events": [...]} (poll, thin)
     POST A/refunds/{id}/release  {"outcome": succeeded|failed, "push"?}
@@ -42,6 +43,26 @@ A made-up acquirer API, with PSP-side accounts as a path segment
     POST A/payments/{id}/dashboard-refund   {"amount_minor"}: a person
                                  refunds on the PSP's dashboard, under a
                                  reference that is not ours
+    POST A/payments/{id}/dispute {"amount_minor", "reason",
+                                  "stage"?: inquiry|dispute,
+                                  "debit"?: with_notice|first|later, "push"?}
+                                 the buyer's bank asks, or takes the money
+                                 back: its notice before, after or without the
+                                 debit (docs/design-disputes.md §5)
+         201 {"dispute"} | 409 {"error": "not_captured" | "amount_too_large"}
+    GET  A/disputes?after=…      {"disputes": [id, ...]}, oldest first
+    GET  A/disputes/{id}         {"dispute", "events": [...]} (poll, thin)
+    POST A/disputes/{id}/evidence   {"explanation", ...}, Idempotency-Key as
+                                 for a payment: once, and final
+    POST A/disputes/{id}/accept  {}, Idempotency-Key as for a payment
+         200 {"dispute"} | 409 {"error": "not_open" | "already_submitted" |
+                                 "past_deadline"}
+    POST A/disputes/{id}/release {"outcome": opened|debited|won|lost|closed,
+                                  "debit"?, "push"?}
+                                 what the buyer's bank does next: an inquiry
+                                 becomes a dispute or is closed, a debit comes
+                                 after its notice, a decision, and a later
+                                 round that turns one around
     POST A/events/redeliver      {"all"?}: push failed webhooks again, or
                                  every event again (old ones after new)
     GET  /_fake/psp/pay/{id}     the hosted page: approve, decline, or leave
@@ -60,8 +81,9 @@ A made-up acquirer API, with PSP-side accounts as a path segment
     POST A/settlements           {"faults"?: [...], "bank_faults"?: [...]}:
                                  cut a batch now, one per currency, of every
                                  captured payment not settled yet, every
-                                 refund paid and every one that came back
-                                 (docs/design-payments.md §7); a currency
+                                 refund paid and every one that came back,
+                                 and each time a dispute took or returned
+                                 money (docs/design-payments.md §7); a currency
                                  that comes to less than SMALLEST_PAYOUT_MINOR
                                  waits for a later cut; each payout
                                  leaves a pending credit at the account's
@@ -81,7 +103,7 @@ Amounts are in the PSP's own minor units, ISO 4217's (IDR has 2 here),
 so our client converts. Events are released by a call, never by a timer.
 Its state is its own (schema `fake_vendor`, its own connections), as a
 third party's would be; `psp_fake_charge` counts the money it took, and
-`psp_fake_refund` holds what it gave back.
+`psp_fake_refund` holds what it gave back, `psp_fake_dispute` what banks took.
 """
 
 import csv
@@ -135,6 +157,7 @@ from starlette.responses import (
 )
 from starlette.routing import Route
 
+from mor.dates import AwareDatetime
 from mor.dev_vendors.answers import json_answer
 from mor.dev_vendors.bank import BankFault, credit_payout
 from mor.dev_vendors.connection import FakeConnection
@@ -153,11 +176,35 @@ type EventKind = Literal[
     "cancelled",
     "refund_succeeded",
     "refund_failed",
+    "inquiry_opened",
+    "inquiry_closed",
+    "dispute_opened",
+    "dispute_under_review",
+    "dispute_won",
+    "dispute_lost",
+    "dispute_accepted",
+    "dispute_funds_taken",
+    "dispute_funds_returned",
 ]
+type DisputeStatus = Literal[
+    "inquiry", "needs_response", "under_review", "won", "lost", "accepted", "closed"
+]
+type DisputeOutcome = Literal["opened", "debited", "won", "lost", "closed"]
+# When the money goes, beside the notice of a dispute.
+type Debit = Literal["with_notice", "first", "later"]
 type RefundAnswering = Literal["at_once", "pending"]
 type RefundStatus = Literal["pending", "succeeded", "failed"]
 type RefundOutcome = Literal["succeeded", "failed"]
-type Operation = Literal["create", "capture", "cancel", "refund", "get", "settlements"]
+type Operation = Literal[
+    "create",
+    "capture",
+    "cancel",
+    "refund",
+    "evidence",
+    "accept",
+    "get",
+    "settlements",
+]
 type Fault = Literal[
     "fail_500",
     "fail_500_after_work",
@@ -213,6 +260,7 @@ CSV_HEADER = (
     "net_minor",
     "date",
     "refund_id",
+    "dispute_id",
 )
 FAULTS: tuple[Fault, ...] = (
     "fail_500",
@@ -225,6 +273,10 @@ BALANCE_SHORT = "insufficient_balance"
 BANK_REFUSED = "refused_by_the_buyers_bank"
 SIGNATURE_HEADER = "Psp-Signature"
 QR_LIFETIME = timedelta(minutes=15)
+# How long an inquiry or a dispute can be answered, as at Xendit.
+ANSWER_PERIOD = timedelta(days=7)
+# Taken with the money, the first time a dispute takes it, and kept on a win.
+DISPUTE_FEE_MINOR = 1500
 
 
 class SetupBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
@@ -269,6 +321,40 @@ class DashboardRefundBody(msgspec.Struct, frozen=True, forbid_unknown_fields=Tru
 class RefundReleaseBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     outcome: RefundOutcome
     push: PushHow = "once"
+
+
+class DisputeBody(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
+    amount_minor: Annotated[int, msgspec.Meta(gt=0)]
+    reason: Literal[
+        "product_not_received",
+        "product_unacceptable",
+        "fraudulent",
+        "unrecognized",
+        "duplicate",
+        "general",
+    ]
+    stage: Literal["inquiry", "dispute"] = "dispute"
+    debit: Debit = "with_notice"  # of a dispute; an inquiry takes no money
+    push: PushHow = "once"
+
+
+class DisputeReleaseBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    outcome: DisputeOutcome
+    debit: Debit = "with_notice"  # where the outcome is `opened`
+    push: PushHow = "once"
+
+
+class EvidenceBody(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
+    explanation: Annotated[str, msgspec.Meta(min_length=1)]
+    invoice_number: str | None
+    carrier_name: str | None
+    tracking_number: str | None
+    delivered_at: AwareDatetime | None
+    delivery_address: str | None
 
 
 class RedeliverBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -316,6 +402,18 @@ class Refund(msgspec.Struct, frozen=True, kw_only=True):
     failure: str | None
 
 
+class Dispute(msgspec.Struct, frozen=True, kw_only=True):
+    id: str
+    payment_id: str
+    reference: str  # the payment's
+    amount_minor: int
+    currency: str
+    status: DisputeStatus
+    reason: str
+    respond_by: datetime
+    evidence_submitted: bool
+
+
 class Event(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     id: str
     payment_id: str
@@ -326,6 +424,9 @@ class Event(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     occurred_at: datetime
     refund_id: str | None = None
     failure: str | None = None
+    dispute_id: str | None = None
+    reason: str | None = None
+    respond_by: datetime | None = None
 
 
 class FullWebhook(msgspec.Struct, frozen=True):
@@ -333,7 +434,7 @@ class FullWebhook(msgspec.Struct, frozen=True):
 
 
 class ThinWebhook(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """Only "this payment (or refund) has news", with the id of the event
+    """Only "this payment (or refund, or dispute) has news", with the id of the event
     behind it, so two notices are never the same bytes while a resend of one
     is."""
 
@@ -341,6 +442,7 @@ class ThinWebhook(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True)
     payment_id: str
     reference: str
     refund_id: str | None = None
+    dispute_id: str | None = None
 
 
 class PaymentAnswer(msgspec.Struct, frozen=True):
@@ -366,6 +468,19 @@ class RefundsAnswer(msgspec.Struct, frozen=True):
 
 class RefundPollAnswer(msgspec.Struct, frozen=True):
     refund: Refund
+    events: list[Event]
+
+
+class DisputeAnswer(msgspec.Struct, frozen=True):
+    dispute: Dispute
+
+
+class DisputesAnswer(msgspec.Struct, frozen=True):
+    disputes: list[str]
+
+
+class DisputePollAnswer(msgspec.Struct, frozen=True):
+    dispute: Dispute
     events: list[Event]
 
 
@@ -403,6 +518,7 @@ class PayoutLine(msgspec.Struct, frozen=True, kw_only=True):
     fee_minor: int
     created: datetime
     refund_id: str | None
+    dispute_id: str | None
 
 
 class PayoutLinesAnswer(msgspec.Struct, frozen=True):
@@ -507,11 +623,12 @@ class _PaymentRow:
 EVENT_COLUMNS = (
     "v.id, v.payment_id, coalesce(r.reference, p.reference) AS reference, "
     "v.kind::text AS kind, v.amount_minor, p.currency, v.occurred_at, "
-    "v.refund_id, v.failure"
+    "v.refund_id, v.failure, v.dispute_id, d.reason, v.respond_by"
 )
 EVENT_TABLES = (
     "psp_fake_event v JOIN psp_fake_payment p ON p.id = v.payment_id "
-    "LEFT JOIN psp_fake_refund r ON r.id = v.refund_id"
+    "LEFT JOIN psp_fake_refund r ON r.id = v.refund_id "
+    "LEFT JOIN psp_fake_dispute d ON d.id = v.dispute_id"
 )
 
 
@@ -526,6 +643,9 @@ class _EventRow:
     occurred_at: datetime
     refund_id: str | None
     failure: str | None
+    dispute_id: str | None
+    reason: str | None
+    respond_by: datetime | None
 
 
 def _payment(row: _PaymentRow, base: str) -> Payment:
@@ -598,13 +718,14 @@ async def _lock_payment(
 
 
 async def _events(conn: FakeConnection, payment_id: str) -> list[Event]:
-    """The payment's own news; a refund's is on the refund."""
+    """The payment's own news; a refund's and a dispute's are on those."""
     rows = await fetch_all(
         conn,
         f"""
         SELECT {EVENT_COLUMNS}
         FROM {EVENT_TABLES}
-        WHERE v.payment_id = %(payment_id)s AND v.refund_id IS NULL
+        WHERE v.payment_id = %(payment_id)s
+          AND v.refund_id IS NULL AND v.dispute_id IS NULL
         ORDER BY v.seq
         """,
         {"payment_id": payment_id},
@@ -627,6 +748,9 @@ def _event(row: _EventRow) -> Event:
         occurred_at=row.occurred_at,
         refund_id=row.refund_id,
         failure=row.failure,
+        dispute_id=row.dispute_id,
+        reason=row.reason,
+        respond_by=row.respond_by,
     )
 
 
@@ -640,6 +764,15 @@ def _event_kind(text: str) -> EventKind:
             | "cancelled"
             | "refund_succeeded"
             | "refund_failed"
+            | "inquiry_opened"
+            | "inquiry_closed"
+            | "dispute_opened"
+            | "dispute_under_review"
+            | "dispute_won"
+            | "dispute_lost"
+            | "dispute_accepted"
+            | "dispute_funds_taken"
+            | "dispute_funds_returned"
         ):
             return text
         case _:
@@ -680,8 +813,11 @@ class _CutLine:
     gross_minor: int
     fee_minor: int
     fault: CutFault | None
-    settles: bool  # a payment, or a refund's line, settled here for the first time
+    settles: bool  # a payment, a refund's or a dispute's line, for the first time
     refund_id: str | None = None
+    dispute_id: str | None = None
+    # Of a dispute's line: the event that says the money moved.
+    event_id: str | None = None
 
 
 def fields_secret(payment_id: str) -> str:
@@ -734,6 +870,7 @@ async def _push(
                 payment_id=event.payment_id,
                 reference=event.reference,
                 refund_id=event.refund_id,
+                dispute_id=event.dispute_id,
             )
         )
     else:
@@ -789,9 +926,10 @@ async def _store_event(conn: FakeConnection, account: str, event: Event) -> None
         """
         INSERT INTO psp_fake_event
           (id, payment_id, kind, amount_minor, occurred_at, push, refund_id,
-           failure)
+           failure, dispute_id, respond_by)
         VALUES (%(id)s, %(payment_id)s, %(kind)s, %(amount_minor)s,
-                %(occurred_at)s, %(push)s, %(refund_id)s, %(failure)s)
+                %(occurred_at)s, %(push)s, %(refund_id)s, %(failure)s,
+                %(dispute_id)s, %(respond_by)s)
         """,
         {
             "id": event.id,
@@ -802,6 +940,8 @@ async def _store_event(conn: FakeConnection, account: str, event: Event) -> None
             "push": "not_subscribed" if webhook is None else "failed",
             "refund_id": event.refund_id,
             "failure": event.failure,
+            "dispute_id": event.dispute_id,
+            "respond_by": event.respond_by,
         },
     )
 
@@ -1273,7 +1413,9 @@ class _RefundRules:
     partial_refunds: bool
 
 
-type RefundError = Literal["not_captured", "amount_too_large", "partial_not_supported"]
+type RefundError = Literal[
+    "not_captured", "amount_too_large", "partial_not_supported", "disputed"
+]
 
 
 async def _refund_error(
@@ -1283,9 +1425,26 @@ async def _refund_error(
     amount_minor: int,
 ) -> RefundError | None:
     """Why the PSP makes no refund of a payment the caller locked. What
-    failed counts for nothing: that money is back."""
+    failed counts for nothing: that money is back. What a dispute took for good
+    is as gone as a refund."""
     if psp_payment.status != "captured":
         return "not_captured"
+    if await has_row(
+        conn,
+        "SELECT 1 FROM psp_fake_dispute WHERE payment_id = %(payment_id)s"
+        " AND status IN ('needs_response', 'under_review')",
+        {"payment_id": psp_payment.id},
+    ):
+        return "disputed"
+    lost = await one_value(
+        conn,
+        """
+        SELECT coalesce(sum(amount_minor), 0)::bigint FROM psp_fake_dispute
+        WHERE payment_id = %(payment_id)s AND status IN ('lost', 'accepted')
+        """,
+        {"payment_id": psp_payment.id},
+        int,
+    )
     given_back = await one_value(
         conn,
         """
@@ -1295,7 +1454,7 @@ async def _refund_error(
         {"payment_id": psp_payment.id},
         int,
     )
-    if given_back + amount_minor > psp_payment.amount_minor:
+    if given_back + lost + amount_minor > psp_payment.amount_minor:
         return "amount_too_large"
     if not rules.partial_refunds and amount_minor != psp_payment.amount_minor:
         return "partial_not_supported"
@@ -1580,6 +1739,536 @@ async def handle_release_refund(
             assert event is not None, "a released refund has ended"
         await _push_event(conn, account, event, asked.push, outgoing)
     return json_answer(event)
+
+
+DISPUTE_COLUMNS = (
+    "d.id, d.payment_id, p.reference, d.amount_minor, p.currency, "
+    "d.status::text AS status, d.reason, d.respond_by, d.evidence_submitted, "
+    "d.holds_funds"
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _DisputeRow:
+    id: str
+    payment_id: str
+    reference: str
+    amount_minor: int
+    currency: str
+    status: str
+    reason: str
+    respond_by: datetime
+    evidence_submitted: bool
+    holds_funds: bool
+
+
+def _dispute_status(text: str) -> DisputeStatus:
+    match text:
+        case (
+            "inquiry"
+            | "needs_response"
+            | "under_review"
+            | "won"
+            | "lost"
+            | "accepted"
+            | "closed"
+        ):
+            return text
+        case _:
+            raise AssertionError(f"unknown dispute status {text!r}")
+
+
+def _dispute(row: _DisputeRow) -> Dispute:
+    return Dispute(
+        id=row.id,
+        payment_id=row.payment_id,
+        reference=row.reference,
+        amount_minor=row.amount_minor,
+        currency=row.currency,
+        status=_dispute_status(row.status),
+        reason=row.reason,
+        respond_by=row.respond_by,
+        evidence_submitted=row.evidence_submitted,
+    )
+
+
+async def _read_dispute(
+    conn: FakeConnection, account: str, dispute_id: str
+) -> _DisputeRow | None:
+    return await fetch_one(
+        conn,
+        f"""
+        SELECT {DISPUTE_COLUMNS}
+        FROM psp_fake_dispute d JOIN psp_fake_payment p ON p.id = d.payment_id
+        WHERE d.account = %(account)s AND d.id = %(dispute_id)s
+        """,
+        {"account": account, "dispute_id": dispute_id},
+        _DisputeRow,
+    )
+
+
+async def _lock_dispute(
+    conn: FakeConnection, account: str, dispute_id: str, base: str
+) -> _DisputeRow | None:
+    """Under its payment's lock, which a refund of the payment takes too."""
+    unlocked = await _read_dispute(conn, account, dispute_id)
+    if unlocked is None:
+        return None
+    await _lock_payment(conn, account, unlocked.payment_id, base)
+    return await _read_dispute(conn, account, dispute_id)
+
+
+@dataclass(frozen=True)
+class _DisputeMove:
+    """Where a dispute goes, whether we are without its money then, and the news
+    of it, in the order it is sent."""
+
+    status: DisputeStatus
+    holds_funds: bool
+    news: tuple[EventKind, ...]
+
+
+def _opening(debit: Debit) -> _DisputeMove:
+    match debit:
+        case "with_notice":
+            return _DisputeMove(
+                "needs_response", True, ("dispute_opened", "dispute_funds_taken")
+            )
+        case "first":
+            return _DisputeMove(
+                "needs_response", True, ("dispute_funds_taken", "dispute_opened")
+            )
+        case "later":
+            return _DisputeMove("needs_response", False, ("dispute_opened",))
+
+
+def _gone(
+    status: Literal["lost", "accepted"], news: EventKind, holds_funds: bool
+) -> _DisputeMove:
+    """A dispute that ends against us takes its money now, if it had not."""
+    if holds_funds:
+        return _DisputeMove(status, True, (news,))
+    return _DisputeMove(status, True, (news, "dispute_funds_taken"))
+
+
+def _dispute_move(
+    standing: _DisputeRow, outcome: DisputeOutcome, debit: Debit
+) -> _DisputeMove | None:
+    """What the buyer's bank does, or None where it cannot."""
+    status = _dispute_status(standing.status)
+    being_decided = status in ("needs_response", "under_review")
+    match outcome:
+        case "opened":
+            return _opening(debit) if status == "inquiry" else None
+        case "closed":
+            if status != "inquiry":
+                return None
+            return _DisputeMove("closed", False, ("inquiry_closed",))
+        case "debited":
+            if not being_decided or standing.holds_funds:
+                return None
+            return _DisputeMove(status, True, ("dispute_funds_taken",))
+        case "won":
+            if not being_decided and status != "lost":
+                return None
+            if standing.holds_funds:
+                return _DisputeMove(
+                    "won", False, ("dispute_won", "dispute_funds_returned")
+                )
+            return _DisputeMove("won", False, ("dispute_won",))
+        case "lost":
+            if not being_decided and status != "won":
+                return None
+            return _gone("lost", "dispute_lost", standing.holds_funds)
+
+
+async def _record_dispute_events(
+    conn: FakeConnection,
+    account: str,
+    dispute: Dispute,
+    kinds: tuple[EventKind, ...],
+    clock: Callable[[], datetime],
+) -> list[Event]:
+    """News for `_push_event`, in this order."""
+    events: list[Event] = []
+    for kind in kinds:
+        event = Event(
+            id=await _new_id(conn, "evt"),
+            payment_id=dispute.payment_id,
+            reference=dispute.reference,
+            kind=kind,
+            amount_minor=dispute.amount_minor,
+            currency=dispute.currency,
+            occurred_at=clock(),
+            dispute_id=dispute.id,
+            reason=dispute.reason,
+            respond_by=dispute.respond_by,
+        )
+        await _store_event(conn, account, event)
+        events.append(event)
+    return events
+
+
+async def _move_dispute(
+    conn: FakeConnection,
+    account: str,
+    standing: _DisputeRow,
+    move: _DisputeMove,
+    clock: Callable[[], datetime],
+) -> list[Event]:
+    """An inquiry that becomes a dispute can be answered anew."""
+    anew = standing.status == "inquiry" and move.status == "needs_response"
+    await conn.execute(
+        """
+        UPDATE psp_fake_dispute
+        SET status = %(status)s, holds_funds = %(holds_funds)s,
+            respond_by = %(respond_by)s, evidence_submitted = %(evidence_submitted)s
+        WHERE id = %(dispute_id)s
+        """,
+        {
+            "status": move.status,
+            "holds_funds": move.holds_funds,
+            "respond_by": clock() + ANSWER_PERIOD if anew else standing.respond_by,
+            "evidence_submitted": standing.evidence_submitted and not anew,
+            "dispute_id": standing.id,
+        },
+    )
+    moved = await _read_dispute(conn, account, standing.id)
+    assert moved is not None
+    return await _record_dispute_events(
+        conn, account, _dispute(moved), move.news, clock
+    )
+
+
+async def _room_to_dispute(
+    conn: FakeConnection, psp_payment: Payment, amount_minor: int
+) -> bool:
+    """Disputes together ask for no more than the payment, whatever was refunded:
+    a buyer can get money back both ways."""
+    disputed = await one_value(
+        conn,
+        """
+        SELECT coalesce(sum(amount_minor), 0)::bigint FROM psp_fake_dispute
+        WHERE payment_id = %(payment_id)s AND status NOT IN ('won', 'closed')
+        """,
+        {"payment_id": psp_payment.id},
+        int,
+    )
+    return disputed + amount_minor <= psp_payment.amount_minor
+
+
+async def handle_open_dispute(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+    clock: Callable[[], datetime],
+) -> Response:
+    account = request.path_params["account"]
+    try:
+        asked = msgspec.json.decode(await request.body(), type=DisputeBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    match asked.stage:
+        case "inquiry":
+            move = _DisputeMove("inquiry", False, ("inquiry_opened",))
+        case "dispute":
+            move = _opening(asked.debit)
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            # One opening at a time, so ids are committed in their order and a
+            # reader of the list misses none; before the payment, as a cut does.
+            await conn.execute(
+                "SELECT 1 FROM psp_fake_account WHERE name = %(account)s"
+                " FOR NO KEY UPDATE",
+                {"account": account},
+            )
+            psp_payment = await _lock_payment(
+                conn, account, request.path_params["payment_id"], _base(request)
+            )
+            if psp_payment is None:
+                return _error(404, "unknown_payment")
+            if psp_payment.status != "captured":
+                return _error(409, "not_captured")
+            if not await _room_to_dispute(conn, psp_payment, asked.amount_minor):
+                return _error(409, "amount_too_large")
+            dispute = Dispute(
+                id=await _new_id(conn, "dsp"),
+                payment_id=psp_payment.id,
+                reference=psp_payment.reference,
+                amount_minor=asked.amount_minor,
+                currency=psp_payment.currency,
+                status=move.status,
+                reason=asked.reason,
+                respond_by=clock() + ANSWER_PERIOD,
+                evidence_submitted=False,
+            )
+            await conn.execute(
+                """
+                INSERT INTO psp_fake_dispute
+                  (id, account, payment_id, amount_minor, reason, status,
+                   holds_funds, evidence_submitted, respond_by, created_at)
+                VALUES (%(id)s, %(account)s, %(payment_id)s, %(amount_minor)s,
+                        %(reason)s, %(status)s, %(holds_funds)s, false,
+                        %(respond_by)s, %(created_at)s)
+                """,
+                {
+                    "id": dispute.id,
+                    "account": account,
+                    "payment_id": dispute.payment_id,
+                    "amount_minor": dispute.amount_minor,
+                    "reason": dispute.reason,
+                    "status": dispute.status,
+                    "holds_funds": move.holds_funds,
+                    "respond_by": dispute.respond_by,
+                    "created_at": clock(),
+                },
+            )
+            events = await _record_dispute_events(
+                conn, account, dispute, move.news, clock
+            )
+        for event in events:
+            await _push_event(conn, account, event, asked.push, outgoing)
+    return json_answer(DisputeAnswer(dispute), 201)
+
+
+async def handle_release_dispute(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+    clock: Callable[[], datetime],
+) -> Response:
+    account = request.path_params["account"]
+    dispute_id = request.path_params["dispute_id"]
+    base = _base(request)
+    try:
+        asked = msgspec.json.decode(await request.body(), type=DisputeReleaseBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            standing = await _lock_dispute(conn, account, dispute_id, base)
+            if standing is None:
+                return _error(404, "unknown_dispute")
+            move = _dispute_move(standing, asked.outcome, asked.debit)
+            if move is None:
+                return _error(409, "not_waiting")
+            if standing.status == "won":
+                # While it was won, another dispute may have taken its place.
+                psp_payment = await _read_payment(
+                    conn, account, standing.payment_id, base
+                )
+                assert psp_payment is not None
+                if not await _room_to_dispute(conn, psp_payment, standing.amount_minor):
+                    return _error(409, "amount_too_large")
+            events = await _move_dispute(conn, account, standing, move, clock)
+            moved = await _read_dispute(conn, account, dispute_id)
+            assert moved is not None
+        for event in events:
+            await _push_event(conn, account, event, asked.push, outgoing)
+    return json_answer(DisputeAnswer(_dispute(moved)))
+
+
+async def handle_list_disputes(
+    request: Request, database_url: str, open_connection: Connect, hang: Hang
+) -> Response:
+    account = request.path_params["account"]
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            fault = await _take_fault(conn, account, "get")
+        if fault in ("fail_500", "fail_500_after_work"):
+            return _error(500, "internal_error")
+        rows = await fetch_all(
+            conn,
+            "SELECT id FROM psp_fake_dispute"
+            " WHERE account = %(account)s AND id > %(after)s ORDER BY id",
+            {"account": account, "after": request.query_params.get("after", "")},
+            _DisputeIdRow,
+        )
+    if fault == "timeout_after_work":
+        await hang()
+    found: list[str] = []
+    for row in rows:
+        found.append(row.id)
+    return json_answer(DisputesAnswer(found))
+
+
+@dataclass(frozen=True)
+class _DisputeIdRow:
+    id: str
+
+
+async def handle_get_dispute(
+    request: Request, database_url: str, open_connection: Connect, hang: Hang
+) -> Response:
+    account = request.path_params["account"]
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            fault = await _take_fault(conn, account, "get")
+        if fault in ("fail_500", "fail_500_after_work"):
+            return _error(500, "internal_error")
+        standing = await _read_dispute(conn, account, request.path_params["dispute_id"])
+        if standing is None:
+            return _error(404, "unknown_dispute")
+        rows = await fetch_all(
+            conn,
+            f"""
+            SELECT {EVENT_COLUMNS}
+            FROM {EVENT_TABLES}
+            WHERE v.dispute_id = %(dispute_id)s ORDER BY v.seq
+            """,
+            {"dispute_id": standing.id},
+            _EventRow,
+        )
+    if fault == "timeout_after_work":
+        await hang()
+    events: list[Event] = []
+    for row in rows:
+        events.append(_event(row))
+    return json_answer(DisputePollAnswer(_dispute(standing), events))
+
+
+type DisputeAnswerError = Literal["not_open", "already_submitted", "past_deadline"]
+
+
+def _evidence_error(standing: _DisputeRow, now: datetime) -> DisputeAnswerError | None:
+    if standing.status not in ("inquiry", "needs_response", "under_review"):
+        return "not_open"
+    if standing.evidence_submitted:
+        return "already_submitted"
+    if now >= standing.respond_by:
+        return "past_deadline"
+    return None
+
+
+def _accept_error(standing: _DisputeRow, now: datetime) -> DisputeAnswerError | None:
+    """An inquiry has nothing to accept: it took no money."""
+    if standing.status == "inquiry":
+        return "not_open"
+    return _evidence_error(standing, now)
+
+
+async def _store_evidence(
+    conn: FakeConnection, standing: _DisputeRow, evidence: EvidenceBody
+) -> None:
+    await conn.execute(
+        """
+        INSERT INTO psp_fake_dispute_evidence
+          (dispute_id, of_inquiry, explanation, invoice_number, carrier_name,
+           tracking_number, delivered_at, delivery_address)
+        VALUES (%(dispute_id)s, %(of_inquiry)s, %(explanation)s,
+                %(invoice_number)s, %(carrier_name)s, %(tracking_number)s,
+                %(delivered_at)s, %(delivery_address)s)
+        """,
+        {
+            "dispute_id": standing.id,
+            "of_inquiry": standing.status == "inquiry",
+            "explanation": evidence.explanation,
+            "invoice_number": evidence.invoice_number,
+            "carrier_name": evidence.carrier_name,
+            "tracking_number": evidence.tracking_number,
+            "delivered_at": evidence.delivered_at,
+            "delivery_address": evidence.delivery_address,
+        },
+    )
+    await conn.execute(
+        "UPDATE psp_fake_dispute SET evidence_submitted = true"
+        " WHERE id = %(dispute_id)s",
+        {"dispute_id": standing.id},
+    )
+
+
+async def _answer_dispute(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+    clock: Callable[[], datetime],
+    hang: Hang,
+    evidence: EvidenceBody | None,
+) -> Response:
+    """Our answer to a dispute: evidence, or None to accept it."""
+    account = request.path_params["account"]
+    dispute_id = request.path_params["dispute_id"]
+    key = request.headers.get("idempotency-key")
+    async with await open_connection(database_url) as conn:
+        events: list[Event] = []
+        async with transaction(conn):
+            known = await _account(conn, account)
+            if known is None:
+                return _error(404, "unknown_account")
+            kept_key = key if known.keyed else None
+            fault = await _take_fault(
+                conn, account, "accept" if evidence is None else "evidence"
+            )
+            if fault == "fail_500":
+                return _error(500, "internal_error")
+            standing = await _lock_dispute(conn, account, dispute_id, _base(request))
+            if standing is None:
+                return _error(404, "unknown_dispute")
+            seen = await has_row(
+                conn,
+                "SELECT 1 FROM psp_fake_dispute_key"
+                " WHERE account = %(account)s AND idempotency_key = %(key)s",
+                {"account": account, "key": kept_key},
+            )
+            if not seen:
+                now = clock()
+                move: _DisputeMove | None = None
+                if evidence is None:
+                    refused = _accept_error(standing, now)
+                    if refused is not None:
+                        return _error(409, refused)
+                    move = _gone("accepted", "dispute_accepted", standing.holds_funds)
+                else:
+                    refused = _evidence_error(standing, now)
+                    if refused is not None:
+                        return _error(409, refused)
+                    await _store_evidence(conn, standing, evidence)
+                    standing = replace(standing, evidence_submitted=True)
+                    if standing.status == "needs_response":
+                        move = _DisputeMove(
+                            "under_review",
+                            standing.holds_funds,
+                            ("dispute_under_review",),
+                        )
+                if move is not None:
+                    events = await _move_dispute(conn, account, standing, move, clock)
+                if kept_key is not None:
+                    await conn.execute(
+                        "INSERT INTO psp_fake_dispute_key"
+                        " (account, idempotency_key, dispute_id)"
+                        " VALUES (%(account)s, %(key)s, %(dispute_id)s)",
+                        {"account": account, "key": kept_key, "dispute_id": dispute_id},
+                    )
+            # On a key seen before: the dispute as it stands now.
+            answered = await _read_dispute(conn, account, dispute_id)
+            assert answered is not None
+        for event in events:
+            await _push_event(conn, account, event, "once", outgoing)
+    if fault == "fail_500_after_work":
+        return _error(500, "internal_error")
+    if fault == "timeout_after_work":
+        await hang()
+    return json_answer(DisputeAnswer(_dispute(answered)))
+
+
+async def handle_evidence(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+    clock: Callable[[], datetime],
+    hang: Hang,
+) -> Response:
+    try:
+        evidence = msgspec.json.decode(await request.body(), type=EvidenceBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    return await _answer_dispute(
+        request, database_url, open_connection, outgoing, clock, hang, evidence
+    )
 
 
 async def handle_redeliver(
@@ -1948,6 +2637,49 @@ async def _refund_lines(
     )
 
 
+type DisputeLineType = Literal["dispute", "dispute_returned"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class _SettleableDisputeRow:
+    event_id: str
+    dispute_id: str
+    payment_id: str
+    reference: str
+    amount_minor: int
+    currency: str
+    taken: bool
+    first: bool
+
+
+async def _dispute_lines(
+    conn: FakeConnection, account: str
+) -> list[_SettleableDisputeRow]:
+    """Each time a dispute took money or gave it back that no batch has yet, in
+    the order it happened; `first`, the time that costs the fee."""
+    return await fetch_all(
+        conn,
+        """
+        SELECT v.id AS event_id, d.id AS dispute_id, d.payment_id, p.reference,
+               v.amount_minor, p.currency,
+               v.kind = 'dispute_funds_taken' AS taken,
+               NOT EXISTS (SELECT 1 FROM psp_fake_event e
+                           WHERE e.dispute_id = d.id AND e.seq < v.seq
+                             AND e.kind = 'dispute_funds_taken') AS first
+        FROM psp_fake_event v
+        JOIN psp_fake_dispute d ON d.id = v.dispute_id
+        JOIN psp_fake_payment p ON p.id = d.payment_id
+        WHERE d.account = %(account)s
+          AND v.kind IN ('dispute_funds_taken', 'dispute_funds_returned')
+          AND NOT EXISTS (SELECT 1 FROM psp_fake_dispute_settled s
+                          WHERE s.event_id = v.id)
+        ORDER BY v.seq
+        """,
+        {"account": account},
+        _SettleableDisputeRow,
+    )
+
+
 @dataclass(frozen=True)
 class _CarryRow:
     currency: str
@@ -2029,6 +2761,25 @@ async def handle_cut_settlement(
                     fault=None,
                     settles=True,
                     refund_id=returned.id,
+                )
+            )
+        for moved in await _dispute_lines(conn, account):
+            line_type: DisputeLineType = (
+                "dispute" if moved.taken else "dispute_returned"
+            )
+            groups.setdefault(moved.currency, []).append(
+                _CutLine(
+                    type=line_type,
+                    payment_id=moved.payment_id,
+                    reference=moved.reference,
+                    gross_minor=(
+                        -moved.amount_minor if moved.taken else moved.amount_minor
+                    ),
+                    fee_minor=DISPUTE_FEE_MINOR if moved.taken and moved.first else 0,
+                    fault=None,
+                    settles=True,
+                    dispute_id=moved.dispute_id,
+                    event_id=moved.event_id,
                 )
             )
         # Settled again: a payment whose first settlement was clean.
@@ -2192,10 +2943,11 @@ async def handle_cut_settlement(
                     """
                     INSERT INTO psp_fake_settlement_line
                       (id, batch_id, type, payment_id, reference, gross_minor,
-                       fee_minor, fault, refund_id)
+                       fee_minor, fault, refund_id, dispute_id)
                     VALUES (%(id)s, %(batch_id)s, %(type)s,
                             %(payment_id)s, %(reference)s, %(gross_minor)s,
-                            %(fee_minor)s, %(fault)s, %(refund_id)s)
+                            %(fee_minor)s, %(fault)s, %(refund_id)s,
+                            %(dispute_id)s)
                     """,
                     {
                         "id": f"{batch_id}-{number}",
@@ -2207,6 +2959,7 @@ async def handle_cut_settlement(
                         "fee_minor": line.fee_minor,
                         "fault": line.fault,
                         "refund_id": line.refund_id,
+                        "dispute_id": line.dispute_id,
                     },
                 )
                 if line.settles and line.refund_id is not None:
@@ -2219,6 +2972,12 @@ async def handle_cut_settlement(
                             "type": line.type,
                             "batch_id": batch_id,
                         },
+                    )
+                elif line.settles and line.event_id is not None:
+                    await conn.execute(
+                        "INSERT INTO psp_fake_dispute_settled (event_id, batch_id)"
+                        " VALUES (%(event_id)s, %(batch_id)s)",
+                        {"event_id": line.event_id, "batch_id": batch_id},
                     )
                 elif line.settles:
                     await conn.execute(
@@ -2288,6 +3047,7 @@ class _BatchLineRow:
     gross_minor: int
     fee_minor: int
     refund_id: str | None
+    dispute_id: str | None
 
 
 async def _batch_lines(conn: FakeConnection, batch_id: str) -> list[_BatchLineRow]:
@@ -2295,7 +3055,7 @@ async def _batch_lines(conn: FakeConnection, batch_id: str) -> list[_BatchLineRo
         await cur.execute(
             """
             SELECT id, type, payment_id, reference, gross_minor, fee_minor,
-                   refund_id
+                   refund_id, dispute_id
             FROM psp_fake_settlement_line WHERE batch_id = %(batch_id)s ORDER BY seq
             """,
             {"batch_id": batch_id},
@@ -2359,6 +3119,7 @@ async def handle_get_file(
                 line.gross_minor - line.fee_minor,
                 rfc3339_seconds(batch.paid_out_at),
                 line.refund_id or "",
+                line.dispute_id or "",
             ]
         )
     # The payout last, as Adyen's MerchantPayout row.
@@ -2375,6 +3136,7 @@ async def handle_get_file(
             "",
             batch.net_minor,
             rfc3339_seconds(batch.paid_out_at),
+            "",
             "",
         ]
     )
@@ -2479,6 +3241,7 @@ async def handle_payout_lines(
                 fee_minor=line.fee_minor,
                 created=batch.paid_out_at,
                 refund_id=line.refund_id,
+                dispute_id=line.dispute_id,
             )
         )
     if fault == "timeout_after_work":
@@ -2565,6 +3328,32 @@ def make_app(
     async def dashboard_refund(request: Request) -> Response:
         return await handle_dashboard_refund(
             request, database_url, open_connection, outgoing, clock
+        )
+
+    async def open_dispute(request: Request) -> Response:
+        return await handle_open_dispute(
+            request, database_url, open_connection, outgoing, clock
+        )
+
+    async def release_dispute(request: Request) -> Response:
+        return await handle_release_dispute(
+            request, database_url, open_connection, outgoing, clock
+        )
+
+    async def list_disputes(request: Request) -> Response:
+        return await handle_list_disputes(request, database_url, open_connection, hang)
+
+    async def get_dispute(request: Request) -> Response:
+        return await handle_get_dispute(request, database_url, open_connection, hang)
+
+    async def evidence(request: Request) -> Response:
+        return await handle_evidence(
+            request, database_url, open_connection, outgoing, clock, hang
+        )
+
+    async def accept(request: Request) -> Response:
+        return await _answer_dispute(
+            request, database_url, open_connection, outgoing, clock, hang, None
         )
 
     async def redeliver(request: Request) -> Response:
@@ -2655,6 +3444,30 @@ def make_app(
             Route(
                 f"{account_path}/refunds/{{refund_id}}/release",
                 release_refund,
+                methods=["POST"],
+            ),
+            Route(
+                f"{account_path}/payments/{{payment_id}}/dispute",
+                open_dispute,
+                methods=["POST"],
+            ),
+            Route(f"{account_path}/disputes", list_disputes, methods=["GET"]),
+            Route(
+                f"{account_path}/disputes/{{dispute_id}}", get_dispute, methods=["GET"]
+            ),
+            Route(
+                f"{account_path}/disputes/{{dispute_id}}/evidence",
+                evidence,
+                methods=["POST"],
+            ),
+            Route(
+                f"{account_path}/disputes/{{dispute_id}}/accept",
+                accept,
+                methods=["POST"],
+            ),
+            Route(
+                f"{account_path}/disputes/{{dispute_id}}/release",
+                release_dispute,
                 methods=["POST"],
             ),
             Route(f"{account_path}/events/redeliver", redeliver, methods=["POST"]),

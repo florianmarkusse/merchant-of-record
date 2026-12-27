@@ -45,7 +45,13 @@ def _refund_line_type(line: LockedLine) -> RefundLineType:
     match line.type:
         case LineType.REFUND | LineType.REFUND_RETURNED:
             return line.type
-        case LineType.CAPTURE | LineType.UNKNOWN | LineType.BALANCE_TRANSFER:
+        case (
+            LineType.CAPTURE
+            | LineType.DISPUTE
+            | LineType.DISPUTE_RETURNED
+            | LineType.UNKNOWN
+            | LineType.BALANCE_TRANSFER
+        ):
             raise AssertionError(
                 f"a {line.type} line names a refund"
             )  # record_document

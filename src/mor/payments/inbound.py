@@ -10,7 +10,8 @@
         whose reference names no payment of the account is a
         psp_event_unmatched row for a person, once by the PSP's event id
         A refund's news goes the same way: refund_events_wanted, and one
-        refund_event_received each (mor.refunds)
+        refund_event_received each (mor.refunds). A dispute's is a
+        psp_event_unmatched row, whatever it names
     payment_event_apply (per attempt): the event once, by the PSP's id,
         through the transition table
 
@@ -51,6 +52,8 @@ from mor.payments.transitions import StaleEvent, after_event
 from mor.psp import registry
 from mor.psp.accounts import read_psp_account
 from mor.psp.port import (
+    DisputeEvent,
+    DisputeNotice,
     InboundMode,
     RefundEvent,
     RefundNotice,
@@ -178,6 +181,8 @@ async def decode_inbox(
                         refund_id=refund_id,
                         provider_refund_id=notice.provider_refund_id,
                     )
+            case DisputeNotice():
+                pass  # kept for a person: no dispute of ours is made yet
             case ThinNotice():
                 attempt_id = await attempt_of_account(
                     conn, account_id, notice.reference
@@ -201,6 +206,12 @@ async def decode_inbox(
     if isinstance(events, UndecodableBody):
         raise UndecodableInbox(UndecodableKind.PSP_EVENTS, inbox_id, events.detail)
     for event in events:
+        if isinstance(event, DisputeEvent):
+            # Kept for a person: no dispute of ours is made yet.
+            await record_unmatched(
+                conn, account_id, event.vendor_event_id, event.reference, inbox_id, now
+            )
+            continue
         if isinstance(event, RefundEvent):
             refund_id = await refund_of_account(conn, account_id, event.reference)
             if refund_id is None:
@@ -264,8 +275,9 @@ async def record_unmatched(
     inbox_id: PspInboxId,
     now: datetime,
 ) -> None:
-    """An event about no payment of ours and no refund we asked for, once by
-    its id: the same event in a later page or a resent webhook adds nothing."""
+    """An event about no payment of ours and no refund we asked for, or about a
+    dispute, once by its id: the same event in a later page or a resent webhook
+    adds nothing."""
     await conn.execute(
         """
         INSERT INTO psp_event_unmatched

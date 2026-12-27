@@ -8,6 +8,7 @@ import random
 import uuid
 from datetime import UTC, datetime
 
+import pytest
 from hypothesis import given, strategies
 
 from mor.audit import Actor, ActorKind
@@ -18,6 +19,9 @@ from mor.ids import (
     MerchantId,
     PaymentAttemptId,
     PspAccountId,
+    PspDisputeId,
+    PspEventId,
+    PspRefundId,
 )
 from mor.invoices.lines import invoice_lines
 from mor.invoices.records import InvoiceSection
@@ -34,8 +38,13 @@ from mor.psp.dev_client import (
     to_provider_amount,
 )
 from mor.psp.port import (
+    DisputeEvent,
+    DisputeEventKind,
+    DisputeNotice,
+    DisputeReason,
     PspEvent,
     PspEventKind,
+    PspNotice,
     RefundEvent,
     RefundEventKind,
     RefundNotice,
@@ -193,27 +202,60 @@ def test_any_bytes_from_the_psp_decode_or_are_a_typed_error(body: bytes) -> None
     events = decode_events(body)
     if not isinstance(events, UndecodableBody):
         for event in events:
-            assert isinstance(event, PspEvent | RefundEvent)
+            assert isinstance(event, PspEvent | RefundEvent | DisputeEvent)
     notice = decode_thin_webhook(body)
-    assert isinstance(notice, ThinNotice | RefundNotice | UndecodableBody)
+    assert isinstance(
+        notice, ThinNotice | RefundNotice | DisputeNotice | UndecodableBody
+    )
+
+
+DISPUTE_WORDS = {
+    "inquiry_opened": DisputeEventKind.INQUIRY_OPENED,
+    "inquiry_closed": DisputeEventKind.INQUIRY_CLOSED,
+    "dispute_opened": DisputeEventKind.OPENED,
+    "dispute_under_review": DisputeEventKind.UNDER_REVIEW,
+    "dispute_won": DisputeEventKind.WON,
+    "dispute_lost": DisputeEventKind.LOST,
+    "dispute_accepted": DisputeEventKind.ACCEPTED,
+    "dispute_funds_taken": DisputeEventKind.FUNDS_TAKEN,
+    "dispute_funds_returned": DisputeEventKind.FUNDS_RETURNED,
+}
+
+
+def test_every_kind_of_dispute_news_has_a_word_at_the_fake() -> None:
+    assert sorted(DISPUTE_WORDS.values()) == sorted(DisputeEventKind)
 
 
 @given(
     kind=strategies.sampled_from(
-        [*(kind.value for kind in PspEventKind), "refund_succeeded", "refund_failed"]
+        [
+            *(kind.value for kind in PspEventKind),
+            "refund_succeeded",
+            "refund_failed",
+            *DISPUTE_WORDS,
+        ]
     ),
     names_a_refund=strategies.booleans(),
+    names_a_dispute=strategies.booleans(),
 )
-def test_an_event_is_a_refunds_when_its_kind_and_its_refund_say_so(
-    kind: str, names_a_refund: bool
+def test_an_event_is_of_what_both_its_kind_and_its_ids_say(
+    kind: str, names_a_refund: bool, names_a_dispute: bool
 ) -> None:
-    refund = b', "refund_id": "rfd_1"' if names_a_refund else b""
+    named = b', "refund_id": "rfd_1"' if names_a_refund else b""
+    if names_a_dispute:
+        named += (
+            b', "dispute_id": "dsp_1", "reason": "fraudulent",'
+            b' "respond_by": "2026-11-25T16:30:00+07:00"'
+        )
     decoded = decode_events(
         b'{"events": [{"id": "e", "payment_id": "p", "reference": "r",'
         b' "kind": "%s", "amount_minor": 100, "currency": "SGD",'
-        b' "occurred_at": "2026-11-18T16:30:00Z"%s}]}' % (kind.encode(), refund)
+        b' "occurred_at": "2026-11-18T16:30:00Z"%s}]}' % (kind.encode(), named)
     )
-    if kind.startswith("refund_") != names_a_refund:
+    if (kind.startswith("refund_"), kind in DISPUTE_WORDS) != (
+        names_a_refund,
+        names_a_dispute,
+    ):
         assert isinstance(decoded, UndecodableBody)
         return
     assert not isinstance(decoded, UndecodableBody)
@@ -221,6 +263,49 @@ def test_an_event_is_a_refunds_when_its_kind_and_its_refund_say_so(
         case RefundEvent() as event:
             assert event.provider_refund_id == "rfd_1"
             assert event.kind == RefundEventKind(kind.removeprefix("refund_"))
+        case DisputeEvent() as event:
+            assert event.provider_dispute_id == "dsp_1"
+            assert event.kind == DISPUTE_WORDS[kind]
+            assert event.reason == DisputeReason.FRAUD
+            assert event.respond_by == datetime(2026, 11, 25, 9, 30, tzinfo=UTC)
         case PspEvent() as event:
-            assert not names_a_refund
             assert event.kind == kind
+
+
+@pytest.mark.parametrize(
+    "without", [b'"reason": "general"', b'"respond_by": "2026-11-25T16:30:00Z"']
+)
+def test_dispute_news_without_its_reason_or_deadline_is_refused(
+    without: bytes,
+) -> None:
+    decoded = decode_events(
+        b'{"events": [{"id": "e", "payment_id": "p", "reference": "r",'
+        b' "kind": "dispute_opened", "amount_minor": 100, "currency": "SGD",'
+        b' "occurred_at": "2026-11-18T16:30:00Z", "dispute_id": "d", %s}]}' % without
+    )
+    assert isinstance(decoded, UndecodableBody)
+
+
+@pytest.mark.parametrize(
+    ("ids", "notice"),
+    [
+        (b"", ThinNotice(PspEventId("e"), "r")),
+        (
+            b', "refund_id": "x"',
+            RefundNotice(PspEventId("e"), PspRefundId("x"), "r"),
+        ),
+        (
+            b', "dispute_id": "x"',
+            DisputeNotice(PspEventId("e"), PspDisputeId("x"), "r"),
+        ),
+        (b', "refund_id": "x", "dispute_id": "y"', None),
+    ],
+)
+def test_a_notice_is_of_what_it_names(ids: bytes, notice: PspNotice | None) -> None:
+    decoded = decode_thin_webhook(
+        b'{"id": "e", "payment_id": "p", "reference": "r"%s}' % ids
+    )
+    if notice is None:
+        assert isinstance(decoded, UndecodableBody)
+    else:
+        assert decoded == notice

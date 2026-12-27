@@ -12,7 +12,7 @@ How a call ends:
 - a timeout (bounded by the account's timeout), a dropped connection or a
   5xx: `OutcomeUnknown`;
 - a documented refusal (402 declined, 409 not capturable, already final or
-  not refundable): its record;
+  not refundable, a dispute that takes no answer): its record;
 - anything else it does not document: `UndecodableBody`.
 """
 
@@ -27,6 +27,7 @@ import msgspec
 
 from mor.dates import AwareDatetime, parse_instant, to_utc
 from mor.ids import (
+    PspDisputeId,
     PspEventId,
     PspIdempotencyKey,
     PspLineId,
@@ -45,6 +46,16 @@ from mor.psp.port import (
     CardFields,
     CreateResult,
     Declined,
+    DisputeEvent,
+    DisputeEventKind,
+    DisputeList,
+    DisputeNotice,
+    DisputeReason,
+    DisputeRefusal,
+    DisputeRefused,
+    DisputeResult,
+    DisputeStatus,
+    EvidenceRequest,
     FetchResult,
     FindRefundsResult,
     FindResult,
@@ -53,17 +64,21 @@ from mor.psp.port import (
     LinesPage,
     LinesResult,
     LineType,
+    ListDisputesResult,
     NotCapturable,
     Page,
     PaymentRequest,
     PaymentStatus,
     PayoutObject,
     PayoutResult,
+    ProviderDispute,
     ProviderPayment,
     ProviderRefund,
     PspAccount,
     PspEvent,
     PspEventKind,
+    PspNews,
+    PspNotice,
     RefundEvent,
     RefundEventKind,
     RefundNotice,
@@ -143,8 +158,32 @@ class _RefundRefusal(msgspec.Struct, frozen=True):
     error: RefundRefusal
 
 
+class _Dispute(msgspec.Struct, frozen=True, kw_only=True):
+    id: PspDisputeId
+    payment_id: PspPaymentId
+    reference: str
+    amount_minor: int
+    currency: str
+    status: DisputeStatus
+    reason: str
+    respond_by: AwareDatetime
+    evidence_submitted: bool
+
+
+class _DisputeAnswer(msgspec.Struct, frozen=True):
+    dispute: _Dispute
+
+
+class _Disputes(msgspec.Struct, frozen=True):
+    disputes: list[PspDisputeId]
+
+
+class _DisputeRefusal(msgspec.Struct, frozen=True):
+    error: DisputeRefusal
+
+
 class _Event(msgspec.Struct, frozen=True, kw_only=True):
-    """News of a payment, or of the refund it names."""
+    """News of a payment, or of the refund or the dispute it names."""
 
     id: str
     payment_id: PspPaymentId
@@ -157,12 +196,24 @@ class _Event(msgspec.Struct, frozen=True, kw_only=True):
         "cancelled",
         "refund_succeeded",
         "refund_failed",
+        "inquiry_opened",
+        "inquiry_closed",
+        "dispute_opened",
+        "dispute_under_review",
+        "dispute_won",
+        "dispute_lost",
+        "dispute_accepted",
+        "dispute_funds_taken",
+        "dispute_funds_returned",
     ]
     amount_minor: int
     currency: str
     occurred_at: AwareDatetime
     refund_id: PspRefundId | None = None
     failure: str | None = None
+    dispute_id: PspDisputeId | None = None
+    reason: str | None = None
+    respond_by: AwareDatetime | None = None
 
 
 class _Events(msgspec.Struct, frozen=True):
@@ -174,6 +225,7 @@ class _Thin(msgspec.Struct, frozen=True, kw_only=True):
     payment_id: PspPaymentId
     reference: str
     refund_id: PspRefundId | None = None
+    dispute_id: PspDisputeId | None = None
 
 
 def card_fields(origin: str) -> CardFields:
@@ -484,19 +536,156 @@ async def fetch_refund_events(
     return Page(sent.content)
 
 
+def _dispute_reason(vendor_reason: str) -> DisputeReason:
+    match vendor_reason:
+        case "product_not_received":
+            return DisputeReason.NOT_RECEIVED
+        case "product_unacceptable":
+            return DisputeReason.NOT_AS_DESCRIBED
+        case "fraudulent":
+            return DisputeReason.FRAUD
+        case "unrecognized":
+            return DisputeReason.UNRECOGNISED
+        case _:
+            return DisputeReason.OTHER
+
+
+def _dispute_answer(
+    sent: httpx2.Response | Unavailable | OutcomeUnknown,
+) -> DisputeResult:
+    if not isinstance(sent, httpx2.Response):
+        return sent
+    if sent.status_code >= 500:
+        return OutcomeUnknown(f"status {sent.status_code}")
+    try:
+        if sent.status_code == 409:
+            refusal = msgspec.json.decode(sent.content, type=_DisputeRefusal)
+            return DisputeRefused(refusal.error)
+        if sent.status_code != 200:
+            return UndecodableBody(f"status {sent.status_code}")
+        raw = msgspec.json.decode(sent.content, type=_DisputeAnswer).dispute
+    except msgspec.DecodeError as error:
+        return UndecodableBody(str(error))
+    amount = from_provider_amount(raw.amount_minor, raw.currency)
+    if isinstance(amount, UndecodableBody):
+        return amount
+    return ProviderDispute(
+        provider_dispute_id=raw.id,
+        provider_payment_id=raw.payment_id,
+        reference=raw.reference,
+        amount=amount,
+        status=raw.status,
+        reason=_dispute_reason(raw.reason),
+        vendor_reason=raw.reason,
+        respond_by=to_utc(raw.respond_by),
+        evidence_submitted=raw.evidence_submitted,
+    )
+
+
+async def list_disputes(
+    http: httpx2.AsyncClient, account: PspAccount, after: PspDisputeId | None
+) -> ListDisputesResult:
+    params: dict[str, str] = {}
+    if after is not None:
+        params["after"] = str(after)
+    sent = await _get(http, account, "/disputes", params)
+    if not isinstance(sent, httpx2.Response):
+        return sent
+    try:
+        answer = msgspec.json.decode(sent.content, type=_Disputes)
+    except msgspec.DecodeError as error:
+        return UndecodableBody(str(error))
+    return DisputeList(tuple(answer.disputes))
+
+
+async def fetch_dispute_events(
+    http: httpx2.AsyncClient, account: PspAccount, provider_dispute_id: PspDisputeId
+) -> FetchResult:
+    """One dispute with all its events, raw, as `fetch_events` for a payment."""
+    sent = await _send(http, account, "GET", f"/disputes/{provider_dispute_id}")
+    if not isinstance(sent, httpx2.Response):
+        return sent
+    if sent.status_code != 200:
+        return OutcomeUnknown(f"status {sent.status_code}")
+    return Page(sent.content)
+
+
+async def submit_evidence(
+    http: httpx2.AsyncClient, account: PspAccount, request: EvidenceRequest
+) -> DisputeResult:
+    evidence = request.evidence
+    return _dispute_answer(
+        await _send(
+            http,
+            account,
+            "POST",
+            f"/disputes/{request.provider_dispute_id}/evidence",
+            {
+                "explanation": evidence.explanation,
+                "invoice_number": evidence.invoice_number,
+                "carrier_name": evidence.carrier_name,
+                "tracking_number": evidence.tracking_number,
+                "delivered_at": evidence.delivered_at,
+                "delivery_address": evidence.delivery_address,
+            },
+            key=request.idempotency_key,
+        )
+    )
+
+
+async def accept_dispute(
+    http: httpx2.AsyncClient,
+    account: PspAccount,
+    provider_dispute_id: PspDisputeId,
+    key: PspIdempotencyKey,
+) -> DisputeResult:
+    return _dispute_answer(
+        await _send(
+            http,
+            account,
+            "POST",
+            f"/disputes/{provider_dispute_id}/accept",
+            {},
+            key=key,
+        )
+    )
+
+
 def verify_webhook(account: PspAccount, body: bytes, signature: str | None) -> bool:
     return hmac_sha256_signed(account.webhook_secret, body, signature)
 
 
-def _news(raw: _Event) -> PspEvent | RefundEvent | UndecodableBody:
-    """A refund's kinds name their refund, and a payment's name none."""
+def _dispute_news(
+    raw: _Event, kind: DisputeEventKind, amount: Money
+) -> DisputeEvent | UndecodableBody:
+    if raw.dispute_id is None or raw.refund_id is not None:
+        return UndecodableBody(f"{raw.kind} of no dispute, or of a refund")
+    if raw.reason is None or raw.respond_by is None:
+        return UndecodableBody(f"{raw.kind} without its reason or its deadline")
+    return DisputeEvent(
+        vendor_event_id=PspEventId(raw.id),
+        provider_dispute_id=raw.dispute_id,
+        provider_payment_id=raw.payment_id,
+        reference=raw.reference,
+        kind=kind,
+        amount=amount,
+        reason=_dispute_reason(raw.reason),
+        vendor_reason=raw.reason,
+        respond_by=to_utc(raw.respond_by),
+        occurred_at=to_utc(raw.occurred_at),
+    )
+
+
+def _news(raw: _Event) -> PspNews | UndecodableBody:
+    """A refund's kinds name their refund and a dispute's their dispute; a
+    payment's name neither."""
     amount = from_provider_amount(raw.amount_minor, raw.currency)
     if isinstance(amount, UndecodableBody):
         return amount
     match raw.kind:
         case "authorised" | "captured" | "declined" | "expired" | "cancelled":
-            if raw.refund_id is not None:
-                return UndecodableBody(f"{raw.kind} of refund {raw.refund_id!r}")
+            if raw.refund_id is not None or raw.dispute_id is not None:
+                return UndecodableBody(f"{raw.kind} of a refund or a dispute")
             return PspEvent(
                 vendor_event_id=PspEventId(raw.id),
                 provider_payment_id=raw.payment_id,
@@ -509,8 +698,26 @@ def _news(raw: _Event) -> PspEvent | RefundEvent | UndecodableBody:
             kind = RefundEventKind.SUCCEEDED
         case "refund_failed":
             kind = RefundEventKind.FAILED
-    if raw.refund_id is None:
-        return UndecodableBody(f"{raw.kind} of no refund")
+        case "inquiry_opened":
+            return _dispute_news(raw, DisputeEventKind.INQUIRY_OPENED, amount)
+        case "inquiry_closed":
+            return _dispute_news(raw, DisputeEventKind.INQUIRY_CLOSED, amount)
+        case "dispute_opened":
+            return _dispute_news(raw, DisputeEventKind.OPENED, amount)
+        case "dispute_under_review":
+            return _dispute_news(raw, DisputeEventKind.UNDER_REVIEW, amount)
+        case "dispute_won":
+            return _dispute_news(raw, DisputeEventKind.WON, amount)
+        case "dispute_lost":
+            return _dispute_news(raw, DisputeEventKind.LOST, amount)
+        case "dispute_accepted":
+            return _dispute_news(raw, DisputeEventKind.ACCEPTED, amount)
+        case "dispute_funds_taken":
+            return _dispute_news(raw, DisputeEventKind.FUNDS_TAKEN, amount)
+        case "dispute_funds_returned":
+            return _dispute_news(raw, DisputeEventKind.FUNDS_RETURNED, amount)
+    if raw.refund_id is None or raw.dispute_id is not None:
+        return UndecodableBody(f"{raw.kind} of no refund, or of a dispute")
     return RefundEvent(
         vendor_event_id=PspEventId(raw.id),
         provider_refund_id=raw.refund_id,
@@ -525,13 +732,13 @@ def _news(raw: _Event) -> PspEvent | RefundEvent | UndecodableBody:
 
 def decode_events(
     body: bytes,
-) -> tuple[PspEvent | RefundEvent, ...] | UndecodableBody:
+) -> tuple[PspNews, ...] | UndecodableBody:
     """A fat webhook and a fetched page both carry `events`."""
     try:
         decoded = msgspec.json.decode(body, type=_Events)
     except msgspec.DecodeError as error:
         return UndecodableBody(str(error))
-    events: list[PspEvent | RefundEvent] = []
+    events: list[PspNews] = []
     for raw in decoded.events:
         event = _news(raw)
         if isinstance(event, UndecodableBody):
@@ -540,11 +747,15 @@ def decode_events(
     return tuple(events)
 
 
-def decode_thin_webhook(body: bytes) -> ThinNotice | RefundNotice | UndecodableBody:
+def decode_thin_webhook(body: bytes) -> PspNotice | UndecodableBody:
     try:
         thin = msgspec.json.decode(body, type=_Thin)
     except msgspec.DecodeError as error:
         return UndecodableBody(str(error))
+    if thin.refund_id is not None and thin.dispute_id is not None:
+        return UndecodableBody(f"notice {thin.id!r} is of a refund and a dispute")
+    if thin.dispute_id is not None:
+        return DisputeNotice(PspEventId(thin.id), thin.dispute_id, thin.reference)
     if thin.refund_id is not None:
         return RefundNotice(PspEventId(thin.id), thin.refund_id, thin.reference)
     return ThinNotice(PspEventId(thin.id), thin.reference)
@@ -579,6 +790,7 @@ class _Line(msgspec.Struct, frozen=True, kw_only=True):
     fee_minor: int
     created: AwareDatetime
     refund_id: PspRefundId | None = None
+    dispute_id: PspDisputeId | None = None
 
 
 class _Lines(msgspec.Struct, frozen=True):
@@ -702,6 +914,10 @@ def _line_type(vendor_type: str) -> LineType:
             return LineType.REFUND
         case "refund_returned":
             return LineType.REFUND_RETURNED
+        case "dispute":
+            return LineType.DISPUTE
+        case "dispute_returned":
+            return LineType.DISPUTE_RETURNED
         case "balance_transfer":
             return LineType.BALANCE_TRANSFER
         case _:
@@ -721,6 +937,7 @@ CSV_HEADER = (
     "net_minor",
     "date",
     "refund_id",
+    "dispute_id",
 )
 
 
@@ -782,6 +999,9 @@ def decode_settlement_file(body: bytes) -> SettlementDocument | UndecodableBody:
                         vendor_type=vendor_type,
                         provider_payment_id=PspPaymentId(payment_id),
                         provider_refund_id=PspRefundId(row[11]) if row[11] else None,
+                        provider_dispute_id=(
+                            PspDisputeId(row[12]) if row[12] else None
+                        ),
                         reference=reference,
                         currency=currency,
                         gross=exact_amount(gross, currency),
@@ -836,6 +1056,7 @@ def decode_payout_lines(
                 vendor_type=raw.type,
                 provider_payment_id=raw.payment_id,
                 provider_refund_id=raw.refund_id,
+                provider_dispute_id=raw.dispute_id,
                 reference=raw.reference,
                 currency=currency,
                 gross=exact_amount(raw.gross_minor, currency),
