@@ -165,6 +165,14 @@ S §4 (stock not counted) and §5 (stock by inventory item), against the fake.
   several), `X-Shopify-Hmac-Sha256` the signature, in base64. `inventory_levels/update`
   gives `inventory_item_id` as a number; whether stock is counted comes with
   `inventory_items/update` (`id`, `tracked`), so that is stock news too.
+- **Where it goes.** The module follows `mor.shops.dev_client`, whose `_answer`, `_object`
+  and product checks it needs too. Stock by variant is in `inbound._doubt_stock`,
+  `syncing.product_with_variant`, `_has_kept_news` and `match_stock`, `catalog.synced`
+  (insert and update of a variant), and, for stock not counted, `catalog.needs.needs_of`,
+  `catalog.store` and `staff_products`. The tests' side is `tests/shops/catalog.py`
+  (`put`, `set_stock`, and `as_we_hold` beside `in_the_shop`). `hmac_sha256_signed`
+  (`mor.vendor_inbox`) compares hex, not base64. Read these and not the whole of
+  `mor.shops`: that, the fakes and the fuzzers together fill half a session.
 - **The fake** learns stock news by item and stock not counted;
   `test_catalog_flow_fuzz.py` and `test_shop_runs.py` cover both.
 
