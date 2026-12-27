@@ -13,7 +13,7 @@ named behind each term; a decision that changes one of them changes this page to
 | # | Term | From |
 |---|---|---|
 | 1 | The merchant sells to us and we resell to the buyer, in our name, with our invoice | `design-psp-integration.md` §1 |
-| 2 | The merchant names its price without tax and is credited exactly that. Our margin, the payment and exchange fees, shipping, tax and duty are added on top and paid by the buyer | `design-architecture.md` §8 |
+| 2 | The merchant names its price without tax and is credited exactly that. Where its shop's prices include tax, it says whether we take them as they are or take its rate out. Our margin, the payment and exchange fees, shipping, tax and duty are added on top and paid by the buyer | `design-architecture.md` §8, `design-storefront.md` §4 |
 | 3 | Nothing is sold before we approved the merchant (KYB). A suspension stops new payments; one already open runs to its end | `design-payments.md` §6 |
 | 4 | We decide the customs code that is declared; the merchant's is a hint | `design-shipments.md` §4 |
 | 5 | We offer apparel only for now | `design-shipments.md` §12 |

@@ -15,11 +15,12 @@ written from its docs (`tests/shops/test_shopify.py`). A shop's products are rea
 night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
-the fake shops: `POST S/products` there does. **Next: step 5c**, which needs
-no Shopify account; only its design is written. One question waits for the owner, before
-it shows prices abroad: what we make of a shop whose prices include tax (S §12).
+the fake shops: `POST S/products` there does. **Next: step 5c**, then 5d. Neither
+needs a Shopify account, and nothing of them is built. Their design
+is agreed with the owner: S §4 (a shop whose prices include tax), §6 (the limit on paid
+asks) and §9 (the shell, what the merchant enters, the pages).
 
-**5d waits on the owner's login.** The Partner organization BorderTabby exists (its id is in
+**5e waits on the owner's login.** The Partner organization BorderTabby exists (its id is in
 `npx -y @shopify/cli@latest organization list`; the organization "My Store" beside it is not
 ours to use, as an app made in a store's organization gets no public distribution). There
 is no store and no app in it yet. The Shopify CLI is logged in, but Shopify refuses to list
@@ -33,7 +34,7 @@ Trying it in the sandbox needs `SECRET_KEYS` from `.env.sandbox`, a file the own
 once (`design-test-setup.md` §2; the hooks refuse an agent's write to it), and then the
 seed, which installs our app in a fake shop per flavour. Tests have a key of their own
 (`tests.helpers.KEYS`). Opening the app at the fake is by hand (`POST S/open` at the fake, then `POST /shops/{app_id}/open`
-with the session as bearer), as no page does it before step 5c.
+with the session as bearer), as no page does it before step 5d.
 
 Before trying step 1 or 2 by hand: a database whose market data was loaded before
 migration `0061` knows no HS prefixes, so no product gets a category from its code. Load
@@ -43,7 +44,7 @@ it again (`mor.markets.load --write`), then seed.
 Step 8 here builds on cancelling before pickup (`design-refunds.md` §7) and adds to the
 refund reasons and who bears them, which returns share.
 
-**Before the app can be listed** (after step 5d): a public server (Deploy) and staff
+**Before the app can be listed** (after step 5e): a public server (Deploy) and staff
 sign-in, slices of their own in `README.md`. They can be built beside this plan too.
 
 ## How a step is done
@@ -141,27 +142,49 @@ learned the three privacy webhooks (`POST S/redact`, `POST S/customers`).
 
 Done.
 
-### 5c. The app's first pages
+### 5c. What the merchant answers and enters
+
+Tier: heavy — how a price is read, and writes against a shop's deletion.
+
+Everything the pages need below them, with no page yet:
+
+- S §4 (a shop whose prices include tax): the setting read by both platform modules
+  (`shop { taxesIncluded }`, checked against the 2026-10 schema) and offered by the fake,
+  the answer per connection, the need it adds, and the merchant's price from it in
+  `mor.catalog.prices`, with what else reads a variant's price for a buyer.
+- S §9 (what the merchant enters): functions for a product's own origin, weight and maker,
+  removing a type's weight, and the locks for these, the defaults (`mor.catalog.defaults`)
+  and the boxes (`mor.catalog.boxes.set_boxes`), which take only the merchant's or none
+  today. `mor.catalog.forgetting` deletes the answer with the shop.
+- S §6: the limit of 100 paid asks a day before KYB is approved.
+- What `mor.web.staff_products` reads of a merchant (`SellerCatalog`) and
+  `mor.web.staff_prices.abroad` move to where the merchant's pages can use them too. The
+  staff page shows the answer.
+
+The new writes join `tests/flow/test_catalog_flow_fuzz.py` and
+`tests/concurrent/test_shop_runs.py`, against deletion; each check seen to fail on a
+planted bug.
+
+### 5d. The app's first pages
 
 Tier: heavy — the first merchant pages and their sign-in.
 
-S §9 (sign-in, policy, the pages), tried against the fake shop, which has to stand for the
-admin: a page that frames our app and gives its script tokens. The defaults have their
-functions (`mor.catalog.defaults`); a product's own origin, weight and maker have columns
-and no function that changes them. The merchant enters its boxes here
-(`mor.catalog.boxes.set_boxes`), as no platform gives them (S §4); the form says that the
-size is the outside, packed. `mor.web.staff_prices.abroad` prices only the first variant
-that can be. The SKUs given twice come from `mor.catalog.needs.skus_given_twice`, each with
-its products and a link to them in the shop.
+S §9 (sign-in, policy, the shell, the pages), tried against the fake shop, which has to
+stand for the admin: a page that frames our app and gives its script tokens, for the
+browser suite too. The boxes are entered here, as no platform gives them (S §4); the form
+says that the size is the outside, packed. `abroad` prices only the first variant that
+can be. The SKUs given twice come from `mor.catalog.needs.skus_given_twice`.
 
-`mor.web.shops.open_app` connects the shop and answers JSON; the shell's script calls it
-first. `mor.web.csp.with_policy` puts one policy on every response, so these pages need
-their own. The shell knows its shop only from its address, which nothing vouches for: it may
-show nothing but itself.
+`mor.web.shops.open_app` connects the shop and answers JSON. `mor.web.csp.with_policy`
+puts one policy on every response, so the shell needs its own. From Shopify's docs (read
+27-Dec-2026): App Bridge is `https://cdn.shopify.com/shopifycloud/app-bridge.js` after a
+`shopify-api-key` meta tag; it adds the token to a `fetch` to our own address that sets no
+`Authorization`, and asks again with a new one after a 401 with
+`X-Shopify-Retry-Invalid-Session-Request: 1`; a link into the admin has `target="_top"`.
 
-### 5d. On a development store, and the listing
+### 5e. On a development store, and the listing
 
-Tier: standard — trying what 5a to 5c built, and writing the listing.
+Tier: standard — trying what 5a to 5d built, and writing the listing.
 
 Waits on the owner (Where this stands). The app and store are made, the app's settings
 (scopes, webhooks with their compliance topics) deployed from `shopify.app.toml`, our

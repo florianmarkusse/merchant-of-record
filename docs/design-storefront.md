@@ -135,7 +135,8 @@ merchant sees which of these is missing:
 4. **we have classified it** (`design-shipments.md` §4);
 5. it has a `merchant_sku`, unique in the shop;
 6. the maker's name and address are known (merchant contract, term 33);
-7. it is active in the shop and in stock. A variant whose stock the shop does not
+7. its merchant said how to read its price, where the shop's prices include tax (below);
+8. it is active in the shop and in stock. A variant whose stock the shop does not
    count is in stock. One that the shop goes on selling at zero is not: that is often a
    pre-order, which we do not ship abroad.
 
@@ -157,6 +158,21 @@ merchant sees which of these is missing:
   empties by itself once the shop is mended, and the SKU then gets the code of the
   product that kept it. The merchant also gets an email when a sync finds a new one
   (with the notify slice, `README.md`), one per sync and not one per SKU.
+- **A shop whose prices include tax** (Shopify's `Shop.taxesIncluded`). We read a price as
+  the merchant's own, without tax (`design-architecture.md` §8), so its buyers abroad
+  would pay its home tax. We do not guess: the merchant is told on top of every page of
+  our app, and answers for that shop. Until then its products show no price abroad and
+  are not sellable.
+  - `as_listed`: the listed price is its price without tax, and it is paid that in full.
+  - `tax_taken_out`: the merchant names the rate its prices include, and its price is the
+    listed one without it, rounded half up to the minor unit. One rate per shop.
+
+  The setting is read with every page of the comparison and at the first opening, so a
+  change shows by the next morning. An answer holds only while the shop's prices include
+  tax. The variant keeps the shop's own price, and one pure function gives the merchant's
+  from it for everything that prices, so an answer changes no stored product. The page
+  tells the merchant that what it owes at home on its sale to us is its own to find out.
+  An email about it comes with the notify slice (`README.md`).
 - **Classifying is our bottleneck**: a person does it per SKU today, and a shop brings
   hundreds. A code is set per product and applied to each of its SKUs, as sizes and
   colours share one. Each SKU still gets its own `sku_classification` row, so orders
@@ -249,7 +265,8 @@ function as the API**, and the buyer goes on at the existing checkout.
   A product's price needs no vendor. A merchant sees both before it may sell.
 - **Asks that cost money** are limited per day, or a script could run up duty lookups:
   1,000 new ones per merchant (`DAILY_STOREFRONT_ASKS`), counted apart from its API
-  estimates. Over the limit the cart says shipping is worked out at checkout, which has
+  estimates. A merchant whose KYB is not approved has 100, as anyone who installs the app
+  becomes a merchant. Over the limit the cart says shipping is worked out at checkout, which has
   no such limit, so no buyer is stopped.
 - **Address.** `{slug}.bordertabby.com`, the domain being configuration, with one wildcard
   certificate. The slug is approved with the merchant, so nobody takes another brand's
@@ -350,7 +367,17 @@ delivery and duties included", a button, and a close button.
 - **Their security policy is their own**: only they allow the platform's script, and
   `frame-ancestors` names that shop and `https://admin.shopify.com`, never a wildcard,
   which Shopify's review refuses. Every other page keeps `'none'`.
-- **The pages**: the products and what each still needs, the SKUs given twice on top; one
+- **The shell** gets the shop from its own address and uses it for `frame-ancestors`
+  alone, once the platform's module took it for a shop's address. Its script calls the
+  opening first, then fetches the pages. On every request the shop is the token's, never
+  the address's, and a shop that is not connected is told to open the app again. The
+  platform's module names its script and the origins that may frame us.
+- **What the merchant enters** is written under the connection's row lock, then the
+  merchant's, and refused once the shop is uninstalled, so nothing is entered while its
+  data is deleted. A product's own values keep who changed them last and when; a field
+  left empty goes back to the shop's default.
+- **The pages**: the products and what each still needs, the SKUs given twice on top, each
+  with a link to its products in the shop (`shopify://admin/products/…`); one
   product with its prices per country and its own origin, weight and maker; the
   shop's defaults; its boxes. They use a stylesheet of ours, not Shopify's components.
 - **Whose shop it is.** A shop that installs the app becomes a new merchant with KYB
@@ -488,10 +515,9 @@ deploy: the merchant then finds the order in our app.
 **The app is free.** Our margin is in the buyer's price, so nothing goes through
 Shopify's billing.
 
-**Not answered: a shop whose prices include tax.** Shopify's `Shop.taxesIncluded` says so,
-and we read a price as the merchant's own, without tax (`design-architecture.md` §8). Such
-a shop's merchant would be paid its home tax on top, and the buyer abroad would pay it.
-To settle before prices abroad are shown to merchants.
+**Not answered: the home tax on the merchant's sale to us.** Whether it owes any on goods
+that leave the country (§4, a shop whose prices include tax). It is asked with the
+contract, per merchant country.
 
 **To read in the docs when the part starts:** the exact inventory options of Shopify's
 `orderCreate` and its webhook topics; how Haravan installs an app, lets it add a script,
