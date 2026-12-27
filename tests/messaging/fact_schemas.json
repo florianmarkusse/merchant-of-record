@@ -407,6 +407,217 @@
     },
     "$ref": "#/$defs/CreditNoteIssuedV1"
   },
+  "dispute_ended/v1": {
+    "$defs": {
+      "DisputeEndedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "dispute_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payment_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dispute_id",
+          "payment_attempt_id"
+        ],
+        "title": "DisputeEndedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/DisputeEndedV1"
+  },
+  "dispute_event_received/v1": {
+    "$defs": {
+      "DisputeEventKind": {
+        "enum": [
+          "accepted",
+          "funds_returned",
+          "funds_taken",
+          "inquiry_closed",
+          "inquiry_opened",
+          "lost",
+          "opened",
+          "under_review",
+          "won"
+        ],
+        "title": "DisputeEventKind"
+      },
+      "DisputeEventReceivedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "inbox_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/DisputeEventKind"
+          },
+          "occurred_at": {
+            "type": "string"
+          },
+          "payment_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "provider_dispute_id": {
+            "type": "string"
+          },
+          "provider_payment_id": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/$defs/DisputeReason"
+          },
+          "respond_by": {
+            "type": "string"
+          },
+          "vendor_event_id": {
+            "type": "string"
+          },
+          "vendor_reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "payment_attempt_id",
+          "vendor_event_id",
+          "provider_dispute_id",
+          "provider_payment_id",
+          "kind",
+          "amount_minor",
+          "currency",
+          "reason",
+          "vendor_reason",
+          "respond_by",
+          "occurred_at",
+          "inbox_id"
+        ],
+        "title": "DisputeEventReceivedV1",
+        "type": "object"
+      },
+      "DisputeReason": {
+        "enum": [
+          "fraud",
+          "not_as_described",
+          "not_received",
+          "other",
+          "unrecognised"
+        ],
+        "title": "DisputeReason"
+      }
+    },
+    "$ref": "#/$defs/DisputeEventReceivedV1"
+  },
+  "dispute_events_wanted/v1": {
+    "$defs": {
+      "DisputeEventsWantedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "provider_dispute_id": {
+            "type": "string"
+          },
+          "psp_account_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "psp_account_id",
+          "provider_dispute_id"
+        ],
+        "title": "DisputeEventsWantedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/DisputeEventsWantedV1"
+  },
+  "dispute_funds_moved/v1": {
+    "$defs": {
+      "DisputeFundsMovedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "dispute_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payment_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dispute_id",
+          "payment_attempt_id"
+        ],
+        "title": "DisputeFundsMovedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/DisputeFundsMovedV1"
+  },
+  "dispute_opened/v1": {
+    "$defs": {
+      "DisputeOpenedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "dispute_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payment_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dispute_id",
+          "payment_attempt_id"
+        ],
+        "title": "DisputeOpenedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/DisputeOpenedV1"
+  },
+  "dispute_poll_due/v1": {
+    "$defs": {
+      "DisputePollDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "dispute_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "provider_dispute_id": {
+            "type": "string"
+          },
+          "psp_account_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dispute_id",
+          "psp_account_id",
+          "provider_dispute_id"
+        ],
+        "title": "DisputePollDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/DisputePollDueV1"
+  },
   "duty_rate_disagreed/v1": {
     "$defs": {
       "DutyRateDisagreedV1": {
@@ -926,6 +1137,25 @@
       }
     },
     "$ref": "#/$defs/ProductVariantsAddedV1"
+  },
+  "psp_disputes_due/v1": {
+    "$defs": {
+      "PspDisputesDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "psp_account_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "psp_account_id"
+        ],
+        "title": "PspDisputesDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/PspDisputesDueV1"
   },
   "psp_event_received/v1": {
     "$defs": {

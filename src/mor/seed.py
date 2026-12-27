@@ -95,6 +95,7 @@ from mor.catalog.suggestions import suggest_merchant_code
 from mor.checkout.addresses import Address
 from mor.config import Environment, Settings, load_settings
 from mor.db.connect import Connection, connect
+from mor.disputes.polling import start_dispute_listing
 from mor.duties.lookups import create_vendor_account, vendor_account
 from mor.duties.port import DutyProvider
 from mor.ids import (
@@ -404,6 +405,7 @@ async def seed_psp_accounts(
                 # Every account reads its settlement; the cursor's insert
                 # keeps a second seed run from starting a second reader.
                 await start_settlement_reading(conn, account.id, SEEDER, now, rng)
+                await start_dispute_listing(conn, account.id, SEEDER, now, rng)
                 seeded.append(account)
     if not await has_row(conn, "SELECT 1 FROM psp_route LIMIT 1", {}):
         default = await psp_account_by_name(conn, DEFAULT_PSP)

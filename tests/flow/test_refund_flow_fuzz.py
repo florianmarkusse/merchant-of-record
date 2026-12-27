@@ -53,6 +53,7 @@ from mor.orders.store import lock_order
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from mor.refunds.records import OrderRefundReason, RefundReason
 from mor.refunds.requests import (
+    DisputeOpen,
     NotRefundable,
     NotStuck,
     RefundMade,
@@ -484,7 +485,7 @@ class RefundFlow(RuleBasedStateMachine):
 
     def _try_again(
         self, refund_id: RefundId, seen: int
-    ) -> TriedAgain | NotStuck | TriedSince:
+    ) -> TriedAgain | NotStuck | TriedSince | DisputeOpen:
         return self.run(send_try_again(self.worker, self.world, refund_id, seen))
 
     # --- the PSP ----------------------------------------------------------

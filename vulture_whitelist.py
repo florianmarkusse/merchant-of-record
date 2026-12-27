@@ -58,10 +58,8 @@ _.AMOUNT_TOO_LARGE
 _.PARTIAL_NOT_SUPPORTED
 _.DISPUTED
 
-# psp.port DisputeStatus and DisputeRefusal: the PSP sends them, and the client
-# decodes a word straight into its member.
-_.INQUIRY
-_.NEEDS_RESPONSE
+# psp.port DisputeRefusal: the PSP sends them, and the client decodes a word straight
+# into its member.
 _.NOT_OPEN
 _.ALREADY_SUBMITTED
 _.PAST_DEADLINE
@@ -78,3 +76,7 @@ _.handle_startendtag
 _.handle_endtag
 _.handle_data
 _.attrs
+
+# mor.disputes.decisions: who bears a lost dispute. The staff page of step 12
+# (docs/plan-refunds-disputes.md) calls it, and this line goes then.
+_.decide_dispute

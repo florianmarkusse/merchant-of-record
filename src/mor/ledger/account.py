@@ -36,6 +36,8 @@ class AccountKind(StrEnum):
     CARRIER_SUSPENSE = "carrier_suspense"
     REFUND_PAYABLE = "refund_payable"
     REFUND_BORNE = "refund_borne"
+    DISPUTE_HELD = "dispute_held"
+    DISPUTE_BORNE = "dispute_borne"
 
 
 @dataclass(frozen=True)
@@ -174,6 +176,20 @@ class RefundBorne:
     """Refunds that are our own cost, such as a parcel the carrier lost."""
 
 
+@dataclass(frozen=True)
+class DisputeHeld:
+    """What buyers' banks took for disputes and nobody bears yet
+    (docs/design-disputes.md §3)."""
+
+    psp_account_id: PspAccountId
+
+
+@dataclass(frozen=True)
+class DisputeBorne:
+    """Lost disputes that are our own cost, unless a person decides that the
+    merchant bears one."""
+
+
 type Account = (
     PspClearing
     | TaxPayable
@@ -195,6 +211,8 @@ type Account = (
     | BankSuspense
     | RefundPayable
     | RefundBorne
+    | DisputeHeld
+    | DisputeBorne
 )
 
 
@@ -240,6 +258,10 @@ def kind_of(account: Account) -> AccountKind:
             return AccountKind.REFUND_PAYABLE
         case RefundBorne():
             return AccountKind.REFUND_BORNE
+        case DisputeHeld():
+            return AccountKind.DISPUTE_HELD
+        case DisputeBorne():
+            return AccountKind.DISPUTE_BORNE
 
 
 def scope_of(account: Account) -> str:
@@ -252,6 +274,7 @@ def scope_of(account: Account) -> str:
             | Rounding(psp_account_id=psp_account_id)
             | PayoutInTransit(psp_account_id=psp_account_id)
             | RefundPayable(psp_account_id=psp_account_id)
+            | DisputeHeld(psp_account_id=psp_account_id)
         ):
             return str(psp_account_id)
         case (
@@ -279,5 +302,6 @@ def scope_of(account: Account) -> str:
             | RevenueMorMargin()
             | FxPosition()
             | RefundBorne()
+            | DisputeBorne()
         ):
             return ""

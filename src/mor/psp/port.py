@@ -324,9 +324,9 @@ class RefundNotice:
 
 
 class DisputeStatus(StrEnum):
-    """A dispute at the PSP. Where its money is, is not said here: only its
-    events and its settlement lines tell. `won` and `lost` can still change
-    places in a later round."""
+    """A dispute at the PSP, and ours; matches `dispute_state`. Where its money
+    is, is not said here: only its events and its settlement lines tell. `won` and
+    `lost` can still change places in a later round."""
 
     INQUIRY = "inquiry"  # the bank only asks: no money moves
     NEEDS_RESPONSE = "needs_response"
@@ -338,8 +338,8 @@ class DisputeStatus(StrEnum):
 
 
 class DisputeReason(StrEnum):
-    """Why the buyer's bank says it is there, from the PSP's longer list. Not
-    the cause a person decides on once it is lost."""
+    """Matches `dispute_reason`: why the buyer's bank says it is there, from the PSP's
+    longer list. Not the cause a person decides on once it is lost."""
 
     NOT_RECEIVED = "not_received"
     NOT_AS_DESCRIBED = "not_as_described"
@@ -406,8 +406,9 @@ type ListDisputesResult = DisputeList | CallFailure
 
 
 class DisputeEventKind(StrEnum):
-    """What a PSP event says of a dispute. The first seven say where it stands,
-    the last two where its money is; they come apart, in any order."""
+    """Matches `dispute_event_kind`: what a PSP event says of a dispute. The
+    first seven say where it stands, the last two where its money is; they come apart,
+    in any order."""
 
     INQUIRY_OPENED = "inquiry_opened"
     INQUIRY_CLOSED = "inquiry_closed"

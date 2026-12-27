@@ -13,7 +13,8 @@ does not fit kept for a person.
         not settled yet, earliest first: book the fee, wait for the order,
         or record an exception
         A refund's lines are booked under the refund's lock, as each of its
-        tries ends (`mor.settlement.refund_lines`)
+        tries ends (`mor.settlement.refund_lines`), a dispute's under its
+        attempt's, as its money moves (`mor.settlement.dispute_lines`)
     settlement_payout_book (per payout): its net as reported
     settlement_payout_reconcile (on a payout or any of its lines): under
         the payout's lock, its net against the lines arrived so far
@@ -38,6 +39,7 @@ from mor.ids import (
     OrderId,
     PaymentAttemptId,
     PspAccountId,
+    PspDisputeId,
     PspInboxId,
     PspLineId,
     PspPaymentId,
@@ -158,7 +160,8 @@ async def record_document(
             )
     for line in document.lines:
         # The attempt or refund a reference names never changes: kept from the
-        # start, so an attempt's lines are booked in the order they were stored.
+        # start, so an attempt's lines are booked in the order they were stored. A
+        # dispute's reference is its payment's.
         attempt_id: PaymentAttemptId | None = None
         refund_id: RefundId | None = None
         match line.line_type:
@@ -169,12 +172,12 @@ async def record_document(
                     refund_id = await refund_of_account(
                         conn, account.id, line.reference
                     )
-            case (
-                LineType.DISPUTE
-                | LineType.DISPUTE_RETURNED
-                | LineType.BALANCE_TRANSFER
-                | LineType.UNKNOWN
-            ):
+            case LineType.DISPUTE | LineType.DISPUTE_RETURNED:
+                if line.provider_dispute_id is not None:
+                    attempt_id = await attempt_of_account(
+                        conn, account.id, line.reference
+                    )
+            case LineType.BALANCE_TRANSFER | LineType.UNKNOWN:
                 pass
         line_id = await maybe_value(
             conn,
@@ -184,14 +187,16 @@ async def record_document(
                vendor_type, provider_payment_id, our_reference, currency,
                gross_numerator, gross_denominator, gross_minor, fee_numerator,
                fee_denominator, fee_minor, rounding, attempt_id, refund_id,
-               provider_refund_id, state, settled_at, recorded_at, updated_at)
+               provider_refund_id, provider_dispute_id, state, settled_at,
+               recorded_at, updated_at)
             VALUES (%(id)s, %(vendor_payout_id)s, %(account)s, %(vendor_line_id)s,
                     %(type)s, %(vendor_type)s, %(provider_payment_id)s,
                     %(our_reference)s, %(currency)s, %(gross_numerator)s,
                     %(gross_denominator)s, %(gross_minor)s, %(fee_numerator)s,
                     %(fee_denominator)s, %(fee_minor)s, %(rounding)s,
-                    %(attempt)s, %(refund)s, %(provider_refund_id)s, %(state)s,
-                    %(settled_at)s, %(now)s, %(now)s)
+                    %(attempt)s, %(refund)s, %(provider_refund_id)s,
+                    %(provider_dispute_id)s, %(state)s, %(settled_at)s, %(now)s,
+                    %(now)s)
             ON CONFLICT (account_id, vendor_line_id) DO NOTHING
             RETURNING id
             """,
@@ -215,6 +220,7 @@ async def record_document(
                 "attempt": attempt_id,
                 "refund": refund_id,
                 "provider_refund_id": line.provider_refund_id,
+                "provider_dispute_id": line.provider_dispute_id,
                 "state": LineState.RECEIVED,
                 "settled_at": line.settled_at,
                 "now": now,
@@ -247,6 +253,7 @@ class LockedLine:
     vendor_type: str
     provider_payment_id: PspPaymentId
     provider_refund_id: PspRefundId | None
+    provider_dispute_id: PspDisputeId | None
     our_reference: str
     currency: Currency
     gross_numerator: int
@@ -258,8 +265,9 @@ class LockedLine:
 
 LINE_COLUMNS = """
 l.id, l.account_id, l.vendor_line_id, l.type, l.vendor_type,
-l.provider_payment_id, l.provider_refund_id, l.our_reference, l.currency,
-l.gross_numerator, l.gross_denominator, l.fee_minor, l.state, l.settled_at
+l.provider_payment_id, l.provider_refund_id, l.provider_dispute_id,
+l.our_reference, l.currency, l.gross_numerator, l.gross_denominator, l.fee_minor,
+l.state, l.settled_at
 """
 
 
@@ -279,7 +287,7 @@ async def lock_line(conn: Connection, line_id: SettlementLineId) -> LockedLine:
 async def _lock_pending_lines(
     conn: Connection, attempt_id: PaymentAttemptId
 ) -> list[LockedLine]:
-    """An attempt's lines not settled yet, by the PSP's own facts (when it
+    """An attempt's capture lines not settled yet, by the PSP's own facts (when it
     settled them, then its line ids): the same order whichever was stored
     first. Lines of one report share their moment, so there the id
     decides, and a PSP's ids need not sort by when they were made."""
@@ -288,7 +296,7 @@ async def _lock_pending_lines(
             f"""
             SELECT {LINE_COLUMNS}
             FROM settlement_line l
-            WHERE l.attempt_id = %(attempt)s
+            WHERE l.attempt_id = %(attempt)s AND l.type = 'capture'
               AND l.state IN ('received', 'waiting')
             ORDER BY l.settled_at, l.vendor_line_id, l.account_id FOR UPDATE OF l
             """,
@@ -470,10 +478,11 @@ async def _settle(
     await set_line_state(conn, line.id, LineState.BOOKED, now)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _LineStateRow:
     attempt_id: PaymentAttemptId | None
     refund_id: RefundId | None
+    provider_dispute_id: PspDisputeId | None
     state: LineState
 
 
@@ -504,7 +513,17 @@ class PendingRefund:
     refund_id: RefundId
 
 
-type LineBooking = AlreadyBooked | PendingFor | PendingRefund | Unmatched
+@dataclass(frozen=True)
+class PendingDispute:
+    """The line is of a dispute of this attempt: book it with the others of the
+    attempt's disputes, under the attempt's lock."""
+
+    attempt_id: PaymentAttemptId
+
+
+type LineBooking = (
+    AlreadyBooked | PendingFor | PendingRefund | PendingDispute | Unmatched
+)
 
 
 async def line_booking(conn: Connection, line_id: SettlementLineId) -> LineBooking:
@@ -514,12 +533,15 @@ async def line_booking(conn: Connection, line_id: SettlementLineId) -> LineBooki
     checks again."""
     found = await one_row(
         conn,
-        "SELECT attempt_id, refund_id, state FROM settlement_line WHERE id = %(line)s",
+        "SELECT attempt_id, refund_id, provider_dispute_id, state FROM settlement_line"
+        " WHERE id = %(line)s",
         {"line": line_id},
         _LineStateRow,
     )
     if found.state != LineState.RECEIVED:
         return AlreadyBooked()
+    if found.attempt_id is not None and found.provider_dispute_id is not None:
+        return PendingDispute(found.attempt_id)
     if found.attempt_id is not None:
         return PendingFor(found.attempt_id)
     if found.refund_id is not None:
@@ -550,7 +572,7 @@ async def book_unmatched_line(
             # Money moved between the PSP's batches: nothing to book, its
             # payout's reconciliation counts it.
             await set_line_state(conn, line.id, LineState.COUNTED, now)
-        case LineType.UNKNOWN | LineType.DISPUTE | LineType.DISPUTE_RETURNED:
+        case LineType.UNKNOWN:
             await record_exception(
                 conn,
                 line,
@@ -559,7 +581,7 @@ async def book_unmatched_line(
                 now,
                 rng,
             )
-        case LineType.CAPTURE:
+        case LineType.CAPTURE | LineType.DISPUTE | LineType.DISPUTE_RETURNED:
             # Its attempt was looked up when it was stored, and none had
             # its reference.
             await record_exception(
@@ -586,7 +608,7 @@ async def book_unmatched_line(
 async def settle_pending(
     conn: Connection, attempt: Attempt, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
-    """Every line of the attempt not settled yet, the earliest first, under
+    """Every capture line of the attempt not settled yet, the earliest first, under
     the attempt's lock: whichever delivery comes first, a payment the PSP
     settled twice keeps its first line and the later one is the exception
     (found by the order fuzzer, 20-Nov-2026). Consumer

@@ -25,6 +25,7 @@ from mor.carrier_invoices.matching import undo_clearings
 from mor.checkout.quotes import read_made_quote
 from mor.checkout.sessions import read_address, session_by_id
 from mor.db.connect import Connection
+from mor.disputes.store import has_open_dispute, refund_blocker
 from mor.ids import (
     ActorId,
     MarketLoadId,
@@ -97,7 +98,8 @@ class RefundMade:
 @dataclass(frozen=True)
 class NotRefundable:
     """`not_everything`: a cancelled order goes back whole. `whole_only`: the PSP
-    gives no parts back. `no_amount`: the units cost the buyer nothing."""
+    gives no parts back. `no_amount`: the units cost the buyer nothing. `disputed` and
+    `taken_by_dispute`: as `mor.disputes.store.RefundBlocker` says."""
 
     reason: Literal[
         "no_units",
@@ -106,6 +108,8 @@ class NotRefundable:
         "not_everything",
         "whole_only",
         "no_amount",
+        "disputed",
+        "taken_by_dispute",
     ]
 
 
@@ -331,6 +335,9 @@ async def request_refund(
     # opens under the attempt's lock (docs/design-disputes.md §2).
     attempt = await lock_attempt(conn, order.attempt_id)
     assert attempt.state == AttemptState.CAPTURED, order.id
+    held_up = await refund_blocker(conn, attempt, amount)
+    if held_up is not None:
+        return NotRefundable(held_up)
     account = await read_psp_account(conn, attempt.psp_account_id)
     assert account is not None, order.id
     if not account.partial_refunds and amount != attempt.amount:
@@ -505,9 +512,13 @@ async def refund_cancelled(
         case RefundMade():
             return Applied()
         case NotRefundable(reason=reason):
-            # The units left are asked for, whole; and where the PSP gives no
-            # parts back, no earlier refund left any.
-            assert reason == "no_amount", (order.id, reason)
+            # An open dispute's end runs this again; one that took the money left
+            # nothing to give. Else the units left are asked for, whole; and where
+            # the PSP gives no parts back, no earlier refund left any.
+            assert reason in ("no_amount", "disputed", "taken_by_dispute"), (
+                order.id,
+                reason,
+            )
             return Applied() if released else Stale()
 
 
@@ -570,6 +581,11 @@ class TriedSince:
     number: int  # the newest
 
 
+@dataclass(frozen=True)
+class DisputeOpen:
+    """The PSP refunds nothing of a payment while a dispute of it is open."""
+
+
 async def try_again(
     conn: Connection,
     refund_id: RefundId,
@@ -577,7 +593,7 @@ async def try_again(
     actor: Actor,
     now: datetime,
     rng: random.Random,
-) -> TriedAgain | NotStuck | TriedSince:
+) -> TriedAgain | NotStuck | TriedSince | DisputeOpen:
     """The next try, with a key of its own. After a lost answer the person has
     looked at the PSP first: it may have paid already. `seen`: the newest try they
     decided on, so a form sent twice never makes two."""
@@ -591,6 +607,10 @@ async def try_again(
     newest = tries[-1].number
     if newest != seen:
         return TriedSince(newest)
+    # Without the attempt's lock, which no step takes while it holds a refund: a
+    # dispute that opens beside this finds the try already on its way.
+    if await has_open_dispute(conn, refund.attempt_id):
+        return DisputeOpen()
     number = newest + 1
     await insert_try(conn, refund.id, number, actor, now, rng)
     await set_state(conn, refund, RefundState.REQUESTED, now)

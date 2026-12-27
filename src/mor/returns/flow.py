@@ -40,6 +40,7 @@ from mor.messaging.store import append_fact
 from mor.orders.store import LockedOrder
 from mor.quote.returning import counts_placeholders, return_services
 from mor.quote.shipping import carries_duties_paid
+from mor.refunds.requests import RefundMade
 from mor.returns.records import LockedReturn, ReturnState
 from mor.returns.requests import (
     REFUND_AFTER,
@@ -262,4 +263,4 @@ async def refund_return(
     if not refund_is_due(held, shipment, now):
         return Stale()
     made = await refund_units(conn, order, held, REFUND_ACTOR, now, rng)
-    return Stale() if made is None else Applied()
+    return Applied() if isinstance(made, RefundMade) else Stale()

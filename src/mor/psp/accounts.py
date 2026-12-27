@@ -94,7 +94,9 @@ async def create_psp_account(
     """One guard for creating, capturing, refunding and answering a dispute: the
     fake keeps keys for all or for none. A real PSP's row can set them apart. Its
     settlement is read once `mor.settlement.fetch.start_settlement_reading`
-    starts it, as the seed does. Never commits."""
+    starts it, and a polled one's disputes are listed once
+    `mor.disputes.polling.start_dispute_listing` does, as in the seed. Never
+    commits."""
     account_id = PspAccountId(new_uuid7(now, rng))
     method_values: list[str] = []
     for method in methods:

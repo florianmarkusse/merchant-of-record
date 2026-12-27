@@ -146,9 +146,22 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
 )
 
 HTTP_DELEGATES = "HTTP handler delegating to fuzzed flow, tested via web tests"
+DISPUTES_COME_NEXT = (
+    "in tests/disputes/ until step 13 of docs/plan-refunds-disputes.md builds the"
+    " dispute fuzzers, which then take its place"
+)
 
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
     {
+        "disputes/decisions.py::decide_dispute": DISPUTES_COME_NEXT,
+        "disputes/inbound.py::_book_funds": DISPUTES_COME_NEXT,
+        "disputes/inbound.py::apply_event": DISPUTES_COME_NEXT,
+        "disputes/polling.py::start_dispute_listing": DISPUTES_COME_NEXT,
+        "disputes/polling.py::complete_list": DISPUTES_COME_NEXT,
+        "disputes/polling.py::complete_poll": DISPUTES_COME_NEXT,
+        "disputes/store.py::undo_decision": DISPUTES_COME_NEXT,
+        "disputes/store.py::stand": DISPUTES_COME_NEXT,
+        "settlement/dispute_lines.py::_settle": DISPUTES_COME_NEXT,
         "markets/load.py::_main": "CLI loader for static market files",
         "merchants/__main__.py::_main": "CLI setup for merchant records",
         "merchants/__main__.py::_link": (

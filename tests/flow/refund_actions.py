@@ -20,7 +20,13 @@ from mor.messaging.worker import find_candidates, run_one
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payments.flow import Paying, pay
-from mor.refunds.requests import NotStuck, TriedAgain, TriedSince, try_again
+from mor.refunds.requests import (
+    DisputeOpen,
+    NotStuck,
+    TriedAgain,
+    TriedSince,
+    try_again,
+)
 from tests.flow.payment_checks import catch_up, psp_faults_off
 from tests.helpers import ENV, KEYS, TEST_URL, RefusingTransport
 from tests.payments.support import ACTOR, SGD_PRICE, Shop, quoted_session, want_again
@@ -327,7 +333,7 @@ async def stuck_refunds(conn: Connection) -> list[StuckRefund]:
 
 async def send_try_again(
     conn: Connection, world: Refunding, refund_id: RefundId, seen: int
-) -> TriedAgain | NotStuck | TriedSince:
+) -> TriedAgain | NotStuck | TriedSince | DisputeOpen:
     async with transaction(conn):
         return await try_again(conn, refund_id, seen, ACTOR, world.clock[0], world.rng)
 

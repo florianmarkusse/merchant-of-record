@@ -1,8 +1,10 @@
 # Disputes (slice 8d)
 
-Status: the fake PSP's disputes and the port are built (§5). Until the dispute of §2
-is, news of one is a `psp_event_unmatched` row and its settlement line an exception. The
-steps are in `plan-refunds-disputes.md`.
+Status: the dispute, its money and who bears it are built (§2, §3) in `mor.disputes`,
+with its settlement lines in `mor.settlement.dispute_lines`, and so are the fake PSP's
+disputes and the port (§5). Not yet: evidence, the pages and the API (§4), so a decision
+is made from tests only, and the fuzzers (§5). The steps are in
+`plan-refunds-disputes.md`.
 
 ## 1. What real PSPs do
 
@@ -41,38 +43,85 @@ inquiry ─▶ needs_response ─▶ under_review ─▶ won | lost
 ```
 
 - Opened only by the PSP's event. One naming no payment of ours is a
-  `psp_event_unmatched` row.
+  `psp_event_unmatched` row, and so is one that does not fit the payment it names:
+  another currency, another PSP payment, no amount, or a dispute we know of another
+  payment.
 - **Where it stands and where the money is are two things**, as the notice and the
   debit come apart: the state follows the status events, the ledger follows
   `funds_taken` and `funds_returned`, each once by the PSP's event id.
+- **The state is worked out from all its events**, in the order the PSP says they
+  happened and by their ids within one moment, so it is the same whichever came first.
+  News of the money alone says that it is a dispute and no more. `accepted` is final, and
+  a closed inquiry can still become a dispute. The amount, reason and deadline are the
+  newest event's.
 - Our clock never closes one. The deadline is shown and sorts the staff list.
-- Opening takes the attempt's lock, as asking a refund does after the order's. A refund already on its
-  way when a dispute opens goes on, and is shown beside it: money returned twice is
-  for a person, and evidence that wins the dispute.
+- **Locks**: a dispute is made, changed and decided on under its attempt's lock, then its
+  own. Asking a refund takes the attempt's after the order's, so one of the two sees the
+  other. A refund already on its way when a dispute opens goes on, and is shown beside it:
+  money returned twice is for a person, and evidence that wins the dispute.
+- **Hearing of one**: a thin webhook, the list of a polled account and a settlement line
+  each ask for the dispute's events (`dispute_events_wanted`). The list is asked once per
+  settlement interval, from the last id we have, and so is each dispute until it ends, as
+  one takes weeks where a payment takes seconds. A result that changes later is learned at
+  a polled account from the settlement line of the money it moves.
+
+**Refunds beside a dispute.** Open is `needs_response` or `under_review`; an inquiry
+is not.
+
+- While one is open no refund is asked for (`disputed`), and a failed one is not
+  tried again.
+- What a lost or accepted one took counts as given back: a refund that no longer fits
+  beside it is refused (`taken_by_dispute`).
+- Refunds that start by themselves, a cancelled order's and a return's, wait: each time
+  a dispute ends (`dispute_ended`) they are asked for again if they are still owed. So a
+  win after a loss refunds a cancelled order then.
+- A second capture is owed back whatever a dispute says. The PSP refuses it while one is
+  open, and a person tries it again.
 
 ## 3. The entries
 
 ```
 funds taken:     Dr dispute_held:{psp account}    Cr psp_clearing:{psp account}
 funds returned:  the reverse
+lost:            Dr dispute_borne                 Cr dispute_held:{psp account}
+won after all:   the reverse
+the merchant's:  Dr merchant_payable              the rest, in its currency
+                 Dr fx_fee_collected              the conversion fee in it
+                 Cr dispute_borne                 what was lost
+                 Cr psp_fee_variance:{psp account}  the PSP's fee
 ```
 
-`dispute_held` is what disputes hold and nobody bears yet. The settlement lines
-(`dispute`, `dispute_returned`) book only the fee, to `psp_fee_variance`.
+`dispute_held` (per PSP account) is what disputes hold and nobody bears yet;
+`dispute_borne` is what lost ones cost us. A loss stands while the dispute is `lost` or
+`accepted` **and** its money is gone: the two are told apart, so whichever comes second
+books it, and whichever ends it takes it back. Each loss has its number.
+
+**The settlement lines** (`dispute`, `dispute_returned`) book only the fee, to
+`psp_fee_variance`. A line names the payment and the PSP's dispute, and is booked once an
+event says that its money moved, one line for each move. Until then it waits, and
+asks for the dispute's events once. One of another amount than the move it could be of is
+an `amount_differs` exception.
 
 **A lost dispute is ours until a person decides**, as with a carrier's difference:
-the loss moves to `dispute_borne`, and `dispute_decision` (append-only, the highest
-number in force) names the bearer, cause and note.
+`dispute_decision` (append-only, the highest number in force) names the bearer, cause
+and note, for the loss it was made on.
 
 | Cause | Borne by |
 |---|---|
 | `not_received`, `not_as_described` | the merchant; ours if the carrier lost it |
 | `fraud`, `unrecognised`, `other` | us |
 
-The merchant's part, the dispute's fee included, is booked in its currency at the
-quote's rate, less the conversion fee, which is taken from `fx_fee_collected` as on
-a refund (`design-refunds.md` §4). A changed decision reverses the one before, and a
-late win reverses both.
+A person may always say that it is ours. The merchant's is refused for the causes that
+are ours, for `not_received` when the carrier lost the parcel, for a second capture, whose
+money was never the merchant's, and until each debit was in the settlement, as the fee is
+known only then. `other` needs a note.
+
+The merchant's part is what was lost and the dispute's fee, less the conversion fee, in
+its currency at the quote's rate, rounded half-even. The conversion fee in it is the part
+of what the capture collected that the loss is of the payment, never more than refunds
+and other disputes left of it; it comes from `fx_fee_collected` as on a refund
+(`design-refunds.md` §4). A changed decision reverses the one before, and a late win
+reverses the decision and the loss. Lost again, it is ours until a person decides anew.
 
 **The tax we owe does not fall with a lost dispute**, and no credit note is issued:
 see §6.

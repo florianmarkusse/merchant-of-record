@@ -435,6 +435,10 @@ def _refunded_note(refunded: RefundMade | NotRefundedWithout) -> str:
                     return "not refunded: its buyer was refunded already"
                 case "has_label":
                     return "not refunded: it has a label, or may get one yet"
+                case "disputed":
+                    return "not refunded: a dispute of the payment is open"
+                case "taken_by_dispute":
+                    return "not refunded: the buyer got the money through their bank"
 
 
 def _reopened_note(reopened: ReturnReopened | NotReopened) -> str:

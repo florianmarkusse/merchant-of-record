@@ -13,6 +13,7 @@ from mor.money.currency import Currency
 from mor.orders.store import lock_order
 from mor.refunds.records import OrderRefundReason, RefundReason, RefundState
 from mor.refunds.requests import (
+    DisputeOpen,
     NotRefundable,
     NotStuck,
     RefundMade,
@@ -73,7 +74,7 @@ async def made_refund(
 
 async def again(
     setup: Setup, refund_id: RefundId, seen: int = 1
-) -> TriedAgain | NotStuck | TriedSince:
+) -> TriedAgain | NotStuck | TriedSince | DisputeOpen:
     """By a person who saw `seen` tries."""
     async with await connect(setup.url) as conn, transaction(conn):
         return await try_again(conn, refund_id, seen, ACTOR, setup.clock[0], setup.rng)

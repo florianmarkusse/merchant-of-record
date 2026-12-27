@@ -215,6 +215,7 @@ paths = [
     "tests/api/test_api_properties.py",
     "tests/checkout/test_addresses.py",
     "tests/payments/test_payment_properties.py",
+    "tests/disputes/test_dispute_properties.py",
     "tests/refunds/test_refund_properties.py",
     "tests/settlement/test_settlement_properties.py",
     "tests/bank/test_bank_properties.py",

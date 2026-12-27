@@ -51,7 +51,13 @@ from mor.ids import ActorId, RefundId
 from mor.money.amount import Money
 from mor.public_ids import order_public_id, parse_refund_id, refund_public_id
 from mor.refunds.records import RefundBearer, RefundReason, RefundState
-from mor.refunds.requests import NotStuck, TriedAgain, TriedSince, try_again
+from mor.refunds.requests import (
+    DisputeOpen,
+    NotStuck,
+    TriedAgain,
+    TriedSince,
+    try_again,
+)
 from mor.refunds.review import (
     RefundFacts,
     RefundHistory,
@@ -445,6 +451,8 @@ async def again(
             note = (
                 f"not tried again: try {number} was made since, see what became of it"
             )
+        case DisputeOpen():
+            note = "not tried again: a dispute of the payment is open"
     return RedirectResponse(
         f"{_address(refund_id)}?{urlencode({'note': note})}", status_code=303
     )

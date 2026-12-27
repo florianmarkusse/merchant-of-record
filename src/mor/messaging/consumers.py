@@ -22,6 +22,9 @@ import mor.carrier_invoices.inbound
 import mor.carrier_invoices.matching
 import mor.carriers.prices
 import mor.checkout.flow
+import mor.disputes.inbound
+import mor.disputes.polling
+import mor.disputes.resuming
 import mor.duties.lookups
 import mor.invoices.credit_notes
 import mor.invoices.store
@@ -33,6 +36,7 @@ import mor.refunds.flow
 import mor.refunds.inbound
 import mor.refunds.requests
 import mor.returns.flow
+import mor.settlement.dispute_lines
 import mor.settlement.fetch
 import mor.settlement.refund_lines
 import mor.settlement.store
@@ -61,6 +65,11 @@ from mor.messaging.facts import (
     CatalogPageDueV1,
     CatalogRunDueV1,
     CheckoutSessionExpiryDueV1,
+    DisputeEndedV1,
+    DisputeEventReceivedV1,
+    DisputeEventsWantedV1,
+    DisputeFundsMovedV1,
+    DisputePollDueV1,
     DutyRateFoundV1,
     DutyRateNeededV1,
     DutyRateNeedsPersonV1,
@@ -83,6 +92,7 @@ from mor.messaging.facts import (
     ProbeStartedV1,
     ProductDoubtedV1,
     ProductVariantsAddedV1,
+    PspDisputesDueV1,
     PspEventReceivedV1,
     PspInboxStoredV1,
     PspSettlementDueV1,
@@ -131,7 +141,13 @@ from mor.refunds.store import lock_refund, refund_order
 from mor.returns.requests import lock_with_order
 from mor.returns.store import lock_return
 from mor.sealed import SecretKeys
-from mor.settlement.store import AlreadyBooked, PendingFor, PendingRefund, Unmatched
+from mor.settlement.store import (
+    AlreadyBooked,
+    PendingDispute,
+    PendingFor,
+    PendingRefund,
+    Unmatched,
+)
 from mor.shipments.records import OfReturn
 from mor.shipments.store import lock_shipment, read_shipment
 
@@ -288,6 +304,24 @@ async def run_effect(
                 call=mor.refunds.flow.fetch_page,
                 complete=mor.refunds.flow.complete_poll,
             )
+        case ConsumerName.PSP_DISPUTE_LIST:
+            return await run_steps(
+                run,
+                expect(fact, PspDisputesDueV1).psp_account_id,
+                prepare=mor.disputes.polling.prepare_list,
+                call=mor.disputes.polling.fetch_list,
+                complete=mor.disputes.polling.complete_list,
+            )
+        case ConsumerName.PSP_DISPUTE_POLL:
+            if not isinstance(fact, DisputePollDueV1 | DisputeEventsWantedV1):
+                raise WrongFact(expected="psp_dispute_poll", actual=fact)
+            return await run_steps(
+                run,
+                fact,
+                prepare=mor.disputes.polling.prepare_poll,
+                call=mor.disputes.polling.fetch_page,
+                complete=mor.disputes.polling.complete_poll,
+            )
         case ConsumerName.SHOP_ACCESS_RENEW:
             if not isinstance(fact, ShopAccessDueV1 | ShopAccessDoubtedV1):
                 raise WrongFact(expected="shop_access_renew", actual=fact)
@@ -398,7 +432,8 @@ async def run_local(
             # A line with its attempt, the lines waiting for an order, or
             # the lines of a payment that ended: under the attempt's lock.
             # A line with its refund, or those waiting for a try of it: under
-            # the refund's lock. A line that names neither: under its own.
+            # the refund's lock. A dispute's line, or those waiting for its money
+            # to move: under its attempt's. A line that names neither: under its own.
             if not isinstance(
                 fact,
                 SettlementLineReceivedV1
@@ -408,7 +443,8 @@ async def run_local(
                 | PaymentCancelledV1
                 | PaymentNeedsPersonV1
                 | PaymentCapturedAgainV1
-                | RefundTryEndedV1,
+                | RefundTryEndedV1
+                | DisputeFundsMovedV1,
             ):
                 raise WrongFact(expected="settlement_line_book", actual=fact)
             match fact:
@@ -429,8 +465,20 @@ async def run_local(
                                     conn, settled, now, rng
                                 )
                             )
+                        case PendingDispute(attempt_id=attempt_id):
+                            attempt = await lock_attempt(conn, attempt_id)
+                            return (
+                                await mor.settlement.dispute_lines.settle_dispute_lines(
+                                    conn, attempt, now, rng
+                                )
+                            )
                         case PendingFor(attempt_id=attempt_id):
                             pass
+                case DisputeFundsMovedV1(payment_attempt_id=attempt_id):
+                    attempt = await lock_attempt(conn, attempt_id)
+                    return await mor.settlement.dispute_lines.settle_dispute_lines(
+                        conn, attempt, now, rng
+                    )
                 case RefundTryEndedV1(refund_id=refund_id):
                     settled = await lock_refund(conn, refund_id)
                     return await mor.settlement.refund_lines.settle_refund_lines(
@@ -556,6 +604,21 @@ async def run_local(
             return await mor.refunds.inbound.apply_event(
                 conn, owed, refund_event, now, rng
             )
+        case ConsumerName.DISPUTE_EVENT_APPLY:
+            # A dispute is made and changed under its attempt's lock.
+            said = expect(fact, DisputeEventReceivedV1)
+            attempt = await lock_attempt(conn, said.payment_attempt_id)
+            return await mor.disputes.inbound.apply_event(conn, attempt, said, now, rng)
+        case ConsumerName.DISPUTE_REFUNDS_RESUME:
+            over = expect(fact, DisputeEndedV1)
+            disputed_id = await mor.disputes.resuming.disputed_order(
+                conn, over.payment_attempt_id
+            )
+            if disputed_id is None:
+                return Stale()  # a second capture has no order
+            disputed = await lock_order(conn, disputed_id)
+            assert disputed is not None, f"no order {disputed_id}"
+            return await mor.disputes.resuming.resume_refunds(conn, disputed, now, rng)
         case ConsumerName.CREDIT_NOTE_ISSUE:
             if not isinstance(fact, RefundRequestedV1 | InvoiceIssuedV1):
                 raise WrongFact(expected="credit_note_issue", actual=fact)

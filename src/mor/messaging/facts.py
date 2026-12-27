@@ -33,6 +33,7 @@ from mor.ids import (
     CheckoutAddressId,
     CheckoutSessionId,
     CreditNoteId,
+    DisputeId,
     DutyLookupId,
     InvoiceId,
     MerchantId,
@@ -41,6 +42,7 @@ from mor.ids import (
     ProbeId,
     ProductId,
     PspAccountId,
+    PspDisputeId,
     PspEventId,
     PspInboxId,
     PspPaymentId,
@@ -59,7 +61,12 @@ from mor.ids import (
     ShopVariantId,
     TrackingNumber,
 )
-from mor.psp.port import PspEventKind, RefundEventKind
+from mor.psp.port import (
+    DisputeEventKind,
+    DisputeReason,
+    PspEventKind,
+    RefundEventKind,
+)
 from mor.shipments.records import ShipmentFailure
 
 
@@ -84,6 +91,7 @@ class AggregateType(StrEnum):
     SHOP_CONNECTION = "shop_connection"
     PRODUCT = "product"
     CATALOG_RUN = "catalog_run"
+    DISPUTE = "dispute"
 
 
 class MessageType(StrEnum):
@@ -183,6 +191,13 @@ class MessageType(StrEnum):
     SHOP_STOCK_UNMATCHED = "shop_stock_unmatched"
     CATALOG_PAGE_DUE = "catalog_page_due"
     CATALOG_RUN_DUE = "catalog_run_due"
+    PSP_DISPUTES_DUE = "psp_disputes_due"
+    DISPUTE_EVENT_RECEIVED = "dispute_event_received"
+    DISPUTE_EVENTS_WANTED = "dispute_events_wanted"
+    DISPUTE_POLL_DUE = "dispute_poll_due"
+    DISPUTE_OPENED = "dispute_opened"
+    DISPUTE_FUNDS_MOVED = "dispute_funds_moved"
+    DISPUTE_ENDED = "dispute_ended"
 
 
 type AggregateId = (
@@ -199,6 +214,7 @@ type AggregateId = (
     | ShipmentId
     | CarrierAccountId
     | RefundId
+    | DisputeId
     | ReturnRequestId
     | ShopAppId
     | ShopConnectionId
@@ -1049,6 +1065,91 @@ class CreditNoteIssuedV1(
     merchant_id: MerchantId
 
 
+class PspDisputesDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Scheduled: a poll account's turn to say which disputes are new."""
+
+    message_type: ClassVar[MessageType] = MessageType.PSP_DISPUTES_DUE
+    schema_version: ClassVar[int] = 1
+
+    psp_account_id: PspAccountId
+
+
+class DisputeEventReceivedV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
+    """One PSP event about a dispute of a payment, decoded from stored bytes. The
+    amount is ours, converted from the PSP's units."""
+
+    message_type: ClassVar[MessageType] = MessageType.DISPUTE_EVENT_RECEIVED
+    schema_version: ClassVar[int] = 1
+
+    payment_attempt_id: PaymentAttemptId
+    vendor_event_id: PspEventId
+    provider_dispute_id: PspDisputeId
+    provider_payment_id: PspPaymentId
+    kind: DisputeEventKind
+    amount_minor: int
+    currency: str
+    reason: DisputeReason
+    vendor_reason: str
+    respond_by: datetime
+    occurred_at: datetime
+    inbox_id: PspInboxId
+
+
+class DisputeEventsWantedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Something says that the PSP's dispute has news, without saying what: a thin
+    webhook, its list of disputes, or a settlement line. We may not know it yet."""
+
+    message_type: ClassVar[MessageType] = MessageType.DISPUTE_EVENTS_WANTED
+    schema_version: ClassVar[int] = 1
+
+    psp_account_id: PspAccountId
+    provider_dispute_id: PspDisputeId
+
+
+class DisputePollDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Scheduled: a poll account's turn to say how a dispute stands."""
+
+    message_type: ClassVar[MessageType] = MessageType.DISPUTE_POLL_DUE
+    schema_version: ClassVar[int] = 1
+
+    dispute_id: DisputeId
+    psp_account_id: PspAccountId
+    provider_dispute_id: PspDisputeId
+
+
+class DisputeOpenedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """We heard of a dispute, or of an inquiry, for the first time."""
+
+    message_type: ClassVar[MessageType] = MessageType.DISPUTE_OPENED
+    schema_version: ClassVar[int] = 1
+
+    dispute_id: DisputeId
+    payment_attempt_id: PaymentAttemptId
+
+
+class DisputeFundsMovedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A dispute took its money, or gave it back."""
+
+    message_type: ClassVar[MessageType] = MessageType.DISPUTE_FUNDS_MOVED
+    schema_version: ClassVar[int] = 1
+
+    dispute_id: DisputeId
+    payment_attempt_id: PaymentAttemptId
+
+
+class DisputeEndedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A dispute is won, lost, accepted or closed, for now: a later round can turn a
+    result around, which is this fact again."""
+
+    message_type: ClassVar[MessageType] = MessageType.DISPUTE_ENDED
+    schema_version: ClassVar[int] = 1
+
+    dispute_id: DisputeId
+    payment_attempt_id: PaymentAttemptId
+
+
 class ReturnRequestedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """A buyer wants to send goods back (docs/design-refunds.md §8)."""
 
@@ -1304,6 +1405,13 @@ type Fact = (
     | RefundFailedV1
     | RefundNeedsPersonV1
     | RefundTryEndedV1
+    | PspDisputesDueV1
+    | DisputeEventReceivedV1
+    | DisputeEventsWantedV1
+    | DisputePollDueV1
+    | DisputeOpenedV1
+    | DisputeFundsMovedV1
+    | DisputeEndedV1
     | ReturnRequestedV1
     | ReturnApprovedV1
     | ReturnRejectedV1
@@ -1374,11 +1482,14 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | PaymentEventsWantedV1(payment_attempt_id=attempt_id)
             | PspEventReceivedV1(payment_attempt_id=attempt_id)
             | PaymentCapturedAgainV1(payment_attempt_id=attempt_id)
+            | DisputeEventReceivedV1(payment_attempt_id=attempt_id)
         ):
             return Aggregate(AggregateType.PAYMENT_ATTEMPT, attempt_id)
         case (
             PspInboxStoredV1(psp_account_id=account_id)
             | PspSettlementDueV1(psp_account_id=account_id)
+            | PspDisputesDueV1(psp_account_id=account_id)
+            | DisputeEventsWantedV1(psp_account_id=account_id)
         ):
             return Aggregate(AggregateType.PSP_ACCOUNT, account_id)
         case (
@@ -1393,6 +1504,13 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | RefundTryEndedV1(refund_id=refund_id)
         ):
             return Aggregate(AggregateType.REFUND, refund_id)
+        case (
+            DisputePollDueV1(dispute_id=dispute_id)
+            | DisputeOpenedV1(dispute_id=dispute_id)
+            | DisputeFundsMovedV1(dispute_id=dispute_id)
+            | DisputeEndedV1(dispute_id=dispute_id)
+        ):
+            return Aggregate(AggregateType.DISPUTE, dispute_id)
         case (
             ReturnRequestedV1(return_id=return_id)
             | ReturnApprovedV1(return_id=return_id)
@@ -1638,6 +1756,20 @@ def decode(
             decoded = decode_payload(payload, RefundNeedsPersonV1)
         case MessageType.REFUND_TRY_ENDED:
             decoded = decode_payload(payload, RefundTryEndedV1)
+        case MessageType.PSP_DISPUTES_DUE:
+            decoded = decode_payload(payload, PspDisputesDueV1)
+        case MessageType.DISPUTE_EVENT_RECEIVED:
+            decoded = decode_payload(payload, DisputeEventReceivedV1)
+        case MessageType.DISPUTE_EVENTS_WANTED:
+            decoded = decode_payload(payload, DisputeEventsWantedV1)
+        case MessageType.DISPUTE_POLL_DUE:
+            decoded = decode_payload(payload, DisputePollDueV1)
+        case MessageType.DISPUTE_OPENED:
+            decoded = decode_payload(payload, DisputeOpenedV1)
+        case MessageType.DISPUTE_FUNDS_MOVED:
+            decoded = decode_payload(payload, DisputeFundsMovedV1)
+        case MessageType.DISPUTE_ENDED:
+            decoded = decode_payload(payload, DisputeEndedV1)
         case MessageType.CREDIT_NOTE_ISSUED:
             decoded = decode_payload(payload, CreditNoteIssuedV1)
         case MessageType.RETURN_REQUESTED:

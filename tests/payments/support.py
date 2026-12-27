@@ -263,12 +263,13 @@ async def with_setup(
     after_payment: AfterPayment = AfterPayment.OUR_PAGE,
     buyer: dict[str, str] = SG_ADDRESS,
     line_count: int = 1,
+    market: MarketSet | None = None,
 ) -> None:
     rng = random.Random(1)
     clock = [NOW]
     wired = wire(url, lambda: clock[0], lambda: rng)
     try:
-        shop = await make_shop(url, wired.control, wiring, rng)
+        shop = await make_shop(url, wired.control, wiring, rng, market=market)
         quoted = await quoted_session(
             url,
             shop.merchant_id,

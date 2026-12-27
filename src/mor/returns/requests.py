@@ -26,6 +26,7 @@ from mor.checkout.addresses import Address
 from mor.checkout.sessions import read_address, session_by_id
 from mor.config import Environment
 from mor.db.connect import Connection
+from mor.disputes.store import RefundBlocker
 from mor.ids import ActorId, MerchantReturnChoiceId, ReturnRequestId
 from mor.markets.store import load_in_force, read_market
 from mor.merchants.return_settings import choice_in_force, read_choice
@@ -435,6 +436,14 @@ async def reject_claim(
 # --- giving the money back ----------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class HeldUp:
+    """By a dispute of the payment. `mor.disputes.resuming` asks again once an open one
+    ends."""
+
+    reason: RefundBlocker
+
+
 async def refund_units(
     conn: Connection,
     order: LockedOrder,
@@ -442,7 +451,7 @@ async def refund_units(
     actor: Actor,
     now: datetime,
     rng: random.Random,
-) -> RefundMade | None:
+) -> RefundMade | HeldUp | None:
     """The return's units not refunded since. None: nothing is left to give back.
     Once: the caller read under the return's lock that it is not refunded."""
     owed = await _units_to_refund(conn, order, held)
@@ -457,6 +466,8 @@ async def refund_units(
         case NotRefundable(reason=reason):
             # The units are there, and all that is left where the PSP gives no parts
             # back: that was asked for, and a refund since would have taken all.
+            if reason in ("disputed", "taken_by_dispute"):
+                return HeldUp(reason)
             assert reason == "no_amount", (held.id, reason)
             return None
 
@@ -520,7 +531,7 @@ async def schedule_close(
 class NotRefundedWithout:
     """`has_label`: it has one, or may get one yet, so the buyer can send it."""
 
-    reason: Literal["not_approved", "refunded", "has_label"]
+    reason: Literal["not_approved", "refunded", "has_label"] | RefundBlocker
 
 
 def _no_label_came(shipment: LockedShipment | None) -> bool:
@@ -558,4 +569,10 @@ async def refund_without_return(
     if not _no_label_came(await lock_return_shipment(conn, held.id)):
         return NotRefundedWithout("has_label")
     made = await refund_units(conn, locked.order, held, actor, now, rng)
-    return NotRefundedWithout("refunded") if made is None else made
+    match made:
+        case RefundMade():
+            return made
+        case HeldUp(reason=reason):
+            return NotRefundedWithout(reason)
+        case None:
+            return NotRefundedWithout("refunded")

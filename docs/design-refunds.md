@@ -97,7 +97,9 @@ failed | needs_person ─ a person tries again ─▶ requested
 - A poll account is asked while a refund is pending, not after. That the money came
   back later is learned there from the settlement line (§5), which asks for the
   refund's events as a thin webhook does.
-- A refund is refused while the payment has an open dispute (`design-disputes.md`).
+- A refund is refused, and not tried again, while the payment has an open dispute, and
+  so is one that no longer fits beside what a lost dispute took. A cancelled order's and a
+  return's are asked for once the dispute ends (`design-disputes.md` §2).
 
 ```
 refund          id, attempt_id, order_id (empty for a capture without an order),
@@ -489,8 +491,8 @@ For refunds, cancelling, returns and parcels that never arrived:
 - Races pinned: two refunds of one order; a cancel beside the booking and beside
   the pickup scan (`tests/shipments/test_cancelling.py`); a refund beside the parcel
   turning up, and two people confirming one (`tests/refunds/test_undelivered.py`);
-  a return's delivery beside its 14 days (`tests/returns/test_returns.py`). To pin: a
-  refund beside a dispute's opening.
+  a return's delivery beside its 14 days (`tests/returns/test_returns.py`); a refund
+  beside a dispute's opening (`tests/disputes/test_disputes.py`).
 
 ## 12. Compliance touchpoints (named, not answered)
 

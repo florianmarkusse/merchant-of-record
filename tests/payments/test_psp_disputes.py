@@ -459,7 +459,7 @@ def test_no_refund_while_a_dispute_is_open_nor_of_what_one_took(
 
 
 @pytest.mark.parametrize("mode", [StatusMode.PUSH_FAT, StatusMode.PUSH_THIN])
-def test_news_of_a_dispute_is_kept_once_for_a_person(
+def test_news_of_a_dispute_of_no_payment_of_ours_is_kept_once_for_a_person(
     database_url: str, mode: StatusMode
 ) -> None:
     async def body(setup: Setup) -> None:
@@ -545,7 +545,7 @@ def test_each_time_money_moved_is_settled_once_and_the_fee_is_kept(
 
 
 @pytest.mark.parametrize("mode", list(SettlementMode))
-def test_a_dispute_s_line_is_read_and_kept_for_a_person(
+def test_a_line_of_a_dispute_of_no_payment_of_ours_is_kept_for_a_person(
     database_url: str, mode: SettlementMode
 ) -> None:
     async def body(setup: Setup) -> None:
@@ -562,7 +562,7 @@ def test_a_dispute_s_line_is_read_and_kept_for_a_person(
             "SELECT count(*) FROM settlement_line l"
             " JOIN settlement_exception e ON e.line_id = l.id"
             " WHERE l.type = 'dispute' AND l.gross_minor = -20000"
-            " AND l.fee_minor = 1500 AND e.kind = 'unknown_type'"
+            " AND l.fee_minor = 1500 AND e.kind = 'unknown_reference'"
         )
         assert await count_rows(setup.url, kept) == 1
         balanced = (

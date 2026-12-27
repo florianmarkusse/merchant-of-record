@@ -59,6 +59,10 @@ class ConsumerName(StrEnum):
     SHOP_STOCK_MATCH = "shop_stock_match"
     CATALOG_PAGE_READ = "catalog_page_read"
     CATALOG_RUN_START = "catalog_run_start"
+    PSP_DISPUTE_LIST = "psp_dispute_list"
+    PSP_DISPUTE_POLL = "psp_dispute_poll"
+    DISPUTE_EVENT_APPLY = "dispute_event_apply"
+    DISPUTE_REFUNDS_RESUME = "dispute_refunds_resume"
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
@@ -91,6 +95,8 @@ type LocalConsumer = Literal[
     ConsumerName.REFUND_SECOND_CAPTURE,
     ConsumerName.REFUND_EVENT_APPLY,
     ConsumerName.CREDIT_NOTE_ISSUE,
+    ConsumerName.DISPUTE_EVENT_APPLY,
+    ConsumerName.DISPUTE_REFUNDS_RESUME,
     ConsumerName.RETURN_LABEL_CREATE,
     ConsumerName.RETURN_REFUND,
     ConsumerName.RETURN_SEND_BY,
@@ -115,6 +121,8 @@ type EffectConsumer = Literal[
     ConsumerName.CARRIER_CANCEL,
     ConsumerName.PSP_REFUND_CREATE,
     ConsumerName.PSP_REFUND_POLL,
+    ConsumerName.PSP_DISPUTE_LIST,
+    ConsumerName.PSP_DISPUTE_POLL,
     ConsumerName.SHOP_ACCESS_RENEW,
     ConsumerName.SHOP_PRODUCT_READ,
     ConsumerName.CATALOG_PAGE_READ,
@@ -225,6 +233,18 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.PSP_REFUND_POLL,)
         case MessageType.REFUND_EVENT_RECEIVED:
             return (ConsumerName.REFUND_EVENT_APPLY,)
+        # Disputes (docs/design-disputes.md §2). A settled line may wait for the news
+        # that its money moved, and a refund for the dispute's end.
+        case MessageType.PSP_DISPUTES_DUE:
+            return (ConsumerName.PSP_DISPUTE_LIST,)
+        case MessageType.DISPUTE_EVENTS_WANTED | MessageType.DISPUTE_POLL_DUE:
+            return (ConsumerName.PSP_DISPUTE_POLL,)
+        case MessageType.DISPUTE_EVENT_RECEIVED:
+            return (ConsumerName.DISPUTE_EVENT_APPLY,)
+        case MessageType.DISPUTE_FUNDS_MOVED:
+            return (ConsumerName.SETTLEMENT_LINE_BOOK,)
+        case MessageType.DISPUTE_ENDED:
+            return (ConsumerName.DISPUTE_REFUNDS_RESUME,)
         case MessageType.PSP_SETTLEMENT_DUE:
             return (ConsumerName.PSP_SETTLEMENT_FETCH,)
         # A line and its payout arrive in any order; each runs the payout's
@@ -356,6 +376,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             | MessageType.RETURN_REQUESTED
             | MessageType.RETURN_REJECTED
             | MessageType.RETURN_CLOSED
+            # A record for now, for merchant webhooks.
+            | MessageType.DISPUTE_OPENED
         ):
             return ()
 
@@ -390,6 +412,8 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.REFUND_SECOND_CAPTURE
             | ConsumerName.REFUND_EVENT_APPLY
             | ConsumerName.CREDIT_NOTE_ISSUE
+            | ConsumerName.DISPUTE_EVENT_APPLY
+            | ConsumerName.DISPUTE_REFUNDS_RESUME
             | ConsumerName.RETURN_LABEL_CREATE
             | ConsumerName.RETURN_REFUND
             | ConsumerName.RETURN_SEND_BY
@@ -415,6 +439,8 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.CARRIER_CANCEL
             | ConsumerName.PSP_REFUND_CREATE
             | ConsumerName.PSP_REFUND_POLL
+            | ConsumerName.PSP_DISPUTE_LIST
+            | ConsumerName.PSP_DISPUTE_POLL
             | ConsumerName.SHOP_ACCESS_RENEW
             | ConsumerName.SHOP_PRODUCT_READ
             | ConsumerName.CATALOG_PAGE_READ

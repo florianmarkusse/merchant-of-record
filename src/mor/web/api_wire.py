@@ -203,6 +203,8 @@ type ErrorCode = Literal[
     "unknown_line",
     "more_than_left",
     "partial_refund_not_supported",
+    "order_disputed",
+    "refunded_by_dispute",
     "nothing_to_refund",
     "return_decided",
     "answer_time_over",
@@ -492,6 +494,28 @@ def not_refundable_error(refused: NotRefundable) -> ApiError:
                 type=ErrorType.INVALID_REQUEST,
                 code="nothing_to_refund",
                 message="the buyer paid nothing for these units",
+                param="lines",
+            )
+        case "disputed":
+            return ApiError(
+                status=409,
+                type=ErrorType.INVALID_REQUEST,
+                code="order_disputed",
+                message=(
+                    "the buyer's bank disputes this payment: nothing can be refunded"
+                    " until that is decided"
+                ),
+                param="order_id",
+            )
+        case "taken_by_dispute":
+            return ApiError(
+                status=422,
+                type=ErrorType.INVALID_REQUEST,
+                code="refunded_by_dispute",
+                message=(
+                    "the buyer got money back through their bank: less is left of the"
+                    " payment than these units cost"
+                ),
                 param="lines",
             )
         case "no_units" | "not_everything":
