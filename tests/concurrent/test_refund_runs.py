@@ -32,12 +32,13 @@ from datetime import timedelta
 
 import httpx2
 import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler
+from fuzz_check import parallel_run, postgresql_scheduler, rounds
 from hypothesis import Phase, given, settings, strategies
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, has_row
 
 from mor.db.connect import Connection, connect
+from mor.dev_vendors.psp import RECONCILIATION_DELAY
 from mor.ids import OrderId, RefundId
 from mor.merchants.records import KeyEnv
 from mor.merchants.store import create_api_key
@@ -408,7 +409,9 @@ class _OrderId:
     id: OrderId
 
 
-async def _start(state: _Refunds, kinds: Sequence[Kind]) -> None:
+async def _start(
+    state: _Refunds, kinds: Sequence[Kind], *, waits_for_refund: bool
+) -> None:
     """Before the tasks start; see the module's docstring."""
     world = state.world
     rng = state.rng
@@ -437,6 +440,29 @@ async def _start(state: _Refunds, kinds: Sequence[Kind]) -> None:
                     world.rng,
                 )
                 assert isinstance(made, RefundMade), made
+        if waits_for_refund:
+            # Let the first refund reach the PSP, succeed there with a lost
+            # webhook, and enter a settlement cut so its line waits for news.
+            await books_but(
+                conn,
+                world,
+                (
+                    ConsumerName.INVOICE_ISSUE,
+                    ConsumerName.REFUND_SECOND_CAPTURE,
+                    ConsumerName.CREDIT_NOTE_ISSUE,
+                    ConsumerName.PSP_INBOX_DECODE,
+                    ConsumerName.REFUND_EVENT_APPLY,
+                    ConsumerName.SETTLEMENT_LINE_BOOK,
+                ),
+            )
+            pending = await refunds_there(conn, "pending")
+            if pending:
+                await end_refund(world, pending[0], "succeeded", "bad_signature")
+                await cut(world)
+                move_clock(
+                    state.run,
+                    world.shop.account.settlement_interval + RECONCILIATION_DELAY,
+                )
 
 
 async def _every_moment(state: _Refunds, conn: Connection) -> None:
@@ -503,8 +529,13 @@ async def _one_run(seed: int) -> RefundRun:
         answered=lambda: answered(run),
     )
     ids = stream(run)
+    waits_for_refund = rng.randrange(4) == 0
     guard = rng.choice((DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE))
-    status_mode = rng.choice(tuple(StatusMode))
+    status_mode = (
+        rng.choice((StatusMode.PUSH_FAT, StatusMode.PUSH_THIN))
+        if waits_for_refund
+        else rng.choice(tuple(StatusMode))
+    )
     kinds: tuple[Kind, ...] = ("ordered", "ordered")
     # A polled account never hears of a capture after its attempt's end.
     if status_mode != StatusMode.POLL and rng.randrange(2) == 0:
@@ -519,7 +550,9 @@ async def _one_run(seed: int) -> RefundRun:
                 capture_mode=CaptureMode.SALE,
                 guard=guard,
                 settlement_mode=rng.choice(tuple(SettlementMode)),
-                refunds=rng.choice(("at_once", "pending")),
+                refunds="pending"
+                if waits_for_refund
+                else rng.choice(("at_once", "pending")),
             ),
             ids,
         )
@@ -549,7 +582,7 @@ async def _one_run(seed: int) -> RefundRun:
             looked_at=None,
             met=set(),
         )
-        await _start(state, kinds)
+        await _start(state, kinds, waits_for_refund=waits_for_refund)
 
         async def every_moment(conn: Connection) -> None:
             await _every_moment(state, conn)
@@ -577,19 +610,29 @@ def test_refunds_run_concurrently_and_each_buyer_is_paid_once(
 ) -> None:
     tally: Counter[str] = Counter()
 
-    # The seed is the only draw, and nothing shrinks: see
-    # `test_shipment_runs.py`. A failing seed goes into `@example`.
-    @settings(
-        max_examples=examples(hypothesis_profile, 20),
-        phases=[Phase.explicit, Phase.reuse, Phase.generate],
-    )
-    @given(seed=strategies.integers(0, 2**32 - 1))
-    def fuzz(seed: int) -> None:
-        ended = asyncio.run(_one_run(seed))
-        reach.record(tally, ended.reached)
+    def one_round(each: rounds.Round) -> None:
+        # The seed is the only draw, and nothing shrinks: see
+        # `test_shipment_runs.py`. A failing seed goes into `@example`.
+        @rounds.seeded(each)
+        @settings(
+            max_examples=each.examples,
+            phases=[Phase.explicit, Phase.reuse, Phase.generate],
+        )
+        @given(seed=strategies.integers(0, 2**32 - 1))
+        def fuzz(seed: int) -> None:
+            ended = asyncio.run(_one_run(seed))
+            reach.record(tally, ended.reached)
 
-    fuzz()
-    reach.finish("refund-runs", MILESTONES, tally)
+        fuzz()
+
+    rounds.run(
+        "refund-runs",
+        MILESTONES,
+        tally,
+        one_round,
+        examples=examples(hypothesis_profile, 20),
+        reach_dir=reach.REACH_DIR,
+    )
 
 
 def test_a_refund_run_replays_the_same_steps_twice(

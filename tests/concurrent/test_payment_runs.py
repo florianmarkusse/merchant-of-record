@@ -33,10 +33,11 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Literal
 
 import httpx2
 import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler, scheduler, turns
+from fuzz_check import parallel_run, postgresql_scheduler, rounds, scheduler, turns
 from hypothesis import Phase, given, settings, strategies
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, has_row, one_value
@@ -122,6 +123,20 @@ STEPS = (
 WAITS = (0, 0, 1, 2, 4)
 # How far a payment is when the tasks start.
 STAGES = ("asked", "waiting", "answered", "answered")
+# Some runs start right before a rare race.
+type _Focus = Literal["over", "early"] | None
+FOCUSES: tuple[_Focus, ...] = (
+    "over",
+    "over",
+    "early",
+    "early",
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+)
 # What waits for the tasks of those answered: one of the steps between the
 # PSP's news and the session's.
 WITHHELD = (
@@ -524,16 +539,32 @@ async def _act(state: _Payments, action: str) -> None:
 # --- the deep start -------------------------------------------------------------
 
 
-async def _start_with_payments(state: _Payments, http: httpx2.AsyncClient) -> None:
+async def _start_with_payments(
+    state: _Payments, http: httpx2.AsyncClient, focus: _Focus
+) -> None:
     """Before the tasks start: some buyers are paying, each at a stage of its
     own, with one step held back for all those who answered."""
     run = state.run
     rng = state.rng
     withheld = rng.choice(WITHHELD)
     asked: list[QuotedSession] = []
+    starting = state.sessions[: rng.randint(LEAST_PAYING, SESSIONS)]
     async with await open_ours(run) as conn:
-        for session in state.sessions[: rng.randint(LEAST_PAYING, SESSIONS)]:
+        for index, session in enumerate(starting):
+            if index == 0 and focus == "over":
+                await _press(
+                    state, session.session_id, "pay", _pay_form(state, session)
+                )
+                await run_all_but(run, conn, http, withheld)
+                await _press(state, session.session_id, "pay-another-way", {})
+                withheld = (*withheld, ConsumerName.PSP_PAYMENT_CANCEL)
+                continue
+            if index == 0 and focus == "early":
+                asked.append(session)
+                continue
             stage = rng.choice(STAGES)
+            if focus == "over" and stage == "waiting":
+                stage = "answered"
             if stage == "asked":
                 asked.append(session)
                 continue
@@ -588,11 +619,12 @@ async def _every_moment(state: _Payments, conn: Connection) -> None:
             state.met.add(f"the psp's news beat the {operation}'s answer")
 
 
-async def _drive(state: _Payments, actions: Sequence[str]) -> None:
+async def _drive(state: _Payments, actions: Sequence[str], focus: _Focus) -> None:
     run = state.run
-    for action in actions:
-        for _ in range(state.rng.choice(WAITS)):
-            await idle(run)
+    for index, action in enumerate(actions):
+        if index > 0 or focus is None:
+            for _ in range(state.rng.choice(WAITS)):
+                await idle(run)
         await postgresql_scheduler.gate(run.schedule, f"turn: {action}")
         await _act(state, action)
     # Faults off; a crash scripted and never met is dropped too.
@@ -670,12 +702,19 @@ async def _reached(state: _Payments) -> set[str]:
     return reached & set(MILESTONES)
 
 
-def _drawn_actions(rng: random.Random) -> list[str]:
+def _drawn_actions(rng: random.Random, focus: _Focus) -> list[str]:
     actions: list[str] = []
     actions.extend(rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS)))
     jump = rng.choice(JUMPS)
     if jump is not None:
         actions.insert(rng.randint(len(actions) // 2, len(actions)), jump)
+    match focus:
+        case "over":
+            actions.insert(0, "a buyer answers at the psp")
+        case "early":
+            actions.insert(0, "a buyer answers before our books know")
+        case None:
+            pass
     return actions
 
 
@@ -683,7 +722,8 @@ async def _one_run(seed: int) -> PaymentRun:
     """The seed decides every step: the wiring, the driver's actions and what
     each picks, the turns and the ids."""
     rng = parallel_run.seeded(seed, "picks")
-    actions = _drawn_actions(rng)
+    focus = rng.choice(FOCUSES)
+    actions = _drawn_actions(rng, focus)
     await empty_tables(TEST_URL)
     clock = [RUN_START]
     run = new_run(TEST_URL, clock, seed)
@@ -724,13 +764,13 @@ async def _one_run(seed: int) -> PaymentRun:
             sessions=sessions,
             met=set(),
         )
-        await _start_with_payments(state, wired.http)
+        await _start_with_payments(state, wired.http, focus)
 
         async def every_moment(conn: Connection) -> None:
             await _every_moment(state, conn)
 
         async def drive() -> None:
-            await _drive(state, actions)
+            await _drive(state, actions, focus)
 
         await run_concurrently(run, wired.http, every_moment, drive)
         await _check_drained(state)
@@ -749,18 +789,28 @@ def test_payments_run_concurrently_with_each_session_charged_once(
 ) -> None:
     tally: Counter[str] = Counter()
 
-    # The seed is the only draw, and nothing shrinks: see test_shipment_runs.py.
-    @settings(
-        max_examples=examples(hypothesis_profile, 20),
-        phases=[Phase.explicit, Phase.reuse, Phase.generate],
-    )
-    @given(seed=strategies.integers(0, 2**32 - 1))
-    def fuzz(seed: int) -> None:
-        ended = asyncio.run(_one_run(seed))
-        reach.record(tally, ended.reached)
+    def one_round(each: rounds.Round) -> None:
+        # The seed is the only draw, and nothing shrinks: see test_shipment_runs.py.
+        @rounds.seeded(each)
+        @settings(
+            max_examples=each.examples,
+            phases=[Phase.explicit, Phase.reuse, Phase.generate],
+        )
+        @given(seed=strategies.integers(0, 2**32 - 1))
+        def fuzz(seed: int) -> None:
+            ended = asyncio.run(_one_run(seed))
+            reach.record(tally, ended.reached)
 
-    fuzz()
-    reach.finish("payment-runs", MILESTONES, tally)
+        fuzz()
+
+    rounds.run(
+        "payment-runs",
+        MILESTONES,
+        tally,
+        one_round,
+        examples=examples(hypothesis_profile, 20),
+        reach_dir=reach.REACH_DIR,
+    )
 
 
 def test_a_payment_run_replays_the_same_steps_twice(

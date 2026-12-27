@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 import postgresql_kit.connection
-from fuzz_check import parallel_run, postgresql_scheduler, scheduler
+from fuzz_check import parallel_run, postgresql_scheduler, rounds, scheduler
 from fuzz_check.independent import independent
 from hypothesis import given, settings, strategies
 from messaging_kit.outcome import Failed, Ran, RunResult, Skipped
@@ -110,27 +110,37 @@ def test_two_workers_finish_every_probe_once_in_any_order(
 ) -> None:
     tally: Counter[str] = Counter()
 
-    @independent(settings(max_examples=examples(hypothesis_profile, 40)))
-    @given(
-        facts=strategies.lists(strategies.integers(1, 2), min_size=1, max_size=2),
-        seed=strategies.integers(0, 2**32 - 1),
-        data=strategies.data(),
+    def one_round(each: rounds.Round) -> None:
+        @rounds.seeded(each)
+        @independent(settings(max_examples=each.examples))
+        @given(
+            facts=strategies.lists(strategies.integers(1, 2), min_size=1, max_size=2),
+            seed=strategies.integers(0, 2**32 - 1),
+            data=strategies.data(),
+        )
+        def fuzz(facts: list[int], seed: int, data: strategies.DataObject) -> None:
+            def pick(count: int, _locks: bool) -> int:
+                return data.draw(strategies.integers(0, count - 1))
+
+            ended = asyncio.run(_run(migrated_test_database, facts, seed, pick))
+            reached: set[str] = set()
+            for result in ended.results:
+                if result == Skipped("busy"):
+                    reached.add("a delivery skipped as busy")
+            if postgresql_scheduler.waited_at_a_lock(ended.steps):
+                reached.add("a worker paused at a lock")
+            reach.record(tally, reached)
+
+        fuzz()
+
+    rounds.run(
+        "probe-runs",
+        MILESTONES,
+        tally,
+        one_round,
+        examples=examples(hypothesis_profile, 40),
+        reach_dir=reach.REACH_DIR,
     )
-    def fuzz(facts: list[int], seed: int, data: strategies.DataObject) -> None:
-        def pick(count: int, _locks: bool) -> int:
-            return data.draw(strategies.integers(0, count - 1))
-
-        ended = asyncio.run(_run(migrated_test_database, facts, seed, pick))
-        reached: set[str] = set()
-        for result in ended.results:
-            if result == Skipped("busy"):
-                reached.add("a delivery skipped as busy")
-        if postgresql_scheduler.waited_at_a_lock(ended.steps):
-            reached.add("a worker paused at a lock")
-        reach.record(tally, reached)
-
-    fuzz()
-    reach.finish("probe-runs", MILESTONES, tally)
 
 
 def test_a_run_with_a_worker_paused_replays_the_same_steps_twice(

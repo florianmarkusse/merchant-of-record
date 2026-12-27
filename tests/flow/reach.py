@@ -37,8 +37,3 @@ async def facts_sent(conn: Connection) -> set[str]:
 def record(tally: Counter[str], reached: set[str]) -> None:
     """Call once per run, from the machine's teardown."""
     reach.record(tally, reached)
-
-
-def finish(name: str, milestones: tuple[str, ...], tally: Counter[str]) -> None:
-    """Write the reach table and assert every milestone meets the floor."""
-    reach.finish(name, milestones, tally, reach_dir=REACH_DIR)

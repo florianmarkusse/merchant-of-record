@@ -45,10 +45,11 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Literal
 
 import httpx2
 import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler
+from fuzz_check import parallel_run, postgresql_scheduler, rounds
 from hypothesis import Phase, example, given, settings, strategies
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
@@ -257,7 +258,23 @@ CONSUMERS = tuple(ConsumerName)
 # How long a person reads what a correction changes, and how long an older rule's
 # reading stands before the rule is run again: at once, or while the
 # workers take in whole events.
-READING_TURNS = (1, 1, 60)
+READING_TURNS = (1, 60)
+# Some runs start right before a rare path.
+type _Focus = Literal["extra", "poll_correct", "undelivered", "cancel_refund"] | None
+FOCUSES: tuple[_Focus, ...] = (
+    "extra",
+    "poll_correct",
+    "undelivered",
+    "cancel_refund",
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+)
 # What the driver does, the likelier the more often it is listed.
 ACTIONS = (
     "a buyer pays",
@@ -391,12 +408,31 @@ class _Shipments:
 
 
 async def _make_accounts(
-    rng: random.Random, control: httpx2.AsyncClient, ids: random.Random
+    rng: random.Random,
+    control: httpx2.AsyncClient,
+    ids: random.Random,
+    focus: _Focus,
 ) -> list[_Account]:
     """One account per carrier, two guards and two tracking modes apart."""
-    by_hand = rng.randrange(2) == 0
+    by_hand = True if focus == "cancel_refund" else rng.randrange(2) == 0
     guards = rng.sample(GUARDS, 2)
+    if focus == "extra":
+        other_guard = rng.choice(
+            (DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE)
+        )
+        guards = [DuplicateGuard.COMPENSABLE, other_guard]
     modes = rng.sample(TRACKING_MODES, 2)
+    if focus in ("extra", "undelivered"):
+        first_mode = rng.choice(
+            (CarrierTrackingMode.PUSH_FAT, CarrierTrackingMode.PUSH_THIN)
+        )
+        other_modes = [mode for mode in TRACKING_MODES if mode != first_mode]
+        modes = [first_mode, rng.choice(other_modes)]
+    elif focus == "poll_correct":
+        modes = [
+            CarrierTrackingMode.POLL,
+            rng.choice((CarrierTrackingMode.PUSH_FAT, CarrierTrackingMode.PUSH_THIN)),
+        ]
     accounts: list[_Account] = []
     for (carrier, _), guard, mode in zip(CARRIERS, guards, modes, strict=True):
         base = f"http://mor/_fake/carrier/{carrier_flavour(guard)}/{carrier}"
@@ -631,6 +667,7 @@ async def _people_refund_the_undelivered(state: _Shipments) -> None:
     up meanwhile, or beside the refund."""
     async with await open_ours(state.run) as conn:
         for order in await undelivered_orders(conn):
+            released = False
             for label in await live_labels(conn):
                 if label.tracking_number == order.tracking_number and unreleased(label):
                     response = await state.control.post(
@@ -638,8 +675,12 @@ async def _people_refund_the_undelivered(state: _Shipments) -> None:
                         json={"tracking_number": label.tracking_number, "all": True},
                     )
                     assert response.status_code == 200, response.text
-            for _ in range(state.rng.choice(READING_TURNS)):
-                await postgresql_scheduler.gate(state.run.schedule, "turn: refunds")
+                    released = True
+            if released and state.rng.randrange(2) == 0:
+                await until_quiet(state.run)
+            else:
+                for _ in range(state.rng.choice(READING_TURNS)):
+                    await postgresql_scheduler.gate(state.run.schedule, "turn: refunds")
             state.met |= await confirm(
                 conn,
                 order,
@@ -820,21 +861,128 @@ async def _act(state: _Shipments, action: str) -> None:
             raise AssertionError(f"unknown action {action!r}")
 
 
-async def _start_with_orders(state: _Shipments, http: httpx2.AsyncClient) -> None:
+async def _pay_sessions(
+    state: _Shipments,
+    conn: Connection,
+    http: httpx2.AsyncClient,
+    sessions: Sequence[QuotedSession],
+    withheld: Sequence[ConsumerName],
+) -> None:
+    if not sessions:
+        return
+    now = state.run.clock[0]
+    for session in sessions:
+        await press_pay(state.run, session)
+    await drain_once(conn, http, ENV, KEYS, now, stream(state.run))
+    waiting = await waiting_payments(conn)
+    assert len(waiting) == len(sessions)
+    for payment_id in waiting:
+        await release_payment(state.control, payment_id, "once")
+    await run_all_but(state.run, conn, http, withheld)
+
+
+async def _start_with_orders(
+    state: _Shipments, http: httpx2.AsyncClient, focus: _Focus
+) -> None:
     """Before the tasks start: some buyers have paid, and all is done for them
     but the booking of their labels. Without it most labels were booked after
     the driver's last action, and no event met one being booked."""
     paid = 1 + state.rng.randrange(SESSIONS)
-    now = state.run.clock[0]
-    for session in state.sessions[:paid]:
-        await press_pay(state.run, session)
+    extra_paid = max(3, paid)
     async with await open_ours(state.run) as conn:
-        await drain_once(conn, http, ENV, KEYS, now, stream(state.run))
-        waiting = await waiting_payments(conn)
-        assert len(waiting) == paid
-        for payment_id in waiting:
-            await release_payment(state.control, payment_id, "once")
-        await run_all_but(state.run, conn, http, (ConsumerName.CARRIER_BOOK,))
+        match focus:
+            case "extra":
+                await _pay_sessions(
+                    state,
+                    conn,
+                    http,
+                    state.sessions[:1],
+                    (ConsumerName.CARRIER_BOOK,),
+                )
+                fault = await state.control.post(
+                    "http://mor/_fake/carrier/faults",
+                    json={"operation": "book", "fault": "timeout_after_work"},
+                )
+                assert fault.status_code == 204, fault.text
+                await drain_once(
+                    conn, http, ENV, KEYS, state.run.clock[0], stream(state.run)
+                )
+                move_clock(state.run, timedelta(minutes=5))
+                await run_all_but(state.run, conn, http, ())
+                await _pay_sessions(
+                    state,
+                    conn,
+                    http,
+                    state.sessions[1:extra_paid],
+                    (ConsumerName.CARRIER_BOOK,),
+                )
+            case "poll_correct":
+                await _pay_sessions(state, conn, http, state.sessions[:1], ())
+                await _pay_sessions(
+                    state,
+                    conn,
+                    http,
+                    state.sessions[1:extra_paid],
+                    (ConsumerName.CARRIER_BOOK,),
+                )
+                labels = await live_labels(conn)
+                if labels:
+                    released = await state.control.post(
+                        f"{state.accounts[0].base}/events/release",
+                        json={
+                            "tracking_number": labels[0].tracking_number,
+                            "all": True,
+                        },
+                    )
+                    assert released.status_code == 200, released.text
+                    for _ in range(2):
+                        move_clock(state.run, POLL_INTERVAL)
+                        await run_all_but(
+                            state.run, conn, http, (ConsumerName.CARRIER_BOOK,)
+                        )
+            case "undelivered":
+                await _pay_sessions(state, conn, http, state.sessions[:1], ())
+                labels = await live_labels(conn)
+                if labels:
+                    for _ in range(3):
+                        released = await state.control.post(
+                            f"{state.accounts[0].base}/events/release",
+                            json={"tracking_number": labels[0].tracking_number},
+                        )
+                        assert released.status_code == 200, released.text
+                    await run_all_but(state.run, conn, http, ())
+                await _pay_sessions(
+                    state,
+                    conn,
+                    http,
+                    state.sessions[1:extra_paid],
+                    (ConsumerName.CARRIER_BOOK,),
+                )
+            case "cancel_refund":
+                await _pay_sessions(
+                    state,
+                    conn,
+                    http,
+                    state.sessions[:paid],
+                    (ConsumerName.CARRIER_BOOK,),
+                )
+                for order in await not_asked(conn):
+                    await refund_before(
+                        conn,
+                        order.order_id,
+                        state.rng.choice(EARLIER),
+                        1,
+                        state.run.clock[0],
+                        stream(state.run),
+                    )
+            case None:
+                await _pay_sessions(
+                    state,
+                    conn,
+                    http,
+                    state.sessions[:paid],
+                    (ConsumerName.CARRIER_BOOK,),
+                )
 
 
 # --- the run --------------------------------------------------------------------
@@ -902,11 +1050,15 @@ async def _drive(state: _Shipments, actions: Sequence[str]) -> None:
     for _ in range(3):
         move_clock(state.run, timedelta(days=1))
         await until_quiet(state.run)
+    await _people_refund_the_undelivered(state)
+    move_clock(state.run, timedelta(days=1))
+    await until_quiet(state.run)
+    # Any order whose status changed during the wait above is confirmed now.
+    await _people_refund_the_undelivered(state)
+    await until_quiet(state.run)
     # Months pass without news: every polling ends.
     state.met |= await _polling_reached(state)
     move_clock(state.run, timedelta(days=46))
-    await until_quiet(state.run)
-    await _people_refund_the_undelivered(state)
     await until_quiet(state.run)
 
 
@@ -966,8 +1118,9 @@ async def _one_run(seed: int) -> ShipmentRun:
     """The seed decides every step: the wiring, the driver's actions and what
     each picks, the turns and the ids."""
     rng = parallel_run.seeded(seed, "picks")
+    focus = rng.choice(FOCUSES)
     actions = rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
-    cancels = rng.randrange(2) == 0
+    cancels = True if focus == "cancel_refund" else rng.randrange(2) == 0
     await empty_tables(TEST_URL)
     clock = [RUN_START]
     run = new_run(TEST_URL, clock, seed)
@@ -992,12 +1145,23 @@ async def _one_run(seed: int) -> ShipmentRun:
             ids,
             market=quote_market({"services": SERVICES}),
         )
-        accounts = await _make_accounts(rng, wired.control, ids)
+        accounts = await _make_accounts(rng, wired.control, ids, focus)
         sessions: list[QuotedSession] = []
-        for _ in range(SESSIONS):
+        for index in range(SESSIONS):
             refuse = rng.randrange(4) == 3
             line1 = REFUSED_LINE if refuse else rng.choice(ADDRESS_LINES)
             _, service = rng.choice(CARRIERS)
+            if index == 0 and focus is not None:
+                service = CARRIERS[0][1]
+                match focus:
+                    case "extra" | "cancel_refund":
+                        line1 = rng.choice(ADDRESS_LINES)
+                    case "poll_correct":
+                        line1 = rng.choice(
+                            ("DESTROY 1 Example Road", "RETURN 1 Example Road")
+                        )
+                    case "undelivered":
+                        line1 = "FOUND 1 Example Road"
             quoted = await quoted_session(
                 TEST_URL,
                 shop.merchant_id,
@@ -1021,7 +1185,18 @@ async def _one_run(seed: int) -> ShipmentRun:
             met=set(),
         )
         actions = _with_cancelling(actions, cancels, rng)
-        await _start_with_orders(state, wired.http)
+        match focus:
+            case "extra":
+                actions.append("the carrier releases events")
+            case "poll_correct":
+                actions.extend(("a person corrects", "a person corrects"))
+            case "undelivered":
+                actions.insert(min(4, len(actions)), "a person refunds the undelivered")
+            case "cancel_refund":
+                actions.insert(0, "an order is cancelled")
+            case None:
+                pass
+        await _start_with_orders(state, wired.http, focus)
 
         async def every_moment(conn: Connection) -> None:
             await _every_moment(state, conn)
@@ -1046,22 +1221,32 @@ def test_shipments_run_concurrently_with_every_label_and_event_once(
 ) -> None:
     tally: Counter[str] = Counter()
 
-    # The seed is the only draw: Hypothesis makes many examples by copying
-    # parts of earlier ones, and a run with an earlier one's seed and other
-    # actions is much like it. A smaller seed is no simpler run, so nothing
-    # shrinks; a failing seed goes into `@example`.
-    @settings(
-        max_examples=examples(hypothesis_profile, 20),
-        phases=[Phase.explicit, Phase.reuse, Phase.generate],
-    )
-    @example(seed=176226)  # a silent parcel turns up as its last poll stops it
-    @given(seed=strategies.integers(0, 2**32 - 1))
-    def fuzz(seed: int) -> None:
-        ended = asyncio.run(_one_run(seed))
-        reach.record(tally, ended.reached)
+    def one_round(each: rounds.Round) -> None:
+        # The seed is the only draw: Hypothesis makes many examples by copying
+        # parts of earlier ones, and a run with an earlier one's seed and other
+        # actions is much like it. A smaller seed is no simpler run, so nothing
+        # shrinks; a failing seed goes into `@example`.
+        @rounds.seeded(each)
+        @settings(
+            max_examples=each.examples,
+            phases=[Phase.explicit, Phase.reuse, Phase.generate],
+        )
+        @example(seed=176226)  # a silent parcel turns up as its last poll stops it
+        @given(seed=strategies.integers(0, 2**32 - 1))
+        def fuzz(seed: int) -> None:
+            ended = asyncio.run(_one_run(seed))
+            reach.record(tally, ended.reached)
 
-    fuzz()
-    reach.finish("shipment-runs", MILESTONES, tally)
+        fuzz()
+
+    rounds.run(
+        "shipment-runs",
+        MILESTONES,
+        tally,
+        one_round,
+        examples=examples(hypothesis_profile, 20),
+        reach_dir=reach.REACH_DIR,
+    )
 
 
 def test_a_shipment_run_replays_the_same_steps_twice(

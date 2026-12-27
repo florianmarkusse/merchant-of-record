@@ -12,22 +12,24 @@
 # - settlement-flow (26-Dec-2026 soak): 52m at 6000 (rarest 175)
 # - shipment-flow (26-Dec-2026 soak): 34m at 4000 (~68m at 8000; rarest 78 in 4000)
 # - carrier-invoice-flow (26-Dec-2026, 400 alone): ~0.85 s/example (~57m at 4000, ~85m at 6000)
-# - carrier-invoice-runs (26-Dec-2026, 12 fuzzers side by side): ~1.5 s/run (~13m)
+# - carrier-invoice-runs (26-Dec-2026, 100 alone): ~1.40 s/run (~23m at 1000; rarest 16%)
 # - refund-flow (26-Dec-2026, 400 alone): ~1.36 s/example (~90m at 4000, ~204m at 9000)
-# - refund-runs (26-Dec-2026, 8 side by side): ~3 s/run (~25m)
+# - refund-runs (26-Dec-2026, 100 alone): ~1.48 s/run (~31m at 1250; rarest 13%)
 # - connecting-flow (26-Dec-2026, 450 alone): ~0.71 s/example (~47m at 4000, ~83m at 7000)
 # - catalog-flow (27-Dec-2026, 50 alone): ~1.8 s/example (~60m at 2000, ~75m at 2500; rarest 7%)
 # - shop-runs (27-Dec-2026, 8 side by side): ~3.8 s/run (~32m)
 # - return-flow (26-Dec-2026, 6 side by side): ~1.5 s/example (~75m at 3000, ~225m at 9000)
 # - return-runs (26-Dec-2026, 8 side by side): ~2.7 s/run (~23m)
-# - shipment-runs, settlement-runs (25-Dec-2026): ~4.3 s, ~3.5 s/run (~36m, ~29m)
-# - payment-runs, order-runs (25-Dec-2026): ~2.2 s, ~2.5 s/run (~18m, ~21m)
-# - probe-runs (25-Dec-2026): ~0.14 s/example (~7m)
+# - shipment-runs (27-Dec-2026, 100 alone): ~3.95 s/run (~230m at 3500; rarest 4%)
+# - settlement-runs (26-Dec-2026 soak): 23m at 500 (~56m at 1250; rarest 12.6%)
+# - payment-runs (27-Dec-2026, 100 alone): ~1.95 s/run (~73m at 2250; rarest 6%)
+# - order-runs (26-Dec-2026, 100 alone): ~1.51 s/run (~28m at 1125; rarest 14%)
+# - probe-runs (26-Dec-2026 soak): 4m29s at 3000 (rarest 37.6%)
 # - browser-smoke (25-Nov-2026): ~15 s (no Hypothesis; budget unused)
 # - properties (25-Dec-2026): ~31 ms for each example of all its tests (~52m)
 # - replay targets (01-Dec-2026): 50 examples took 26-54 s (~3m per target at 100x2)
 #
-# A serial flow fuzzer with milestones runs `examples`, then rounds of a quarter
+# A flow fuzzer with milestones runs `examples`, then rounds of a quarter
 # as many until each milestone was reached 100 times or `most_examples` have run;
 # one still short fails the target (fuzz_check.rounds). The limit is where the
 # rarest milestone is expected about 150 times, and no less than `examples`.
@@ -102,7 +104,8 @@ paths = ["tests/flow/test_carrier_invoice_flow_fuzz.py"]
 [[targets]]
 name = "carrier-invoice-runs"
 examples = 500
-guard_minutes = 40
+most_examples = 1000
+guard_minutes = 60
 paths = ["tests/concurrent/test_carrier_invoice_runs.py"]
 
 [[targets]]
@@ -115,7 +118,8 @@ paths = ["tests/flow/test_refund_flow_fuzz.py"]
 [[targets]]
 name = "refund-runs"
 examples = 500
-guard_minutes = 60
+most_examples = 1250
+guard_minutes = 75
 paths = ["tests/concurrent/test_refund_runs.py"]
 
 [[targets]]
@@ -135,7 +139,8 @@ paths = ["tests/flow/test_catalog_flow_fuzz.py"]
 [[targets]]
 name = "shop-runs"
 examples = 500
-guard_minutes = 60
+most_examples = 1000
+guard_minutes = 120
 paths = ["tests/concurrent/test_shop_runs.py"]
 
 [[targets]]
@@ -148,36 +153,42 @@ paths = ["tests/flow/test_return_flow_fuzz.py"]
 [[targets]]
 name = "return-runs"
 examples = 500
-guard_minutes = 60
+most_examples = 1000
+guard_minutes = 90
 paths = ["tests/concurrent/test_return_runs.py"]
 
 [[targets]]
 name = "shipment-runs"
 examples = 500
-guard_minutes = 75
+most_examples = 3500
+guard_minutes = 360
 paths = ["tests/concurrent/test_shipment_runs.py"]
 
 [[targets]]
 name = "settlement-runs"
 examples = 500
-guard_minutes = 60
+most_examples = 1250
+guard_minutes = 120
 paths = ["tests/concurrent/test_settlement_runs.py"]
 
 [[targets]]
 name = "payment-runs"
 examples = 500
-guard_minutes = 40
+most_examples = 2250
+guard_minutes = 150
 paths = ["tests/concurrent/test_payment_runs.py"]
 
 [[targets]]
 name = "order-runs"
 examples = 500
-guard_minutes = 60
+most_examples = 1125
+guard_minutes = 75
 paths = ["tests/concurrent/test_order_runs.py"]
 
 [[targets]]
 name = "probe-runs"
 examples = 3000
+most_examples = 3000
 guard_minutes = 30
 paths = ["tests/concurrent/test_probe_runs.py"]
 

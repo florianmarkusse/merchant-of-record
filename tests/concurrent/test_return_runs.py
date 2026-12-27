@@ -32,7 +32,7 @@ from typing import Literal
 
 import httpx2
 import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler
+from fuzz_check import parallel_run, postgresql_scheduler, rounds
 from hypothesis import Phase, example, given, settings, strategies
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
@@ -900,20 +900,30 @@ def test_returns_run_concurrently_and_each_ends_once(
 ) -> None:
     tally: Counter[str] = Counter()
 
-    # The seed is the only draw, and nothing shrinks: see
-    # `test_shipment_runs.py`. A failing seed goes into `@example`.
-    @settings(
-        max_examples=examples(hypothesis_profile, 20),
-        phases=[Phase.explicit, Phase.reuse, Phase.generate],
-    )
-    @example(seed=7844)  # opened again by a person whose clock is behind the poll's
-    @given(seed=strategies.integers(0, 2**32 - 1))
-    def fuzz(seed: int) -> None:
-        ended = asyncio.run(_one_run(seed))
-        reach.record(tally, ended.reached)
+    def one_round(each: rounds.Round) -> None:
+        # The seed is the only draw, and nothing shrinks: see
+        # `test_shipment_runs.py`. A failing seed goes into `@example`.
+        @rounds.seeded(each)
+        @settings(
+            max_examples=each.examples,
+            phases=[Phase.explicit, Phase.reuse, Phase.generate],
+        )
+        @example(seed=7844)  # opened again by a person whose clock is behind the poll's
+        @given(seed=strategies.integers(0, 2**32 - 1))
+        def fuzz(seed: int) -> None:
+            ended = asyncio.run(_one_run(seed))
+            reach.record(tally, ended.reached)
 
-    fuzz()
-    reach.finish("return-runs", MILESTONES, tally)
+        fuzz()
+
+    rounds.run(
+        "return-runs",
+        MILESTONES,
+        tally,
+        one_round,
+        examples=examples(hypothesis_profile, 20),
+        reach_dir=reach.REACH_DIR,
+    )
 
 
 def test_a_return_run_replays_the_same_steps_twice(

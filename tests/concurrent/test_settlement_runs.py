@@ -38,7 +38,7 @@ from datetime import timedelta
 
 import httpx2
 import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler
+from fuzz_check import parallel_run, postgresql_scheduler, rounds
 from hypothesis import Phase, given, settings, strategies
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import has_row, one_value
@@ -620,18 +620,28 @@ def test_settlement_and_the_bank_run_concurrently_with_each_line_booked_once(
 ) -> None:
     tally: Counter[str] = Counter()
 
-    # The seed is the only draw, and nothing shrinks: see test_shipment_runs.py.
-    @settings(
-        max_examples=examples(hypothesis_profile, 20),
-        phases=[Phase.explicit, Phase.reuse, Phase.generate],
-    )
-    @given(seed=strategies.integers(0, 2**32 - 1))
-    def fuzz(seed: int) -> None:
-        ended = asyncio.run(_one_run(seed))
-        reach.record(tally, ended.reached)
+    def one_round(each: rounds.Round) -> None:
+        # The seed is the only draw, and nothing shrinks: see test_shipment_runs.py.
+        @rounds.seeded(each)
+        @settings(
+            max_examples=each.examples,
+            phases=[Phase.explicit, Phase.reuse, Phase.generate],
+        )
+        @given(seed=strategies.integers(0, 2**32 - 1))
+        def fuzz(seed: int) -> None:
+            ended = asyncio.run(_one_run(seed))
+            reach.record(tally, ended.reached)
 
-    fuzz()
-    reach.finish("settlement-runs", MILESTONES, tally)
+        fuzz()
+
+    rounds.run(
+        "settlement-runs",
+        MILESTONES,
+        tally,
+        one_round,
+        examples=examples(hypothesis_profile, 20),
+        reach_dir=reach.REACH_DIR,
+    )
 
 
 def test_a_settlement_run_replays_the_same_steps_twice(

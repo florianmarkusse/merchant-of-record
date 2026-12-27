@@ -28,7 +28,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 
 import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler
+from fuzz_check import parallel_run, postgresql_scheduler, rounds
 from hypothesis import Phase, given, settings, strategies
 from postgresql_kit.connection import transaction
 
@@ -652,19 +652,29 @@ def test_shops_connect_and_are_synced_concurrently_and_end_as_they_are(
 ) -> None:
     tally: Counter[str] = Counter()
 
-    # The seed is the only draw, and nothing shrinks: see
-    # `test_shipment_runs.py`. A failing seed goes into `@example`.
-    @settings(
-        max_examples=examples(hypothesis_profile, 15),
-        phases=[Phase.explicit, Phase.reuse, Phase.generate],
-    )
-    @given(seed=strategies.integers(0, 2**32 - 1))
-    def fuzz(seed: int) -> None:
-        ended = asyncio.run(_one_run(seed))
-        reach.record(tally, ended.reached)
+    def one_round(each: rounds.Round) -> None:
+        # The seed is the only draw, and nothing shrinks: see
+        # `test_shipment_runs.py`. A failing seed goes into `@example`.
+        @rounds.seeded(each)
+        @settings(
+            max_examples=each.examples,
+            phases=[Phase.explicit, Phase.reuse, Phase.generate],
+        )
+        @given(seed=strategies.integers(0, 2**32 - 1))
+        def fuzz(seed: int) -> None:
+            ended = asyncio.run(_one_run(seed))
+            reach.record(tally, ended.reached)
 
-    fuzz()
-    reach.finish("shop-runs", MILESTONES, tally)
+        fuzz()
+
+    rounds.run(
+        "shop-runs",
+        MILESTONES,
+        tally,
+        one_round,
+        examples=examples(hypothesis_profile, 15),
+        reach_dir=reach.REACH_DIR,
+    )
 
 
 def test_a_shop_run_replays_the_same_steps_twice(migrated_test_database: str) -> None:

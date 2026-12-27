@@ -33,7 +33,7 @@ from datetime import timedelta
 
 import httpx2
 import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler
+from fuzz_check import parallel_run, postgresql_scheduler, rounds
 from hypothesis import Phase, given, settings, strategies
 from postgresql_kit.rows import fetch_all, one_value
 
@@ -259,14 +259,20 @@ async def _act(state: _Orders, action: str) -> None:
 # --- the deep start -------------------------------------------------------------
 
 
-async def _start_with_approvals(state: _Orders, http: httpx2.AsyncClient) -> None:
+async def _start_with_approvals(
+    state: _Orders, http: httpx2.AsyncClient, *, focus_needs_person: bool
+) -> None:
     """Before the tasks start: every buyer has paid and approved, with one step
     held back for all of them. In half the runs one order has its invoice
     already: the first of a series makes its row, on whose key the others wait
     as they would on the lock."""
     run = state.run
     rng = state.rng
-    withheld = rng.choice(WITHHELD)
+    withheld = (
+        (ConsumerName.PSP_PAYMENT_CAPTURE, ConsumerName.ORDER_CREATE)
+        if focus_needs_person
+        else rng.choice(WITHHELD)
+    )
     async with await open_ours(run) as conn:
         await run_all_but(run, conn, http, ())
         waiting = await waiting_payments(conn)
@@ -279,7 +285,9 @@ async def _start_with_approvals(state: _Orders, http: httpx2.AsyncClient) -> Non
         # A polled account's look is due only later.
         move_clock(run, timedelta(minutes=1))
         await run_all_but(run, conn, http, withheld)
-    if rng.randrange(3) == 2:
+    if focus_needs_person:
+        state.network.crash_next = "after_answer"
+    elif rng.randrange(3) == 2:
         # The first worker to capture dies: a capture's moment is short.
         state.network.crash_next = rng.choice(("before_send", "after_answer"))
 
@@ -391,14 +399,24 @@ async def _one_run(seed: int) -> OrderRun:
         answered=lambda: answered(run),
     )
     ids = stream(run)
-    guard = rng.choice((DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE))
+    focus_needs_person = rng.randrange(5) == 0
+    guard = (
+        DuplicateGuard.NONE
+        if focus_needs_person
+        else rng.choice((DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE))
+    )
+    capture_mode = (
+        CaptureMode.AUTHORISE_CAPTURE
+        if focus_needs_person
+        else rng.choice(tuple(CaptureMode))
+    )
     try:
         shop = await make_shop(
             TEST_URL,
             wired.control,
             Wiring(
                 status_mode=rng.choice(tuple(StatusMode)),
-                capture_mode=rng.choice(tuple(CaptureMode)),
+                capture_mode=capture_mode,
                 guard=guard,
             ),
             ids,
@@ -418,7 +436,9 @@ async def _one_run(seed: int) -> OrderRun:
             )
             await press_pay(run, quoted)
             state.sessions.append(quoted.session_id)
-        await _start_with_approvals(state, wired.http)
+        await _start_with_approvals(
+            state, wired.http, focus_needs_person=focus_needs_person
+        )
 
         async def every_moment(conn: Connection) -> None:
             await _every_moment(conn, state)
@@ -443,18 +463,28 @@ def test_orders_run_concurrently_with_one_invoice_each_and_no_gap(
 ) -> None:
     tally: Counter[str] = Counter()
 
-    # The seed is the only draw, and nothing shrinks: see test_shipment_runs.py.
-    @settings(
-        max_examples=examples(hypothesis_profile, 20),
-        phases=[Phase.explicit, Phase.reuse, Phase.generate],
-    )
-    @given(seed=strategies.integers(0, 2**32 - 1))
-    def fuzz(seed: int) -> None:
-        ended = asyncio.run(_one_run(seed))
-        reach.record(tally, ended.reached)
+    def one_round(each: rounds.Round) -> None:
+        # The seed is the only draw, and nothing shrinks: see test_shipment_runs.py.
+        @rounds.seeded(each)
+        @settings(
+            max_examples=each.examples,
+            phases=[Phase.explicit, Phase.reuse, Phase.generate],
+        )
+        @given(seed=strategies.integers(0, 2**32 - 1))
+        def fuzz(seed: int) -> None:
+            ended = asyncio.run(_one_run(seed))
+            reach.record(tally, ended.reached)
 
-    fuzz()
-    reach.finish("order-runs", MILESTONES, tally)
+        fuzz()
+
+    rounds.run(
+        "order-runs",
+        MILESTONES,
+        tally,
+        one_round,
+        examples=examples(hypothesis_profile, 20),
+        reach_dir=reach.REACH_DIR,
+    )
 
 
 def test_an_order_run_replays_the_same_steps_twice(
