@@ -16,8 +16,10 @@ and which services carry a return, a merchant sets through the API what happens 
 returned goods, and a person of ours refunds a parcel lost, returned or destroyed (R §8),
 under the shipment fuzzers. Returns are built in `mor.returns`, with the API and the
 buyer's and staff pages (R §8, §9), under a flow machine and concurrent runs of their own
-(R §11). The fake PSP has disputes, and the port reads and answers them (D §5).
-**Next: step 11.** No decision blocks a step. What is still
+(R §11). The fake PSP has disputes, and the port reads and answers them (D §5). Disputes
+are followed in `mor.disputes`: their money, who bears a lost one, their settlement lines,
+and the refunds that wait for them (D §2, §3); a decision starts from tests only.
+**Next: step 12.** No decision blocks a step. What is still
 open in the merchant's contract (`merchant-contract.md` §2) is a talk of its own and
 changes no step here.
 
@@ -31,19 +33,22 @@ other. Both add
 migrations: take the next free number after a rebase on `origin/main`, and look again if
 the push has to rebase, as git sees no conflict between two files with one number.
 
-Known from steps 1 to 10:
+Known from steps 1 to 11:
 
-- Step 11 replaces three stand-ins: `decode_inbox` (`mor.payments.inbound`) keeps every
-  `DisputeEvent` and `DisputeNotice` as a `psp_event_unmatched` row;
-  `book_unmatched_line` (`mor.settlement.store`) makes a dispute's line an `unknown_type`
-  exception; `settlement_line` has no column yet for `SettledLine.provider_dispute_id`.
-  `DisputeEventKind` and `DisputeReason` have no database enum yet.
-- A dispute's reference is its payment's, our attempt id, so a dispute's line names an
-  attempt too: `settle_pending` books every line of an attempt as a capture, and must
-  not meet it.
-- `funds_taken` can come before the notice and after a win, so any event may be the first.
-  An account that is polled hears of a dispute only through `list_disputes`: step 11 asks
-  on a schedule, from the last id it has.
+- `decide_dispute` (`mor.disputes.decisions`) takes the number the person was shown as the
+  next. Step 12's form calls it, and its lines in `vulture_whitelist.py` go then. Its
+  refusals are `NotDecidedReason`, each to be put in words.
+- What disputes add to `tests/test_coverage_ledger.py` stands under `DISPUTES_COME_NEXT`:
+  step 13 gives each a fuzzer, and the constant goes.
+- Step 12 shows what waits for a person and is on no list yet: a return or a cancelled
+  order whose refund a lost dispute left no room for (`taken_by_dispute`; of a partly
+  disputed payment the rest is not refunded either, as units go back whole), and a
+  dispute's settlement line that waits because the PSP never told of its money.
+- A cancelled order's money held for its carrier is released with its last unit, so it
+  stays held where a lost dispute took the payment.
+- The fake pays nothing out while a batch is below zero: a dispute test that settles needs
+  other payments (`other_payments` in `tests/disputes/support.py`).
+- The test market charges no conversion fee; `with_setup` takes a `market` that does.
 - What the bank does at the fake is `POST A/payments/{id}/dispute` and
   `A/disputes/{id}/release`; `tests/payments/test_psp_disputes.py` drives all of it, with
   helpers in `tests/payments/psp_calls.py`. No page of the sandbox sends them yet.
@@ -97,14 +102,12 @@ Known from steps 1 to 10:
   alone reached six of the refunds' milestones in under 1 run in 100.
 - A second capture whose line came before its news keeps the exception
   `not_captured`, and its fee stays in `psp_clearing`.
-- Step 11: `request_refund` holds the attempt's lock where the check for an open
-  dispute goes.
 
 Known from reading the code:
 
 - The conversion fee a capture collects is in `fx_fee_collected` (`FxFeeCollected`), apart
   from our margin. The merchant never bears it on a refund or a lost dispute (R §4, D §3),
-  so steps 2 and 11 take it from there, not from `merchant_payable`. Where we bear the
+  so both take it from there, not from `merchant_payable`. Where we bear the
   loss it stays, as the merchant keeps its price and is paid.
 - `invoice.order_id` is unique, so a credit note is a table of its own.
 
@@ -231,6 +234,8 @@ Tier: heavy — money flow and concurrency with refunds.
 
 D §2 and §3: the aggregate, its entries, settlement lines, no refund while one is
 open, who bears a loss.
+
+Done.
 
 ### 12. Evidence, the pages and the API
 
