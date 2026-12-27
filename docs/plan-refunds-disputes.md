@@ -18,8 +18,9 @@ under the shipment fuzzers. Returns are built in `mor.returns`, with the API and
 buyer's and staff pages (R §8, §9), under a flow machine and concurrent runs of their own
 (R §11). The fake PSP has disputes, and the port reads and answers them (D §5). Disputes
 are followed in `mor.disputes`: their money, who bears a lost one, their settlement lines,
-and the refunds that wait for them (D §2, §3); a decision starts from tests only.
-**Next: step 12.** No decision blocks a step. What is still
+and the refunds that wait for them (D §2, §3). Staff answer and decide on them on their
+pages, and merchants read them and send us text through the API (D §4).
+**Next: step 13**, the last. No decision blocks a step. What is still
 open in the merchant's contract (`merchant-contract.md` §2) is a talk of its own and
 changes no step here.
 
@@ -33,17 +34,20 @@ other. Both add
 migrations: take the next free number after a rebase on `origin/main`, and look again if
 the push has to rebase, as git sees no conflict between two files with one number.
 
-Known from steps 1 to 11:
+Known from steps 1 to 12:
 
-- `decide_dispute` (`mor.disputes.decisions`) takes the number the person was shown as the
-  next. Step 12's form calls it, and its lines in `vulture_whitelist.py` go then. Its
-  refusals are `NotDecidedReason`, each to be put in words.
+- `decide_dispute` (`mor.disputes.decisions`) and `decide_answer` (`mor.disputes.answers`)
+  take the number the person was shown as the next: a fuzzer's person passes it, stale at
+  times.
+- An answer (`dispute_answer`) ends by the PSP's reply and never moves the dispute. What to
+  check of it: one on its way at most, evidence taken once for the inquiry and once for the
+  dispute, and on `none` never sent twice (`sends`). `tests/disputes/test_answers.py` has
+  each guard and fault by hand.
 - What disputes add to `tests/test_coverage_ledger.py` stands under `DISPUTES_COME_NEXT`:
   step 13 gives each a fuzzer, and the constant goes.
-- Step 12 shows what waits for a person and is on no list yet: a return or a cancelled
-  order whose refund a lost dispute left no room for (`taken_by_dispute`; of a partly
-  disputed payment the rest is not refunded either, as units go back whole), and a
-  dispute's settlement line that waits because the PSP never told of its money.
+- What a dispute left undone is on the staff list (`refunds_left_out`, `waiting_lines` in
+  `mor.disputes.review`). Of a partly disputed payment the rest is not refunded either, as
+  units go back whole.
 - A cancelled order's money held for its carrier is released with its last unit, so it
   stays held where a lost dispute took the payment.
 - The fake pays nothing out while a batch is below zero: a dispute test that settles needs
@@ -51,7 +55,7 @@ Known from steps 1 to 11:
 - The test market charges no conversion fee; `with_setup` takes a `market` that does.
 - What the bank does at the fake is `POST A/payments/{id}/dispute` and
   `A/disputes/{id}/release`; `tests/payments/test_psp_disputes.py` drives all of it, with
-  helpers in `tests/payments/psp_calls.py`. No page of the sandbox sends them yet.
+  helpers in `tests/payments/psp_calls.py`. The sandbox page sends them too.
 - The fake refuses a refund while a dispute is open. A refund of ours asked just before
   one opens then ends as a `failed` try, with `disputed`: a person tries it again.
 - Without keys, evidence sent again after a lost answer is refused `already_submitted`,
@@ -242,6 +246,8 @@ Done.
 Tier: standard — the design names them.
 
 D §4, and the staff pages with the decision form.
+
+Done.
 
 ### 13. The dispute fuzzers
 
