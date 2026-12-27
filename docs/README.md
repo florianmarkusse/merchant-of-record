@@ -134,6 +134,8 @@ Slices of their own, placed when needed:
   pages, the dashboard.
 - `design-storefront.md` (being built): the storefront we host for merchants on
   Shopify, Haravan and others, and the apps that feed it.
+- `shopify-listing.md` (a draft): the app's listing at Shopify, the notes for its
+  review, and what stands in the way.
 - `design-logistics.md`: countries, the tax path rule, carriers, returns,
   registrations, launch.
 - `plan-logistics-next.md`: the carrier-sourcing worklist.

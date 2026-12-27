@@ -138,6 +138,7 @@ candidates = [
 # its own.
 entry-points = [
     "scripts/markets.py",
+    "scripts/shop_gateway.py",
     "src/mor/db/migrate.py",
     "src/mor/dev_vendors/migrate.py",
     "src/mor/markets/load.py",
@@ -146,6 +147,7 @@ entry-points = [
     "src/mor/probe/__main__.py",
     "src/mor/seed.py",
     "src/mor/shipments/__main__.py",
+    "src/mor/shops/__main__.py",
     "src/mor/web/serve.py",
     "tests/cluster.py",
     "tests/conftest.py",

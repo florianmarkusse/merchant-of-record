@@ -231,6 +231,9 @@ merchant sees which of these is missing:
   on the body's hash as the other inboxes are: a shop uninstalled twice may send the
   same bytes, and the second must count. Where none is documented (Haravan), a
   repeated webhook only costs one more read, so nothing depends on it.
+- **A change of stock alone** brings `inventory_levels/update` and, about 6 seconds
+  later, `products/update` too (seen on a store, 27-Dec-2026). We take both: the first is
+  sooner, and nothing says that the second always comes.
 - **A stock webhook names only an item**, what a variant's stock is counted of, and not
   the variant (Shopify's `inventory_levels/update`). So a variant keeps its item's id.
   An item we do not know may be in a product that is being read at that moment, from
@@ -382,6 +385,8 @@ delivery and duties included", a button, and a close button.
   the address's, and a shop that is not connected is told to open the app again. The
   platform's module names its script and the origins that may frame us. The page in view
   is `page` in the shell's own address, so a reload and the browser's Back lead to it.
+  The admin adds a session (`id_token`) to the shell's address, good for a minute: a
+  server's log of addresses must leave it out.
 - **A session that ended** is answered with 401 and the header the platform's module
   names, on which its script asks again with a new one.
 - **A form** that did its work leads to a page, whose address says what was done as one of
@@ -406,8 +411,11 @@ delivery and duties included", a button, and a close button.
   26-Dec-2026, Haravan's say nothing of how long its tokens last):
   - `signed_key` (Shopify): our server signs a request with our own key and gets a
     token of an hour for any shop that has the app installed. No secret per shop is kept
-    for longer than that. The one key opens what merchants approved in every connected
-    shop, so it is kept as below and revoked at Shopify if it leaks.
+    for longer than that. Until the app has public distribution it works only for stores
+    of our own organization, and a token lasts a day. We make the key ourselves
+    (`python -m mor.shops`), so its private half is only ever in our database, sealed.
+    The one key opens what merchants approved in every connected shop, so it is kept as
+    below and revoked at Shopify if it leaks.
   - `refresh_token` (Haravan): the merchant's session gives the first token and a
     refresh token, which is replaced on every use.
 - **Tokens are secrets**: encrypted (AES-256-GCM) and bound to their row, with a

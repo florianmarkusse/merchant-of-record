@@ -1,0 +1,28 @@
+# Our app at Shopify (docs/design-storefront.md §9). Its addresses hold the id of our row
+# in `shop_app`: `python -m mor.shops show` prints them. The host here is made up, as we
+# have no public server yet; deploy a copy that names the real one.
+client_id = "5c79ecac8cf96dc330036061ddf1645c"
+name = "BorderTabby"
+application_url = "https://app.example/shops/00000000-0000-0000-0000-000000000000"
+embedded = true
+
+[access_scopes]
+scopes = "read_products,read_inventory,read_locales"
+
+[auth]
+redirect_urls = []
+
+[webhooks]
+api_version = "2026-10" # as `mor.shops.shopify.API_VERSION`
+
+[[webhooks.subscriptions]]
+topics = [
+  "app/uninstalled",
+  "products/create",
+  "products/update",
+  "products/delete",
+  "inventory_levels/update",
+  "inventory_items/update",
+]
+compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+uri = "https://app.example/webhooks/shop/00000000-0000-0000-0000-000000000000"

@@ -179,6 +179,10 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "shipments/__main__.py::rule_run": (
             "the command's loop over run_rule, which the shipment fuzzers run"
         ),
+        "shops/__main__.py::_main": (
+            "CLI that registers our app at a platform: one row under a unique name,"
+            " which sends no fact"
+        ),
         "web/api.py::create_checkout_session": HTTP_DELEGATES,
         "web/api.py::cancel_order": HTTP_DELEGATES,
         "web/api.py::create_refund": HTTP_DELEGATES,

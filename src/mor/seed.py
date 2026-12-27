@@ -51,8 +51,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import httpx2
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import has_row
 
@@ -140,6 +138,7 @@ from mor.psp.port import (
 from mor.settlement.fetch import start_settlement_reading
 from mor.shops.apps import NewApp, app_named, create_app, read_app
 from mor.shops.records import ShopApp, ShopPlatform, SigningKey, TokenMode
+from mor.shops.signing_keys import new_signing_key, public_pem
 from mor.shops.store import link_shop, linked_merchant
 
 
@@ -541,29 +540,6 @@ SHOP_FLAVOURS = (
     ("strict", TokenMode.REFRESH_TOKEN),
 )
 SANDBOX_SHOP = ShopDomain("sandbox-shop.example")
-RSA_BITS = 2048
-
-
-def new_signing_key() -> SigningKey:
-    """A key pair of our own, as made once per platform for real."""
-    private = rsa.generate_private_key(public_exponent=65537, key_size=RSA_BITS)
-    pem = private.private_bytes(
-        serialization.Encoding.PEM,
-        serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption(),
-    )
-    return SigningKey(ShopSigningKeyId("sandbox-key"), pem.decode())
-
-
-def public_pem(key: SigningKey) -> str:
-    """What the platform is given of it."""
-    private = serialization.load_pem_private_key(
-        key.private_pem.encode(), password=None
-    )
-    pem = private.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
-    return pem.decode()
 
 
 async def seed_shop_apps(
@@ -586,7 +562,7 @@ async def seed_shop_apps(
             signing_key: SigningKey | None = None
             match token_mode:
                 case TokenMode.SIGNED_KEY:
-                    signing_key = new_signing_key()
+                    signing_key = new_signing_key(ShopSigningKeyId("sandbox-key"))
                 case TokenMode.REFRESH_TOKEN:
                     pass
             app_id = await create_app(

@@ -26,7 +26,6 @@ from mor.ids import (
 from mor.merchants.store import create_merchant
 from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
-from mor.seed import public_pem
 from mor.shops.apps import NewApp, create_app, read_app
 from mor.shops.comparing import RunStarted, ask_for_run
 from mor.shops.records import (
@@ -37,6 +36,7 @@ from mor.shops.records import (
     SigningKey,
     TokenMode,
 )
+from mor.shops.signing_keys import public_pem
 from mor.shops.store import (
     Linked,
     ShopHasMerchant,

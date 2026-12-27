@@ -43,6 +43,11 @@ runs happen (`design-architecture.md` §6).
     backup with its key beside it is as good as unencrypted, and without the key every
     merchant has to open our app in its shop again, and our apps' own secrets are
     entered anew.
+- Shopify reaches the laptop only through a tunnel, opened with the owner's yes and closed
+  after: `cloudflared tunnel --url http://127.0.0.1:8750` before
+  `scripts/shop_gateway.py`, which shows only our app's pages, the webhooks and their
+  files. Its address is new each time, so a copy of `extensions/shopify/shopify.app.toml`
+  with that address and the app's id is deployed first (`shopify app deploy`).
 - Two processes, as in prod: the server and `python -m
   mor.messaging.worker`. On the laptop they run as systemd user units.
 - Outside prod both restart when a `.py` file under `src/` changes:

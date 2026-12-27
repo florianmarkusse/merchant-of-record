@@ -97,9 +97,11 @@ APP_BRIDGE = "https://cdn.shopify.com/shopifycloud/app-bridge.js"
 ASSERTION_LASTS = timedelta(minutes=4)  # five at most
 ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 CLOCKS_DIFFER = timedelta(seconds=10)  # a session lasts a minute
-# A query may cost 1,000 points at most, by what it asks for and not what it gets.
-VARIANTS_ALONE = 100
-PRODUCTS_PER_PAGE = 5
+# A query may cost 1,000 points at most, by what it asks for and not what it gets. Asked
+# of a real store on 27-Dec-2026: 164 for a page of the comparison, 49 for a product
+# alone, so all pages of the biggest product (441) fit in the 2,000 a shop has.
+VARIANTS_ALONE = 250
+PRODUCTS_PER_PAGE = 20
 VARIANTS_LISTED = 25
 MOST_VARIANT_PAGES = 50  # a product has 2,048 variants at most
 PRODUCT_TOPICS = ("products/create", "products/update", "products/delete")
@@ -258,9 +260,14 @@ async def ask_access(
         "client_assertion": assertion,
         "client_assertion_type": ASSERTION_TYPE,
     }
-    response = await answer_to(
-        http, app, http.build_request("POST", _token_url(shop_domain), data=form)
+    # Asked for in JSON, or a refusal comes as a page for people.
+    asked = http.build_request(
+        "POST",
+        _token_url(shop_domain),
+        data=form,
+        headers={"Accept": "application/json"},
     )
+    response = await answer_to(http, app, asked)
     if not isinstance(response, httpx2.Response):
         return response
     answer = object_of(response.content)

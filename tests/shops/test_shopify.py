@@ -38,7 +38,6 @@ from mor.ids import (
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
-from mor.seed import public_pem
 from mor.shops import reading, registry, shopify
 from mor.shops.port import (
     AccessGranted,
@@ -60,6 +59,7 @@ from mor.shops.port import (
     Uninstalled,
 )
 from mor.shops.records import OpenedShop, ShopApp, ShopPlatform, TokenMode
+from mor.shops.signing_keys import public_pem
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 from tests.shops.signing_key import made_up_key
 from tests.shops.test_reading_properties import JSON
@@ -196,6 +196,18 @@ def test_only_a_shop_without_our_app_refuses_a_token(status: int) -> None:
     assert isinstance(
         _ask_access(lambda _: httpx2.Response(status, text="<html>")), UndecodableBody
     )
+
+
+def test_a_shop_that_removed_our_app_is_told_apart() -> None:
+    """As a real store answers (seen 27-Dec-2026): in HTML unless JSON is asked for."""
+
+    def answers(request: httpx2.Request) -> httpx2.Response:
+        if request.headers.get("accept") != "application/json":
+            page = "<title>400 - Oauth error app_not_installed</title>"
+            return httpx2.Response(400, html=page)
+        return httpx2.Response(400, json={"error": "app_not_installed"})
+
+    assert isinstance(_ask_access(answers), AccessRefused)
 
 
 # --- how a query ends ----------------------------------------------------------------
