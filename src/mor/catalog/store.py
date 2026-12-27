@@ -131,8 +131,8 @@ async def lock_product(conn: Connection, product_id: ProductId) -> bool:
     stands still. After the merchant's lock, where a step takes both. False if there
     is no such product.
 
-    `FOR NO KEY UPDATE`: an insert that names the product need not wait, as no
-    product is ever deleted."""
+    `FOR NO KEY UPDATE`: an insert that names the product need not wait. Only its shop's
+    deletion deletes it, which takes `FOR UPDATE` (`mor.catalog.forgetting`)."""
     return await has_row(
         conn,
         "SELECT 1 FROM product WHERE id = %(product)s FOR NO KEY UPDATE",
@@ -252,13 +252,15 @@ async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product
         )
     found: list[Product] = []
     for product in products:
+        if product.id not in texts:
+            continue  # its shop was deleted between these reads
         found.append(
             Product(
                 id=product.id,
                 merchant_id=merchant_id,
                 details=ProductDetails(
                     state=product.state,
-                    texts=tuple(texts.get(product.id, [])),
+                    texts=tuple(texts[product.id]),
                     product_type=product.product_type,
                     material=product.material,
                     origin_country=product.origin_country,

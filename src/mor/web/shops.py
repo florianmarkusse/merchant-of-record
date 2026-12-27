@@ -8,7 +8,9 @@ never cross. Nothing is lost if it dies in between: the merchant opens the app a
 
 It asks at every opening, also while the shop is connected: the shop may have removed
 our app and installed it again since, and what we hold would then be refused, though the
-merchant had just been here."""
+merchant had just been here. If the shop asked for its data to be deleted meanwhile, the
+token may be from before it removed our app: a shop that is not connected stays so, and
+opening again asks again."""
 
 import random
 import uuid
@@ -29,7 +31,7 @@ from mor.merchants.records import DEFAULT_DAILY_VENDOR_ASKS
 from mor.merchants.store import create_merchant
 from mor.public_ids import merchant_public_id
 from mor.shops import registry
-from mor.shops.apps import read_app
+from mor.shops.apps import lock_app, read_app
 from mor.shops.port import (
     AccessGranted,
     AccessRefused,
@@ -39,6 +41,7 @@ from mor.shops.port import (
     ShopProfile,
 )
 from mor.shops.records import ConnectionState, OpenedShop, ShopApp, TokenMode
+from mor.shops.redactions import redacted_since, redactions_asked
 from mor.shops.store import (
     ShopStanding,
     connect_shop,
@@ -159,6 +162,7 @@ async def _open_first(
     one under the shop's name, whose KYB is still to come. Under the shop's
     `opening_lock`, which a link takes too."""
     shop_domain = opened.shop_domain
+    redactions = await redactions_asked(conn, app.id, shop_domain)
     granted = await registry.ask_access(
         http, settings.environment, app, shop_domain, asked
     )
@@ -184,6 +188,9 @@ async def _open_first(
                 profile = read
     actor = _actor(opened)
     async with transaction(conn):
+        await lock_app(conn, app.id)
+        if await redacted_since(conn, app.id, shop_domain, redactions):
+            return _not_opened(503, NO_ANSWER)
         if profile is not None:
             seller = await create_merchant(
                 conn,
@@ -223,6 +230,7 @@ async def _open_again(
     rng: random.Random,
 ) -> Response:
     """Under the connection's lock too, so what is written is the newest answer."""
+    redactions = await redactions_asked(conn, app.id, opened.shop_domain)
     granted = await registry.ask_access(
         http, settings.environment, app, opened.shop_domain, asked
     )
@@ -239,7 +247,20 @@ async def _open_again(
             pass
     async with transaction(conn):
         connection = await lock_connection(conn, settings.secret_keys, standing.id)
+        match connection.state:
+            case ConnectionState.UNINSTALLED:
+                if await redacted_since(conn, app.id, opened.shop_domain, redactions):
+                    return _not_opened(503, NO_ANSWER)
+            case ConnectionState.CONNECTED | ConnectionState.NEEDS_RECONNECT:
+                pass  # doubted by the redaction, if there is one
         await store_access(
-            conn, settings.secret_keys, connection, granted, _actor(opened), now, rng
+            conn,
+            settings.secret_keys,
+            connection,
+            granted,
+            redactions,
+            _actor(opened),
+            now,
+            rng,
         )
     return _opened(standing.merchant_id)

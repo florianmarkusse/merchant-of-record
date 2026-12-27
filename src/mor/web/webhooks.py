@@ -112,7 +112,8 @@ async def shop_webhook(
     rng: random.Random,
 ) -> Response:
     """A shop platform's webhook (docs/design-storefront.md §5): verify, store raw,
-    200. One address for all the shops of our app there; a header names the shop."""
+    200. One address for all the shops of our app there; a header names the shop. What
+    one says of a shop's customer is not kept, as we hold nothing of them (§9)."""
     try:
         app_id = ShopAppId(uuid.UUID(request.path_params["app_id"]))
     except ValueError:
@@ -139,8 +140,10 @@ async def shop_webhook(
             if delivery == "":
                 return Response(status_code=400)
             delivery_id = ShopDeliveryId(delivery)
+        about_customers = mor.shops.registry.is_about_customers(app, ShopTopic(topic))
+        kept = None if about_customers else body
         await mor.shops.inbound.store_inbox(
-            conn, app_id, delivery_id, shop_domain, ShopTopic(topic), body, now, rng
+            conn, app_id, delivery_id, shop_domain, ShopTopic(topic), kept, now, rng
         )
     # Stored now or before: either way the platform may stop sending it.
     return Response(status_code=200)

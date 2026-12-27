@@ -58,14 +58,18 @@ live in `extensions/<platform>/` and hold only the wrapper.
 shop_app            id, platform, kind, name, address, how it gets tokens, client id,
                     client secret and signing key (encrypted)
 shop_connection     id, app_id, merchant_id, shop_domain, state, the tokens in force
-                    (encrypted), their number and when they end, connected_at
+                    (encrypted), their number and when they end, connected_at,
+                    forgotten_at (when its data was deleted; empty once it connects)
                     UNIQUE (app_id, shop_domain)
 shop_connection_change
                     connection_id, number, state, who and when; append-only
 shop_link           app_id, shop_domain, number, merchant_id: whose shop it is, set by
                     staff before it installs
-shop_inbox          app_id, delivery_id, shop_domain, topic, raw body
+shop_inbox          app_id, delivery_id, shop_domain, topic, raw body (empty: about
+                    a customer, or its shop was deleted)
                     UNIQUE (app_id, delivery_id)
+shop_redaction      inbox_id (the webhook that asked), app_id, shop_domain, asked_at,
+                    ended (deleted, still_installed), ended_at
 shop_notice_unmatched
                     a notice for a shop that is no connection yet
 shop_product        id, connection_id, platform_product_id, a digest of what was read
@@ -393,17 +397,37 @@ delivery and duties included", a button, and a close button.
   stays**, as we may have to name it years later (merchant contract, term 33). So a
   checkout line of a storefront keeps its `maker_id`, which the product no longer tells.
   A merchant that comes back enters the rest again.
-- **How it is deleted.** The webhook becomes a `shop_redaction` row (connection, the
-  inbox row that asked, when asked, how and when it ended) with its fact.
-  - The shop is uninstalled: all goes in one transaction, under the connection's row
-    lock, which whoever connects the shop again takes too.
-  - We think it connected: it is doubted first (above). Refused, the shop is uninstalled,
-    and that change comes with a fact which runs the same step, so whichever commits
-    second sees both (`design-messaging.md` §7). Granted, the shop has our app: the
-    redaction ends without deleting, so an old one cannot act on a later uninstall.
+- **The codes of its SKUs.** A code that the shop's products decided goes with them,
+  unless a checkout line names it: that one stays, without the decision, and holds no
+  longer. An older code of the SKU does not hold again either. A code set for a SKU by
+  itself is not the shop's and stays, and a SKU that a product of another shop carries
+  gets that product's code.
+- **What stays of the shop** is that it was here: its connection with every change, the
+  counts of its comparisons, and each webhook's topic and delivery id. None of it tells
+  what the shop sold.
+- **How it is deleted.** The webhook becomes a `shop_redaction` row with its fact. It names
+  our app and the shop's address, as a shop that never connected asks too.
+  - The shop is uninstalled: all goes in one transaction (`mor.shops.forgetting`), under
+    the connection's row lock, then the merchant's, which whoever connects the shop
+    again or writes something of it takes too.
+  - We think it connected, or waiting for its merchant: it is doubted first (above).
+    Refused, the shop is uninstalled, and that change comes with a fact which runs the
+    same step, so whichever commits second sees both (`design-messaging.md` §7). Granted,
+    the shop has our app: the redaction ends without deleting, so an old one cannot act
+    on a later uninstall. With no token left to ask with, the shop counts as uninstalled:
+    it asked, and one that has our app is read anew when its merchant opens it.
+  - **A token asked for before the shop asked proves nothing**, as it may be from before
+    the app was removed. Whoever asks for one counts the shop's redactions first, and
+    looks again under the lock. If one came meanwhile, a shop we hold for uninstalled, or
+    do not know, is not connected (503, and opening again asks again). For another the
+    token is kept, since the one before it may be used up, and the redaction stays open
+    for its own doubt to settle.
   - The append-only tables let a row go only while its shop is uninstalled and has a
     redaction not ended. The database checks that by itself, with no switch to set.
-  - A shop that never connected left only the bodies of its webhooks: those go.
+  - A shop that never connected left only the bodies of its webhooks: those go, under
+    our app's row lock, which its first connection takes too.
+  - What comes later brings nothing back. A read or a comparison under way when the shop
+    is deleted ends without writing, and a late webhook loses its body as it is read.
 - **The two webhooks about customers** (`customers/data_request`, `customers/redact`) may
   carry an email address and a phone number. We hold no data of the shop's customers, so
   one is checked, answered with 200, and kept as its topic and delivery id without its
@@ -427,7 +451,11 @@ The fuzzers' invariants, after draining with faults off:
 - no label exists for an order the shop refused;
 - the shop's stock is never taken twice for one order of ours;
 - nothing unsellable was ever in a session;
-- after an uninstall, no payment starts.
+- after an uninstall, no payment starts;
+- nothing is left of a deleted shop but what §9 keeps, and one that asked is deleted
+  unless it installed the app since;
+- nothing is deleted of a connected shop, and what its merchant entered stays while one
+  of its shops does.
 
 ## 11. Order of the work
 

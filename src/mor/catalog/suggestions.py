@@ -59,7 +59,7 @@ async def suggest_merchant_code(
     """What the merchant's own code says now, as a new row only when it says
     something else than before. The next number is taken under the product's lock."""
     known = await lock_product(conn, product.id)
-    assert known, "the caller read the product, and one is never removed"
+    assert known, "the caller made it, or holds its lock"
     source = SuggestionSource.MERCHANT_CODE
     hs_code = code_the_merchant_gives(product)
     last = await fetch_one(

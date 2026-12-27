@@ -27,6 +27,10 @@ What the merchant and its shop do, called by the seed, the tests and a person:
     POST S/open                 {"person"}: 200 {"session_token"}: the merchant opens
                                 our app; 409 when it is not installed
     POST S/uninstall            {"push"?}: every token given is refused from now on
+    POST S/redact               {"push"?}: "shop/redact", which a real platform sends 48
+                                hours after an uninstall; 409 while it is installed
+    POST S/customers            {"about", "email", "phone", "push"?}: a webhook that
+                                names a customer; 409 when it is not installed
     POST S/products             {"product", ..., "variants", "push"?}: a new product, or
                                 the next version of one
     POST S/products/{product}/delete  {"push"?}
@@ -103,6 +107,19 @@ class OpenBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 class UninstallBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    push: PushHow = "once"
+
+
+class RedactBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    push: PushHow = "once"
+
+
+class CustomerBody(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
+    about: Literal["customers/data_request", "customers/redact"]
+    email: str
+    phone: str
     push: PushHow = "once"
 
 
@@ -196,6 +213,12 @@ class ShopNews(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """A webhook's body: thin, so what changed is read from the API."""
 
     shop: str
+
+
+class CustomerNews(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    shop: str
+    email: str
+    phone: str
 
 
 class ProductNews(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -551,6 +574,55 @@ async def handle_uninstall(
                 {"flavour": at.flavour, "app": at.app, "shop": at.shop},
             )
             webhook = await _hold(conn, at, "app/uninstalled", ShopNews(at.shop))
+        await _push(conn, app, webhook, asked.push, outgoing)
+    return Response(status_code=204)
+
+
+async def handle_redact(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    try:
+        asked = msgspec.json.decode(await request.body() or b"{}", type=RedactBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            app = await _read_app(conn, at.flavour, at.app)
+            shop = await _lock_shop(conn, at)
+            if app is None or shop is None or shop.installed:
+                return _error(409, "not_uninstalled")
+            webhook = await _hold(conn, at, "shop/redact", ShopNews(at.shop))
+        await _push(conn, app, webhook, asked.push, outgoing)
+    return Response(status_code=204)
+
+
+async def handle_customers(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    try:
+        asked = msgspec.json.decode(await request.body(), type=CustomerBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            app = await _read_app(conn, at.flavour, at.app)
+            shop = await _lock_shop(conn, at)
+            if app is None or shop is None or not shop.installed:
+                return _error(409, "not_installed")
+            news = CustomerNews(at.shop, asked.email, asked.phone)
+            webhook = await _hold(conn, at, asked.about, news)
         await _push(conn, app, webhook, asked.push, outgoing)
     return Response(status_code=204)
 
@@ -1211,6 +1283,12 @@ def make_app(
     async def uninstall(request: Request) -> Response:
         return await handle_uninstall(request, database_url, open_connection, outgoing)
 
+    async def redact(request: Request) -> Response:
+        return await handle_redact(request, database_url, open_connection, outgoing)
+
+    async def customers(request: Request) -> Response:
+        return await handle_customers(request, database_url, open_connection, outgoing)
+
     async def release(request: Request) -> Response:
         return await handle_release(request, database_url, open_connection, outgoing)
 
@@ -1251,6 +1329,8 @@ def make_app(
             Route(f"{at}/install", install, methods=["POST"]),
             Route(f"{at}/open", open_app, methods=["POST"]),
             Route(f"{at}/uninstall", uninstall, methods=["POST"]),
+            Route(f"{at}/redact", redact, methods=["POST"]),
+            Route(f"{at}/customers", customers, methods=["POST"]),
             Route(f"{at}/products", put_product, methods=["POST"]),
             Route(f"{at}/products", products, methods=["GET"]),
             Route(f"{at}/products/{{product}}", products, methods=["GET"]),

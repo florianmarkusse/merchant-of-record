@@ -3,13 +3,14 @@ against mor_test, the fake platform and the worker.
 
 The run draws in which of its three ways the platform gives tokens, and starts deep:
 two shops, some with our app and some opened already. Actions: a shop installs or
-removes our app, its webhook sent once, twice, badly signed or held back; the merchant
+removes our app and asks for its data to be deleted, its webhook sent once, twice, badly
+signed or held back; the merchant
 opens the app, with a session that is fresh, sent twice, too old, or from before the
 app was removed; staff link a shop; a call fails, loses its answer or is refused;
 webhooks come late, the newest first; run a delivery, crash a renewal or a local step,
 let one meet its fact again, or let an opening die; the clock moves, now and then to
 the next renewal. While a call waits for its answer, the worker runs, or the shop
-removes our app or installs it anew.
+removes our app, asks for its deletion too, or installs the app anew.
 
 A model beside it holds which shops have our app and whose each is. After every
 action: a connection is lost, or holds a token the shop would refuse, only after the
@@ -17,7 +18,8 @@ shop removed our app or a last-use token's answer was lost; an opening answers w
 happened; each token has its renewal waiting; each shop has its one merchant for good.
 Once the worker is done, a shop that told us it removed our app is uninstalled. After
 draining with faults off: every other shop is connected once its merchant opens the
-app, stays so, and takes the token we hold.
+app, stays so, and takes the token we hold. Of a shop we deleted nothing is left; one
+that asked and did not install our app since is deleted, and no other.
 """
 
 import asyncio
@@ -51,7 +53,7 @@ from mor.messaging.delivery import Candidate
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import drain_once, find_candidates, run_one
 from mor.public_ids import merchant_public_id
-from mor.shops.records import LockedConnection
+from mor.shops.records import LockedConnection, RedactionEnd
 from mor.shops.store import Linked, ShopHasMerchant
 from tests.budget import Profile, examples
 from tests.flow import reach
@@ -68,6 +70,14 @@ from tests.flow.connecting_checks import (
     token_is_of_this_install,
     unhandled_but_renewals,
     webhooks_waiting,
+)
+from tests.flow.forgetting_checks import (
+    check_forgotten,
+    check_redactions,
+    ends_of_this_install,
+    is_forgotten,
+    note_redaction,
+    redactions_read,
 )
 from tests.flow.payment_checks import (
     StoredDelivery,
@@ -89,6 +99,7 @@ from tests.helpers import (
 from tests.run_clock import RUN_START, check_moments
 from tests.shops.support import (
     Shops,
+    ask_redaction,
     fault,
     install,
     link,
@@ -121,7 +132,12 @@ SESSIONS: tuple[Session, ...] = (
 )
 # What happens between the platform's answer to a call and our code.
 type Meanwhile = Literal[
-    "nothing", "the worker runs", "removed", "removed quietly", "installed anew"
+    "nothing",
+    "the worker runs",
+    "removed",
+    "removed quietly",
+    "removed for good",
+    "installed anew",
 ]
 MEANWHILES: tuple[Meanwhile, ...] = (
     "nothing",
@@ -129,9 +145,14 @@ MEANWHILES: tuple[Meanwhile, ...] = (
     "the worker runs",
     "removed",
     "removed quietly",
+    "removed for good",
     "installed anew",
 )
-LOCAL_STEPS = (ConsumerName.SHOP_INBOX_DECODE, ConsumerName.SHOP_NOTICE_MATCH)
+LOCAL_STEPS = (
+    ConsumerName.SHOP_INBOX_DECODE,
+    ConsumerName.SHOP_NOTICE_MATCH,
+    ConsumerName.SHOP_REDACT,
+)
 MILESTONES = (
     "shop_notice_unmatched",
     "shop_access_doubted",
@@ -158,6 +179,14 @@ MILESTONES = (
     "crash in shop_notice_match",
     "met again: shop_inbox_decode",
     "met again: shop_notice_match",
+    "a shop deleted",
+    "a shop deleted that never connected",
+    "asked long ago, and still installed",
+    "a deleted shop connected again",
+    "asked for its deletion during a call",
+    "a token of before the deletion refused",
+    "crash in shop_redact",
+    "met again: shop_redact",
 )
 TALLY: Counter[str] = Counter()
 
@@ -211,6 +240,7 @@ class ConnectingFlow(RuleBasedStateMachine):
         self.timeouts_scripted = 0
         self.crashes_after_answer = 0
         self.losses_seen = 0
+        self.install_asked: dict[str, int] = {}  # `check_redactions`
         self.met: set[str] = set()
 
     def run[T](self, step: Coroutine[object, object, T]) -> T:
@@ -272,6 +302,38 @@ class ConnectingFlow(RuleBasedStateMachine):
     def a_shop_removes_our_app(self, shop: ShopDomain, push: Push) -> None:
         if self.shops[shop].installed:
             self.run(self._uninstall(shop, push))
+
+    @rule(shop=strategies.sampled_from(SHOPS), push=strategies.sampled_from(PUSHES))
+    def a_shop_asks_for_its_deletion(self, shop: ShopDomain, push: Push) -> None:
+        """Which only one without our app does."""
+        if self.shops[shop].removals > 0 and not self.shops[shop].installed:
+            self.run(self._redact(shop, push))
+
+    @precondition(lambda self: self._installed() != [])
+    @rule(data=strategies.data(), push=strategies.sampled_from(PUSHES))
+    def a_shop_leaves_for_good(self, data: strategies.DataObject, push: Push) -> None:
+        shop = data.draw(strategies.sampled_from(self._installed()))
+
+        async def step() -> None:
+            await self._uninstall(shop, push)
+            await self._redact(shop, "once")
+
+        self.run(step())
+
+    @rule(shop=strategies.sampled_from(SHOPS))
+    def a_shop_comes_back_before_its_ask_arrives(self, shop: ShopDomain) -> None:
+        """Walked whole: a token says that the shop has our app, and it is kept."""
+
+        async def step() -> None:
+            await self._install(shop)
+            await self._uninstall(shop, "once")
+            await self._redact(shop, "held")
+            await self._install(shop)
+            await self._open(shop, await session_token(self.world, shop))
+            await self._release()
+            await self._catch_up()
+
+        self.run(step())
 
     @precondition(lambda self: self._installed() != [])
     @rule(
@@ -447,6 +509,8 @@ class ConnectingFlow(RuleBasedStateMachine):
 
     async def _check_now(self) -> None:
         await check_connections(self.worker)
+        await check_forgotten(self.worker)
+        await check_redactions(self.worker, self.install_asked, all_ended=False)
         assert await merchant_ids(self.worker) == self.merchants
         losses = await self._losses()
         lost = self.flavour == "strict" and losses > self.losses_seen
@@ -492,12 +556,30 @@ class ConnectingFlow(RuleBasedStateMachine):
         uninstalled, not only waiting for its merchant."""
         if await unhandled_but_renewals(self.worker) > 0:
             return  # a call is tried again later
+        await check_redactions(self.worker, self.install_asked, all_ended=True)
+        for shop in SHOPS:
+            await self._check_deleted(shop)
         for connection in await connections(self.worker):
             shop = connection.shop_domain
             if self.shops[shop].installed:
                 continue
             if await last_uninstall_was_told(self.worker, shop):
                 assert connection.state == UNINSTALLED, connection
+
+    async def _check_deleted(self, shop: ShopDomain) -> None:
+        """One that told us to and has not installed our app since."""
+        if self.shops[shop].installed:
+            return
+        ends = await ends_of_this_install(self.worker, self.install_asked, shop)
+        if ends == []:
+            return
+        assert set(ends) == {RedactionEnd.DELETED}, (shop, ends)
+        connection = await self._connection(shop)
+        if connection is None:
+            self.met.add("a shop deleted that never connected")
+        else:
+            assert await is_forgotten(self.worker, connection.id), connection
+            self.met.add("a shop deleted")
 
     # --- helpers ---------------------------------------------------------
 
@@ -519,6 +601,10 @@ class ConnectingFlow(RuleBasedStateMachine):
         model.may_refuse = True
         model.may_be_stale = True
         await uninstall(self.world, push, shop)
+
+    async def _redact(self, shop: ShopDomain, push: Push) -> None:
+        await ask_redaction(self.world, push, shop)
+        await note_redaction(self.worker, self.install_asked, shop)
 
     async def _link(self, shop: ShopDomain) -> None:
         model = self.shops[shop]
@@ -596,10 +682,14 @@ class ConnectingFlow(RuleBasedStateMachine):
         model = self.shops[shop]
         had_app, removals = model.installed, model.removals
         failures = await self._failures()
+        read = await redactions_read(self.worker, shop)
         before = await self._connection(shop)
+        deleted = before is not None and await is_forgotten(self.worker, before.id)
         answer = await open_with(self.world, token)
         after = await self._connection(shop)
         failed = await self._failures() > failures
+        # Asked while we wait for a token, or long ago and read only then.
+        redacted = await redactions_read(self.worker, shop) > read
         match answer.status_code:
             case 200:
                 assert after is not None
@@ -607,6 +697,8 @@ class ConnectingFlow(RuleBasedStateMachine):
                 if model.owner is None and not model.installed:
                     self.met.add("connected though removed meanwhile")
                 self._check_owner(model, answer, after)
+                if deleted:
+                    self.met.add("a deleted shop connected again")
                 if before is not None and after.access_number == before.access_number:
                     assert failed, "no token was asked for"
                     self.met.add("opened on what we hold")
@@ -617,8 +709,10 @@ class ConnectingFlow(RuleBasedStateMachine):
                 self.met.add("not opened: not_installed")
             case 503:
                 assert answer.json() == {"error": "no_answer"}
-                assert failed, "the platform did answer"
+                assert failed or redacted, "the platform did answer"
                 assert after is None or after.state != CONNECTED, after
+                if redacted and not failed:
+                    self.met.add("a token of before the deletion refused")
                 self.met.add("not opened: no_answer")
             case _:
                 raise AssertionError((answer.status_code, answer.text))
@@ -661,6 +755,11 @@ class ConnectingFlow(RuleBasedStateMachine):
                 if installed:
                     await self._uninstall(during.shop, "held")
                     self.met.add(f"removed during {during.call}")
+            case "removed for good":
+                if installed:
+                    await self._uninstall(during.shop, "once")
+                    await self._redact(during.shop, "once")
+                    self.met.add("asked for its deletion during a call")
             case "installed anew":
                 if installed:
                     await self._uninstall(during.shop, "once")
@@ -747,6 +846,9 @@ class ConnectingFlow(RuleBasedStateMachine):
                 reached.add("uninstalled")
             if states.count(CONNECTED) > 1:
                 reached.add("connected again")
+        ends = await check_redactions(self.worker, self.install_asked, all_ended=True)
+        if RedactionEnd.STILL_INSTALLED in ends:
+            reached.add("asked long ago, and still installed")
         return reached & set(MILESTONES)
 
     # --- the drain -------------------------------------------------------

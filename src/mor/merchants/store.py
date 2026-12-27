@@ -135,6 +135,17 @@ async def lock_merchant(conn: Connection, merchant_id: MerchantId) -> bool:
     )
 
 
+async def share_merchant(conn: Connection, merchant_id: MerchantId) -> None:
+    """Keeps `lock_merchant` waiting to the end of the transaction, so that a code of
+    the merchant's that a line is to name is not deleted meanwhile."""
+    known = await has_row(
+        conn,
+        "SELECT 1 FROM merchant WHERE id = %(merchant)s FOR SHARE",
+        {"merchant": merchant_id},
+    )
+    assert known, "the caller read the merchant, and one is never removed"
+
+
 async def set_kyb_state(
     conn: Connection,
     merchant_id: MerchantId,

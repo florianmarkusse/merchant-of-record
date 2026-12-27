@@ -55,7 +55,7 @@ from mor.shops import registry
 from mor.shops.apps import read_app
 from mor.shops.port import AccessRefused, CatalogPage, PageResult, RateLimited
 from mor.shops.records import CatalogRunState, ConnectionState, ShopApp
-from mor.shops.store import lock_connection
+from mor.shops.store import lock_connection, lock_state, share_state
 from mor.shops.syncing import (
     digest_of,
     doubt_product,
@@ -94,24 +94,6 @@ class NotConnected:
     """Nothing is read of a shop we hold no token for."""
 
 
-async def _lock_state(
-    conn: Connection, connection_id: ShopConnectionId
-) -> ConnectionState:
-    """The connection's row lock, without its tokens: it numbers the runs."""
-    found = await one_row(
-        conn,
-        "SELECT state FROM shop_connection WHERE id = %(connection)s FOR UPDATE",
-        {"connection": connection_id},
-        _StateRow,
-    )
-    return found.state
-
-
-@dataclass(frozen=True)
-class _StateRow:
-    state: ConnectionState
-
-
 async def _newest_number(conn: Connection, connection_id: ShopConnectionId) -> int:
     return await one_value(
         conn,
@@ -131,7 +113,8 @@ async def _start(
     now: datetime,
     rng: random.Random,
 ) -> RunStarted:
-    """Under the connection's row lock. One that runs already is replaced."""
+    """Under the connection's row lock, which numbers the runs. One that is
+    under way is replaced."""
     await conn.execute(
         """
         UPDATE catalog_run SET state = %(replaced)s, ended_at = %(now)s
@@ -176,7 +159,7 @@ async def start_wanted_run(
 ) -> ConsumerOutcome:
     """Consumer `catalog_run_start`."""
     connection_id = fact.shop_connection_id
-    if await _lock_state(conn, connection_id) != ConnectionState.CONNECTED:
+    if await lock_state(conn, connection_id) != ConnectionState.CONNECTED:
         return Stale()  # connecting it again starts one
     match fact:
         case ShopConnectedV1():
@@ -196,7 +179,7 @@ async def ask_for_run(
     rng: random.Random,
 ) -> RunStarted | AlreadyRunning | NotConnected:
     """A person asks. The caller knows that there is such a connection."""
-    if await _lock_state(conn, connection_id) != ConnectionState.CONNECTED:
+    if await lock_state(conn, connection_id) != ConnectionState.CONNECTED:
         return NotConnected()
     running = await has_row(
         conn,
@@ -433,9 +416,14 @@ async def complete_page(
             return RetryLater("the shop refused our token")
         case CatalogPage():
             pass
+    # Shared, so that the shop is not deleted while its products are named here.
+    state = await share_state(conn, call.connection_id)
     run = await lock_run(conn, due.catalog_run_id)
     if not _still_due(run, due):
         return Done(Stale())  # replaced while we asked
+    if state != ConnectionState.CONNECTED:
+        await _end(conn, run, CatalogRunState.STOPPED, now)
+        return Done(Applied())
     differing = 0
     # In the order of their ids, as another run's page locks them too.
     for listed in sorted(result.products, key=lambda each: each.platform_product_id):

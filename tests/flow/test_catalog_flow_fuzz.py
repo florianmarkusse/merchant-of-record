@@ -4,17 +4,19 @@ Hypothesis state machine against mor_test, the fake platform and the worker.
 The run draws in which of its three ways the platform gives tokens. It starts with two
 connected shops of one merchant, or of two, that have products not read yet. Actions:
 the merchant changes, deletes or sells a product, with the webhook sent once, twice,
-badly signed or held back; it removes our app and installs it again, and changes
+badly signed or held back; it removes our app, asks for its data to be deleted or not,
+and installs it again, and changes
 products in between, which tells us nothing; staff classify a product on what they saw
 now or some steps ago, and ask for a comparison; a call fails, loses its answer, is
 refused or comes too often; webhooks come late, the newest first; run a delivery, crash
 around a read or in a local step, let one meet its fact again; the clock moves, now and
 then to the next night. While a read waits for its answer, the merchant changes the
-same product, removes our app, or the worker runs.
+same product, removes our app, asks for its deletion too, or the worker runs.
 
 After every action: the rules of `catalog_checks.py`. Whenever a shop told us all and
 nothing is left to do, what we hold is what it has. After draining with faults off: it
-is so for every shop that has our app, once a night has passed, whatever got lost.
+is so for every shop that has our app, once a night has passed, whatever got lost. Of
+a shop we deleted nothing is left, and what its merchant entered goes with its last.
 """
 
 import asyncio
@@ -44,6 +46,7 @@ from mor.db.connect import Connection, connect
 from mor.dev_vendors.shop import FLAVOURS, Flavour
 from mor.ids import (
     HsCode,
+    MerchantId,
     MerchantSku,
     ProductId,
     ShopDomain,
@@ -78,7 +81,15 @@ from tests.flow.connecting_checks import (
     CONNECTED,
     check_connections,
     connections,
+    merchant_ids,
     unhandled_but_renewals,
+)
+from tests.flow.forgetting_checks import (
+    check_forgotten,
+    check_redactions,
+    enter,
+    note_redaction,
+    still_entered,
 )
 from tests.flow.payment_checks import (
     catch_up,
@@ -105,6 +116,7 @@ from tests.shops.catalog import (
 )
 from tests.shops.support import (
     Shops,
+    ask_redaction,
     fault,
     install,
     link,
@@ -122,7 +134,9 @@ SHOPS = (ShopDomain("linen.example"), ShopDomain("silk.example"))
 type Push = Literal["once", "twice", "bad_signature", "held"]
 PUSHES: tuple[Push, ...] = ("once", "once", "once", "twice", "bad_signature", "held")
 # What happens between the platform's answer to a read and our code.
-type Meanwhile = Literal["nothing", "changed", "deleted", "sold", "removed", "worked"]
+type Meanwhile = Literal[
+    "nothing", "changed", "deleted", "sold", "removed", "gone", "worked"
+]
 MEANWHILES: tuple[Meanwhile, ...] = (
     "nothing",
     "changed",
@@ -130,6 +144,7 @@ MEANWHILES: tuple[Meanwhile, ...] = (
     "deleted",
     "sold",
     "removed",
+    "gone",
     "worked",
 )
 READS = (ConsumerName.SHOP_PRODUCT_READ, ConsumerName.CATALOG_PAGE_READ)
@@ -137,6 +152,7 @@ LOCAL_STEPS = (
     ConsumerName.SHOP_INBOX_DECODE,
     ConsumerName.SHOP_STOCK_MATCH,
     ConsumerName.CATALOG_RUN_START,
+    ConsumerName.SHOP_REDACT,
 )
 MILESTONES = (
     "product_doubted",
@@ -171,6 +187,13 @@ MILESTONES = (
     "met again: shop_inbox_decode",
     "met again: shop_stock_match",
     "met again: catalog_run_start",
+    "a shop with products deleted",
+    "a shop deleted beside one that stays",
+    "what the merchant entered went",
+    "a shop deleted during a read",
+    "a person decided on a deleted product",
+    "crash in shop_redact",
+    "met again: shop_redact",
 )
 TALLY: Counter[str] = Counter()
 
@@ -211,6 +234,8 @@ class CatalogFlow(RuleBasedStateMachine):
         self.shop_during: ShopDomain | None = None  # None: any
         self.product_during = PRODUCTS[0]
         self.open_page: _Page | None = None
+        self.install_asked: dict[str, int] = {}  # `check_redactions`
+        self.entered: set[MerchantId] = set()  # who has what it entered in our app
         self.met: set[str] = set()
 
     def run[T](self, step: Coroutine[object, object, T]) -> T:
@@ -258,6 +283,9 @@ class CatalogFlow(RuleBasedStateMachine):
                 for product in PRODUCTS[: picks.randint(1, 3)]:
                     await put(self.world, new_goods(product, picks), "once", shop)
                 await self._open(shop)
+            for merchant_id in await merchant_ids(self.worker):
+                await enter(self.worker, merchant_id, self.clock[0], rng)
+                self.entered.add(merchant_id)
             if ran:
                 await catch_up(self.worker, self.wired.http, self.clock[0], rng)
 
@@ -458,6 +486,49 @@ class CatalogFlow(RuleBasedStateMachine):
         if self.shops[shop].installed:
             self.run(self._uninstall(shop, push))
 
+    @rule(shop=strategies.sampled_from(SHOPS), crash=strategies.booleans())
+    def a_shop_leaves_for_good(self, shop: ShopDomain, crash: bool) -> None:
+        """Walked whole, and it dies at the deletion in some runs."""
+
+        async def step() -> None:
+            if self.shops[shop].installed:
+                await self._uninstall(shop, "once")
+            await self._redact(shop)
+            for _ in range(3):  # its webhooks, the token asked for, the deletion
+                for candidate in await self._due_now((ConsumerName.SHOP_REDACT,)):
+                    if crash:
+                        self.met.add("crash in shop_redact")
+                        await crash_in_a_local_step(candidate, self.clock[0], self.rng)
+                for candidate in await self._due_now(
+                    (ConsumerName.SHOP_INBOX_DECODE, ConsumerName.SHOP_ACCESS_RENEW)
+                ):
+                    await self._deliver(candidate)
+            await self._catch_up()
+
+        self.run(step())
+
+    @rule(
+        shop=strategies.sampled_from(SHOPS),
+        code=strategies.sampled_from(CODES),
+        picks=run_rngs(),
+    )
+    def a_shop_leaves_while_a_person_looks_at_its_product(
+        self, shop: ShopDomain, code: HsCode, picks: random.Random
+    ) -> None:
+        async def step() -> None:
+            product_id = await product_in(self.worker, shop, picks.choice(PRODUCTS))
+            if product_id is None or not self.shops[shop].installed:
+                return
+            shown = await shown_now(self.worker, product_id)
+            await self._uninstall(shop, "once")
+            await self._redact(shop)
+            await self._catch_up()
+            if shown is not None:
+                await self._classify(_Page(product_id, shown), code)
+                self.met.add("a person decided on a deleted product")
+
+        self.run(step())
+
     @rule(shop=strategies.sampled_from(SHOPS))
     def a_merchant_opens_our_app(self, shop: ShopDomain) -> None:
         """Which it installs first, if it is not there."""
@@ -653,6 +724,12 @@ class CatalogFlow(RuleBasedStateMachine):
     async def _check_now(self) -> None:
         await check_connections(self.worker)
         await check_catalog(self.worker)
+        await check_forgotten(self.worker)
+        await check_redactions(self.worker, self.install_asked, all_ended=False)
+        entered = await still_entered(self.worker, self.entered)
+        if entered != self.entered:
+            self.met.add("what the merchant entered went")
+        self.entered = entered
         for shop, model in self.shops.items():
             if model.untold or not await is_told_and_read(self.worker, shop):
                 continue
@@ -668,6 +745,10 @@ class CatalogFlow(RuleBasedStateMachine):
     async def _uninstall(self, shop: ShopDomain, push: Push) -> None:
         self.shops[shop].installed = False
         await uninstall(self.world, push, shop)
+
+    async def _redact(self, shop: ShopDomain) -> None:
+        await ask_redaction(self.world, "once", shop)
+        await note_redaction(self.worker, self.install_asked, shop)
 
     async def _open(self, shop: ShopDomain) -> None:
         token = await session_token(self.world, shop)
@@ -745,6 +826,11 @@ class CatalogFlow(RuleBasedStateMachine):
                 if self.shops[shop].installed:
                     await self._uninstall(shop, "once")
                     self.met.add("our app removed during a read")
+            case "gone":
+                if self.shops[shop].installed:
+                    await self._uninstall(shop, "once")
+                    await self._redact(shop)
+                    self.met.add("a shop deleted during a read")
             case "worked":
                 pass
         await self._another_worker_runs()
@@ -842,6 +928,7 @@ class CatalogFlow(RuleBasedStateMachine):
             if self.shops[shop].installed:
                 assert connection.state == CONNECTED, connection
                 await check_same_as_the_shop(self.worker, shop)
+        await check_redactions(self.worker, self.install_asked, all_ended=True)
         await check_moments(self.worker, RUN_START, self.clock[0])
         if replay.tracing():
             replay.write_table_digests(await table_digests_async(self.worker))

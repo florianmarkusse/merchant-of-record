@@ -304,3 +304,24 @@ async def link(
         return await link_shop(
             conn, shops.app.id, shop, merchant_id, STAFF, shops.clock[0]
         )
+
+
+async def ask_redaction(
+    shops: Shops, push: str = "once", shop: ShopDomain = SHOP
+) -> None:
+    """As the platform does, two days after the shop removed our app."""
+    url = f"{shops.app.base_url}/{shop}/redact"
+    await at_the_platform(shops, url, {"push": push})
+
+
+async def tell_of_a_customer(shops: Shops, about: str, push: str = "once") -> None:
+    await at_the_platform(
+        shops,
+        f"{shops.app.base_url}/{SHOP}/customers",
+        {
+            "about": about,
+            "email": "made.up@customer.example",
+            "phone": "+6500000000",
+            "push": push,
+        },
+    )

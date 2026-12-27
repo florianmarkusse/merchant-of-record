@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 import pytest
+from fuzz_check import scheduler
 from messaging_kit.postgresql_sql import lock_name
 from postgresql_kit.rows import one_value
 
@@ -40,6 +41,7 @@ from tests.shops.support import (
     SHOP,
     SHOP_NAME,
     Shops,
+    ask_redaction,
     fault,
     install,
     link,
@@ -621,3 +623,56 @@ def test_a_notice_read_while_its_shop_connects_is_never_left_unmatched(
             assert connection.access_number >= 2, "nobody asked the shop"
 
         asyncio.run(with_shops(database_url, "signed", body))
+
+
+async def _opening_or_not(shops: Shops, racing: Wired, token: str) -> None:
+    """503: the shop asked for its deletion while we asked for a token."""
+    answer = await racing.control.post(
+        f"http://mor/shops/{shops.app.id}/open",
+        headers={"authorization": f"Bearer {token}"},
+    )
+    assert answer.status_code in (200, 503), answer.text
+
+
+def _second_stops_at(turn: int) -> scheduler.Pick:
+    """The second step goes first and stops after so many turns until the first one is
+    done, or waits for it."""
+    taken = 0
+
+    def pick(count: int, _locks: bool) -> int:
+        nonlocal taken
+        taken += 1
+        return count - 1 if taken <= turn else 0
+
+    return pick
+
+
+@pytest.mark.parametrize("stop", range(30))
+def test_a_redaction_read_while_its_shop_connects_never_waits_for_a_later_uninstall(
+    database_url: str, stop: int
+) -> None:
+    """The shop has our app again. Left open, it would delete the shop's data the next
+    time our app is removed, though nobody asked for it then."""
+
+    async def body(shops: Shops) -> None:
+        await install(shops)
+        # Lost: matched to the connection, it would have the shop asked once more.
+        await uninstall(shops, "bad_signature")
+        await ask_redaction(shops)
+        await install(shops)
+        token = await session_token(shops)
+        race = new_race(_second_stops_at(stop))
+        async with _racing(shops, race) as racing:
+            await run_race(
+                shops.url,
+                race,
+                [
+                    _opening_or_not(shops, racing, token),
+                    _renewing(shops, racing, race),
+                ],
+            )
+        await work(shops)
+        left = "SELECT count(*) FROM shop_redaction WHERE ended IS NULL"
+        assert await count_rows(shops.url, left) == 0
+
+    asyncio.run(with_shops(database_url, "signed", body))

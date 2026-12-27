@@ -38,7 +38,8 @@ async def choose_category(
     """`seen`: the number in force when the person looked, 0 for none. Decided under
     the product's lock. The caller knows the category is one of ours."""
     known = await lock_product(conn, product_id)
-    assert known, "the caller read the product, and one is never removed"
+    if not known:
+        return ChosenSince()  # deleted with its shop since the caller read it
     last = await maybe_value(
         conn,
         "SELECT max(number) FROM product_category_choice WHERE product_id = %(id)s",

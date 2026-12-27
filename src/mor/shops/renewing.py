@@ -37,6 +37,7 @@ from mor.shops.port import (
     RefreshRequest,
 )
 from mor.shops.records import ConnectionState, LockedConnection, ShopApp, TokenMode
+from mor.shops.redactions import redactions_asked
 from mor.shops.store import end_access, lock_connection, store_access
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 
@@ -52,11 +53,12 @@ class Renewal:
     secret_keys: SecretKeys
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class RenewCall:
     app: ShopApp
     shop_domain: ShopDomain
     request: AccessRequest
+    redactions: int  # the shop's, as it was asked
 
 
 def _still_wanted(renewal: Renewal, connection: LockedConnection) -> bool:
@@ -90,13 +92,19 @@ async def prepare_renew(
             if access is None:
                 # Doubted while it needs the merchant: nothing left to ask with.
                 await end_access(
-                    conn, connection, ConnectionState.UNINSTALLED, RENEWER, now
+                    conn, connection, ConnectionState.UNINSTALLED, RENEWER, now, rng
                 )
                 return NoCall(Applied())
             # Every token given in this mode came with one (the port's client).
             assert access.refresh_token is not None, connection.id
             request = RefreshRequest(access.refresh_token)
-    return RenewCall(app, connection.shop_domain, request)
+    redactions = await redactions_asked(conn, app.id, connection.shop_domain)
+    return RenewCall(
+        app=app,
+        shop_domain=connection.shop_domain,
+        request=request,
+        redactions=redactions,
+    )
 
 
 async def ask_renew(
@@ -128,7 +136,14 @@ async def complete_renew(
     match result:
         case AccessGranted():
             await store_access(
-                conn, renewal.secret_keys, connection, result, RENEWER, now, rng
+                conn,
+                renewal.secret_keys,
+                connection,
+                result,
+                call.redactions,
+                RENEWER,
+                now,
+                rng,
             )
         case AccessRefused():
             match renewal.wanted:
@@ -136,5 +151,5 @@ async def complete_renew(
                     ended = ConnectionState.NEEDS_RECONNECT
                 case ShopAccessDoubtedV1():
                     ended = ConnectionState.UNINSTALLED
-            await end_access(conn, connection, ended, RENEWER, now)
+            await end_access(conn, connection, ended, RENEWER, now, rng)
     return Done(Applied())

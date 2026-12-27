@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from postgresql_kit.rows import maybe_value
+from postgresql_kit.rows import has_row, maybe_value
 from psycopg.rows import class_row
 
 from mor.db.connect import Connection
@@ -134,6 +134,28 @@ async def read_app(
         ),
         signing_key=signing_key,
     )
+
+
+async def lock_app(conn: Connection, app_id: ShopAppId) -> None:
+    """Our app's row lock, which stands for its shops that have no connection to lock:
+    whoever makes one, or deletes what such a shop sent us, takes it. Before a
+    connection's, where a step takes both.
+
+    `FOR NO KEY UPDATE`: a webhook coming in need not wait. No app is ever deleted."""
+    known = await has_row(
+        conn,
+        "SELECT 1 FROM shop_app WHERE id = %(app)s FOR NO KEY UPDATE",
+        {"app": app_id},
+    )
+    assert known, "the caller read the app"
+
+
+async def share_app(conn: Connection, app_id: ShopAppId) -> None:
+    """Keeps `lock_app` waiting to the end of the transaction."""
+    known = await has_row(
+        conn, "SELECT 1 FROM shop_app WHERE id = %(app)s FOR SHARE", {"app": app_id}
+    )
+    assert known, "the caller read the app"
 
 
 async def app_named(conn: Connection, name: str) -> ShopAppId | None:

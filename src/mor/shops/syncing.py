@@ -34,7 +34,7 @@ from messaging_kit.outcome import (
     Stale,
     StepResult,
 )
-from postgresql_kit.rows import has_row, maybe_value, one_row, one_value
+from postgresql_kit.rows import fetch_one, has_row, maybe_value, one_value
 
 from mor.audit import Actor, ActorKind
 from mor.catalog.synced import remove_product, write_product
@@ -68,7 +68,7 @@ from mor.shops.port import (
     ShopProduct,
 )
 from mor.shops.records import ConnectionState, ShopApp
-from mor.shops.store import lock_connection
+from mor.shops.store import lock_connection, share_state
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 
 
@@ -162,7 +162,7 @@ class _NamedRow:
 async def prepare_read(
     conn: Connection, reading: Reading, now: datetime, rng: random.Random
 ) -> NoCall | ReadCall:
-    named = await one_row(
+    named = await fetch_one(
         conn,
         """
         SELECT connection_id, platform_product_id FROM shop_product
@@ -171,6 +171,8 @@ async def prepare_read(
         {"product": reading.product_id},
         _NamedRow,
     )
+    if named is None:
+        return NoCall(Stale())  # deleted with its shop
     connection = await lock_connection(conn, reading.secret_keys, named.connection_id)
     if connection.access is None:
         return NoCall(Stale())  # connecting again compares the whole catalog
@@ -228,7 +230,7 @@ async def complete_read(
     now: datetime,
     rng: random.Random,
 ) -> StepResult:
-    """Takes the merchant's lock, then the product's."""
+    """Takes the connection's lock, then the merchant's, then the product's."""
     product_id = reading.product_id
     match result:
         case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):
@@ -256,6 +258,13 @@ async def complete_read(
                 rng,
             )
             return RetryLater("the shop refused our token")
+        case ProductGone() | ShopProduct():
+            pass
+    # Shared, so that the shop is not deleted while its product is written here.
+    await share_state(conn, call.connection_id)
+    if not await _is_named(conn, product_id):
+        return Done(Stale())  # its shop was deleted while we asked
+    match result:
         case ProductGone():
             merchant_id = await _merchant_of(conn, call.connection_id)
             removed = await remove_product(
@@ -290,6 +299,14 @@ async def complete_read(
             conn, ProductVariantsAddedV1(product_id=product_id), READER, now, rng
         )
     return Done(Applied())
+
+
+async def _is_named(conn: Connection, product_id: ProductId) -> bool:
+    return await has_row(
+        conn,
+        "SELECT 1 FROM shop_product WHERE id = %(product)s",
+        {"product": product_id},
+    )
 
 
 async def _merchant_of(conn: Connection, connection_id: ShopConnectionId) -> MerchantId:

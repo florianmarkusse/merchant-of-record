@@ -15,9 +15,9 @@
 # - carrier-invoice-runs (26-Dec-2026, 100 alone): ~1.40 s/run (~23m at 1000; rarest 16%)
 # - refund-flow (26-Dec-2026, 400 alone): ~1.36 s/example (~90m at 4000, ~204m at 9000)
 # - refund-runs (26-Dec-2026, 100 alone): ~1.48 s/run (~31m at 1250; rarest 13%)
-# - connecting-flow (26-Dec-2026, 450 alone): ~0.71 s/example (~47m at 4000, ~83m at 7000)
+# - connecting-flow (27-Dec-2026, 6 side by side): ~1.4 s/example (~93m at 4000, ~163m at 7000; rarest 3%)
 # - catalog-flow (27-Dec-2026, 50 alone): ~1.8 s/example (~60m at 2000, ~75m at 2500; rarest 7%)
-# - shop-runs (27-Dec-2026, 8 side by side): ~3.8 s/run (~32m)
+# - shop-runs (27-Dec-2026, 6 side by side): ~5.5 s/run (~46m at 500, ~92m at 1000; rarest 6%)
 # - return-flow (26-Dec-2026, 6 side by side): ~1.5 s/example (~75m at 3000, ~225m at 9000)
 # - return-runs (26-Dec-2026, 8 side by side): ~2.7 s/run (~23m)
 # - shipment-runs (27-Dec-2026, 100 alone): ~3.95 s/run (~230m at 3500; rarest 4%)
@@ -126,7 +126,7 @@ paths = ["tests/concurrent/test_refund_runs.py"]
 name = "connecting-flow"
 examples = 4000
 most_examples = 7000
-guard_minutes = 170
+guard_minutes = 220
 paths = ["tests/flow/test_connecting_flow_fuzz.py"]
 
 [[targets]]

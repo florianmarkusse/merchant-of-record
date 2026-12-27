@@ -105,6 +105,8 @@ async def _check_connection(conn: Connection, connection: _Standing) -> None:
     assert before == connection.state, (states, connection)
     connected = await _facts(conn, connection.id, "shop_connected")
     assert connected == states.count(CONNECTED), (connected, states)
+    uninstalled = await _facts(conn, connection.id, "shop_uninstalled")
+    assert uninstalled == states.count(UNINSTALLED), (uninstalled, states)
     # Every token given has its renewal, and the one in force still waits for it.
     due = await _facts(conn, connection.id, "shop_access_due")
     assert due == connection.access_number, (due, connection)

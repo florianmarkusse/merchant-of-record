@@ -62,6 +62,7 @@ from mor.shops.port import (
     ProductResult,
     ProfileResult,
     RateLimited,
+    RedactionAsked,
     RefreshRequest,
     SessionRefused,
     SessionRequest,
@@ -97,6 +98,7 @@ PRODUCTS_PER_PAGE = 5
 VARIANTS_LISTED = 25
 MOST_VARIANT_PAGES = 50  # a product has 2,048 variants at most
 PRODUCT_TOPICS = ("products/create", "products/update", "products/delete")
+CUSTOMER_TOPICS = ("customers/data_request", "customers/redact")
 
 _ORIGIN = re.compile(r"https://([a-z0-9][a-z0-9-]*\.myshopify\.com)")
 _LOCALE = re.compile(r"([a-z]{2})(?:-[A-Za-z]+)?")
@@ -684,17 +686,21 @@ def verify_webhook(app: ShopApp, body: bytes, signature: str | None) -> bool:
     return hmac_sha256_signed_base64(app.client_secret, body, signature)
 
 
-def read_notice(topic: ShopTopic, body: bytes) -> ShopNotice:
+def read_notice(topic: ShopTopic, body: bytes | None) -> ShopNotice:
     """Stock news names the item: how much there is of it at one place, or whether it is
     counted at all."""
     if topic == "app/uninstalled":
         return Uninstalled()
+    if topic == "shop/redact":
+        return RedactionAsked()
     if topic in PRODUCT_TOPICS or topic == "inventory_items/update":
         key = "id"
     elif topic == "inventory_levels/update":
         key = "inventory_item_id"
     else:
         return OtherNotice()
+    if body is None:
+        return OtherNotice()  # deleted with its shop's data before we read it
     answer = object_of(body)
     if isinstance(answer, UndecodableBody):
         return UndecodableNotice(answer.detail)

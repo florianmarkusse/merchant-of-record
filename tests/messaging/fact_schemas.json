@@ -2586,6 +2586,30 @@
     },
     "$ref": "#/$defs/ShopNoticeUnmatchedV1"
   },
+  "shop_redaction_asked/v1": {
+    "$defs": {
+      "ShopRedactionAskedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "inbox_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "shop_app_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shop_app_id",
+          "inbox_id"
+        ],
+        "title": "ShopRedactionAskedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShopRedactionAskedV1"
+  },
   "shop_stock_unmatched/v2": {
     "$defs": {
       "ShopStockUnmatchedV2": {
@@ -2608,5 +2632,24 @@
       }
     },
     "$ref": "#/$defs/ShopStockUnmatchedV2"
+  },
+  "shop_uninstalled/v1": {
+    "$defs": {
+      "ShopUninstalledV1": {
+        "additionalProperties": false,
+        "properties": {
+          "shop_connection_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shop_connection_id"
+        ],
+        "title": "ShopUninstalledV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/ShopUninstalledV1"
   }
 }

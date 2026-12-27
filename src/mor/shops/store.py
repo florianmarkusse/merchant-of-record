@@ -28,11 +28,22 @@ from mor.ids import (
     ShopDomain,
     new_uuid7,
 )
-from mor.messaging.facts import AggregateType, ShopAccessDueV1, ShopConnectedV1
+from mor.messaging.facts import (
+    AggregateType,
+    ShopAccessDueV1,
+    ShopConnectedV1,
+    ShopUninstalledV1,
+)
 from mor.messaging.store import append_fact
 from mor.sealed import SecretKeys, seal, unseal
 from mor.shops.port import AccessGranted
-from mor.shops.records import ConnectionState, LockedConnection, ShopAccess
+from mor.shops.records import (
+    ConnectionState,
+    LockedConnection,
+    RedactionEnd,
+    ShopAccess,
+)
+from mor.shops.redactions import end_redactions, redacted_since
 
 
 # A token is renewed so long before its end, or halfway if it lasts too short.
@@ -53,13 +64,14 @@ def renewed_at(now: datetime, lasts: timedelta) -> datetime:
     return now + lasts - min(RENEWED_BEFORE, lasts / 2)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ShopStanding:
     """A shop's connection without its tokens."""
 
     id: ShopConnectionId
     merchant_id: MerchantId
     state: ConnectionState
+    forgotten_at: datetime | None  # when its data was deleted; it is uninstalled
 
 
 async def connection_of_shop(
@@ -68,12 +80,60 @@ async def connection_of_shop(
     async with conn.cursor(row_factory=class_row(ShopStanding)) as cur:
         await cur.execute(
             """
-            SELECT id, merchant_id, state FROM shop_connection
+            SELECT id, merchant_id, state, forgotten_at FROM shop_connection
             WHERE app_id = %(app)s AND shop_domain = %(shop)s
             """,
             {"app": app_id, "shop": shop_domain},
         )
         return await cur.fetchone()
+
+
+async def share_connection_of_shop(
+    conn: Connection, app_id: ShopAppId, shop_domain: ShopDomain
+) -> ShopStanding | None:
+    """Its row lock, shared: the shop stays as it is to the end of the transaction, so
+    what is written of it comes before its deletion or not at all."""
+    async with conn.cursor(row_factory=class_row(ShopStanding)) as cur:
+        await cur.execute(
+            """
+            SELECT id, merchant_id, state, forgotten_at FROM shop_connection
+            WHERE app_id = %(app)s AND shop_domain = %(shop)s
+            FOR SHARE
+            """,
+            {"app": app_id, "shop": shop_domain},
+        )
+        return await cur.fetchone()
+
+
+@dataclass(frozen=True)
+class _StateRow:
+    state: ConnectionState
+
+
+async def lock_state(
+    conn: Connection, connection_id: ShopConnectionId
+) -> ConnectionState:
+    """The connection's row lock, without its tokens."""
+    found = await one_row(
+        conn,
+        "SELECT state FROM shop_connection WHERE id = %(connection)s FOR UPDATE",
+        {"connection": connection_id},
+        _StateRow,
+    )
+    return found.state
+
+
+async def share_state(
+    conn: Connection, connection_id: ShopConnectionId
+) -> ConnectionState:
+    """As `share_connection_of_shop`."""
+    found = await one_row(
+        conn,
+        "SELECT state FROM shop_connection WHERE id = %(connection)s FOR SHARE",
+        {"connection": connection_id},
+        _StateRow,
+    )
+    return found.state
 
 
 def _access_place(connection_id: ShopConnectionId) -> str:
@@ -235,7 +295,9 @@ async def connect_shop(
     now: datetime,
     rng: random.Random,
 ) -> ShopConnectionId:
-    """A shop's first connection, under its `opening_lock`."""
+    """A shop's first connection, under its `opening_lock` and our app's row lock. The
+    token answers every redaction: the caller saw that none came since it was asked
+    for (`redacted_since`)."""
     connection_id = ShopConnectionId(new_uuid7(now, rng))
     sealed = _sealed(secret_keys, connection_id, granted, rng)
     await conn.execute(
@@ -264,6 +326,7 @@ async def connect_shop(
     await append_fact(
         conn, ShopConnectedV1(shop_connection_id=connection_id), actor, now, rng
     )
+    await end_redactions(conn, app_id, shop_domain, RedactionEnd.STILL_INSTALLED, now)
     await _schedule_renewal(conn, connection_id, 1, granted.lasts, actor, now, rng)
     return connection_id
 
@@ -273,12 +336,18 @@ async def store_access(
     secret_keys: SecretKeys,
     connection: LockedConnection,
     granted: AccessGranted,
+    redactions: int,
     actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> None:
     """The next token is in force, and the shop connected if it was not. Under the
-    `connection_lock` that was held when it was asked for."""
+    `connection_lock` that was held when it was asked for.
+
+    `redactions`: how many the shop had asked for by then. If one came since, all stay
+    open: the token may be from before it removed our app, and the doubt that came with
+    the redaction asks again. The token is kept all the same, as the one before it may
+    have been used up."""
     number = connection.access_number + 1
     sealed = _sealed(secret_keys, connection.id, granted, rng)
     await conn.execute(
@@ -287,6 +356,7 @@ async def store_access(
         SET state = %(state)s, access_number = %(number)s,
             access_token = %(access_token)s, access_ends_at = %(ends_at)s,
             refresh_token = %(refresh_token)s, sealed_with = %(sealed_with)s,
+            forgotten_at = NULL,
             connected_at =
                 CASE state WHEN 'connected' THEN connected_at ELSE %(now)s END
         WHERE id = %(connection)s
@@ -316,6 +386,10 @@ async def store_access(
                 now,
                 rng,
             )
+    app_id, shop_domain = connection.app_id, connection.shop_domain
+    if not await redacted_since(conn, app_id, shop_domain, redactions):
+        ended = RedactionEnd.STILL_INSTALLED
+        await end_redactions(conn, app_id, shop_domain, ended, now)
     await _schedule_renewal(conn, connection.id, number, granted.lasts, actor, now, rng)
 
 
@@ -325,6 +399,7 @@ async def end_access(
     ended: ConnectionState,
     actor: Actor,
     now: datetime,
+    rng: random.Random,
 ) -> None:
     """The shop refused us: its tokens go, and only an opening brings it back."""
     assert ended != ConnectionState.CONNECTED
@@ -338,6 +413,10 @@ async def end_access(
         {"state": ended, "connection": connection.id},
     )
     await _record_change(conn, connection.id, ended, actor, now)
+    if ended == ConnectionState.UNINSTALLED:
+        await append_fact(
+            conn, ShopUninstalledV1(shop_connection_id=connection.id), actor, now, rng
+        )
 
 
 @dataclass(frozen=True)

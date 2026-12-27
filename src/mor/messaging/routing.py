@@ -55,6 +55,7 @@ class ConsumerName(StrEnum):
     SHOP_INBOX_DECODE = "shop_inbox_decode"
     SHOP_NOTICE_MATCH = "shop_notice_match"
     SHOP_ACCESS_RENEW = "shop_access_renew"
+    SHOP_REDACT = "shop_redact"
     SHOP_PRODUCT_READ = "shop_product_read"
     SHOP_STOCK_MATCH = "shop_stock_match"
     CATALOG_PAGE_READ = "catalog_page_read"
@@ -104,6 +105,7 @@ type LocalConsumer = Literal[
     ConsumerName.RETURN_CLOSE,
     ConsumerName.SHOP_INBOX_DECODE,
     ConsumerName.SHOP_NOTICE_MATCH,
+    ConsumerName.SHOP_REDACT,
     ConsumerName.SHOP_STOCK_MATCH,
     ConsumerName.CATALOG_RUN_START,
 ]
@@ -326,6 +328,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.SHOP_INBOX_DECODE,)
         case MessageType.SHOP_NOTICE_UNMATCHED:
             return (ConsumerName.SHOP_NOTICE_MATCH,)
+        case MessageType.SHOP_UNINSTALLED | MessageType.SHOP_REDACTION_ASKED:
+            return (ConsumerName.SHOP_REDACT,)
         case MessageType.SHOP_CONNECTED:
             return (ConsumerName.SHOP_NOTICE_MATCH, ConsumerName.CATALOG_RUN_START)
         case MessageType.SHOP_ACCESS_DUE | MessageType.SHOP_ACCESS_DOUBTED:
@@ -424,6 +428,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.RETURN_CLOSE
             | ConsumerName.SHOP_INBOX_DECODE
             | ConsumerName.SHOP_NOTICE_MATCH
+            | ConsumerName.SHOP_REDACT
             | ConsumerName.SHOP_STOCK_MATCH
             | ConsumerName.CATALOG_RUN_START
         ):

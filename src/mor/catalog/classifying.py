@@ -113,7 +113,9 @@ async def classify_product(
     knows the product is the merchant's."""
     merchant_known = await lock_merchant(conn, merchant_id)
     product_known = await lock_product(conn, product_id)
-    assert merchant_known and product_known, "the caller read both"
+    assert merchant_known, "the caller read it, and one is never removed"
+    if not product_known:
+        return ChangedSince()  # deleted with its shop since the caller read it
     products = await products_of(conn, merchant_id)
     product: Product | None = None
     others: set[MerchantSku] = set()

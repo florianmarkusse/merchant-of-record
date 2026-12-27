@@ -8,16 +8,18 @@ app, in one run of two read already, and changed since; the third opens it durin
 run. Up to eight workers, a monitor, the driver and two people start on that at once.
 
 The driver is the merchants' shops and the platform: products change, go and sell, with
-the webhook sent once, twice or later; our app is removed, and installed again; calls
+the webhook sent once, twice or later; our app is removed, and installed again; a shop
+asks for its data to be deleted, in some runs all of them at once; calls
 fail, are refused or come too often; a worker dies at its call or in a local step; a
 fact is met again; the clock moves, now and then to a token's renewal or to the next
 night. The people open our app from a shop, also twice at once, classify a product some
 turns after they read its page, and ask for a comparison.
 
-The monitor checks every connection's history and the rules of catalog_checks.py, one
-snapshot at a time. Drained, every shop that has our app is connected with a token it
-takes, and what we hold is what the shop has: first with every webhook told and no
-comparison since, where nothing was missed, then after a night, whatever got lost.
+The monitor checks every connection's history, the rules of catalog_checks.py and that
+nothing is left of a deleted shop, one snapshot at a time. Drained, every shop that has
+our app is connected with a token it takes, and what we hold is what the shop has: first
+with every webhook told and no comparison since, where nothing was missed, then after a
+night, whatever got lost.
 """
 
 import asyncio
@@ -38,6 +40,7 @@ from mor.dev_vendors.shop import FLAVOURS
 from mor.ids import MerchantSku, ShopDomain, ShopProductId
 from mor.messaging.routing import ConsumerName
 from mor.shops.comparing import RunStarted, ask_for_run, next_night
+from mor.shops.records import RedactionEnd
 from tests.budget import Profile, examples
 from tests.concurrent.actions import (
     a_due_fact_is_met_twice,
@@ -86,6 +89,13 @@ from tests.flow.connecting_checks import (
     token_is_of_this_install,
     unhandled_but_renewals,
 )
+from tests.flow.forgetting_checks import (
+    check_forgotten,
+    check_redactions,
+    enter,
+    has_entered,
+    note_redaction,
+)
 from tests.helpers import (
     TEST_URL,
     RefusingTransport,
@@ -105,6 +115,7 @@ from tests.shops.catalog import (
 from tests.shops.support import (
     PERSON,
     Shops,
+    ask_redaction,
     fault,
     install,
     link,
@@ -138,6 +149,7 @@ STEPS = (
     ConsumerName.SHOP_NOTICE_MATCH,
     ConsumerName.SHOP_STOCK_MATCH,
     ConsumerName.CATALOG_RUN_START,
+    ConsumerName.SHOP_REDACT,
 )
 # The driver's.
 ACTIONS = (
@@ -156,6 +168,11 @@ ACTIONS = (
     "a product sells",
     "a shop removes our app",
     "a shop installs our app anew",
+    "a shop leaves for good",
+    "a shop leaves for good",
+    "a shop leaves and comes back",
+    "a shop leaves and comes back",
+    "every shop leaves for good",
     "held webhooks come",
     "a call goes wrong",
     "a connection refused",
@@ -198,6 +215,10 @@ MILESTONES = (
     "a worker crashed",
     "told and read, so the same",
     "never lost its access",
+    "a shop with products deleted",
+    "a shop deleted beside one that stays",
+    "a shop asked, and has our app",
+    "what the merchant entered went",
     "a task paused at a lock",
 )
 
@@ -226,6 +247,7 @@ class _World:
     # the clock move under a call: a request for a token is signed for a minute only.
     calm: bool
     new_products: int
+    install_asked: dict[str, int]  # `check_redactions`
     opening: int  # how many people are at it
     met: set[str]
 
@@ -304,6 +326,18 @@ def _changed(state: _World, shop: ShopDomain) -> None:
         state.untold.add(shop)
 
 
+async def _leave_for_good(state: _World, shop: ShopDomain) -> None:
+    if shop in state.installed:
+        state.installed.remove(shop)
+        state.faithful.discard(shop)
+        await uninstall(state.shops, state.rng.choice(PUSHES), shop)
+    for _ in range(state.rng.choice(TURNS_BETWEEN)):
+        await idle(state.run)
+    await ask_redaction(state.shops, state.rng.choice(PUSHES), shop)
+    async with await open_ours(state.run) as conn:
+        await note_redaction(conn, state.install_asked, shop)
+
+
 async def _act(state: _World, action: str) -> None:
     rng = state.rng
     shop = rng.choice(SHOPS)
@@ -345,6 +379,18 @@ async def _act(state: _World, action: str) -> None:
                 await uninstall(state.shops, rng.choice(PUSHES), shop)
             await install(state.shops, shop)
             state.installed.add(shop)
+        case "a shop leaves for good":
+            await _leave_for_good(state, shop)
+        case "a shop leaves and comes back":
+            await _leave_for_good(state, shop)
+            for _ in range(rng.choice(TURNS_BETWEEN)):
+                await idle(state.run)
+            await install(state.shops, shop)
+            state.installed.add(shop)
+            await _try_to_open(state, shop)
+        case "every shop leaves for good":
+            for each in SHOPS:
+                await _leave_for_good(state, each)
         case "held webhooks come":
             await release_webhooks(state.shops)
         case "a call goes wrong":
@@ -552,6 +598,8 @@ async def _start(state: _World) -> None:
         await install(state.shops, shop)
         for product in PRODUCTS[: rng.randint(2, 4)]:
             await put(state.shops, new_goods(product, rng), "once", shop)
+    async with await open_ours(state.run) as conn:
+        await enter(conn, merchant_id, state.run.clock[0], stream(state.run))
     for shop in SHOPS[:2]:
         assert await _open(state, shop) == 200
     if rng.randrange(2) == 0:
@@ -573,6 +621,12 @@ async def _check_drained(state: _World) -> None:
         assert await unhandled_but_renewals(conn) == 0
         await check_connections(conn)
         await check_catalog(conn)
+        await check_forgotten(conn)
+        ends = await check_redactions(conn, state.install_asked, all_ended=True)
+        if RedactionEnd.STILL_INSTALLED in ends:
+            state.met.add("a shop asked, and has our app")
+        if not await has_entered(conn):
+            state.met.add("what the merchant entered went")
         found = await connections(conn)
         assert [each.shop_domain for each in found] == list(SHOPS)
         for connection in found:
@@ -622,6 +676,7 @@ async def _one_run(seed: int) -> ShopRun:
             faithful=set(SHOPS[:2]),
             calm=rng.randrange(2) == 0,
             new_products=0,
+            install_asked={},
             opening=0,
             met=set(),
         )
@@ -630,6 +685,7 @@ async def _one_run(seed: int) -> ShopRun:
         async def every_moment(conn: Connection) -> None:
             await check_every_connection(conn)
             await check_catalog(conn)
+            await check_forgotten(conn)
 
         async def drive() -> None:
             await _drive(state, actions)

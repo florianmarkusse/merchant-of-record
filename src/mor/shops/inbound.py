@@ -9,6 +9,11 @@
     shop_notice_match (on shop_notice_unmatched, and on shop_connected): a kept notice
         doubts the connection of the shop it names
 
+A shop that asks for its data to be deleted becomes a shop_redaction row, which
+`mor.shops.forgetting` acts on. Decoding holds the shop's connection by a shared lock,
+or our app's while it has none, so that nothing it writes comes after the deletion. A
+webhook of a shop already deleted loses its body here.
+
 An uninstalled notice is not believed: it may come late, after the shop installed our
 app again. It makes us ask for a token (`mor.shops.renewing`), and the answer decides.
 
@@ -16,8 +21,8 @@ A notice and its connection may come in either order. The kept notice and the
 connection are each committed with the fact that runs the match, so whichever commits
 second sees both. A doubt too many costs one more ask.
 
-News of a product of a shop that has no connection yet is dropped: connecting it reads
-its whole catalog, after the news."""
+News of a product of a shop that is not connected is dropped: connecting it reads its
+whole catalog, after the news."""
 
 import random
 from dataclasses import dataclass
@@ -44,19 +49,28 @@ from mor.messaging.facts import (
     ShopConnectedV1,
     ShopInboxStoredV1,
     ShopNoticeUnmatchedV1,
+    ShopRedactionAskedV1,
     ShopStockUnmatchedV2,
 )
 from mor.messaging.store import append_fact
 from mor.shops import registry
+from mor.shops.apps import share_app
 from mor.shops.port import (
     OtherNotice,
     ProductChanged,
+    RedactionAsked,
     StockChanged,
     UndecodableNotice,
     Uninstalled,
 )
-from mor.shops.records import ShopPlatform
-from mor.shops.store import connection_of_shop, has_unmatched_notice
+from mor.shops.records import ConnectionState, ShopPlatform
+from mor.shops.redactions import record_redaction, was_deleted
+from mor.shops.store import (
+    ShopStanding,
+    connection_of_shop,
+    has_unmatched_notice,
+    share_connection_of_shop,
+)
 from mor.shops.syncing import doubt_product, name_product, product_with_item
 from mor.vendor_inbox import (
     AlreadyStored,
@@ -77,12 +91,13 @@ async def store_inbox(
     delivery_id: ShopDeliveryId | None,
     shop_domain: ShopDomain,
     topic: ShopTopic,
-    body: bytes,
+    body: bytes | None,
     now: datetime,
     rng: random.Random,
 ) -> Stored[ShopInboxId] | AlreadyStored:
     """Keep the raw bytes with the fact that starts their decoding. Unique on the
-    platform's delivery id; one without any is always new. Never commits."""
+    platform's delivery id; one without any is always new. No body: it is not kept.
+    Never commits."""
     inbox_id = ShopInboxId(new_uuid7(now, rng))
     inserted = await has_row(
         conn,
@@ -120,7 +135,7 @@ class _InboxRow:
     platform: ShopPlatform
     shop_domain: ShopDomain
     topic: ShopTopic
-    body: bytes
+    body: bytes | None
 
 
 async def _doubt(
@@ -138,8 +153,8 @@ async def _doubt(
 async def decode_inbox(
     conn: Connection, stored: ShopInboxStoredV1, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
-    """Consumer `shop_inbox_decode`. Locks nothing: an inbox row never changes, and
-    who hears of it decides under its own lock."""
+    """Consumer `shop_inbox_decode`. Its locks are shared ones (see the module's
+    docstring): who hears of the notice decides under its own."""
     app_id = stored.shop_app_id
     notice = await one_row(
         conn,
@@ -151,14 +166,20 @@ async def decode_inbox(
         {"inbox": stored.inbox_id},
         _InboxRow,
     )
-    standing = await connection_of_shop(conn, app_id, notice.shop_domain)
+    standing = await share_connection_of_shop(conn, app_id, notice.shop_domain)
+    if standing is None:
+        await share_app(conn, app_id)
+        standing = await share_connection_of_shop(conn, app_id, notice.shop_domain)
+    if await _is_forgotten(conn, app_id, notice.shop_domain, standing):
+        await _forget_body(conn, stored.inbox_id)
+    connected = standing is not None and standing.state == ConnectionState.CONNECTED
     match registry.read_notice(notice.platform, notice.topic, notice.body):
         case OtherNotice():
             return Stale()  # nothing listens to it yet; the bytes stay
         case UndecodableNotice(detail=detail):
             raise UndecodableInbox(UndecodableKind.SHOP_NOTICE, stored.inbox_id, detail)
         case ProductChanged(platform_product_id=platform_product_id):
-            if standing is None:
+            if standing is None or not connected:
                 return Stale()
             product_id = await name_product(
                 conn, standing.id, platform_product_id, now, rng
@@ -166,10 +187,14 @@ async def decode_inbox(
             await doubt_product(conn, product_id, DECODER, now, rng)
             return Applied()
         case StockChanged(platform_item_id=platform_item_id):
-            if standing is None:
+            if standing is None or not connected:
                 return Stale()
             return await _doubt_stock(
                 conn, stored.inbox_id, standing.id, platform_item_id, now, rng
+            )
+        case RedactionAsked():
+            return await _ask_redaction(
+                conn, stored, notice.shop_domain, standing, now, rng
             )
         case Uninstalled():
             pass
@@ -196,6 +221,51 @@ async def decode_inbox(
     await append_fact(
         conn,
         ShopNoticeUnmatchedV1(shop_app_id=app_id, shop_domain=notice.shop_domain),
+        DECODER,
+        now,
+        rng,
+    )
+    return Applied()
+
+
+async def _is_forgotten(
+    conn: Connection,
+    app_id: ShopAppId,
+    shop_domain: ShopDomain,
+    standing: ShopStanding | None,
+) -> bool:
+    """Whether we deleted the shop's data, and it has not connected since."""
+    if standing is None:
+        return await was_deleted(conn, app_id, shop_domain)
+    return standing.forgotten_at is not None
+
+
+async def _forget_body(conn: Connection, inbox_id: ShopInboxId) -> None:
+    await conn.execute(
+        "UPDATE shop_inbox SET body = NULL WHERE id = %(inbox)s AND body IS NOT NULL",
+        {"inbox": inbox_id},
+    )
+
+
+async def _ask_redaction(
+    conn: Connection,
+    stored: ShopInboxStoredV1,
+    shop_domain: ShopDomain,
+    standing: ShopStanding | None,
+    now: datetime,
+    rng: random.Random,
+) -> ConsumerOutcome:
+    """A shop that we hold for uninstalled is deleted. Another is doubted first, as it
+    may have installed our app again since it asked."""
+    app_id = stored.shop_app_id
+    if not await record_redaction(conn, stored.inbox_id, app_id, shop_domain, now):
+        return Stale()  # decoded before: its fact went out then
+    if standing is not None and standing.state != ConnectionState.UNINSTALLED:
+        await _doubt(conn, standing.id, DECODER, now, rng)
+        return Applied()
+    await append_fact(
+        conn,
+        ShopRedactionAskedV1(shop_app_id=app_id, inbox_id=stored.inbox_id),
         DECODER,
         now,
         rng,

@@ -132,7 +132,19 @@ def verify_webhook(app: ShopApp, body: bytes, signature: str | None) -> bool:
             return shopify.verify_webhook(app, body, signature)
 
 
-def read_notice(platform: ShopPlatform, topic: ShopTopic, body: bytes) -> ShopNotice:
+def is_about_customers(app: ShopApp, topic: ShopTopic) -> bool:
+    """Whether a webhook may name a shop's customer, so that its body is not kept."""
+    match app.platform:
+        case ShopPlatform.FAKE:
+            return topic in dev_client.CUSTOMER_TOPICS
+        case ShopPlatform.SHOPIFY:
+            return topic in shopify.CUSTOMER_TOPICS
+
+
+def read_notice(
+    platform: ShopPlatform, topic: ShopTopic, body: bytes | None
+) -> ShopNotice:
+    """`body` is None where we did not keep it, or deleted it."""
     match platform:
         case ShopPlatform.FAKE:
             return dev_client.read_notice(topic, body)

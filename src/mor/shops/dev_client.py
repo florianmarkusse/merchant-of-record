@@ -53,6 +53,7 @@ from mor.shops.port import (
     ProductResult,
     ProfileResult,
     RateLimited,
+    RedactionAsked,
     RefreshRequest,
     SessionRefused,
     SessionRequest,
@@ -82,6 +83,7 @@ ASSERTION_LASTS = timedelta(minutes=1)
 COUNTRY = re.compile(r"[A-Z]{2}")
 LANGUAGE = re.compile(r"[a-z]{2}")
 PRODUCT_TOPICS = ("products/create", "products/update", "products/delete")
+CUSTOMER_TOPICS = ("customers/data_request", "customers/redact")
 STOCK_TOPIC = "inventory/update"
 
 
@@ -407,11 +409,15 @@ async def read_page(
     return CatalogPage(tuple(products), following)
 
 
-def read_notice(topic: ShopTopic, body: bytes) -> ShopNotice:
+def read_notice(topic: ShopTopic, body: bytes | None) -> ShopNotice:
     if topic == "app/uninstalled":
         return Uninstalled()
+    if topic == "shop/redact":
+        return RedactionAsked()
     if topic not in PRODUCT_TOPICS and topic != STOCK_TOPIC:
         return OtherNotice()
+    if body is None:
+        return OtherNotice()  # deleted with its shop's data before we read it
     answer = object_of(body)
     if isinstance(answer, UndecodableBody):
         return UndecodableNotice(answer.detail)

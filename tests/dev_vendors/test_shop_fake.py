@@ -13,12 +13,14 @@ from tests.shops.support import (
     NOW,
     SHOP,
     Shops,
+    ask_redaction,
     at_the_platform,
     fault,
     install,
     open_app,
     release_webhooks,
     session_token,
+    tell_of_a_customer,
     the_connection,
     uninstall,
     with_shops,
@@ -183,5 +185,24 @@ def test_products_and_stock_are_read_as_they_are_now_and_told_of(
         assert await release_webhooks(shops) == 5
         assert await count_rows(shops.url, stored + "'products/update'") == 1
         assert await count_rows(shops.url, stored + "'inventory/update'") == 1
+
+    asyncio.run(with_shops(database_url, "signed", body))
+
+
+def test_a_shop_asks_for_its_deletion_only_without_our_app(database_url: str) -> None:
+    async def body(shops: Shops) -> None:
+        url = f"{shops.app.base_url}/{SHOP}"
+        about = {"about": "customers/redact", "email": "a@b.example", "phone": "+65"}
+        await install(shops)
+        refused = await shops.wired.control.post(f"{url}/redact", json={})
+        assert refused.status_code == 409
+        await tell_of_a_customer(shops, "customers/redact")
+        await uninstall(shops)
+        await ask_redaction(shops, "twice")
+        refused = await shops.wired.control.post(f"{url}/customers", json=about)
+        assert refused.status_code == 409
+        told = "SELECT count(*) FROM shop_inbox WHERE topic = 'shop/redact'"
+        assert await count_rows(shops.url, told) == 1
+        assert await count_rows(shops.url, "SELECT count(*) FROM shop_inbox") == 3
 
     asyncio.run(with_shops(database_url, "signed", body))

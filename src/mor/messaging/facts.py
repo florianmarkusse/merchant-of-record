@@ -184,6 +184,8 @@ class MessageType(StrEnum):
     RETURN_REOPENED = "return_reopened"
     SHOP_INBOX_STORED = "shop_inbox_stored"
     SHOP_NOTICE_UNMATCHED = "shop_notice_unmatched"
+    SHOP_UNINSTALLED = "shop_uninstalled"
+    SHOP_REDACTION_ASKED = "shop_redaction_asked"
     SHOP_CONNECTED = "shop_connected"
     SHOP_ACCESS_DUE = "shop_access_due"
     SHOP_ACCESS_DOUBTED = "shop_access_doubted"
@@ -1263,6 +1265,25 @@ class ShopNoticeUnmatchedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=T
     shop_domain: ShopDomain
 
 
+class ShopUninstalledV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A shop that we had a connection with does not have our app any more."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHOP_UNINSTALLED
+    schema_version: ClassVar[int] = 1
+
+    shop_connection_id: ShopConnectionId
+
+
+class ShopRedactionAskedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A shop that is uninstalled, or never connected, wants its data deleted."""
+
+    message_type: ClassVar[MessageType] = MessageType.SHOP_REDACTION_ASKED
+    schema_version: ClassVar[int] = 1
+
+    shop_app_id: ShopAppId
+    inbox_id: ShopInboxId
+
+
 class ShopConnectedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """We hold a shop's tokens: for the first time, or again after we did not."""
 
@@ -1436,6 +1457,8 @@ type Fact = (
     | CreditNoteIssuedV1
     | ShopInboxStoredV1
     | ShopNoticeUnmatchedV1
+    | ShopUninstalledV1
+    | ShopRedactionAskedV1
     | ShopConnectedV1
     | ShopAccessDueV1
     | ShopAccessDoubtedV1
@@ -1586,10 +1609,12 @@ def aggregate_of(fact: Fact) -> Aggregate:
         case (
             ShopInboxStoredV1(shop_app_id=app_id)
             | ShopNoticeUnmatchedV1(shop_app_id=app_id)
+            | ShopRedactionAskedV1(shop_app_id=app_id)
         ):
             return Aggregate(AggregateType.SHOP_APP, app_id)
         case (
             ShopConnectedV1(shop_connection_id=connection_id)
+            | ShopUninstalledV1(shop_connection_id=connection_id)
             | ShopAccessDueV1(shop_connection_id=connection_id)
             | ShopAccessDoubtedV1(shop_connection_id=connection_id)
             | ShopStockUnmatchedV2(shop_connection_id=connection_id)
@@ -1813,6 +1838,10 @@ def decode(
             decoded = decode_payload(payload, ShopInboxStoredV1)
         case MessageType.SHOP_NOTICE_UNMATCHED:
             decoded = decode_payload(payload, ShopNoticeUnmatchedV1)
+        case MessageType.SHOP_UNINSTALLED:
+            decoded = decode_payload(payload, ShopUninstalledV1)
+        case MessageType.SHOP_REDACTION_ASKED:
+            decoded = decode_payload(payload, ShopRedactionAskedV1)
         case MessageType.SHOP_CONNECTED:
             decoded = decode_payload(payload, ShopConnectedV1)
         case MessageType.SHOP_ACCESS_DUE:

@@ -219,6 +219,31 @@ async def catalog_reached(conn: Connection) -> set[str]:
     if await _some(
         conn,
         """
+        SELECT count(*) FROM shop_connection c
+        WHERE EXISTS (
+          SELECT 1 FROM shop_redaction r WHERE r.app_id = c.app_id
+            AND r.shop_domain = c.shop_domain AND r.ended = 'deleted'
+        ) AND EXISTS (
+          SELECT 1 FROM catalog_run a WHERE a.connection_id = c.id AND a.listed > 0
+        )
+        """,
+    ):
+        reached.add("a shop with products deleted")
+    if await _some(
+        conn,
+        """
+        SELECT count(*) FROM shop_connection c
+        JOIN shop_connection o ON o.merchant_id = c.merchant_id AND o.id <> c.id
+        WHERE o.forgotten_at IS NULL AND EXISTS (
+          SELECT 1 FROM shop_redaction r WHERE r.app_id = c.app_id
+            AND r.shop_domain = c.shop_domain AND r.ended = 'deleted'
+        )
+        """,
+    ):
+        reached.add("a shop deleted beside one that stays")
+    if await _some(
+        conn,
+        """
         SELECT count(*) FROM outbox
         WHERE message_type = 'product_doubted' AND actor_id = 'shop_stock_match'
         """,

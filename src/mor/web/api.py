@@ -53,6 +53,7 @@ from mor.merchants.store import (
     key_env,
     read_merchant,
     set_support_email,
+    share_merchant,
 )
 from mor.orders.store import lock_order, order_by_session, read_order
 from mor.public_ids import (
@@ -245,6 +246,7 @@ async def create_checkout_session(
         if await ship_from_in_force(conn, merchant_id) is None:
             tx.force_rollback = True
             return error_response(SHIP_FROM_MISSING)
+        await share_merchant(conn, merchant_id)
         classifications = await classifications_of(
             conn, merchant_id, line_skus(decoded.lines)
         )

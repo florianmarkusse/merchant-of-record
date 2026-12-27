@@ -163,6 +163,11 @@ class StockChanged:
 
 
 @dataclass(frozen=True)
+class RedactionAsked:
+    """The shop that sent it wants its data deleted."""
+
+
+@dataclass(frozen=True)
 class OtherNotice:
     """Nothing of ours listens to it."""
 
@@ -174,7 +179,12 @@ class UndecodableNotice:
 
 # What a webhook tells us. Never stored: its bytes are.
 type ShopNotice = (
-    Uninstalled | ProductChanged | StockChanged | OtherNotice | UndecodableNotice
+    Uninstalled
+    | RedactionAsked
+    | ProductChanged
+    | StockChanged
+    | OtherNotice
+    | UndecodableNotice
 )
 
 

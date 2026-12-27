@@ -47,6 +47,7 @@ import mor.shipments.inbound
 import mor.shipments.polling
 import mor.shipments.tracking
 import mor.shops.comparing
+import mor.shops.forgetting
 import mor.shops.inbound
 import mor.shops.renewing
 import mor.shops.syncing
@@ -130,7 +131,9 @@ from mor.messaging.facts import (
     ShopConnectedV1,
     ShopInboxStoredV1,
     ShopNoticeUnmatchedV1,
+    ShopRedactionAskedV1,
     ShopStockUnmatchedV2,
+    ShopUninstalledV1,
 )
 from mor.messaging.routing import (
     ConsumerName,
@@ -728,15 +731,20 @@ async def run_local(
                 conn, shipment, now, rng
             )
         case ConsumerName.SHOP_INBOX_DECODE:
-            # Locks nothing: its inbox row never changes, and the connection it
-            # doubts is decided on by that one's own consumer.
+            # Shares the shop's connection, or our app while it has none: the
+            # connection it doubts is decided on by that one's own consumer.
             stored_shop = expect(fact, ShopInboxStoredV1)
             return await mor.shops.inbound.decode_inbox(conn, stored_shop, now, rng)
         case ConsumerName.SHOP_NOTICE_MATCH:
-            # Locks nothing, for the same reason.
+            # Locks nothing: it only doubts a connection, whose consumer decides.
             if not isinstance(fact, ShopNoticeUnmatchedV1 | ShopConnectedV1):
                 raise WrongFact(expected="shop_notice_match", actual=fact)
             return await mor.shops.inbound.match_notice(conn, fact, now, rng)
+        case ConsumerName.SHOP_REDACT:
+            # Locks the connection, then its merchant, then the shop's products.
+            if not isinstance(fact, ShopRedactionAskedV1 | ShopUninstalledV1):
+                raise WrongFact(expected="shop_redact", actual=fact)
+            return await mor.shops.forgetting.forget_shop(conn, fact, now, rng)
         case ConsumerName.SHOP_STOCK_MATCH:
             # Locks nothing: it only doubts a product, whose reader decides.
             if not isinstance(fact, ShopStockUnmatchedV2 | ProductVariantsAddedV1):

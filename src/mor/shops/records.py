@@ -40,6 +40,13 @@ class ConnectionState(StrEnum):
     UNINSTALLED = "uninstalled"
 
 
+class RedactionEnd(StrEnum):
+    """Matches the `shop_redaction_end` enum type."""
+
+    DELETED = "deleted"
+    STILL_INSTALLED = "still_installed"  # it has our app: it asked long ago
+
+
 class CatalogRunState(StrEnum):
     """Matches the `catalog_run_state` enum type."""
 

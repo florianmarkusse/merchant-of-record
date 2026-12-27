@@ -39,7 +39,7 @@ from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
 from mor.seed import public_pem
-from mor.shops import reading, shopify
+from mor.shops import reading, registry, shopify
 from mor.shops.port import (
     AccessGranted,
     AccessRefused,
@@ -50,6 +50,7 @@ from mor.shops.port import (
     ProductGone,
     ProductResult,
     RateLimited,
+    RedactionAsked,
     SessionRefused,
     ShopProduct,
     ShopProfile,
@@ -620,6 +621,20 @@ def test_a_webhook_names_a_product_or_an_item() -> None:
     assert notice("inventory_items/update", {"id": 100, "tracked": False}) == item
     assert notice("app/uninstalled", {"id": 1}) == Uninstalled()
     assert notice("orders/create", {"id": 1}) == OtherNotice()
+
+
+def test_the_privacy_webhooks_ask_for_a_deletion_or_are_about_a_customer() -> None:
+    body = b'{"shop_id": 1, "shop_domain": "silk.myshopify.com"}'
+    assert shopify.read_notice(ShopTopic("shop/redact"), body) == RedactionAsked()
+    assert not registry.is_about_customers(APP, ShopTopic("shop/redact"))
+    for topic in ("customers/data_request", "customers/redact"):
+        assert registry.is_about_customers(APP, ShopTopic(topic))
+        assert shopify.read_notice(ShopTopic(topic), None) == OtherNotice()
+
+
+@pytest.mark.parametrize("about", ["products/update", "inventory_levels/update"])
+def test_a_webhook_whose_body_we_deleted_tells_nothing(about: str) -> None:
+    assert shopify.read_notice(ShopTopic(about), None) == OtherNotice()
 
 
 @given(body=strategies.one_of(strategies.binary(max_size=60), JSON.map(json.dumps)))
