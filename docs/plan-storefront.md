@@ -5,29 +5,29 @@ session.
 
 ## Where this stands
 
-Steps 1 to 5d are built and not deployed: `mor.catalog` and `/staff/products`;
+Steps 1 to 5e are built and not deployed: `mor.catalog` and `/staff/products`;
 `mor.shops` (port, registry, apps, store, inbound, renewing, syncing, comparing, redactions,
 forgetting),
 `mor.shops.shopify`, `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
 (the merchant's pages), `mor.sealed`, the fake platform
 `mor.dev_vendors.shop`, and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`. Shopify's module has met no store yet, only answers
-written from its docs (`tests/shops/test_shopify.py`). A shop's products are read after its webhooks and compared every
+`0072` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`. Shopify's module was tried on
+a development store on 27-Dec-2026. A shop's products are read after its webhooks and compared every
 night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
-prices include tax. **Next: step 5e**, which waits on the owner; step 6 does not.
+prices include tax. **Next: step 6**, which waits on nothing.
 
-**5e waits on the owner's login.** The Partner organization BorderTabby exists (its id is in
-`npx -y @shopify/cli@latest organization list`; the organization "My Store" beside it is not
-ours to use, as an app made in a store's organization gets no public distribution). There
-is no store and no app in it yet. The Shopify CLI is logged in, but Shopify refuses to list
-or create stores until the login uses a passkey or two-step authentication: the owner
-adds one, signs out of Shopify in the browser, and runs `npx -y @shopify/cli@latest auth
-login` again, choosing another account. Then, as the owner approved: `store create dev`
-with the name "BorderTabby Dev", plan `basic`, country `VN` and demo data, and `app init`
-with the name "BorderTabby" and template `none`. Terms are the owner's to accept.
+**At Shopify** the Partner organization BorderTabby has the app BorderTabby and the
+development store `bordertabby-dev.myshopify.com` (demo products, prices with tax), which
+has the app installed. `mor_sandbox` holds the app as `bordertabby-dev`. The addresses
+last deployed are of a closed tunnel, so opening the app in the store fails until one is
+opened again and deployed (`design-test-setup.md` §2; ask the owner first). The Shopify
+CLI is logged in with a passkey. Not tried there: a price abroad, a product with more than
+25 variants, and Shopify's own `shop/redact`, which comes 48 hours after an uninstall.
+The listing's draft is `shopify-listing.md`; submitting it and choosing public
+distribution, which cannot be changed later, are the owner's.
 
 Trying it in the sandbox needs `SECRET_KEYS` from `.env.sandbox`, a file the owner makes
 once (`design-test-setup.md` §2; the hooks refuse an agent's write to it), and then the
@@ -44,7 +44,7 @@ it again (`mor.markets.load --write`), then seed.
 Step 8 here builds on cancelling before pickup (`design-refunds.md` §7) and adds to the
 refund reasons and who bears them, which returns share.
 
-**Before the app can be listed** (after step 5e): a public server (Deploy) and staff
+**Before the app can be listed**: a public server (Deploy) and staff
 sign-in, slices of their own in `README.md`. They can be built beside this plan too.
 
 ## How a step is done
@@ -183,49 +183,12 @@ Done.
 
 Tier: standard — trying what 5a to 5d built, and writing the listing.
 
-Waits on the owner (Where this stands). The app and store are made, the app's settings
-(scopes, webhooks with their compliance topics) deployed from `shopify.app.toml`, our
-public key added in the Dev Dashboard, and connecting, sync, stock, uninstalling and the
-pages tried on the store. Measure there what a page of the comparison costs, and settle
-what the docs left open: whether `products/update` also comes when only stock changes,
-and what parameters the admin opens our app with. Ends with the listing's text and
-review notes.
+The app and a development store, our app registered with a key of its own
+(`python -m mor.shops`), and connecting, sync, stock, uninstalling and the pages tried
+there. What it showed is in S §5 and §9 and beside the code. The listing's text and review
+notes: `shopify-listing.md`.
 
-What to know of `mor.shops.shopify`:
-
-- Our `shop_app` row has the platform `shopify`, `signed_key`, and as its address
-  `https://admin.shopify.com`; a call goes to the shop's own address.
-- A page asks for 5 products with 25 variants each, a product alone for 100 variants a
-  time (`PRODUCTS_PER_PAGE`, `VARIANTS_LISTED`, `VARIANTS_ALONE`), a guess to be set by the
-  cost measured. A Standard shop's bucket holds 2,000 points and gets 100 a second.
-- A product with so many variants that reading it takes more points than the bucket holds
-  is throttled halfway each time, starts over, and is never read. See from the cost how
-  many that is, and if a shop can have it, wait inside the read or keep where it was.
-- Only the token error `app_not_installed` counts as uninstalled: see the real answer.
-- The webhooks to subscribe to are `app/uninstalled`, `products/create`, `products/update`,
-  `products/delete`, `inventory_levels/update` and `inventory_items/update`, beside the
-  privacy topics. A price that is no whole number of our minor units is not read.
-
-What to know of the pages (S §9; `mor.web.shop_layout`, `ts/shop_app.ts`), which have met
-only the fake's admin. From Shopify's docs (read 27-Dec-2026), to see on the store:
-
-- App Bridge (`mor.shops.shopify.APP_BRIDGE`) adds the token to a `fetch` to our own
-  address that sets no `Authorization`, and asks again with a new one after a 401 with
-  `X-Shopify-Retry-Invalid-Session-Request: 1`. Each form answers with a redirect: see
-  that the request it leads to has the token too.
-- The shell's policy (`mor.web.csp.embedded_policy`) allows the origin of that script and
-  nothing more of Shopify's: see in the console whether App Bridge wants to connect or
-  frame anything else.
-- The page in view is `page` in the shell's address, beside the parameters the admin
-  gives: see that a reload in the admin keeps it. Our menu is on the page itself;
-  Shopify's own (`s-app-nav`, in the admin's sidebar) is not used.
-- A product's link is `shopify://admin/products/…` with `target="_top"`.
-
-Ask the owner each time before: choosing public distribution (it cannot be changed
-later), opening a tunnel, submitting the listing. A tunnel may forward only `/shops/` and
-`/webhooks/shop/` and the pages' own files, as the staff pages and the fakes have no login.
-The client secret and private key go into the ignored env file by the owner's hand, never
-into a chat.
+Done.
 
 ### 6. The storefront
 
@@ -254,6 +217,10 @@ Tier: heavy — money, stock and concurrency with cancelling.
 S §7: `channel_order`, its guard, the label waiting for it, `out_of_stock` with its
 entries and credit note, `on_oversale` with the merchant's answer and the 2 days,
 cancelling in both directions, tracking written back.
+
+Settle with the owner first: Shopify's rule 1.1.2 prohibits apps that bypass its checkout
+and "register any transactions through the Shopify API in connection with such activity",
+which an order written back may be (`shopify-listing.md`). `order_back` can be off.
 
 Settle first: a cancellation is one per shipment (`shipment_cancellation`), and an order
 still waiting for the shop's answer, or for the merchant's after an oversale, has no
