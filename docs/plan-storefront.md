@@ -5,18 +5,19 @@ session.
 
 ## Where this stands
 
-Steps 1 to 5a are built and not deployed: `mor.catalog` and `/staff/products`;
-`mor.shops` (port, registry, apps, store, inbound, renewing, syncing, comparing),
+Steps 1 to 5b are built and not deployed: `mor.catalog` and `/staff/products`;
+`mor.shops` (port, registry, apps, store, inbound, renewing, syncing, comparing, redactions,
+forgetting),
 `mor.shops.shopify`, `mor.web.shops` (opening our app), `mor.sealed`, the fake platform
-`mor.dev_vendors.shop`, and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070` and
+`mor.dev_vendors.shop`, and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071` and
 the fakes' `0021`, `0022`, `0024`. Shopify's module has met no store yet, only answers
 written from its docs (`tests/shops/test_shopify.py`). A shop's products are read after its webhooks and compared every
 night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
-the fake shops: `POST S/products` there does. **Next: step 5b**, which needs
+the fake shops: `POST S/products` there does. **Next: step 5c**, which needs
 no Shopify account; only its design is written. One question waits for the owner, before
-step 5c shows prices abroad: what we make of a shop whose prices include tax (S §12).
+it shows prices abroad: what we make of a shop whose prices include tax (S §12).
 
 **5d waits on the owner's login.** The Partner organization BorderTabby exists (its id is in
 `npx -y @shopify/cli@latest organization list`; the organization "My Store" beside it is not
@@ -132,19 +133,10 @@ Done.
 Tier: heavy — deleting from append-only tables, against opening, reading and renewing.
 
 S §9 (what we delete, how, and the webhooks about customers), against the fake, which
-learns the three privacy webhooks. After 5a, as both change the fake and `variant`.
+learned the three privacy webhooks (`POST S/redact`, `POST S/customers`).
+`checkout_session_line` has its `maker_id`, which step 6 fills.
 
-- `checkout_session_line` gets its `maker_id` here, so that its foreign key keeps the
-  maker; step 6 fills it, as no storefront line exists before.
-- Whatever still runs for a deleted product must end as `Stale` and not raise:
-  `prepare_read` reads its `shop_product` with `one_row` today, and `complete_read`
-  would write a product back whose shop was deleted during the call.
-- `mor.catalog.store.lock_product`, `suggest_merchant_code` and `complete_page` say or
-  assume that no product is ever deleted: look at each.
-- `test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py` and the concurrent run cover
-  it, with the invariant that nothing of a shop is left after its deletion but what S §9
-  keeps, and that none is deleted of a connected shop. Each check seen to fail on a
-  planted bug.
+Done.
 
 ### 5c. The app's first pages
 
