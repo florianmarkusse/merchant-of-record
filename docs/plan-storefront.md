@@ -5,17 +5,18 @@ session.
 
 ## Where this stands
 
-Steps 1 to 4 are built and not deployed: `mor.catalog` and `/staff/products`;
+Steps 1 to 5a are built and not deployed: `mor.catalog` and `/staff/products`;
 `mor.shops` (port, registry, apps, store, inbound, renewing, syncing, comparing),
-`mor.web.shops` (opening our app), `mor.sealed`, the fake platform
-`mor.dev_vendors.shop`, and migrations `0058`, `0061`, `0062`, `0065`, `0066` and the
-fakes' `0021`, `0022`. A shop's products are read after its webhooks and compared every
+`mor.shops.shopify`, `mor.web.shops` (opening our app), `mor.sealed`, the fake platform
+`mor.dev_vendors.shop`, and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070` and
+the fakes' `0021`, `0022`, `0024`. Shopify's module has met no store yet, only answers
+written from its docs (`tests/shops/test_shopify.py`). A shop's products are read after its webhooks and compared every
 night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
-the fake shops: `POST S/products` there does. **Next: step 5a**, then 5b; neither needs
-a Shopify account and no question to the owner is open. Of both only the design is
-written: no code yet.
+the fake shops: `POST S/products` there does. **Next: step 5b**, which needs
+no Shopify account; only its design is written. One question waits for the owner, before
+step 5c shows prices abroad: what we make of a shop whose prices include tax (S §12).
 
 **5d waits on the owner's login.** The Partner organization BorderTabby exists (its id is in
 `npx -y @shopify/cli@latest organization list`; the organization "My Store" beside it is not
@@ -120,61 +121,11 @@ Done.
 
 Tier: heavy — the first real platform, and a change to how stock is matched.
 
-S §4 (stock not counted) and §5 (stock by inventory item), against the fake.
+S §4 (stock not counted) and §5 (stock by inventory item), against the fake: the module
+`mor.shops.shopify`, a variant's item id, stock that a shop does not count, and the fake
+with both.
 
-- **The module** (`ShopPlatform` gets `shopify`, every `match` in `mor.shops.registry` a
-  case): Admin GraphQL 2026-10. Scopes: products, inventory and locales, all read-only.
-  It gives a `ShopProduct` (`mor.shops.port`) through the pure readers in
-  `mor.shops.reading`. Three queries passed the `shopify-dev` server's `validate` on
-  27-Dec-2026, with these fields: `shop { currencyCode }`, `shopLocales(published: true)
-  { locale primary }`, and of a product `id title descriptionHtml productType status
-  options { name position }`, `media(first: 10, query: "media_type:IMAGE") { nodes { ...
-  on MediaImage { image { url } } } }`, `variants(first:) { pageInfo { hasNextPage
-  endCursor } nodes { id sku price inventoryQuantity selectedOptions { name value }
-  inventoryItem { id tracked countryCodeOfOrigin harmonizedSystemCode measurement {
-  weight { value unit } } } } }`; one by `product(id:)`, a page by `products(first:,
-  after:, sortKey: ID)`; the profile is `shop { name shopAddress { countryCodeV2 } }`.
-- **Tokens**: a form POST to `https://{shop}/admin/oauth/access_token` with
-  `grant_type=client_credentials`, `client_id`, `client_assertion` and
-  `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`, and no
-  client secret, as two ways at once are refused. The assertion: RS256 with `kid`; `iss`
-  and `sub` our client id, `aud` that address, `iat`, `exp` at most 300 seconds later,
-  `jti` taken once over all shops. The answer has `expires_in`. The error is
-  `app_not_installed`; the docs read do not say with which HTTP status, nor list the
-  other codes, so only that code is a refusal and any other 4xx is `UndecodableBody`:
-  a wrong key of ours must not disconnect every shop. Step 5d sees the real answer.
-- **The ID token**: HS256 with the client secret; check `exp`, `nbf`, `aud`, and that `dest`
-  is the shop's `https://` origin and `iss` the same with `/admin`.
-- **How a query ends.** 200 with `THROTTLED` in `errors[].extensions.code` is `RateLimited`:
-  the wait follows from `extensions.cost` (`requestedQueryCost`, and `throttleStatus`'s
-  `currentlyAvailable` and `restoreRate`). `INTERNAL_SERVER_ERROR` comes with a 200 too.
-  402 (frozen), 403 and 423 (locked) say nothing of our app: tried again, not a refusal.
-  One query may cost 1,000 points at most, asked and not used, so the pages of products
-  and of variants are small; what one costs is measured in step 5d.
-- **Traps.** `Shop.billingAddress` is deprecated for `shopAddress`. Prices are decimal text
-  in the shop's currency; ids are `gid://` texts, while a webhook also gives plain
-  numbers. A product's variants come in pages: a listed product with more than one page
-  is a `ListedProduct` without a product, and reading it alone gets them all. `status`
-  is also `UNLISTED` (sold by a direct link only): not active for us.
-- **Stock.** `VariantDetails.stock` becomes empty where the shop does not count it
-  (`tracked` false), which is in stock. `ShopVariant` and `variant` get the platform's
-  item id, `StockChanged` and `shop_stock_unmatched` name that, and the fact gets a
-  version 2. A change to how a product is read raises `READING_VERSION`
-  (`mor.shops.syncing`), and the next comparison reads all anew.
-- **Webhooks**: `X-Shopify-Webhook-Id` is the delivery id (`X-Shopify-Event-Id` is shared by
-  several), `X-Shopify-Hmac-Sha256` the signature, in base64. `inventory_levels/update`
-  gives `inventory_item_id` as a number; whether stock is counted comes with
-  `inventory_items/update` (`id`, `tracked`), so that is stock news too.
-- **Where it goes.** The module follows `mor.shops.dev_client`, whose `_answer`, `_object`
-  and product checks it needs too. Stock by variant is in `inbound._doubt_stock`,
-  `syncing.product_with_variant`, `_has_kept_news` and `match_stock`, `catalog.synced`
-  (insert and update of a variant), and, for stock not counted, `catalog.needs.needs_of`,
-  `catalog.store` and `staff_products`. The tests' side is `tests/shops/catalog.py`
-  (`put`, `set_stock`, and `as_we_hold` beside `in_the_shop`). `hmac_sha256_signed`
-  (`mor.vendor_inbox`) compares hex, not base64. Read these and not the whole of
-  `mor.shops`: that, the fakes and the fuzzers together fill half a session.
-- **The fake** learns stock news by item and stock not counted;
-  `test_catalog_flow_fuzz.py` and `test_shop_runs.py` cover both.
+Done.
 
 ### 5b. Deleting a shop's data
 
@@ -218,11 +169,27 @@ show nothing but itself.
 Tier: standard — trying what 5a to 5c built, and writing the listing.
 
 Waits on the owner (Where this stands). The app and store are made, the app's settings
-(scopes, webhooks with their compliance topics) deployed from `shopify.app.toml`, our public
-key added in the Dev Dashboard, and connecting, sync, stock, uninstalling and the pages
-tried on the store. Measure there what a page of the comparison costs, and settle what the
-docs left open: whether `products/update` also comes when only stock changes, and what
-parameters the admin opens our app with. Ends with the listing's text and review notes.
+(scopes, webhooks with their compliance topics) deployed from `shopify.app.toml`, our
+public key added in the Dev Dashboard, and connecting, sync, stock, uninstalling and the
+pages tried on the store. Measure there what a page of the comparison costs, and settle
+what the docs left open: whether `products/update` also comes when only stock changes,
+and what parameters the admin opens our app with. Ends with the listing's text and
+review notes.
+
+What to know of `mor.shops.shopify`:
+
+- Our `shop_app` row has the platform `shopify`, `signed_key`, and as its address
+  `https://admin.shopify.com`; a call goes to the shop's own address.
+- A page asks for 5 products with 25 variants each, a product alone for 100 variants a
+  time (`PRODUCTS_PER_PAGE`, `VARIANTS_LISTED`, `VARIANTS_ALONE`), a guess to be set by the
+  cost measured. A Standard shop's bucket holds 2,000 points and gets 100 a second.
+- A product with so many variants that reading it takes more points than the bucket holds
+  is throttled halfway each time, starts over, and is never read. See from the cost how
+  many that is, and if a shop can have it, wait inside the read or keep where it was.
+- Only the token error `app_not_installed` counts as uninstalled: see the real answer.
+- The webhooks to subscribe to are `app/uninstalled`, `products/create`, `products/update`,
+  `products/delete`, `inventory_levels/update` and `inventory_items/update`, beside the
+  privacy topics. A price that is no whole number of our minor units is not read.
 
 Ask the owner each time before: choosing public distribution (it cannot be changed
 later), opening a tunnel, submitting the listing. A tunnel may forward only `/shops/` and
