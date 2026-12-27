@@ -9,8 +9,12 @@ from mor.ids import RailTransferId
 from mor.provider_accounts import require_allowed
 from mor.rails import dev_client
 from mor.rails.port import (
+    ConversionRequest,
+    ConversionResult,
+    FindConversionsResult,
     FindTransfersResult,
     RailAccount,
+    RailBalancesResult,
     RailEvent,
     RailProvider,
     TransferPageResult,
@@ -58,6 +62,39 @@ async def fetch_transfer(
     match account.provider:
         case RailProvider.FAKE:
             return await dev_client.fetch_transfer(http, account, provider_transfer_id)
+
+
+async def fetch_balances(
+    http: httpx2.AsyncClient, environment: Environment, account: RailAccount
+) -> RailBalancesResult:
+    _check(environment, account)
+    match account.provider:
+        case RailProvider.FAKE:
+            return await dev_client.fetch_balances(http, account)
+
+
+async def convert(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    account: RailAccount,
+    request: ConversionRequest,
+) -> ConversionResult:
+    _check(environment, account)
+    match account.provider:
+        case RailProvider.FAKE:
+            return await dev_client.convert(http, account, request)
+
+
+async def find_conversions(
+    http: httpx2.AsyncClient,
+    environment: Environment,
+    account: RailAccount,
+    reference: str,
+) -> FindConversionsResult:
+    _check(environment, account)
+    match account.provider:
+        case RailProvider.FAKE:
+            return await dev_client.find_conversions(http, account, reference)
 
 
 def signature_header(account: RailAccount) -> str:

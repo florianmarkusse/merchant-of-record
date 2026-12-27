@@ -241,6 +241,7 @@ paths = [
     "tests/payouts/test_release_properties.py",
     "tests/payouts/test_deciding_properties.py",
     "tests/payouts/test_transfer_properties.py",
+    "tests/payouts/test_buying_properties.py",
     "tests/carriers/test_carrier_properties.py",
     "tests/carriers/test_carrier_invoice_properties.py",
     "tests/carrier_invoices/test_attribution_properties.py",

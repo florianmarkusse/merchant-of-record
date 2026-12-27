@@ -1,8 +1,8 @@
 """Whether a payout is sent (docs/design-payouts.md §6), and what a person does with a
-transfer whose answer was lost.
+transfer or a conversion whose answer was lost.
 
-    awaiting_approval ─▶ instructed   approved: its transfers are written, each sent by
-                                      `mor.payouts.sending`
+    awaiting_approval ─▶ funding      approved, for good: `mor.payouts.funding` gathers
+                                      its money and writes its transfers
                       └▶ withdrawn    it no longer fits, or a person refused it
 
 A person and a rule approve through the same `approve`. Under the merchant's lock the
@@ -19,16 +19,33 @@ from postgresql_kit.rows import fetch_all, one_row
 
 from mor.audit import Actor
 from mor.db.connect import Connection
-from mor.ids import MerchantPayoutDestinationId, MerchantPayoutId, PayoutInstructionId
+from mor.ids import (
+    MerchantPayoutDestinationId,
+    MerchantPayoutId,
+    PayoutConversionId,
+    PayoutInstructionId,
+)
 from mor.ledger.store import record_entry
 from mor.merchants.records import KybState
-from mor.messaging.facts import MerchantPayoutWithdrawnV1, PayoutInstructionDoubtedV1
+from mor.messaging.facts import (
+    MerchantPayoutApprovedV1,
+    MerchantPayoutWithdrawnV1,
+    PayoutConversionDoubtedV1,
+    PayoutFundingDueV1,
+    PayoutInstructionDoubtedV1,
+)
 from mor.messaging.store import append_fact
-from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payouts.balance import MerchantBalance, merchant_balance
+from mor.payouts.conversions import (
+    conversion_of,
+    funding_of,
+    settle_conversion,
+    start_funding,
+)
 from mor.payouts.entries import SentPart, withdrawn_entry
 from mor.payouts.records import (
+    ConversionState,
     Destination,
     PayoutDecision,
     PayoutRail,
@@ -38,13 +55,12 @@ from mor.payouts.records import (
 from mor.payouts.settings import LockedPayee, destination_in_force, payout_rail
 from mor.payouts.store import (
     LockedPayout,
-    insert_instruction,
     instruction_of,
     lock_payout,
     set_payout_state,
     settle_transfer,
 )
-from mor.payouts.transfers import TransferState, split
+from mor.payouts.transfers import TransferState
 
 
 type ApprovalNeeded = Literal["by_person", "automatic"]
@@ -178,22 +194,10 @@ async def approve(
     await _write_decision(
         conn, payout, PayoutDecision.APPROVED, None, destination.id, actor, now
     )
-    payout = await set_payout_state(conn, payout, PayoutState.INSTRUCTED, now)
-    most = rail.most_per_transfer
-    amounts = split(
-        payout.amount.amount_minor, None if most is None else most.amount_minor
-    )
-    for number, amount_minor in enumerate(amounts, start=1):
-        await insert_instruction(
-            conn,
-            payout,
-            number,
-            rail.account_id,
-            Money(amount_minor, payout.amount.currency),
-            actor,
-            now,
-            rng,
-        )
+    await set_payout_state(conn, payout, PayoutState.FUNDING, now)
+    await start_funding(conn, payout, rail, now)
+    approved = MerchantPayoutApprovedV1(payout_id=payout.id)
+    await append_fact(conn, approved, actor, now, rng)
     return Approved()
 
 
@@ -331,6 +335,76 @@ async def give_up(
         TransferState.GIVEN_UP,
         "a person found that it was never sent",
         now,
+        actor,
+        now,
+        rng,
+    )
+    return Done()
+
+
+# --- the money of an approved one ----------------------------------------------------
+
+
+async def look_for_money(
+    conn: Connection,
+    payout_id: MerchantPayoutId,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> Done | NotStuck:
+    """Look now, not at the next daily look: somebody put money in the account, or
+    loaded new rates."""
+    payout = await lock_payout(conn, payout_id)
+    if payout.state != PayoutState.FUNDING:
+        return NotStuck()
+    funding = await funding_of(conn, payout)
+    if funding.waits_for is None:
+        return NotStuck()
+    due = PayoutFundingDueV1(payout_id=payout.id, round=funding.round)
+    await append_fact(conn, due, actor, now, rng)
+    return Done()
+
+
+async def look_for_conversion(
+    conn: Connection,
+    payout_id: MerchantPayoutId,
+    conversion_id: PayoutConversionId,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> Done | NotStuck:
+    """Ask the rail once more whether it made it. Never converts."""
+    payout = await lock_payout(conn, payout_id)
+    conversion = await conversion_of(conn, payout, conversion_id)
+    if conversion.state != ConversionState.NEEDS_PERSON:
+        return NotStuck()
+    doubted = PayoutConversionDoubtedV1(
+        payout_id=payout.id, conversion_id=conversion.id
+    )
+    await append_fact(conn, doubted, actor, now, rng)
+    return Done()
+
+
+async def give_up_conversion(
+    conn: Connection,
+    payout_id: MerchantPayoutId,
+    conversion_id: PayoutConversionId,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> Done | NotStuck:
+    """A person looked at the rail and it never converted: the payout looks at the
+    account again, and buys what is missing."""
+    payout = await lock_payout(conn, payout_id)
+    conversion = await conversion_of(conn, payout, conversion_id)
+    if conversion.state != ConversionState.NEEDS_PERSON:
+        return NotStuck()
+    await settle_conversion(
+        conn,
+        payout,
+        conversion,
+        ConversionState.GIVEN_UP,
+        "a person found that it was never made",
         actor,
         now,
         rng,

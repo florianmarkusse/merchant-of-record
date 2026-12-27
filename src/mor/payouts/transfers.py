@@ -1,5 +1,5 @@
 """What a rail's news does to one transfer of a payout, where its money then is, and
-what the payout is by all its transfers (docs/design-payouts.md §6, §8). Pure.
+what the payout is by all its transfers (docs/design-payouts.md §6, §9). Pure.
 
     requested ─▶ pending ─▶ paid ─▶ returned
         │            └────▶ failed

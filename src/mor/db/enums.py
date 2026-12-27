@@ -84,6 +84,8 @@ from mor.orders.records import OrderState
 from mor.payments.records import PspOperation
 from mor.payments.transitions import AttemptState
 from mor.payouts.records import (
+    ConversionState,
+    FundingWait,
     PayoutDecision,
     PayoutMethod,
     PayoutState,
@@ -222,7 +224,9 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("payment_method", PaymentMethod),
     DatabaseEnum("payout_method", PayoutMethod),
     DatabaseEnum("payout_run_state", RunState),
+    DatabaseEnum("payout_conversion_state", ConversionState),
     DatabaseEnum("payout_decision", PayoutDecision),
+    DatabaseEnum("payout_funding_wait", FundingWait),
     DatabaseEnum("payout_state", PayoutState),
     DatabaseEnum("payout_transfer_state", TransferState),
     DatabaseEnum("payout_withdrawn_reason", WithdrawnReason),

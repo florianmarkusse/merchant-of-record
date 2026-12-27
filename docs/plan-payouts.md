@@ -5,24 +5,37 @@ rewritten with the step that builds each part.
 
 ## Where this stands
 
-Steps 1 to 3 are built and not deployed. Step 3 added `mor.rails`, the fake rail
+Steps 1 to 4 are built and not deployed. Step 3 added `mor.rails`, the fake rail
 (`mor.dev_vendors.rail`), `mor.payouts` (`approving`, `sending`, `inbound`, `store`,
 `transfers`), `mor.web.staff_payout` and the migrations `0076`, `0077` and
-`migrations_fake/0027`. **Next: step 4**, which waits on nothing.
+`migrations_fake/0027`. Step 4 added `mor.payouts.buying`, `funding`, `converting`,
+`conversions` and `rates`, and the migrations `0080`, `0081` and `migrations_fake/0028`.
+**Next: step 5**, which waits on nothing.
 
-What step 4 has to know:
+What step 5 has to know:
 
-- `approve` writes the instructions at once, so converting comes between the two: the payout
-  needs a state, or its instructions a condition, for "bought, not sent yet".
-- A withdrawn payout gives each currency back at the run's own rate, which is right only while
-  nothing was converted. Once a conversion was made, only the paths of a failed transfer hold:
-  the money stays in the currency bought.
-- A failed transfer's money is in the rail's account in the currency paid in, so the next
-  payout must not buy it a second time: what an account lacks is asked of its balance.
-- `rail_account` has one guard, `transfer_guard`; `convert` needs its own.
-- Prod has no `payout_currency` rows and no rail account: both come with the real rail.
+- `funds_in_transit` is per rail account (`rail_account_id`), and nothing clears it yet, nor
+  links a rail account to the bank account its statement is of.
+- The bank can find a conversion by our reference (`payout_conversion.id`) or the rail's
+  (`provider_conversion_id`), stored with what was sold and bought.
+- A conversion that a person gave up may have been made after all. Nothing looks at it again:
+  the payout's next look counts what it bought, as that is in the balance, but it has no
+  entry until the bank shows it.
+
+What step 6 has to know:
+
+- `payout_fund` asks for a balance outside its transaction; `rail_account.uses` is what makes
+  two payouts at one account safe. Not raising it is a bug to plant.
+
+What prod has to know:
+
+- It has no `payout_currency` rows and no rail account: both come with the real rail, whose
+  account must hold money before a payout is sent.
+- Airwallex's docs do not say how long it keeps a key, so its `convert_guard` is chosen when
+  its module is built.
 - Real rates are loaded by hand, and those in `docs/markets/` are older than 5 days: a
-  merchant paid in another currency than it prices in waits until someone loads new ones.
+  merchant paid in another currency than it prices in waits until someone loads new ones,
+  at the run and again when its payout converts.
 
 Step 6 also takes the `PAYOUT_RUNS` lines out of `tests/test_coverage_ledger.py`.
 
@@ -41,28 +54,11 @@ Built: `design-payouts.md` §3 to §5.
 
 ## 4. The payout and the rail
 
-Built: `design-payouts.md` §6 to §8. `convert`, the rail's second operation that moves money,
-comes with step 4, with its own duplicate guard: on `none` a lost answer waits for a person
-and is never sent again.
+Built: `design-payouts.md` §6, §8 and §9.
 
 ## 5. Currencies and converting
 
-The currency a merchant is paid in and the reference rate are built (`design-payouts.md`
-§3, §4). What converting costs beyond that rate is ours.
-
-**Converting itself**: we owe VND, say, and hold the buyers' SGD, GBP and so on. Before
-the transfer, the payout buys exactly what the account in its currency lacks. It sells the
-currencies we hold, largest value first. If all accounts together hold too little, it
-waits and staff see it; a payout is never sent in part.
-
-```
-Dr fx_position (SGD)        what was sold     Cr funds_in_transit (SGD)
-Dr funds_in_transit (VND)   what was bought   Cr fx_position (VND)
-```
-
-The real rate, its source and moment are stored with the entry. The released orders'
-`fx_fee_collected` is then cleared against what the conversion cost beyond our reference
-rate; the difference goes to a new account, `fx_variance`, and is ours.
+Built: `design-payouts.md` §3, §4 and §7.
 
 ## 6. The bank
 

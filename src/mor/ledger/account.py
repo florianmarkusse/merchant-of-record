@@ -10,7 +10,14 @@ made by `kind_of` and `scope_of`; nothing reads an account back from them.
 from dataclasses import dataclass
 from enum import StrEnum
 
-from mor.ids import BankAccountId, CarrierCode, CountryCode, MerchantId, PspAccountId
+from mor.ids import (
+    BankAccountId,
+    CarrierCode,
+    CountryCode,
+    MerchantId,
+    PspAccountId,
+    RailAccountId,
+)
 
 
 class AccountKind(StrEnum):
@@ -40,6 +47,8 @@ class AccountKind(StrEnum):
     DISPUTE_BORNE = "dispute_borne"
     MERCHANT_PAYOUT_IN_TRANSIT = "merchant_payout_in_transit"
     TRANSFER_FEE_COLLECTED = "transfer_fee_collected"
+    FUNDS_IN_TRANSIT = "funds_in_transit"
+    FX_VARIANCE = "fx_variance"
 
 
 @dataclass(frozen=True)
@@ -205,6 +214,20 @@ class TransferFeeCollected:
     """What merchants bore of our transfer fees, for payouts below the minimum."""
 
 
+@dataclass(frozen=True)
+class FundsInTransit:
+    """What a payout rail sold and bought for us and our bank has not shown yet
+    (docs/design-payouts.md §7)."""
+
+    rail_account_id: RailAccountId
+
+
+@dataclass(frozen=True)
+class FxVariance:
+    """What converting cost beyond our reference rate, less the conversion fees that
+    buyers paid for it: ours."""
+
+
 type Account = (
     PspClearing
     | TaxPayable
@@ -230,6 +253,8 @@ type Account = (
     | DisputeBorne
     | MerchantPayoutInTransit
     | TransferFeeCollected
+    | FundsInTransit
+    | FxVariance
 )
 
 
@@ -283,6 +308,10 @@ def kind_of(account: Account) -> AccountKind:
             return AccountKind.MERCHANT_PAYOUT_IN_TRANSIT
         case TransferFeeCollected():
             return AccountKind.TRANSFER_FEE_COLLECTED
+        case FundsInTransit():
+            return AccountKind.FUNDS_IN_TRANSIT
+        case FxVariance():
+            return AccountKind.FX_VARIANCE
 
 
 def scope_of(account: Account) -> str:
@@ -309,6 +338,8 @@ def scope_of(account: Account) -> str:
             | BankSuspense(bank_account_id=bank_account_id)
         ):
             return str(bank_account_id)
+        case FundsInTransit(rail_account_id=rail_account_id):
+            return str(rail_account_id)
         case TaxPayable(country=country):
             return str(country)
         case (
@@ -327,5 +358,6 @@ def scope_of(account: Account) -> str:
             | RefundBorne()
             | DisputeBorne()
             | TransferFeeCollected()
+            | FxVariance()
         ):
             return ""

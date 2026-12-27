@@ -76,7 +76,8 @@ conflict means it was done.
 
 One HTML page under `/_fake/`, built with html-builder, working without
 JavaScript, for the vendors' side of what a person tries by hand: per fake PSP
-account, cut a settlement with a chosen fault and bank fault; per refund the PSP
+account, cut a settlement with a chosen fault and bank fault; per fake rail account, put
+money in it (a payout waits until it is there) and settle its conversions; per refund the PSP
 made, and per payout transfer the rail took, pay it, fail it or send its money back; per fake bank account, book its day; per
 fake carrier account, bill its labels. The seed's keyed PSP accounts, the default one
 included, leave a refund waiting for this page; the others pay at once.

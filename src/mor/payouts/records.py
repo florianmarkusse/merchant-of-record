@@ -39,6 +39,7 @@ class PayoutState(StrEnum):
     payout's transfers (`mor.payouts.transfers`)."""
 
     AWAITING_APPROVAL = "awaiting_approval"
+    FUNDING = "funding"  # approved: its rail account has to hold the money
     INSTRUCTED = "instructed"
     PAID = "paid"
     FAILED = "failed"
@@ -59,6 +60,26 @@ class WithdrawnReason(StrEnum):
     BALANCE_CHANGED = "balance_changed"  # it no longer covers the payout
     CURRENCY_CHANGED = "currency_changed"  # the merchant is now paid in another
     REFUSED = "refused"  # by a person
+
+
+class FundingWait(StrEnum):
+    """What an approved payout waits for before its money is there. Matches the
+    `payout_funding_wait` enum type."""
+
+    TURN = "turn"  # nobody knows yet whether another payout's conversion was made
+    RATE = "rate"  # our reference rates are too old
+    MONEY = "money"  # all the account holds is too little
+
+
+class ConversionState(StrEnum):
+    """Matches the `payout_conversion_state` enum type."""
+
+    REQUESTED = "requested"
+    BOOKED = "booked"  # made, and what it bought not there yet
+    SETTLED = "settled"
+    REFUSED = "refused"  # by the rail: nothing was sold
+    NEEDS_PERSON = "needs_person"
+    GIVEN_UP = "given_up"  # a person found that it was never made
 
 
 class ReserveUseReason(StrEnum):

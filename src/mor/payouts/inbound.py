@@ -1,4 +1,4 @@
-"""What a payout rail sends us, one path for both modes (docs/design-payouts.md §8;
+"""What a payout rail sends us, one path for both modes (docs/design-payouts.md §9;
 docs/design-messaging.md §7):
 
     raw bytes (webhook or fetched transfer) ─▶ store_inbox (unique per account and body

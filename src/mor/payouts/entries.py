@@ -1,5 +1,5 @@
 """The journal entries of a payout run and of what becomes of its payout
-(docs/design-payouts.md §3, §6). Pure.
+(docs/design-payouts.md §3, §6, §7). Pure.
 
 what a run takes out of the reserve:
   Dr reserve:{merchant}
@@ -17,6 +17,16 @@ a transfer that failed or came back, in the currency paid in:
   Dr merchant_payout_in_transit:{merchant}
   Cr merchant_payable:{merchant}
 and the other way round for one given up that the rail made after all
+a conversion at the rail (§7):
+  Dr fx_position                            what was bought, at our reference rate, in
+                                            the currency sold
+  Dr fx_variance                            what more was sold; Cr if it was less
+  Cr funds_in_transit:{rail account}        what was sold
+  Dr funds_in_transit:{rail account}        what was bought
+  Cr fx_position                            the same
+the conversion fees of the merchant's paid orders, once a payout goes out:
+  Dr fx_fee_collected                       what is left of them; Cr below zero
+  Cr fx_variance                            the same
 """
 
 import random
@@ -25,10 +35,20 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from mor.audit import Actor
-from mor.ids import JournalKey, MerchantId, MerchantPayoutRunId, PayoutInstructionId
+from mor.ids import (
+    JournalKey,
+    MerchantId,
+    MerchantPayoutRunId,
+    PayoutConversionId,
+    PayoutInstructionId,
+    RailAccountId,
+)
 from mor.ledger.account import (
     Account,
+    FundsInTransit,
+    FxFeeCollected,
     FxPosition,
+    FxVariance,
     MerchantPayable,
     MerchantPayoutInTransit,
     Reserve,
@@ -183,6 +203,62 @@ def transfer_entry(
         JournalKey(f"payout-transfer:{instruction_id}:{step}"),
         what,
         moved_at,
+        actor,
+        lines,
+        now,
+        rng,
+        payout_run_id=run_id,
+    )
+
+
+def conversion_entry(
+    run_id: MerchantPayoutRunId,
+    conversion_id: PayoutConversionId,
+    rail_account_id: RailAccountId,
+    sold: Money,
+    bought: Money,
+    worth: Money,
+    converted_at: datetime,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> JournalEntry:
+    """`worth`: what was bought, at our reference rate, in the currency sold."""
+    in_transit = FundsInTransit(rail_account_id)
+    lines = [credit(in_transit, sold), debit(in_transit, bought)]
+    _post(lines, FxPosition(), worth)
+    cost = Money(sold.amount_minor - worth.amount_minor, sold.currency)
+    _post(lines, FxVariance(), cost)
+    lines.append(credit(FxPosition(), bought))
+    return build_entry(
+        JournalKey(f"payout-conversion:{conversion_id}"),
+        "currency bought for a payout",
+        converted_at,
+        actor,
+        lines,
+        now,
+        rng,
+        payout_run_id=run_id,
+    )
+
+
+def fee_cleared_entry(
+    run_id: MerchantPayoutRunId,
+    fees: Sequence[Money],
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> JournalEntry:
+    """`fees`: what is left of them, per currency, below zero where more was given back
+    than was left."""
+    lines: list[Line] = []
+    for fee in fees:
+        _post(lines, FxFeeCollected(), fee)
+        _post(lines, FxVariance(), Money(-fee.amount_minor, fee.currency))
+    return build_entry(
+        JournalKey(f"payout-conversion-fee:{run_id}"),
+        "conversion fees held against what converting cost",
+        now,
         actor,
         lines,
         now,

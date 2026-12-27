@@ -15,11 +15,13 @@ from mor.carriers.records import CarrierTrackingMode
 from mor.checkout.addresses import Address
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId, CountryCode, DialCode, OrderId, ReturnRequestId
+from mor.markets.records import MarketSet
 from mor.merchants.return_settings import (
     ReturnChoices,
     Wanted,
     set_return_settings,
 )
+from mor.money.amount import Money
 from mor.orders.store import lock_order
 from mor.refunds.records import RefundBearer, RefundReason
 from mor.returns.records import ReturnReason, ReturnRequest, ReturnUnits
@@ -32,6 +34,7 @@ from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
     SG_ADDRESS,
+    SGD_PRICE,
     Setup,
     Wiring,
     drain,
@@ -104,6 +107,8 @@ def with_sold(
     mode: CarrierTrackingMode = CarrierTrackingMode.PUSH_FAT,
     wiring: Wiring = FAT_SALE_KEYED,
     buyer: dict[str, str] = SG_ADDRESS,
+    price: Money = SGD_PRICE,
+    market: MarketSet | None = None,
 ) -> None:
     """Two units of one line, delivered unless `arrives` is false, then `body`."""
 
@@ -117,7 +122,7 @@ def with_sold(
             await scan(setup, carrier, shipment, whole=True)
         await body(setup, Sold(await only_order(setup), carrier))
 
-    asyncio.run(with_setup(url, wiring, run, buyer=buyer))
+    asyncio.run(with_setup(url, wiring, run, price, buyer=buyer, market=market))
 
 
 async def ask(

@@ -190,8 +190,7 @@ in one `notify` slice (`design-payments.md` §11).
 ## 7. Merchant payouts
 
 The payable comes from the ledger; only money in `bank` is paid out
-(`design-payments.md` §7). A payout run (`scheduled → instructed → paid |
-failed → reversed`) uses a payout rail behind its own port, with the same
+(`design-payments.md` §7). A payout (`design-payouts.md`) uses a payout rail behind its own port, with the same
 pattern as the PSP port: one module per rail, a fake, and an idempotency
 key per instruction. Reserves and rolling holds against chargebacks are
 ledger accounts, not flags.
@@ -222,8 +221,8 @@ that does not allow VND.
 - **The conversion is passed on**: the `fx` fee component is its estimate, on
   top of the merchant's price and booked to `fx_fee_collected`, never to our
   margin. It is 1% as a placeholder until Airwallex (and Wise, to compare)
-  quote a VND rate. The payout run clears it against the real cost, as
-  settlement does for the PSP fee; the difference is ours.
+  quote a VND rate. A payout clears it against the real cost, as
+  settlement does for the PSP fee; the difference is ours (`design-payouts.md` §7).
 - **Converted only when paid out**: the reserve and the unpaid balance stay in the
   currencies we received. Refunds, disputes and deductions come out of them
   first, so that money is never converted and costs no fee

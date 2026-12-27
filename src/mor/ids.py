@@ -131,6 +131,7 @@ MerchantPayoutRunId = NewType("MerchantPayoutRunId", uuid.UUID)
 MerchantPayoutId = NewType("MerchantPayoutId", uuid.UUID)
 ReserveHoldId = NewType("ReserveHoldId", uuid.UUID)
 PayoutInstructionId = NewType("PayoutInstructionId", uuid.UUID)
+PayoutConversionId = NewType("PayoutConversionId", uuid.UUID)
 RailAccountId = NewType("RailAccountId", uuid.UUID)
 RailInboxId = NewType("RailInboxId", uuid.UUID)
 
@@ -206,8 +207,9 @@ CarrierChargeCode = NewType("CarrierChargeCode", str)  # `FF`, a fuel surcharge
 # The bank's id for an entry it shows
 BankTransactionId = NewType("BankTransactionId", str)
 
-# The payout rail's ids for a transfer and for what happens to it
+# The payout rail's ids for a transfer, for what happens to it and for a conversion
 RailTransferId = NewType("RailTransferId", str)
+RailConversionId = NewType("RailConversionId", str)
 RailEventId = NewType("RailEventId", str)
 
 # Idempotency keys, one type per space they are unique in

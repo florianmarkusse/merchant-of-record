@@ -1,10 +1,10 @@
 # Paying merchants
 
 Status: what is built of slice 9: which orders are safe to pay, what of a merchant's
-balance is payable, the monthly run that makes up a payout, a person's approval, and the
-rail that sends it (`mor.payouts`, `mor.rails`, `/staff/payouts`), so far only a fake one.
-The rail's account is taken to hold the payout's currency already: converting and the
-bank's side are designed in `plan-payouts.md` and move here as they are built.
+balance is payable, the monthly run that makes up a payout, a person's approval, the
+conversions that gather its money, and the rail that sends it (`mor.payouts`, `mor.rails`,
+`/staff/payouts`), so far only a fake one. The bank's side is designed in
+`plan-payouts.md` and moves here once it is built.
 
 ## 1. Which orders are paid
 
@@ -143,8 +143,8 @@ is the difference, and all of it together is the ledger's `reserve` of that merc
 ## 6. Approval, and what becomes of a payout
 
 ```
-awaiting_approval ─▶ instructed ─▶ paid ─▶ returned
-        │                 └──────▶ failed
+awaiting_approval ─▶ funding ─▶ instructed ─▶ paid ─▶ returned
+        │                            └──────▶ failed
         └─▶ withdrawn
 ```
 
@@ -162,6 +162,8 @@ difference since. What was decided, by whom and why is one append-only
   person refuses waits for the next month, as a second run would only make it again.
 - **It cannot be approved now** if the merchant is not approved or no rail sends its currency.
   It then keeps waiting. The page and the handler ask the same function.
+- **Approval is final.** The rail then gathers the money (§7), and a refund or dispute that
+  comes meanwhile is a deduction from the next payout, as one after the transfer is.
 - **Automating it is one function.** `approval_needed` says `by_person` for everything. A
   limit per merchant would be decided there, from the payout and the terms; the run would then
   call the same `approve`, with the same checks and itself as the actor.
@@ -183,23 +185,92 @@ a transfer that did not arrive, in the currency paid in:
   has: converting it back would book a second rate move. A transfer fee that was taken stays
   ours, as the transfer was made.
 
-## 7. The rail
+## 7. Gathering its money
+
+A payout is sent from the rail's account in the currency paid in, and only whole. Every
+approved payout passes through `funding`, where two consumers take turns:
+
+- **`payout_fund`** asks the rail what the account holds, and a pure function
+  (`mor.payouts.buying`) what to do about it. Enough: it writes the transfers (§9). Too
+  little in all currencies together, at our reference rates: it sells nothing, staff see it
+  on `/staff/payouts`, and it looks again each day or when a person says so. Otherwise it
+  writes one conversion, from the currency worth most: it buys exactly what is missing, or
+  sells all there is of that currency where that is less.
+- **`rail_convert`** makes the conversion, and `payout_fund` looks again once it is settled:
+  what is bought may arrive later, so until then we ask daily, or as often as the rail's
+  `poll_interval` says.
+
+What an earlier payout left there counts, so the money of a failed transfer is not bought a
+second time.
+
+**Two payouts never count the same money.** What other payouts were promised is taken off the
+balance: transfers the rail has not confirmed, and what was bought for a payout not sent yet.
+A balance is asked for outside any transaction, so each transfer or conversion written also
+raises `rail_account.uses` under the account's lock. If that moved since the balance was
+asked for, it is asked for again. Where the two overlap we buy too much, never too little.
+
+**The rate** is the reference rate of the day of converting, from the market data in force.
+One more than 5 days old is not used: the payout waits, as the run does (§3).
+
+**A lost answer** meets the account's `convert_guard`, as a transfer meets `transfer_guard`
+(§9): `vendor_constraint` asks again with the same key, `none` only looks for our reference.
+One the rail does not show waits for a person, who asks us to look again or says that it was
+never made (`given_up`); what is missing is then bought anew. Until that is known no other
+payout of that account converts, nor sends in either of the two currencies.
+
+```
+requested ─▶ booked ─▶ settled
+    ├──────▶ settled
+    ├──────▶ refused       the next look tries another way, in the same round
+    └──────▶ needs_person ─▶ booked, settled, refused or given_up
+```
+
+A conversion whose currencies or amount are not what we asked goes to a person too, and books
+nothing.
+
+**What it costs beyond the reference rate is ours.** The rail's rate, its moment and the
+reference rate are stored with the conversion:
+
+```
+the conversion, at the rail's moment:
+  Dr fx_position (sold)               what was bought, at the reference rate
+  Dr fx_variance (sold)               what was sold beyond that; Cr if it was less
+  Cr funds_in_transit (sold)          what was sold
+  Dr funds_in_transit (bought)        what was bought
+  Cr fx_position (bought)             the same
+once the payout goes out, per currency:
+  Dr fx_fee_collected                 the conversion fees left; Cr where they are below zero
+  Cr fx_variance                      the same
+```
+
+- **`funds_in_transit`** is per rail account, and is what conversions moved until the bank
+  shows it (`plan-payouts.md` §6).
+- **The fee is cleared once.** What is cleared is all that is left in `fx_fee_collected` of
+  the orders this merchant's payouts released. A refund after the payout gives some of it
+  back, so what is left is below zero, and the next payout clears that as our cost (term 14
+  of `merchant-contract.md`). `fx_variance` is then what converting cost us, less what
+  buyers paid for it.
+
+## 8. The rail
 
 `src/mor/rails/` is a port as the PSP's is: accounts are `fake`, `sandbox` or `live`, picked by
 provider in `registry.py`. An account says how we hear of a transfer (`push` or `poll`) and
-its duplicate guard, `vendor_constraint` or `none`. A CHECK refuses `compensable`: a second
-transfer to a merchant cannot be undone.
+has a duplicate guard for transfers and one for conversions, each `vendor_constraint` or
+`none`. A CHECK refuses `compensable`: neither can be undone.
 
-The fake (`mor.dev_vendors.rail`) offers both guards and both modes. Its faults are an answer
+The fake (`mor.dev_vendors.rail`) offers both guards and both modes. It holds a balance per
+currency, refuses what that does not cover, and converts at made-up rates less 1%, at once or
+later. Its faults are an answer
 lost after the work, by a timeout or an error, an error before it, and a refused account. A
 transfer may be sent back at any time after it was paid, and an event may come twice, forged
 or out of order. On an account without keys a transfer sent twice is two rows, which is how a
-test sees that nothing was paid twice. The sandbox page has a button for each end.
+test sees that nothing was paid twice. The sandbox page puts money in an account, settles its
+conversions, and has a button for each end of a transfer.
 
-## 8. Transfers
+## 9. Transfers
 
-Approving writes one `payout_instruction` per transfer, more than one where the payout is above
-the rail's limit, each with its own idempotency key. `mor.payouts.transfers` is the pure table
+Once the money is there, `payout_fund` writes one `payout_instruction` per transfer, more
+than one where the payout is above the rail's limit, each with its own idempotency key. `mor.payouts.transfers` is the pure table
 of what news does to one, and what the payout is by all of them: `instructed` until every one
 has ended, `paid` only if all are. If some fail, only their amount goes back.
 

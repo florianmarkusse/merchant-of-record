@@ -42,6 +42,7 @@ from mor.ids import (
     MerchantPayoutId,
     OrderId,
     PaymentAttemptId,
+    PayoutConversionId,
     PayoutInstructionId,
     ProbeId,
     ProductId,
@@ -219,6 +220,12 @@ class MessageType(StrEnum):
     DISPUTE_ANSWER_DECIDED = "dispute_answer_decided"
     MERCHANT_PAYOUT_DUE = "merchant_payout_due"
     MERCHANT_PAYOUT_WITHDRAWN = "merchant_payout_withdrawn"
+    MERCHANT_PAYOUT_APPROVED = "merchant_payout_approved"
+    PAYOUT_FUNDING_DUE = "payout_funding_due"
+    PAYOUT_CONVERSION_WANTED = "payout_conversion_wanted"
+    PAYOUT_CONVERSION_DOUBTED = "payout_conversion_doubted"
+    PAYOUT_CONVERSION_POLL_DUE = "payout_conversion_poll_due"
+    PAYOUT_CONVERSION_ENDED = "payout_conversion_ended"
     MERCHANT_PAYOUT_PAID = "merchant_payout_paid"
     MERCHANT_PAYOUT_FAILED = "merchant_payout_failed"
     MERCHANT_PAYOUT_RETURNED = "merchant_payout_returned"
@@ -1427,6 +1434,71 @@ class MerchantPayoutWithdrawnV1(
     reason: WithdrawnReason
 
 
+class MerchantPayoutApprovedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Its money is gathered in the rail's account, then it is sent
+    (docs/design-payouts.md §7)."""
+
+    message_type: ClassVar[MessageType] = MessageType.MERCHANT_PAYOUT_APPROVED
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+
+
+class PayoutFundingDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Scheduled, or asked for by a person: look again whether the money of a payout
+    that waited in `round` is there."""
+
+    message_type: ClassVar[MessageType] = MessageType.PAYOUT_FUNDING_DUE
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+    round: int
+
+
+class PayoutConversionWantedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A payout's conversion, not made yet."""
+
+    message_type: ClassVar[MessageType] = MessageType.PAYOUT_CONVERSION_WANTED
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+    conversion_id: PayoutConversionId
+
+
+class PayoutConversionDoubtedV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True
+):
+    """A person asked to look for a conversion whose answer was lost."""
+
+    message_type: ClassVar[MessageType] = MessageType.PAYOUT_CONVERSION_DOUBTED
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+    conversion_id: PayoutConversionId
+
+
+class PayoutConversionPollDueV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True
+):
+    """Scheduled: whether what a conversion bought is there."""
+
+    message_type: ClassVar[MessageType] = MessageType.PAYOUT_CONVERSION_POLL_DUE
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+    conversion_id: PayoutConversionId
+
+
+class PayoutConversionEndedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """What it bought is there, or it was never made: the payout looks again."""
+
+    message_type: ClassVar[MessageType] = MessageType.PAYOUT_CONVERSION_ENDED
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+    conversion_id: PayoutConversionId
+
+
 class MerchantPayoutPaidV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     message_type: ClassVar[MessageType] = MessageType.MERCHANT_PAYOUT_PAID
     schema_version: ClassVar[int] = 1
@@ -1451,7 +1523,7 @@ class MerchantPayoutReturnedV1(msgspec.Struct, frozen=True, forbid_unknown_field
 
 
 class PayoutInstructionMadeV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """An approved payout's transfer, not sent yet (docs/design-payouts.md §8)."""
+    """An approved payout's transfer, not sent yet (docs/design-payouts.md §9)."""
 
     message_type: ClassVar[MessageType] = MessageType.PAYOUT_INSTRUCTION_MADE
     schema_version: ClassVar[int] = 1
@@ -1616,6 +1688,12 @@ type Fact = (
     | CatalogRunDueV1
     | MerchantPayoutDueV1
     | MerchantPayoutWithdrawnV1
+    | MerchantPayoutApprovedV1
+    | PayoutFundingDueV1
+    | PayoutConversionWantedV1
+    | PayoutConversionDoubtedV1
+    | PayoutConversionPollDueV1
+    | PayoutConversionEndedV1
     | MerchantPayoutPaidV1
     | MerchantPayoutFailedV1
     | MerchantPayoutReturnedV1
@@ -1788,6 +1866,12 @@ def aggregate_of(fact: Fact) -> Aggregate:
             return Aggregate(AggregateType.CATALOG_RUN, run_id)
         case (
             MerchantPayoutPaidV1(payout_id=payout_id)
+            | MerchantPayoutApprovedV1(payout_id=payout_id)
+            | PayoutFundingDueV1(payout_id=payout_id)
+            | PayoutConversionWantedV1(payout_id=payout_id)
+            | PayoutConversionDoubtedV1(payout_id=payout_id)
+            | PayoutConversionPollDueV1(payout_id=payout_id)
+            | PayoutConversionEndedV1(payout_id=payout_id)
             | MerchantPayoutFailedV1(payout_id=payout_id)
             | MerchantPayoutReturnedV1(payout_id=payout_id)
             | PayoutInstructionMadeV1(payout_id=payout_id)
@@ -2039,6 +2123,18 @@ def decode(
             decoded = decode_payload(payload, MerchantPayoutDueV1)
         case MessageType.MERCHANT_PAYOUT_WITHDRAWN:
             decoded = decode_payload(payload, MerchantPayoutWithdrawnV1)
+        case MessageType.MERCHANT_PAYOUT_APPROVED:
+            decoded = decode_payload(payload, MerchantPayoutApprovedV1)
+        case MessageType.PAYOUT_FUNDING_DUE:
+            decoded = decode_payload(payload, PayoutFundingDueV1)
+        case MessageType.PAYOUT_CONVERSION_WANTED:
+            decoded = decode_payload(payload, PayoutConversionWantedV1)
+        case MessageType.PAYOUT_CONVERSION_DOUBTED:
+            decoded = decode_payload(payload, PayoutConversionDoubtedV1)
+        case MessageType.PAYOUT_CONVERSION_POLL_DUE:
+            decoded = decode_payload(payload, PayoutConversionPollDueV1)
+        case MessageType.PAYOUT_CONVERSION_ENDED:
+            decoded = decode_payload(payload, PayoutConversionEndedV1)
         case MessageType.MERCHANT_PAYOUT_PAID:
             decoded = decode_payload(payload, MerchantPayoutPaidV1)
         case MessageType.MERCHANT_PAYOUT_FAILED:

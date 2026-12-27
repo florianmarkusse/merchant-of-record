@@ -32,6 +32,8 @@ import mor.invoices.store
 import mor.orders.flow
 import mor.payments.flow
 import mor.payments.inbound
+import mor.payouts.converting
+import mor.payouts.funding
 import mor.payouts.inbound
 import mor.payouts.run
 import mor.payouts.sending
@@ -84,6 +86,7 @@ from mor.messaging.facts import (
     DutyRateUnknownCodeV1,
     Fact,
     InvoiceIssuedV1,
+    MerchantPayoutApprovedV1,
     MerchantPayoutDueV1,
     MerchantPayoutWithdrawnV1,
     OrderPaidV1,
@@ -98,6 +101,11 @@ from mor.messaging.facts import (
     PaymentExpiredV1,
     PaymentNeedsPersonV1,
     PaymentPollDueV1,
+    PayoutConversionDoubtedV1,
+    PayoutConversionEndedV1,
+    PayoutConversionPollDueV1,
+    PayoutConversionWantedV1,
+    PayoutFundingDueV1,
     PayoutInstructionDoubtedV1,
     PayoutInstructionMadeV1,
     PayoutPollDueV1,
@@ -377,6 +385,34 @@ async def run_effect(
                 prepare=mor.shops.comparing.prepare_page,
                 call=mor.shops.comparing.ask_page,
                 complete=mor.shops.comparing.complete_page,
+            )
+        case ConsumerName.PAYOUT_FUND:
+            if not isinstance(
+                fact,
+                MerchantPayoutApprovedV1 | PayoutFundingDueV1 | PayoutConversionEndedV1,
+            ):
+                raise WrongFact(expected="payout_fund", actual=fact)
+            return await run_steps(
+                run,
+                fact,
+                prepare=mor.payouts.funding.prepare_fund,
+                call=mor.payouts.funding.ask_balances,
+                complete=mor.payouts.funding.complete_fund,
+            )
+        case ConsumerName.RAIL_CONVERT:
+            if not isinstance(
+                fact,
+                PayoutConversionWantedV1
+                | PayoutConversionDoubtedV1
+                | PayoutConversionPollDueV1,
+            ):
+                raise WrongFact(expected="rail_convert", actual=fact)
+            return await run_steps(
+                run,
+                fact,
+                prepare=mor.payouts.converting.prepare_convert,
+                call=mor.payouts.converting.send_convert,
+                complete=mor.payouts.converting.complete_convert,
             )
         case ConsumerName.RAIL_TRANSFER_CREATE:
             if not isinstance(

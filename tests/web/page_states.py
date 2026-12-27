@@ -105,6 +105,7 @@ from tests.payments.support import (
     quoted_session,
     release,
 )
+from tests.payouts.support import fresh_rates
 from tests.quote.fixtures import live_market
 from tests.refunds.support import (
     end_at_the_psp,
@@ -1418,6 +1419,7 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
             VENDOR_TIMEOUT,
             RailStatusMode.POLL,
             DuplicateGuard.NONE,
+            DuplicateGuard.NONE,
             "",
             now,
             setup.rng,
@@ -1427,8 +1429,9 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
     control = setup.wired.control
     fake = "http://mor/_fake/rail"
     await control.post(f"{fake}/pages-rail/setup", json={"keyed": False})
+    dollars = {"amount": "1000.00", "currency": "USD"}
+    dong = {"amount": "3000000", "currency": "VND"}
     scripted = {"account": "pages-rail", "fault": "fail_500"}
-    assert (await control.post(f"{fake}/fault", json=scripted)).status_code == 204
     pages.append(await _open(setup, route, "waits", "Approve 3,000,000 VND", url))
     listed = "to be approved"
     menu = "/staff/payouts"
@@ -1439,7 +1442,28 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
     )
     assert approved.status_code == 303, approved.text
     await drain(setup)
-    pages.append(await _open(setup, route, "answer lost", "needs you", url))
+    pages.append(await _open(setup, route, "too little money", "Look now", url))
+    await control.post(f"{fake}/pages-rail/top-up", json=dollars)
+    await fresh_rates(setup, setup.clock[0].date())
+    assert (await control.post(f"{fake}/fault", json=scripted)).status_code == 204
+    looked = await control.post(f"http://mor{url}/look-for-money", headers=same_site)
+    assert looked.status_code == 303, looked.text
+    await drain(setup)
+    unsure = "Conversion 1 needs you"
+    pages.append(await _open(setup, route, "conversion lost", unsure, url))
+    async with await connect(setup.url) as conn:
+        history = await payout_history(conn, payout_id)
+    assert history is not None
+    await control.post(f"{fake}/pages-rail/top-up", json=dong)
+    assert (await control.post(f"{fake}/fault", json=scripted)).status_code == 204
+    never_made = await control.post(
+        f"http://mor{url}/give-up-conversion",
+        data={"conversion": str(history.conversions[0].id)},
+        headers=same_site,
+    )
+    assert never_made.status_code == 303, never_made.text
+    await drain(setup)
+    pages.append(await _open(setup, route, "answer lost", "Transfer 1 needs you", url))
     async with await connect(setup.url) as conn:
         history = await payout_history(conn, payout_id)
     assert history is not None

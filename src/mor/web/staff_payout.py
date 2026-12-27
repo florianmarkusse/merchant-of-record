@@ -1,12 +1,15 @@
 """One payout's staff page (docs/design-payouts.md §6): what it pays and where, a
-person's yes or no, each transfer with its whole history, and what to do about one whose
-answer was lost.
+person's yes or no, how its money is gathered, each transfer with its whole history, and
+what to do about an answer that was lost.
 
     GET  /staff/payout/{payout_id}
     POST /staff/payout/{payout_id}/approve      {destination}
     POST /staff/payout/{payout_id}/refuse
     POST /staff/payout/{payout_id}/look-again   {transfer}
     POST /staff/payout/{payout_id}/give-up      {transfer}
+    POST /staff/payout/{payout_id}/look-for-money
+    POST /staff/payout/{payout_id}/look-for-conversion  {conversion}
+    POST /staff/payout/{payout_id}/give-up-conversion   {conversion}
 
 The approval carries the number of the account shown, so money never goes to one the
 approver did not see. Mounted outside prod only until staff sign-in exists, as the other
@@ -48,7 +51,12 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection, connect
-from mor.ids import ActorId, MerchantPayoutId, PayoutInstructionId
+from mor.ids import (
+    ActorId,
+    MerchantPayoutId,
+    PayoutConversionId,
+    PayoutInstructionId,
+)
 from mor.merchants.store import read_merchant
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -64,18 +72,24 @@ from mor.payouts.approving import (
     approve,
     blocker_of,
     give_up,
+    give_up_conversion,
     look_again,
+    look_for_conversion,
+    look_for_money,
     misfit_of,
     refuse,
 )
 from mor.payouts.balance import merchant_balance
 from mor.payouts.records import (
+    ConversionState,
     Destination,
+    FundingWait,
     PayoutDecision,
     PayoutState,
     WithdrawnReason,
 )
 from mor.payouts.review import (
+    ConversionSeen,
     DecisionSeen,
     InstructionSeen,
     PayoutHistory,
@@ -108,6 +122,10 @@ class TransferForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     transfer: PayoutInstructionId
 
 
+class ConversionForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    conversion: PayoutConversionId
+
+
 def payout_address(payout_id: MerchantPayoutId) -> str:
     return f"/staff/payout/{payout_public_id(payout_id)}"
 
@@ -123,6 +141,8 @@ def state_text(state: PayoutState) -> str:
     match state:
         case PayoutState.AWAITING_APPROVAL:
             return "waits for approval"
+        case PayoutState.FUNDING:
+            return "approved, its money is being gathered"
         case PayoutState.INSTRUCTED:
             return "approved, on its way"
         case PayoutState.PAID:
@@ -133,6 +153,32 @@ def state_text(state: PayoutState) -> str:
             return "sent back: what came back is in the balance again"
         case PayoutState.WITHDRAWN:
             return "withdrawn, nothing was sent"
+
+
+def wait_text(wait: FundingWait) -> str:
+    match wait:
+        case FundingWait.TURN:
+            return "waits until another payout's conversion is known to be made or not"
+        case FundingWait.RATE:
+            return "waits for exchange rates less than 5 days old"
+        case FundingWait.MONEY:
+            return "waits for money: all that its rail account holds is too little"
+
+
+def _conversion_text(state: ConversionState) -> str:
+    match state:
+        case ConversionState.REQUESTED:
+            return "not answered yet"
+        case ConversionState.BOOKED:
+            return "made, what it bought is on its way"
+        case ConversionState.SETTLED:
+            return "done"
+        case ConversionState.REFUSED:
+            return "refused by the rail"
+        case ConversionState.NEEDS_PERSON:
+            return "needs a person"
+        case ConversionState.GIVEN_UP:
+            return "never made, a person found"
 
 
 def _transfer_text(state: TransferState) -> str:
@@ -319,6 +365,128 @@ def _stuck(address: str, transfer: InstructionSeen) -> Html:
     )
 
 
+def _gathering(history: PayoutHistory) -> Html | None:
+    """Why it waits, and the button for once that was mended."""
+    facts = history.facts
+    if facts.state != PayoutState.FUNDING or facts.waits_for is None:
+        return None
+    return section(
+        {},
+        h2({}, "Its money is not there yet"),
+        p(
+            {},
+            f"It {wait_text(facts.waits_for)}. We look again by ourselves, at least"
+            " once a day.",
+        ),
+        form(
+            {
+                "method": "post",
+                "action": f"{payout_address(facts.id)}/look-for-money",
+            },
+            button({"type": "submit"}, "Look now"),
+        ),
+    )
+
+
+def _stuck_conversion(address: str, conversion: ConversionSeen) -> Html:
+    held = input_({"type": "hidden", "name": "conversion", "value": str(conversion.id)})
+    return section(
+        {},
+        h2({}, f"Conversion {conversion.number} needs you"),
+        p(
+            {},
+            f"Look at {conversion.rail_name} for our reference {conversion.id}. We"
+            " never ask for it again by ourselves, as we could then buy twice. If the"
+            " rail has it, let us look again. Say that it was never made only if the"
+            " rail says so: we then buy what is missing anew.",
+        ),
+        form(
+            {"method": "post", "action": f"{address}/look-for-conversion"},
+            held,
+            button(
+                {"type": "submit"}, f"Look again for conversion {conversion.number}"
+            ),
+        ),
+        form(
+            {"method": "post", "action": f"{address}/give-up-conversion"},
+            held,
+            button(
+                {"type": "submit"}, f"Conversion {conversion.number} was never made"
+            ),
+        ),
+    )
+
+
+def _optional_money(amount_minor: int | None, currency: Currency) -> str:
+    return "unknown" if amount_minor is None else _money(amount_minor, currency)
+
+
+def _conversions(history: PayoutHistory) -> list[Child]:
+    if not history.conversions:
+        return []
+    rows: list[Child] = []
+    for each in history.conversions:
+        verb = "buy" if each.asked_currency == each.buy_currency else "sell"
+        at = each.converted_at
+        rows.append(
+            tr(
+                {},
+                td({"class": "num"}, str(each.number)),
+                td({}, f"{verb} {_money(each.asked_minor, each.asked_currency)}"),
+                td(
+                    {"class": "num"},
+                    _optional_money(each.sold_minor, each.sell_currency),
+                ),
+                td(
+                    {"class": "num"},
+                    _optional_money(each.bought_minor, each.buy_currency),
+                ),
+                td({}, _conversion_text(each.state)),
+                td({}, each.rail_name),
+                td({}, each.provider_conversion_id or "unknown"),
+                td({}, "unknown" if at is None else nato_minute(at)),
+                td({"class": "num"}, str(each.sends)),
+            )
+        )
+    steps: list[Child] = []
+    for step in history.conversion_steps:
+        steps.append(
+            tr(
+                {},
+                td({"class": "num"}, str(step.number)),
+                td({}, _conversion_text(step.state)),
+                td({}, step.detail or ""),
+                td({}, nato_minute(step.recorded_at)),
+                td({}, step.actor_id),
+            )
+        )
+    return [
+        section(
+            {},
+            h2({}, "Conversions"),
+            _grid(
+                (
+                    "Conversion",
+                    "Asked",
+                    "Sold",
+                    "Bought",
+                    "State",
+                    "Rail",
+                    "Rail's id",
+                    "Rail's date",
+                    "Sent",
+                ),
+                rows,
+            ),
+        ),
+        section(
+            {},
+            h2({}, "What happened to the conversions"),
+            _grid(("Conversion", "Became", "Why", "When", "By"), steps),
+        ),
+    ]
+
+
 def _transfers(history: PayoutHistory) -> list[Child]:
     if not history.instructions:
         return []
@@ -394,6 +562,11 @@ def render(shown: PayoutPage, note: str | None) -> Html:
     history = shown.history
     name = str(payout_public_id(history.facts.id))
     stuck: list[Child] = []
+    for conversion in history.conversions:
+        if conversion.state == ConversionState.NEEDS_PERSON:
+            stuck.append(
+                _stuck_conversion(payout_address(history.facts.id), conversion)
+            )
     for each in history.instructions:
         if each.state == TransferState.NEEDS_PERSON:
             stuck.append(_stuck(payout_address(history.facts.id), each))
@@ -406,8 +579,10 @@ def render(shown: PayoutPage, note: str | None) -> Html:
         p({"role": "status"}, strong({}, note)) if note else None,
         _facts(shown),
         _decide(shown),
+        _gathering(history),
         stuck,
         section({}, h2({}, "What it pays"), _parts(history)),
+        _conversions(history),
         _transfers(history),
     )
 
@@ -508,7 +683,7 @@ async def post_approve(
         )
     match result:
         case Approved():
-            note = "approved: it is on its way"
+            note = "approved: it is sent once its money is there"
         case Withdrawn() as withdrawn:
             note = _withdrawn_note(withdrawn)
         case NotWaiting():
@@ -565,7 +740,7 @@ def _stuck_note(result: Done | NotStuck, done: str) -> str:
         case Done():
             return done
         case NotStuck():
-            return "nothing done: the transfer needs nobody any more"
+            return "nothing done: it needs nobody any more"
 
 
 async def post_look_again(
@@ -616,3 +791,93 @@ async def post_give_up(
             return Response("no such transfer", status_code=404)
         result = await give_up(conn, payout_id, sent.transfer, PERSON, now, rng)
     return _back(payout_id, _stuck_note(result, "its money is in the balance again"))
+
+
+async def post_look_for_money(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    payout_id = parse_payout_id(request.path_params["payout_id"])
+    if payout_id is None:
+        return Response(NO_SUCH_PAYOUT, status_code=404)
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        if await payout_merchant(conn, payout_id) is None:
+            return Response(NO_SUCH_PAYOUT, status_code=404)
+        result = await look_for_money(conn, payout_id, PERSON, now, rng)
+    return _back(
+        payout_id, _stuck_note(result, "the rail is asked what the account holds")
+    )
+
+
+async def _conversion_named(
+    conn: Connection, payout_id: MerchantPayoutId, conversion_id: PayoutConversionId
+) -> bool:
+    history = await payout_history(conn, payout_id)
+    if history is None:
+        return False
+    for each in history.conversions:
+        if each.id == conversion_id:
+            return True
+    return False
+
+
+async def post_look_for_conversion(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    payout_id = parse_payout_id(request.path_params["payout_id"])
+    if payout_id is None:
+        return Response(NO_SUCH_PAYOUT, status_code=404)
+    sent = await read_form(request, ConversionForm)
+    if sent is None:
+        return Response("bad form", status_code=400)
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        if not await _conversion_named(conn, payout_id, sent.conversion):
+            return Response("no such conversion", status_code=404)
+        result = await look_for_conversion(
+            conn, payout_id, sent.conversion, PERSON, now, rng
+        )
+    return _back(payout_id, _stuck_note(result, "the rail is asked for it once more"))
+
+
+async def post_give_up_conversion(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    payout_id = parse_payout_id(request.path_params["payout_id"])
+    if payout_id is None:
+        return Response(NO_SUCH_PAYOUT, status_code=404)
+    sent = await read_form(request, ConversionForm)
+    if sent is None:
+        return Response("bad form", status_code=400)
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        if not await _conversion_named(conn, payout_id, sent.conversion):
+            return Response("no such conversion", status_code=404)
+        result = await give_up_conversion(
+            conn, payout_id, sent.conversion, PERSON, now, rng
+        )
+    return _back(payout_id, _stuck_note(result, "what is missing is bought anew"))

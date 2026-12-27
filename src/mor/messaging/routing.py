@@ -61,6 +61,8 @@ class ConsumerName(StrEnum):
     CATALOG_PAGE_READ = "catalog_page_read"
     CATALOG_RUN_START = "catalog_run_start"
     MERCHANT_PAYOUT_RUN = "merchant_payout_run"
+    PAYOUT_FUND = "payout_fund"
+    RAIL_CONVERT = "rail_convert"
     RAIL_TRANSFER_CREATE = "rail_transfer_create"
     RAIL_TRANSFER_POLL = "rail_transfer_poll"
     RAIL_INBOX_DECODE = "rail_inbox_decode"
@@ -140,6 +142,8 @@ type EffectConsumer = Literal[
     ConsumerName.SHOP_ACCESS_RENEW,
     ConsumerName.SHOP_PRODUCT_READ,
     ConsumerName.CATALOG_PAGE_READ,
+    ConsumerName.PAYOUT_FUND,
+    ConsumerName.RAIL_CONVERT,
     ConsumerName.RAIL_TRANSFER_CREATE,
     ConsumerName.RAIL_TRANSFER_POLL,
 ]
@@ -356,7 +360,21 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.CATALOG_PAGE_READ,)
         case MessageType.MERCHANT_PAYOUT_DUE | MessageType.MERCHANT_PAYOUT_WITHDRAWN:
             return (ConsumerName.MERCHANT_PAYOUT_RUN,)
-        # A payout's transfers (docs/design-payouts.md §8).
+        # An approved payout's money (docs/design-payouts.md §7): the two take turns
+        # until the rail's account holds it.
+        case (
+            MessageType.MERCHANT_PAYOUT_APPROVED
+            | MessageType.PAYOUT_FUNDING_DUE
+            | MessageType.PAYOUT_CONVERSION_ENDED
+        ):
+            return (ConsumerName.PAYOUT_FUND,)
+        case (
+            MessageType.PAYOUT_CONVERSION_WANTED
+            | MessageType.PAYOUT_CONVERSION_DOUBTED
+            | MessageType.PAYOUT_CONVERSION_POLL_DUE
+        ):
+            return (ConsumerName.RAIL_CONVERT,)
+        # A payout's transfers (docs/design-payouts.md §9).
         case (
             MessageType.PAYOUT_INSTRUCTION_MADE | MessageType.PAYOUT_INSTRUCTION_DOUBTED
         ):
@@ -489,6 +507,8 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.SHOP_ACCESS_RENEW
             | ConsumerName.SHOP_PRODUCT_READ
             | ConsumerName.CATALOG_PAGE_READ
+            | ConsumerName.PAYOUT_FUND
+            | ConsumerName.RAIL_CONVERT
             | ConsumerName.RAIL_TRANSFER_CREATE
             | ConsumerName.RAIL_TRANSFER_POLL
         ):

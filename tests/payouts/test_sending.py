@@ -1,12 +1,10 @@
 """A payout approved, sent through the fake rail and ended (docs/design-payouts.md §6 to
-§8): under each guard, by push and by poll, with every fault the fake has."""
+§9): under each guard, by push and by poll, with every fault the fake has."""
 
-import re
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 
-import httpx2
 import pytest
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_row, one_value
@@ -16,6 +14,7 @@ from mor.ids import MerchantPayoutId
 from mor.merchants.records import KybState
 from mor.merchants.store import set_kyb_state
 from mor.messaging.guard import DuplicateGuard
+from mor.messaging.routing import ConsumerName
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payouts.approving import NotWaiting, approve
@@ -26,7 +25,6 @@ from mor.payouts.records import (
     PayoutState,
     RunState,
 )
-from mor.payouts.review import PayoutHistory, payout_history
 from mor.payouts.settings import (
     NewDestination,
     lock_payee,
@@ -34,20 +32,26 @@ from mor.payouts.settings import (
     set_payout_currency,
 )
 from mor.payouts.transfers import TransferState
-from mor.provider_accounts import ProviderAccountKind
-from mor.public_ids import payout_public_id
-from mor.rails.accounts import create_rail_account
-from mor.rails.port import RailAccount, RailProvider, RailStatusMode
-from tests.helpers import KEYS, VENDOR_TIMEOUT, count_rows
-from tests.payments.support import ACTOR, Setup, drain
+from mor.rails.port import RailStatusMode
+from tests.helpers import KEYS, count_rows
+from tests.payments.support import ACTOR, Setup, drain, drain_all_but
 from tests.payouts.support import (
     PRICE,
     SAME_SITE,
+    approve_payout,
     deduct,
+    history_of,
+    make_rail,
     next_month,
+    payout_page,
+    press,
+    press_approve,
+    rail_fault,
     runs,
     set_up,
     sgd,
+    show_payout,
+    top_up,
 )
 from tests.races import second_waits
 from tests.refunds.support import balance_of
@@ -62,38 +66,6 @@ BOTH_MODES = pytest.mark.parametrize("mode", [PUSH, POLL])
 BOTH_GUARDS = pytest.mark.parametrize("guard", [KEYED, UNKEYED])
 
 
-async def _rail(
-    setup: Setup,
-    guard: DuplicateGuard = KEYED,
-    mode: RailStatusMode = PUSH,
-) -> RailAccount:
-    async with await connect(setup.url) as conn, transaction(conn):
-        account = await create_rail_account(
-            conn,
-            "test-rail",
-            RailProvider.FAKE,
-            ProviderAccountKind.FAKE,
-            "http://mor/_fake/rail/test-rail",
-            VENDOR_TIMEOUT,
-            mode,
-            guard,
-            "rail-secret",
-            setup.clock[0],
-            setup.rng,
-        )
-    webhook_url = f"http://mor/webhooks/rail/{account.id}" if mode == PUSH else None
-    sent = await setup.wired.control.post(
-        f"{account.base_url}/setup",
-        json={
-            "keyed": guard == KEYED,
-            "webhook_url": webhook_url,
-            "webhook_secret": account.webhook_secret,
-        },
-    )
-    assert sent.status_code == 204, sent.text
-    return account
-
-
 async def _waiting(
     setup: Setup,
     guard: DuplicateGuard = KEYED,
@@ -101,7 +73,8 @@ async def _waiting(
     most_minor: int | None = None,
 ) -> MerchantPayoutId:
     """SGD 50.00 that waits for approval."""
-    account = await _rail(setup, guard, mode)
+    account = await make_rail(setup, guard, mode)
+    await top_up(setup, account, Money(1_000_000, Currency.SGD))
     most = None if most_minor is None else Money(most_minor, Currency.SGD)
     await set_up(setup, sgd(1000), rail=PayoutRail(account.id, most))
     run = await next_month(setup)
@@ -109,56 +82,13 @@ async def _waiting(
     return run.payout_id
 
 
-def _page(payout_id: MerchantPayoutId) -> str:
-    return f"http://mor/staff/payout/{payout_public_id(payout_id)}"
-
-
-async def _show(setup: Setup, payout_id: MerchantPayoutId) -> str:
-    shown = await setup.wired.control.get(_page(payout_id))
-    assert shown.status_code == 200, shown.text
-    return shown.text
-
-
-async def _press(
-    setup: Setup,
-    payout_id: MerchantPayoutId,
-    action: str,
-    data: dict[str, str] | None = None,
-) -> str:
-    """A form of the payout's page; the page after it."""
-    sent = await setup.wired.control.post(
-        f"{_page(payout_id)}/{action}", data=data or {}, headers=SAME_SITE
-    )
-    assert sent.status_code == 303, sent.text
-    after = str(httpx2.URL(_page(payout_id)).join(sent.headers["location"]))
-    return (await setup.wired.control.get(after)).text
-
-
-async def _approve(setup: Setup, payout_id: MerchantPayoutId) -> str:
-    """The button of the page as it is now, and what the worker then does."""
-    found = re.search(
-        r'name="destination" value="([0-9]+)"', await _show(setup, payout_id)
-    )
-    assert found is not None, "the page has no button"
-    after = await _press(setup, payout_id, "approve", {"destination": found[1]})
-    await drain(setup)
-    return after
-
-
-async def _history(setup: Setup, payout_id: MerchantPayoutId) -> PayoutHistory:
-    async with await connect(setup.url) as conn:
-        history = await payout_history(conn, payout_id)
-    assert history is not None
-    return history
-
-
 async def _states(setup: Setup, payout_id: MerchantPayoutId) -> list[TransferState]:
-    history = await _history(setup, payout_id)
+    history = await history_of(setup, payout_id)
     return [each.state for each in history.instructions]
 
 
 async def _payout_state(setup: Setup, payout_id: MerchantPayoutId) -> PayoutState:
-    return (await _history(setup, payout_id)).facts.state
+    return (await history_of(setup, payout_id)).facts.state
 
 
 async def _release(
@@ -170,7 +100,7 @@ async def _release(
     push: str = "once",
 ) -> None:
     """What the merchant's bank says, and what we then do, past a daily look."""
-    transfer = (await _history(setup, payout_id)).instructions[number - 1]
+    transfer = (await history_of(setup, payout_id)).instructions[number - 1]
     theirs = await _theirs(setup, str(transfer.id))
     sent = await setup.wired.control.post(
         f"http://mor/_fake/rail/test-rail/transfers/{theirs}/release",
@@ -195,13 +125,6 @@ async def _theirs(setup: Setup, reference: str) -> str:
             {"reference": reference},
             str,
         )
-
-
-async def _fault(setup: Setup, fault: str) -> None:
-    sent = await setup.wired.control.post(
-        "http://mor/_fake/rail/fault", json={"account": "test-rail", "fault": fault}
-    )
-    assert sent.status_code == 204, sent.text
 
 
 async def _made(setup: Setup) -> int:
@@ -239,7 +162,9 @@ def test_an_approved_payout_is_sent_once_and_paid(
         payout_id = await _waiting(setup, guard, mode)
         await drain(setup)
         assert await _made(setup) == 0  # nothing leaves before a person says so
-        assert "it is on its way" in await _approve(setup, payout_id)
+        assert "it is sent once its money is there" in await approve_payout(
+            setup, payout_id
+        )
         assert await _states(setup, payout_id) == [TransferState.PENDING]
         async with await connect(setup.url) as conn:
             sent = await one_row(
@@ -260,7 +185,7 @@ def test_an_approved_payout_is_sent_once_and_paid(
         assert await _payout_state(setup, payout_id) == PayoutState.PAID
         # Until the bank shows it leaving (step 5).
         assert await _in_transit(setup) == PRICE
-        shown = await _show(setup, payout_id)
+        shown = await show_payout(setup, payout_id)
         assert "123456789" not in shown
         assert "Approve " not in shown
 
@@ -273,12 +198,12 @@ def test_a_failed_transfer_gives_the_money_back_and_the_next_month_pays_it(
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, mode=mode)
-        await _approve(setup, payout_id)
+        await approve_payout(setup, payout_id)
         await _release(setup, payout_id, "failed")
         assert await _payout_state(setup, payout_id) == PayoutState.FAILED
         assert await _in_transit(setup) == 0
         assert await _owed(setup) == PRICE
-        assert "beneficiary_account_closed" in await _show(setup, payout_id)
+        assert "beneficiary_account_closed" in await show_payout(setup, payout_id)
         run = await next_month(setup)
         assert (run.state, run.paid_minor, run.orders) == (
             RunState.PAYOUT_MADE,
@@ -295,7 +220,7 @@ def test_money_sent_back_days_after_it_was_paid_is_owed_again(
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, mode=mode)
-        await _approve(setup, payout_id)
+        await approve_payout(setup, payout_id)
         await _release(setup, payout_id, "paid")
         for _ in range(5):
             await _later(setup)
@@ -312,7 +237,7 @@ def test_a_polled_rail_is_asked_for_thirty_days_after_it_paid(
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, mode=POLL)
-        await _approve(setup, payout_id)
+        await approve_payout(setup, payout_id)
         await _release(setup, payout_id, "paid")
         polls = "SELECT count(*) FROM outbox WHERE message_type = 'payout_poll_due'"
         for _ in range(32):
@@ -328,7 +253,7 @@ def test_a_polled_rail_is_asked_for_thirty_days_after_it_paid(
 def test_an_event_twice_forged_or_out_of_order_counts_once(database_url: str) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
-        await _approve(setup, payout_id)
+        await approve_payout(setup, payout_id)
         await _release(setup, payout_id, "paid", push="bad_signature")
         assert await _states(setup, payout_id) == [TransferState.PENDING]
         # Sent back is heard before paid.
@@ -339,7 +264,7 @@ def test_an_event_twice_forged_or_out_of_order_counts_once(database_url: str) ->
         )
         assert again.json() == {"redelivered": 2}
         await _later(setup)
-        history = await _history(setup, payout_id)
+        history = await history_of(setup, payout_id)
         assert history.facts.state == PayoutState.RETURNED
         assert len(history.events) == 2
         assert await _owed(setup) == PRICE
@@ -386,8 +311,8 @@ def test_an_answer_lost_after_the_work_never_pays_twice(
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, guard)
-        await _fault(setup, fault)
-        await _approve(setup, payout_id)
+        await rail_fault(setup, fault)
+        await approve_payout(setup, payout_id)
         assert await _made(setup) == 1
         assert await _states(setup, payout_id) == [TransferState.PENDING]
         await _release(setup, payout_id, "paid")
@@ -399,9 +324,9 @@ def test_an_answer_lost_after_the_work_never_pays_twice(
 def test_a_rail_with_keys_is_sent_a_lost_transfer_again(database_url: str) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, KEYED)
-        await _fault(setup, "fail_500")
-        await _approve(setup, payout_id)
-        history = await _history(setup, payout_id)
+        await rail_fault(setup, "fail_500")
+        await approve_payout(setup, payout_id)
+        history = await history_of(setup, payout_id)
         assert history.instructions[0].state == TransferState.PENDING
         assert history.instructions[0].sends == 2
         assert await _made(setup) == 1
@@ -414,8 +339,11 @@ def test_a_transfer_that_never_left_is_sent_again_whatever_the_guard(
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, UNKEYED)
+        await press_approve(setup, payout_id)
+        await drain_all_but(setup, ConsumerName.RAIL_TRANSFER_CREATE)
+        assert await _states(setup, payout_id) == [TransferState.REQUESTED]
         setup.wired.network.refuse_next = 1
-        await _approve(setup, payout_id)
+        await drain(setup)
         assert await _states(setup, payout_id) == [TransferState.PENDING]
         assert await _made(setup) == 1
 
@@ -427,25 +355,25 @@ def test_a_rail_without_keys_that_shows_nothing_waits_for_a_person(
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, UNKEYED)
-        await _fault(setup, "fail_500")
-        await _approve(setup, payout_id)
+        await rail_fault(setup, "fail_500")
+        await approve_payout(setup, payout_id)
         assert await _states(setup, payout_id) == [TransferState.NEEDS_PERSON]
         assert await _payout_state(setup, payout_id) == PayoutState.INSTRUCTED
         assert await _in_transit(setup) == PRICE  # it may have left
         listed = (await setup.wired.control.get("http://mor/staff/payouts")).text
         assert "nobody knows whether a transfer was sent" in listed
 
-        transfer = str((await _history(setup, payout_id)).instructions[0].id)
-        await _press(setup, payout_id, "look-again", {"transfer": transfer})
+        transfer = str((await history_of(setup, payout_id)).instructions[0].id)
+        await press(setup, payout_id, "look-again", {"transfer": transfer})
         await drain(setup)
         assert await _states(setup, payout_id) == [TransferState.NEEDS_PERSON]
         assert await _made(setup) == 0  # looked, not sent
 
-        await _press(setup, payout_id, "give-up", {"transfer": transfer})
+        await press(setup, payout_id, "give-up", {"transfer": transfer})
         assert await _payout_state(setup, payout_id) == PayoutState.FAILED
         assert await _owed(setup) == PRICE
         assert await _in_transit(setup) == 0
-        again = await _press(setup, payout_id, "give-up", {"transfer": transfer})
+        again = await press(setup, payout_id, "give-up", {"transfer": transfer})
         assert "needs nobody any more" in again
         assert await _owed(setup) == PRICE
 
@@ -457,10 +385,10 @@ def test_news_of_a_transfer_a_person_gave_up_takes_the_money_again(
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, UNKEYED)
-        await _fault(setup, "fail_500")
-        await _approve(setup, payout_id)
-        transfer = str((await _history(setup, payout_id)).instructions[0].id)
-        await _press(setup, payout_id, "give-up", {"transfer": transfer})
+        await rail_fault(setup, "fail_500")
+        await approve_payout(setup, payout_id)
+        transfer = str((await history_of(setup, payout_id)).instructions[0].id)
+        await press(setup, payout_id, "give-up", {"transfer": transfer})
         # The rail had it all along.
         sent = await setup.wired.control.post(
             "http://mor/_fake/rail/test-rail/transfers",
@@ -487,7 +415,7 @@ def test_news_of_a_transfer_a_person_gave_up_takes_the_money_again(
 def test_a_transfer_of_another_amount_waits_for_a_person(database_url: str) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
-        await _approve(setup, payout_id)
+        await approve_payout(setup, payout_id)
         async with await connect(setup.url) as conn, transaction(conn):
             await conn.execute(
                 "UPDATE fake_vendor.rail_fake_transfer SET amount = '49.00'"
@@ -502,12 +430,12 @@ def test_a_transfer_of_another_amount_waits_for_a_person(database_url: str) -> N
 def test_a_refused_account_ends_the_transfer(database_url: str) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
-        await _fault(setup, "account_refused")
-        await _approve(setup, payout_id)
+        await rail_fault(setup, "account_refused")
+        await approve_payout(setup, payout_id)
         assert await _payout_state(setup, payout_id) == PayoutState.FAILED
         assert await _made(setup) == 0
         assert await _owed(setup) == PRICE
-        assert "account_refused" in await _show(setup, payout_id)
+        assert "account_refused" in await show_payout(setup, payout_id)
 
     with_sold(database_url, None, body)
 
@@ -517,8 +445,8 @@ def test_a_payout_above_the_rails_limit_goes_in_parts_and_only_a_failed_one_retu
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup, most_minor=2000)
-        await _approve(setup, payout_id)
-        history = await _history(setup, payout_id)
+        await approve_payout(setup, payout_id)
+        history = await history_of(setup, payout_id)
         amounts = [each.amount_minor for each in history.instructions]
         assert amounts == [2000, 2000, 1000]
         await _release(setup, payout_id, "paid", number=1)
@@ -541,8 +469,10 @@ def test_a_balance_that_shrank_withdraws_it_and_runs_the_month_again(
     async def body(setup: Setup, sold: Sold) -> None:
         payout_id = await _waiting(setup)
         await deduct(setup, sold.order_id, 700)
-        assert "It no longer fits" in await _show(setup, payout_id)
-        assert "withdrawn: the balance no longer" in await _approve(setup, payout_id)
+        assert "It no longer fits" in await show_payout(setup, payout_id)
+        assert "withdrawn: the balance no longer" in await approve_payout(
+            setup, payout_id
+        )
         assert await _payout_state(setup, payout_id) == PayoutState.WITHDRAWN
         assert await _made(setup) == 0
         again, first = await runs(setup)
@@ -550,7 +480,7 @@ def test_a_balance_that_shrank_withdraws_it_and_runs_the_month_again(
         assert (again.month, again.number) == (first.month, 2)
         assert again.paid_minor == PRICE - 700
         assert again.payout_id is not None
-        await _approve(setup, again.payout_id)
+        await approve_payout(setup, again.payout_id)
         assert await _in_transit(setup) == PRICE - 700
         # Only the month's first run schedules the next.
         due = "SELECT count(*) FROM outbox WHERE message_type = 'merchant_payout_due'"
@@ -562,14 +492,14 @@ def test_a_balance_that_shrank_withdraws_it_and_runs_the_month_again(
 def test_a_refused_payout_waits_for_the_next_month(database_url: str) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
-        assert "a person refused it" in await _press(setup, payout_id, "refuse")
+        assert "a person refused it" in await press(setup, payout_id, "refuse")
         await drain(setup)
         assert len(await runs(setup)) == 1
         assert await _owed(setup) == PRICE
-        assert "decided before" in await _press(
+        assert "decided before" in await press(
             setup, payout_id, "approve", {"destination": "1"}
         )
-        assert "decided before" in await _press(setup, payout_id, "refuse")
+        assert "decided before" in await press(setup, payout_id, "refuse")
         assert await _made(setup) == 0
         assert (await next_month(setup)).paid_minor == PRICE
 
@@ -597,14 +527,14 @@ def test_an_account_changed_since_is_shown_before_money_goes_there(
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
-        assert "The account changed" not in await _show(setup, payout_id)
+        assert "The account changed" not in await show_payout(setup, payout_id)
         await _move_account(setup, Currency.SGD)
         # From a page that still showed the old one.
-        stale = await _press(setup, payout_id, "approve", {"destination": "1"})
+        stale = await press(setup, payout_id, "approve", {"destination": "1"})
         assert "the account changed since" in stale
         assert "The account changed after this payout was made up" in stale
         assert await _payout_state(setup, payout_id) == PayoutState.AWAITING_APPROVAL
-        await _approve(setup, payout_id)
+        await approve_payout(setup, payout_id)
         # One approved goes where it was approved for, whatever changes later.
         async with await connect(setup.url) as conn:
             last_four = await one_value(
@@ -628,7 +558,7 @@ def test_a_merchant_now_paid_in_another_currency_gets_a_new_payout(
         async with await connect(setup.url) as conn, transaction(conn):
             await set_payout_currency(conn, in_vnd, None, ACTOR, setup.clock[0])
         await _move_account(setup, Currency.VND)
-        assert "now paid in another currency" in await _approve(setup, payout_id)
+        assert "now paid in another currency" in await approve_payout(setup, payout_id)
         assert (await runs(setup))[0].number == 2
         assert await _owed(setup) == PRICE
         assert await _made(setup) == 0
@@ -648,16 +578,16 @@ def test_nothing_is_approved_for_a_suspended_merchant_or_without_a_rail(
                 conn, merchant_id, KybState.SUSPENDED, ACTOR, now, setup.rng
             )
         why = "the merchant is not approved"
-        assert why in await _show(setup, payout_id)
-        assert why in await _press(setup, payout_id, "approve", {"destination": "1"})
+        assert why in await show_payout(setup, payout_id)
+        assert why in await press(setup, payout_id, "approve", {"destination": "1"})
         async with await connect(setup.url) as conn, transaction(conn):
             await set_kyb_state(
                 conn, merchant_id, KybState.APPROVED, ACTOR, now, setup.rng
             )
             await set_payout_currency(conn, sgd(1000), None, ACTOR, now)
         why = "no rail of ours sends this currency"
-        assert why in await _show(setup, payout_id)
-        assert why in await _press(setup, payout_id, "approve", {"destination": "1"})
+        assert why in await show_payout(setup, payout_id)
+        assert why in await press(setup, payout_id, "approve", {"destination": "1"})
         assert await _payout_state(setup, payout_id) == PayoutState.AWAITING_APPROVAL
 
     with_sold(database_url, None, body)
@@ -688,7 +618,7 @@ def test_two_approvals_at_once_send_it_once(database_url: str) -> None:
 def test_a_forged_or_foreign_form_changes_nothing(database_url: str) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
-        page = _page(payout_id)
+        page = payout_page(payout_id)
         control = setup.wired.control
         elsewhere = {"origin": "http://evil"}
         for action in ("approve", "refuse", "look-again", "give-up"):
@@ -712,8 +642,8 @@ def test_a_forged_or_foreign_form_changes_nothing(database_url: str) -> None:
 def test_the_sandbox_page_ends_a_transfer(database_url: str) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
-        await _approve(setup, payout_id)
-        transfer = (await _history(setup, payout_id)).instructions[0]
+        await approve_payout(setup, payout_id)
+        transfer = (await history_of(setup, payout_id)).instructions[0]
         async with await connect(setup.url) as conn:
             account = str(
                 await one_value(conn, "SELECT id FROM rail_account", {}, uuid.UUID)

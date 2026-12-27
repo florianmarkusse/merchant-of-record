@@ -14,7 +14,6 @@ import random
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from fractions import Fraction
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from postgresql_kit.rows import fetch_all, fetch_one, one_value
@@ -33,7 +32,6 @@ from mor.ids import (
     new_uuid7,
 )
 from mor.ledger.store import record_entry
-from mor.markets.store import latest_load, read_fx_rates
 from mor.merchants.records import KybState
 from mor.messaging.facts import MerchantPayoutWithdrawnV1
 from mor.money.amount import Money
@@ -50,9 +48,9 @@ from mor.payouts.deciding import (
     RateMissing,
     ReserveUse,
     decide,
-    rates_into,
 )
 from mor.payouts.entries import payout_entry, reserve_entry
+from mor.payouts.rates import reference_rates
 from mor.payouts.records import Hold, PayoutState, RunState, WithdrawnReason
 from mor.payouts.release import Held, Releasable
 from mor.payouts.settings import (
@@ -131,26 +129,12 @@ async def _carried_over(conn: Connection, merchant_id: MerchantId) -> int:
                           WHERE later.merchant_id = r.merchant_id
                             AND later.month > r.month
                             AND (later.state = 'nothing_due'
-                                 OR p.state IN ('awaiting_approval', 'instructed',
-                                                'paid')))
+                                 OR p.state IN ('awaiting_approval', 'funding',
+                                                'instructed', 'paid')))
         """,
         {"merchant": merchant_id},
         int,
     )
-
-
-@dataclass(frozen=True)
-class _Rates:
-    load_id: MarketLoadId | None
-    into: dict[Currency, Fraction]
-
-
-async def _rates(conn: Connection, paid_in: Currency, today: date) -> _Rates:
-    load = await latest_load(conn)
-    if load is None:
-        return _Rates(None, rates_into((), paid_in, today))
-    fx_rates = await read_fx_rates(conn, load.id)
-    return _Rates(load.id, rates_into(fx_rates, paid_in, today))
 
 
 def _released(balance: MerchantBalance) -> tuple[OrderOwed, ...]:
@@ -489,7 +473,7 @@ async def _run(
     paid_in = (await payout_currencies(conn))[destination.currency]
     balance = await merchant_balance(conn, merchant_id, now)
     released = _released(balance)
-    rates = await _rates(conn, destination.currency, now.date())
+    rates = await reference_rates(conn, destination.currency, now.date())
     decision = decide(
         _payable(balance, released),
         await holds_left(conn, merchant_id),

@@ -76,7 +76,7 @@ from mor.public_ids import (
     shipment_public_id,
 )
 from mor.web.staff_layout import money_text, staff_page
-from mor.web.staff_payout import payout_address, state_text
+from mor.web.staff_payout import payout_address, state_text, wait_text
 from mor.web.staff_payout_settings import render_settings
 
 
@@ -140,14 +140,22 @@ def _table(headings: Sequence[str], rows: Sequence[Child]) -> Html:
     )
 
 
+def _needs(payout: PayoutWaiting) -> str:
+    if payout.state == PayoutState.AWAITING_APPROVAL:
+        return "to be approved"
+    if payout.state != PayoutState.FUNDING:
+        return "nobody knows whether a transfer was sent"
+    if payout.waits_for is None:
+        return "nobody knows whether a conversion was made"
+    return wait_text(payout.waits_for)
+
+
 def _waiting(payouts: Sequence[PayoutWaiting]) -> Child:
     if not payouts:
         return p({"class": "muted"}, "No payout waits for you.")
     rows: list[Child] = []
     for payout in payouts:
-        what = "to be approved"
-        if payout.state != PayoutState.AWAITING_APPROVAL:
-            what = "nobody knows whether a transfer was sent"
+        what = _needs(payout)
         rows.append(
             tr(
                 {},

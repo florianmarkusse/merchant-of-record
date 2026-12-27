@@ -1,5 +1,5 @@
 """The payout rail port: our records and result unions, no provider words
-(docs/design-payouts.md §7).
+(docs/design-payouts.md §8).
 
 A rail account sends money from an account of ours to a merchant's. A provider module
 translates to and from its API and never touches our database.
@@ -8,10 +8,18 @@ translates to and from its API and never touches our database.
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
+from fractions import Fraction
 
-from mor.ids import RailAccountId, RailEventId, RailIdempotencyKey, RailTransferId
+from mor.ids import (
+    RailAccountId,
+    RailConversionId,
+    RailEventId,
+    RailIdempotencyKey,
+    RailTransferId,
+)
 from mor.messaging.guard import DuplicateGuard
 from mor.money.amount import Money
+from mor.money.currency import Currency
 from mor.payouts.records import PayoutMethod
 from mor.provider_accounts import ProviderAccountKind
 from mor.vendor_failures import CallFailure, OutcomeUnknown, Unavailable
@@ -39,6 +47,13 @@ class TransferStatus(StrEnum):
     RETURNED = "returned"  # it arrived, and the money came back
 
 
+class ConversionStatus(StrEnum):
+    """Of a conversion, as the rail shows it."""
+
+    PENDING = "pending"  # made, and what it bought not there yet
+    SETTLED = "settled"
+
+
 class RailEventKind(StrEnum):
     """Matches the `rail_event_kind` enum type."""
 
@@ -57,6 +72,7 @@ class RailAccount:
     timeout: timedelta
     status_mode: RailStatusMode
     transfer_guard: DuplicateGuard  # never `compensable`: this is money
+    convert_guard: DuplicateGuard  # as `transfer_guard`
     poll_interval: timedelta
     webhook_secret: str = field(repr=False)
 
@@ -119,3 +135,56 @@ class RailEvent:
     amount: Money
     failure: str | None
     occurred_at: datetime
+
+
+# --- the money it holds for us, and converting it -------------------------------------
+
+
+@dataclass(frozen=True)
+class RailBalances:
+    """What the account can spend, one amount per currency."""
+
+    amounts: tuple[Money, ...]
+
+
+type RailBalancesResult = RailBalances | CallFailure
+
+
+@dataclass(frozen=True, kw_only=True)
+class ConversionRequest:
+    reference: str
+    sell: Currency
+    buy: Currency
+    asked: Money  # in one of the two: the side that is exact
+    idempotency_key: RailIdempotencyKey
+
+
+@dataclass(frozen=True, kw_only=True)
+class RailConversion:
+    provider_conversion_id: RailConversionId
+    sold: Money
+    bought: Money
+    rate: Fraction  # units bought per unit sold
+    status: ConversionStatus
+    converted_at: datetime
+
+
+@dataclass(frozen=True)
+class ConversionRefused:
+    """The rail sold nothing: the account holds too little, or the amount is too
+    small."""
+
+    reason: str
+
+
+type ConversionResult = RailConversion | ConversionRefused | CallFailure
+
+
+@dataclass(frozen=True)
+class FoundConversions:
+    """Every conversion under our reference, oldest first."""
+
+    conversions: tuple[RailConversion, ...]
+
+
+type FindConversionsResult = FoundConversions | CallFailure

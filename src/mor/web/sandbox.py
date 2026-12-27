@@ -12,6 +12,8 @@
     POST /_fake/sandbox/dispute-end  PSP side: what the bank then decides
     POST /_fake/sandbox/transfer     rail side: what the merchant's bank says of
                                      a payout's transfer
+    POST /_fake/sandbox/top-up       rail side: money of ours arrives there
+    POST /_fake/sandbox/settle       rail side: what conversions bought arrives
     POST /_fake/sandbox/bank-book    bank side: book what is pending
     POST /_fake/sandbox/carrier-invoice  carrier side: bill every label not
                                      billed yet, maybe with a fault; the page
@@ -110,6 +112,16 @@ class TransferForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     outcome: Literal["paid", "failed", "returned"]
 
 
+class TopUpForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    account_id: RailAccountId
+    amount: str
+    currency: Currency
+
+
+class SettleForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    account_id: RailAccountId
+
+
 class DisputeForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     attempt_id: PaymentAttemptId
     stage: Literal["inquiry", "dispute"]
@@ -156,6 +168,12 @@ class RefundRow:
     outcome: RefundState
     amount_minor: int
     currency: Currency
+
+
+@dataclass(frozen=True)
+class RailRow:
+    id: RailAccountId
+    name: str
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -209,6 +227,7 @@ class CarrierRow:
 class View:
     psp_accounts: list[PspRow]
     refunds: list[RefundRow]
+    rails: list[RailRow]
     transfers: list[TransferRow]
     payments: list[PaidRow]
     disputes: list[DisputeRow]
@@ -244,6 +263,12 @@ async def read_view(
         """,
         {"shown": REFUNDS_SHOWN},
         RefundRow,
+    )
+    rails = await fetch_all(
+        conn,
+        "SELECT id, name FROM rail_account WHERE kind = 'fake' ORDER BY name",
+        {},
+        RailRow,
     )
     transfers = await fetch_all(
         conn,
@@ -304,6 +329,7 @@ async def read_view(
     return View(
         psp_accounts=psp_accounts,
         refunds=refunds,
+        rails=rails,
         transfers=transfers,
         payments=payments,
         disputes=disputes,
@@ -368,6 +394,53 @@ def _settlement_section(view: View) -> Html | None:
             " see ",
             a({"href": "/staff/settlement"}, "the Settlement staff page"),
             ".",
+        ),
+        ul({}, rows),
+    )
+
+
+def _rail_section(view: View) -> Html | None:
+    if not view.rails:
+        return None
+    currencies: list[Html] = []
+    for currency in Currency:
+        currencies.append(option({"value": currency.value}, currency.value))
+    rows: list[Child] = []
+    for account in view.rails:
+        rows.append(
+            li(
+                {},
+                form(
+                    {"method": "post", "action": "/_fake/sandbox/top-up"},
+                    input_(
+                        {
+                            "type": "hidden",
+                            "name": "account_id",
+                            "value": str(account.id),
+                        }
+                    ),
+                    f"{account.name} ",
+                    input_({"name": "amount", "aria-label": "amount"}),
+                    " ",
+                    select({"name": "currency", "aria-label": "currency"}, currencies),
+                    " ",
+                    button({"type": "submit"}, f"put it in {account.name}"),
+                ),
+                _button(
+                    "/_fake/sandbox/settle",
+                    f"settle the conversions of {account.name}",
+                    {"account_id": str(account.id)},
+                ),
+            )
+        )
+    return section(
+        {},
+        h2({}, "Payout rails"),
+        p(
+            {},
+            "The money we hold at each. A payout is sent once its rail holds it, or"
+            " holds enough to buy it with; one that waits looks again each day, or when"
+            " asked on its page.",
         ),
         ul({}, rows),
     )
@@ -608,6 +681,7 @@ def render(view: View) -> Html:
             p({"role": "status"}, strong({}, view.note)) if view.note else None,
             _settlement_section(view),
             _refund_section(view),
+            _rail_section(view),
             _transfer_section(view),
             _dispute_section(view),
             _bank_section(view),
@@ -717,14 +791,7 @@ async def end_transfer(
     sent = await read_form(request, TransferForm)
     if sent is None:
         return Response("bad form", status_code=400)
-    async with await connect(database_url, open_connection=open_connection) as conn:
-        base_url = await maybe_value(
-            conn,
-            "SELECT base_url FROM rail_account"
-            " WHERE id = %(account)s AND kind = 'fake'",
-            {"account": sent.account_id},
-            str,
-        )
+    base_url = await _fake_rail(database_url, open_connection, sent.account_id)
     if base_url is None:
         return _back(f"no fake rail account {sent.account_id}")
     transfer = quote(sent.provider_transfer_id, safe="")
@@ -735,6 +802,55 @@ async def end_transfer(
             {"outcome": sent.outcome},
         )
     )
+
+
+async def _fake_rail(
+    database_url: str, open_connection: Connect, account_id: RailAccountId
+) -> str | None:
+    """Its address."""
+    async with await connect(database_url, open_connection=open_connection) as conn:
+        return await maybe_value(
+            conn,
+            "SELECT base_url FROM rail_account"
+            " WHERE id = %(account)s AND kind = 'fake'",
+            {"account": account_id},
+            str,
+        )
+
+
+async def top_up(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    http: httpx2.AsyncClient,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    sent = await read_form(request, TopUpForm)
+    if sent is None:
+        return Response("bad form", status_code=400)
+    base_url = await _fake_rail(database_url, open_connection, sent.account_id)
+    if base_url is None:
+        return _back(f"no fake rail account {sent.account_id}")
+    money = {"amount": sent.amount, "currency": sent.currency.value}
+    return _back(await _vendor_call(http, f"{base_url}/top-up", money))
+
+
+async def settle_conversions(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    http: httpx2.AsyncClient,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    sent = await read_form(request, SettleForm)
+    if sent is None:
+        return Response("bad form", status_code=400)
+    base_url = await _fake_rail(database_url, open_connection, sent.account_id)
+    if base_url is None:
+        return _back(f"no fake rail account {sent.account_id}")
+    return _back(await _vendor_call(http, f"{base_url}/conversions/settle", {}))
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -1,4 +1,4 @@
-"""Sending a payout's transfers through its rail (docs/design-payouts.md §8): the effect
+"""Sending a payout's transfers through its rail (docs/design-payouts.md §9): the effect
 consumers.
 
     rail_transfer_create ← payout_instruction_made, payout_instruction_doubted

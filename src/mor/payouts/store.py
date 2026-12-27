@@ -1,6 +1,6 @@
 """Payouts and their transfers in the database, and `settle_transfer`: the one place a
 transfer's state changes, booking its money and writing the fact of what the payout
-became (docs/design-payouts.md §6, §8). Every function runs under the caller's
+became (docs/design-payouts.md §6, §9). Every function runs under the caller's
 transaction and never commits; what changes a payout takes it under its row lock."""
 
 import random
@@ -297,7 +297,9 @@ async def settle_transfer(
             fact = MerchantPayoutFailedV1(payout_id=payout.id)
         case PayoutState.RETURNED:
             fact = MerchantPayoutReturnedV1(payout_id=payout.id)
-        case PayoutState.AWAITING_APPROVAL | PayoutState.WITHDRAWN:
+        case (
+            PayoutState.AWAITING_APPROVAL | PayoutState.FUNDING | PayoutState.WITHDRAWN
+        ):
             raise AssertionError(f"payout {payout.id} was sent, and is {became}")
     await append_fact(conn, fact, actor, now, rng)
 

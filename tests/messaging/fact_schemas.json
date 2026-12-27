@@ -805,6 +805,25 @@
     },
     "$ref": "#/$defs/InvoiceIssuedV1"
   },
+  "merchant_payout_approved/v1": {
+    "$defs": {
+      "MerchantPayoutApprovedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_id"
+        ],
+        "title": "MerchantPayoutApprovedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/MerchantPayoutApprovedV1"
+  },
   "merchant_payout_due/v1": {
     "$defs": {
       "MerchantPayoutDueV1": {
@@ -1230,6 +1249,125 @@
       }
     },
     "$ref": "#/$defs/PaymentPollDueV1"
+  },
+  "payout_conversion_doubted/v1": {
+    "$defs": {
+      "PayoutConversionDoubtedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "conversion_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_id",
+          "conversion_id"
+        ],
+        "title": "PayoutConversionDoubtedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/PayoutConversionDoubtedV1"
+  },
+  "payout_conversion_ended/v1": {
+    "$defs": {
+      "PayoutConversionEndedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "conversion_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_id",
+          "conversion_id"
+        ],
+        "title": "PayoutConversionEndedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/PayoutConversionEndedV1"
+  },
+  "payout_conversion_poll_due/v1": {
+    "$defs": {
+      "PayoutConversionPollDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "conversion_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_id",
+          "conversion_id"
+        ],
+        "title": "PayoutConversionPollDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/PayoutConversionPollDueV1"
+  },
+  "payout_conversion_wanted/v1": {
+    "$defs": {
+      "PayoutConversionWantedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "conversion_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_id",
+          "conversion_id"
+        ],
+        "title": "PayoutConversionWantedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/PayoutConversionWantedV1"
+  },
+  "payout_funding_due/v1": {
+    "$defs": {
+      "PayoutFundingDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "round": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "payout_id",
+          "round"
+        ],
+        "title": "PayoutFundingDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/PayoutFundingDueV1"
   },
   "payout_instruction_doubted/v1": {
     "$defs": {

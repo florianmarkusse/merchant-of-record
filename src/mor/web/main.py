@@ -469,6 +469,21 @@ def make_app(
             request, url, open_connection, clock(), make_rng()
         )
 
+    async def staff_payout_look_for_money(request: Request) -> Response:
+        return await staff_payout.post_look_for_money(
+            request, url, open_connection, clock(), make_rng()
+        )
+
+    async def staff_payout_look_for_conversion(request: Request) -> Response:
+        return await staff_payout.post_look_for_conversion(
+            request, url, open_connection, clock(), make_rng()
+        )
+
+    async def staff_payout_give_up_conversion(request: Request) -> Response:
+        return await staff_payout.post_give_up_conversion(
+            request, url, open_connection, clock(), make_rng()
+        )
+
     async def staff_carrier_invoices_page(request: Request) -> Response:
         return await staff_carrier_invoices.page(request, url, open_connection)
 
@@ -900,6 +915,21 @@ def make_app(
                     staff_payout_give_up,
                     methods=["POST"],
                 ),
+                Route(
+                    "/staff/payout/{payout_id}/look-for-money",
+                    staff_payout_look_for_money,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/payout/{payout_id}/look-for-conversion",
+                    staff_payout_look_for_conversion,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/payout/{payout_id}/give-up-conversion",
+                    staff_payout_give_up_conversion,
+                    methods=["POST"],
+                ),
                 Route("/staff/bank", staff_bank_accounts, methods=["GET"]),
                 Route("/staff/bank/{account_id}", staff_bank_account, methods=["GET"]),
                 Route(
@@ -987,6 +1017,14 @@ def make_app(
         async def sandbox_transfer(request: Request) -> Response:
             return await sandbox.end_transfer(request, url, open_connection, fakes_http)
 
+        async def sandbox_top_up(request: Request) -> Response:
+            return await sandbox.top_up(request, url, open_connection, fakes_http)
+
+        async def sandbox_settle(request: Request) -> Response:
+            return await sandbox.settle_conversions(
+                request, url, open_connection, fakes_http
+            )
+
         async def sandbox_bank_book(request: Request) -> Response:
             return await sandbox.book_at_bank(request, url, open_connection, fakes_http)
 
@@ -1007,6 +1045,8 @@ def make_app(
                     "/_fake/sandbox/dispute-end", sandbox_dispute_end, methods=["POST"]
                 ),
                 Route("/_fake/sandbox/transfer", sandbox_transfer, methods=["POST"]),
+                Route("/_fake/sandbox/top-up", sandbox_top_up, methods=["POST"]),
+                Route("/_fake/sandbox/settle", sandbox_settle, methods=["POST"]),
                 Route("/_fake/sandbox/bank-book", sandbox_bank_book, methods=["POST"]),
                 Route(
                     "/_fake/sandbox/carrier-invoice",

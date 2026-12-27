@@ -487,6 +487,7 @@ async def seed_payout_currencies(
                 TIMEOUT,
                 wanted.status_mode,
                 wanted.guard,
+                wanted.guard,
                 rng.randbytes(16).hex(),
                 now,
                 rng,
@@ -517,6 +518,7 @@ async def set_up_fake_rails(
                 f"{account.base_url}/setup",
                 json={
                     "keyed": account.transfer_guard == DuplicateGuard.VENDOR_CONSTRAINT,
+                    "settles_later": not pushes,
                     "webhook_url": webhook_url if pushes else None,
                     "webhook_secret": account.webhook_secret,
                 },

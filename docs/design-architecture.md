@@ -710,8 +710,10 @@ story is over and the return window closed, no return or dispute is open, and th
 money is in our bank. The orders where nothing can are paid together, less a rolling
 reserve of 0 to 10% set per merchant and held for 120 days (`merchant-contract.md`). The run
 locks the merchant, reads the balance from the ledger, and writes the payout and its entry
-in one transaction. A person approves it before anything is sent, and what does not arrive is
-the merchant's balance again. A delivery withdrawn before the run keeps its order held; after
+in one transaction. A person approves it before anything is sent. Its currency is
+bought at the rail where the account lacks it, and what that costs beyond our reference rate
+is ours, less the conversion fee buyers paid (`fx_variance`). What does not arrive is the
+merchant's balance again. A delivery withdrawn before the run keeps its order held; after
 it, what follows is a deduction like any other.
 
 **Only our margin is revenue.** The ledger has no account for gross sales: the
@@ -786,7 +788,8 @@ depends on transactions overlapping, and layer 3 is for that:
   third case, `design-shipments.md` §9);
 - deadlocks between steps that lock two things (`settle_pending`: the
   attempt, then its lines; the bank match: the account, then payouts; a
-  payout's approval: the merchant, then the payout);
+  payout's approval: the merchant, then the payout; gathering its money: those
+  two, then the rail account);
 - web requests (webhooks, a person's Book again, a buyer paying) during
   a worker's step, which the fuzzer runs as one action between steps;
 - two statements of one step seeing different commits.
