@@ -63,7 +63,8 @@ runs happen (`design-architecture.md` §6).
 account at the fake duty vendor and the fake carrier for every vendor the
 market data names (pushing carriers subscribe their webhooks at the fake), one
 fake PSP account per wiring with a default route, one fake bank account per
-currency, and the Sandbox Shop merchant with its API
+currency, a fake payout rail for VND (pushing, with keys) and one for USD (polled, without),
+and the Sandbox Shop merchant with its API
 key and two products, one of them waiting for our HS code, and our app at the fake shop
 platform per way it gives tokens, in a shop linked to that merchant. Synthetic data only.
 Our app opens in that shop's admin at
@@ -76,7 +77,7 @@ conflict means it was done.
 One HTML page under `/_fake/`, built with html-builder, working without
 JavaScript, for the vendors' side of what a person tries by hand: per fake PSP
 account, cut a settlement with a chosen fault and bank fault; per refund the PSP
-made, pay it, fail it or send its money back; per fake bank account, book its day; per
+made, and per payout transfer the rail took, pay it, fail it or send its money back; per fake bank account, book its day; per
 fake carrier account, bill its labels. The seed's keyed PSP accounts, the default one
 included, leave a refund waiting for this page; the others pay at once.
 

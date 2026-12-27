@@ -17,7 +17,10 @@ from mor.ids import ActorId, CarrierCode
 from mor.markets.store import load_market
 from mor.merchants.records import KeyEnv, NewKey
 from mor.merchants.store import authenticate
+from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.payouts.records import PayoutCurrency, PayoutMethod
+from mor.payouts.settings import payout_currencies, payout_rail, set_payout_currency
 from mor.seed import (
     DEFAULT_PSP,
     SANDBOX_SHOP,
@@ -26,10 +29,12 @@ from mor.seed import (
     seed_bank_accounts,
     seed_carriers,
     seed_merchant,
+    seed_payout_currencies,
     seed_psp_accounts,
     seed_shop_apps,
     set_up_fake_bank,
     set_up_fake_psp,
+    set_up_fake_rails,
     set_up_fake_shops,
     subscribe_carrier_webhooks,
 )
@@ -297,5 +302,46 @@ def test_our_app_is_seeded_once_per_way_to_get_tokens_and_opens_as_the_sandbox_s
         assert len(set(opened)) == 1
         assert await count_rows(database_url, "SELECT count(*) FROM merchant") == 1
         assert await count_rows(database_url, "SELECT count(*) FROM shop_app") == 3
+
+    asyncio.run(body())
+
+
+def test_each_payout_currency_gets_a_rail_even_one_from_before_there_were_any(
+    database_url: str, rng: random.Random
+) -> None:
+    async def body() -> None:
+        settings = Settings(
+            environment=ENV,
+            database_url=database_url,
+            self_url=SELF_URL,
+            fake_psp_origin="http://psp.mor",
+            secret_keys=KEYS,
+        )
+        old = PayoutCurrency(
+            PayoutMethod.LOCAL_TRANSFER,
+            minimum=Money(2_000_000, Currency.VND),
+            transfer_fee=Money(5_000, Currency.VND),
+        )
+        async with await connect(database_url) as conn, transaction(conn):
+            actor = Actor(ActorKind.SYSTEM, ActorId("t"))
+            await set_payout_currency(conn, old, None, actor, NOW)
+            first = await seed_payout_currencies(conn, settings, NOW, rng)
+            rails = await seed_payout_currencies(conn, settings, NOW, rng)
+            assert not isinstance(rails, SeedInProd)
+            assert rails == first
+            assert len(rails) == 2
+            # The old row's terms stay.
+            assert (await payout_currencies(conn))[Currency.VND] == old
+            rail = await payout_rail(conn, Currency.VND)
+            assert rail is not None
+            assert rail.most_per_transfer == Money(499_999_999, Currency.VND)
+            assert await payout_rail(conn, Currency.USD) is not None
+        rows = "SELECT count(*) FROM payout_currency"
+        assert await count_rows(database_url, rows) == 3
+        wired = wire(database_url, lambda: NOW, lambda: rng)
+        async with wired.http, wired.control:
+            assert await set_up_fake_rails(wired.control, settings, rails) is None
+        accounts = "SELECT count(*) FROM fake_vendor.rail_fake_account"
+        assert await count_rows(database_url, accounts) == 2
 
     asyncio.run(body())

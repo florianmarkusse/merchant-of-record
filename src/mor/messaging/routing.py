@@ -61,6 +61,10 @@ class ConsumerName(StrEnum):
     CATALOG_PAGE_READ = "catalog_page_read"
     CATALOG_RUN_START = "catalog_run_start"
     MERCHANT_PAYOUT_RUN = "merchant_payout_run"
+    RAIL_TRANSFER_CREATE = "rail_transfer_create"
+    RAIL_TRANSFER_POLL = "rail_transfer_poll"
+    RAIL_INBOX_DECODE = "rail_inbox_decode"
+    RAIL_EVENT_APPLY = "rail_event_apply"
     PSP_DISPUTE_LIST = "psp_dispute_list"
     PSP_DISPUTE_POLL = "psp_dispute_poll"
     DISPUTE_EVENT_APPLY = "dispute_event_apply"
@@ -110,6 +114,8 @@ type LocalConsumer = Literal[
     ConsumerName.SHOP_STOCK_MATCH,
     ConsumerName.CATALOG_RUN_START,
     ConsumerName.MERCHANT_PAYOUT_RUN,
+    ConsumerName.RAIL_INBOX_DECODE,
+    ConsumerName.RAIL_EVENT_APPLY,
 ]
 type EffectConsumer = Literal[
     ConsumerName.DUTY_RATE_ASK,
@@ -132,6 +138,8 @@ type EffectConsumer = Literal[
     ConsumerName.SHOP_ACCESS_RENEW,
     ConsumerName.SHOP_PRODUCT_READ,
     ConsumerName.CATALOG_PAGE_READ,
+    ConsumerName.RAIL_TRANSFER_CREATE,
+    ConsumerName.RAIL_TRANSFER_POLL,
 ]
 
 
@@ -344,8 +352,19 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.SHOP_STOCK_MATCH,)
         case MessageType.CATALOG_PAGE_DUE:
             return (ConsumerName.CATALOG_PAGE_READ,)
-        case MessageType.MERCHANT_PAYOUT_DUE:
+        case MessageType.MERCHANT_PAYOUT_DUE | MessageType.MERCHANT_PAYOUT_WITHDRAWN:
             return (ConsumerName.MERCHANT_PAYOUT_RUN,)
+        # A payout's transfers (docs/design-payouts.md §8).
+        case (
+            MessageType.PAYOUT_INSTRUCTION_MADE | MessageType.PAYOUT_INSTRUCTION_DOUBTED
+        ):
+            return (ConsumerName.RAIL_TRANSFER_CREATE,)
+        case MessageType.PAYOUT_POLL_DUE:
+            return (ConsumerName.RAIL_TRANSFER_POLL,)
+        case MessageType.RAIL_INBOX_STORED:
+            return (ConsumerName.RAIL_INBOX_DECODE,)
+        case MessageType.RAIL_EVENT_RECEIVED:
+            return (ConsumerName.RAIL_EVENT_APPLY,)
         case MessageType.CATALOG_RUN_DUE:
             return (ConsumerName.CATALOG_RUN_START,)
         case (
@@ -390,6 +409,10 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             | MessageType.RETURN_CLOSED
             # A record for now, for merchant webhooks.
             | MessageType.DISPUTE_OPENED
+            # Records for now, for merchant webhooks and emails: staff read the payout.
+            | MessageType.MERCHANT_PAYOUT_PAID
+            | MessageType.MERCHANT_PAYOUT_FAILED
+            | MessageType.MERCHANT_PAYOUT_RETURNED
         ):
             return ()
 
@@ -436,6 +459,8 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.SHOP_STOCK_MATCH
             | ConsumerName.CATALOG_RUN_START
             | ConsumerName.MERCHANT_PAYOUT_RUN
+            | ConsumerName.RAIL_INBOX_DECODE
+            | ConsumerName.RAIL_EVENT_APPLY
         ):
             return Local(consumer)
         case (
@@ -459,5 +484,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.SHOP_ACCESS_RENEW
             | ConsumerName.SHOP_PRODUCT_READ
             | ConsumerName.CATALOG_PAGE_READ
+            | ConsumerName.RAIL_TRANSFER_CREATE
+            | ConsumerName.RAIL_TRANSFER_POLL
         ):
             return Effect(consumer)

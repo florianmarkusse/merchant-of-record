@@ -810,6 +810,108 @@
     },
     "$ref": "#/$defs/MerchantPayoutDueV1"
   },
+  "merchant_payout_failed/v1": {
+    "$defs": {
+      "MerchantPayoutFailedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_id"
+        ],
+        "title": "MerchantPayoutFailedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/MerchantPayoutFailedV1"
+  },
+  "merchant_payout_paid/v1": {
+    "$defs": {
+      "MerchantPayoutPaidV1": {
+        "additionalProperties": false,
+        "properties": {
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_id"
+        ],
+        "title": "MerchantPayoutPaidV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/MerchantPayoutPaidV1"
+  },
+  "merchant_payout_returned/v1": {
+    "$defs": {
+      "MerchantPayoutReturnedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_id"
+        ],
+        "title": "MerchantPayoutReturnedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/MerchantPayoutReturnedV1"
+  },
+  "merchant_payout_withdrawn/v1": {
+    "$defs": {
+      "MerchantPayoutWithdrawnV1": {
+        "additionalProperties": false,
+        "properties": {
+          "merchant_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "month": {
+            "format": "date",
+            "type": "string"
+          },
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/$defs/WithdrawnReason"
+          },
+          "run_number": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "merchant_id",
+          "payout_id",
+          "month",
+          "run_number",
+          "reason"
+        ],
+        "title": "MerchantPayoutWithdrawnV1",
+        "type": "object"
+      },
+      "WithdrawnReason": {
+        "enum": [
+          "balance_changed",
+          "currency_changed",
+          "refused"
+        ],
+        "title": "WithdrawnReason"
+      }
+    },
+    "$ref": "#/$defs/MerchantPayoutWithdrawnV1"
+  },
   "order_paid/v1": {
     "$defs": {
       "OrderPaidV1": {
@@ -1110,6 +1212,94 @@
     },
     "$ref": "#/$defs/PaymentPollDueV1"
   },
+  "payout_instruction_doubted/v1": {
+    "$defs": {
+      "PayoutInstructionDoubtedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "instruction_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_id",
+          "instruction_id"
+        ],
+        "title": "PayoutInstructionDoubtedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/PayoutInstructionDoubtedV1"
+  },
+  "payout_instruction_made/v1": {
+    "$defs": {
+      "PayoutInstructionMadeV1": {
+        "additionalProperties": false,
+        "properties": {
+          "instruction_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_id",
+          "instruction_id"
+        ],
+        "title": "PayoutInstructionMadeV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/PayoutInstructionMadeV1"
+  },
+  "payout_poll_due/v1": {
+    "$defs": {
+      "PayoutPollDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "instruction_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/$defs/TransferState"
+          }
+        },
+        "required": [
+          "payout_id",
+          "instruction_id",
+          "state"
+        ],
+        "title": "PayoutPollDueV1",
+        "type": "object"
+      },
+      "TransferState": {
+        "enum": [
+          "failed",
+          "given_up",
+          "needs_person",
+          "paid",
+          "pending",
+          "requested",
+          "returned"
+        ],
+        "title": "TransferState"
+      }
+    },
+    "$ref": "#/$defs/PayoutPollDueV1"
+  },
   "probe_echoed/v1": {
     "$defs": {
       "ProbeEchoedV1": {
@@ -1405,6 +1595,102 @@
       }
     },
     "$ref": "#/$defs/QuoteRequestedV1"
+  },
+  "rail_event_received/v1": {
+    "$defs": {
+      "RailEventKind": {
+        "enum": [
+          "failed",
+          "paid",
+          "returned"
+        ],
+        "title": "RailEventKind"
+      },
+      "RailEventReceivedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inbox_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "instruction_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/RailEventKind"
+          },
+          "occurred_at": {
+            "type": "string"
+          },
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "provider_transfer_id": {
+            "type": "string"
+          },
+          "vendor_event_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_id",
+          "instruction_id",
+          "vendor_event_id",
+          "provider_transfer_id",
+          "kind",
+          "amount_minor",
+          "currency",
+          "failure",
+          "occurred_at",
+          "inbox_id"
+        ],
+        "title": "RailEventReceivedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/RailEventReceivedV1"
+  },
+  "rail_inbox_stored/v1": {
+    "$defs": {
+      "RailInboxStoredV1": {
+        "additionalProperties": false,
+        "properties": {
+          "inbox_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "rail_account_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rail_account_id",
+          "inbox_id"
+        ],
+        "title": "RailInboxStoredV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/RailInboxStoredV1"
   },
   "refund_event_received/v1": {
     "$defs": {

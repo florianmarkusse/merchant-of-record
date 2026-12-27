@@ -84,11 +84,14 @@ from mor.orders.records import OrderState
 from mor.payments.records import PspOperation
 from mor.payments.transitions import AttemptState
 from mor.payouts.records import (
+    PayoutDecision,
     PayoutMethod,
     PayoutState,
     ReserveUseReason,
     RunState,
+    WithdrawnReason,
 )
+from mor.payouts.transfers import TransferState
 from mor.probe.records import ProbeState
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import (
@@ -108,6 +111,7 @@ from mor.psp.port import (
 )
 from mor.quote.groups import PartKind
 from mor.quote.shipping import NotOfferedReason
+from mor.rails.port import RailEventKind, RailProvider, RailStatusMode
 from mor.refunds.records import RefundBearer, RefundReason, RefundState
 from mor.returns.records import ReturnState
 from mor.settlement.records import (
@@ -217,7 +221,10 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("payment_method", PaymentMethod),
     DatabaseEnum("payout_method", PayoutMethod),
     DatabaseEnum("payout_run_state", RunState),
+    DatabaseEnum("payout_decision", PayoutDecision),
     DatabaseEnum("payout_state", PayoutState),
+    DatabaseEnum("payout_transfer_state", TransferState),
+    DatabaseEnum("payout_withdrawn_reason", WithdrawnReason),
     DatabaseEnum("preference_condition", PreferenceCondition),
     DatabaseEnum("price_expiry", PriceExpiry),
     DatabaseEnum("price_source", PriceSource),
@@ -230,6 +237,9 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("psp_operation", PspOperation),
     DatabaseEnum("psp_provider", PspProvider),
     DatabaseEnum("bank_provider", BankProvider),
+    DatabaseEnum("rail_event_kind", RailEventKind),
+    DatabaseEnum("rail_provider", RailProvider),
+    DatabaseEnum("rail_status_mode", RailStatusMode),
     DatabaseEnum("psp_settlement_mode", SettlementMode),
     DatabaseEnum("psp_settlement_read_phase", ReadPhase),
     DatabaseEnum("psp_status_mode", StatusMode),

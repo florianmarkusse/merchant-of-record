@@ -47,8 +47,8 @@ Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
 
 9. Payout runs against the fake rail, being built by `plan-payouts.md`. Which orders
-   are safe to pay, and the monthly run that makes up a payout, are built
-   (`design-payouts.md`); nothing is sent yet.
+   are safe to pay, the monthly run that makes up a payout, its approval and its
+   transfers are built (`design-payouts.md`); converting and the bank's side come next.
 10. The first real carrier module, once the quotes decide which
     (`plan-logistics-next.md`).
 

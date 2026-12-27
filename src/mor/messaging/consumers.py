@@ -32,7 +32,9 @@ import mor.invoices.store
 import mor.orders.flow
 import mor.payments.flow
 import mor.payments.inbound
+import mor.payouts.inbound
 import mor.payouts.run
+import mor.payouts.sending
 import mor.probe.flow
 import mor.refunds.flow
 import mor.refunds.inbound
@@ -81,6 +83,7 @@ from mor.messaging.facts import (
     Fact,
     InvoiceIssuedV1,
     MerchantPayoutDueV1,
+    MerchantPayoutWithdrawnV1,
     OrderPaidV1,
     PaymentAttemptCreatedV1,
     PaymentAuthorisedV1,
@@ -93,6 +96,9 @@ from mor.messaging.facts import (
     PaymentExpiredV1,
     PaymentNeedsPersonV1,
     PaymentPollDueV1,
+    PayoutInstructionDoubtedV1,
+    PayoutInstructionMadeV1,
+    PayoutPollDueV1,
     ProbeEchoedV1,
     ProbeStartedV1,
     ProductDoubtedV1,
@@ -102,6 +108,8 @@ from mor.messaging.facts import (
     PspInboxStoredV1,
     PspSettlementDueV1,
     QuoteInputsArrivedV1,
+    RailEventReceivedV1,
+    RailInboxStoredV1,
     RefundEventReceivedV1,
     RefundEventsWantedV1,
     RefundPollDueV1,
@@ -145,6 +153,7 @@ from mor.messaging.routing import (
 from mor.orders.store import lock_order
 from mor.payments.attempts import lock_attempt
 from mor.payouts.settings import lock_payee
+from mor.payouts.store import lock_payout
 from mor.refunds.store import lock_refund, refund_order
 from mor.returns.requests import lock_with_order
 from mor.returns.store import lock_return
@@ -366,6 +375,26 @@ async def run_effect(
                 prepare=mor.shops.comparing.prepare_page,
                 call=mor.shops.comparing.ask_page,
                 complete=mor.shops.comparing.complete_page,
+            )
+        case ConsumerName.RAIL_TRANSFER_CREATE:
+            if not isinstance(
+                fact, PayoutInstructionMadeV1 | PayoutInstructionDoubtedV1
+            ):
+                raise WrongFact(expected="rail_transfer_create", actual=fact)
+            return await run_steps(
+                run,
+                mor.payouts.sending.Sending(fact, run.secret_keys),
+                prepare=mor.payouts.sending.prepare_create,
+                call=mor.payouts.sending.send_create,
+                complete=mor.payouts.sending.complete_create,
+            )
+        case ConsumerName.RAIL_TRANSFER_POLL:
+            return await run_steps(
+                run,
+                expect(fact, PayoutPollDueV1),
+                prepare=mor.payouts.sending.prepare_poll,
+                call=mor.payouts.sending.fetch_transfer,
+                complete=mor.payouts.sending.complete_poll,
             )
 
 
@@ -754,11 +783,26 @@ async def run_local(
                 raise WrongFact(expected="shop_stock_match", actual=fact)
             return await mor.shops.syncing.match_stock(conn, fact, now, rng)
         case ConsumerName.MERCHANT_PAYOUT_RUN:
-            payout_due = expect(fact, MerchantPayoutDueV1)
-            payee = await lock_payee(conn, payout_due.merchant_id)
+            if not isinstance(fact, MerchantPayoutDueV1 | MerchantPayoutWithdrawnV1):
+                raise WrongFact(expected="merchant_payout_run", actual=fact)
+            payee = await lock_payee(conn, fact.merchant_id)
             assert payee is not None, "a merchant is never removed"
-            return await mor.payouts.run.run_month(
-                conn, payee, payout_due.month, now, rng
+            match fact:
+                case MerchantPayoutDueV1(month=month):
+                    return await mor.payouts.run.run_month(conn, payee, month, now, rng)
+                case MerchantPayoutWithdrawnV1() as withdrawn:
+                    return await mor.payouts.run.run_again(
+                        conn, payee, withdrawn, now, rng
+                    )
+        case ConsumerName.RAIL_INBOX_DECODE:
+            # Locks nothing: each event's fact goes to a consumer that locks its payout.
+            stored_rail = expect(fact, RailInboxStoredV1)
+            return await mor.payouts.inbound.decode_inbox(conn, stored_rail, now, rng)
+        case ConsumerName.RAIL_EVENT_APPLY:
+            rail_event = expect(fact, RailEventReceivedV1)
+            payout = await lock_payout(conn, rail_event.payout_id)
+            return await mor.payouts.inbound.apply_event(
+                conn, payout, rail_event, now, rng
             )
         case ConsumerName.CATALOG_RUN_START:
             # Locks the connection, which numbers its runs.

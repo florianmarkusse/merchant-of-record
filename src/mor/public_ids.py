@@ -10,11 +10,13 @@ from mor.ids import (
     CheckoutSessionId,
     DisputeId,
     MerchantId,
+    MerchantPayoutId,
     OrderId,
     ProductId,
     PublicDisputeId,
     PublicMerchantId,
     PublicOrderId,
+    PublicPayoutId,
     PublicProductId,
     PublicQuoteId,
     PublicRefundId,
@@ -37,6 +39,7 @@ _SHIPMENT_PREFIX = "shp_"
 _REFUND_PREFIX = "ref_"
 _RETURN_PREFIX = "ret_"
 _DISPUTE_PREFIX = "dsp_"
+_PAYOUT_PREFIX = "po_"
 
 
 def session_public_id(session_id: CheckoutSessionId) -> PublicSessionId:
@@ -73,6 +76,10 @@ def return_public_id(return_id: ReturnRequestId) -> PublicReturnId:
 
 def dispute_public_id(dispute_id: DisputeId) -> PublicDisputeId:
     return PublicDisputeId(f"{_DISPUTE_PREFIX}{dispute_id.hex}")
+
+
+def payout_public_id(payout_id: MerchantPayoutId) -> PublicPayoutId:
+    return PublicPayoutId(f"{_PAYOUT_PREFIX}{payout_id.hex}")
 
 
 def parse_session_id(text: str) -> CheckoutSessionId | None:
@@ -129,6 +136,13 @@ def parse_dispute_id(text: str) -> DisputeId | None:
     if found is None:
         return None
     return DisputeId(found)
+
+
+def parse_payout_id(text: str) -> MerchantPayoutId | None:
+    found = _parse(_PAYOUT_PREFIX, text)
+    if found is None:
+        return None
+    return MerchantPayoutId(found)
 
 
 def _parse(prefix: str, text: str) -> uuid.UUID | None:

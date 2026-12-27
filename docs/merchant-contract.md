@@ -51,8 +51,8 @@ named behind each term; a decision that changes one of them changes this page to
 | 18 | We answer every dispute. The merchant gives us what we need for it | `design-disputes.md` §4 |
 | 19 | A lost dispute for "not received" or "not as described" is the merchant's, with its fee, unless the carrier lost the parcel. Fraud and unrecognised charges are ours | `design-disputes.md` §3 |
 
-**Paying the merchant** (built: 20 to 25, up to the payout that waits for approval; no
-money is sent yet)
+**Paying the merchant** (built: 20 to 25, up to the transfer to the merchant, which
+only a fake rail makes yet)
 
 | # | Term | From |
 |---|---|---|
@@ -65,7 +65,7 @@ money is sent yet)
 | 26 | A merchant has 14 days to object to a deduction, from the monthly statement that shows it. We decide within 7 days of the objection; if we do not, the merchant is right and the deduction is reversed | this page |
 | 27 | A negative balance is taken from the merchant's next sales first. Otherwise, when we choose to, we send an invoice or notice to pay, and in the last resort hand it to debt collection | this page |
 | 28 | A merchant that leaves gets its last payout once its last return window closed. The reserve stays until its normal end, and what the merchant still owes comes out of it first | this page |
-| 38 | We pay out in VND by local bank transfer, or in US dollars by SWIFT where VND is not possible. The minimum is about US$50 in VND, or US$500 by SWIFT. Less than that moves to the next month; after three months in a row, or when the merchant leaves, it is paid anyway, less the transfer fee. Otherwise we pay the transfer fee. The reserve and the unpaid balance are converted only when they are paid out, at the central banks' reference rate, at most 5 days old, on the day the payout is made up; without one it waits | `design-psp-integration.md` §7, `design-payouts.md` §3 |
+| 38 | We pay out in VND by local bank transfer, or in US dollars by SWIFT where VND is not possible. The minimum is about US$50 in VND, or US$500 by SWIFT. Less than that moves to the next month; after three months in a row, or when the merchant leaves, it is paid anyway, less the transfer fee. Otherwise we pay the transfer fee. The reserve and the unpaid balance are converted only when they are paid out, at the central banks' reference rate, at most 5 days old, on the day the payout is made up; without one it waits. A transfer that fails or is sent back is the merchant's balance again, in the currency we paid in, and goes with the next month's payout; a transfer fee already taken is not given back | `design-psp-integration.md` §7, `design-payouts.md` §3, §6 |
 | 39 | The cost of converting to the merchant's currency is passed on in the buyer's price, as a fee of its own. It is not part of our margin | `design-psp-integration.md` §7 |
 
 **Products and liability** (30 to 36: nothing built yet)

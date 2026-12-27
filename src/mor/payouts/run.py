@@ -1,11 +1,13 @@
 """The monthly payout run (docs/design-payouts.md §3), under the merchant's lock:
 
-    merchant_payout_run (local) ← merchant_payout_due, one per merchant and month
+    merchant_payout_run (local)
+        ← merchant_payout_due, one per merchant and month
+        ← merchant_payout_withdrawn, where the payout no longer fitted: the month again
 
 It reads the balance, asks `mor.payouts.deciding`, and writes in one transaction what
 the reserve gives back, the payout with its orders and entry, and the next month's fact.
-Its row, unique per merchant and month, makes a second delivery do nothing. Time only
-starts it. Never commits.
+Its row, unique per merchant, month and number, makes a second delivery do nothing. Time
+starts it, or a payout withdrawn. Never commits.
 """
 
 import random
@@ -33,8 +35,10 @@ from mor.ids import (
 from mor.ledger.store import record_entry
 from mor.markets.store import latest_load, read_fx_rates
 from mor.merchants.records import KybState
+from mor.messaging.facts import MerchantPayoutWithdrawnV1
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.payouts.approving import approval_needed, approve
 from mor.payouts.balance import MerchantBalance, OrderOwed, merchant_balance
 from mor.payouts.deciding import (
     PAID_ROUNDING,
@@ -49,7 +53,7 @@ from mor.payouts.deciding import (
     rates_into,
 )
 from mor.payouts.entries import payout_entry, reserve_entry
-from mor.payouts.records import Hold, PayoutState, RunState
+from mor.payouts.records import Hold, PayoutState, RunState, WithdrawnReason
 from mor.payouts.release import Held, Releasable
 from mor.payouts.settings import (
     LockedPayee,
@@ -73,6 +77,7 @@ LOOK_AGAIN = timedelta(days=1)  # for a rate
 @dataclass(frozen=True)
 class _RunRow:
     id: MerchantPayoutRunId
+    number: int  # from 1 per month
     state: RunState
 
 
@@ -114,16 +119,20 @@ async def holds_left(conn: Connection, merchant_id: MerchantId) -> tuple[Hold, .
 
 async def _carried_over(conn: Connection, merchant_id: MerchantId) -> int:
     """The months carried over since one that was paid or had nothing due. A month
-    stopped by us counts neither way: the money waited, and not for being too little."""
+    stopped by us, or whose payout did not arrive, counts neither way: the money waited,
+    and not for being too little."""
     return await one_value(
         conn,
         """
         SELECT count(*) FROM merchant_payout_run r
         WHERE r.merchant_id = %(merchant)s AND r.state = 'carried_over'
           AND NOT EXISTS (SELECT 1 FROM merchant_payout_run later
+                          LEFT JOIN merchant_payout p ON p.run_id = later.id
                           WHERE later.merchant_id = r.merchant_id
                             AND later.month > r.month
-                            AND later.state IN ('payout_made', 'nothing_due'))
+                            AND (later.state = 'nothing_due'
+                                 OR p.state IN ('awaiting_approval', 'instructed',
+                                                'paid')))
         """,
         {"merchant": merchant_id},
         int,
@@ -176,13 +185,14 @@ async def _write_run(
     conn: Connection,
     merchant_id: MerchantId,
     month: date,
+    number: int,
     before: _RunRow | None,
     state: RunState,
     left: Money | None,
     now: datetime,
     rng: random.Random,
 ) -> MerchantPayoutRunId:
-    """The month's row, which only one that waited has already."""
+    """The run's row, which only one that waited has already."""
     left_minor = None if left is None else left.amount_minor
     left_currency = None if left is None else left.currency
     if before is not None:
@@ -206,15 +216,16 @@ async def _write_run(
     await conn.execute(
         """
         INSERT INTO merchant_payout_run
-          (id, merchant_id, month, state, left_minor, left_currency, created_at,
-           updated_at)
-        VALUES (%(id)s, %(merchant)s, %(month)s, %(state)s, %(left_minor)s,
-                %(left_currency)s, %(now)s, %(now)s)
+          (id, merchant_id, month, number, state, left_minor, left_currency,
+           created_at, updated_at)
+        VALUES (%(id)s, %(merchant)s, %(month)s, %(number)s, %(state)s,
+                %(left_minor)s, %(left_currency)s, %(now)s, %(now)s)
         """,
         {
             "id": run_id,
             "merchant": merchant_id,
             "month": month,
+            "number": number,
             "state": state,
             "left_minor": left_minor,
             "left_currency": left_currency,
@@ -335,7 +346,7 @@ async def _write_payout(
     load_id: MarketLoadId | None,
     now: datetime,
     rng: random.Random,
-) -> None:
+) -> MerchantPayoutId:
     payout_id = MerchantPayoutId(new_uuid7(now, rng))
     await conn.execute(
         """
@@ -366,6 +377,7 @@ async def _write_payout(
     await record_entry(
         conn, payout_entry(run_id, merchant_id, pays, RUN_ACTOR, now, rng)
     )
+    return payout_id
 
 
 # --- the consumer --------------------------------------------------------------------
@@ -375,6 +387,7 @@ async def _finish(
     conn: Connection,
     merchant_id: MerchantId,
     month: date,
+    number: int,
     before: _RunRow | None,
     state: RunState,
     left: Money | None,
@@ -382,15 +395,32 @@ async def _finish(
     now: datetime,
     rng: random.Random,
 ) -> MerchantPayoutRunId:
-    """The month is over. The next is scheduled only now, so one that waits for a rate
-    is never overtaken."""
-    run_id = await _write_run(conn, merchant_id, month, before, state, left, now, rng)
+    """The run is over. The month's first schedules the next month only now, so one that
+    waits for a rate is never overtaken."""
+    run_id = await _write_run(
+        conn, merchant_id, month, number, before, state, left, now, rng
+    )
     await _write_uses(conn, run_id, merchant_id, uses, now, rng)
+    if number > 1:
+        return run_id
     following = month_after(month)
     await schedule_run(
         conn, merchant_id, following, month_start(following), RUN_ACTOR, now, rng
     )
     return run_id
+
+
+async def _last_run(
+    conn: Connection, merchant_id: MerchantId, month: date
+) -> _RunRow | None:
+    return await fetch_one(
+        conn,
+        "SELECT id, number, state FROM merchant_payout_run"
+        " WHERE merchant_id = %(merchant)s AND month = %(month)s"
+        " ORDER BY number DESC LIMIT 1",
+        {"merchant": merchant_id, "month": month},
+        _RunRow,
+    )
 
 
 async def run_month(
@@ -400,25 +430,59 @@ async def run_month(
     now: datetime,
     rng: random.Random,
 ) -> ConsumerOutcome:
-    """Consumer `merchant_payout_run`."""
-    merchant_id = payee.merchant_id
-    before = await fetch_one(
-        conn,
-        "SELECT id, state FROM merchant_payout_run"
-        " WHERE merchant_id = %(merchant)s AND month = %(month)s",
-        {"merchant": merchant_id, "month": month},
-        _RunRow,
-    )
-    if before is not None and before.state != RunState.WAITING_FOR_RATE:
+    """Consumer `merchant_payout_run`: the month's first run, or the one that waits."""
+    before = await _last_run(conn, payee.merchant_id, month)
+    if before is None:
+        return await _run(conn, payee, month, 1, None, now, rng)
+    if before.state != RunState.WAITING_FOR_RATE:
         return Stale()
+    return await _run(conn, payee, month, before.number, before, now, rng)
+
+
+async def run_again(
+    conn: Connection,
+    payee: LockedPayee,
+    withdrawn: MerchantPayoutWithdrawnV1,
+    now: datetime,
+    rng: random.Random,
+) -> ConsumerOutcome:
+    """Consumer `merchant_payout_run`: the month once more, at today's balance, after a
+    payout that no longer fitted. What a person refused waits for the next month."""
+    match withdrawn.reason:
+        case WithdrawnReason.REFUSED:
+            return Stale()
+        case WithdrawnReason.BALANCE_CHANGED | WithdrawnReason.CURRENCY_CHANGED:
+            pass
+    last = await _last_run(conn, payee.merchant_id, withdrawn.month)
+    assert last is not None, "the withdrawn payout's own"
+    if last.number != withdrawn.run_number:
+        return Stale()
+    number = last.number + 1
+    return await _run(conn, payee, withdrawn.month, number, None, now, rng)
+
+
+async def _run(
+    conn: Connection,
+    payee: LockedPayee,
+    month: date,
+    number: int,
+    before: _RunRow | None,
+    now: datetime,
+    rng: random.Random,
+) -> ConsumerOutcome:
+    merchant_id = payee.merchant_id
     if payee.kyb_state != KybState.APPROVED:
         stopped = RunState.NOT_APPROVED
-        await _finish(conn, merchant_id, month, before, stopped, None, (), now, rng)
+        await _finish(
+            conn, merchant_id, month, number, before, stopped, None, (), now, rng
+        )
         return Applied()
     terms = await payout_terms(conn, merchant_id)
     if terms is None:
         stopped = RunState.NO_TERMS
-        await _finish(conn, merchant_id, month, before, stopped, None, (), now, rng)
+        await _finish(
+            conn, merchant_id, month, number, before, stopped, None, (), now, rng
+        )
         return Applied()
     destination = await destination_in_force(conn, merchant_id)
     assert destination is not None, "the merchant's first one started its runs"
@@ -440,23 +504,27 @@ async def run_month(
             waiting = RunState.WAITING_FOR_RATE
             if before is None:
                 await _write_run(
-                    conn, merchant_id, month, None, waiting, None, now, rng
+                    conn, merchant_id, month, number, None, waiting, None, now, rng
                 )
             await schedule_run(
                 conn, merchant_id, month, now + LOOK_AGAIN, RUN_ACTOR, now, rng
             )
         case NothingDue(uses=uses):
             over = RunState.NOTHING_DUE
-            await _finish(conn, merchant_id, month, before, over, None, uses, now, rng)
+            await _finish(
+                conn, merchant_id, month, number, before, over, None, uses, now, rng
+            )
         case CarriedOver(uses=uses, left=left):
             over = RunState.CARRIED_OVER
-            await _finish(conn, merchant_id, month, before, over, left, uses, now, rng)
+            await _finish(
+                conn, merchant_id, month, number, before, over, left, uses, now, rng
+            )
         case Pays(uses=uses):
             over = RunState.PAYOUT_MADE
             run_id = await _finish(
-                conn, merchant_id, month, before, over, None, uses, now, rng
+                conn, merchant_id, month, number, before, over, None, uses, now, rng
             )
-            await _write_payout(
+            payout_id = await _write_payout(
                 conn,
                 run_id,
                 merchant_id,
@@ -468,4 +536,11 @@ async def run_month(
                 now,
                 rng,
             )
+            match approval_needed():
+                case "by_person":
+                    pass
+                case "automatic":
+                    await approve(
+                        conn, payee, payout_id, destination.number, RUN_ACTOR, now, rng
+                    )
     return Applied()

@@ -125,8 +125,12 @@ from mor.merchants.store import (
 from mor.messaging.guard import DuplicateGuard
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.payouts.records import PayoutCurrency, PayoutMethod
-from mor.payouts.settings import add_payout_currency, payout_currencies
+from mor.payouts.records import PayoutCurrency, PayoutMethod, PayoutRail
+from mor.payouts.settings import (
+    payout_currencies,
+    payout_rail,
+    set_payout_currency,
+)
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.accounts import add_route, create_psp_account, psp_account_by_name
 from mor.psp.port import (
@@ -137,6 +141,8 @@ from mor.psp.port import (
     SettlementMode,
     StatusMode,
 )
+from mor.rails.accounts import create_rail_account, rail_account_by_name
+from mor.rails.port import RailAccount, RailProvider, RailStatusMode
 from mor.settlement.fetch import start_settlement_reading
 from mor.shops.apps import NewApp, app_named, create_app, read_app
 from mor.shops.records import ShopApp, ShopPlatform, SigningKey, TokenMode
@@ -420,28 +426,102 @@ def bank_name(currency: Currency) -> str:
     return f"sandbox-bank-{currency.value.lower()}"
 
 
-async def seed_payout_currencies(
-    conn: Connection, settings: Settings, now: datetime
-) -> SeedInProd | None:
-    """What paying a merchant in VND and in USD takes, made if missing: the contract's
-    minimums, and made-up transfer fees. Never commits."""
-    if settings.environment == Environment.PROD:
-        return SeedInProd()
-    known = await payout_currencies(conn)
-    for new in (
-        PayoutCurrency(
+@dataclass(frozen=True, kw_only=True)
+class _SeededRail:
+    """One rail per currency, so the test setup has both ways of hearing and both guards
+    (docs/design-payouts.md §7)."""
+
+    pays: PayoutCurrency
+    status_mode: RailStatusMode
+    guard: DuplicateGuard
+    most_per_transfer: Money | None
+
+
+SEEDED_RAILS = (
+    _SeededRail(
+        pays=PayoutCurrency(
             PayoutMethod.LOCAL_TRANSFER,
             minimum=Money(1_300_000, Currency.VND),
             transfer_fee=Money(10_000, Currency.VND),
         ),
-        PayoutCurrency(
+        status_mode=RailStatusMode.PUSH,
+        guard=DuplicateGuard.VENDOR_CONSTRAINT,
+        most_per_transfer=Money(499_999_999, Currency.VND),
+    ),
+    _SeededRail(
+        pays=PayoutCurrency(
             PayoutMethod.SWIFT,
             minimum=Money(50_000, Currency.USD),
             transfer_fee=Money(2_500, Currency.USD),
         ),
-    ):
-        if new.minimum.currency not in known:
-            await add_payout_currency(conn, new, SEEDER, now)
+        status_mode=RailStatusMode.POLL,
+        guard=DuplicateGuard.NONE,
+        most_per_transfer=None,
+    ),
+)
+
+
+async def seed_payout_currencies(
+    conn: Connection, settings: Settings, now: datetime, rng: random.Random
+) -> list[RailAccount] | SeedInProd:
+    """What paying a merchant in VND and in USD takes, made if missing: the contract's
+    minimums, made-up transfer fees, and a fake rail that sends it. A currency set up
+    before there were rails gets one. Never commits."""
+    if settings.environment == Environment.PROD:
+        return SeedInProd()
+    seeded: list[RailAccount] = []
+    for wanted in SEEDED_RAILS:
+        currency = wanted.pays.minimum.currency
+        name = f"sandbox-rail-{currency.value.lower()}"
+        account = await rail_account_by_name(conn, name)
+        if account is None:
+            account = await create_rail_account(
+                conn,
+                name,
+                RailProvider.FAKE,
+                ProviderAccountKind.FAKE,
+                f"{settings.self_url}/_fake/rail/{name}",
+                TIMEOUT,
+                wanted.status_mode,
+                wanted.guard,
+                rng.randbytes(16).hex(),
+                now,
+                rng,
+                POLL_INTERVAL,
+            )
+        seeded.append(account)
+        if await payout_rail(conn, currency) is None:
+            known = await payout_currencies(conn)
+            await set_payout_currency(
+                conn,
+                known.get(currency, wanted.pays),
+                PayoutRail(account.id, wanted.most_per_transfer),
+                SEEDER,
+                now,
+            )
+    return seeded
+
+
+async def set_up_fake_rails(
+    http: httpx2.AsyncClient, settings: Settings, rails: list[RailAccount]
+) -> FakeUnreachable | None:
+    """The rail's side: each account as set on its dashboard."""
+    for account in rails:
+        pushes = account.status_mode == RailStatusMode.PUSH
+        webhook_url = f"{settings.self_url}/webhooks/rail/{account.id}"
+        try:
+            response = await http.post(
+                f"{account.base_url}/setup",
+                json={
+                    "keyed": account.transfer_guard == DuplicateGuard.VENDOR_CONSTRAINT,
+                    "webhook_url": webhook_url if pushes else None,
+                    "webhook_secret": account.webhook_secret,
+                },
+            )
+        except httpx2.TransportError as error:
+            return FakeUnreachable(repr(error))
+        if response.status_code != 204:
+            return FakeUnreachable(f"status {response.status_code}")
     return None
 
 
@@ -669,8 +749,8 @@ async def _main() -> int:
         assert not isinstance(psps, SeedInProd)
         banks = await seed_bank_accounts(conn, settings, psps, now, rng)
         assert not isinstance(banks, SeedInProd)
-        paid_in = await seed_payout_currencies(conn, settings, now)
-        assert not isinstance(paid_in, SeedInProd)
+        rails = await seed_payout_currencies(conn, settings, now, rng)
+        assert not isinstance(rails, SeedInProd)
     async with httpx2.AsyncClient() as http:
         unreachable = await subscribe_carrier_webhooks(http, settings, carriers)
         if unreachable is None:
@@ -679,6 +759,8 @@ async def _main() -> int:
             unreachable = await set_up_fake_psp(http, settings, psps)
         if unreachable is None:
             unreachable = await set_up_fake_bank(http, banks, psps)
+        if unreachable is None:
+            unreachable = await set_up_fake_rails(http, settings, rails)
         if unreachable is None:
             unreachable = await set_up_fake_shops(http, settings, shop_apps)
     if unreachable is not None:
@@ -696,6 +778,7 @@ async def _main() -> int:
         )
     print(f"{len(psps)} fake PSP accounts set up; default route: {DEFAULT_PSP}")
     print(f"{len(banks)} fake bank accounts, one per currency")
+    print(f"{len(rails)} fake payout rails, one per currency we pay in")
     print(f"{len(shop_apps)} fake shop apps, each installed in {SANDBOX_SHOP}")
     if key is not None:
         print(f"Sandbox Shop API key (shown once): {key.text}")

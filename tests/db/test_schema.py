@@ -24,6 +24,7 @@ ALLOWED_BLOBS: Final = MappingProxyType[str, str](
         "merchant_payout_destination.account_number": "sealed (`mor.sealed`)",
         "outbox.payload": "versioned JSON fact payload (messaging.md)",
         "psp_inbox.body": "raw inbound PSP webhook bytes",
+        "rail_inbox.body": "raw inbound payout rail bytes",
         "shop_app.client_secret": "sealed secret (`mor.sealed`)",
         "shop_app.signing_key": "sealed secret (`mor.sealed`)",
         "shop_connection.access_token": "sealed secret (`mor.sealed`)",

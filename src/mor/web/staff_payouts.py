@@ -2,10 +2,12 @@
 how much of it may be paid now, per order why it is held, and what became of each
 monthly run.
 
-    GET  /staff/payouts                 every merchant
+    GET  /staff/payouts                 the payouts that wait for a person, and every
+                                        merchant
     GET  /staff/payouts/{merchant_id}   one merchant's balance, runs and orders
 
-They only read; the forms are `mor.web.staff_payout_settings`. Mounted outside prod only
+They only read; the forms are `mor.web.staff_payout_settings`, and a payout has its own
+page, `mor.web.staff_payout`. Mounted outside prod only
 until staff sign-in exists, as the other staff pages.
 """
 
@@ -45,9 +47,22 @@ from mor.payouts.balance import (
     OrderOwed,
     merchant_balance,
 )
-from mor.payouts.records import Destination, Hold, PayoutTerms, RunState
+from mor.payouts.records import (
+    Destination,
+    Hold,
+    PayoutState,
+    PayoutTerms,
+    RunState,
+)
 from mor.payouts.release import Held, HoldReason, Releasable
-from mor.payouts.review import RunSeen, recent_runs
+from mor.payouts.review import (
+    PayoutWaiting,
+    RunSeen,
+    UnmatchedEvent,
+    payouts_waiting,
+    recent_runs,
+    unmatched_events,
+)
 from mor.payouts.run import holds_left
 from mor.payouts.settings import (
     destination_in_force,
@@ -61,12 +76,14 @@ from mor.public_ids import (
     shipment_public_id,
 )
 from mor.web.staff_layout import money_text, staff_page
+from mor.web.staff_payout import payout_address, state_text
 from mor.web.staff_payout_settings import render_settings
 
 
 PAGE = "/staff/payouts"
 ORDERS_SHOWN = 200
 RUNS_SHOWN = 24
+EVENTS_SHOWN = 50
 
 
 @dataclass(frozen=True)
@@ -123,7 +140,57 @@ def _table(headings: Sequence[str], rows: Sequence[Child]) -> Html:
     )
 
 
-def render_merchants(shown: Sequence[MerchantRow]) -> Html:
+def _waiting(payouts: Sequence[PayoutWaiting]) -> Child:
+    if not payouts:
+        return p({"class": "muted"}, "No payout waits for you.")
+    rows: list[Child] = []
+    for payout in payouts:
+        what = "to be approved"
+        if payout.state != PayoutState.AWAITING_APPROVAL:
+            what = "nobody knows whether a transfer was sent"
+        rows.append(
+            tr(
+                {},
+                td({}, a({"href": payout_address(payout.id)}, payout.merchant_name)),
+                td({}, nato_date(payout.month)),
+                td({"class": "num"}, _money(payout.amount_minor, payout.currency)),
+                td({}, what),
+                td({}, nato_minute(payout.created_at)),
+            )
+        )
+    return _table(("Merchant", "Month from", "Amount", "What it needs", "Made"), rows)
+
+
+def _unmatched(events: Sequence[UnmatchedEvent]) -> list[Child]:
+    if not events:
+        return []
+    rows: list[Child] = []
+    for event in events:
+        rows.append(
+            tr(
+                {},
+                td({}, event.rail_name),
+                td({}, event.vendor_event_id),
+                td({}, event.reference),
+                td({}, nato_minute(event.recorded_at)),
+            )
+        )
+    return [
+        h2({}, "Rail events that fit no transfer of ours"),
+        p(
+            {"class": "muted"},
+            "Money may have moved that we know nothing of: ask the rail. The newest"
+            f" {EVENTS_SHOWN}.",
+        ),
+        _table(("Rail", "Rail's event id", "Its reference", "Received"), rows),
+    ]
+
+
+def render_merchants(
+    shown: Sequence[MerchantRow],
+    waiting: Sequence[PayoutWaiting],
+    unmatched: Sequence[UnmatchedEvent],
+) -> Html:
     rows: list[Child] = []
     for row in shown:
         for balance in row.balance.currencies:
@@ -147,9 +214,13 @@ def render_merchants(shown: Sequence[MerchantRow]) -> Html:
             {"class": "muted"},
             "What we owe each merchant, per currency it prices in. Held is the money"
             " of orders that are not safe to pay yet. A negative amount is what the"
-            " merchant owes us. Payouts are made up on the 1st of the month; none is"
-            " sent yet.",
+            " merchant owes us. Payouts are made up on the 1st of the month, and each"
+            " is sent once you approve it.",
         ),
+        h2({}, "Waiting for you"),
+        _waiting(waiting),
+        _unmatched(unmatched),
+        h2({}, "Every merchant"),
         listing,
     )
 
@@ -216,7 +287,9 @@ def _became(run: RunSeen) -> str:
             assert run.paid_minor is not None
             assert run.transfer_fee_minor is not None
             assert run.currency is not None
-            text = f"{_money(run.paid_minor, run.currency)} waits for approval"
+            assert run.payout_state is not None
+            state = state_text(run.payout_state)
+            text = f"{_money(run.paid_minor, run.currency)}: {state}"
             if run.transfer_fee_minor > 0:
                 fee = _money(run.transfer_fee_minor, run.currency)
                 text += f", the transfer fee of {fee} already taken off"
@@ -231,8 +304,10 @@ def _runs(runs: Sequence[RunSeen]) -> Child:
         rows.append(
             tr(
                 {},
-                td({}, nato_date(run.month)),
-                td({}, _became(run)),
+                td({}, nato_date(run.month), " again" if run.number > 1 else None),
+                td({}, _became(run))
+                if run.payout_id is None
+                else td({}, a({"href": payout_address(run.payout_id)}, _became(run))),
                 td({"class": "num"}, str(run.orders)),
                 td({}, nato_minute(run.updated_at)),
             )
@@ -299,7 +374,9 @@ async def merchants_page(
         for seller in await merchants(conn):
             balance = await merchant_balance(conn, seller.id, now)
             shown.append(MerchantRow(seller, balance))
-    return HTMLResponse(render_merchants(shown).markup)
+        waiting = await payouts_waiting(conn)
+        unmatched = await unmatched_events(conn, EVENTS_SHOWN)
+    return HTMLResponse(render_merchants(shown, waiting, unmatched).markup)
 
 
 async def merchant_page(

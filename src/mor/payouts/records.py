@@ -1,10 +1,16 @@
-"""What a payout run writes and what it goes by (docs/design-payouts.md §3 to §5)."""
+"""What a payout run writes and what it goes by, and what becomes of a payout
+(docs/design-payouts.md §3 to §6)."""
 
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
-from mor.ids import MerchantPayoutDestinationId, MerchantPayoutTermsId, ReserveHoldId
+from mor.ids import (
+    MerchantPayoutDestinationId,
+    MerchantPayoutTermsId,
+    RailAccountId,
+    ReserveHoldId,
+)
 from mor.money.amount import Money
 from mor.money.currency import Currency
 
@@ -29,9 +35,30 @@ class RunState(StrEnum):
 
 
 class PayoutState(StrEnum):
-    """Matches the `payout_state` enum type."""
+    """Matches the `payout_state` enum type. From `instructed` on it follows from the
+    payout's transfers (`mor.payouts.transfers`)."""
 
     AWAITING_APPROVAL = "awaiting_approval"
+    INSTRUCTED = "instructed"
+    PAID = "paid"
+    FAILED = "failed"
+    RETURNED = "returned"
+    WITHDRAWN = "withdrawn"  # nothing was sent
+
+
+class PayoutDecision(StrEnum):
+    """Matches the `payout_decision` enum type."""
+
+    APPROVED = "approved"
+    WITHDRAWN = "withdrawn"
+
+
+class WithdrawnReason(StrEnum):
+    """Matches the `payout_withdrawn_reason` enum type."""
+
+    BALANCE_CHANGED = "balance_changed"  # it no longer covers the payout
+    CURRENCY_CHANGED = "currency_changed"  # the merchant is now paid in another
+    REFUSED = "refused"  # by a person
 
 
 class ReserveUseReason(StrEnum):
@@ -48,6 +75,14 @@ class PayoutCurrency:
     method: PayoutMethod
     minimum: Money  # less moves to the next month
     transfer_fee: Money  # the merchant's only for a payout below the minimum
+
+
+@dataclass(frozen=True)
+class PayoutRail:
+    """What sends a currency's payouts."""
+
+    account_id: RailAccountId
+    most_per_transfer: Money | None  # none: the rail names no limit
 
 
 @dataclass(frozen=True)

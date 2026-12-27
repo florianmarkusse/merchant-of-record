@@ -37,6 +37,7 @@ from mor.web import (
     staff_classifications,
     staff_disputes,
     staff_markets,
+    staff_payout,
     staff_payout_settings,
     staff_payouts,
     staff_products,
@@ -91,6 +92,11 @@ def make_app(
 
     async def carrier_webhook(request: Request) -> Response:
         return await webhooks.carrier_webhook(
+            request, url, open_connection, clock(), make_rng()
+        )
+
+    async def rail_webhook(request: Request) -> Response:
+        return await webhooks.rail_webhook(
             request, url, open_connection, clock(), make_rng()
         )
 
@@ -437,6 +443,29 @@ def make_app(
             request, url, settings.secret_keys, open_connection, clock(), make_rng()
         )
 
+    async def staff_one_payout(request: Request) -> Response:
+        return await staff_payout.page(request, url, open_connection, clock())
+
+    async def staff_payout_approve(request: Request) -> Response:
+        return await staff_payout.post_approve(
+            request, url, open_connection, clock(), make_rng()
+        )
+
+    async def staff_payout_refuse(request: Request) -> Response:
+        return await staff_payout.post_refuse(
+            request, url, open_connection, clock(), make_rng()
+        )
+
+    async def staff_payout_look_again(request: Request) -> Response:
+        return await staff_payout.post_look_again(
+            request, url, open_connection, clock(), make_rng()
+        )
+
+    async def staff_payout_give_up(request: Request) -> Response:
+        return await staff_payout.post_give_up(
+            request, url, open_connection, clock(), make_rng()
+        )
+
     async def staff_carrier_invoices_page(request: Request) -> Response:
         return await staff_carrier_invoices.page(request, url, open_connection)
 
@@ -550,6 +579,7 @@ def make_app(
     routes: list[BaseRoute] = [
         Route("/webhooks/psp/{account_id}", psp_webhook, methods=["POST"]),
         Route("/webhooks/carrier/{account_id}", carrier_webhook, methods=["POST"]),
+        Route("/webhooks/rail/{account_id}", rail_webhook, methods=["POST"]),
         Route("/webhooks/shop/{app_id}", shop_webhook, methods=["POST"]),
         # Our app in a shop's admin: the shell without data, then every other with the
         # platform's session as the bearer.
@@ -773,6 +803,27 @@ def make_app(
                     staff_payout_destination,
                     methods=["POST"],
                 ),
+                Route("/staff/payout/{payout_id}", staff_one_payout, methods=["GET"]),
+                Route(
+                    "/staff/payout/{payout_id}/approve",
+                    staff_payout_approve,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/payout/{payout_id}/refuse",
+                    staff_payout_refuse,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/payout/{payout_id}/look-again",
+                    staff_payout_look_again,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/payout/{payout_id}/give-up",
+                    staff_payout_give_up,
+                    methods=["POST"],
+                ),
                 Route("/staff/bank", staff_bank_accounts, methods=["GET"]),
                 Route("/staff/bank/{account_id}", staff_bank_account, methods=["GET"]),
                 Route(
@@ -857,6 +908,9 @@ def make_app(
         async def sandbox_refund(request: Request) -> Response:
             return await sandbox.end_refund(request, url, open_connection, fakes_http)
 
+        async def sandbox_transfer(request: Request) -> Response:
+            return await sandbox.end_transfer(request, url, open_connection, fakes_http)
+
         async def sandbox_bank_book(request: Request) -> Response:
             return await sandbox.book_at_bank(request, url, open_connection, fakes_http)
 
@@ -876,6 +930,7 @@ def make_app(
                 Route(
                     "/_fake/sandbox/dispute-end", sandbox_dispute_end, methods=["POST"]
                 ),
+                Route("/_fake/sandbox/transfer", sandbox_transfer, methods=["POST"]),
                 Route("/_fake/sandbox/bank-book", sandbox_bank_book, methods=["POST"]),
                 Route(
                     "/_fake/sandbox/carrier-invoice",

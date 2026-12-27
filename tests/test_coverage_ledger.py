@@ -169,7 +169,7 @@ ENTERED = (
 # Its fuzzers need the rail to have anything to compare with.
 PAYOUT_RUNS = (
     "docs/plan-payouts.md step 6 fuzzes it, which takes this line away; until then it"
-    " is tested in tests/payouts/test_run.py"
+    " is tested in tests/payouts/test_run.py and test_sending.py"
 )
 
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
@@ -245,9 +245,21 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/staff_products.py::compare_shop": HTTP_DELEGATES,
         "web/staff_disputes.py::answer": HTTP_DELEGATES,
         "web/staff_disputes.py::decide": HTTP_DELEGATES,
+        "payouts/approving.py::_withdraw": PAYOUT_RUNS,
+        "payouts/approving.py::look_again": PAYOUT_RUNS,
+        "payouts/inbound.py::store_inbox": PAYOUT_RUNS,
+        "payouts/inbound.py::decode_inbox": PAYOUT_RUNS,
         "payouts/run.py::_write_payout": PAYOUT_RUNS,
         "payouts/run.py::_write_uses": PAYOUT_RUNS,
         "payouts/settings.py::schedule_run": PAYOUT_RUNS,
+        "payouts/store.py::insert_instruction": PAYOUT_RUNS,
+        "payouts/store.py::settle_transfer": PAYOUT_RUNS,
+        "payouts/store.py::schedule_poll": PAYOUT_RUNS,
+        "web/staff_payout.py::post_approve": PAYOUT_RUNS,
+        "web/staff_payout.py::post_refuse": PAYOUT_RUNS,
+        "web/staff_payout.py::post_look_again": PAYOUT_RUNS,
+        "web/staff_payout.py::post_give_up": PAYOUT_RUNS,
+        "web/webhooks.py::rail_webhook": PAYOUT_RUNS,
         "web/staff_payout_settings.py::post_destination": PAYOUT_RUNS,
         "web/staff_payout_settings.py::post_terms": PAYOUT_RUNS,
         "web/staff_returns.py::decide": HTTP_DELEGATES,

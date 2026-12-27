@@ -41,6 +41,7 @@ class UndecodableKind(StrEnum):
     BANK_TRANSACTIONS = "bank_transactions"
     CARRIER_INVOICES = "carrier_invoices"
     SHOP_NOTICE = "shop_notice"
+    RAIL_EVENTS = "rail_events"
 
 
 @dataclass(eq=False)

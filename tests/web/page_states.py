@@ -30,7 +30,16 @@ from mor.dates import utc_minute_text
 from mor.db.connect import connect
 from mor.dev_vendors.carrier_invoices import invoice_file
 from mor.disputes.answers import StatementAdded, add_statement
-from mor.ids import CarrierEventId, CarrierInvoiceId, HsCode, VarianceCaseId
+from mor.ids import (
+    CarrierEventId,
+    CarrierInvoiceId,
+    HsCode,
+    JournalKey,
+    VarianceCaseId,
+)
+from mor.ledger.account import DisputeBorne, MerchantPayable
+from mor.ledger.entry import build_entry, credit, debit
+from mor.ledger.store import record_entry
 from mor.markets.store import load_market
 from mor.merchants.classifications import classify
 from mor.merchants.return_settings import ReturnChoices, set_return_settings
@@ -38,13 +47,14 @@ from mor.messaging.guard import DuplicateGuard
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.orders.store import order_by_session
-from mor.payouts.records import PayoutCurrency, PayoutMethod
+from mor.payouts.records import PayoutCurrency, PayoutMethod, PayoutRail
+from mor.payouts.review import payout_history, recent_runs
 from mor.payouts.run import run_month
 from mor.payouts.settings import (
     NewDestination,
-    add_payout_currency,
     lock_payee,
     set_destination,
+    set_payout_currency,
     set_payout_terms,
 )
 from mor.provider_accounts import ProviderAccountKind
@@ -52,11 +62,14 @@ from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from mor.public_ids import (
     dispute_public_id,
     merchant_public_id,
+    payout_public_id,
     product_public_id,
     refund_public_id,
     return_public_id,
     shipment_public_id,
 )
+from mor.rails.accounts import create_rail_account
+from mor.rails.port import RailProvider, RailStatusMode
 from mor.returns.store import order_returns
 from mor.shipments.corrections import (
     Outcome,
@@ -1272,7 +1285,7 @@ async def _payout_pages(setup: Setup) -> list[PageState]:
         account_number="0123456789",
     )
     async with await connect(setup.url) as conn, transaction(conn):
-        await add_payout_currency(conn, in_vnd, ACTOR, now)
+        await set_payout_currency(conn, in_vnd, None, ACTOR, now)
         payee = await lock_payee(conn, setup.shop.merchant_id)
         assert payee is not None
         assert await set_payout_terms(conn, payee, 1, 750, ACTOR, now, setup.rng)
@@ -1286,6 +1299,82 @@ async def _payout_pages(setup: Setup) -> list[PageState]:
         assert payee is not None
         await run_month(conn, payee, now.date().replace(day=1), now, setup.rng)
     pages.append(await _open(setup, route, "a month run", "nothing was due", url))
+    pages.extend(await _one_payout_pages(setup, in_vnd))
+    pages.append(await _open(setup, route, "a payout", "what did not arrive", url))
+    return pages
+
+
+async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageState]:
+    """A payout that waits, one whose answer was lost, and how it ended."""
+    route = "/staff/payout/{payout_id}"
+    merchant_id = setup.shop.merchant_id
+    now = setup.clock[0]
+    owed = Money(3_000_000, Currency.VND)
+    async with await connect(setup.url) as conn, transaction(conn):
+        before = await recent_runs(conn, merchant_id, 1)
+        entry = build_entry(
+            JournalKey("test:page-states-payout"),
+            "test",
+            now,
+            ACTOR,
+            [debit(DisputeBorne(), owed), credit(MerchantPayable(merchant_id), owed)],
+            now,
+            setup.rng,
+            payout_run_id=before[0].id,
+        )
+        await record_entry(conn, entry)
+        payee = await lock_payee(conn, merchant_id)
+        assert payee is not None
+        month = (now.date().replace(day=1) + timedelta(days=32)).replace(day=1)
+        await run_month(conn, payee, month, now, setup.rng)
+        run = (await recent_runs(conn, merchant_id, 1))[0]
+        assert run.payout_id is not None, run
+        payout_id = run.payout_id
+    url = f"/staff/payout/{payout_public_id(payout_id)}"
+    waits = "no rail of ours sends this currency"
+    pages = [await _open(setup, route, "no rail", waits, url)]
+    async with await connect(setup.url) as conn, transaction(conn):
+        account = await create_rail_account(
+            conn,
+            "pages-rail",
+            RailProvider.FAKE,
+            ProviderAccountKind.FAKE,
+            "http://mor/_fake/rail/pages-rail",
+            VENDOR_TIMEOUT,
+            RailStatusMode.POLL,
+            DuplicateGuard.NONE,
+            "",
+            now,
+            setup.rng,
+        )
+        rail = PayoutRail(account.id, None)
+        await set_payout_currency(conn, in_vnd, rail, ACTOR, now)
+    control = setup.wired.control
+    fake = "http://mor/_fake/rail"
+    await control.post(f"{fake}/pages-rail/setup", json={"keyed": False})
+    scripted = {"account": "pages-rail", "fault": "fail_500"}
+    assert (await control.post(f"{fake}/fault", json=scripted)).status_code == 204
+    pages.append(await _open(setup, route, "waits", "Approve 3,000,000 VND", url))
+    listed = "to be approved"
+    menu = "/staff/payouts"
+    pages.append(await _open(setup, menu, "one waits", listed, menu))
+    same_site = {"origin": "http://mor"}
+    approved = await control.post(
+        f"http://mor{url}/approve", data={"destination": "1"}, headers=same_site
+    )
+    assert approved.status_code == 303, approved.text
+    await drain(setup)
+    pages.append(await _open(setup, route, "answer lost", "needs you", url))
+    async with await connect(setup.url) as conn:
+        history = await payout_history(conn, payout_id)
+    assert history is not None
+    given_up = await control.post(
+        f"http://mor{url}/give-up",
+        data={"transfer": str(history.instructions[0].id)},
+        headers=same_site,
+    )
+    assert given_up.status_code == 303, given_up.text
+    pages.append(await _open(setup, route, "failed", "never sent, a person", url))
     return pages
 
 

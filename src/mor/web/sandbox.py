@@ -10,6 +10,8 @@
     POST /_fake/sandbox/dispute      PSP side: the buyer's bank asks about a
                                      payment, or takes its money back
     POST /_fake/sandbox/dispute-end  PSP side: what the bank then decides
+    POST /_fake/sandbox/transfer     rail side: what the merchant's bank says of
+                                     a payout's transfer
     POST /_fake/sandbox/bank-book    bank side: book what is pending
     POST /_fake/sandbox/carrier-invoice  carrier side: bill every label not
                                      billed yet, maybe with a fault; the page
@@ -70,9 +72,12 @@ from mor.ids import (
     PspDisputeId,
     PspPaymentId,
     PspRefundId,
+    RailAccountId,
+    RailTransferId,
 )
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.payouts.transfers import TransferState
 from mor.psp.port import DisputeStatus, SettlementMode
 from mor.refunds.records import RefundState
 from mor.web.forms import read_form, same_origin
@@ -97,6 +102,12 @@ class RefundForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     account_id: PspAccountId
     provider_refund_id: PspRefundId
     outcome: Literal["succeeded", "failed"]
+
+
+class TransferForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    account_id: RailAccountId
+    provider_transfer_id: RailTransferId
+    outcome: Literal["paid", "failed", "returned"]
 
 
 class DisputeForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -148,6 +159,18 @@ class RefundRow:
 
 
 @dataclass(frozen=True, kw_only=True)
+class TransferRow:
+    """A payout's transfer the rail took, whose end is the sandbox's to say."""
+
+    account_id: RailAccountId
+    account_name: str
+    provider_transfer_id: RailTransferId
+    state: TransferState
+    amount_minor: int
+    currency: Currency
+
+
+@dataclass(frozen=True, kw_only=True)
 class PaidRow:
     """A captured payment its buyer's bank can dispute."""
 
@@ -186,6 +209,7 @@ class CarrierRow:
 class View:
     psp_accounts: list[PspRow]
     refunds: list[RefundRow]
+    transfers: list[TransferRow]
     payments: list[PaidRow]
     disputes: list[DisputeRow]
     bank_accounts: list[BankRow]
@@ -220,6 +244,20 @@ async def read_view(
         """,
         {"shown": REFUNDS_SHOWN},
         RefundRow,
+    )
+    transfers = await fetch_all(
+        conn,
+        """
+        SELECT a.id AS account_id, a.name AS account_name, i.provider_transfer_id,
+               i.state, i.amount_minor, i.currency
+        FROM payout_instruction i JOIN rail_account a ON a.id = i.rail_account_id
+        WHERE a.kind = 'fake' AND i.provider_transfer_id IS NOT NULL
+          AND i.state IN ('pending', 'paid')
+        ORDER BY (i.state = 'pending') DESC, i.created_at DESC, i.id DESC, a.id
+        LIMIT %(shown)s
+        """,
+        {"shown": REFUNDS_SHOWN},
+        TransferRow,
     )
     payments = await fetch_all(
         conn,
@@ -266,6 +304,7 @@ async def read_view(
     return View(
         psp_accounts=psp_accounts,
         refunds=refunds,
+        transfers=transfers,
         payments=payments,
         disputes=disputes,
         bank_accounts=bank_accounts,
@@ -328,6 +367,46 @@ def _settlement_section(view: View) -> Html | None:
             " batch per currency. Our side reads it at the account's next look;"
             " see ",
             a({"href": "/staff/settlement"}, "the Settlement staff page"),
+            ".",
+        ),
+        ul({}, rows),
+    )
+
+
+def _transfer_section(view: View) -> Html | None:
+    if not view.transfers:
+        return None
+    rows: list[Child] = []
+    for transfer in view.transfers:
+        fields = {
+            "account_id": str(transfer.account_id),
+            "provider_transfer_id": str(transfer.provider_transfer_id),
+        }
+        amount = money_text(Money(transfer.amount_minor, transfer.currency))
+        name = f"{transfer.provider_transfer_id} of {amount}"
+        action = "/_fake/sandbox/transfer"
+        buttons: list[Child] = []
+        if transfer.state == TransferState.PENDING:
+            buttons.append(
+                _button(action, f"pay {name}", {**fields, "outcome": "paid"})
+            )
+            buttons.append(
+                _button(action, f"fail {name}", {**fields, "outcome": "failed"})
+            )
+        else:
+            buttons.append(
+                _button(action, f"send back {name}", {**fields, "outcome": "returned"})
+            )
+        rows.append(li({}, f"{transfer.account_name}, {transfer.state} ", buttons))
+    return section(
+        {},
+        h2({}, "Payout transfers"),
+        p(
+            {},
+            "What the merchant's bank says of a transfer: a waiting one is paid or"
+            " fails, and the money of a paid one may still come back. The newest"
+            f" {REFUNDS_SHOWN}, waiting ones first; see ",
+            a({"href": "/staff/payouts"}, "the Payouts staff page"),
             ".",
         ),
         ul({}, rows),
@@ -522,12 +601,14 @@ def render(view: View) -> Html:
             h1({}, "Sandbox: the fake vendors"),
             p(
                 {},
-                "Not prod. The vendors' side: the PSP settles and refunds, the bank"
-                " books its day and the carriers bill. The worker does the rest.",
+                "Not prod. The vendors' side: the PSP settles and refunds, the rail"
+                " pays merchants, the bank books its day and the carriers bill. The"
+                " worker does the rest.",
             ),
             p({"role": "status"}, strong({}, view.note)) if view.note else None,
             _settlement_section(view),
             _refund_section(view),
+            _transfer_section(view),
             _dispute_section(view),
             _bank_section(view),
             _carrier_section(view),
@@ -621,6 +702,37 @@ async def end_refund(
     return _back(
         await _vendor_call(
             http, f"{base_url}/refunds/{refund}/release", {"outcome": sent.outcome}
+        )
+    )
+
+
+async def end_transfer(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    http: httpx2.AsyncClient,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    sent = await read_form(request, TransferForm)
+    if sent is None:
+        return Response("bad form", status_code=400)
+    async with await connect(database_url, open_connection=open_connection) as conn:
+        base_url = await maybe_value(
+            conn,
+            "SELECT base_url FROM rail_account"
+            " WHERE id = %(account)s AND kind = 'fake'",
+            {"account": sent.account_id},
+            str,
+        )
+    if base_url is None:
+        return _back(f"no fake rail account {sent.account_id}")
+    transfer = quote(sent.provider_transfer_id, safe="")
+    return _back(
+        await _vendor_call(
+            http,
+            f"{base_url}/transfers/{transfer}/release",
+            {"outcome": sent.outcome},
         )
     )
 

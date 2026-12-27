@@ -38,8 +38,10 @@ from mor.ids import (
     DutyLookupId,
     InvoiceId,
     MerchantId,
+    MerchantPayoutId,
     OrderId,
     PaymentAttemptId,
+    PayoutInstructionId,
     ProbeId,
     ProductId,
     PspAccountId,
@@ -49,6 +51,10 @@ from mor.ids import (
     PspPaymentId,
     PspRefundId,
     QuoteId,
+    RailAccountId,
+    RailEventId,
+    RailInboxId,
+    RailTransferId,
     RefundId,
     ReturnRequestId,
     SettlementLineId,
@@ -62,12 +68,15 @@ from mor.ids import (
     ShopItemId,
     TrackingNumber,
 )
+from mor.payouts.records import WithdrawnReason
+from mor.payouts.transfers import TransferState
 from mor.psp.port import (
     DisputeEventKind,
     DisputeReason,
     PspEventKind,
     RefundEventKind,
 )
+from mor.rails.port import RailEventKind
 from mor.shipments.records import ShipmentFailure
 
 
@@ -94,6 +103,8 @@ class AggregateType(StrEnum):
     CATALOG_RUN = "catalog_run"
     DISPUTE = "dispute"
     MERCHANT = "merchant"
+    RAIL_ACCOUNT = "rail_account"
+    MERCHANT_PAYOUT = "merchant_payout"
 
 
 class MessageType(StrEnum):
@@ -204,6 +215,15 @@ class MessageType(StrEnum):
     DISPUTE_ENDED = "dispute_ended"
     DISPUTE_ANSWER_DECIDED = "dispute_answer_decided"
     MERCHANT_PAYOUT_DUE = "merchant_payout_due"
+    MERCHANT_PAYOUT_WITHDRAWN = "merchant_payout_withdrawn"
+    MERCHANT_PAYOUT_PAID = "merchant_payout_paid"
+    MERCHANT_PAYOUT_FAILED = "merchant_payout_failed"
+    MERCHANT_PAYOUT_RETURNED = "merchant_payout_returned"
+    PAYOUT_INSTRUCTION_MADE = "payout_instruction_made"
+    PAYOUT_INSTRUCTION_DOUBTED = "payout_instruction_doubted"
+    PAYOUT_POLL_DUE = "payout_poll_due"
+    RAIL_INBOX_STORED = "rail_inbox_stored"
+    RAIL_EVENT_RECEIVED = "rail_event_received"
 
 
 type AggregateId = (
@@ -227,6 +247,8 @@ type AggregateId = (
     | ProductId
     | CatalogRunId
     | MerchantId
+    | RailAccountId
+    | MerchantPayoutId
 )
 
 
@@ -1376,6 +1398,104 @@ class MerchantPayoutDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=Tru
     month: date  # its first day
 
 
+class MerchantPayoutWithdrawnV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
+    """Nothing was sent, and the money is the merchant's balance again. Where it no
+    longer fitted, the month is run again (docs/design-payouts.md §6)."""
+
+    message_type: ClassVar[MessageType] = MessageType.MERCHANT_PAYOUT_WITHDRAWN
+    schema_version: ClassVar[int] = 1
+
+    merchant_id: MerchantId
+    payout_id: MerchantPayoutId
+    month: date
+    run_number: int  # of the run that made it
+    reason: WithdrawnReason
+
+
+class MerchantPayoutPaidV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    message_type: ClassVar[MessageType] = MessageType.MERCHANT_PAYOUT_PAID
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+
+
+class MerchantPayoutFailedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """All of its transfers have ended, and one at least never arrived."""
+
+    message_type: ClassVar[MessageType] = MessageType.MERCHANT_PAYOUT_FAILED
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+
+
+class MerchantPayoutReturnedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    message_type: ClassVar[MessageType] = MessageType.MERCHANT_PAYOUT_RETURNED
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+
+
+class PayoutInstructionMadeV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """An approved payout's transfer, not sent yet (docs/design-payouts.md §8)."""
+
+    message_type: ClassVar[MessageType] = MessageType.PAYOUT_INSTRUCTION_MADE
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+    instruction_id: PayoutInstructionId
+
+
+class PayoutInstructionDoubtedV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True
+):
+    """A person asked to look for a transfer whose answer was lost."""
+
+    message_type: ClassVar[MessageType] = MessageType.PAYOUT_INSTRUCTION_DOUBTED
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+    instruction_id: PayoutInstructionId
+
+
+class PayoutPollDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Scheduled: a polled rail's transfer is looked at while it is in `state`."""
+
+    message_type: ClassVar[MessageType] = MessageType.PAYOUT_POLL_DUE
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+    instruction_id: PayoutInstructionId
+    state: TransferState
+
+
+class RailInboxStoredV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    message_type: ClassVar[MessageType] = MessageType.RAIL_INBOX_STORED
+    schema_version: ClassVar[int] = 1
+
+    rail_account_id: RailAccountId
+    inbox_id: RailInboxId
+
+
+class RailEventReceivedV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
+    message_type: ClassVar[MessageType] = MessageType.RAIL_EVENT_RECEIVED
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+    instruction_id: PayoutInstructionId
+    vendor_event_id: RailEventId
+    provider_transfer_id: RailTransferId
+    kind: RailEventKind
+    amount_minor: int
+    currency: str
+    failure: str | None
+    occurred_at: datetime
+    inbox_id: RailInboxId
+
+
 type Fact = (
     ProbeStartedV1
     | ProbeEchoedV1
@@ -1482,6 +1602,15 @@ type Fact = (
     | CatalogPageDueV1
     | CatalogRunDueV1
     | MerchantPayoutDueV1
+    | MerchantPayoutWithdrawnV1
+    | MerchantPayoutPaidV1
+    | MerchantPayoutFailedV1
+    | MerchantPayoutReturnedV1
+    | PayoutInstructionMadeV1
+    | PayoutInstructionDoubtedV1
+    | PayoutPollDueV1
+    | RailInboxStoredV1
+    | RailEventReceivedV1
 )
 
 
@@ -1643,7 +1772,22 @@ def aggregate_of(fact: Fact) -> Aggregate:
             return Aggregate(AggregateType.PRODUCT, product_id)
         case CatalogPageDueV1(catalog_run_id=run_id):
             return Aggregate(AggregateType.CATALOG_RUN, run_id)
-        case MerchantPayoutDueV1(merchant_id=merchant_id):
+        case (
+            MerchantPayoutPaidV1(payout_id=payout_id)
+            | MerchantPayoutFailedV1(payout_id=payout_id)
+            | MerchantPayoutReturnedV1(payout_id=payout_id)
+            | PayoutInstructionMadeV1(payout_id=payout_id)
+            | PayoutInstructionDoubtedV1(payout_id=payout_id)
+            | PayoutPollDueV1(payout_id=payout_id)
+            | RailEventReceivedV1(payout_id=payout_id)
+        ):
+            return Aggregate(AggregateType.MERCHANT_PAYOUT, payout_id)
+        case RailInboxStoredV1(rail_account_id=rail_account_id):
+            return Aggregate(AggregateType.RAIL_ACCOUNT, rail_account_id)
+        case (
+            MerchantPayoutDueV1(merchant_id=merchant_id)
+            | MerchantPayoutWithdrawnV1(merchant_id=merchant_id)
+        ):
             return Aggregate(AggregateType.MERCHANT, merchant_id)
 
 
@@ -1877,6 +2021,24 @@ def decode(
             decoded = decode_payload(payload, CatalogRunDueV1)
         case MessageType.MERCHANT_PAYOUT_DUE:
             decoded = decode_payload(payload, MerchantPayoutDueV1)
+        case MessageType.MERCHANT_PAYOUT_WITHDRAWN:
+            decoded = decode_payload(payload, MerchantPayoutWithdrawnV1)
+        case MessageType.MERCHANT_PAYOUT_PAID:
+            decoded = decode_payload(payload, MerchantPayoutPaidV1)
+        case MessageType.MERCHANT_PAYOUT_FAILED:
+            decoded = decode_payload(payload, MerchantPayoutFailedV1)
+        case MessageType.MERCHANT_PAYOUT_RETURNED:
+            decoded = decode_payload(payload, MerchantPayoutReturnedV1)
+        case MessageType.PAYOUT_INSTRUCTION_MADE:
+            decoded = decode_payload(payload, PayoutInstructionMadeV1)
+        case MessageType.PAYOUT_INSTRUCTION_DOUBTED:
+            decoded = decode_payload(payload, PayoutInstructionDoubtedV1)
+        case MessageType.PAYOUT_POLL_DUE:
+            decoded = decode_payload(payload, PayoutPollDueV1)
+        case MessageType.RAIL_INBOX_STORED:
+            decoded = decode_payload(payload, RailInboxStoredV1)
+        case MessageType.RAIL_EVENT_RECEIVED:
+            decoded = decode_payload(payload, RailEventReceivedV1)
     if isinstance(decoded, str):
         return UndecodableFact(
             message_type=message_type,

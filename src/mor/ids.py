@@ -125,6 +125,9 @@ MerchantPayoutDestinationId = NewType("MerchantPayoutDestinationId", uuid.UUID)
 MerchantPayoutRunId = NewType("MerchantPayoutRunId", uuid.UUID)
 MerchantPayoutId = NewType("MerchantPayoutId", uuid.UUID)
 ReserveHoldId = NewType("ReserveHoldId", uuid.UUID)
+PayoutInstructionId = NewType("PayoutInstructionId", uuid.UUID)
+RailAccountId = NewType("RailAccountId", uuid.UUID)
+RailInboxId = NewType("RailInboxId", uuid.UUID)
 
 # Ledger
 JournalEntryId = NewType("JournalEntryId", uuid.UUID)
@@ -165,6 +168,7 @@ PublicShipmentId = NewType("PublicShipmentId", str)  # `shp_…`
 PublicRefundId = NewType("PublicRefundId", str)  # `ref_…`
 PublicReturnId = NewType("PublicReturnId", str)  # `ret_…`
 PublicDisputeId = NewType("PublicDisputeId", str)  # `dsp_…`
+PublicPayoutId = NewType("PublicPayoutId", str)  # `po_…`
 
 # A shop platform's names for a shop, its people and its webhooks
 ShopDomain = NewType("ShopDomain", str)  # a shop's permanent address there
@@ -197,8 +201,13 @@ CarrierChargeCode = NewType("CarrierChargeCode", str)  # `FF`, a fuel surcharge
 # The bank's id for an entry it shows
 BankTransactionId = NewType("BankTransactionId", str)
 
+# The payout rail's ids for a transfer and for what happens to it
+RailTransferId = NewType("RailTransferId", str)
+RailEventId = NewType("RailEventId", str)
+
 # Idempotency keys, one type per space they are unique in
 JournalKey = NewType("JournalKey", str)  # journal_entry.idempotency_key
 ApiIdempotencyKey = NewType("ApiIdempotencyKey", str)  # a merchant's header
 PspIdempotencyKey = NewType("PspIdempotencyKey", str)  # what we send the PSP
 CarrierIdempotencyKey = NewType("CarrierIdempotencyKey", str)  # to a carrier
+RailIdempotencyKey = NewType("RailIdempotencyKey", str)  # to a payout rail

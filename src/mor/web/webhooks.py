@@ -15,7 +15,9 @@ from starlette.responses import Response
 
 import mor.carriers.registry
 import mor.payments.inbound
+import mor.payouts.inbound
 import mor.psp.registry
+import mor.rails.registry
 import mor.shipments.inbound
 import mor.shops.inbound
 import mor.shops.registry
@@ -25,12 +27,15 @@ from mor.db.connect import connect
 from mor.ids import (
     CarrierAccountId,
     PspAccountId,
+    RailAccountId,
     ShopAppId,
     ShopDeliveryId,
     ShopTopic,
 )
 from mor.psp.accounts import read_psp_account
 from mor.psp.port import InboundMode, StatusMode
+from mor.rails.accounts import read_rail_account
+from mor.rails.port import RailStatusMode
 from mor.sealed import SecretKeys
 from mor.shops.apps import read_app
 from mor.shops.port import parse_shop_domain
@@ -100,6 +105,37 @@ async def carrier_webhook(
             conn, account_id, account.tracking_mode, body, now, rng
         )
     # Stored now or before: either way the carrier may stop sending it.
+    return Response(status_code=200)
+
+
+async def rail_webhook(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    """A payout rail's webhook (docs/design-payouts.md §8): verify, store raw, 200. An
+    account that polls takes none."""
+    try:
+        account_id = RailAccountId(uuid.UUID(request.path_params["account_id"]))
+    except ValueError:
+        return Response(status_code=404)
+    body = await request.body()
+    async with (
+        await connect(database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        account = await read_rail_account(conn, account_id)
+        if account is None or account.status_mode == RailStatusMode.POLL:
+            return Response(status_code=404)
+        signature = request.headers.get(mor.rails.registry.signature_header(account))
+        if not mor.rails.registry.verify_webhook(account, body, signature):
+            return Response(status_code=401)
+        await mor.payouts.inbound.store_inbox(
+            conn, account_id, account.status_mode, body, now, rng
+        )
+    # Stored now or before: either way the rail may stop sending it.
     return Response(status_code=200)
 
 

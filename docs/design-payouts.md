@@ -1,10 +1,10 @@
 # Paying merchants
 
 Status: what is built of slice 9: which orders are safe to pay, what of a merchant's
-balance is payable, and the monthly run that makes up a payout (`mor.payouts`,
-`/staff/payouts`). A payout waits for approval and nothing is sent yet: the rail,
-converting and the bank's side are designed in `plan-payouts.md` and move here as they are
-built.
+balance is payable, the monthly run that makes up a payout, a person's approval, and the
+rail that sends it (`mor.payouts`, `mor.rails`, `/staff/payouts`), so far only a fake one.
+The rail's account is taken to hold the payout's currency already: converting and the
+bank's side are designed in `plan-payouts.md` and move here as they are built.
 
 ## 1. Which orders are paid
 
@@ -63,7 +63,9 @@ payable    = owed − held
 
 **The staff pages**: `/staff/payouts` has every merchant's owed, held and payable amounts
 per currency. `/staff/payouts/{merchant}` has each unpaid order with every reason that
-holds it, what became of each month, what the reserve holds, and the forms of §4.
+holds it, what became of each month, what the reserve holds, and the forms of §4. The
+first also lists the payouts that wait for a person, and a payout has a page of its own
+(§6).
 
 ## 3. The monthly run
 
@@ -109,10 +111,13 @@ and in the currency paid in:
   writes nothing else and looks again each day; staff see it. The next month is scheduled
   only once this one is over, so it cannot overtake it. A balance in the currency it is paid
   in needs no rate.
-- **Paid once**: `UNIQUE (merchant_id, month)` on the run and the primary key `order_id` on
-  the released orders. The merchant's lock makes two runs take turns.
-- A month stopped by us neither counts towards the three nor starts them again; one with
-  nothing due starts them again.
+- **Paid once**: `UNIQUE (merchant_id, month, number)` on the run and the primary key
+  `order_id` on the released orders. The merchant's lock makes two runs take turns.
+- **A month is run again**, under the next number, only when its payout was withdrawn
+  because it no longer fitted (§6), and only while that payout's run is the month's last. The
+  month's first run alone schedules the next month, so there is one chain of runs.
+- A month stopped by us, or whose payout did not arrive, neither counts towards the three nor
+  starts them again; one with nothing due starts them again.
 
 ## 4. Settings
 
@@ -123,13 +128,102 @@ merchant's page; each form carries the number it showed, so a second click write
   the rate follows from the merchant's risk: without one nothing is paid.
 - **Destination** (`merchant_payout_destination`): holder, bank, account number and
   currency. The number is encrypted (`mor.sealed`), and pages show its last four characters.
-- **What paying in a currency takes** (`payout_currency`): the method, the minimum and the
-  transfer fee. A merchant can only be paid in a currency that has a row, so another
-  currency is a row, never a branch in the code. The seed makes VND and USD, with made-up
-  fees.
+- **What paying in a currency takes** (`payout_currency`): the method, the minimum, the
+  transfer fee, the rail account that sends it and the most it takes per transfer. A merchant
+  can only be paid in a currency that has a row, so another currency is a row, never a branch
+  in the code. A row without a rail makes up payouts that nobody can approve yet. The seed
+  makes VND and USD, with made-up fees and a fake rail each.
 
 ## 5. The reserve
 
 `reserve_hold` is what one payout held back in one currency, and `reserve_use` what a run
 took out of it, because its time was over (`ended`) or against a debt (`debt`). What is left
 is the difference, and all of it together is the ledger's `reserve` of that merchant.
+
+## 6. Approval, and what becomes of a payout
+
+```
+awaiting_approval ─▶ instructed ─▶ paid ─▶ returned
+        │                 └──────▶ failed
+        └─▶ withdrawn
+```
+
+**A person approves each payout** on its page (`/staff/payout/{payout}`), or refuses it.
+`mor.payouts.approving.approve` locks the merchant, then the payout, and reads the balance
+again. The run took all that was payable, so an amount below zero now is a refund, dispute or
+difference since. What was decided, by whom and why is one append-only
+`merchant_payout_decision`.
+
+- **It goes where the approver saw it go.** A payout uses the destination in force when it is
+  approved. The page says so if that one is newer than the payout, and the form carries its
+  number: if it changed after the page was shown, nothing is approved.
+- **It is withdrawn** (`merchant_payout_withdrawn`) if the balance no longer covers it or the
+  merchant is now paid in another currency; the month is then run again at once. One that a
+  person refuses waits for the next month, as a second run would only make it again.
+- **It cannot be approved now** if the merchant is not approved or no rail sends its currency.
+  It then keeps waiting. The page and the handler ask the same function.
+- **Automating it is one function.** `approval_needed` says `by_person` for everything. A
+  limit per merchant would be decided there, from the payout and the terms; the run would then
+  call the same `approve`, with the same checks and itself as the actor.
+
+**The money goes back to the balance** when a payout is withdrawn or a transfer fails, comes
+back or was never sent. Its orders stay released and its reserve stays held, so the next run
+pays the rest without looking at either again.
+
+```
+withdrawn: the run's entry the other way round, but for the reserve
+a transfer that did not arrive, in the currency paid in:
+  Dr merchant_payout_in_transit:{merchant}
+  Cr merchant_payable:{merchant}
+```
+
+- Withdrawn, nothing was converted or sent: each currency goes back as it was, with the
+  transfer fee.
+- A transfer that failed was already in the currency paid in, so that is what the merchant
+  has: converting it back would book a second rate move. A transfer fee that was taken stays
+  ours, as the transfer was made.
+
+## 7. The rail
+
+`src/mor/rails/` is a port as the PSP's is: accounts are `fake`, `sandbox` or `live`, picked by
+provider in `registry.py`. An account says how we hear of a transfer (`push` or `poll`) and
+its duplicate guard, `vendor_constraint` or `none`. A CHECK refuses `compensable`: a second
+transfer to a merchant cannot be undone.
+
+The fake (`mor.dev_vendors.rail`) offers both guards and both modes. Its faults are an answer
+lost after the work, by a timeout or an error, an error before it, and a refused account. A
+transfer may be sent back at any time after it was paid, and an event may come twice, forged
+or out of order. On an account without keys a transfer sent twice is two rows, which is how a
+test sees that nothing was paid twice. The sandbox page has a button for each end.
+
+## 8. Transfers
+
+Approving writes one `payout_instruction` per transfer, more than one where the payout is above
+the rail's limit, each with its own idempotency key. `mor.payouts.transfers` is the pure table
+of what news does to one, and what the payout is by all of them: `instructed` until every one
+has ended, `paid` only if all are. If some fail, only their amount goes back.
+
+```
+requested ─▶ pending ─▶ paid ─▶ returned
+    │            └────▶ failed
+    └─ no answer, not found ─▶ needs_person ─ a person: it never left ─▶ given_up
+```
+
+- **`rail_transfer_create`** marks the transfer `sent`, commits, then calls. After an answer
+  that never came, `vendor_constraint` sends again with the same key. `none` only looks for our
+  reference, and never sends again: one the rail does not show may still be on its way, so it
+  goes to a person (`needs_person`), and its money counts as sent.
+- **The person** looks at the rail, then asks us to look again, or says that it was never sent
+  (`given_up`), which gives the money back. The rail's news still counts after that: if it made
+  the transfer after all, the money is taken again.
+- **Events** come by webhook or by polling through one path: raw bytes, then one
+  `rail_event_received` per event, then applied once by the rail's event id under the payout's
+  lock. `returned` heard before `paid` ends the same way. An amount that is not ours goes to a
+  person.
+- **An event that names no transfer of ours**, or a second one under our reference, is a
+  `rail_event_unmatched` row, listed on `/staff/payouts`.
+- **A polled rail is asked daily for 30 days after it paid**, as a transfer can come back. What
+  comes back later shows at the bank (`plan-payouts.md` §6).
+- Every step is a `payout_instruction_step`, with who or what made it and why. A step that
+  moves money has its entry under its number.
+- The account number is unsealed for the call alone. No page, log or fact holds it.
