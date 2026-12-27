@@ -5,20 +5,19 @@ session.
 
 ## Where this stands
 
-Steps 1 to 5b are built and not deployed: `mor.catalog` and `/staff/products`;
+Steps 1 to 5c are built and not deployed: `mor.catalog` and `/staff/products`;
 `mor.shops` (port, registry, apps, store, inbound, renewing, syncing, comparing, redactions,
 forgetting),
 `mor.shops.shopify`, `mor.web.shops` (opening our app), `mor.sealed`, the fake platform
-`mor.dev_vendors.shop`, and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071` and
-the fakes' `0021`, `0022`, `0024`. Shopify's module has met no store yet, only answers
+`mor.dev_vendors.shop`, and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
+`0072` and the fakes' `0021`, `0022`, `0024`, `0025`. Shopify's module has met no store yet, only answers
 written from its docs (`tests/shops/test_shopify.py`). A shop's products are read after its webhooks and compared every
 night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
-the fake shops: `POST S/products` there does. **Next: step 5c**, then 5d. Neither
-needs a Shopify account, and nothing of them is built. Their design
-is agreed with the owner: S §4 (a shop whose prices include tax), §6 (the limit on paid
-asks) and §9 (the shell, what the merchant enters, the pages).
+the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
+prices include tax. **Next: step 5d**, which needs no Shopify account. Its design is
+agreed with the owner: S §9 (the shell, what the merchant enters, the pages).
 
 **5e waits on the owner's login.** The Partner organization BorderTabby exists (its id is in
 `npx -y @shopify/cli@latest organization list`; the organization "My Store" beside it is not
@@ -165,6 +164,8 @@ The new writes join `tests/flow/test_catalog_flow_fuzz.py` and
 `tests/concurrent/test_shop_runs.py`, against deletion; each check seen to fail on a
 planted bug.
 
+Done.
+
 ### 5d. The app's first pages
 
 Tier: heavy — the first merchant pages and their sign-in.
@@ -174,6 +175,22 @@ stand for the admin: a page that frames our app and gives its script tokens, for
 browser suite too. The boxes are entered here, as no platform gives them (S §4); the form
 says that the size is the outside, packed. `abroad` prices only the first variant that
 can be. The SKUs given twice come from `mor.catalog.needs.skus_given_twice`.
+
+What 5c left for the pages to call. The four that only tests call are in
+`vulture_whitelist.py`, and leave it here:
+
+- `mor.catalog.entering.lock_entry` comes first in the transaction of every form, and
+  answers `ShopLeft` for an uninstalled shop. Its `LockedEntry` goes to the writers:
+  `mor.catalog.defaults` (`add_maker`, `set_shop_defaults`, `set_type_weight`,
+  `remove_type_weight`, `set_own_facts`), `mor.catalog.boxes.set_boxes` and
+  `mor.catalog.shop_prices.answer_prices`. A refusal after a write (a maker added, then
+  `NoSuchProduct`) needs `tx.force_rollback`.
+- The form about tax carries the `setting_number` it was shown (`ShopPrices`), and gets
+  `SettingChanged` when it is not that any more. It parses the rate itself: `TaxTakenOut`
+  raises on one that is not between 0 and 1.
+- `mor.catalog.seller_catalog.read_seller_catalog` reads a merchant's products with what
+  they need, and `mor.catalog.abroad.abroad` a product's price per country.
+- The tests' forms are in `tests/flow/entering_actions.py`.
 
 `mor.web.shops.open_app` connects the shop and answers JSON. `mor.web.csp.with_policy`
 puts one policy on every response, so the shell needs its own. From Shopify's docs (read
