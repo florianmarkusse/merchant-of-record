@@ -5,14 +5,14 @@ session.
 
 ## Where this stands
 
-Steps 1 to 6c, and the code of 6d, are built and not deployed: `mor.catalog` and `/staff/products`;
-`mor.shops` (port, registry, apps, store, inbound, renewing, syncing, comparing, redactions,
-forgetting),
+Steps 1 to 6c, and the code of 6d, are built and not deployed: `mor.catalog` and
+`/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
+comparing, branding, redactions, forgetting),
 `mor.shops.shopify`, `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
 (the merchant's pages) with `mor.web.shop_storefront` (its storefront, and sharing it),
 `mor.web.staff_merchants` (`/staff/merchants`), `mor.sealed`, the fake platform
 `mor.dev_vendors.shop`, `mor.storefront` (addresses, slugs, store, settings, approving,
-carts, selling, showing), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
+carts, selling, showing, brands), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
 `0072`, `0078`, `0079`, `0084` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
 `0030`. Shopify's module was tried on
@@ -21,13 +21,16 @@ night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
-prices include tax, and `POST S/brand` its logo and color. **Next: the end of step 6d**,
-its deploy at Shopify, which needs the owner.
+prices include tax, and `POST S/brand` its logo and color.
+
+**Next: the end of step 6d**, the deploy at Shopify and the try there. It waits for the
+owner's yes to the tunnel and the deploy, and for the owner to approve the permission in
+the store. Step 7a needs nothing of it and can go first.
 
 Our example storefront is at `http://example.localhost:8741` once seeded. The Sandbox
 Shop's goes live from our app in its fake shop's admin (Storefront, Go live), as
 `tests_browser/test_storefront_smoke.py` does. In prod `live_blocker`
-(`mor.storefront.settings`) answers `not_yet` until step 7, which takes that away.
+(`mor.storefront.settings`) answers `not_yet` until step 7b, which takes that away.
 
 **At Shopify** the Partner organization BorderTabby has the app BorderTabby and the
 development store `bordertabby-dev.myshopify.com` (demo products, prices with tax), which
@@ -51,7 +54,7 @@ migration `0061` knows no HS prefixes, so no product gets a category from its co
 it again (`mor.markets.load --write`), then seed.
 
 **Refunds, returns and disputes are built** (`design-refunds.md`, `design-disputes.md`).
-Step 7 here builds on cancelling before pickup (`design-refunds.md` §7) and adds to the
+Step 7b here builds on cancelling before pickup (`design-refunds.md` §7) and adds to the
 refund reasons and who bears them, which returns share.
 
 **Before the app can be listed**: a public server (Deploy) and staff
@@ -66,6 +69,8 @@ sign-in, slices of their own in `README.md`. They can be built beside this plan 
   string code `ast-grep/rules/typed-domain-codes.yml`; a function that sends facts
   `tests/test_coverage_ledger.py`; a fact version its recorded schema; a page
   `tests/web/page_states.py`; a fuzzer `deploy/soak.toml`.
+- A bug that the fuzzers miss when planted gets a pinned test: a late answer to a shop
+  deleted meanwhile is `tests/storefront/test_brands.py`, on the effect's own steps.
 - A migration takes the next free number after a rebase on `origin/main`, just before
   the commit; look again if the push has to rebase, as two files with one number do not
   conflict in git. It is applied to `mor_dev` and `mor_sandbox` once it is pushed.
@@ -232,7 +237,7 @@ going live and pausing, `marketplace_listed`), and the "Share your international
 page (addresses, text to copy, guides for Shopify's announcement bar and menus and for
 social bios). A staff form sets the slug and approves the merchant's KYB in one step. It
 is the main way; `python -m mor.merchants kyb` calls the same function, to automate it
-later. In prod a storefront stays in `preview` until step 7: before that an order would
+later. In prod a storefront stays in `preview` until step 7b: before that an order would
 not wait for merchant confirmation.
 
 Done.
@@ -241,51 +246,57 @@ Done.
 
 Tier: standard — one more read from the shop, with a fallback that exists.
 
-Decided: our app asks Shopify for a fourth read permission,
-`unauthenticated_read_product_listings`, before it is listed, so no merchant has to
-approve it later. S §6: `Shop.brand` of the Storefront API read by the Shopify module and
-offered by the fake, the storefront's columns for its look, the accent colour checked for
-contrast; without a logo the name stands as text. Read first how our app gets a token for
-that API. S §12 and the listing's review notes, which name three permissions, change with
-it, and the app is deployed at Shopify again (ask the owner first).
+S §6 (logo and color): built (`mor.shops.branding`, `mor.storefront.brands`,
+`mor.web.brand_css`), with the fourth permission in `extensions/shopify/shopify.app.toml`.
 
-Built but for that deploy (`mor.shops.branding`, `mor.storefront.brands`,
-`mor.web.brand_css`). Then, on the development store with a logo and a color: approve the
-new permission, compare, and look at the preview. To see there: that the Admin token opens
-the Storefront API, and how a shop that has not approved yet refuses it. We take a 403 or
-`ACCESS_DENIED` for that, and a 401 for a token no longer good, which doubts the
-connection; if a missing permission answers 401, `shopify.read_brand` has to change.
+Left, on the development store (`design-test-setup.md` §2; ask the owner before the tunnel
+and the deploy):
 
-### 7. Merchant order confirmation and oversales
+- Before the new permission is approved there, compare the shop and see how the Storefront
+  API refuses our token. We take a 403 or `ACCESS_DENIED` for a missing permission, and a
+  401 for a token no longer good, which doubts the connection. If a missing permission
+  answers 401, `shopify.read_brand` has to change.
+- Then give the store a logo and a color, approve, compare, and look at the preview: that
+  the Admin token opens the Storefront API, and that the logo's address is one the pages'
+  policy lets in (`shopify.IMAGE_ORIGIN`).
 
-Tier: heavy — money, stock confirmation and concurrency with cancelling.
+### 7a. How many the storefront sells
 
-Decided: both ways, a number the merchant sets and waiting for its confirmation, and the
-merchant bears an order it cannot send from a number it set. Too big for one session, so
-split it first: the numbers and what a payment takes off, then what waits.
+Tier: heavy — what a payment takes under a lock, and gives back.
 
-S §7: the numbers the merchant sets, with their page in our app; what we sold taken off as
-a buyer pays; `order_confirmation` (`awaiting_merchant`, `confirmed`, `out_of_stock`,
-`timed_out`, `cancelled`), the label waiting for confirmation, the Orders page in our
-portal / embedded app with "Confirm stock & get label" and "Out of stock — refund buyer",
-`out_of_stock` with its entries and credit note, and the 2-day timeout under the order's
-lock.
+S §7: the number a merchant sets, per variant or one for each variant of the shop, with
+its page in our app, and what we sold taken off as a buyer pays, from that number or from
+the shop's stock. Today stock is compared once, as a checkout starts
+(`mor.storefront.selling.goods_of`), never at payment, and nothing takes off what our own
+orders sold: two of our buyers can pay for the last one.
 
-Today stock is compared once, as a checkout starts (`mor.storefront.selling.goods_of`),
-never at payment, and nothing takes off what our own orders sold: two of our buyers can
-pay for the last one.
+Settle first, in S §7: which lock a payment takes what it sells under, beside the
+merchant's shared one that paying takes today; when a payment that ends without money
+gives it back; and what becomes of the numbers as a shop leaves or is deleted (S §9). The
+new writes join the shop and catalog fuzzers, with the invariant that we never sold more
+than there was for us.
 
-Settle first: which lock a payment takes what it sells under, and when one that ends
-without money gives it back. And a cancellation is one per shipment
-(`shipment_cancellation`), while an order in `awaiting_merchant` has none yet: a buyer who
-cancels then needs a way that transitions `order_confirmation` to `cancelled` and refunds
-without going through a shipment.
+### 7b. Orders that wait for the merchant
+
+Tier: heavy — money, and concurrency with cancelling.
+
+S §7, for an order with a line that has no number: `order_confirmation`
+(`awaiting_merchant`, `confirmed`, `out_of_stock`, `timed_out`, `cancelled`), its label
+waiting, the Orders page in our app with "Confirm stock & get label" and "Out of stock —
+refund buyer", `out_of_stock` with its entries and credit note, and the 2-day timeout under
+the order's lock. An order whose every line has a number books its label at once, as API
+orders do, and one the merchant cannot send is cancelled before pickup as it is today.
+Then `live_blocker` lets prod go live.
+
+Settle first: a cancellation is one per shipment (`shipment_cancellation`), and an order in
+`awaiting_merchant` has none yet. A buyer who cancels then needs a way that transitions
+`order_confirmation` to `cancelled` and refunds without going through a shipment.
 
 ### 8. The storefront's fuzzers
 
 Tier: heavy — a flow machine and a concurrent run.
 
-The rest of S §10. After step 7. Each check seen to fail on a planted bug.
+The rest of S §10. After step 7b. Each check seen to fail on a planted bug.
 
 ### 9. Haravan
 
