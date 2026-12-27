@@ -271,8 +271,9 @@ async def move_rail_money(
         case "rail_id_only":
             description = f"{movement} {rail_id}"
         case "charge":
-            amount -= CHARGE_MINOR
-            faults.append("short")
+            if amount < 0 or amount > CHARGE_MINOR:  # never all that came
+                amount -= CHARGE_MINOR
+                faults.append("short")
         case "listed_twice":
             faults.append("listed_twice")
     if amount == 0:

@@ -360,7 +360,8 @@ async def check_settlement_is_booked_once(conn: Connection) -> None:
           (SELECT coalesce(sum(net_minor), 0) FROM settlement_payout
             WHERE booked_at IS NOT NULL)
           - (SELECT coalesce(sum(e.amount_minor), 0) FROM bank_match m
-              JOIN bank_entry e ON e.id = m.entry_id) AS nets,
+              JOIN bank_entry e ON e.id = m.entry_id
+              WHERE m.payout_id IS NOT NULL) AS nets,
           (SELECT coalesce(sum(l.amount_minor), 0) FROM journal_line l
             JOIN journal_entry e ON e.id = l.entry_id
             WHERE l.account_kind = 'psp_clearing'
@@ -386,7 +387,8 @@ class _BankSumsRow:
     entries_booked: int
     matches: int
     entries_matched: int
-    payouts_matched: int
+    sides_matched: int
+    carriers_paid: int
     matches_booked: int
     in_bank: int
     shown: int
@@ -397,8 +399,9 @@ class _BankSumsRow:
 async def check_bank_is_booked_once(conn: Connection) -> None:
     """The bank's rows and the ledger agree (docs/design-payments.md §7, the
     bank statement): every stored entry has its one entry in `bank`, every
-    match its one entry out of suspense, no entry and no payout is matched
-    twice, and suspense holds exactly the entries no payout explains. An
+    match its one entry out of suspense, no entry is matched twice, nor a side of a
+    payout, a transfer or a conversion (a carrier is paid many times), and suspense
+    holds exactly the entries that nothing explains. An
     entry booked twice or a match lost or doubled breaks one of the sums."""
     sums = await one_row(
         conn,
@@ -409,7 +412,10 @@ async def check_bank_is_booked_once(conn: Connection) -> None:
             WHERE idempotency_key LIKE 'bank-entry:%%') AS entries_booked,
           (SELECT count(*) FROM bank_match) AS matches,
           (SELECT count(DISTINCT entry_id) FROM bank_match) AS entries_matched,
-          (SELECT count(DISTINCT payout_id) FROM bank_match) AS payouts_matched,
+          (SELECT count(DISTINCT (payout_id, instruction_id, conversion_id, side))
+            FROM bank_match WHERE carrier IS NULL) AS sides_matched,
+          (SELECT count(*) FROM bank_match WHERE carrier IS NOT NULL)
+            AS carriers_paid,
           (SELECT count(*) FROM journal_entry
             WHERE idempotency_key LIKE 'bank-match:%%') AS matches_booked,
           (SELECT coalesce(sum(amount_minor), 0) FROM journal_line
@@ -425,7 +431,8 @@ async def check_bank_is_booked_once(conn: Connection) -> None:
         _BankSumsRow,
     )
     assert sums.entries == sums.entries_booked, sums
-    assert sums.matches == sums.entries_matched == sums.payouts_matched, sums
+    assert sums.matches == sums.entries_matched, sums
+    assert sums.matches == sums.sides_matched + sums.carriers_paid, sums
     assert sums.matches == sums.matches_booked, sums
     assert sums.in_bank == sums.shown, sums
     assert sums.in_suspense == sums.unexplained, sums

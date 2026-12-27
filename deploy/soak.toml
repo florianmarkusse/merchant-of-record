@@ -22,6 +22,8 @@
 # - return-runs (26-Dec-2026, 8 side by side): ~2.7 s/run (~23m)
 # - dispute-flow (27-Dec-2026, 100 alone): ~1.94 s/example (~65m at 2000, ~97m at 3000; rarest 6%)
 # - dispute-runs (27-Dec-2026, 100 alone): ~2.4 s/run (~120m at 3000; rarest 5%)
+# - payout-flow (27-Dec-2026, 100 alone): ~1.6 s/example (~54m at 2000, ~187m at 7000; rarest 2%)
+# - payout-runs (27-Dec-2026, 100 alone): ~3.2 s/run (~27m at 500, ~265m at 5000; rarest 2-3%)
 # - shipment-runs (27-Dec-2026, 100 alone): ~3.95 s/run (~230m at 3500; rarest 4%)
 # - settlement-runs (26-Dec-2026 soak): 23m at 500 (~56m at 1250; rarest 12.6%)
 # - payment-runs (27-Dec-2026, 100 alone): ~1.95 s/run (~73m at 2250; rarest 6%)
@@ -172,6 +174,20 @@ examples = 500
 most_examples = 3000
 guard_minutes = 240
 paths = ["tests/concurrent/test_dispute_runs.py"]
+
+[[targets]]
+name = "payout-flow"
+examples = 2000
+most_examples = 7000
+guard_minutes = 380
+paths = ["tests/flow/test_payout_flow_fuzz.py"]
+
+[[targets]]
+name = "payout-runs"
+examples = 500
+most_examples = 5000
+guard_minutes = 480
+paths = ["tests/concurrent/test_payout_runs.py"]
 
 [[targets]]
 name = "shipment-runs"
@@ -333,3 +349,9 @@ name = "dispute-replay"
 examples = 100
 guard_minutes = 20
 paths = ["tests/flow/test_dispute_flow_fuzz.py"]
+
+[[replay_targets]]
+name = "payout-replay"
+examples = 100
+guard_minutes = 20
+paths = ["tests/flow/test_payout_flow_fuzz.py"]

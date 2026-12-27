@@ -49,7 +49,8 @@ designed first where it adds tables or message shapes:
 9. Payout runs against the fake rail, being built by `plan-payouts.md`. Which orders
    are safe to pay, the monthly run that makes up a payout, its approval, the
    conversions that gather its money, its transfers and what our bank shows of them are
-   built (`design-payouts.md`); the fuzzers come next.
+   built and fuzzed (`design-payouts.md`); the merchant's API and the rest of the pages
+   come next.
 10. The first real carrier module, once the quotes decide which
     (`plan-logistics-next.md`).
 

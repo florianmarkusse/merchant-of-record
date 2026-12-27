@@ -157,6 +157,26 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "shops/store.py::_schedule_renewal": "flow/test_connecting_flow_fuzz.py",
         "web/shops.py::_open_first": "flow/test_connecting_flow_fuzz.py",
         "web/shops.py::_open_again": "flow/test_connecting_flow_fuzz.py",
+        "payouts/approving.py::_withdraw": "flow/test_payout_flow_fuzz.py",
+        "payouts/approving.py::look_again": "flow/test_payout_flow_fuzz.py",
+        "payouts/approving.py::approve": "flow/test_payout_flow_fuzz.py",
+        "payouts/approving.py::look_for_money": "flow/test_payout_flow_fuzz.py",
+        "payouts/approving.py::look_for_conversion": "flow/test_payout_flow_fuzz.py",
+        "payouts/conversions.py::insert_conversion": "flow/test_payout_flow_fuzz.py",
+        "payouts/conversions.py::settle_conversion": "flow/test_payout_flow_fuzz.py",
+        "payouts/conversions.py::book_conversion": "flow/test_payout_flow_fuzz.py",
+        "payouts/funding.py::_write_transfers": "flow/test_payout_flow_fuzz.py",
+        "payouts/funding.py::complete_fund": "flow/test_payout_flow_fuzz.py",
+        "payouts/converting.py::_schedule_poll": "flow/test_payout_flow_fuzz.py",
+        "payouts/inbound.py::store_inbox": "flow/test_payout_flow_fuzz.py",
+        "payouts/inbound.py::decode_inbox": "flow/test_payout_flow_fuzz.py",
+        "payouts/run.py::_write_payout": "flow/test_payout_flow_fuzz.py",
+        "payouts/run.py::_write_uses": "flow/test_payout_flow_fuzz.py",
+        "payouts/settings.py::schedule_run": "flow/test_payout_flow_fuzz.py",
+        "payouts/store.py::insert_instruction": "flow/test_payout_flow_fuzz.py",
+        "payouts/store.py::apply_news": "flow/test_payout_flow_fuzz.py",
+        "payouts/store.py::settle_transfer": "flow/test_payout_flow_fuzz.py",
+        "payouts/store.py::schedule_poll": "flow/test_payout_flow_fuzz.py",
     }
 )
 
@@ -166,12 +186,6 @@ ENTERED = (
     "a merchant's form in its shop's admin, under the locks of `lock_entry`: what it"
     " writes is fuzzed against its shop's deletion, and the form itself is tested in"
     " tests/shops/test_shop_pages.py"
-)
-
-# Its fuzzers need the rail to have anything to compare with.
-PAYOUT_RUNS = (
-    "docs/plan-payouts.md step 6 fuzzes it, which takes this line away; until then it"
-    " is tested in tests/payouts/test_run.py and test_sending.py"
 )
 
 SETTLED = (
@@ -259,36 +273,16 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/staff_products.py::compare_shop": HTTP_DELEGATES,
         "web/staff_disputes.py::answer": HTTP_DELEGATES,
         "web/staff_disputes.py::decide": HTTP_DELEGATES,
-        "payouts/approving.py::_withdraw": PAYOUT_RUNS,
-        "payouts/approving.py::look_again": PAYOUT_RUNS,
-        "payouts/approving.py::approve": PAYOUT_RUNS,
-        "payouts/approving.py::look_for_money": PAYOUT_RUNS,
-        "payouts/approving.py::look_for_conversion": PAYOUT_RUNS,
-        "payouts/conversions.py::insert_conversion": PAYOUT_RUNS,
-        "payouts/conversions.py::settle_conversion": PAYOUT_RUNS,
-        "payouts/conversions.py::book_conversion": PAYOUT_RUNS,
-        "payouts/funding.py::_write_transfers": PAYOUT_RUNS,
-        "payouts/funding.py::complete_fund": PAYOUT_RUNS,
-        "payouts/converting.py::_schedule_poll": PAYOUT_RUNS,
-        "web/staff_payout.py::post_look_for_money": PAYOUT_RUNS,
-        "web/staff_payout.py::post_look_for_conversion": PAYOUT_RUNS,
-        "web/staff_payout.py::post_give_up_conversion": PAYOUT_RUNS,
-        "payouts/inbound.py::store_inbox": PAYOUT_RUNS,
-        "payouts/inbound.py::decode_inbox": PAYOUT_RUNS,
-        "payouts/run.py::_write_payout": PAYOUT_RUNS,
-        "payouts/run.py::_write_uses": PAYOUT_RUNS,
-        "payouts/settings.py::schedule_run": PAYOUT_RUNS,
-        "payouts/store.py::insert_instruction": PAYOUT_RUNS,
-        "payouts/store.py::apply_news": PAYOUT_RUNS,
-        "payouts/store.py::settle_transfer": PAYOUT_RUNS,
-        "payouts/store.py::schedule_poll": PAYOUT_RUNS,
-        "web/staff_payout.py::post_approve": PAYOUT_RUNS,
-        "web/staff_payout.py::post_refuse": PAYOUT_RUNS,
-        "web/staff_payout.py::post_look_again": PAYOUT_RUNS,
-        "web/staff_payout.py::post_give_up": PAYOUT_RUNS,
-        "web/webhooks.py::rail_webhook": PAYOUT_RUNS,
-        "web/staff_payout_settings.py::post_destination": PAYOUT_RUNS,
-        "web/staff_payout_settings.py::post_terms": PAYOUT_RUNS,
+        "web/staff_payout.py::post_look_for_money": HTTP_DELEGATES,
+        "web/staff_payout.py::post_look_for_conversion": HTTP_DELEGATES,
+        "web/staff_payout.py::post_give_up_conversion": HTTP_DELEGATES,
+        "web/staff_payout.py::post_approve": HTTP_DELEGATES,
+        "web/staff_payout.py::post_refuse": HTTP_DELEGATES,
+        "web/staff_payout.py::post_look_again": HTTP_DELEGATES,
+        "web/staff_payout.py::post_give_up": HTTP_DELEGATES,
+        "web/webhooks.py::rail_webhook": HTTP_DELEGATES,
+        "web/staff_payout_settings.py::post_destination": HTTP_DELEGATES,
+        "web/staff_payout_settings.py::post_terms": HTTP_DELEGATES,
         "web/staff_returns.py::decide": HTTP_DELEGATES,
         "web/staff_settlement.py::resolve": (
             "one settlement_exception_resolved, booking nothing: its primary key"

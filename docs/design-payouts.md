@@ -337,3 +337,36 @@ a debit that paid a carrier, which only a person links:
 - **What does not clear**: once a payout is over and the bank showed all of it, both
   in-transit accounts are zero. `/staff/payouts` lists each that is not, with what the bank
   has still to show and what nothing explains, such as a charge. There is no write-off yet.
+
+**Open**: a transfer that a polled rail sends back after the 30 days (§9), whose entry
+names nothing at our bank, cannot be put right. Its credit is offered no link, as the rail
+did not say to us that it came back, and only a transfer that waits for a person can be
+looked at again. So the payout stays `paid` and the credit unexplained, with a note at
+most. Letting a person look again at a paid transfer would close it. For the owner.
+
+## 11. Testing
+
+- The rules of release, the decision, buying and the transfer's table have property tests
+  (`tests/payouts/test_*_properties.py`).
+- The flow machine (`payout-flow` in `tests/flow/test_payout_flow_fuzz.py`) and the
+  concurrent runs (`payout-runs` in `tests/concurrent/test_payout_runs.py`) share their
+  actions and checks (`tests/flow/payout_actions.py`, `payout_checks.py`), beside those of
+  refunds, disputes, settlement and the bank.
+- After every action: an order a payout released was owed that much, with every refund that
+  released it taken off, and is released once; no payout takes more than was payable; its
+  parts and its transfers add up to it, and it stands as they do; the reserve and the
+  in-transit accounts are what the rows say; the rail made each payment once; and an entry
+  that names a movement by the rail's id is matched, or a fact that runs the match waits.
+- After draining: every payout ended as the rail has it, every in-transit account is zero,
+  and each merchant has one run scheduled. A currency is left out of the first two where
+  the bank hid what an entry was, took a charge, or a person said what an entry is. The
+  one open case of §10 is let through.
+- Whoever gives up a transfer that the rail makes after all may have to say so: a polled
+  rail does not tell, and the bank may name an id we never learned. The drain has a person
+  who looks at the rail and links it.
+- A concurrent run starts at a scene: two payouts gathering at one account, a run beside the
+  refund of a return, two people at one payout, a person giving up or linking as the bank
+  shows the movement, and the rail's id beside the bank's entry.
+- The run beside a refund is also pinned, stopped after each number of turns
+  (`tests/payouts/test_run_beside_refund.py`): §2's one statement split in two fails it.
+- The planted bugs each check was tried on are in `design-replay.md`.

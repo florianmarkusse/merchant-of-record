@@ -843,9 +843,10 @@ connections against the same rows. Two parts:
   tracking (`test_shipment_runs.py`), settlement with the bank
   (`test_settlement_runs.py`), payment (`test_payment_runs.py`), the order
   with its invoice (`test_order_runs.py`), refunds (`test_refund_runs.py`: two
-  people asking units back and trying again at once), returns (`test_return_runs.py`) and
+  people asking units back and trying again at once), returns (`test_return_runs.py`),
   disputes (`test_dispute_runs.py`: staff answering them and deciding who bears them as
-  the bank goes on). A shipment run starts with four
+  the bank goes on) and payouts (`test_payout_runs.py`: monthly runs, approvals and the
+  rail beside refunds, and staff at what the bank shows). A shipment run starts with four
   quoted sessions over two carriers, each account in its own guard and
   tracking mode, some of them paid and waiting for their label to be
   booked. Then up to eight workers, each its own connection running the

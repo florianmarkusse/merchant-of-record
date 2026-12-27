@@ -90,7 +90,8 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   for connecting shops, 150 for `connecting-flow` (about 5 minutes); for a shop's
   products, 150 for `catalog-flow` and 60 for `shop-runs` (about 4 minutes each);
   for returns, 130 for `return-flow` and 60 for `return-runs` (3 to 7 minutes each);
-  for disputes, 130 for `dispute-flow` and 60 for `dispute-runs` (4 to 6 minutes each).
+  for disputes, 130 for `dispute-flow` and 60 for `dispute-runs` (4 to 6 minutes each);
+  for payouts, 130 for `payout-flow` and 100 for `payout-runs` (4 to 6 minutes each).
 - Fuzzer runs side by side need a copy of the tree each, with `PYTHONPATH` on
   it, as one checkout's runs wait for each other, and a `--hypothesis-seed`
   each, as `pyproject.toml` pins it to 0 and two runs would draw the same

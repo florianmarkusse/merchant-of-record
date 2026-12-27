@@ -173,6 +173,29 @@ For the order run (planted 23-Dec-2026, 40 seeds each):
   payment run finds it.
 - 190 runs of the code as it is found nothing.
 
+For payouts (planted 27-Dec-2026, one copy each beside unchanged ones, up to 100
+examples; "found" is within the first run of one seed):
+
+- Found by the serial machine: a reserve that is never booked; what is held paid as if it
+  were released; an order offered to a second run; debts not taken off;
+  a transfer sent again without a key; money promised to another payout counted as there;
+  a transfer given up that stays booked as sent; one waiting for a person counted as
+  ended; a return of money taken for stale news; the bank's news of what was given up not
+  passed on; the chain of months ended.
+- Found by the concurrent run: the balance read in two statements (an order of 50.00
+  released whole beside its refund), with 1 of 3 seeds of 130 runs, and every time by the
+  pinned `tests/payouts/test_run_beside_refund.py`; `rail_account.uses` not raised; the merchant's, the
+  payout's and the bank account's lock dropped; the merchant and the payout locked in
+  opposite orders, a deadlock found with the second seed and not in 100 runs of the first.
+- `rail_movement_named` not sent: missed by both until `check_no_match_is_forgotten`, as
+  the next entry ran the match again. The concurrent run then finds it in 12 s; the serial
+  machine, where the id seldom comes second, does not in 90 examples.
+- The unchanged code gave two findings in about 2,000 examples: a rail's money that comes
+  back unseen (`design-payouts.md` §10, open), and the fake bank's charge taking the whole
+  of a credit, so that no entry was left.
+- The next month scheduled twice: not found, and harmless, as the second fact finds the
+  month already run.
+
 ## Costs
 
 - A run is slower: statements no longer overlap. One at a time with real

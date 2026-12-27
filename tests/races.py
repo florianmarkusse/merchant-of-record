@@ -106,14 +106,16 @@ def turns_from(rng: random.Random) -> scheduler.Pick:
 
 
 def second_stops_at(turn: int) -> scheduler.Pick:
-    """The second step goes first and stops after so many turns until the first one is
-    done, or waits for it."""
+    """The second of two steps goes first and stops after so many turns until the first
+    one is done, or waits for it. An index of 0 stays with the step that just went, so
+    each change of step is one pick of the other."""
     taken = 0
 
     def pick(count: int, _locks: bool) -> int:
         nonlocal taken
         taken += 1
-        return count - 1 if taken <= turn else 0
+        changes = turn > 0 and taken in (1, turn + 1)
+        return count - 1 if changes else 0
 
     return pick
 

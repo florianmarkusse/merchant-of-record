@@ -9,8 +9,10 @@ import pytest
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
 
+import mor.dev_vendors.connection
 from mor.bank.port import BankAccount
 from mor.db.connect import connect
+from mor.dev_vendors.bank import move_rail_money
 from mor.ids import BankAccountId, BankEntryId, MerchantPayoutId
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
@@ -289,6 +291,30 @@ def test_a_charge_beside_a_transfer_stays_in_transit_and_is_shown(
         page = await setup.wired.control.get("http://mor/staff/payouts")
         text = words(page.text)
         assert "In transit" in text and "Unexplained" in text and "15.00" in text
+
+    with_sold(database_url, None, body)
+
+
+def test_a_charge_never_takes_all_that_comes_back(database_url: str) -> None:
+    """Of the fake: the entry would be gone, with no fault to say so."""
+
+    async def body(setup: Setup, _sold: Sold) -> None:
+        start = await _waiting(setup)
+        async with (
+            await mor.dev_vendors.connection.connect(setup.url) as conn,
+            transaction(conn),
+        ):
+            await move_rail_money(
+                conn,
+                start.bank.name,
+                "TRANSFER RETURNED",
+                CHARGE,
+                "ref",
+                "trf",
+                "charge",
+            )
+        await bank_day(setup, start.bank)
+        assert [each.amount_minor for each in await _unmatched(setup)] == [CHARGE]
 
     with_sold(database_url, None, body)
 
