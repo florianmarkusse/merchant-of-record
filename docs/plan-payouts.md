@@ -129,6 +129,8 @@ Tier: heavy — exact rates and a second operation that moves money.
 
 §5, with the conversion fee cleared.
 
+Done.
+
 ### 5. The bank's side
 
 Tier: standard — the matching there is, with new things to match.
