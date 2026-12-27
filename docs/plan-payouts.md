@@ -5,30 +5,24 @@ rewritten with the step that builds each part.
 
 ## Where this stands
 
-Steps 1 to 5 are built and not deployed. Step 5 added what our bank shows of a payout
-(`mor.bank.matching`, `design-payouts.md` §10), the migrations `0082`, `0083` and
-`migrations_fake/0029`. **Next: step 6**, which waits on nothing.
+Steps 1 to 6 are built and not deployed. Step 6 added the flow machine, the concurrent
+runs and a pinned race (`design-payouts.md` §11; the bugs planted for each check are in
+`design-replay.md`), with the soak targets `payout-flow` and `payout-runs`. **Next: step 7**,
+which waits on nothing: the answer below only adds to it.
 
-What step 6 has to know:
-
-- `payout_fund` asks for a balance outside its transaction; `rail_account.uses` is what makes
-  two payouts at one account safe. Not raising it is a bug to plant.
-- `mor.payouts.review.in_transit` lists every in-transit account that is not zero, with
-  `unexplained`: after draining, with every bank day booked, it is empty unless a fault
-  (`charge`, `no_reference`) or a person's choice says otherwise.
-- The fake rail shows its movements at the fake bank only once `POST A/banks` named the
-  account: `tests.bank.support.show_rail` does both sides, `bank_day` books and matches.
-  `POST A/bank-fault` breaks the next movement. A top-up is not shown.
-- `tests/payouts/test_at_the_bank.py` has each order of events by hand, one at a time.
-  Races worth drawing: a person giving up while the bank shows the movement, a link while
-  the rule matches, and the rail's id arriving after the bank's entry.
-- The settlement fuzzers link credits to PSP payouts only: neither a transfer, a conversion
-  nor a carrier.
+**For the owner**, found by the fuzzer: money that a polled rail sends back after 30 days,
+and that our bank shows without a reference, cannot be put right by a person
+(`design-payouts.md` §10, open). Proposed: a person can look again at a paid transfer too.
+If agreed, step 7 builds it, and the exception for it in
+`tests/flow/payout_checks.py` (`unasked`) goes.
 
 What step 7 has to know:
 
 - `/staff/payouts` has the in-transit table and a payout's page has what our bank showed.
 - An unexplained rest (a bank's charge) has no write-off: it stays in transit, shown.
+- A new form or fact of payouts joins the flow machine, and the people of the concurrent
+  run where two may press it at once. The first soak shows whether their budgets reach the
+  rare milestones.
 
 What prod has to know:
 
@@ -40,8 +34,6 @@ What prod has to know:
 - Real rates are loaded by hand, and those in `docs/markets/` are older than 5 days: a
   merchant paid in another currency than it prices in waits until someone loads new ones,
   at the run and again when its payout converts.
-
-Step 6 also takes the `PAYOUT_RUNS` lines out of `tests/test_coverage_ledger.py`.
 
 It builds terms 20 to 23, 25, 38 and 39 of `merchant-contract.md`: a monthly payout of
 the orders that are safe to pay, less a reserve, through a fake rail, followed until our
@@ -144,6 +136,8 @@ Runs beside refunds, returns, disputes and bank credits. After every step: no or
 released twice, no payout exceeds `payable`, and the fake paid each key once. After
 draining: every in-transit account is zero unless a fault says otherwise. Each check is
 seen to fail on a planted bug, one of them the two-statement read of §2.
+
+Done.
 
 ### 7. The merchant's API and the rest of the pages
 
