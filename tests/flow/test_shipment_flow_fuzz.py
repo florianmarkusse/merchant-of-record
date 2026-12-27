@@ -67,7 +67,7 @@ from hypothesis.stateful import (
 )
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import fetch_all, has_row, one_value
 from postgresql_test_kit.digest import table_digests_async
 from psycopg.rows import class_row
 
@@ -77,7 +77,7 @@ from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.checkout import addresses
 from mor.db.connect import Connection, connect
-from mor.dev_vendors.carrier import SCRIPTS, Script
+from mor.dev_vendors.carrier import SCRIPTS
 from mor.ids import CarrierAccountId, CarrierCode, ShipmentId
 from mor.messaging.delivery import Candidate
 from mor.messaging.guard import DuplicateGuard
@@ -90,19 +90,12 @@ from mor.refunds.records import OrderRefundReason
 from mor.refunds.undelivered import UndeliveredReason
 from mor.seed import carrier_flavour
 from mor.shipments.cancelling import OnItsWay
-from mor.shipments.corrections import (
-    STATABLE,
-    Corrected,
-    Outcome,
-    correct,
-    preview_correction,
-    shown_as,
-)
+from mor.shipments.corrections import STATABLE
 from mor.shipments.flow import book_again
 from mor.shipments.polling import PolledAgain, poll_again
 from mor.shipments.records import Change, State
 from mor.shipments.rule_run import record_run, run_rule
-from mor.shipments.store import lock_shipment, read_shipment
+from mor.shipments.store import lock_shipment
 from tests.budget import Profile, examples
 from tests.flow import reach
 from tests.flow.cancel_actions import (
@@ -134,11 +127,16 @@ from tests.flow.correction_actions import (
     HOW_CORRECTED,
     Correctable,
     HowCorrected,
-    check_outcome,
+    correct_as_shown,
     correctable,
-    reached_by,
     turns,
     undoing,
+)
+from tests.flow.fake_labels import (
+    FakeLabel,
+    labels_with_news,
+    script_of,
+    unreleased,
 )
 from tests.flow.label_checks import check_every_booking_ended, check_labels
 from tests.flow.payment_checks import (
@@ -327,30 +325,6 @@ MILESTONES = (
     "met again: shipment_cancel_refund",
 )
 TALLY: Counter[str] = Counter()
-
-
-@dataclass(frozen=True, kw_only=True)
-class _FakeLabel:
-    """A label at the fake carrier, with the steps it released."""
-
-    tracking_number: str
-    script: str
-    released: list[int]
-
-
-def _script(text: str) -> Script:
-    for script in SCRIPTS:
-        if script == text:
-            return script
-    raise AssertionError(f"unknown script {text!r}")
-
-
-def _unreleased(label: _FakeLabel) -> list[int]:
-    steps: list[int] = []
-    for step in range(len(SCRIPTS[_script(label.script)])):
-        if step not in label.released:
-            steps.append(step)
-    return steps
 
 
 @dataclass(frozen=True)
@@ -646,11 +620,11 @@ class ShipmentFlow(RuleBasedStateMachine):
         """What happened to a label, a cancelled one too: its next step, the rest of
         its script, or a later step out of turn; pushed once, twice or badly signed on
         a pushing account."""
-        labels = self.run(self._labels_with_news())
+        labels = self.run(labels_with_news(self.worker))
         if not labels:
             return
         label = data.draw(strategies.sampled_from(labels))
-        steps = _unreleased(label)
+        steps = unreleased(label)
         body: dict[str, object] = {"tracking_number": label.tracking_number}
         if how == "all":
             body["all"] = True
@@ -960,31 +934,24 @@ class ShipmentFlow(RuleBasedStateMachine):
             _Tracked,
         )
 
-    async def _bound_to_fail(self) -> list[_FakeLabel]:
+    async def _bound_to_fail(self) -> list[FakeLabel]:
         """The labels of orders that stand, whose script has a step at which the
         carrier has lost, returned or destroyed the parcel, not all told yet."""
-        async with self.worker.cursor(row_factory=class_row(_FakeLabel)) as cur:
-            await cur.execute(
-                """
-                SELECT c.tracking_number, c.script::text AS script,
-                       array(SELECT e.step FROM fake_vendor.carrier_track_event e
-                             WHERE e.tracking_number = c.tracking_number
-                             ORDER BY e.step) AS released
-                FROM fake_vendor.carrier_shipment c
-                JOIN shipment s ON s.tracking_number = c.tracking_number
-                WHERE s.booking_state = 'labelled'
-                  AND c.script IN ('lost', 'found', 'destroyed', 'return')
-                ORDER BY c.tracking_number, s.id
-                """
+        found: list[FakeLabel] = []
+        for label in await labels_with_news(self.worker):
+            if label.script not in ("lost", "found", "destroyed", "return"):
+                continue
+            stands = await has_row(
+                self.worker,
+                "SELECT 1 FROM shipment WHERE tracking_number = %(tracking)s"
+                " AND booking_state = 'labelled'",
+                {"tracking": label.tracking_number},
             )
-            labels = await cur.fetchall()
-        found: list[_FakeLabel] = []
-        for label in labels:
-            if _unreleased(label):
+            if stands:
                 found.append(label)
         return found
 
-    async def _told(self, label: _FakeLabel, step: int) -> None:
+    async def _told(self, label: FakeLabel, step: int) -> None:
         """And taken in: a poll reads the page, and the next one what came of it."""
         await self._release({"tracking_number": label.tracking_number, "step": step})
         for _ in range(2):
@@ -992,11 +959,11 @@ class ShipmentFlow(RuleBasedStateMachine):
             await self._catch_up()
 
     async def _never_arrives(
-        self, label: _FakeLabel, reason: UndeliveredReason, then: Confirmed
+        self, label: FakeLabel, reason: UndeliveredReason, then: Confirmed
     ) -> None:
-        script = SCRIPTS[_script(label.script)]
+        script = SCRIPTS[script_of(label)]
         turns_up = script[-1] == "delivered"
-        for step in _unreleased(label):
+        for step in unreleased(label):
             if not (turns_up and step == len(script) - 1):
                 await self._told(label, step)
         failed: Failing | None = None
@@ -1108,24 +1075,10 @@ class ShipmentFlow(RuleBasedStateMachine):
         return data.draw(strategies.sampled_from(changes))
 
     async def _correct(self, shipment_id: ShipmentId, change: Change) -> None:
-        async with await connect(TEST_URL) as conn, transaction(conn):
-            shipment = await read_shipment(conn, shipment_id)
-            assert shipment is not None
-            outcome = await preview_correction(conn, shipment, change, ACTOR, self.now)
-            assert isinstance(outcome, Outcome), (change, outcome)
-            corrected = await correct(
-                conn,
-                shipment_id,
-                change,
-                "the carrier called",
-                shown_as(outcome),
-                ACTOR,
-                self.now,
-                self.rng,
+        async with await connect(TEST_URL) as conn:
+            self.met |= await correct_as_shown(
+                conn, shipment_id, change, self.now, self.rng
             )
-            assert corrected == Corrected(outcome.number)
-            await check_outcome(conn, shipment_id, outcome)
-        self.met |= reached_by(change, outcome)
 
     async def _run_rule_again(self, misreading: Misreading, looked: bool) -> None:
         shipment_id = misreading.shipment_id
@@ -1282,35 +1235,6 @@ class ShipmentFlow(RuleBasedStateMachine):
     async def _redeliver(self) -> None:
         response = await self.control.post(f"{self.base}/events/redeliver", json={})
         assert response.status_code == 200, response.text
-
-    async def _labels_with_news(self) -> list[_FakeLabel]:
-        """Labels at the fake with steps not released yet, ours or not (an extra
-        label, one whose booking answer was lost, a cancelled one): but one parcel
-        goes by one label, so not while the carrier has it under another."""
-        async with self.worker.cursor(row_factory=class_row(_FakeLabel)) as cur:
-            await cur.execute(
-                """
-                SELECT c.tracking_number, c.script::text AS script,
-                       array(SELECT e.step FROM fake_vendor.carrier_track_event e
-                             WHERE e.tracking_number = c.tracking_number
-                             ORDER BY e.step) AS released
-                FROM fake_vendor.carrier_shipment c
-                WHERE c.account = 'acct'
-                  AND (c.state = 'cancelled' OR NOT EXISTS (
-                    SELECT 1 FROM fake_vendor.carrier_shipment other
-                    JOIN fake_vendor.carrier_track_event e
-                      ON e.tracking_number = other.tracking_number
-                    WHERE other.reference = c.reference AND other.state = 'live'
-                      AND other.tracking_number <> c.tracking_number))
-                ORDER BY c.tracking_number
-                """
-            )
-            labels = await cur.fetchall()
-        with_news: list[_FakeLabel] = []
-        for label in labels:
-            if _unreleased(label):
-                with_news.append(label)
-        return with_news
 
     async def _labels_not_ours(self, candidate: Candidate) -> list[str]:
         """Live labels the fake holds for the booking's shipment that no

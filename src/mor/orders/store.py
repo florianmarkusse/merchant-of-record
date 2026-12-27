@@ -87,12 +87,18 @@ async def read_order(
 
 
 async def lock_order(conn: Connection, order_id: OrderId) -> LockedOrder | None:
-    """The order under its row lock, for a step that adds to it."""
+    """The order under its row lock, for a step that adds to it.
+
+    `FOR NO KEY UPDATE`: a step that holds only a shipment may have its foreign keys
+    checked (PostgreSQL does at a second update of a row in one transaction), and would
+    wait here while a step with the order waits for the shipment. An order is never
+    deleted nor its id changed, and what names one (a shipment, a return, a refund, an
+    invoice) is inserted under this lock."""
     async with conn.cursor(row_factory=class_row(Order)) as cur:
         await cur.execute(
             f"""
             SELECT {_ORDER_COLUMNS}
-            FROM order_ WHERE id = %(order_id)s FOR UPDATE
+            FROM order_ WHERE id = %(order_id)s FOR NO KEY UPDATE
             """,
             {"order_id": order_id},
         )

@@ -34,7 +34,9 @@ async def paid_order(setup: Setup) -> OrderId:
 
 async def only_order(setup: Setup) -> OrderId:
     async with await connect(setup.url) as conn:
-        return OrderId(await one_value(conn, "SELECT id FROM order_", {}, uuid.UUID))
+        return OrderId(
+            await one_value(conn, "SELECT id FROM order_ ORDER BY id", {}, uuid.UUID)
+        )
 
 
 async def ask(

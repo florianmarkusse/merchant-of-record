@@ -87,12 +87,14 @@ goes_back, answer_due_at, closes_at, requested_at, rejected_because
 
 async def lock_return(conn: Connection, return_id: ReturnRequestId) -> LockedReturn:
     """Every caller holds an id a fact or a page named, and the order's lock where it
-    reads or changes what of the order is returned."""
+    reads or changes what of the order is returned. `FOR NO KEY UPDATE` for the reason
+    `mor.orders.store.lock_order` gives: a return is never deleted, and its lines, its
+    shipment and its refund are inserted under its order's lock."""
     row = await one_row(
         conn,
         f"""
         SELECT {_RETURN_COLUMNS}
-        FROM return_request WHERE id = %(return_id)s FOR UPDATE
+        FROM return_request WHERE id = %(return_id)s FOR NO KEY UPDATE
         """,
         {"return_id": return_id},
         _ReturnRow,

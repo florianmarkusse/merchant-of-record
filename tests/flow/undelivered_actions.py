@@ -53,7 +53,7 @@ async def undelivered_orders(conn: Connection) -> list[Failing]:
         conn,
         """
         SELECT id, tracking_number, tracking_status FROM shipment
-        WHERE booking_state = 'labelled'
+        WHERE booking_state = 'labelled' AND return_id IS NULL
           AND tracking_status IN ('lost', 'returned', 'destroyed')
         ORDER BY id
         """,
@@ -110,7 +110,8 @@ class _Standing:
 async def check_undelivered(conn: Connection) -> None:
     """In any snapshot. Each confirmed refund was of a parcel that had not arrived
     when it was made: the row locks order the two, so the numbers of their facts say
-    which came first. An order has one at most. The staff list names exactly the
+    which came first. An order has one at most. A return's parcel is not the order's.
+    The staff list names exactly the
     orders a person still has to decide, and those whose parcel turned up since."""
     confirmed = await fetch_all(
         conn,
@@ -121,7 +122,8 @@ async def check_undelivered(conn: Connection) -> None:
                 JOIN outbox o ON o.aggregate_id = s.id
                  AND o.message_type::text = 'shipment_' || m.milestone::text
                  AND (o.payload->>'number')::int = m.number
-                WHERE s.order_id = r.order_id AND o.seq < asked.seq
+                WHERE s.order_id = r.order_id AND s.return_id IS NULL
+                  AND o.seq < asked.seq
                 ORDER BY o.seq DESC, m.shipment_id, m.milestone, m.number LIMIT 1)
                  AS last_milestone
         FROM refund r
@@ -159,7 +161,8 @@ async def check_undelivered(conn: Connection) -> None:
                s.tracking_status = 'delivered' AND EXISTS (
                  SELECT 1 FROM refund r WHERE r.order_id = o.id
                    AND r.reason IN ('lost', 'undeliverable')) AS turned_up
-        FROM shipment s JOIN order_ o ON o.id = s.order_id ORDER BY s.id
+        FROM shipment s JOIN order_ o ON o.id = s.order_id
+        WHERE s.return_id IS NULL ORDER BY s.id
         """,
         {},
         _Standing,

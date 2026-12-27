@@ -318,11 +318,32 @@ class NotRetryable:
 
 
 async def _refunded_without(conn: Connection, return_id: ReturnRequestId) -> bool:
-    return await has_row(
+    """For the return, or its units since: none of them is owed."""
+    refunded = await has_row(
         conn,
         "SELECT 1 FROM refund WHERE return_id = %(return_id)s",
         {"return_id": return_id},
     )
+    if refunded:
+        return True
+    owed = await has_row(
+        conn,
+        """
+        SELECT 1
+        FROM return_request r
+        JOIN order_ o ON o.id = r.order_id
+        JOIN return_line l ON l.return_id = r.id
+        JOIN checkout_session_line sold
+          ON sold.session_id = o.session_id AND sold.line_no = l.line_no
+        WHERE r.id = %(return_id)s
+          AND sold.quantity > (
+            SELECT coalesce(sum(b.quantity), 0)
+            FROM refund_line b JOIN refund g ON g.id = b.refund_id
+            WHERE g.order_id = r.order_id AND b.line_no = l.line_no)
+        """,
+        {"return_id": return_id},
+    )
+    return not owed
 
 
 async def book_again(

@@ -552,6 +552,11 @@ async def end_polls(
     )
 
 
+@dataclass(frozen=True)
+class _ClosesAt:
+    closes_at: datetime | None
+
+
 async def return_window_days(conn: Connection, shipment: Shipment) -> int:
     """The return window of the quote the order was bought on: only a made
     quote, which has one, is ever ordered."""
@@ -564,6 +569,21 @@ async def return_window_days(conn: Connection, shipment: Shipment) -> int:
         {"order_id": shipment.order_id},
         int,
     )
+
+
+async def return_closes_at(
+    conn: Connection, return_id: ReturnRequestId
+) -> datetime | None:
+    """The last moment to send the return; none before its label is known. Read without
+    the return's lock, which goes before the shipment's: a step that sets a later one
+    schedules the close that goes with it."""
+    row = await one_row(
+        conn,
+        "SELECT closes_at FROM return_request WHERE id = %(return_id)s",
+        {"return_id": return_id},
+        _ClosesAt,
+    )
+    return row.closes_at
 
 
 async def insert_milestone(
@@ -841,7 +861,7 @@ async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary
     whatever its age: a cancelled one that travels all the same among them, and one
     that never reached its buyer until all they paid is given back. One that turned up
     after that is listed too, and waits on nobody. No label is booked for a return
-    whose buyer was refunded without it."""
+    whose buyer was refunded without it, for the return or for its units."""
     async with conn.cursor(row_factory=class_row(ShipmentSummary)) as cur:
         await cur.execute(
             """
@@ -872,7 +892,21 @@ async def recent_shipments(conn: Connection, limit: int) -> list[ShipmentSummary
                      s.sequence = 0 AND s.tracking_status = 'delivered'
                      AND r.confirmed AS turned_up,
                      s.booking_state IN ('label_failed', 'needs_person')
-                     AND EXISTS (SELECT 1 FROM refund g WHERE g.return_id = s.return_id)
+                     AND s.return_id IS NOT NULL
+                     AND (EXISTS (SELECT 1 FROM refund g
+                                  WHERE g.return_id = s.return_id)
+                          OR NOT EXISTS (
+                            SELECT 1
+                            FROM return_line l
+                            JOIN checkout_session_line sold
+                              ON sold.session_id = o.session_id
+                                 AND sold.line_no = l.line_no
+                            WHERE l.return_id = s.return_id
+                              AND sold.quantity > (
+                                SELECT coalesce(sum(b.quantity), 0)
+                                FROM refund_line b JOIN refund g ON g.id = b.refund_id
+                                WHERE g.order_id = s.order_id
+                                  AND b.line_no = l.line_no)))
                        AS refunded_without
             ) u
             CROSS JOIN LATERAL (

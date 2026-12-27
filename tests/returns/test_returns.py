@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 import pytest
+from messaging_kit.outcome import Applied, Done, Ran
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
 
@@ -11,7 +12,9 @@ from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection, connect
 from mor.ids import ReturnRequestId
 from mor.merchants.return_settings import KeepIt
+from mor.messaging.facts import ShipmentPollDueV1
 from mor.messaging.routing import ConsumerName
+from mor.messaging.worker import find_candidates, run_one
 from mor.refunds.records import RefundBearer, RefundReason
 from mor.refunds.requests import RefundMade
 from mor.returns.flow import refund_return
@@ -31,14 +34,34 @@ from mor.returns.requests import (
     reject_claim,
     reopen_return,
 )
+from mor.returns.review import recent_returns
+from mor.returns.store import lock_return
 from mor.shipments.cancelling import IsAReturn, ask_cancel, cancel_offered
+from mor.shipments.corrections import (
+    Corrected,
+    Outcome,
+    correct,
+    preview_correction,
+    shown_as,
+)
 from mor.shipments.flow import BookingRetried, NotRetryable, book_again
+from mor.shipments.polling import (
+    FetchCall,
+    complete_poll,
+    fetch_page,
+    prepare_poll,
+)
 from mor.shipments.records import (
     BookingState,
+    CarrierTarget,
+    Disregard,
     PollingState,
     ShipmentFailure,
     TrackingStatus,
 )
+from mor.shipments.store import recent_shipments, shipment_events
+from tests.flow.correction_actions import correct_as_shown
+from tests.helpers import ENV, KEYS
 from tests.payments.support import (
     FAT_SALE_KEYED,
     SG_ADDRESS,
@@ -250,6 +273,100 @@ def test_a_return_opened_again_closes_by_its_new_day(database_url: str) -> None:
     with_sold(database_url, depot(), body)
 
 
+def test_a_return_whose_scan_was_a_mistake_closes_after_its_last_day(
+    database_url: str,
+) -> None:
+    """The close came due while the scan stood, and nothing else would ask for it."""
+
+    async def body(setup: Setup, sold: Sold) -> None:
+        return_id = await asked(setup, sold)
+        closes_at = (await read_return(setup, return_id)).closes_at
+        assert closes_at is not None
+        parcel = await sent_parcel(setup, return_id)
+        setup.clock[0] = closes_at
+        told = await setup.wired.control.post(
+            f"{sold.carrier.base}/events/release",
+            json={"tracking_number": parcel.tracking_number},
+        )
+        assert told.status_code == 200, told.text
+        async with await connect(setup.url) as worker:
+            for consumer in (
+                ConsumerName.CARRIER_INBOX_DECODE,
+                ConsumerName.SHIPMENT_EVENT_APPLY,
+                ConsumerName.RETURN_CLOSE,
+            ):
+                for candidate in await find_candidates(worker, setup.clock[0], 50):
+                    if candidate.consumer == consumer:
+                        ran = await run_one(
+                            worker,
+                            setup.wired.http,
+                            ENV,
+                            KEYS,
+                            candidate,
+                            setup.clock[0],
+                            setup.rng,
+                        )
+                        assert isinstance(ran, Ran), ran
+        assert (await read_return(setup, return_id)).state == ReturnState.APPROVED
+        scanned = await sent_parcel(setup, return_id)
+        assert scanned.tracking_status != TrackingStatus.NONE
+        async with await connect(setup.url) as conn, transaction(conn):
+            (scan_seen,) = await shipment_events(conn, parcel.id)
+            change = Disregard(CarrierTarget(scan_seen.carrier_event_id))
+            shown = await preview_correction(
+                conn, scanned, change, STAFF, setup.clock[0]
+            )
+            assert isinstance(shown, Outcome), shown
+            done = await correct(
+                conn,
+                parcel.id,
+                change,
+                "another parcel's",
+                shown_as(shown),
+                STAFF,
+                setup.clock[0],
+                setup.rng,
+            )
+            assert isinstance(done, Corrected), done
+        await drain(setup)
+        assert (await read_return(setup, return_id)).state == ReturnState.CLOSED
+        assert await paid_back(setup) == []
+
+    with_sold(database_url, depot(), body)
+
+
+def test_a_correction_does_not_wait_for_a_step_that_holds_the_return(
+    database_url: str,
+) -> None:
+    """Such a step takes the parcel next: see the same test of an order
+    (`tests/shipments/test_corrections.py`)."""
+
+    async def body(setup: Setup, sold: Sold) -> None:
+        return_id = await asked(setup, sold)
+        parcel = await sent_parcel(setup, return_id)
+        await scan(setup, sold.carrier, parcel, whole=True)
+        for _ in range(4):
+            setup.clock[0] += 6 * HOUR
+            await drain(setup)
+        assert (await sent_parcel(setup, return_id)).polling_state == PollingState.OVER
+        now = setup.clock[0]
+        async with (
+            await connect(setup.url) as step_conn,
+            await connect(setup.url) as person,
+        ):
+            arrived = (await shipment_events(person, parcel.id))[-1]
+            change = Disregard(CarrierTarget(arrived.carrier_event_id))
+            await person.execute("SET lock_timeout = '5s'")
+            async with transaction(step_conn):
+                await lock_return(step_conn, return_id)
+                await correct_as_shown(person, parcel.id, change, now, setup.rng)
+        corrected = await sent_parcel(setup, return_id)
+        assert corrected.tracking_status != TrackingStatus.DELIVERED
+        assert corrected.polling_state == PollingState.POLLING
+
+    with_sold(database_url, depot(), body, mode=CarrierTrackingMode.POLL)
+
+
 def test_units_refunded_since_the_close_open_no_return_again(database_url: str) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         return_id = await asked(setup, sold, quantity=2)
@@ -259,6 +376,37 @@ def test_units_refunded_since_the_close_open_no_return_again(database_url: str) 
         assert await step(setup, reopen_return, return_id) == NotReopened("units_gone")
 
     with_sold(database_url, depot(), body)
+
+
+def test_a_return_opened_again_while_its_carrier_is_asked_is_asked_anew(
+    database_url: str,
+) -> None:
+    """The page asked for before is kept; the poll that follows is the new one's."""
+
+    async def body(setup: Setup, sold: Sold) -> None:
+        return_id = await asked(setup, sold)
+        setup.clock[0] += 31 * DAY
+        await drain(setup)
+        parcel = await sent_parcel(setup, return_id)
+        assert parcel.polling_state == PollingState.POLLING
+        wanted = ShipmentPollDueV1(shipment_id=parcel.id, number=parcel.poll_number)
+        now = setup.clock[0]
+        async with await connect(setup.url) as conn:
+            async with transaction(conn):
+                call = await prepare_poll(conn, wanted, now, setup.rng)
+            assert isinstance(call, FetchCall)
+            page = await fetch_page(setup.wired.http, ENV, call)
+            async with transaction(conn):
+                again = await reopen_return(conn, return_id, STAFF, now, setup.rng)
+            assert isinstance(again, ReturnReopened)
+            async with transaction(conn):
+                done = await complete_poll(conn, wanted, call, page, now, setup.rng)
+            assert done == Done(Applied())
+        after = await sent_parcel(setup, return_id)
+        assert after.polling_state == PollingState.POLLING
+        assert after.poll_number == parcel.poll_number + 1
+
+    with_sold(database_url, depot(), body, mode=CarrierTrackingMode.POLL)
 
 
 def test_a_carrier_that_is_polled_is_asked_until_the_return_arrives(
@@ -495,6 +643,28 @@ def test_the_buyers_wait_counts_from_the_claim(database_url: str) -> None:
 # --- no label -----------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _Waits:
+    """Whether it is on either staff list as one a person has to see to."""
+
+    on_returns: bool
+    on_labels: bool
+
+
+async def _waits(setup: Setup, return_id: ReturnRequestId) -> _Waits:
+    async with await connect(setup.url) as conn:
+        parcel = await sent_parcel(setup, return_id)
+        on_returns = False
+        for seen in await recent_returns(conn, setup.clock[0], 0):
+            on_returns = on_returns or seen.id == return_id
+        on_labels = False
+        for shipment in await recent_shipments(conn, 0):
+            on_labels = on_labels or (
+                shipment.id == parcel.id and shipment.waits_for_person
+            )
+    return _Waits(on_returns, on_labels)
+
+
 async def _book(
     setup: Setup, return_id: ReturnRequestId
 ) -> BookingRetried | NotRetryable:
@@ -533,6 +703,25 @@ def test_a_buyer_refunded_without_a_return_gets_no_label(database_url: str) -> N
         done = await step(setup, refund_without_return, return_id)
         assert isinstance(done, RefundMade), done
         assert await paid_back(setup) == [_back(return_id)]
+        again = await step(setup, refund_without_return, return_id)
+        assert again == NotRefundedWithout("refunded")
+        await carrier_is_back(setup)
+        assert await _book(setup, return_id) == NotRetryable("refunded_without")
+
+    with_sold(database_url, depot(), body)
+
+
+def test_a_return_without_a_label_waits_on_nobody_once_its_units_are_refunded(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup, sold: Sold) -> None:
+        await carrier_leaves(setup)
+        return_id = await asked(setup, sold)
+        assert await _waits(setup, return_id) == _Waits(on_returns=True, on_labels=True)
+        await made_refund(setup, sold.order_id, 2)
+        assert await _waits(setup, return_id) == _Waits(
+            on_returns=False, on_labels=False
+        )
         again = await step(setup, refund_without_return, return_id)
         assert again == NotRefundedWithout("refunded")
         await carrier_is_back(setup)

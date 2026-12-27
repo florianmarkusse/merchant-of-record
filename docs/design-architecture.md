@@ -136,6 +136,10 @@ Rules:
 - **One step locks one aggregate.** Anything that must happen to another
   aggregate goes there as a fact. So lock order cannot cycle, and a
   deadlock PostgreSQL reports is a bug to fix, not something to retry.
+  A foreign key locks too: PostgreSQL checks one when a row is inserted, and again when
+  a row is updated twice in one transaction, and takes the row it names. So the order
+  and the return, which steps lock before a shipment, are locked `FOR NO KEY UPDATE`,
+  which such a check does not wait for.
   The one planned exception is a payout run, which decides on a merchant's
   balance: it locks the `merchant` row first, then its own row, always in
   that order. A refund needs no such lock: we owe it whatever the balance

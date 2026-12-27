@@ -5,9 +5,7 @@ refund with its amount and entries (§3 to §5) in `mor.refunds`, its settlement
 in `mor.settlement.refund_lines`, the credit note (§6) in `mor.invoices`, cancelling
 before pickup (§7) in `mor.shipments.cancelling`, the refund of a parcel that never
 arrived in `mor.refunds.undelivered`, what carriers can return and what merchants choose
-(§8), and the API, pages and fuzzers of these (§9, §11). Returns (§8) are built in
-`mor.returns`, with their API and pages (§9); their fuzzers follow by the steps in
-`plan-refunds-disputes.md`.
+(§8), returns (§8) in `mor.returns`, and the API, pages and fuzzers of these (§9, §11).
 Disputes are in `design-disputes.md`.
 
 ## 1. What this covers
@@ -346,7 +344,8 @@ refund          gains return_id UNIQUE
   a credit above what it was charged, is left to a person.
 - **No label can be booked**: it is on the staff list, and a person books it again or
   refunds the buyer without a return. That is offered only where the booking failed or
-  waits on a person, and once refunded no label is booked.
+  waits on a person. Once the buyer is refunded, for the return or for its units
+  otherwise, no label is booked and it waits on nobody.
 - **When the buyer is refunded**: once the return is delivered, or 14 days after the
   request if the carrier has it by then, whichever is first; on a later pickup, at
   that pickup. A scheduled `return_refund_due` wakes the step; the lock decides.
@@ -358,7 +357,8 @@ refund          gains return_id UNIQUE
   merchant keeps its money, and the return no longer holds up its payout. The page names
   the last day beforehand, and afterwards tells the buyer to contact us. A person can
   open it again, for 30 more days. A scheduled `return_close_due` wakes the step; a
-  parcel already scanned is not closed. One scanned after the close refunds nothing by
+  parcel already scanned is not closed; where a person takes its only scan back after the
+  last day, the close is due again. One scanned after the close refunds nothing by
   itself: it is on the staff list, and a person decides.
 - **A return parcel the carrier loses or destroys** is refunded to the buyer all the
   same, as the carrier had it, and the merchant bears that as any withdrawal. What the
@@ -454,7 +454,7 @@ For refunds, cancelling, returns and parcels that never arrived:
   what §4 says; decoders take any bytes.
 - Flow machines and concurrent runs for refunds (built: `refund-flow` in
   `tests/flow/test_refund_flow_fuzz.py`, `refund-runs` in
-  `tests/concurrent/test_refund_runs.py`) and for returns.
+  `tests/concurrent/test_refund_runs.py`).
   After every action: refunds within the capture; `refund_payable` equals what
   buyers are still owed; one credit note per refund, no gap in the numbers. After
   draining: the fake paid each refund once; `psp_clearing` clears. Only a call that
@@ -472,6 +472,19 @@ For refunds, cancelling, returns and parcels that never arrived:
   as the parcel turns up. After every action: a parcel had not arrived when it was
   refunded as such, an order has one such refund, and the staff list names exactly those
   to decide and those that turned up since. After draining none is left to decide.
+- Returns have a machine and a concurrent run of their own (`return-flow` in
+  `tests/flow/test_return_flow_fuzz.py`, `return-runs` in
+  `tests/concurrent/test_return_runs.py`), which start from orders whose parcels left; what
+  they check is `tests/flow/return_checks.py`, the times written out again there. After
+  every action: no unit is in two open returns, or refunded and in one; a return is
+  refunded once, for no more than its units, by itself only after a scan and once it
+  arrived or 14 days passed, by a person only where it has no label; it closes after its
+  last day, unscanned; what is still to happen has a delivery that will do it; and the
+  staff lists name exactly the returns that wait on a person. Why a request is refused is
+  worked out beside the code. After draining: every return is refunded, rejected or
+  closed, and one the carrier has is not closed with money owed. A concurrent run starts
+  at a scene where two must not both win, such as a scan beside the close, or a label
+  booked again beside the refund without one: each is a milestone.
 - Races pinned: two refunds of one order; a cancel beside the booking and beside
   the pickup scan (`tests/shipments/test_cancelling.py`); a refund beside the parcel
   turning up, and two people confirming one (`tests/refunds/test_undelivered.py`);

@@ -7,7 +7,7 @@ events give; the milestones recorded are ones the status can have gone
 through, each sent once (`check_milestones`). After draining: the status is
 the one the released events give; every event the fake released
 for a kept label reached its shipment, but for those a polled carrier released
-once the polling was over; under pushes, every event of a label
+once the polling was over or stopped; under pushes, every event of a label
 no shipment kept (an extra label, cancelled) is kept unmatched; under
 polling, nothing is unmatched, as only our own labels are fetched.
 """
@@ -76,6 +76,7 @@ class _Tracked:
     tracking_status: TrackingStatus
     return_window_ends_at: datetime | None
     return_window_days: int
+    of_return: bool  # whose delivery opens no window
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -90,8 +91,8 @@ class _Recorded:
 async def check_statuses(conn: Connection) -> None:
     """Every shipment's status and return window are the ones its events in
     force give, the recorded ones as last read and as a person corrected them,
-    the window's length the one of its order's quote: two events applied at once
-    without the lock would each leave the other out."""
+    the window's length the one of its order's quote, and none for a return's: two
+    events applied at once without the lock would each leave the other out."""
     async with conn.cursor(row_factory=class_row(_Recorded)) as cur:
         await cur.execute(
             """
@@ -114,7 +115,7 @@ async def check_statuses(conn: Connection) -> None:
         await cur.execute(
             """
             SELECT s.id, s.tracking_status, s.return_window_ends_at,
-                   q.return_window_days
+                   q.return_window_days, s.return_id IS NOT NULL AS of_return
             FROM shipment s
             JOIN order_ o ON o.id = s.order_id
             JOIN quote q ON q.id = o.quote_id
@@ -140,7 +141,9 @@ async def check_statuses(conn: Connection) -> None:
             await shipment_corrections(conn, shipment.id),
         )
         assert shipment.tracking_status == derive_status(said), (shipment, said)
-        window_end = derive_return_window_end(said, shipment.return_window_days)
+        window_end = None
+        if not shipment.of_return:
+            window_end = derive_return_window_end(said, shipment.return_window_days)
         assert shipment.return_window_ends_at == window_end, (shipment, said)
 
 
@@ -310,7 +313,7 @@ class _ReleasedEvent:
     code: str
     occurred_at: datetime
     received_at: datetime | None  # none: never recorded
-    unasked: bool  # released when the polling was over: nobody asked for it
+    unasked: bool  # released when the polling had ended: nobody asked for it
 
 
 async def _check_released_statuses(
@@ -319,15 +322,18 @@ async def _check_released_statuses(
     """Every event the fake released for a kept label is recorded, and the
     shipment's status is the one the fake's own rows give. Only when each was
     received comes from us: it counts for one the carrier dated ahead. What the
-    carrier said once the polling was over changes no end of a journey, and after the
-    return window's close is nothing we act on."""
+    carrier said once the polling was over changes no end of a journey but one a person
+    stated, and after the return window's close is nothing we act on. Of a stopped one
+    it waits until a person has it polled again."""
     async with conn.cursor(row_factory=class_row(_ReleasedEvent)) as cur:
         await cur.execute(
             """
             SELECT s.id AS shipment_id, s.tracking_status, e.id AS carrier_event_id,
                    e.code, e.occurred_at, r.received_at,
-                   (s.polling_state = 'over'
+                   (s.polling_state IN ('over', 'stopped')
                      AND (s.tracking_status IN ('returned', 'destroyed')
+                          OR s.return_id IS NOT NULL
+                             AND s.tracking_status = 'delivered'
                           OR e.released_at >= (
                             SELECT max(d.handled_at) FROM outbox p
                             JOIN outbox_delivery d ON d.message_id = p.id
@@ -345,10 +351,12 @@ async def _check_released_statuses(
         released = await cur.fetchall()
     events: dict[ShipmentId, set[ShipmentEvent]] = {}
     not_followed: set[ShipmentId] = set()
+    corrected = await corrected_shipments(conn)
     for row in released:
         if row.received_at is None:
             assert row.unasked, f"never recorded: {row}"
-            if row.tracking_status not in JOURNEY_ENDED:
+            ended = row.tracking_status in JOURNEY_ENDED
+            if not ended or row.shipment_id in corrected:
                 not_followed.add(row.shipment_id)
         events.setdefault(row.shipment_id, set()).add(
             ShipmentEvent(
@@ -390,8 +398,10 @@ async def check_tracking_drained(
             FROM fake_vendor.carrier_track_event e
             JOIN shipment s ON s.tracking_number = e.tracking_number
             WHERE s.carrier_account_id = %(account_id)s
-              AND NOT (s.polling_state = 'over'
+              AND NOT (s.polling_state IN ('over', 'stopped')
                      AND (s.tracking_status IN ('returned', 'destroyed')
+                          OR s.return_id IS NOT NULL
+                             AND s.tracking_status = 'delivered'
                           OR e.released_at >= (
                             SELECT max(d.handled_at) FROM outbox p
                             JOIN outbox_delivery d ON d.message_id = p.id

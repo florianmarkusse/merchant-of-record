@@ -61,6 +61,7 @@ async def make_carrier(
     mode: CarrierTrackingMode,
     guard: DuplicateGuard = DuplicateGuard.VENDOR_CONSTRAINT,
     cancel_mode: CarrierCancelMode | None = None,
+    poll_interval: timedelta = timedelta(minutes=5),
 ) -> Carrier:
     """A carrier account in the mode asked for, its webhook subscribed at
     the fake as on the carrier's dashboard. `cancel_mode`: as that fake cancels,
@@ -81,6 +82,7 @@ async def make_carrier(
             book_guard=guard,
             cancel_mode=cancel_mode or carrier_cancel_mode(guard),
             tracking_mode=mode,
+            poll_interval=poll_interval,
             webhook_secret=CARRIER_SECRET,
         )
     match mode:

@@ -58,6 +58,8 @@ AHEAD = frozenset(
         "public.outbox_delivery.not_before",
         "public.payment_attempt.action_expires_at",
         "public.quote.valid_until",
+        "public.return_request.answer_due_at",
+        "public.return_request.closes_at",
         "public.shipment.return_window_ends_at",
         "public.shop_connection.access_ends_at",
     }

@@ -2,13 +2,14 @@
 The times are written out again here, never read from the code under test.
 
 After every action: a polled shipment has one poll due, the last of its
-numbers, each of which was used once; any other has none. The poll due comes no
+numbers, each of which was used once; any other has none. Only a return opened again
+is asked anew while a poll was due, which then does nothing. The poll due comes no
 later than its quiet time allows. A shipment whose polling is over is returned,
-or was polled at or after its return window's close; a stopped one was polled
-when its carrier had said nothing for 45 days, and so is over if its label is
-cancelled and was never scanned; either was polled since a person
-last corrected it. A shipment of a carrier that
-pushes is never polled, and a polling carrier's label is once its start ran.
+or a return that was delivered, or was polled at or after its return window's close;
+a stopped one was polled when its carrier had said nothing for 45 days, and so is
+over if it was never scanned and its label is cancelled or a return's; either was
+polled since a person last corrected it. A shipment of a carrier that pushes is never
+polled, and a polling carrier's label is once its start ran.
 """
 
 from dataclasses import dataclass
@@ -58,11 +59,14 @@ class _Followed:
     last_event_at: datetime | None
     corrected_at: datetime | None  # last
     cancelled: bool  # its label
+    of_return: bool
+    reopened_seq: int | None  # a return, last
 
 
 @dataclass(frozen=True, kw_only=True)
 class _Poll:
     shipment_id: ShipmentId
+    seq: int
     number: int
     created_at: datetime
     not_before: datetime
@@ -101,7 +105,11 @@ async def _followed(conn: Connection) -> list[_Followed]:
                 WHERE e.shipment_id = s.id) AS last_event_at,
                (SELECT max(c.created_at) FROM shipment_correction c
                 WHERE c.shipment_id = s.id) AS corrected_at,
-               s.booking_state = 'cancelled' AS cancelled
+               s.booking_state = 'cancelled' AS cancelled,
+               s.return_id IS NOT NULL AS of_return,
+               (SELECT max(o.seq) FROM outbox o
+                WHERE o.message_type = 'return_reopened'
+                  AND o.payload->>'return_id' = s.return_id::text) AS reopened_seq
         FROM shipment s
         JOIN carrier_account a ON a.id = s.carrier_account_id
         ORDER BY s.id, a.id
@@ -116,8 +124,9 @@ async def _polls(conn: Connection) -> dict[ShipmentId, list[_Poll]]:
     polls = await fetch_all(
         conn,
         """
-        SELECT o.aggregate_id AS shipment_id, (o.payload->>'number')::int AS number,
-               o.created_at, d.not_before, d.attempts, d.handled_at
+        SELECT o.aggregate_id AS shipment_id, o.seq,
+               (o.payload->>'number')::int AS number, o.created_at,
+               d.not_before, d.attempts, d.handled_at
         FROM outbox o
         JOIN outbox_delivery d ON d.message_id = o.id
         WHERE o.message_type = 'shipment_poll_due'
@@ -151,9 +160,25 @@ def _check_looked_since_corrected(shipment: _Followed, looked_at: datetime) -> N
         assert looked_at >= shipment.corrected_at, f"not asked again: {shipment}"
 
 
-def _silent_and_cancelled(shipment: _Followed) -> bool:
-    """Its silence is as it should be, so it is over and waits on nobody."""
-    return shipment.cancelled and shipment.tracking_status == TrackingStatus.NONE
+def _silent_and_unused(shipment: _Followed) -> bool:
+    """Its silence is as it should be, or no worry, so it is over and waits on
+    nobody."""
+    unused = shipment.cancelled or shipment.of_return
+    return unused and shipment.tracking_status == TrackingStatus.NONE
+
+
+def _arrived(shipment: _Followed) -> bool:
+    """A return's delivery opens no window to be watched."""
+    return shipment.of_return and shipment.tracking_status == TrackingStatus.DELIVERED
+
+
+def _superseded(shipment: _Followed, poll: _Poll) -> bool:
+    """Its return was opened again since it was scheduled. By the order they were
+    written in, under the shipment's lock: who opens it again may have waited for that
+    lock while the clock went on."""
+    if shipment.reopened_seq is None or poll.number == shipment.poll_number:
+        return False
+    return poll.seq < shipment.reopened_seq
 
 
 async def check_polling(conn: Connection) -> None:
@@ -165,10 +190,10 @@ async def check_polling(conn: Connection) -> None:
         looked_at: datetime | None = None
         for poll in scheduled:
             numbers.append(poll.number)
-            if poll.handled_at is None:
-                due.append(poll)
-            else:
+            if poll.handled_at is not None:
                 looked_at = poll.handled_at
+            elif not _superseded(shipment, poll):
+                due.append(poll)
         assert numbers == list(range(1, shipment.poll_number + 1)), (shipment, numbers)
         match shipment.polling_state:
             case PollingState.NOT_POLLED:
@@ -183,20 +208,22 @@ async def check_polling(conn: Connection) -> None:
                 assert due == [], (shipment, due)
                 assert looked_at is not None, shipment
                 _check_looked_since_corrected(shipment, looked_at)
-                if _silent_and_cancelled(shipment):
+                if _silent_and_unused(shipment):
                     quiet = looked_at - _last_news(shipment)
                     assert quiet >= timedelta(days=45), (shipment, looked_at)
                     continue
                 closes_at = shipment.return_window_ends_at
-                assert shipment.tracking_status in JOURNEY_ENDED or (
-                    closes_at is not None and closes_at <= looked_at
-                ), f"over too soon, at {looked_at}: {shipment}"
+                closed = closes_at is not None and closes_at <= looked_at
+                ended = shipment.tracking_status in JOURNEY_ENDED
+                assert ended or closed or _arrived(shipment), (
+                    f"over too soon, at {looked_at}: {shipment}"
+                )
             case PollingState.STOPPED:
                 assert due == [], (shipment, due)
                 assert looked_at is not None, shipment
                 _check_looked_since_corrected(shipment, looked_at)
                 assert shipment.return_window_ends_at is None, shipment
-                assert not _silent_and_cancelled(shipment), shipment
+                assert not _silent_and_unused(shipment), shipment
                 quiet = looked_at - _last_news(shipment)
                 assert quiet >= timedelta(days=45), (shipment, looked_at)
         assert shipment.tracking_mode == CarrierTrackingMode.POLL, shipment
@@ -260,6 +287,10 @@ async def polling_reached(conn: Connection) -> set[str]:
             case PollingState.OVER:
                 if shipment.tracking_status in JOURNEY_ENDED:
                     reached.add(f"polled until {shipment.tracking_status.value}")
+                elif _arrived(shipment):
+                    reached.add("polled until a return arrived")
+                elif _silent_and_unused(shipment):
+                    pass  # cancel_checks.py and return_checks.py name theirs
                 else:
                     reached.add("polled until the return window closed")
             case PollingState.STOPPED:

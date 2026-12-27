@@ -17,6 +17,7 @@ from mor.carriers.records import CarrierTrackingMode
 from mor.dates import parse_instant, utc_minute_text
 from mor.db.connect import Connection, connect
 from mor.ids import CarrierEventId, CorrectionNumber
+from mor.orders.store import lock_order
 from mor.public_ids import shipment_public_id
 from mor.shipments.corrections import (
     Corrected,
@@ -34,6 +35,7 @@ from mor.shipments.records import (
     TrackingStatus,
 )
 from mor.shipments.store import read_shipment
+from tests.flow.correction_actions import correct_as_shown
 from tests.helpers import count_rows
 from tests.payments.support import (
     ACTOR,
@@ -339,6 +341,37 @@ def test_a_stopped_parcel_stated_as_delivered_long_ago_is_polled_to_its_end(
         )
         await drain(setup)
         assert (await shipment_of_session(setup)).polling_state == PollingState.OVER
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+def test_a_correction_does_not_wait_for_a_step_that_holds_the_order(
+    database_url: str,
+) -> None:
+    """A step that changes both takes the order first, then the shipment, so one that
+    holds the shipment may never wait for the order. It did: the correction updates its
+    shipment twice, and PostgreSQL checks the foreign keys of a row version made in the
+    same transaction again, which locks the order."""
+
+    async def body(setup: Setup) -> None:
+        await make_carrier(setup, CarrierTrackingMode.POLL)
+        shipment = await labelled_shipment(setup)
+        for _ in range(60):
+            setup.clock[0] += timedelta(days=1)
+            await drain(setup)
+        now = setup.clock[0]
+        async with (
+            await connect(setup.url) as step,
+            await connect(setup.url) as person,
+        ):
+            await person.execute("SET lock_timeout = '5s'")
+            async with transaction(step):
+                assert await lock_order(step, shipment.order_id) is not None
+                change = State(KIND.DELIVERED, now)
+                await correct_as_shown(person, shipment.id, change, now, setup.rng)
+        corrected = await shipment_of_session(setup)
+        assert corrected.tracking_status == TrackingStatus.DELIVERED
+        assert corrected.polling_state == PollingState.POLLING
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 

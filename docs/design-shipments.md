@@ -379,7 +379,8 @@ when polling started:
 
 - `polling_state` is `not_polled`, `polling`, `over` or `stopped`. A shipment has
   one poll due at a time, the one that carries its `poll_number`; any other does
-  nothing, so a fact met again starts no second chain.
+  nothing, so a fact met again starts no second chain. A return opened again is asked
+  anew at once: the poll that was due, or whose page is on its way, schedules none.
 - The page just fetched is not applied yet when the next poll is scheduled. An
   event in it not recorded yet counts as news, so the next poll comes after the
   account's interval and decides with it. By the events, not the bytes: a
@@ -604,7 +605,8 @@ shipment. Ids are typed (`ShipmentId`, `CarrierRequestId`,
   quiet time allows, and any other has none; `over` and `stopped` are only
   reached for their reason. Hours to weeks pass in one action. After draining,
   46 more days without news end every polling. What the carrier released once the
-  polling was over is the only event that may never reach us. One rule walks a
+  polling was over or stopped is the only event that may never reach us, so an end a
+  person stated stands though the carrier then says otherwise. One rule walks a
   delivery withdrawn as its window closes, and one has a polled label's booking met
   again: alone, their steps hardly ever line up, and a planted second chain of
   polls went unseen for 65 runs.

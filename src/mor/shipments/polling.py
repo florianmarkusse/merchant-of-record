@@ -19,7 +19,8 @@ A person's correction starts it again from either end (mor.shipments.corrections
 and so does a return opened again (mor.returns.requests).
 
 A shipment has one poll due at a time, the one with its `poll_number`, so a
-fact met again starts no second chain. Time only starts a poll: whether there
+fact met again starts no second chain, nor does a return opened again while a poll
+was due or its page on the way. Time only starts a poll: whether there
 is another is decided under the shipment's lock, after a page was read. A
 fetch only reads at the carrier, so one repeated after a crash needs no
 request row and no guard: it stores the same bytes.
@@ -347,9 +348,10 @@ async def complete_poll(
             return Done(Applied())
         case ShipmentPollDueV1():
             pass
-    # Only this delivery ends or renumbers the poll it is, and the shipment's
-    # advisory lock keeps every other worker off it since `prepare`.
-    assert _due(shipment, wanted)
+    if not _due(shipment, wanted):
+        # Its return was opened again while the carrier answered: asked anew since, by a
+        # poll that schedules the next.
+        return Done(Applied())
     assert shipment.polling_since is not None  # `shipment`'s CHECK
     recorded = await shipment_events(conn, shipment.id)
     last_news_at = shipment.polling_since

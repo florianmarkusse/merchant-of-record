@@ -64,7 +64,7 @@ class ReturnSeen:
     owed: bool  # some of its units are not refunded, for whatever reason
     # What waits for a person:
     answer_overdue: bool  # a claim the merchant let pass
-    no_label: bool  # none could be booked, and its buyer is not refunded
+    no_label: bool  # none could be booked, with units still owed
     sent_after_close: bool  # with units still owed
 
 
@@ -126,7 +126,7 @@ CROSS JOIN LATERAL (
 ) u
 CROSS JOIN LATERAL (
   SELECT r.state = 'requested' AND r.answer_due_at <= %(now)s AS answer_overdue,
-         r.state = 'approved' AND f.id IS NULL
+         r.state = 'approved' AND f.id IS NULL AND u.owed
            AND coalesce(s.booking_state IN ('label_failed', 'needs_person'), false)
            AS no_label,
          r.state = 'closed' AND u.owed

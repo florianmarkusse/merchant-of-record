@@ -49,16 +49,14 @@ from datetime import timedelta
 import httpx2
 import psycopg
 from fuzz_check import parallel_run, postgresql_scheduler
-from hypothesis import Phase, given, settings, strategies
+from hypothesis import Phase, example, given, settings, strategies
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
-from psycopg.rows import class_row
 
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.checkout import addresses
 from mor.db.connect import Connection, connect
-from mor.dev_vendors.carrier import SCRIPTS, Script
 from mor.ids import (
     CarrierAccountId,
     CarrierCode,
@@ -139,6 +137,7 @@ from tests.flow.correction_actions import (
     turns,
     undoing,
 )
+from tests.flow.fake_labels import FakeLabel, live_labels, unreleased
 from tests.flow.label_checks import check_every_booking_ended, check_labels
 from tests.flow.payment_checks import (
     check_drained,
@@ -441,75 +440,23 @@ async def _make_accounts(
 # --- the driver's actions -------------------------------------------------------
 
 
-@dataclass(frozen=True, kw_only=True)
-class _FakeLabel:
-    """A label at the fake, with the steps it released."""
-
-    tracking_number: str
-    flavour: str
-    account: str
-    script: str
-    released: list[int]
-    ours: bool  # a shipment of ours keeps it
-
-
-def _unreleased(label: _FakeLabel) -> list[int]:
-    script: Script | None = None
-    for known in SCRIPTS:
-        if known == label.script:
-            script = known
-    assert script is not None, label
-    steps: list[int] = []
-    for step in range(len(SCRIPTS[script])):
-        if step not in label.released:
-            steps.append(step)
-    return steps
-
-
-async def _live_labels(conn: Connection) -> list[_FakeLabel]:
-    """Every label at the fake, ours or not (an extra label, one whose booking
-    answer was lost, a cancelled one): but one parcel goes by one label, so not
-    while the carrier has it under another."""
-    async with conn.cursor(row_factory=class_row(_FakeLabel)) as cur:
-        await cur.execute(
-            """
-            SELECT c.tracking_number, c.flavour::text AS flavour, c.account,
-                   c.script::text AS script,
-                   array(SELECT e.step FROM fake_vendor.carrier_track_event e
-                         WHERE e.tracking_number = c.tracking_number
-                         ORDER BY e.step) AS released,
-                   EXISTS (SELECT 1 FROM shipment s
-                           WHERE s.tracking_number = c.tracking_number) AS ours
-            FROM fake_vendor.carrier_shipment c
-            WHERE c.state = 'cancelled' OR NOT EXISTS (
-              SELECT 1 FROM fake_vendor.carrier_shipment other
-              JOIN fake_vendor.carrier_track_event e
-                ON e.tracking_number = other.tracking_number
-              WHERE other.reference = c.reference AND other.state = 'live'
-                AND other.tracking_number <> c.tracking_number)
-            ORDER BY c.tracking_number
-            """
-        )
-        return await cur.fetchall()
-
-
-def _account_of(state: _Shipments, label: _FakeLabel) -> _Account:
+def _account_of(state: _Shipments, label: FakeLabel) -> _Account:
     for account in state.accounts:
         if account.base.endswith(f"/{label.flavour}/{label.account}"):
             return account
     raise AssertionError(f"no account for {label}")
 
 
-async def _with_news(state: _Shipments, *, not_ours: bool) -> list[_FakeLabel]:
+async def _with_news(state: _Shipments, *, not_ours: bool) -> list[FakeLabel]:
     """The live labels with steps left; with `not_ours`, those no shipment of
     ours keeps, on accounts that push, and a few turns of waiting for one to be
     booked."""
     for _ in range(LABEL_LOOKS if not_ours else 1):
         async with await open_ours(state.run) as conn:
-            labels = await _live_labels(conn)
-        found: list[_FakeLabel] = []
+            labels = await live_labels(conn)
+        found: list[FakeLabel] = []
         for label in labels:
-            if not _unreleased(label):
+            if not unreleased(label):
                 continue
             pushes = _account_of(state, label).mode != CarrierTrackingMode.POLL
             if not not_ours or (pushes and not label.ours):
@@ -534,7 +481,7 @@ async def _the_carrier_releases_events(state: _Shipments) -> None:
     if not with_news:
         return
     label = state.rng.choice(with_news)
-    steps = _unreleased(label)
+    steps = unreleased(label)
     account = _account_of(state, label)
     body: dict[str, object] = {"tracking_number": label.tracking_number}
     how = state.rng.choice(("next", "next", "all", "later"))
@@ -643,7 +590,7 @@ async def _an_order_is_cancelled_after_a_scan(state: _Shipments) -> None:
     """The workers may take the scan in beside the request."""
     async with await open_ours(state.run) as conn:
         found = await silent_labels(conn)
-        labels = await _live_labels(conn)
+        labels = await live_labels(conn)
     if not found:
         return
     order = state.rng.choice(found)
@@ -684,10 +631,8 @@ async def _people_refund_the_undelivered(state: _Shipments) -> None:
     up meanwhile, or beside the refund."""
     async with await open_ours(state.run) as conn:
         for order in await undelivered_orders(conn):
-            for label in await _live_labels(conn):
-                if label.tracking_number == order.tracking_number and _unreleased(
-                    label
-                ):
+            for label in await live_labels(conn):
+                if label.tracking_number == order.tracking_number and unreleased(label):
                     response = await state.control.post(
                         f"{_account_of(state, label).base}/events/release",
                         json={"tracking_number": label.tracking_number, "all": True},
@@ -1109,6 +1054,7 @@ def test_shipments_run_concurrently_with_every_label_and_event_once(
         max_examples=examples(hypothesis_profile, 20),
         phases=[Phase.explicit, Phase.reuse, Phase.generate],
     )
+    @example(seed=176226)  # a silent parcel turns up as its last poll stops it
     @given(seed=strategies.integers(0, 2**32 - 1))
     def fuzz(seed: int) -> None:
         ended = asyncio.run(_one_run(seed))

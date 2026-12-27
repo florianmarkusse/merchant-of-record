@@ -18,6 +18,8 @@
 # - connecting-flow (26-Dec-2026, 450 alone): ~0.71 s/example (~47m at 4000, ~83m at 7000)
 # - catalog-flow (27-Dec-2026, 50 alone): ~1.8 s/example (~60m at 2000, ~75m at 2500; rarest 7%)
 # - shop-runs (27-Dec-2026, 8 side by side): ~3.8 s/run (~32m)
+# - return-flow (26-Dec-2026, 6 side by side): ~1.5 s/example (~75m at 3000, ~225m at 9000)
+# - return-runs (26-Dec-2026, 8 side by side): ~2.7 s/run (~23m)
 # - shipment-runs, settlement-runs (25-Dec-2026): ~4.3 s, ~3.5 s/run (~36m, ~29m)
 # - payment-runs, order-runs (25-Dec-2026): ~2.2 s, ~2.5 s/run (~18m, ~21m)
 # - probe-runs (25-Dec-2026): ~0.14 s/example (~7m)
@@ -135,6 +137,19 @@ name = "shop-runs"
 examples = 500
 guard_minutes = 60
 paths = ["tests/concurrent/test_shop_runs.py"]
+
+[[targets]]
+name = "return-flow"
+examples = 3000
+most_examples = 9000
+guard_minutes = 360
+paths = ["tests/flow/test_return_flow_fuzz.py"]
+
+[[targets]]
+name = "return-runs"
+examples = 500
+guard_minutes = 60
+paths = ["tests/concurrent/test_return_runs.py"]
 
 [[targets]]
 name = "shipment-runs"
@@ -271,3 +286,9 @@ name = "catalog-replay"
 examples = 100
 guard_minutes = 20
 paths = ["tests/flow/test_catalog_flow_fuzz.py"]
+
+[[replay_targets]]
+name = "return-replay"
+examples = 100
+guard_minutes = 20
+paths = ["tests/flow/test_return_flow_fuzz.py"]

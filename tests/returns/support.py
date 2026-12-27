@@ -233,10 +233,20 @@ async def paid_back(setup: Setup) -> list[PaidBack]:
 
 async def carrier_leaves(setup: Setup) -> None:
     """Our account with the carrier ends, so no return is booked with it."""
-    async with await connect(setup.url) as conn, transaction(conn):
-        await conn.execute("UPDATE carrier_account SET carrier = 'gone'")
+    await _our_carrier_is(setup, "gone")
 
 
 async def carrier_is_back(setup: Setup) -> None:
+    await _our_carrier_is(setup, "carrier")
+
+
+async def _our_carrier_is(setup: Setup, carrier: str) -> None:
     async with await connect(setup.url) as conn, transaction(conn):
-        await conn.execute("UPDATE carrier_account SET carrier = 'carrier'")
+        await conn.execute(
+            """
+            WITH ours AS (SELECT id FROM carrier_account ORDER BY id FOR UPDATE)
+            UPDATE carrier_account a SET carrier = %(carrier)s
+            FROM ours WHERE a.id = ours.id
+            """,
+            {"carrier": carrier},
+        )

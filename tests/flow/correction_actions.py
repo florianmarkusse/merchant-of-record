@@ -2,16 +2,25 @@
 Corrections): what there is to correct, and the preview and confirmation as the
 staff page makes them. A correction made has the outcome it was shown with."""
 
+import random
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all
 
 from mor.db.connect import Connection
 from mor.ids import ShipmentId
 from mor.shipments.correction_store import shipment_corrections
-from mor.shipments.corrections import Outcome, target_of
+from mor.shipments.corrections import (
+    Corrected,
+    Outcome,
+    correct,
+    preview_correction,
+    shown_as,
+    target_of,
+)
 from mor.shipments.records import (
     CarrierTarget,
     Change,
@@ -21,8 +30,9 @@ from mor.shipments.records import (
     StatedTarget,
     Target,
 )
-from mor.shipments.store import read_shipment, shipment_events
+from mor.shipments.store import lock_shipment, read_shipment, shipment_events
 from mor.shipments.tracking import events_in_force
+from tests.payments.support import ACTOR
 
 
 type HowCorrected = Literal["state", "turn", "undo"]
@@ -103,6 +113,34 @@ async def check_outcome(
     assert after is not None
     assert after.tracking_status == outcome.status, (after, outcome)
     assert after.return_window_ends_at == outcome.window_ends_at, (after, outcome)
+
+
+async def correct_as_shown(
+    conn: Connection,
+    shipment_id: ShipmentId,
+    change: Change,
+    now: datetime,
+    rng: random.Random,
+) -> set[str]:
+    """Shown and confirmed at once, under the shipment's lock, so that nothing changes
+    what is shown. What it reached."""
+    async with transaction(conn):
+        shipment = await lock_shipment(conn, shipment_id)
+        outcome = await preview_correction(conn, shipment, change, ACTOR, now)
+        assert isinstance(outcome, Outcome), (change, outcome)
+        corrected = await correct(
+            conn,
+            shipment_id,
+            change,
+            "the carrier called",
+            shown_as(outcome),
+            ACTOR,
+            now,
+            rng,
+        )
+        assert corrected == Corrected(outcome.number)
+        await check_outcome(conn, shipment_id, outcome)
+    return reached_by(change, outcome)
 
 
 def reached_by(change: Change, outcome: Outcome) -> set[str]:

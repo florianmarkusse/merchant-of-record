@@ -30,7 +30,7 @@ class LabelCount:
     live: int
     ours_live: int  # live labels with our tracking number: 0 or 1
     documents: int
-    refused: bool  # its buyer's address, by the carrier
+    refused: bool  # its receiver's address, by the carrier
 
 
 async def label_counts(
@@ -52,8 +52,11 @@ async def label_counts(
                      AS ours_live,
                    (SELECT count(*) FROM shipment_document d
                     WHERE d.shipment_id = s.id)::int AS documents,
-                   (SELECT a.line1 LIKE 'REFUSE%%' FROM checkout_address a
-                    WHERE a.id = s.receiver_address_id) AS refused
+                   coalesce(
+                     (SELECT a.line1 LIKE 'REFUSE%%' FROM checkout_address a
+                      WHERE a.id = s.receiver_address_id),
+                     (SELECT h.line1 LIKE 'REFUSE%%' FROM merchant_return_choice h
+                      WHERE h.id = s.receiver_choice_id)) AS refused
             FROM shipment s
             LEFT JOIN fake_vendor.carrier_shipment c ON c.reference = s.id::text
             WHERE s.carrier_account_id = %(account_id)s

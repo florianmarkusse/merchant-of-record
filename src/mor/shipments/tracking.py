@@ -28,6 +28,7 @@ from mor.ids import ActorId, CarrierEventId, CorrectionNumber
 from mor.messaging.facts import (
     CarrierEventReceivedV2,
     Fact,
+    ReturnCloseDueV1,
     ReturnSentV1,
     ShipmentDeliveredV1,
     ShipmentDeliveryWithdrawnV1,
@@ -64,6 +65,7 @@ from mor.shipments.records import (
 from mor.shipments.store import (
     insert_event,
     insert_milestone,
+    return_closes_at,
     return_window_days,
     set_tracking,
     shipment_events,
@@ -399,8 +401,7 @@ async def move_tracking(
     rng: random.Random,
 ) -> None:
     """The status and the return window as the events in force now give them,
-    and the milestones the status's change reaches, each with its fact. A return's
-    first scan is a fact of its own too."""
+    and the milestones the status's change reaches, each with its fact."""
     derived = derive(events)
     window_end = await window_end_of(conn, shipment, events)
     if (
@@ -415,15 +416,35 @@ async def move_tracking(
         )
         fact = _milestone_fact(shipment, milestone, number)
         await append_fact(conn, fact, actor, now, rng)
-    if (
-        isinstance(shipment.journey, OfReturn)
-        and shipment.tracking_status == TrackingStatus.NONE
-        and derived.status != TrackingStatus.NONE
-    ):
-        sent = ReturnSentV1(
-            return_id=shipment.journey.return_id, order_id=shipment.order_id
+    if isinstance(shipment.journey, OfReturn):
+        await _return_sent_or_not(
+            conn, shipment, shipment.journey, derived.status, actor, now, rng
         )
+
+
+async def _return_sent_or_not(
+    conn: Connection,
+    shipment: LockedShipment,
+    journey: OfReturn,
+    after: TrackingStatus,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """A return's first scan is a fact. One taken back leaves it unsent again: where its
+    last day is past, its close came due while the scan stood, and is due once more."""
+    was_sent = shipment.tracking_status != TrackingStatus.NONE
+    is_sent = after != TrackingStatus.NONE
+    if is_sent and not was_sent:
+        sent = ReturnSentV1(return_id=journey.return_id, order_id=shipment.order_id)
         await append_fact(conn, sent, actor, now, rng)
+    if was_sent and not is_sent:
+        closes_at = await return_closes_at(conn, journey.return_id)
+        if closes_at is not None and closes_at <= now:
+            due = ReturnCloseDueV1(
+                return_id=journey.return_id, order_id=shipment.order_id
+            )
+            await append_fact(conn, due, actor, now, rng)
 
 
 async def apply_event(
