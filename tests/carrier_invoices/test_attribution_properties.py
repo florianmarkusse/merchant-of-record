@@ -12,7 +12,7 @@ from hypothesis import given, strategies
 from mor.audit import Actor, ActorKind
 from mor.carrier_invoices.attribution import PassedOn, passed_on
 from mor.carrier_invoices.entries import decision_entry, reversal_entry
-from mor.ids import ActorId, CarrierCode, MerchantId, VarianceCaseId
+from mor.ids import ActorId, CarrierCode, MerchantId, OrderId, VarianceCaseId
 from mor.ledger.account import CarrierVariance, MerchantPayable
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -23,6 +23,7 @@ ACTOR = Actor(ActorKind.STAFF, ActorId("test"))
 CARRIER = CarrierCode("carrier")
 MERCHANT = MerchantId(uuid.UUID(int=1))
 CASE = VarianceCaseId(uuid.UUID(int=2))
+ORDER = OrderId(uuid.UUID(int=5))
 
 _currencies = strategies.sampled_from([Currency.SGD, Currency.VND, Currency.THB])
 _rates = strategies.fractions(Fraction(1, 10**5), 10**5, max_denominator=10**5)
@@ -60,10 +61,10 @@ def test_a_merchant_never_gets_back_more_than_it_was_charged(
         assert out == borne
 
     entry = decision_entry(
-        CASE, 1, passed, CARRIER, MERCHANT, ACTOR, NOW, random.Random(0)
+        CASE, 1, passed, CARRIER, ORDER, MERCHANT, ACTOR, NOW, random.Random(0)
     )
     undone = reversal_entry(
-        CASE, 1, passed, CARRIER, MERCHANT, ACTOR, NOW, random.Random(0)
+        CASE, 1, passed, CARRIER, ORDER, MERCHANT, ACTOR, NOW, random.Random(0)
     )
     assert len(entry.lines) == len(undone.lines)
     for made, reversed_line in zip(entry.lines, undone.lines, strict=True):

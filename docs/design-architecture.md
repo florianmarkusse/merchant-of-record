@@ -173,7 +173,7 @@ What time is still used for, and only for:
 |---|---|---|
 | Retry a failed call later | trigger | `not_before` on the delivery (§5) |
 | Poll tracking; fetch reports | trigger | a scheduled fact (`shipment_poll_due`) |
-| Quote validity, return window, payout delay | business fact | stored on the record, compared under the row lock; a scheduled fact (`payout_delay_passed`) starts the step |
+| Quote validity, return window | business fact | stored on the record, compared under the row lock; a scheduled fact starts the step |
 | HTTP client timeout | gives up waiting | the result is `OutcomeUnknown`, a value; it decides nothing |
 
 ## 5. Messaging and workers
@@ -704,21 +704,14 @@ label is a second shipment row through the same consumer and port. The refund is
 aggregate of its own, its amount and who bears it computed from the reason by pure
 functions. Disputes are in `design-disputes.md`.
 
-**Payout.** `shipment_delivered` schedules `payout_delay_passed`. That
-consumer locks the merchant, checks under the lock that the parcel is still
-delivered, that the delay has passed since its latest delivery, and that no
-return or dispute is open on the order, and moves the amount from pending
-to available with a ledger entry. A parcel delivered again after a
-withdrawal sends `shipment_delivered` again and so schedules a check of its
-own, unless the second delivery is heard of before the withdrawal: then the
-status never changes, no fact is sent, and only the return window moves
-(`design-shipments.md` §7). So a check that finds the delay not passed schedules
-the next one for when it will have. The delay is the order's return window, so
-that money is rarely paid out and then refunded. Payouts run once a month and take
-every order released by then whose money is in our bank, less a rolling reserve of 0
-to 10% set per merchant and held for 120 days (`merchant-contract.md`). The payout run
-locks the merchant, reads the balance from the ledger, and writes the
-payout and its entry in one transaction.
+**Payout** (`design-payouts.md`). Nothing is scheduled per order. Once a month a run per
+merchant asks, for each order, whether anything can still take its money back: the parcel's
+story is over and the return window closed, no return or dispute is open, and the buyer's
+money is in our bank. The orders where nothing can are paid together, less a rolling
+reserve of 0 to 10% set per merchant and held for 120 days (`merchant-contract.md`). The run
+locks the merchant, reads the balance from the ledger, and writes the payout and its entry
+in one transaction. A delivery withdrawn before the run keeps its order held; after it, what
+follows is a deduction like any other.
 
 **Only our margin is revenue.** The ledger has no account for gross sales: the
 goods' price is owed to the merchant from the capture on. Registration thresholds

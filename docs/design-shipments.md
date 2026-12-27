@@ -362,8 +362,8 @@ derived status (`milestones_reached`), never from an event alone:
   next delivery changes no status and reaches nothing.
 - A status that late events passed over is never reached: a delivery scan that
   comes after `returned` releases no money.
-- The facts may arrive in any order, so slice 9 also reads the status under the
-  shipment lock. A milestone is never removed.
+- The facts may arrive in any order, so a payout reads the status itself
+  (`design-payouts.md` §1). A milestone is never removed.
 
 **Polling** (`mor.shipments.polling`), of a labelled shipment on a `poll`
 account. How long it has had no news decides when it is polled next. News is an

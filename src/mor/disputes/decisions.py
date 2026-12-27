@@ -185,6 +185,7 @@ class _Share:
     currency per unit of the dispute's, by the quote's load."""
 
     borne: MerchantLoss
+    order_id: OrderId
     merchant_id: MerchantId
     rate: Fraction
     load_id: MarketLoadId
@@ -222,6 +223,7 @@ async def _merchants_share(
             terms.merchant_currency,
             rate,
         ),
+        order_id=terms.order_id,
         merchant_id=terms.merchant_id,
         rate=rate,
         load_id=terms.load_id,
@@ -319,6 +321,7 @@ async def decide_dispute(
             number,
             share.borne,
             dispute.psp_account_id,
+            share.order_id,
             share.merchant_id,
             "booked",
             now,

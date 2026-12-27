@@ -49,10 +49,10 @@ async def record_entry(
         """
         INSERT INTO journal_entry
           (id, idempotency_key, description, effective_at, recorded_at,
-           actor_kind, actor_id, line_count)
+           actor_kind, actor_id, order_id, line_count)
         VALUES
           (%(id)s, %(key)s, %(description)s, %(effective_at)s, %(recorded_at)s,
-           %(actor_kind)s, %(actor_id)s, %(line_count)s)
+           %(actor_kind)s, %(actor_id)s, %(order_id)s, %(line_count)s)
         ON CONFLICT (idempotency_key) DO NOTHING
         RETURNING id
         """,
@@ -64,6 +64,7 @@ async def record_entry(
             "recorded_at": entry.recorded_at,
             "actor_kind": entry.actor.kind.value,
             "actor_id": entry.actor.id,
+            "order_id": entry.order_id,
             "line_count": len(entry.lines),
         },
     )
@@ -101,7 +102,7 @@ async def _compare_with_recorded(
     conn: Connection, entry: JournalEntry
 ) -> AlreadyRecorded:
     """The entry recorded under this key must be this one: the same
-    description, moments, actor and lines (line numbers included). The
+    description, moments, actor, order and lines (line numbers included). The
     lines are compared in the database, both ways with `EXCEPT`."""
     line_nos: list[int] = []
     kinds: list[str] = []
@@ -137,6 +138,7 @@ async def _compare_with_recorded(
                AND e.effective_at = %(effective_at)s
                AND e.actor_kind = %(actor_kind)s::actor_kind
                AND e.actor_id = %(actor_id)s
+               AND e.order_id IS NOT DISTINCT FROM %(order_id)s::uuid
                AND NOT EXISTS (
                  SELECT line_no, account_kind, account_scope,
                         amount_minor, currency FROM given
@@ -160,6 +162,7 @@ async def _compare_with_recorded(
             "effective_at": entry.effective_at,
             "actor_kind": entry.actor.kind.value,
             "actor_id": entry.actor.id,
+            "order_id": entry.order_id,
             "line_nos": line_nos,
             "kinds": kinds,
             "scopes": scopes,

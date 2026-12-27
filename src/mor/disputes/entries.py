@@ -23,7 +23,14 @@ from fractions import Fraction
 from typing import Literal
 
 from mor.audit import Actor
-from mor.ids import DisputeId, JournalKey, MerchantId, PspAccountId, PspEventId
+from mor.ids import (
+    DisputeId,
+    JournalKey,
+    MerchantId,
+    OrderId,
+    PspAccountId,
+    PspEventId,
+)
 from mor.ledger.account import (
     Account,
     DisputeBorne,
@@ -166,6 +173,7 @@ def decision_entry(
     number: int,
     borne: MerchantLoss,
     psp_account_id: PspAccountId,
+    order_id: OrderId,
     merchant_id: MerchantId,
     direction: Direction,
     at: datetime,
@@ -199,4 +207,5 @@ def decision_entry(
         lines,
         now,
         rng,
+        order_id=order_id,
     )

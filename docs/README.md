@@ -46,8 +46,8 @@ lock, a deadlock, a webhook landing inside a worker's step.
 Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
 
-9. Payout release and payout runs against the fake rail
-   (`design-psp-integration.md` §7).
+9. Payout runs against the fake rail, being built by `plan-payouts.md`. Which orders
+   are safe to pay, and why the others are held, is built (`design-payouts.md`).
 10. The first real carrier module, once the quotes decide which
     (`plan-logistics-next.md`).
 
@@ -124,7 +124,7 @@ Slices of their own, placed when needed:
 
 - `design-test-setup.md`, `design-quote.md`, `design-markets-data.md`,
   `design-payments.md`, `design-shipments.md`, `design-carrier-invoices.md`,
-  `design-refunds.md`, `design-disputes.md`.
+  `design-refunds.md`, `design-disputes.md`, `design-payouts.md` (being built).
 
 **Input for slices not built yet**:
 

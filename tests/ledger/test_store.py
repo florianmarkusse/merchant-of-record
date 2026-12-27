@@ -15,12 +15,11 @@ from mor.ids import (
     CountryCode,
     JournalEntryId,
     JournalKey,
-    MerchantId,
     PspAccountId,
 )
 from mor.ledger.account import (
     Account,
-    MerchantPayable,
+    CarrierPayable,
     PspClearing,
     PspFeeCollected,
     RevenueMorMargin,
@@ -46,8 +45,8 @@ SYSTEM = Actor(ActorKind.SYSTEM, ActorId("test"))
 CLEARING = PspClearing(PspAccountId(uuid.UUID(int=1)))
 GST_SG = TaxPayable(CountryCode("SG"))
 SHIPPING = ShippingPayable(CarrierCode("fake_carrier"))
-MERCHANT_1 = MerchantPayable(MerchantId(uuid.UUID(int=2)))
-MERCHANT_2 = MerchantPayable(MerchantId(uuid.UUID(int=3)))
+CARRIER_1 = CarrierPayable(CarrierCode("carrier_1"))
+CARRIER_2 = CarrierPayable(CarrierCode("carrier_2"))
 PSP_FEE = PspFeeCollected()
 MARGIN = RevenueMorMargin()
 
@@ -57,10 +56,10 @@ def _sgd(amount_minor: int) -> Money:
 
 
 def _capture(
-    key: str, rng: random.Random, merchant_account: Account = MERCHANT_1
+    key: str, rng: random.Random, owed_to: Account = CARRIER_1
 ) -> JournalEntry:
-    """A synthetic SGD capture shaped like design-architecture.md §9: goods
-    SGD 100.00 to the merchant, fee and margin on top, shipping, 9% GST."""
+    """A synthetic SGD entry of many lines, shaped like a capture. SGD 100.00 is owed to
+    `owed_to`: not a merchant, as that needs an order (tests/payouts)."""
     return build_entry(
         idempotency_key=JournalKey(key),
         description="capture",
@@ -68,7 +67,7 @@ def _capture(
         actor=SYSTEM,
         lines=[
             debit(CLEARING, _sgd(13_386)),
-            credit(merchant_account, _sgd(10_000)),
+            credit(owed_to, _sgd(10_000)),
             credit(PSP_FEE, _sgd(340)),
             credit(MARGIN, _sgd(500)),
             credit(SHIPPING, _sgd(1_440)),
@@ -105,17 +104,17 @@ def test_recorded_entry_shows_in_each_accounts_balance(
 
     assert result == Recorded(entry.id)
     assert asyncio.run(_balance(database_url, CLEARING)) == _sgd(13_386)
-    assert asyncio.run(_balance(database_url, MERCHANT_1)) == _sgd(-10_000)
+    assert asyncio.run(_balance(database_url, CARRIER_1)) == _sgd(-10_000)
     assert asyncio.run(_balance(database_url, GST_SG)) == _sgd(-1_106)
 
 
-def test_scope_keeps_merchants_apart(database_url: str, rng: random.Random) -> None:
-    asyncio.run(_record_and_commit(database_url, _capture("c-1", rng, MERCHANT_1)))
-    asyncio.run(_record_and_commit(database_url, _capture("c-2", rng, MERCHANT_1)))
-    asyncio.run(_record_and_commit(database_url, _capture("c-3", rng, MERCHANT_2)))
+def test_scope_keeps_carriers_apart(database_url: str, rng: random.Random) -> None:
+    asyncio.run(_record_and_commit(database_url, _capture("c-1", rng, CARRIER_1)))
+    asyncio.run(_record_and_commit(database_url, _capture("c-2", rng, CARRIER_1)))
+    asyncio.run(_record_and_commit(database_url, _capture("c-3", rng, CARRIER_2)))
 
-    assert asyncio.run(_balance(database_url, MERCHANT_1)) == _sgd(-20_000)
-    assert asyncio.run(_balance(database_url, MERCHANT_2)) == _sgd(-10_000)
+    assert asyncio.run(_balance(database_url, CARRIER_1)) == _sgd(-20_000)
+    assert asyncio.run(_balance(database_url, CARRIER_2)) == _sgd(-10_000)
     assert asyncio.run(_balance(database_url, CLEARING)) == _sgd(3 * 13_386)
 
 
@@ -140,15 +139,13 @@ def test_same_entry_recorded_twice_counts_once(
 def test_same_key_for_different_content_is_a_bug(
     database_url: str, rng: random.Random
 ) -> None:
-    asyncio.run(
-        _record_and_commit(database_url, _capture("capture-1", rng, MERCHANT_1))
-    )
+    asyncio.run(_record_and_commit(database_url, _capture("capture-1", rng, CARRIER_1)))
 
     with pytest.raises(IdempotencyKeyReused):
         asyncio.run(
-            _record_and_commit(database_url, _capture("capture-1", rng, MERCHANT_2))
+            _record_and_commit(database_url, _capture("capture-1", rng, CARRIER_2))
         )
-    assert asyncio.run(_balance(database_url, MERCHANT_2)) == _sgd(0)
+    assert asyncio.run(_balance(database_url, CARRIER_2)) == _sgd(0)
 
 
 def test_same_key_from_two_connections_at_once_records_once(

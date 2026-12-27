@@ -34,6 +34,7 @@ from mor.ids import (
     CountryCode,
     JournalKey,
     MerchantId,
+    OrderId,
     PaymentAttemptId,
     PspAccountId,
 )
@@ -108,6 +109,7 @@ class _Balance:
 
 
 def capture_entry(
+    order_id: OrderId,
     attempt_id: PaymentAttemptId,
     quote: MadeQuote,
     option_no: int,
@@ -163,4 +165,5 @@ def capture_entry(
         entry_lines,
         now,
         rng,
+        order_id=order_id,
     )

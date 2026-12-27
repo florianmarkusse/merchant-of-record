@@ -389,6 +389,7 @@ async def request_refund(
             quote.currency,
             None if conversion is None else conversion.passed,
             OrderScope(
+                order_id=order.id,
                 psp_account_id=account.id,
                 merchant_id=order.merchant_id,
                 country=address.country,

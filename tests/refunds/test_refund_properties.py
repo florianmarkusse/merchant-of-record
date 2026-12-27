@@ -15,6 +15,7 @@ from mor.ids import (
     CarrierCode,
     CountryCode,
     MerchantId,
+    OrderId,
     PaymentAttemptId,
     PspAccountId,
     PspIdempotencyKey,
@@ -83,6 +84,7 @@ ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 MERCHANT = MerchantId(uuid.UUID(int=6))
 PSP = PspAccountId(uuid.UUID(int=8))
 SCOPE = OrderScope(
+    order_id=OrderId(uuid.UUID(int=5)),
     psp_account_id=PSP,
     merchant_id=MERCHANT,
     country=CountryCode("SG"),
@@ -305,6 +307,7 @@ def _check_entries(
     rng = random.Random(0)
     sums: dict[Account, dict[Currency, int]] = {}
     captured = capture_entry(
+        SCOPE.order_id,
         PaymentAttemptId(uuid.UUID(int=7)),
         quote,
         0,

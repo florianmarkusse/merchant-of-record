@@ -1,0 +1,222 @@
+"""The staff Payouts pages (docs/design-payouts.md §1, §2): what we owe each merchant,
+how much of it may be paid now, and per order why it is held.
+
+    GET  /staff/payouts                 every merchant
+    GET  /staff/payouts/{merchant_id}   one merchant's balance and its orders
+
+They only read. Mounted outside prod only until staff sign-in exists, as the other staff
+pages.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+
+from conventions_core.dates import nato_minute
+from html_builder import (
+    Child,
+    Html,
+    a,
+    div,
+    h1,
+    h2,
+    p,
+    table,
+    tbody,
+    td,
+    th,
+    thead,
+    tr,
+)
+from postgresql_kit.connection import Connect
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, Response
+
+from mor.db.connect import connect
+from mor.merchants.records import Merchant
+from mor.merchants.store import merchants, read_merchant
+from mor.money.amount import Money
+from mor.money.currency import Currency
+from mor.payouts.balance import (
+    CurrencyBalance,
+    MerchantBalance,
+    OrderOwed,
+    merchant_balance,
+)
+from mor.payouts.release import Held, HoldReason, Releasable
+from mor.public_ids import (
+    merchant_public_id,
+    order_public_id,
+    parse_merchant_id,
+    shipment_public_id,
+)
+from mor.web.staff_layout import money_text, staff_page
+
+
+PAGE = "/staff/payouts"
+ORDERS_SHOWN = 200
+
+
+@dataclass(frozen=True)
+class MerchantRow:
+    merchant: Merchant
+    balance: MerchantBalance
+
+
+def reason_text(reason: HoldReason) -> str:
+    match reason:
+        case "not_sent":
+            return "the carrier does not have the parcel yet"
+        case "on_its_way":
+            return "the parcel is on its way"
+        case "return_window_open":
+            return "the buyer can still return it"
+        case "delivery_still_checked":
+            return "the carrier is still asked whether the delivery stands"
+        case "cancelled_not_refunded":
+            return "cancelled, and the buyer is not refunded"
+        case "undelivered_not_refunded":
+            return "it never arrived, and the buyer is not refunded"
+        case "return_open":
+            return "a return is open"
+        case "dispute_open":
+            return "a dispute is open"
+        case "loss_undecided":
+            return "a dispute was lost, and nobody decided who bears it"
+        case "not_settled":
+            return "the PSP has not settled the payment"
+        case "not_in_bank":
+            return "the PSP's payout has not reached our bank"
+
+
+def _money(amount_minor: int, currency: Currency) -> str:
+    return money_text(Money(amount_minor, currency))
+
+
+def _amounts(balance: CurrencyBalance) -> list[Child]:
+    return [
+        td({"class": "num"}, _money(balance.owed_minor, balance.currency)),
+        td({"class": "num"}, _money(balance.held_minor, balance.currency)),
+        td({"class": "num"}, _money(balance.payable_minor, balance.currency)),
+    ]
+
+
+def _table(headings: Sequence[str], rows: Sequence[Child]) -> Html:
+    cells: list[Child] = []
+    for heading in headings:
+        cells.append(th({}, heading))
+    return div(
+        {"class": "scroll"},
+        table({"class": "grid"}, thead({}, tr({}, cells)), tbody({}, rows)),
+    )
+
+
+def render_merchants(shown: Sequence[MerchantRow]) -> Html:
+    rows: list[Child] = []
+    for row in shown:
+        for balance in row.balance.currencies:
+            href = f"{PAGE}/{merchant_public_id(row.merchant.id)}"
+            rows.append(
+                tr(
+                    {},
+                    td({}, a({"href": href}, row.merchant.display_name)),
+                    _amounts(balance),
+                )
+            )
+    listing: Child = p({"class": "muted"}, "We owe no merchant anything yet.")
+    if rows:
+        listing = _table(("Merchant", "Owed", "Held", "Payable now"), rows)
+    return staff_page(
+        "Payouts",
+        PAGE,
+        ("table_filter.js",),
+        h1({}, "Payouts"),
+        p(
+            {"class": "muted"},
+            "What we owe each merchant, per currency it prices in. Held is the money"
+            " of orders that are not safe to pay yet. A negative amount is what the"
+            " merchant owes us. Nothing is paid out yet.",
+        ),
+        listing,
+    )
+
+
+def _why(order: OrderOwed) -> Child:
+    match order.release:
+        case Releasable():
+            return "payable"
+        case Held(reasons=reasons):
+            texts: list[str] = []
+            for reason in reasons:
+                texts.append(reason_text(reason))
+            return "held: " + "; ".join(texts)
+
+
+def _order_row(order: OrderOwed) -> Html:
+    amounts: list[str] = []
+    for amount in order.owed:
+        amounts.append(money_text(amount))
+    name: Child = str(order_public_id(order.order_id))
+    if order.shipment_id is not None:
+        href = f"/staff/shipments/{shipment_public_id(order.shipment_id)}"
+        name = a({"href": href}, name)
+    return tr(
+        {},
+        td({}, name),
+        td({}, nato_minute(order.paid_at)),
+        td({"class": "num"}, ", ".join(amounts)),
+        td({}, _why(order)),
+    )
+
+
+def render_merchant(seller: Merchant, balance: MerchantBalance) -> Html:
+    totals: list[Child] = []
+    for each in balance.currencies:
+        totals.append(tr({}, td({}, each.currency.value), _amounts(each)))
+    rows: list[Child] = []
+    for order in balance.orders[:ORDERS_SHOWN]:
+        rows.append(_order_row(order))
+    orders: Child = p({"class": "muted"}, "No orders yet.")
+    summary: Child = None
+    if rows:
+        summary = _table(("Currency", "Owed", "Held", "Payable now"), totals)
+        orders = _table(("Order", "Paid", "Left for the merchant", "State"), rows)
+    left_out = len(balance.orders) - len(rows)
+    return staff_page(
+        seller.display_name,
+        PAGE,
+        ("table_filter.js",),
+        p({}, a({"href": PAGE}, "All merchants")),
+        h1({}, f"Payouts: {seller.display_name}"),
+        summary,
+        h2({}, "Orders"),
+        p({"class": "muted"}, f"{left_out} older orders are not shown.")
+        if left_out > 0
+        else None,
+        orders,
+    )
+
+
+async def merchants_page(
+    database_url: str, open_connection: Connect, now: datetime
+) -> Response:
+    shown: list[MerchantRow] = []
+    async with await connect(database_url, open_connection=open_connection) as conn:
+        for seller in await merchants(conn):
+            balance = await merchant_balance(conn, seller.id, now)
+            shown.append(MerchantRow(seller, balance))
+    return HTMLResponse(render_merchants(shown).markup)
+
+
+async def merchant_page(
+    request: Request, database_url: str, open_connection: Connect, now: datetime
+) -> Response:
+    merchant_id = parse_merchant_id(request.path_params["merchant_id"])
+    if merchant_id is None:
+        return Response("no such merchant", status_code=404)
+    async with await connect(database_url, open_connection=open_connection) as conn:
+        seller = await read_merchant(conn, merchant_id)
+        if seller is None:
+            return Response("no such merchant", status_code=404)
+        balance = await merchant_balance(conn, merchant_id, now)
+    return HTMLResponse(render_merchant(seller, balance).markup)

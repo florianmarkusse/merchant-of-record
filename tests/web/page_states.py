@@ -41,6 +41,7 @@ from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from mor.public_ids import (
     dispute_public_id,
+    merchant_public_id,
     product_public_id,
     refund_public_id,
     return_public_id,
@@ -289,6 +290,20 @@ async def _money_pages(setup: Setup) -> list[PageState]:
     )
     pages.append(
         await _open(setup, "/staff/bank", "an account", "In suspense", "/staff/bank")
+    )
+    pages.append(
+        await _open(
+            setup, "/staff/payouts", "a merchant", "Payable now", "/staff/payouts"
+        )
+    )
+    pages.append(
+        await _open(
+            setup,
+            "/staff/payouts/{merchant_id}",
+            "an order held",
+            "has not reached our bank",
+            f"/staff/payouts/{merchant_public_id(setup.shop.merchant_id)}",
+        )
     )
     pages.append(
         await _open(
@@ -1237,6 +1252,16 @@ async def page_states(setup: Setup) -> list[PageState]:
         ),
         await _open(
             setup, "/staff/returns", "none", "No returns yet", "/staff/returns"
+        ),
+        await _open(
+            setup, "/staff/payouts", "none", "We owe no merchant", "/staff/payouts"
+        ),
+        await _open(
+            setup,
+            "/staff/payouts/{merchant_id}",
+            "no orders",
+            "No orders yet.",
+            f"/staff/payouts/{merchant_public_id(setup.shop.merchant_id)}",
         ),
     ]
     pages.extend(await _product_pages(setup))

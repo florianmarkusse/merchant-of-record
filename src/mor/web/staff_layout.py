@@ -46,6 +46,7 @@ MENU = (
     ("/staff/disputes", "Disputes"),
     ("/staff/settlement", "Settlement"),
     ("/staff/bank", "Bank"),
+    ("/staff/payouts", "Payouts"),
     ("/staff/carrier-invoices", "Carrier invoices"),
 )
 

@@ -37,6 +37,7 @@ from mor.web import (
     staff_classifications,
     staff_disputes,
     staff_markets,
+    staff_payouts,
     staff_products,
     staff_refunds,
     staff_returns,
@@ -419,6 +420,12 @@ def make_app(
     async def staff_bank_note(request: Request) -> Response:
         return await staff_bank.note_on_entry(request, url, open_connection, clock())
 
+    async def staff_payout_merchants(request: Request) -> Response:
+        return await staff_payouts.merchants_page(url, open_connection, clock())
+
+    async def staff_payout_merchant(request: Request) -> Response:
+        return await staff_payouts.merchant_page(request, url, open_connection, clock())
+
     async def staff_carrier_invoices_page(request: Request) -> Response:
         return await staff_carrier_invoices.page(request, url, open_connection)
 
@@ -738,6 +745,12 @@ def make_app(
                     "/staff/shipments/{shipment_id}/poll",
                     staff_poll_again,
                     methods=["POST"],
+                ),
+                Route("/staff/payouts", staff_payout_merchants, methods=["GET"]),
+                Route(
+                    "/staff/payouts/{merchant_id}",
+                    staff_payout_merchant,
+                    methods=["GET"],
                 ),
                 Route("/staff/bank", staff_bank_accounts, methods=["GET"]),
                 Route("/staff/bank/{account_id}", staff_bank_account, methods=["GET"]),

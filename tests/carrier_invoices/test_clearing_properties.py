@@ -28,6 +28,7 @@ from mor.ids import (
     CarrierInvoiceNo,
     CountryCode,
     MerchantId,
+    OrderId,
     PaymentAttemptId,
     PspAccountId,
 )
@@ -64,6 +65,7 @@ def test_what_we_held_is_what_the_capture_booked(paid: PaidQuote) -> None:
     _add(
         captured,
         capture_entry(
+            OrderId(uuid.UUID(int=5)),
             PaymentAttemptId(uuid.UUID(int=7)),
             paid.quote,
             0,

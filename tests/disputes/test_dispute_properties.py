@@ -25,7 +25,14 @@ from mor.disputes.records import (
     state_after,
 )
 from mor.disputes.store import DisputeNews, taken_net
-from mor.ids import ActorId, DisputeId, MerchantId, PspAccountId, PspEventId
+from mor.ids import (
+    ActorId,
+    DisputeId,
+    MerchantId,
+    OrderId,
+    PspAccountId,
+    PspEventId,
+)
 from mor.ledger.entry import JournalEntry
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -38,6 +45,7 @@ ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 DISPUTE = DisputeId(uuid.UUID(int=1))
 ACCOUNT = PspAccountId(uuid.UUID(int=2))
 MERCHANT = MerchantId(uuid.UUID(int=3))
+ORDER = OrderId(uuid.UUID(int=5))
 KINDS = strategies.sampled_from(list(DisputeEventKind))
 AMOUNTS = strategies.integers(min_value=1, max_value=10**12)
 SMALL = strategies.integers(min_value=0, max_value=10**6)
@@ -152,10 +160,10 @@ def test_what_the_merchant_bears_balances(
         assert borne.merchant.amount_minor == lost + fee - conversion
     rng = random.Random(0)
     booked = decision_entry(
-        DISPUTE, 1, borne, ACCOUNT, MERCHANT, "booked", NOW, ACTOR, NOW, rng
+        DISPUTE, 1, borne, ACCOUNT, ORDER, MERCHANT, "booked", NOW, ACTOR, NOW, rng
     )
     undone = decision_entry(
-        DISPUTE, 1, borne, ACCOUNT, MERCHANT, "reversed", NOW, ACTOR, NOW, rng
+        DISPUTE, 1, borne, ACCOUNT, ORDER, MERCHANT, "reversed", NOW, ACTOR, NOW, rng
     )
     _balances(booked)
     _balances(undone)

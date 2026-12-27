@@ -56,6 +56,7 @@ from mor.ids import (
     CarrierInvoiceNo,
     JournalKey,
     MerchantId,
+    OrderId,
     ShipmentId,
     VarianceCaseId,
 )
@@ -285,6 +286,7 @@ def decision_entry(
     number: int,
     passed: PassedOn,
     carrier: CarrierCode,
+    order_id: OrderId,
     merchant_id: MerchantId,
     actor: Actor,
     now: datetime,
@@ -299,6 +301,7 @@ def decision_entry(
         _borne_by_merchant(passed, carrier, merchant_id),
         now,
         rng,
+        order_id=order_id,
     )
 
 
@@ -307,6 +310,7 @@ def reversal_entry(
     number: int,
     passed: PassedOn,
     carrier: CarrierCode,
+    order_id: OrderId,
     merchant_id: MerchantId,
     actor: Actor,
     now: datetime,
@@ -327,4 +331,5 @@ def reversal_entry(
         _borne_by_merchant(undone, carrier, merchant_id),
         now,
         rng,
+        order_id=order_id,
     )

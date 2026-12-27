@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from mor.audit import Actor
-from mor.ids import JournalEntryId, JournalKey, new_uuid7
-from mor.ledger.account import Account
+from mor.ids import JournalEntryId, JournalKey, OrderId, new_uuid7
+from mor.ledger.account import Account, MerchantPayable
 from mor.money.amount import Money
 from mor.money.currency import Currency
 
@@ -16,6 +16,15 @@ class UnbalancedEntry(Exception):
     it. The database refuses it too, at commit."""
 
     detail: str
+
+
+@dataclass(eq=False)
+class NoOrderNamed(Exception):
+    """An entry changes what we owe a merchant and does not say for which order: a
+    payout could not tell what of it to hold (docs/design-payouts.md §2). The database
+    refuses it too, at commit."""
+
+    idempotency_key: JournalKey
 
 
 @dataclass(frozen=True)
@@ -35,6 +44,7 @@ class JournalEntry:
     effective_at: datetime
     recorded_at: datetime
     actor: Actor
+    order_id: OrderId | None  # whose money it moves, where it is one order's
     lines: tuple[Line, ...]
 
 
@@ -63,10 +73,12 @@ def build_entry(
     lines: Sequence[Line],
     now: datetime,
     rng: random.Random,
+    *,
+    order_id: OrderId | None = None,
 ) -> JournalEntry:
     """A balanced entry: at least two lines, summing to zero per currency.
     `effective_at` is when the money moved (a capture's time); `now` is when
-    we record it."""
+    we record it. A line on a merchant's balance needs `order_id`."""
     _require_utc("effective_at", effective_at)
     _require_utc("now", now)
     if len(lines) < 2:
@@ -75,6 +87,8 @@ def build_entry(
     for line in lines:
         if line.amount.amount_minor == 0:
             raise UnbalancedEntry(f"{idempotency_key}: zero line on {line.account}")
+        if isinstance(line.account, MerchantPayable) and order_id is None:
+            raise NoOrderNamed(idempotency_key)
         currency = line.amount.currency
         totals[currency] = totals.get(currency, 0) + line.amount.amount_minor
     for currency, total in totals.items():
@@ -87,5 +101,6 @@ def build_entry(
         effective_at=effective_at,
         recorded_at=now,
         actor=actor,
+        order_id=order_id,
         lines=tuple(lines),
     )

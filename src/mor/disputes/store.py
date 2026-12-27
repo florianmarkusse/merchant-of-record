@@ -5,7 +5,6 @@ made, changed and decided on under its attempt's lock, which asking a refund tak
 """
 
 import random
-import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -20,6 +19,7 @@ from mor.disputes.records import DisputeBearer, is_lost, is_open
 from mor.ids import (
     DisputeId,
     MerchantId,
+    OrderId,
     PaymentAttemptId,
     PspAccountId,
     PspDisputeId,
@@ -239,15 +239,19 @@ def booked_loss(decision: DisputeDecision, currency: Currency) -> MerchantLoss |
             )
 
 
-async def dispute_merchant(conn: Connection, dispute: Dispute) -> MerchantId:
-    """Of its payment's order, which a decision against the merchant needs."""
-    return MerchantId(
-        await one_value(
-            conn,
-            "SELECT merchant_id FROM order_ WHERE attempt_id = %(attempt)s",
-            {"attempt": dispute.attempt_id},
-            uuid.UUID,
-        )
+@dataclass(frozen=True)
+class DisputedOrder:
+    id: OrderId
+    merchant_id: MerchantId
+
+
+async def disputed_order(conn: Connection, dispute: Dispute) -> DisputedOrder:
+    """Its payment's order, which a decision against the merchant needs."""
+    return await one_row(
+        conn,
+        "SELECT id, merchant_id FROM order_ WHERE attempt_id = %(attempt)s",
+        {"attempt": dispute.attempt_id},
+        DisputedOrder,
     )
 
 
@@ -266,6 +270,7 @@ async def undo_decision(
     borne = booked_loss(decision, dispute.currency)
     if borne is None:
         return
+    order = await disputed_order(conn, dispute)
     await record_entry(
         conn,
         decision_entry(
@@ -273,7 +278,8 @@ async def undo_decision(
             decision.number,
             borne,
             dispute.psp_account_id,
-            await dispute_merchant(conn, dispute),
+            order.id,
+            order.merchant_id,
             "reversed",
             at,
             actor,

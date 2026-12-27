@@ -103,8 +103,9 @@ def passed_on(borne: Money, before: Passed, rate: Fraction) -> Passed:
 
 @dataclass(frozen=True, kw_only=True)
 class OrderScope:
-    """Whose accounts the order's capture was booked on."""
+    """The order, and whose accounts its capture was booked on."""
 
+    order_id: OrderId
     psp_account_id: PspAccountId
     merchant_id: MerchantId
     country: CountryCode
@@ -183,6 +184,7 @@ def request_entry(
         lines,
         now,
         rng,
+        order_id=scope.order_id,
     )
 
 
@@ -237,6 +239,7 @@ def released_entry(
         lines,
         now,
         rng,
+        order_id=order_id,
     )
 
 

@@ -17,6 +17,7 @@ from mor.ids import (
     CarrierCode,
     CountryCode,
     MerchantId,
+    OrderId,
     PaymentAttemptId,
     PspAccountId,
     PspDisputeId,
@@ -99,6 +100,7 @@ def test_the_capture_entry_balances_and_pays_the_merchant_exactly(
     lines = paid.lines
     merchant_id = MerchantId(uuid.UUID(int=6))
     entry = capture_entry(
+        OrderId(uuid.UUID(int=5)),
         PaymentAttemptId(uuid.UUID(int=7)),
         quote,
         0,
