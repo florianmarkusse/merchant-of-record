@@ -63,6 +63,7 @@ class ConsumerName(StrEnum):
     PSP_DISPUTE_POLL = "psp_dispute_poll"
     DISPUTE_EVENT_APPLY = "dispute_event_apply"
     DISPUTE_REFUNDS_RESUME = "dispute_refunds_resume"
+    PSP_DISPUTE_ANSWER = "psp_dispute_answer"
 
 
 # The two kinds, as types: the worker hands `handle` only a local consumer
@@ -123,6 +124,7 @@ type EffectConsumer = Literal[
     ConsumerName.PSP_REFUND_POLL,
     ConsumerName.PSP_DISPUTE_LIST,
     ConsumerName.PSP_DISPUTE_POLL,
+    ConsumerName.PSP_DISPUTE_ANSWER,
     ConsumerName.SHOP_ACCESS_RENEW,
     ConsumerName.SHOP_PRODUCT_READ,
     ConsumerName.CATALOG_PAGE_READ,
@@ -245,6 +247,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.SETTLEMENT_LINE_BOOK,)
         case MessageType.DISPUTE_ENDED:
             return (ConsumerName.DISPUTE_REFUNDS_RESUME,)
+        case MessageType.DISPUTE_ANSWER_DECIDED:
+            return (ConsumerName.PSP_DISPUTE_ANSWER,)
         case MessageType.PSP_SETTLEMENT_DUE:
             return (ConsumerName.PSP_SETTLEMENT_FETCH,)
         # A line and its payout arrive in any order; each runs the payout's
@@ -441,6 +445,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.PSP_REFUND_POLL
             | ConsumerName.PSP_DISPUTE_LIST
             | ConsumerName.PSP_DISPUTE_POLL
+            | ConsumerName.PSP_DISPUTE_ANSWER
             | ConsumerName.SHOP_ACCESS_RENEW
             | ConsumerName.SHOP_PRODUCT_READ
             | ConsumerName.CATALOG_PAGE_READ

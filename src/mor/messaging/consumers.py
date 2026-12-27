@@ -22,6 +22,7 @@ import mor.carrier_invoices.inbound
 import mor.carrier_invoices.matching
 import mor.carriers.prices
 import mor.checkout.flow
+import mor.disputes.answering
 import mor.disputes.inbound
 import mor.disputes.polling
 import mor.disputes.resuming
@@ -65,6 +66,7 @@ from mor.messaging.facts import (
     CatalogPageDueV1,
     CatalogRunDueV1,
     CheckoutSessionExpiryDueV1,
+    DisputeAnswerDecidedV1,
     DisputeEndedV1,
     DisputeEventReceivedV1,
     DisputeEventsWantedV1,
@@ -321,6 +323,14 @@ async def run_effect(
                 prepare=mor.disputes.polling.prepare_poll,
                 call=mor.disputes.polling.fetch_page,
                 complete=mor.disputes.polling.complete_poll,
+            )
+        case ConsumerName.PSP_DISPUTE_ANSWER:
+            return await run_steps(
+                run,
+                expect(fact, DisputeAnswerDecidedV1),
+                prepare=mor.disputes.answering.prepare_answer,
+                call=mor.disputes.answering.send_answer,
+                complete=mor.disputes.answering.complete_answer,
             )
         case ConsumerName.SHOP_ACCESS_RENEW:
             if not isinstance(fact, ShopAccessDueV1 | ShopAccessDoubtedV1):

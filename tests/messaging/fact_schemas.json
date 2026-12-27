@@ -407,6 +407,30 @@
     },
     "$ref": "#/$defs/CreditNoteIssuedV1"
   },
+  "dispute_answer_decided/v1": {
+    "$defs": {
+      "DisputeAnswerDecidedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "dispute_answer_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "dispute_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dispute_id",
+          "dispute_answer_id"
+        ],
+        "title": "DisputeAnswerDecidedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/DisputeAnswerDecidedV1"
+  },
   "dispute_ended/v1": {
     "$defs": {
       "DisputeEndedV1": {

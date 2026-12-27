@@ -44,7 +44,7 @@ named behind each term; a decision that changes one of them changes this page to
 | 42 | A return parcel the carrier loses or destroys is still refunded, and the merchant bears it as in 9; 12 is only for the parcel to the buyer. What the carrier pays us for it goes to the merchant | `design-refunds.md` §8 |
 | 40 | An order from the international storefront that the merchant turns out not to have in stock is refunded in full. The merchant is not paid for it, and we bear the fees. The merchant chooses whether we refund at once or ask it first; after 2 days without an answer we refund | `design-storefront.md` §7 |
 
-**Disputes with the buyer's bank** (not built)
+**Disputes with the buyer's bank**
 
 | # | Term | From |
 |---|---|---|

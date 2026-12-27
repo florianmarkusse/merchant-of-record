@@ -33,6 +33,7 @@ from mor.ids import (
     CheckoutAddressId,
     CheckoutSessionId,
     CreditNoteId,
+    DisputeAnswerId,
     DisputeId,
     DutyLookupId,
     InvoiceId,
@@ -198,6 +199,7 @@ class MessageType(StrEnum):
     DISPUTE_OPENED = "dispute_opened"
     DISPUTE_FUNDS_MOVED = "dispute_funds_moved"
     DISPUTE_ENDED = "dispute_ended"
+    DISPUTE_ANSWER_DECIDED = "dispute_answer_decided"
 
 
 type AggregateId = (
@@ -1150,6 +1152,16 @@ class DisputeEndedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     payment_attempt_id: PaymentAttemptId
 
 
+class DisputeAnswerDecidedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A person decided how we answer a dispute: with evidence, or by accepting it."""
+
+    message_type: ClassVar[MessageType] = MessageType.DISPUTE_ANSWER_DECIDED
+    schema_version: ClassVar[int] = 1
+
+    dispute_id: DisputeId
+    dispute_answer_id: DisputeAnswerId
+
+
 class ReturnRequestedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """A buyer wants to send goods back (docs/design-refunds.md §8)."""
 
@@ -1412,6 +1424,7 @@ type Fact = (
     | DisputeOpenedV1
     | DisputeFundsMovedV1
     | DisputeEndedV1
+    | DisputeAnswerDecidedV1
     | ReturnRequestedV1
     | ReturnApprovedV1
     | ReturnRejectedV1
@@ -1509,6 +1522,7 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | DisputeOpenedV1(dispute_id=dispute_id)
             | DisputeFundsMovedV1(dispute_id=dispute_id)
             | DisputeEndedV1(dispute_id=dispute_id)
+            | DisputeAnswerDecidedV1(dispute_id=dispute_id)
         ):
             return Aggregate(AggregateType.DISPUTE, dispute_id)
         case (
@@ -1770,6 +1784,8 @@ def decode(
             decoded = decode_payload(payload, DisputeFundsMovedV1)
         case MessageType.DISPUTE_ENDED:
             decoded = decode_payload(payload, DisputeEndedV1)
+        case MessageType.DISPUTE_ANSWER_DECIDED:
+            decoded = decode_payload(payload, DisputeAnswerDecidedV1)
         case MessageType.CREDIT_NOTE_ISSUED:
             decoded = decode_payload(payload, CreditNoteIssuedV1)
         case MessageType.RETURN_REQUESTED:

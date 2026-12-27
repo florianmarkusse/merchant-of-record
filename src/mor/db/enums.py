@@ -39,7 +39,7 @@ from mor.carriers.records import (
 )
 from mor.catalog.records import ProductState, SuggestionSource
 from mor.checkout.records import AfterPayment, QuoteState, SessionState
-from mor.disputes.records import DisputeBearer, DisputeCause
+from mor.disputes.records import DisputeAnswerOutcome, DisputeBearer, DisputeCause
 from mor.duties.port import DutyProvider
 from mor.duties.records import LookupState
 from mor.invoices.records import InvoiceSection
@@ -173,6 +173,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("carrier_provider", CarrierProvider),
     DatabaseEnum("carrier_tracking_mode", CarrierTrackingMode),
     DatabaseEnum("currency", Currency),
+    DatabaseEnum("dispute_answer_outcome", DisputeAnswerOutcome),
     DatabaseEnum("dispute_bearer", DisputeBearer),
     DatabaseEnum("dispute_cause", DisputeCause),
     DatabaseEnum("dispute_event_kind", DisputeEventKind),

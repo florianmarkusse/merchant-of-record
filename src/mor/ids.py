@@ -91,6 +91,7 @@ RefundRequestId = NewType("RefundRequestId", uuid.UUID)
 InvoiceId = NewType("InvoiceId", uuid.UUID)
 CreditNoteId = NewType("CreditNoteId", uuid.UUID)
 DisputeId = NewType("DisputeId", uuid.UUID)
+DisputeAnswerId = NewType("DisputeAnswerId", uuid.UUID)
 
 # Goods sent back
 ReturnRequestId = NewType("ReturnRequestId", uuid.UUID)
@@ -156,6 +157,7 @@ PublicOrderId = NewType("PublicOrderId", str)  # `ord_…`
 PublicShipmentId = NewType("PublicShipmentId", str)  # `shp_…`
 PublicRefundId = NewType("PublicRefundId", str)  # `ref_…`
 PublicReturnId = NewType("PublicReturnId", str)  # `ret_…`
+PublicDisputeId = NewType("PublicDisputeId", str)  # `dsp_…`
 
 # A shop platform's names for a shop, its people and its webhooks
 ShopDomain = NewType("ShopDomain", str)  # a shop's permanent address there

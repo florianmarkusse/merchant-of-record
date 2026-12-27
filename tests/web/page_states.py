@@ -13,6 +13,7 @@ import httpx2
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
 
+import tests.disputes.support
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
@@ -26,6 +27,7 @@ from mor.checkout.sessions import create_session
 from mor.dates import utc_minute_text
 from mor.db.connect import connect
 from mor.dev_vendors.carrier_invoices import invoice_file
+from mor.disputes.answers import StatementAdded, add_statement
 from mor.ids import CarrierEventId, CarrierInvoiceId, HsCode, VarianceCaseId
 from mor.markets.store import load_market
 from mor.merchants.classifications import classify
@@ -36,6 +38,7 @@ from mor.orders.store import order_by_session
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from mor.public_ids import (
+    dispute_public_id,
     product_public_id,
     refund_public_id,
     return_public_id,
@@ -56,6 +59,7 @@ from mor.shipments.store import lock_shipment
 from tests.bank.support import book_at_bank, look_again, open_bank
 from tests.carrier_invoices.support import fake_charge, fake_invoice, fake_line
 from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, shown_on
+from tests.disputes.support import dispute, our_dispute
 from tests.helpers import VENDOR_TIMEOUT
 from tests.payments.support import (
     ACTOR,
@@ -764,6 +768,62 @@ async def _refund_pages(setup: Setup) -> list[PageState]:
     return pages
 
 
+async def _dispute_pages(setup: Setup) -> list[PageState]:
+    """An order of its own, disputed: to answer, answered and lost, with what its
+    merchant says, then decided on."""
+    route = "/staff/disputes/{dispute_id}"
+    pages = [
+        await _open(
+            setup, "/staff/disputes", "none", "No disputes yet.", "/staff/disputes"
+        )
+    ]
+    asking = await _new_session(setup, HsCode("610910"))
+    assert (await _send_address(asking, SG_ADDRESS)).status_code == 303
+    await drain(asking)
+    disputed = replace(asking, option="live:exp")
+    await approve_at_the_psp(disputed)
+    await drain(disputed)
+    paid = (await attempts_of(disputed))[-1].amount.amount_minor
+    theirs = await dispute(disputed, paid)
+    await drain(disputed)
+    dispute_id = (await our_dispute(disputed, theirs)).id
+    address = f"/staff/disputes/{dispute_public_id(dispute_id)}"
+    async with await connect(setup.url) as conn, transaction(conn):
+        told = await add_statement(
+            conn, dispute_id, "They wrote that it fits.", ACTOR, setup.clock[0]
+        )
+        assert isinstance(told, StatementAdded)
+    pages.append(
+        await _open(
+            setup, route, "to answer, after a note", "for good", f"{address}?note=done"
+        )
+    )
+    pages.append(
+        await _open(
+            setup, "/staff/disputes", "one to answer", "answer it", "/staff/disputes"
+        )
+    )
+    pages.append(await _open(setup, "/_fake/", "a dispute", "lost: ", "/_fake/"))
+    sent = await setup.wired.control.post(
+        f"http://mor{address}/evidence",
+        data={"number": "1", "explanation": "It was delivered.\nThey signed."},
+        headers=SAME_SITE,
+    )
+    assert sent.status_code == 303, sent.text
+    await drain(disputed)
+    pages.append(await _open(setup, route, "answered", "It was answered", address))
+    await tests.disputes.support.bank(disputed, theirs, "lost")
+    pages.append(await _open(setup, route, "lost", "Decide</button>", address))
+    decided = await setup.wired.control.post(
+        f"http://mor{address}/decide",
+        data={"number": "1", "bearer": "ours", "cause": "fraud"},
+        headers=SAME_SITE,
+    )
+    assert decided.status_code == 303, decided.text
+    pages.append(await _open(setup, route, "decided", "Decide again</button>", address))
+    return pages
+
+
 async def _cancelled_pages(setup: Setup) -> list[PageState]:
     """An order of its own, by the carrier with an account: cancelled by its buyer,
     and one asked for too late."""
@@ -1109,6 +1169,7 @@ async def page_states(setup: Setup) -> list[PageState]:
     pages.extend(await _cancelled_pages(paid))
     pages.extend(await _undelivered_pages(paid))
     pages.extend(await _return_pages(paid))
+    pages.extend(await _dispute_pages(paid))
     # Once the session would have ended, its link no longer leads to the order.
     paid.clock[0] += SESSION_LIFETIME
     pages.append(await _checkout(paid, "paid", "Thank you, your order is paid"))

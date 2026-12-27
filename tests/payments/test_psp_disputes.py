@@ -11,7 +11,7 @@ from postgresql_kit.rows import fetch_all
 
 from mor.db.connect import connect
 from mor.dev_vendors import connection
-from mor.ids import PspDisputeId, PspIdempotencyKey, PspPaymentId
+from mor.ids import PspDisputeId, PspIdempotencyKey, PspPaymentId, TrackingNumber
 from mor.messaging.guard import DuplicateGuard
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -129,7 +129,7 @@ async def _answer(
                 explanation="It was delivered and signed for.",
                 invoice_number="INV-7",
                 carrier_name="Test Carrier",
-                tracking_number="TN-7",
+                tracking_number=TrackingNumber("TN-7"),
                 delivered_at=setup.clock[0],
                 delivery_address=None,
             ),

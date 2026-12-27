@@ -7,6 +7,9 @@
                                      credit (docs/design-payments.md §7)
     POST /_fake/sandbox/refund       PSP side: what the buyer's bank says of a
                                      refund, or that its money came back
+    POST /_fake/sandbox/dispute      PSP side: the buyer's bank asks about a
+                                     payment, or takes its money back
+    POST /_fake/sandbox/dispute-end  PSP side: what the bank then decides
     POST /_fake/sandbox/bank-book    bank side: book what is pending
     POST /_fake/sandbox/carrier-invoice  carrier side: bill every label not
                                      billed yet, maybe with a fault; the page
@@ -48,7 +51,7 @@ from html_builder import (
     ul,
 )
 from postgresql_kit.connection import Connect
-from postgresql_kit.rows import fetch_all, maybe_value
+from postgresql_kit.rows import fetch_all, fetch_one, maybe_value
 from psycopg.rows import class_row
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
@@ -61,12 +64,16 @@ from mor.ids import (
     BankAccountId,
     CarrierAccountId,
     CarrierCode,
+    DisputeId,
+    PaymentAttemptId,
     PspAccountId,
+    PspDisputeId,
+    PspPaymentId,
     PspRefundId,
 )
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.psp.port import SettlementMode
+from mor.psp.port import DisputeStatus, SettlementMode
 from mor.refunds.records import RefundState
 from mor.web.forms import read_form, same_origin
 from mor.web.staff_layout import money_text
@@ -74,6 +81,7 @@ from mor.web.staff_layout import money_text
 
 PAGE = "/_fake/"
 REFUNDS_SHOWN = 20
+PAYMENTS_SHOWN = 10
 
 
 # --- forms, decoded at the edge -------------------------------------------
@@ -89,6 +97,19 @@ class RefundForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     account_id: PspAccountId
     provider_refund_id: PspRefundId
     outcome: Literal["succeeded", "failed"]
+
+
+class DisputeForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    attempt_id: PaymentAttemptId
+    stage: Literal["inquiry", "dispute"]
+
+
+type BankSays = Literal["opened", "closed", "won", "lost"]
+
+
+class DisputeEndForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    dispute_id: DisputeId
+    outcome: BankSays
 
 
 class BankForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -126,6 +147,27 @@ class RefundRow:
     currency: Currency
 
 
+@dataclass(frozen=True, kw_only=True)
+class PaidRow:
+    """A captured payment its buyer's bank can dispute."""
+
+    attempt_id: PaymentAttemptId
+    account_name: str
+    provider_payment_id: PspPaymentId
+    amount_minor: int
+    currency: Currency
+
+
+@dataclass(frozen=True, kw_only=True)
+class DisputeRow:
+    id: DisputeId
+    account_name: str
+    provider_dispute_id: PspDisputeId
+    state: DisputeStatus
+    amount_minor: int
+    currency: Currency
+
+
 @dataclass(frozen=True)
 class BankRow:
     id: BankAccountId
@@ -144,6 +186,8 @@ class CarrierRow:
 class View:
     psp_accounts: list[PspRow]
     refunds: list[RefundRow]
+    payments: list[PaidRow]
+    disputes: list[DisputeRow]
     bank_accounts: list[BankRow]
     carrier_accounts: list[CarrierRow]
     note: str | None
@@ -177,6 +221,34 @@ async def read_view(
         {"shown": REFUNDS_SHOWN},
         RefundRow,
     )
+    payments = await fetch_all(
+        conn,
+        """
+        SELECT p.id AS attempt_id, a.name AS account_name, p.provider_payment_id,
+               p.amount_minor, p.currency
+        FROM payment_attempt p JOIN psp_account a ON a.id = p.psp_account_id
+        WHERE a.kind = 'fake' AND p.state = 'captured'
+          AND p.provider_payment_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM dispute d WHERE d.attempt_id = p.id)
+        ORDER BY p.created_at DESC, p.id DESC, a.id
+        LIMIT %(shown)s
+        """,
+        {"shown": PAYMENTS_SHOWN},
+        PaidRow,
+    )
+    disputes = await fetch_all(
+        conn,
+        """
+        SELECT d.id, a.name AS account_name, d.provider_dispute_id, d.state,
+               d.amount_minor, d.currency
+        FROM dispute d JOIN psp_account a ON a.id = d.psp_account_id
+        WHERE a.kind = 'fake' AND d.state NOT IN ('accepted', 'closed')
+        ORDER BY d.recorded_at DESC, d.id DESC, a.id
+        LIMIT %(shown)s
+        """,
+        {"shown": PAYMENTS_SHOWN},
+        DisputeRow,
+    )
     async with conn.cursor(row_factory=class_row(BankRow)) as cur:
         await cur.execute(
             "SELECT id, name, currency"
@@ -194,6 +266,8 @@ async def read_view(
     return View(
         psp_accounts=psp_accounts,
         refunds=refunds,
+        payments=payments,
+        disputes=disputes,
         bank_accounts=bank_accounts,
         carrier_accounts=carrier_accounts,
         note=note,
@@ -300,6 +374,65 @@ def _refund_section(view: View) -> Html | None:
     )
 
 
+def _bank_may_say(state: DisputeStatus) -> tuple[BankSays, ...]:
+    match state:
+        case DisputeStatus.INQUIRY:
+            return ("opened", "closed")
+        case DisputeStatus.NEEDS_RESPONSE | DisputeStatus.UNDER_REVIEW:
+            return ("won", "lost")
+        case DisputeStatus.WON:
+            return ("lost",)
+        case DisputeStatus.LOST:
+            return ("won",)
+        case DisputeStatus.ACCEPTED | DisputeStatus.CLOSED:
+            return ()
+
+
+def _dispute_section(view: View) -> Html | None:
+    if not view.payments and not view.disputes:
+        return None
+    rows: list[Child] = []
+    for dispute in view.disputes:
+        amount = money_text(Money(dispute.amount_minor, dispute.currency))
+        ends: list[Child] = []
+        for outcome in _bank_may_say(dispute.state):
+            ends.append(
+                _button(
+                    "/_fake/sandbox/dispute-end",
+                    f"{outcome}: {dispute.provider_dispute_id} of {amount}",
+                    {"dispute_id": str(dispute.id), "outcome": outcome},
+                )
+            )
+        state = dispute.state.value.replace("_", " ")
+        rows.append(li({}, f"{dispute.account_name}, {state} ", ends))
+    for paid in view.payments:
+        amount = money_text(Money(paid.amount_minor, paid.currency))
+        name = f"{paid.provider_payment_id} of {amount}"
+        opens: list[Child] = []
+        for stage, words in (("dispute", "dispute"), ("inquiry", "ask about")):
+            opens.append(
+                _button(
+                    "/_fake/sandbox/dispute",
+                    f"{words} {name}",
+                    {"attempt_id": str(paid.attempt_id), "stage": stage},
+                )
+            )
+        rows.append(li({}, f"{paid.account_name}, paid ", opens))
+    return section(
+        {},
+        h2({}, "PSP disputes"),
+        p(
+            {},
+            "What the buyer's bank does with a payment: it asks about it, takes its"
+            " money back, and decides once we answered or did not. The newest"
+            f" {PAYMENTS_SHOWN} of each; see ",
+            a({"href": "/staff/disputes"}, "the Disputes staff page"),
+            ".",
+        ),
+        ul({}, rows),
+    )
+
+
 def _bank_section(view: View) -> Html | None:
     if not view.bank_accounts:
         return None
@@ -395,6 +528,7 @@ def render(view: View) -> Html:
             p({"role": "status"}, strong({}, view.note)) if view.note else None,
             _settlement_section(view),
             _refund_section(view),
+            _dispute_section(view),
             _bank_section(view),
             _carrier_section(view),
             None
@@ -487,6 +621,84 @@ async def end_refund(
     return _back(
         await _vendor_call(
             http, f"{base_url}/refunds/{refund}/release", {"outcome": sent.outcome}
+        )
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class _AtTheFake:
+    base_url: str
+    theirs: str  # the PSP's id of it
+    amount_minor: int
+
+
+async def open_dispute(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    http: httpx2.AsyncClient,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    sent = await read_form(request, DisputeForm)
+    if sent is None:
+        return Response("bad form", status_code=400)
+    async with await connect(database_url, open_connection=open_connection) as conn:
+        paid = await fetch_one(
+            conn,
+            """
+            SELECT a.base_url, p.provider_payment_id AS theirs, p.amount_minor
+            FROM payment_attempt p JOIN psp_account a ON a.id = p.psp_account_id
+            WHERE p.id = %(attempt)s AND a.kind = 'fake'
+              AND p.provider_payment_id IS NOT NULL
+            """,
+            {"attempt": sent.attempt_id},
+            _AtTheFake,
+        )
+    if paid is None:
+        return _back(f"no payment {sent.attempt_id} at a fake PSP")
+    return _back(
+        await _vendor_call(
+            http,
+            f"{paid.base_url}/payments/{quote(paid.theirs, safe='')}/dispute",
+            {
+                "amount_minor": paid.amount_minor,
+                "reason": "product_not_received",
+                "stage": sent.stage,
+            },
+        )
+    )
+
+
+async def end_dispute(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    http: httpx2.AsyncClient,
+) -> Response:
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    sent = await read_form(request, DisputeEndForm)
+    if sent is None:
+        return Response("bad form", status_code=400)
+    async with await connect(database_url, open_connection=open_connection) as conn:
+        dispute = await fetch_one(
+            conn,
+            """
+            SELECT a.base_url, d.provider_dispute_id AS theirs, d.amount_minor
+            FROM dispute d JOIN psp_account a ON a.id = d.psp_account_id
+            WHERE d.id = %(dispute)s AND a.kind = 'fake'
+            """,
+            {"dispute": sent.dispute_id},
+            _AtTheFake,
+        )
+    if dispute is None:
+        return _back(f"no dispute {sent.dispute_id} at a fake PSP")
+    return _back(
+        await _vendor_call(
+            http,
+            f"{dispute.base_url}/disputes/{quote(dispute.theirs, safe='')}/release",
+            {"outcome": sent.outcome},
         )
     )
 

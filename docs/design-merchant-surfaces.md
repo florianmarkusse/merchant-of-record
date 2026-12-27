@@ -116,7 +116,6 @@ Still to build:
 - `payment_links`: create (inline lines or product references), update,
   deactivate.
 - `orders/{id}/shipments`: book a label, get it (the shipment slice).
-- `disputes`: get, submit evidence (slice 8).
 - `balance`, `payouts`, `statements` (the per-payout document a VN
   merchant needs for its own tax treatment; slice 9).
 - `webhook_endpoints`: create, rotate secret, list deliveries, resend.
@@ -223,7 +222,7 @@ a fresh sign-in. Keep credentials and session IDs out of reports. See
   address (only what fulfilment needs), shipment booking, label printing
   (PDF), pickup scheduling and tracking.
 - **Refunds, returns, disputes:** approve return requests, issue refunds,
-  submit dispute evidence.
+  tell us what we need for a dispute (`design-disputes.md` §4).
 - **Money:** balance (pending, available, reserve), payouts, the
   per-payout statement documents, and each deduction with its shipment
   and invoice line (`design-architecture.md` §9).

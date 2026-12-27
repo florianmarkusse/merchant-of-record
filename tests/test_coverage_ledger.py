@@ -153,6 +153,8 @@ DISPUTES_COME_NEXT = (
 
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
     {
+        "disputes/answering.py::_end": DISPUTES_COME_NEXT,
+        "disputes/answers.py::decide_answer": DISPUTES_COME_NEXT,
         "disputes/decisions.py::decide_dispute": DISPUTES_COME_NEXT,
         "disputes/inbound.py::_book_funds": DISPUTES_COME_NEXT,
         "disputes/inbound.py::apply_event": DISPUTES_COME_NEXT,
@@ -176,6 +178,7 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/api.py::create_checkout_session": HTTP_DELEGATES,
         "web/api.py::cancel_order": HTTP_DELEGATES,
         "web/api.py::create_refund": HTTP_DELEGATES,
+        "web/api.py::add_dispute_statement": HTTP_DELEGATES,
         "web/api.py::decide_return": HTTP_DELEGATES,
         "web/api.py::post_merchant_settings": (
             "overwrites the merchant's own row with the values sent: sending them"
@@ -218,6 +221,8 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/staff_shipment.py::post_cancel": HTTP_DELEGATES,
         "web/staff_refunds.py::again": HTTP_DELEGATES,
         "web/staff_products.py::compare_shop": HTTP_DELEGATES,
+        "web/staff_disputes.py::answer": HTTP_DELEGATES,
+        "web/staff_disputes.py::decide": HTTP_DELEGATES,
         "web/staff_returns.py::decide": HTTP_DELEGATES,
         "web/staff_settlement.py::resolve": (
             "one settlement_exception_resolved, booking nothing: its primary key"

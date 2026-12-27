@@ -8,9 +8,11 @@ import uuid
 
 from mor.ids import (
     CheckoutSessionId,
+    DisputeId,
     MerchantId,
     OrderId,
     ProductId,
+    PublicDisputeId,
     PublicMerchantId,
     PublicOrderId,
     PublicProductId,
@@ -34,6 +36,7 @@ _ORDER_PREFIX = "ord_"
 _SHIPMENT_PREFIX = "shp_"
 _REFUND_PREFIX = "ref_"
 _RETURN_PREFIX = "ret_"
+_DISPUTE_PREFIX = "dsp_"
 
 
 def session_public_id(session_id: CheckoutSessionId) -> PublicSessionId:
@@ -66,6 +69,10 @@ def refund_public_id(refund_id: RefundId) -> PublicRefundId:
 
 def return_public_id(return_id: ReturnRequestId) -> PublicReturnId:
     return PublicReturnId(f"{_RETURN_PREFIX}{return_id.hex}")
+
+
+def dispute_public_id(dispute_id: DisputeId) -> PublicDisputeId:
+    return PublicDisputeId(f"{_DISPUTE_PREFIX}{dispute_id.hex}")
 
 
 def parse_session_id(text: str) -> CheckoutSessionId | None:
@@ -115,6 +122,13 @@ def parse_return_id(text: str) -> ReturnRequestId | None:
     if found is None:
         return None
     return ReturnRequestId(found)
+
+
+def parse_dispute_id(text: str) -> DisputeId | None:
+    found = _parse(_DISPUTE_PREFIX, text)
+    if found is None:
+        return None
+    return DisputeId(found)
 
 
 def _parse(prefix: str, text: str) -> uuid.UUID | None:

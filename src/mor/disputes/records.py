@@ -32,6 +32,16 @@ class DisputeCause(StrEnum):
     OTHER = "other"
 
 
+class DisputeAnswerOutcome(StrEnum):
+    """Matches the `dispute_answer_outcome` enum type: what became of an answer of
+    ours."""
+
+    ON_ITS_WAY = "on_its_way"
+    TAKEN = "taken"
+    REFUSED = "refused"
+    NEEDS_PERSON = "needs_person"  # its answer was lost, and nothing says if it arrived
+
+
 def merchant_caused(cause: DisputeCause) -> bool:
     match cause:
         case DisputeCause.NOT_RECEIVED | DisputeCause.NOT_AS_DESCRIBED:

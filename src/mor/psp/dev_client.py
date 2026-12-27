@@ -614,6 +614,7 @@ async def submit_evidence(
     http: httpx2.AsyncClient, account: PspAccount, request: EvidenceRequest
 ) -> DisputeResult:
     evidence = request.evidence
+    tracking_number = evidence.tracking_number
     return _dispute_answer(
         await _send(
             http,
@@ -624,7 +625,9 @@ async def submit_evidence(
                 "explanation": evidence.explanation,
                 "invoice_number": evidence.invoice_number,
                 "carrier_name": evidence.carrier_name,
-                "tracking_number": evidence.tracking_number,
+                "tracking_number": (
+                    None if tracking_number is None else str(tracking_number)
+                ),
                 "delivered_at": evidence.delivered_at,
                 "delivery_address": evidence.delivery_address,
             },

@@ -76,7 +76,3 @@ _.handle_startendtag
 _.handle_endtag
 _.handle_data
 _.attrs
-
-# mor.disputes.decisions: who bears a lost dispute. The staff page of step 12
-# (docs/plan-refunds-disputes.md) calls it, and this line goes then.
-_.decide_dispute

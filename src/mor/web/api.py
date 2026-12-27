@@ -24,6 +24,13 @@ from mor.checkout.quotes import StoredQuote, read_made_quote, read_quote
 from mor.checkout.sessions import create_session, read_address, read_session
 from mor.config import Settings
 from mor.db.connect import Connection, connect
+from mor.disputes.answers import StatementAdded, add_statement
+from mor.disputes.review import (
+    MerchantDispute,
+    disputes_of_order,
+    merchant_dispute,
+    merchant_disputes,
+)
 from mor.ids import ActorId, ApiIdempotencyKey, CountryCode
 from mor.invoices.store import invoice_for_order
 from mor.markets.store import market_in_force
@@ -49,6 +56,7 @@ from mor.merchants.store import (
 )
 from mor.orders.store import lock_order, order_by_session, read_order
 from mor.public_ids import (
+    parse_dispute_id,
     parse_order_id,
     parse_refund_id,
     parse_return_id,
@@ -77,6 +85,12 @@ from mor.shipments.records import (
     ReachedMilestone,
 )
 from mor.shipments.store import merchant_document, order_shipment, reached_milestones
+from mor.web.api_dispute_wire import (
+    DisputeListIn,
+    StatementIn,
+    dispute_list_out,
+    dispute_out,
+)
 from mor.web.api_estimates import estimate_out, refusal_error
 from mor.web.api_return_wire import ReturnListIn, return_list_out, return_out
 from mor.web.api_returns import (
@@ -115,12 +129,14 @@ from mor.web.api_wire import (
     session_draft,
     session_out,
     sold_lines,
+    statement_refused_error,
 )
 
 
 ESTIMATE_RETRY_S = 2
 MAX_IDEMPOTENCY_KEY = 255
 RETURNS_SHOWN = 100
+DISPUTES_SHOWN = 100
 
 AUTH_FAILED = ApiError(
     status=401,
@@ -146,6 +162,13 @@ NO_SUCH_RETURN = ApiError(
     type=ErrorType.NOT_FOUND,
     code="not_found",
     message="no such return",
+    param="id",
+)
+NO_SUCH_DISPUTE = ApiError(
+    status=404,
+    type=ErrorType.NOT_FOUND,
+    code="not_found",
+    message="no such dispute",
     param="id",
 )
 NO_MARKET = ApiError(
@@ -304,6 +327,7 @@ async def get_order(
             cancellation = await read_cancellation(conn, shipment.id)
         refunds = await refunds_of_order(conn, order.id)
         returns = await returns_of_order(conn, order.id, now)
+        disputes = await disputes_of_order(conn, order.id, now)
     number = None if tax_invoice is None else tax_invoice.number_text
     return json_response(
         200,
@@ -318,6 +342,7 @@ async def get_order(
             cancellation,
             refunds,
             returns,
+            disputes,
             settings.self_url,
         ),
     )
@@ -641,6 +666,133 @@ async def decide_return(
         body = return_out(seen)
         await store_response(conn, merchant_id, key, 200, body)
     return json_response(200, body)
+
+
+async def list_disputes(
+    request: Request, settings: Settings, open_connection: Connect, now: datetime
+) -> Response:
+    """What buyers' banks ask about or took back (docs/design-disputes.md §4), the
+    newest first."""
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
+        auth = await _authenticated(conn, request, settings)
+        if auth is None:
+            return error_response(AUTH_FAILED)
+        try:
+            sent = msgspec.convert(dict(request.query_params), DisputeListIn)
+        except msgspec.ValidationError as error:
+            return error_response(
+                ApiError(
+                    status=400,
+                    type=ErrorType.INVALID_REQUEST,
+                    code="invalid_field",
+                    message=str(error),
+                )
+            )
+        after: MerchantDispute | None = None
+        if sent.starting_after:
+            after_id = parse_dispute_id(sent.starting_after)
+            if after_id is not None:
+                after = await merchant_dispute(conn, auth.merchant.id, after_id, now)
+            if after is None:
+                return error_response(
+                    ApiError(
+                        status=400,
+                        type=ErrorType.INVALID_REQUEST,
+                        code="invalid_field",
+                        message="no such dispute",
+                        param="starting_after",
+                    )
+                )
+        # One more than shown says whether there are more.
+        found = await merchant_disputes(
+            conn,
+            auth.merchant.id,
+            sent.state,
+            None if after is None else after.seen,
+            now,
+            DISPUTES_SHOWN + 1,
+        )
+    has_more = len(found) > DISPUTES_SHOWN
+    return json_response(200, dispute_list_out(found[:DISPUTES_SHOWN], has_more))
+
+
+async def get_dispute(
+    request: Request, settings: Settings, open_connection: Connect, now: datetime
+) -> Response:
+    """A dispute of the merchant's own order; any other is a 404."""
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
+        auth = await _authenticated(conn, request, settings)
+        if auth is None:
+            return error_response(AUTH_FAILED)
+        dispute_id = parse_dispute_id(request.path_params["dispute_id"])
+        if dispute_id is None:
+            return error_response(NO_SUCH_DISPUTE)
+        found = await merchant_dispute(conn, auth.merchant.id, dispute_id, now)
+    if found is None:
+        return error_response(NO_SUCH_DISPUTE)
+    return json_response(200, dispute_out(found))
+
+
+async def add_dispute_statement(
+    request: Request, settings: Settings, open_connection: Connect, now: datetime
+) -> Response:
+    """What the merchant tells us for our evidence, for as long as that is not sent
+    (docs/design-disputes.md §4)."""
+    raw = await request.body()
+    async with (
+        await connect(settings.database_url, open_connection=open_connection) as conn,
+        transaction(conn) as tx,
+    ):
+        auth = await _authenticated(conn, request, settings)
+        if auth is None:
+            return error_response(AUTH_FAILED)
+        key = _idempotency_key(request)
+        if key is None:
+            return error_response(KEY_MISSING)
+        decoded = decode(raw, StatementIn)
+        if isinstance(decoded, ApiError):
+            return error_response(decoded)
+        merchant_id = auth.merchant.id
+        dispute_id = parse_dispute_id(request.path_params["dispute_id"])
+        own = None
+        if dispute_id is not None:
+            own = await merchant_dispute(conn, merchant_id, dispute_id, now)
+        if own is None:
+            return error_response(NO_SUCH_DISPUTE)
+        claim = await claim_key(
+            conn,
+            merchant_id,
+            key,
+            request_sha256(f"disputes/{own.seen.id}/statements", decoded),
+            now,
+        )
+        match claim:
+            case Replay(status=status, response=stored):
+                return json_response(status, stored)
+            case KeyReused():
+                return error_response(KEY_REUSED)
+            case Claimed():
+                pass
+        # A refusal from here on rolls the claim back.
+        added = await add_statement(
+            conn,
+            own.seen.id,
+            decoded.text,
+            Actor(ActorKind.MERCHANT_API_KEY, ActorId(str(auth.key_id))),
+            now,
+        )
+        if not isinstance(added, StatementAdded):
+            tx.force_rollback = True
+            return error_response(statement_refused_error(added))
+        told = await merchant_dispute(conn, merchant_id, own.seen.id, now)
+        assert told is not None, own.seen.id
+        body = dispute_out(told)
+        await store_response(conn, merchant_id, key, 201, body)
+    return json_response(201, body)
 
 
 async def get_merchant(

@@ -141,25 +141,28 @@ form.order { display: grid; gap: var(--space-7); }
   gap: var(--space-6) var(--space-7);
 }
 fieldset { border: 0; padding: 0; min-width: 0; }
+.written { white-space: pre-line; }
 legend { font-weight: 600; padding: 0 0 var(--space-3); }
 .field { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .field .label { font-size: var(--text-m); color: var(--muted); }
 .field.wide { grid-column: span 2; }
+.field.full { grid-column: 1 / -1; }
 .field .error { color: var(--bad); font-size: var(--text-m); }
 .field .hint { color: var(--muted); font-size: var(--text-s); }
 .field:has(.error:not(:empty)) :is(input, select) { border-color: var(--bad); }
-input, select, button {
+input, select, textarea, button {
   font: inherit;
   color: inherit;
 }
-input, select {
+input, select, textarea {
   width: 100%;
   padding: var(--space-3) var(--space-4);
   background: var(--bg);
   border: 1px solid var(--edge);
   border-radius: var(--radius);
 }
-input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+input[type="checkbox"] { width: auto; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; }
 .pair { display: flex; gap: var(--space-3); }
 .pair input { flex: 1 1 auto; min-width: 0; }
 .pair select { flex: 0 0 5.5rem; }

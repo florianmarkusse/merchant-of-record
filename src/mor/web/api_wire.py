@@ -31,6 +31,8 @@ from mor.checkout.records import (
     SessionState,
     SoldLine,
 )
+from mor.disputes.answers import AnswerBlocker
+from mor.disputes.review import MerchantDispute
 from mor.ids import (
     CarrierCode,
     CountryCode,
@@ -76,6 +78,8 @@ from mor.shipments.records import (
     ShipmentMilestone,
     TrackingStatus,
 )
+from mor.web.api_dispute_wire import DisputeOut, dispute_shown
+from mor.web.api_money_wire import MoneyOut, money_out
 from mor.web.api_return_wire import ReturnOut, return_shown
 
 
@@ -209,6 +213,8 @@ type ErrorCode = Literal[
     "return_decided",
     "answer_time_over",
     "refunded_already",
+    "dispute_answered",
+    "dispute_over",
 ]
 
 
@@ -524,6 +530,36 @@ def not_refundable_error(refused: NotRefundable) -> ApiError:
             raise AssertionError(refused.reason)
 
 
+def statement_refused_error(blocker: AnswerBlocker) -> ApiError:
+    match blocker:
+        case "on_its_way" | "answered":
+            return ApiError(
+                status=409,
+                type=ErrorType.INVALID_REQUEST,
+                code="dispute_answered",
+                message="we answered this dispute already, and nothing can be added",
+                param="id",
+            )
+        case "over":
+            return ApiError(
+                status=409,
+                type=ErrorType.INVALID_REQUEST,
+                code="dispute_over",
+                message="this dispute is decided: its `state` says how",
+                param="id",
+            )
+        case "past_deadline":
+            return ApiError(
+                status=409,
+                type=ErrorType.INVALID_REQUEST,
+                code="answer_time_over",
+                message="its `respond_by` has passed: the bank takes no evidence now",
+                param="id",
+            )
+        case "nothing_to_accept":
+            raise AssertionError("a statement is for evidence, never an acceptance")
+
+
 def claim_not_decided_error(refused: ClaimNotDecided) -> ApiError:
     match refused.reason:
         case "decided_before":
@@ -555,15 +591,6 @@ def claim_not_decided_error(refused: ClaimNotDecided) -> ApiError:
 
 
 # --- what goes out -----------------------------------------------------------------
-
-
-class MoneyOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    amount_minor: int
-    currency: Currency
-
-
-def money_out(money: Money) -> MoneyOut:
-    return MoneyOut(money.amount_minor, money.currency)
 
 
 class CustomsOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
@@ -837,6 +864,7 @@ class OrderOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=
     cancellation: CancellationOut | None  # none: nobody asked
     refunds: list[RefundOut]  # oldest first
     returns: list[ReturnOut]  # oldest first
+    disputes: list[DisputeOut]  # oldest first
 
 
 def _cancellation_shown(
@@ -929,11 +957,15 @@ def order_out(
     cancellation: Cancellation | None,
     refunds: list[OrderRefund],
     returns: list[ReturnSeen],
+    disputes: list[MerchantDispute],
     self_url: str,
 ) -> bytes:
     returns_shown: list[ReturnOut] = []
     for seen in returns:
         returns_shown.append(return_shown(seen))
+    disputes_shown: list[DisputeOut] = []
+    for dispute in disputes:
+        disputes_shown.append(dispute_shown(dispute))
     refunds_shown: list[RefundOut] = []
     for refund in refunds:
         refunds_shown.append(_refund_shown(refund))
@@ -983,6 +1015,7 @@ def order_out(
         ),
         refunds=refunds_shown,
         returns=returns_shown,
+        disputes=disputes_shown,
     )
     return msgspec.json.encode(out)
 

@@ -22,6 +22,7 @@ from mor.ids import (
     PspPaymentId,
     PspPayoutId,
     PspRefundId,
+    TrackingNumber,
 )
 from mor.messaging.guard import DuplicateGuard
 from mor.money.amount import Money
@@ -369,7 +370,7 @@ class DisputeEvidence:
     explanation: str
     invoice_number: str | None
     carrier_name: str | None
-    tracking_number: str | None
+    tracking_number: TrackingNumber | None
     delivered_at: datetime | None
     delivery_address: str | None
 

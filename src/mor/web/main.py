@@ -34,6 +34,7 @@ from mor.web import (
     staff_carrier_invoice,
     staff_carrier_invoices,
     staff_classifications,
+    staff_disputes,
     staff_markets,
     staff_products,
     staff_refunds,
@@ -137,6 +138,17 @@ def make_app(
 
     async def api_get_return(request: Request) -> Response:
         return await api.get_return(request, settings, open_connection, clock())
+
+    async def api_list_disputes(request: Request) -> Response:
+        return await api.list_disputes(request, settings, open_connection, clock())
+
+    async def api_get_dispute(request: Request) -> Response:
+        return await api.get_dispute(request, settings, open_connection, clock())
+
+    async def api_add_statement(request: Request) -> Response:
+        return await api.add_dispute_statement(
+            request, settings, open_connection, clock()
+        )
 
     async def api_approve_return(request: Request) -> Response:
         return await api.decide_return(
@@ -274,6 +286,37 @@ def make_app(
 
     async def staff_refund_again(request: Request) -> Response:
         return await staff_refunds.again(
+            request, url, open_connection, clock(), make_rng()
+        )
+
+    async def staff_disputes_page(request: Request) -> Response:
+        return await staff_disputes.page(url, open_connection, clock())
+
+    async def staff_one_dispute(request: Request) -> Response:
+        return await staff_disputes.dispute_page(request, url, open_connection, clock())
+
+    async def staff_dispute_evidence(request: Request) -> Response:
+        return await staff_disputes.answer(
+            request,
+            url,
+            open_connection,
+            staff_disputes.EvidenceForm,
+            clock(),
+            make_rng(),
+        )
+
+    async def staff_accept_dispute(request: Request) -> Response:
+        return await staff_disputes.answer(
+            request,
+            url,
+            open_connection,
+            staff_disputes.AcceptForm,
+            clock(),
+            make_rng(),
+        )
+
+    async def staff_decide_dispute(request: Request) -> Response:
+        return await staff_disputes.decide(
             request, url, open_connection, clock(), make_rng()
         )
 
@@ -453,6 +496,11 @@ def make_app(
         Route("/v1/returns/{return_id}/reject", api_reject_return, methods=["POST"]),
         Route("/v1/merchant", api_get_merchant, methods=["GET"]),
         Route("/v1/merchant/settings", api_merchant_settings, methods=["POST"]),
+        Route("/v1/disputes", api_list_disputes, methods=["GET"]),
+        Route("/v1/disputes/{dispute_id}", api_get_dispute, methods=["GET"]),
+        Route(
+            "/v1/disputes/{dispute_id}/statements", api_add_statement, methods=["POST"]
+        ),
         Route("/v1/merchant/returns", api_get_returns, methods=["GET"]),
         Route("/v1/merchant/returns", api_post_returns, methods=["POST"]),
         # The buyer's checkout page: its link is its own bearer token.
@@ -511,6 +559,25 @@ def make_app(
                 Route(
                     "/staff/refunds/{refund_id}/again",
                     staff_refund_again,
+                    methods=["POST"],
+                ),
+                Route("/staff/disputes", staff_disputes_page, methods=["GET"]),
+                Route(
+                    "/staff/disputes/{dispute_id}", staff_one_dispute, methods=["GET"]
+                ),
+                Route(
+                    "/staff/disputes/{dispute_id}/evidence",
+                    staff_dispute_evidence,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/disputes/{dispute_id}/accept",
+                    staff_accept_dispute,
+                    methods=["POST"],
+                ),
+                Route(
+                    "/staff/disputes/{dispute_id}/decide",
+                    staff_decide_dispute,
                     methods=["POST"],
                 ),
                 Route("/staff/returns", staff_returns_page, methods=["GET"]),
@@ -671,6 +738,12 @@ def make_app(
                 request, url, open_connection, fakes_http
             )
 
+        async def sandbox_dispute(request: Request) -> Response:
+            return await sandbox.open_dispute(request, url, open_connection, fakes_http)
+
+        async def sandbox_dispute_end(request: Request) -> Response:
+            return await sandbox.end_dispute(request, url, open_connection, fakes_http)
+
         async def sandbox_refund(request: Request) -> Response:
             return await sandbox.end_refund(request, url, open_connection, fakes_http)
 
@@ -689,6 +762,10 @@ def make_app(
                     "/_fake/sandbox/settlement", sandbox_settlement, methods=["POST"]
                 ),
                 Route("/_fake/sandbox/refund", sandbox_refund, methods=["POST"]),
+                Route("/_fake/sandbox/dispute", sandbox_dispute, methods=["POST"]),
+                Route(
+                    "/_fake/sandbox/dispute-end", sandbox_dispute_end, methods=["POST"]
+                ),
                 Route("/_fake/sandbox/bank-book", sandbox_bank_book, methods=["POST"]),
                 Route(
                     "/_fake/sandbox/carrier-invoice",

@@ -1,10 +1,9 @@
 # Disputes (slice 8d)
 
-Status: the dispute, its money and who bears it are built (§2, §3) in `mor.disputes`,
-with its settlement lines in `mor.settlement.dispute_lines`, and so are the fake PSP's
-disputes and the port (§5). Not yet: evidence, the pages and the API (§4), so a decision
-is made from tests only, and the fuzzers (§5). The steps are in
-`plan-refunds-disputes.md`.
+Status: built, except the fuzzers (§5), which `plan-refunds-disputes.md` still has. The
+dispute, its money, who bears it and our answers are in `mor.disputes` (§2 to §4), its
+settlement lines in `mor.settlement.dispute_lines`, its staff pages in
+`mor.web.staff_disputes` and its API in `mor.web.api`.
 
 ## 1. What real PSPs do
 
@@ -126,14 +125,43 @@ reverses the decision and the loss. Lost again, it is ours until a person decide
 **The tax we owe does not fall with a lost dispute**, and no credit note is issued:
 see §6.
 
-## 4. Evidence
+## 4. Answers, the pages and the API
 
-Staff write it on the dispute's page, with the invoice, the tracking and milestones,
-the delivery address and any refund filled in. Submitting is an effect
-consumer with a guard of its own (`evidence_guard`): it moves no money, yet at some
-PSPs it happens once, so a lost answer on `none` waits for a person. Accepting is a
-second one, under the same guard, as neither can be taken back. The merchant reads its
-disputes through the API and sends us text; we submit, as the dispute is against us.
+**An answer** (`dispute_answer`) is evidence or, without any, that we accept the
+dispute: the buyer keeps the money. A person decides on it, and what they sent is kept as
+it was (`dispute_evidence`, append-only).
+
+- One effect consumer sends both (`psp_dispute_answer`), under the account's
+  `evidence_guard`. It moves no money, yet at some PSPs it happens once and it cannot be
+  taken back. So a lost reply is asked again with the same key on `vendor_constraint`,
+  and on `none` waits for a person (`needs_person`), who looks at the PSP and may answer
+  again. A PSP that could not be reached is asked again either way.
+- **The PSP's reply ends the answer, never moves the dispute**: the state follows its
+  events alone (§2). Each answer that ended asks for them, so a polled account
+  hears at once.
+- An inquiry and the dispute it becomes are answered once each: the answer keeps which
+  of them the PSP took it for.
+- Refused before anything is sent (`answer_blocker`): while one is on its way, once the
+  dispute is over or answered, at the deadline, and accepting an inquiry, which took no
+  money. The form names the number of the answer it is, so one sent twice answers once.
+
+**The staff pages.** The list has what waits for a person first: to answer, by deadline,
+and lost with nobody bearing it. Below it stands what disputes left undone elsewhere:
+returns and cancelled orders whose refund no longer fits (`taken_by_dispute`), and
+settlement lines whose money the PSP never told of. A dispute's page has its events,
+answers, decisions, settlement lines and the merchant's words, and three forms:
+
+- **Evidence**, with the invoice, the parcel's carrier, tracking and delivery, the
+  delivery address and any refund filled in. A person can change all of it, and writes
+  why the payment is right.
+- **Accept**, with a box to tick.
+- **Who bears it** (§3), once it is lost.
+
+**The merchant's API.** `GET /v1/disputes` (by `state`, 100 at a time), `GET
+/v1/disputes/{id}`, and `disputes` on the order. A merchant sees the decision, not our note
+on it, and no dispute of a second capture, whose money was never its own. `POST
+/v1/disputes/{id}/statements` sends us text for the evidence (`dispute_statement`), for as
+long as evidence can still be sent. We submit, as the dispute is against us.
 
 ## 5. The fake and testing
 

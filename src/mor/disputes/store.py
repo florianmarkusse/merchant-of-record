@@ -43,6 +43,7 @@ class Dispute:
     amount_minor: int
     currency: Currency
     state: DisputeStatus
+    respond_by: datetime  # after this the PSP takes no answer
     losses: int
     borne_minor: int
 
@@ -52,7 +53,7 @@ LockedDispute = NewType("LockedDispute", Dispute)
 
 _DISPUTE_COLUMNS = """
 id, psp_account_id, provider_dispute_id, attempt_id, amount_minor, currency, state,
-losses, borne_minor
+respond_by, losses, borne_minor
 """
 
 
@@ -102,6 +103,7 @@ async def insert_dispute(
         amount_minor=event.amount_minor,
         currency=attempt.amount.currency,
         state=state,
+        respond_by=event.respond_by,
         losses=0,
         borne_minor=0,
     )
@@ -359,6 +361,7 @@ async def stand(
             dispute,
             state=state,
             amount_minor=newest.amount_minor,
+            respond_by=newest.respond_by,
             losses=losses,
             borne_minor=lost,
         )
