@@ -5,20 +5,25 @@ session.
 
 ## Where this stands
 
-Steps 1 to 6a are built and not deployed: `mor.catalog` and `/staff/products`;
+Steps 1 to 6b are built and not deployed: `mor.catalog` and `/staff/products`;
 `mor.shops` (port, registry, apps, store, inbound, renewing, syncing, comparing, redactions,
 forgetting),
 `mor.shops.shopify`, `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
 (the merchant's pages), `mor.sealed`, the fake platform
-`mor.dev_vendors.shop`, `mor.storefront` (slugs, store, settings, carts, selling; no page
-calls it yet), and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072`, `0078` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`. Shopify's module was tried on
+`mor.dev_vendors.shop`, `mor.storefront` (addresses, slugs, store, settings, carts,
+selling, showing), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
+and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
+`0072`, `0078`, `0079` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`. Shopify's module was tried on
 a development store on 27-Dec-2026. A shop's products are read after its webhooks and compared every
 night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
-prices include tax. **Next: step 6b**, which has a question for the owner.
+prices include tax. **Next: step 6c.**
+
+Our example storefront is at `http://example.localhost:8741` once seeded. No page makes a
+storefront live yet: `tests_browser/go_live.py` does it for the smoke suite, and goes with
+6c, whose page the suite then uses.
 
 **At Shopify** the Partner organization BorderTabby has the app BorderTabby and the
 development store `bordertabby-dev.myshopify.com` (demo products, prices with tax), which
@@ -204,31 +209,48 @@ fail on a planted bug.
 
 Done.
 
-### 6b. The storefront's pages and the share guide
+### 6b. The storefront's public pages
 
 Tier: heavy — public pages, the first buyer cookie and a host per merchant.
 
-S §6 and §8: the template, a host per merchant, paths by language and country, the cookie,
-checkout, preview, `noindex`, our example storefront, the merchant's page in our app
-(name, support email, going live, `marketplace_listed`), the staff's approval of the slug,
-the "Share your international store" page (URLs, copy-paste text and guides for Shopify's
-announcement bar/menus and social bios), and the browser smoke suite over it. A cart is
-priced by `mor.catalog.prices.cart_request` and `mor.quote.estimates` (`estimate` reads,
-`ask_within_limit` asks). The policy's `form-action` has to name checkout's host too, as
-the cart's form is redirected there. In prod a storefront stays in `preview` until step 7:
-before that an order would not wait for merchant confirmation.
+S §6: a host per merchant, the template, paths by language and country, the cart and its
+cookie, checkout, preview, `noindex`, every slug that was live kept, our example
+storefront, and the browser smoke suite over it.
 
-What 6a left for it: a storefront has no columns for its look, and no history of slugs,
-which changing one on approval needs, as one that was live is never given away. A step of
-the merchant's is `mor.storefront.settings`, a cart's `carts` and `selling`: a page opens
-the transaction, and shows the lines that `LinesRefused` names. The checkout page says that
-a closed storefront takes no payment. The names of 6a in `vulture_whitelist.py` go. The
-merchants that had a shop before `0078` have a slug of their id (`shop-…`), in `mor_dev` and
-`mor_sandbox` only.
+Done.
 
-Settle with the owner first: whether our app asks Shopify for a fourth read permission,
-`unauthenticated_read_product_listings`, for the shop's logo and colours. S §12 and the
-listing's review notes name three. Without it the storefront shows the name as text.
+### 6c. The merchant's storefront page, its approval and the share guide
+
+Tier: heavy — who may change a name or an address, and when, under the merchant's lock.
+
+S §6 and §8: the merchant's page in our app (name until it is approved, support email,
+going live and pausing, `marketplace_listed`), and the "Share your international store"
+page (addresses, text to copy, guides for Shopify's announcement bar and menus and for
+social bios). A staff form sets the slug and approves the merchant's KYB in one step. It
+is the main way; `python -m mor.merchants kyb` calls the same function, to automate it
+later. In prod a storefront stays in `preview` until step 7: before that an order would
+not wait for merchant confirmation.
+
+What 6b left: `mor.storefront.store.change_slug` gives a new address under the merchant's
+lock, and returns False where it is another's; it does not refuse the names in
+`slugs.RESERVED`, which the form has to. A link to share is
+`mor.storefront.addresses.storefront_origin`, with `/products/{id}` and `?country=SG`; the
+preview's is `/preview/{token}/`. The names of 6a and 6b left in `vulture_whitelist.py`
+go. The changes of slug join the shop and catalog fuzzers (`check_storefronts` holds that
+one in use is kept). The merchants that had a shop before `0078` have a slug of their id
+(`shop-…`), in `mor_dev` and `mor_sandbox` only.
+
+### 6d. The shop's logo and colours
+
+Tier: standard — one more read from the shop, with a fallback that exists.
+
+Decided: our app asks Shopify for a fourth read permission,
+`unauthenticated_read_product_listings`, before it is listed, so no merchant has to
+approve it later. S §6: `Shop.brand` of the Storefront API read by the Shopify module and
+offered by the fake, the storefront's columns for its look, the accent colour checked for
+contrast; without a logo the name stands as text. Read first how our app gets a token for
+that API. S §12 and the listing's review notes, which name three permissions, change with
+it, and the app is deployed at Shopify again (ask the owner first).
 
 ### 7. Merchant order confirmation and oversales
 
