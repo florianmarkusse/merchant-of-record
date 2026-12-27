@@ -36,7 +36,13 @@ from mor.web.staff_layout import static_url
 
 
 NAME = "International shop"
-MENU = (("products", "Products"), ("defaults", "Shop defaults"), ("boxes", "Boxes"))
+MENU = (
+    ("products", "Products"),
+    ("defaults", "Shop defaults"),
+    ("boxes", "Boxes"),
+    ("storefront", "Storefront"),
+    ("share", "Share your store"),
+)
 OPEN_AGAIN = "Open the app again from your shop's admin."
 
 # By the error `mor.web.shops.open_app` answers with; the script shows the last for

@@ -277,7 +277,13 @@ merchant types in as little as possible.
 - **Name and support email are the merchant's** `display_name` and `support_email`, which
   checkout and the order pages show too, so there is one of each. The name is the shop's,
   read as it installs our app. The merchant may change it until we approve it; after that
-  only staff do, so nobody is approved and then takes a brand's name.
+  only staff do, also while it is suspended, so nobody is approved and then takes a
+  brand's name.
+- **Staff approve a merchant** on its page (`/staff/merchants`), in one step with its
+  legal name, the name buyers see and its storefront's address
+  (`mor.storefront.approving`), under its row lock. The form is refused if one of them
+  changed since it was shown, as the merchant may rename itself meanwhile. `python -m
+  mor.merchants kyb` calls the same function and leaves the names as they are.
 - **Logo and accent colour** (checked for contrast) come from the shop where its platform
   gives them, never as an upload to us or an address to paste. Without a logo the name
   stands there as text, as it does everywhere until `plan-storefront.md` 6d. Shopify has
@@ -312,7 +318,10 @@ function as the API**, and the buyer goes on at the existing checkout.
   letters, with a number where it is taken. Until we approve the merchant only the
   preview is there, and staff may change the slug as they approve, so nobody takes
   another brand's name. One that was ever live leads to the one in force and is never given to
-  another merchant; one that never was is free again once changed. A
+  another merchant; one that never was is free again once changed. Names we keep for
+  ourselves (`mor.storefront.slugs.RESERVED`) are given to nobody. Whoever finds an
+  address taken holds no lock on it, or a new shop looking for a free one could wait
+  for a storefront that waits for it. A
   merchant's own domain comes later: the host is looked up in a table from the start.
   A storefront's host serves its pages and our static files alone, and our own host none
   of them (`mor.web.hosts`). No cookie is ever set for the
@@ -414,9 +423,14 @@ page with:
 
 - its storefront address (`{slug}.bordertabby.com`), and per-product links (optionally
   with `?country=…` for country-targeted ads);
+- the same address with each country we sell into, and a link per product that is ready
+  to sell;
 - ready-to-copy wording and short steps for placing the link itself in:
   - Shopify's built-in **Announcement Bar** and **Header / Footer menus**;
   - **Instagram / TikTok bio**, Stories, Linktree and international ads.
+
+Until the storefront is live the page says that its links do not open for buyers yet.
+Shopify's steps are its help center's (read 27-Dec-2026).
 
 This requires zero theme code, keeps the Shopify app strictly read-only, and works
 identically across Shopify, Haravan and social-only merchants.
@@ -427,8 +441,10 @@ identically across Shopify, Haravan and social-only merchants.
   installing, the merchant sees its products, what each still needs (§4), the full price
   per country, and its storefront's preview. That is useful before any sale is possible,
   so **it is what we list in the app store first**. The listing promises only that.
-- Then: the storefront's settings (including marketplace opt-in), go live or pause, the
-  share guide (§8), and orders awaiting confirmation with their labels.
+- Beside it, built: the storefront's settings (including marketplace opt-in), go live or
+  pause, and the share guide (§8). Why a storefront cannot go live is one function
+  (`mor.storefront.settings.live_blocker`), for the page and the step alike.
+- Then: orders awaiting confirmation with their labels.
 - Sign-in is the platform's own signed session, so no password of ours is needed. These
   are the first merchant pages, and later the dashboard's.
 - **Each request carries that session** (Shopify's docs read 27-Dec-2026). Shopify wants
@@ -461,7 +477,8 @@ identically across Shopify, Haravan and social-only merchants.
 - **The pages**: the products and what each still needs, the SKUs given twice on top, each
   with a link to its products in the shop (`shopify://admin/products/…`); one
   product with its prices per country and its own origin, weight and maker; the
-  shop's defaults; its boxes. They use a stylesheet of ours, not Shopify's components.
+  shop's defaults; its boxes; its storefront (`mor.web.shop_storefront`); sharing it.
+  They use a stylesheet of ours, not Shopify's components.
   What a product needs is told apart by who has to do it, the merchant or we. While a
   shop's prices include tax and its merchant has not said how to read them, each page asks
   that first. A maker is added and never changed; at most 20 boxes, each known by its

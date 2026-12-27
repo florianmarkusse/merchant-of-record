@@ -67,15 +67,27 @@ async def storefront_at(conn: Connection, slug: StorefrontSlug) -> Storefront | 
 async def _claim(
     conn: Connection, slug: StorefrontSlug, storefront_id: StorefrontId
 ) -> bool:
-    """False: another storefront has it, or was live under it."""
-    return await has_row(
+    """False: another storefront has it, or was live under it. That one's row is not
+    locked, as whoever tries the next number would hold it, and could wait for the
+    storefront that is leaving it for that number."""
+    claimed = await has_row(
         conn,
         """
         INSERT INTO storefront_slug (slug, storefront_id)
         VALUES (%(slug)s, %(storefront)s)
-        ON CONFLICT (slug) DO UPDATE SET slug = EXCLUDED.slug
-          WHERE storefront_slug.storefront_id = EXCLUDED.storefront_id
+        ON CONFLICT (slug) DO NOTHING
         RETURNING slug
+        """,
+        {"slug": slug, "storefront": storefront_id},
+    )
+    if claimed:
+        return True
+    # Its own from before, which only the holder of its merchant's lock takes away.
+    return await has_row(
+        conn,
+        """
+        SELECT 1 FROM storefront_slug
+        WHERE slug = %(slug)s AND storefront_id = %(storefront)s
         """,
         {"slug": slug, "storefront": storefront_id},
     )

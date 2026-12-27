@@ -302,9 +302,10 @@ slice):
   in `merchant_kyb_change (merchant_id, state, changed_at, actor)`,
   append-only, written in the same transaction: the column is what the
   pay step reads, the table is who changed it and when.
-- KYB is ours, never the merchant's: set by the CLI
-  (`uv run python -m mor.merchants kyb mer_… approved`) until staff
-  sign-in exists, then by a staff page. The seed approves its merchants.
+- KYB is ours, never the merchant's: approved on the merchant's staff
+  page (`/staff/merchants`, `design-storefront.md` §6), or set by the CLI
+  (`uv run python -m mor.merchants kyb mer_… approved`), which also
+  suspends. The seed approves its merchants.
 - The gate applies in every environment, so the code that guards prod is
   the code under test. The pay step reads
   `kyb_state` with `FOR SHARE` under the session lock and refuses a new

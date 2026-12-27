@@ -160,6 +160,13 @@ document.addEventListener("submit", (event) => {
   void send(event.target as HTMLFormElement, event.submitter);
 });
 
+// What is there to copy is selected whole.
+document.addEventListener("focusin", (event) => {
+  if (event.target instanceof HTMLInputElement && event.target.readOnly) {
+    event.target.select();
+  }
+});
+
 window.addEventListener("popstate", () => void load(wanted()));
 
 async function open(): Promise<void> {

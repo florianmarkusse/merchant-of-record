@@ -152,7 +152,6 @@ entry-points = [
     "tests/cluster.py",
     "tests/conftest.py",
     "tests_browser/conftest.py",
-    "tests_browser/go_live.py",
 ]
 # Where a transaction opens around what belongs together: the handlers, the
 # fakes' handlers, the command-line mains, the worker and `run_steps`, the
@@ -166,7 +165,6 @@ transaction-callers = [
     "src/mor/messaging/worker.py",
     "src/mor/seed.py",
     "src/mor/web/**",
-    "tests_browser/go_live.py",
 ]
 # Where the Starlette route table lives (web.md).
 route-tables = ["src/mor/web/main.py"]

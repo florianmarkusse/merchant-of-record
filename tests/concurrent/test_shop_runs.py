@@ -18,7 +18,8 @@ its call or in a local step; a fact is met again; the clock moves, now and then 
 token's renewal or to the next night. The people open our app from a shop, also twice at
 once, classify a product some turns after they read its page, ask for a comparison,
 enter what a merchant does, some turns after they are shown the form, let its storefront
-go live or pause, and buy there: a cart, a checkout from it, and the pay step.
+go live or pause, and buy there: a cart, a checkout from it, and the pay step. As staff
+they give it another address, some turns after they opened its page.
 
 The monitor checks every connection's history, the rules of catalog_checks.py and that
 nothing is left of a deleted shop, and those of storefront_checks.py, one snapshot at a
@@ -42,7 +43,15 @@ from postgresql_kit.connection import transaction
 from mor.catalog.classifying import ChangedSince, Classified
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.shop import FLAVOURS
-from mor.ids import CartId, MerchantId, MerchantSku, ShopDomain, ShopProductId
+from mor.ids import (
+    CartId,
+    MerchantId,
+    MerchantSku,
+    ShopDomain,
+    ShopProductId,
+    StorefrontId,
+    StorefrontSlug,
+)
 from mor.messaging.routing import ConsumerName
 from mor.shops.comparing import RunStarted, ask_for_run, next_night
 from mor.shops.records import RedactionEnd
@@ -110,12 +119,15 @@ from tests.flow.storefront_actions import (
     fill_a_cart,
     merchants_selling,
     move_storefront,
+    open_address_form,
     open_for_business,
     pay_for,
     quoted_sessions,
+    send_address_form,
 )
 from tests.flow.storefront_checks import (
     check_carts_end,
+    check_kept_slugs,
     check_storefronts,
     storefronts_reached,
 )
@@ -226,6 +238,8 @@ VISITS = (
     "classifies",
     "asks for a comparison",
     "opens or pauses its storefront",
+    "changes its address",
+    "changes its address",
     "buys",
     "buys",
     "buys",
@@ -645,6 +659,19 @@ async def _moves_its_storefront(state: _World, rng: random.Random) -> None:
             state.met.add(await move_storefront(conn, shop.id, move, now))
 
 
+async def _changes_its_address(state: _World, rng: random.Random) -> None:
+    async with await open_ours(state.run) as conn:
+        sellers = await merchants_selling(conn)
+        if not sellers:
+            return
+        seller = rng.choice(sellers)
+        naming = await open_address_form(conn, seller, rng)
+        for _ in range(rng.choice(READING_TURNS)):
+            await postgresql_scheduler.gate(state.run.schedule, "turn: types it")
+        now, ids = state.run.clock[0], stream(state.run)
+        state.met.add(await send_address_form(conn, seller, naming, now, ids))
+
+
 async def _buys(state: _World, rng: random.Random) -> None:
     async with await open_ours(state.run) as conn:
         now, ids = state.run.clock[0], stream(state.run)
@@ -688,6 +715,8 @@ async def _visit(state: _World, rng: random.Random) -> None:
                 await _asks_for_a_comparison(state, rng)
             case "opens or pauses its storefront":
                 await _moves_its_storefront(state, rng)
+            case "changes its address":
+                await _changes_its_address(state, rng)
             case "buys":
                 await _buys(state, rng)
             case "pays":
@@ -850,7 +879,10 @@ async def _one_run(seed: int) -> ShopRun:
         )
         await _start(state)
 
+        kept: dict[StorefrontSlug, StorefrontId] = {}
+
         async def every_moment(conn: Connection) -> None:
+            await check_kept_slugs(conn, kept)
             await check_every_connection(conn)
             await check_catalog(conn)
             await check_forgotten(conn)

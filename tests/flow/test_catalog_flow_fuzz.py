@@ -14,7 +14,8 @@ run a delivery, crash around a read or in a local step, let one meet its fact ag
 clock moves, now and then to the next night. While a read waits for its answer, the
 merchant changes the same product, removes our app, asks for its deletion too, or the
 worker runs. Its storefront goes live or pauses, and a buyer fills a cart there, starts
-a checkout from it and pays, then or some steps later.
+a checkout from it and pays, then or some steps later. Staff change its address, on what
+they saw now or before.
 
 After every action: the rules of `catalog_checks.py` and `storefront_checks.py`.
 Whenever a shop told us all and nothing is left to do, what we hold is what it has.
@@ -58,11 +59,14 @@ from mor.ids import (
     ShopDomain,
     ShopProductId,
     ShopVariantId,
+    StorefrontId,
+    StorefrontSlug,
 )
 from mor.messaging.delivery import Candidate
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import drain_once, find_candidates, run_one
 from mor.shops.comparing import RunStarted, ask_for_run, next_night
+from mor.storefront.approving import Naming
 from tests.budget import Profile, examples
 from tests.flow import reach
 from tests.flow.catalog_actions import (
@@ -116,12 +120,15 @@ from tests.flow.storefront_actions import (
     fill_a_cart,
     merchants_selling,
     move_storefront,
+    open_address_form,
     open_for_business,
     pay_for,
     quoted_sessions,
+    send_address_form,
 )
 from tests.flow.storefront_checks import (
     check_carts_end,
+    check_kept_slugs,
     check_storefronts,
     storefronts_reached,
 )
@@ -230,6 +237,8 @@ MILESTONES = (
     "crash in shop_redact",
     "met again: shop_redact",
     *STOREFRONT_MILESTONES,
+    "refused: the address is another's",
+    "refused: the address changed since",
     "a sold maker outlived its shop",
     "a cart ended",
 )
@@ -242,6 +251,14 @@ class _Page:
 
     product_id: ProductId
     shown: str
+
+
+@dataclass(frozen=True)
+class _AddressPage:
+    """A merchant's staff page that a person has open."""
+
+    merchant_id: MerchantId
+    naming: Naming
 
 
 @dataclass(kw_only=True)
@@ -274,6 +291,8 @@ class CatalogFlow(RuleBasedStateMachine):
         self.open_page: _Page | None = None
         self.open_form: Form | None = None
         self.open_cart: CartId | None = None
+        self.open_address: _AddressPage | None = None
+        self.kept_slugs: dict[StorefrontSlug, StorefrontId] = {}
         self.answered: set[ShopConnectionId] = set()  # who said how to read its prices
         self.install_asked: dict[str, int] = {}  # `check_redactions`
         self.entered: set[MerchantId] = set()  # who has what it entered in our app
@@ -669,6 +688,25 @@ class CatalogFlow(RuleBasedStateMachine):
     ) -> None:
         self.run(self._move_storefront(shop, move))
 
+    @rule(picks=run_rngs(), shown_before=strategies.booleans())
+    def staff_change_an_address(self, picks: random.Random, shown_before: bool) -> None:
+        """`shown_before`: on the page of an earlier step, if one is open."""
+
+        async def step() -> None:
+            page = self.open_address if shown_before else None
+            seller = picks.choice(await merchants_selling(self.worker))
+            shown = await open_address_form(self.worker, seller, picks)
+            self.open_address = _AddressPage(seller, shown)
+            if page is None:
+                page = self.open_address
+            self.met.add(
+                await send_address_form(
+                    self.worker, page.merchant_id, page.naming, self.clock[0], self.rng
+                )
+            )
+
+        self.run(step())
+
     @rule(picks=run_rngs())
     def a_buyer_fills_a_cart(self, picks: random.Random) -> None:
         async def step() -> None:
@@ -932,6 +970,7 @@ class CatalogFlow(RuleBasedStateMachine):
         await check_catalog(self.worker)
         await check_forgotten(self.worker)
         await check_storefronts(self.worker)
+        await check_kept_slugs(self.worker, self.kept_slugs)
         await check_redactions(self.worker, self.install_asked, all_ended=False)
         entered = await still_entered(self.worker, self.entered)
         if entered != self.entered:

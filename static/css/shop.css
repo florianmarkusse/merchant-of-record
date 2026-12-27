@@ -72,7 +72,7 @@ h1, h2, li { overflow-wrap: anywhere; } /* a shop names its products */
 h1 { font-size: var(--text-3xl); }
 h1:focus { outline: none; } /* its script leads there; it does nothing itself */
 h2 { font-size: var(--text-xl); }
-ul { padding-left: var(--space-7); }
+ul, ol { padding-left: var(--space-7); }
 .muted { color: var(--muted); font-size: var(--text-m); }
 
 .top { background: var(--surface); border-bottom: 1px solid var(--line); }

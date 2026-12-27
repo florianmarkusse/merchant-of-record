@@ -18,7 +18,8 @@ script (`ts/shop_app.ts`) with the platform's session as the bearer:
 What a form leaves empty is taken away. One that did its work leads to a page, whose
 address says what was done (`Said`); one we cannot read is answered with 422, and the
 script keeps what was typed. Every form is written under `lock_entry`, which refuses it
-once the shop is uninstalled. `ask` enters nothing: it starts lookups of ours."""
+once the shop is uninstalled. `ask` enters nothing: it starts lookups of ours. The
+storefront's pages are in `mor.web.shop_storefront`."""
 
 import random
 from dataclasses import dataclass
@@ -159,7 +160,7 @@ UNREADABLE = "Not saved: check that each field is filled in as it says."
 # --- the pages -----------------------------------------------------------------------
 
 
-async def _view(conn: Connection, request: Request, visitor: Visitor) -> View:
+async def view_of(conn: Connection, request: Request, visitor: Visitor) -> View:
     market = await market_in_force(conn)
     said: Said | None = None
     for each in Said:
@@ -187,7 +188,7 @@ async def page(
         visitor = await visitor_of(conn, request, settings, now)
         if isinstance(visitor, Response):
             return visitor
-        view = await _view(conn, request, visitor)
+        view = await view_of(conn, request, visitor)
     match which:
         case "products":
             return products_page(view)
@@ -209,7 +210,7 @@ async def one_product(
         product_id = parse_product_id(request.path_params["product_id"])
         if product_id is None:
             return not_found()
-        view = await _view(conn, request, visitor)
+        view = await view_of(conn, request, visitor)
         product = product_of_id(view.catalog, product_id)
         if product is None:
             return not_found()
@@ -230,26 +231,26 @@ async def one_product(
 # --- the forms -----------------------------------------------------------------------
 
 
-def _to(visitor: Visitor, path: str, said: Said) -> Response:
+def lead_to(visitor: Visitor, path: str, said: Said) -> Response:
     return RedirectResponse(
         f"{base_of(visitor.app.id)}/{path}?said={said}", status_code=303
     )
 
 
 @dataclass(frozen=True)
-class _Entering[Form]:
+class Entering[Form]:
     visitor: Visitor
     entry: LockedEntry
     sent: Form
 
 
-async def _entering[Form](
+async def read_entering[Form](
     conn: Connection,
     request: Request,
     form_type: type[Form],
     settings: Settings,
     now: datetime,
-) -> _Entering[Form] | Response:
+) -> Entering[Form] | Response:
     """What every form that enters something begins its transaction with."""
     visitor = await visitor_of(conn, request, settings, now)
     if isinstance(visitor, Response):
@@ -260,7 +261,7 @@ async def _entering[Form](
     entry = await lock_entry(conn, visitor.connection_id)
     if not isinstance(entry, LockedEntry):
         return not_connected()
-    return _Entering(visitor, entry, sent)
+    return Entering(visitor, entry, sent)
 
 
 async def _is_country(conn: Connection, code: str | None) -> bool:
@@ -284,7 +285,7 @@ async def post_defaults(
         await connect(settings.database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        entering = await _entering(conn, request, DefaultsForm, settings, now)
+        entering = await read_entering(conn, request, DefaultsForm, settings, now)
         if isinstance(entering, Response):
             return entering
         sent = entering.sent
@@ -295,7 +296,7 @@ async def post_defaults(
             conn, entering.entry, _country(sent.origin), sent.maker, actor, now
         )
     said = Said.SAVED if refused is None else Said.MAKER_GONE
-    return _to(entering.visitor, "defaults", said)
+    return lead_to(entering.visitor, "defaults", said)
 
 
 async def post_own(
@@ -308,7 +309,7 @@ async def post_own(
         await connect(settings.database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        entering = await _entering(conn, request, OwnForm, settings, now)
+        entering = await read_entering(conn, request, OwnForm, settings, now)
         if isinstance(entering, Response):
             return entering
         sent = entering.sent
@@ -324,9 +325,9 @@ async def post_own(
     path = f"products/{product_public_id(product_id)}"
     match refused:
         case None:
-            return _to(entering.visitor, path, Said.SAVED)
+            return lead_to(entering.visitor, path, Said.SAVED)
         case NoSuchMaker():
-            return _to(entering.visitor, path, Said.MAKER_GONE)
+            return lead_to(entering.visitor, path, Said.MAKER_GONE)
         case NoSuchProduct():
             return not_found()
 
@@ -346,7 +347,7 @@ async def post_maker(
         await connect(settings.database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        entering = await _entering(conn, request, MakerForm, settings, now)
+        entering = await read_entering(conn, request, MakerForm, settings, now)
         if isinstance(entering, Response):
             return entering
         sent, entry = entering.sent, entering.entry
@@ -369,7 +370,7 @@ async def post_maker(
                 conn, entry, defaults.origin_country, maker_id, actor, now
             )
             assert refused is None, "the maker was added above"
-    return _to(entering.visitor, "defaults", Said.SAVED)
+    return lead_to(entering.visitor, "defaults", Said.SAVED)
 
 
 async def post_type_weight(
@@ -379,18 +380,18 @@ async def post_type_weight(
         await connect(settings.database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        entering = await _entering(conn, request, TypeWeightForm, settings, now)
+        entering = await read_entering(conn, request, TypeWeightForm, settings, now)
         if isinstance(entering, Response):
             return entering
         sent, entry = entering.sent, entering.entry
         if sent.weight_g is None:
             await remove_type_weight(conn, entry, sent.product_type)
-            return _to(entering.visitor, "defaults", Said.REMOVED)
+            return lead_to(entering.visitor, "defaults", Said.REMOVED)
         actor = actor_of(entering.visitor.opened)
         await set_type_weight(
             conn, entry, sent.product_type, int(sent.weight_g), actor, now
         )
-    return _to(entering.visitor, "defaults", Said.SAVED)
+    return lead_to(entering.visitor, "defaults", Said.SAVED)
 
 
 def _tax_answer(sent: PricesForm) -> TaxAnswer | None:
@@ -413,7 +414,7 @@ async def post_prices(
         await connect(settings.database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        entering = await _entering(conn, request, PricesForm, settings, now)
+        entering = await read_entering(conn, request, PricesForm, settings, now)
         if isinstance(entering, Response):
             return entering
         answer = _tax_answer(entering.sent)
@@ -430,9 +431,9 @@ async def post_prices(
         )
     match answered:
         case Answered():
-            return _to(entering.visitor, "products", Said.ANSWERED)
+            return lead_to(entering.visitor, "products", Said.ANSWERED)
         case SettingChanged():
-            return _to(entering.visitor, "products", Said.SETTING_CHANGED)
+            return lead_to(entering.visitor, "products", Said.SETTING_CHANGED)
 
 
 async def post_box(
@@ -447,7 +448,7 @@ async def post_box(
         await connect(settings.database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        entering = await _entering(conn, request, BoxForm, settings, now)
+        entering = await read_entering(conn, request, BoxForm, settings, now)
         if isinstance(entering, Response):
             return entering
         sent, entry = entering.sent, entering.entry
@@ -475,7 +476,7 @@ async def post_box(
             boxes.append(given)
         actor = actor_of(entering.visitor.opened)
         await set_boxes(conn, entry, tuple(boxes), actor, now, rng)
-    return _to(entering.visitor, "boxes", Said.SAVED)
+    return lead_to(entering.visitor, "boxes", Said.SAVED)
 
 
 async def post_box_removal(
@@ -489,7 +490,7 @@ async def post_box_removal(
         await connect(settings.database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        entering = await _entering(conn, request, RemoveBoxForm, settings, now)
+        entering = await read_entering(conn, request, RemoveBoxForm, settings, now)
         if isinstance(entering, Response):
             return entering
         boxes: list[Box] = []
@@ -498,7 +499,7 @@ async def post_box_removal(
                 boxes.append(box)
         actor = actor_of(entering.visitor.opened)
         await set_boxes(conn, entering.entry, tuple(boxes), actor, now, rng)
-    return _to(entering.visitor, "boxes", Said.REMOVED)
+    return lead_to(entering.visitor, "boxes", Said.REMOVED)
 
 
 async def post_ask(
@@ -548,4 +549,4 @@ async def post_ask(
             said = Said.LIMIT_REACHED
         case Refusal():
             said = Said.CANNOT_ASK
-    return _to(visitor, f"products/{product_public_id(product_id)}", said)
+    return lead_to(visitor, f"products/{product_public_id(product_id)}", said)

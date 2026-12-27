@@ -11,6 +11,9 @@ docs/design-payments.md §6).
         "street" "city" --region "Province" [--line2 …] [--postcode …]
     uv run python -m mor.merchants shop-link mer_… "app name" shop-address
 
+`kyb` leaves the merchant's names and its storefront's address as they are; the staff
+page `/staff/merchants` sets them in the same step.
+
 `shop-link` says whose a shop is before it installs our app there, which would
 otherwise make it a new merchant (docs/design-storefront.md §9).
 
@@ -44,12 +47,12 @@ from mor.merchants.store import (
     merchants,
     read_merchant,
     revoke_api_key,
-    set_kyb_state,
 )
 from mor.public_ids import merchant_public_id, parse_merchant_id
 from mor.shops.apps import app_named
 from mor.shops.port import parse_shop_domain
 from mor.shops.store import Linked, ShopHasMerchant, link_shop, opening_lock
+from mor.storefront.approving import Settled, settle_merchant
 
 
 OPERATOR = Actor(ActorKind.STAFF, ActorId("cli"))
@@ -175,9 +178,10 @@ async def _main(argv: list[str]) -> int:
                 known = False
                 if merchant_id is not None:
                     async with transaction(conn):
-                        known = await set_kyb_state(
-                            conn, merchant_id, state, OPERATOR, now, rng
+                        settled = await settle_merchant(
+                            conn, merchant_id, state, None, OPERATOR, now, rng
                         )
+                        known = isinstance(settled, Settled)
                 if not known:
                     print(f"no merchant {args.merchant}", file=sys.stderr)
                     return 1

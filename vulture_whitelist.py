@@ -76,11 +76,3 @@ _.handle_startendtag
 _.handle_endtag
 _.handle_data
 _.attrs
-
-# What a merchant and staff decide of a storefront: the fuzzers and tests call these,
-# and step 6c's pages will (`docs/plan-storefront.md`). They go from here with it.
-_.marketplace_listed  # storefront.records
-_.go_live  # storefront.settings
-_.pause
-_.list_on_marketplace
-_.change_slug  # storefront.store

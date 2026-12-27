@@ -10,7 +10,7 @@ from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
 
 from mor.db.connect import Connection
-from mor.ids import CartId, MerchantId, StorefrontId, VariantId
+from mor.ids import CartId, MerchantId, StorefrontId, StorefrontSlug, VariantId
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import find_candidates, run_one
 from mor.storefront.carts import lock_cart, set_quantity
@@ -107,6 +107,32 @@ async def check_storefronts(conn: Connection) -> None:
         int,
     )
     assert not_kept == 0, "a slug that was live is not kept, or one that was not is"
+
+
+@dataclass(frozen=True)
+class _KeptSlug:
+    slug: StorefrontSlug
+    storefront_id: StorefrontId
+
+
+async def check_kept_slugs(
+    conn: Connection, kept: dict[StorefrontSlug, StorefrontId]
+) -> None:
+    """A slug that buyers could find a storefront at stays its own. `kept`: those of
+    the looks before, to which this one adds."""
+    found = await fetch_all(
+        conn,
+        """
+        SELECT slug, storefront_id FROM storefront_slug
+        WHERE live_at IS NOT NULL ORDER BY slug
+        """,
+        {},
+        _KeptSlug,
+    )
+    now = {each.slug: each.storefront_id for each in found}
+    for slug, storefront_id in kept.items():
+        assert now.get(slug) == storefront_id, f"{slug} is not kept"
+    kept.update(now)
 
 
 async def storefronts_reached(conn: Connection) -> set[str]:

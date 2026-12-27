@@ -174,6 +174,10 @@ PAYOUT_RUNS = (
     " is tested in tests/payouts/test_run.py and test_sending.py"
 )
 
+SETTLED = (
+    "one write of a merchant's setting under its row lock:"
+    " tests/storefront/test_settling.py"
+)
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
     {
         "markets/load.py::_main": "CLI loader for static market files",
@@ -231,6 +235,11 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/shop_pages.py::post_prices": ENTERED,
         "web/shop_pages.py::post_box": ENTERED,
         "web/shop_pages.py::post_box_removal": ENTERED,
+        "web/shop_storefront.py::post_state": HTTP_DELEGATES,
+        "web/shop_storefront.py::post_name": SETTLED,
+        "web/shop_storefront.py::post_email": SETTLED,
+        "web/shop_storefront.py::post_marketplace": SETTLED,
+        "web/staff_merchants.py::post_merchant": HTTP_DELEGATES,
         "web/staff_products.py::set_category": (
             "one product_category_choice, numbered under the product's lock: sent"
             " twice, the second is refused, as the first changed what its form was"

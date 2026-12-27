@@ -30,6 +30,7 @@ from mor.web import (
     order_return_form,
     sandbox,
     shop_pages,
+    shop_storefront,
     shops,
     staff_bank,
     staff_carrier_cases,
@@ -38,6 +39,7 @@ from mor.web import (
     staff_classifications,
     staff_disputes,
     staff_markets,
+    staff_merchants,
     staff_payout,
     staff_payout_settings,
     staff_payouts,
@@ -168,6 +170,36 @@ def make_app(
     async def shop_remove_box(request: Request) -> Response:
         return await shop_pages.post_box_removal(
             request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def shop_storefront_page(request: Request) -> Response:
+        return await shop_storefront.page(
+            request, "storefront", settings, open_connection, clock()
+        )
+
+    async def shop_share(request: Request) -> Response:
+        return await shop_storefront.page(
+            request, "share", settings, open_connection, clock()
+        )
+
+    async def shop_move_storefront(request: Request) -> Response:
+        return await shop_storefront.post_state(
+            request, settings, open_connection, clock()
+        )
+
+    async def shop_set_name(request: Request) -> Response:
+        return await shop_storefront.post_name(
+            request, settings, open_connection, clock()
+        )
+
+    async def shop_set_email(request: Request) -> Response:
+        return await shop_storefront.post_email(
+            request, settings, open_connection, clock()
+        )
+
+    async def shop_set_marketplace(request: Request) -> Response:
+        return await shop_storefront.post_marketplace(
+            request, settings, open_connection, clock()
         )
 
     async def api_create_checkout_session(request: Request) -> Response:
@@ -526,6 +558,17 @@ def make_app(
             request, url, open_connection, clock()
         )
 
+    async def staff_merchants_page(request: Request) -> Response:
+        return await staff_merchants.page(settings, open_connection)
+
+    async def staff_one_merchant(request: Request) -> Response:
+        return await staff_merchants.merchant_page(request, settings, open_connection)
+
+    async def staff_settle_merchant(request: Request) -> Response:
+        return await staff_merchants.post_merchant(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
     async def staff_classifications_page(request: Request) -> Response:
         return await staff_classifications.page(request, url, open_connection)
 
@@ -696,6 +739,18 @@ def make_app(
         Route("/shops/{app_id}/boxes", shop_boxes, methods=["GET"]),
         Route("/shops/{app_id}/boxes", shop_save_box, methods=["POST"]),
         Route("/shops/{app_id}/boxes/remove", shop_remove_box, methods=["POST"]),
+        Route("/shops/{app_id}/storefront", shop_storefront_page, methods=["GET"]),
+        Route(
+            "/shops/{app_id}/storefront/state", shop_move_storefront, methods=["POST"]
+        ),
+        Route("/shops/{app_id}/storefront/name", shop_set_name, methods=["POST"]),
+        Route("/shops/{app_id}/storefront/email", shop_set_email, methods=["POST"]),
+        Route(
+            "/shops/{app_id}/storefront/marketplace",
+            shop_set_marketplace,
+            methods=["POST"],
+        ),
+        Route("/shops/{app_id}/share", shop_share, methods=["GET"]),
         # The merchant API, in every environment: each has its own keys.
         Route("/v1/checkout_sessions", api_create_checkout_session, methods=["POST"]),
         Route(
@@ -814,6 +869,17 @@ def make_app(
                 Route(
                     "/staff/settlement/{account_id}/payouts/{payout_id}/note",
                     staff_settlement_payout_note,
+                    methods=["POST"],
+                ),
+                Route("/staff/merchants", staff_merchants_page, methods=["GET"]),
+                Route(
+                    "/staff/merchants/{merchant_id}",
+                    staff_one_merchant,
+                    methods=["GET"],
+                ),
+                Route(
+                    "/staff/merchants/{merchant_id}",
+                    staff_settle_merchant,
                     methods=["POST"],
                 ),
                 Route(

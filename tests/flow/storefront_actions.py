@@ -1,6 +1,7 @@
 """A merchant's storefront and its buyers, for the serial and the concurrent runs of the
 sync (docs/design-storefront.md §6, §10): it goes live or pauses, a buyer fills a cart,
 starts a checkout from it and pays, now or some steps later, whatever its shop does.
+Staff give it another address, on a page they opened now or before.
 
 What a checkout or a payment was decided on is looked up again in the same transaction,
 by statements of its own: under the locks it still has to be so."""
@@ -33,6 +34,7 @@ from mor.ids import (
     MerchantId,
     ShopConnectionId,
     StorefrontId,
+    StorefrontSlug,
     VariantId,
 )
 from mor.markets.store import load_market, market_in_force
@@ -51,6 +53,15 @@ from mor.psp.port import (
     StatusMode,
 )
 from mor.shops.records import ConnectionState
+from mor.storefront.approving import (
+    AddressTaken,
+    ChangedSince,
+    Names,
+    Naming,
+    NoSuchMerchant,
+    Settled,
+    settle_merchant,
+)
 from mor.storefront.carts import lock_cart, open_cart, set_quantity
 from mor.storefront.records import StorefrontState
 from mor.storefront.selling import (
@@ -82,7 +93,15 @@ BUYERS_ADDRESS = {
 
 type Move = Literal["go live", "pause"]
 MOVES: tuple[Move, ...] = ("go live", "go live", "go live", "pause")
+# Few, so that two merchants want the same one, and one goes back to its own.
+ADDRESSES = (
+    StorefrontSlug("linen"),
+    StorefrontSlug("silk"),
+    StorefrontSlug("linen-co-2"),
+)
 STOREFRONT_MILESTONES = (
+    "an address changed",
+    "an address it was live at changed",
     "a storefront went live",
     "a storefront paused",
     "a storefront closed",
@@ -151,6 +170,53 @@ async def move_storefront(
             # The entry's shop has our app, so its storefront is there and open.
             assert reason == "not_live" and move == "pause", (move, reason)
             return "not paused: it was not live"
+
+
+async def open_address_form(
+    conn: Connection, merchant_id: MerchantId, picks: random.Random
+) -> Naming:
+    """The staff page, with the address a person is about to type."""
+    seller = await read_merchant(conn, merchant_id)
+    storefront = await storefront_of(conn, merchant_id)
+    assert seller is not None and storefront is not None
+    slug = picks.choice(ADDRESSES)
+    return Naming(
+        seen=Names(seller.legal_name, seller.display_name, storefront.slug),
+        wanted=Names(seller.legal_name, seller.display_name, slug),
+    )
+
+
+async def send_address_form(
+    conn: Connection,
+    merchant_id: MerchantId,
+    naming: Naming,
+    now: datetime,
+    rng: random.Random,
+) -> str:
+    async with transaction(conn):
+        settled = await settle_merchant(
+            conn, merchant_id, KybState.APPROVED, naming, STAFF, now, rng
+        )
+        storefront = await storefront_of(conn, merchant_id)
+    assert storefront is not None
+    match settled:
+        case Settled():
+            assert storefront.slug == naming.wanted.slug, storefront
+            if naming.seen.slug == naming.wanted.slug:
+                return "the address it has"
+            match storefront.state:
+                case StorefrontState.LIVE | StorefrontState.PAUSED:
+                    return "an address it was live at changed"
+                case StorefrontState.PREVIEW | StorefrontState.CLOSED:
+                    return "an address changed"
+        case AddressTaken():
+            assert storefront.slug == naming.seen.slug, storefront
+            return "refused: the address is another's"
+        case ChangedSince():
+            assert storefront.slug != naming.seen.slug, storefront
+            return "refused: the address changed since"
+        case NoSuchMerchant():
+            raise AssertionError("no merchant is ever removed")
 
 
 @dataclass(frozen=True)

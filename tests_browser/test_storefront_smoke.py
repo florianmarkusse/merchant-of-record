@@ -1,10 +1,11 @@
 """A storefront in a real browser (docs/design-storefront.md §6), at a host of its own
 under `localhost`: our example, which the seed makes, and the Sandbox Shop's, from its
-products to our checkout, without a script and under the pages' own policy."""
+products to our checkout, without a script and under the pages' own policy. Its merchant
+takes it live in our app first."""
 
 from playwright.sync_api import Browser, expect
 
-from tests_browser.conftest import PORT, Smoke, run_command
+from tests_browser.conftest import PORT, Smoke
 from tests_browser.watched import open_page
 
 
@@ -23,12 +24,31 @@ def test_our_example_shows_made_up_goods_and_sells_none(
     assert opened.refused == []
 
 
+ADMIN = "_fake/shop/signed/sandbox-signed/sandbox-shop.example/admin"
+
+
+def _go_live(smoke: Smoke, browser: Browser) -> None:
+    opened = open_page(browser, f"{smoke.self_url}/{ADMIN}")
+    app = opened.page.frame_locator("#app")
+    app.get_by_role("link", name="Storefront", exact=True).click()
+    app.get_by_role("button", name="Go live").click()
+    expect(app.get_by_role("status")).to_contain_text("Your storefront is live")
+    app.get_by_role("link", name="Share your store").click()
+    address = app.get_by_label("Your storefront")
+    expect(address).to_have_value(f"http://sandbox-shop.localhost:{PORT}")
+    # Selected whole, to be copied.
+    address.focus()
+    selected = address.evaluate("each => each.selectionEnd - each.selectionStart")
+    assert selected == len(address.input_value())
+    assert opened.refused == [], opened.refused
+
+
 def test_a_cart_leads_from_the_merchants_host_to_our_checkout(
     smoke: Smoke, browser: Browser
 ) -> None:
     """The policy has to let the form through to another host, which only a browser
     holds it to."""
-    run_command("python", "-m", "tests_browser.go_live")
+    _go_live(smoke, browser)
     home = f"http://sandbox-shop.localhost:{PORT}/?country=SG"
     opened = open_page(browser, home, javascript=False)
     page = opened.page

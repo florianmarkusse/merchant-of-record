@@ -27,6 +27,7 @@ RESERVED = frozenset(
     }
 )
 MOST_LETTERS = 40  # so that a number still fits a host name's 63
+_A_LABEL = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _NOT_IN_A_HOST = re.compile(r"[^a-z0-9]+")
 
 
@@ -47,6 +48,14 @@ def slug_from(name: str, shop_domain: ShopDomain) -> StorefrontSlug:
     if plain == "" or plain in RESERVED:
         plain = f"{plain}-store".strip("-")
     return StorefrontSlug(plain)
+
+
+def parse_slug(text: str) -> StorefrontSlug | None:
+    """One a person chose; None where it is no name of a host, or one kept for ours."""
+    slug = text.strip().lower()
+    if slug in RESERVED or len(slug) > MOST_LETTERS or not _A_LABEL.fullmatch(slug):
+        return None
+    return StorefrontSlug(slug)
 
 
 def numbered(slug: StorefrontSlug, number: int) -> StorefrontSlug:

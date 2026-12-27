@@ -1022,7 +1022,7 @@ def order_out(
     return msgspec.json.encode(out)
 
 
-type Email = Annotated[str, Meta(pattern=r"^[^@\s]+@[^@\s]+$", max_length=254)]
+type Email = Annotated[str, Meta(pattern=r"^[^@\s\x00]+@[^@\s\x00]+$", max_length=254)]
 
 
 class SettingsIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True):

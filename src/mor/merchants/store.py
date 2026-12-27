@@ -182,6 +182,20 @@ async def set_kyb_state(
     return True
 
 
+async def was_approved(conn: Connection, merchant_id: MerchantId) -> bool:
+    """Whether we ever approved it, also if it is suspended since. A decision on it
+    holds the merchant's lock."""
+    return await has_row(
+        conn,
+        """
+        SELECT 1 FROM merchant_kyb_change
+        WHERE merchant_id = %(merchant)s AND state = 'approved'
+        LIMIT 1
+        """,
+        {"merchant": merchant_id},
+    )
+
+
 async def kyb_state_for_pay(conn: Connection, merchant_id: MerchantId) -> KybState:
     """The state a pay step decides on, held `FOR SHARE` until it commits:
     a KYB change waits for it, and it waits for a KYB change."""
@@ -210,6 +224,35 @@ async def set_support_email(
         """,
         {
             "support_email": support_email,
+            "now": now,
+            "kind": actor.kind.value,
+            "id": actor.id,
+            "merchant_id": merchant_id,
+        },
+    )
+
+
+async def set_names(
+    conn: Connection,
+    merchant_id: MerchantId,
+    legal_name: str,
+    display_name: str,
+    actor: Actor,
+    now: datetime,
+) -> None:
+    """Under the merchant's lock: who may change them is the caller's to decide
+    (`mor.storefront.settings`, `mor.storefront.approving`). Never commits."""
+    await conn.execute(
+        """
+        UPDATE merchant
+        SET legal_name = %(legal_name)s, display_name = %(display_name)s,
+            settings_changed_at = %(now)s, settings_actor_kind = %(kind)s,
+            settings_actor_id = %(id)s
+        WHERE id = %(merchant_id)s
+        """,
+        {
+            "legal_name": legal_name,
+            "display_name": display_name,
             "now": now,
             "kind": actor.kind.value,
             "id": actor.id,

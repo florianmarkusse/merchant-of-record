@@ -1,7 +1,8 @@
 """What a merchant sees in its shop's admin (docs/design-storefront.md §4, §9): its
 products and what each still needs, one product with its prices abroad, the shop's
-defaults, and its boxes. On top of each, until it is answered, how to read the prices of
-a shop whose prices include tax. The handlers are in `mor.web.shop_pages`."""
+defaults, and its boxes. Its storefront's pages are in
+`mor.web.shop_storefront_html`. On top of each, until it is answered, how to read the
+prices of a shop whose prices include tax. The handlers are in `mor.web.shop_pages`."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -75,6 +76,11 @@ class Said(StrEnum):
     CANNOT_PRICE = "cannot_price"
     LIMIT_REACHED = "limit_reached"
     CANNOT_ASK = "cannot_ask"
+    NAME_SETTLED = "name_settled"
+    WENT_LIVE = "went_live"
+    CANNOT_GO_LIVE = "cannot_go_live"
+    PAUSED = "paused"
+    NOT_LIVE = "not_live"
 
 
 def said_text(said: Said) -> str:
@@ -102,6 +108,16 @@ def said_text(said: Said) -> str:
             return "Not fetched: today's limit is reached. Try again tomorrow."
         case Said.CANNOT_ASK:
             return "Not fetched: we cannot price that country at the moment."
+        case Said.NAME_SETTLED:
+            return "Not saved: we approved your shop's name, so only we can change it."
+        case Said.WENT_LIVE:
+            return "Your storefront is live: buyers abroad can order there."
+        case Said.CANNOT_GO_LIVE:
+            return "Your storefront is not live: see below what it waits for."
+        case Said.PAUSED:
+            return "Your storefront is paused: nobody can start an order there."
+        case Said.NOT_LIVE:
+            return "Not paused: your storefront is not live."
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -115,11 +131,11 @@ class View:
     said: Said | None
 
 
-def _base(view: View) -> str:
+def base_in(view: View) -> str:
     return base_of(view.visitor.app.id)
 
 
-def _page(view: View, heading: str, current: str, *content: Child) -> Response:
+def framed(view: View, heading: str, current: str, *content: Child) -> Response:
     prices = view.catalog.facts.shops[view.visitor.connection_id]
     asks: Child = None
     if prices.include_tax is True and prices.answer is None:
@@ -137,7 +153,7 @@ def _page(view: View, heading: str, current: str, *content: Child) -> Response:
     return shop_page(view.visitor.app.id, heading, current, said, asks, content)
 
 
-def _grid(headings: tuple[str, ...], rows: list[Child]) -> Html:
+def grid(headings: tuple[str, ...], rows: list[Child]) -> Html:
     heads: list[Child] = []
     for heading in headings:
         heads.append(th({}, heading))
@@ -147,7 +163,7 @@ def _grid(headings: tuple[str, ...], rows: list[Child]) -> Html:
     )
 
 
-def _field(name: str, control: Html, hint: str | None = None) -> Html:
+def field(name: str, control: Html, hint: str | None = None) -> Html:
     return label(
         {"class": "field"},
         span({}, name),
@@ -156,7 +172,7 @@ def _field(name: str, control: Html, hint: str | None = None) -> Html:
     )
 
 
-def _text(name: str, *, value: str = "", required: bool) -> Html:
+def text_input(name: str, *, value: str = "", required: bool) -> Html:
     return input_(
         {
             "type": "text",
@@ -218,7 +234,7 @@ def _prices_form(view: View, prices: ShopPrices) -> Html:
     if isinstance(prices.answer, TaxTakenOut):
         rate = percent_text(prices.answer.rate).removesuffix("%")
     return form(
-        {"method": "post", "action": f"{_base(view)}/prices"},
+        {"method": "post", "action": f"{base_in(view)}/prices"},
         input_(
             {
                 "type": "hidden",
@@ -256,7 +272,7 @@ def _prices_form(view: View, prices: ShopPrices) -> Html:
                 "the price in your shop without the tax in it",
             ),
         ),
-        _field(
+        field(
             "The tax your prices include, in percent",
             input_(
                 {
@@ -416,7 +432,7 @@ def _product_row(view: View, product: Product) -> Html:
         needs.update(lacking)
     yours = _needs_text(needs, ours=False)
     title = main_text(product.details).title
-    address = f"{_base(view)}/products/{product_public_id(product.id)}"
+    address = f"{base_in(view)}/products/{product_public_id(product.id)}"
     return tr(
         {},
         td({}, a({"href": address}, title)),
@@ -450,10 +466,10 @@ def products_page(view: View) -> Response:
         rows.append(_product_row(view, product))
     listed: Child = p({"class": "muted"}, "Your shop has no products yet.")
     if rows:
-        listed = _grid(
+        listed = grid(
             ("Product", "Variants ready", "It needs from you", "It needs from us"), rows
         )
-    return _page(
+    return framed(
         view,
         "Products",
         "products",
@@ -526,9 +542,9 @@ def _own_form(view: View, product: Product) -> Html:
     return form(
         {
             "method": "post",
-            "action": f"{_base(view)}/products/{product_public_id(product.id)}/own",
+            "action": f"{base_in(view)}/products/{product_public_id(product.id)}/own",
         },
-        _field(
+        field(
             "Made in",
             _country_select(
                 view,
@@ -538,12 +554,12 @@ def _own_form(view: View, product: Product) -> Html:
                 required=False,
             ),
         ),
-        _field(
+        field(
             "Weight of one, in grams",
             _number("weight_g", GRAMS, details.weight_g, required=False),
             f"Left empty: {_default_text(weight).lower()}.",
         ),
-        _field(
+        field(
             "Maker",
             _maker_select(view.catalog.makers, details.maker_id, _default_text(maker)),
         ),
@@ -557,8 +573,8 @@ def _own_form(view: View, product: Product) -> Html:
 
 def product_page(view: View, product: Product, prices: Abroad | None) -> Response:
     names = " / ".join(product.details.option_names)
-    address = f"{_base(view)}/products/{product_public_id(product.id)}"
-    return _page(
+    address = f"{base_in(view)}/products/{product_public_id(product.id)}"
+    return framed(
         view,
         main_text(product.details).title,
         "products",
@@ -568,7 +584,7 @@ def product_page(view: View, product: Product, prices: Abroad | None) -> Respons
         section(
             {},
             h2({}, "Variants"),
-            _grid(
+            grid(
                 (
                     names or "Variant",
                     "SKU",
@@ -605,12 +621,12 @@ def _type_weights(view: View) -> Child:
                 {
                     "method": "post",
                     "class": "row",
-                    "action": f"{_base(view)}/type-weights",
+                    "action": f"{base_in(view)}/type-weights",
                 },
                 input_(
                     {"type": "hidden", "name": "product_type", "value": product_type}
                 ),
-                _field(
+                field(
                     f"{product_type}, in grams",
                     _number(
                         "weight_g", GRAMS, weights.get(product_type), required=False
@@ -630,14 +646,14 @@ def _type_weights(view: View) -> Child:
 
 def _maker_form(view: View) -> Html:
     return form(
-        {"method": "post", "action": f"{_base(view)}/makers"},
-        _field("Legal name", _text("name", required=True)),
-        _field("Address", _text("line1", required=True)),
-        _field("Address, second line (if any)", _text("line2", required=False)),
-        _field("City or district", _text("city", required=True)),
-        _field("Province or state (if any)", _text("region", required=False)),
-        _field("Postcode (if any)", _text("postcode", required=False)),
-        _field(
+        {"method": "post", "action": f"{base_in(view)}/makers"},
+        field("Legal name", text_input("name", required=True)),
+        field("Address", text_input("line1", required=True)),
+        field("Address, second line (if any)", text_input("line2", required=False)),
+        field("City or district", text_input("city", required=True)),
+        field("Province or state (if any)", text_input("region", required=False)),
+        field("Postcode (if any)", text_input("postcode", required=False)),
+        field(
             "Country",
             _country_select(view, "country", None, "Choose one", required=True),
         ),
@@ -673,7 +689,7 @@ def _maker_list(makers: Mapping[MakerId, Maker]) -> Child:
 
 def defaults_page(view: View) -> Response:
     defaults = view.catalog.facts.defaults
-    return _page(
+    return framed(
         view,
         "Shop defaults",
         "defaults",
@@ -686,8 +702,8 @@ def defaults_page(view: View) -> Response:
             {},
             h2({}, "Origin and maker"),
             form(
-                {"method": "post", "action": f"{_base(view)}/defaults"},
-                _field(
+                {"method": "post", "action": f"{base_in(view)}/defaults"},
+                field(
                     "Made in",
                     _country_select(
                         view,
@@ -697,7 +713,7 @@ def defaults_page(view: View) -> Response:
                         required=False,
                     ),
                 ),
-                _field(
+                field(
                     "Maker",
                     _maker_select(view.catalog.makers, defaults.maker_id, "Not set"),
                     "Who made the goods, as buyers and customs may ask for it.",
@@ -742,7 +758,7 @@ def _box_rows(view: View, boxes: tuple[Box, ...]) -> list[Child]:
                 td(
                     {},
                     form(
-                        {"method": "post", "action": f"{_base(view)}/boxes/remove"},
+                        {"method": "post", "action": f"{base_in(view)}/boxes/remove"},
                         input_({"type": "hidden", "name": "name", "value": box.name}),
                         button(
                             {
@@ -763,11 +779,11 @@ def boxes_page(view: View) -> Response:
     boxes = view.catalog.facts.boxes
     listed: Child = p({"class": "muted"}, "You gave no boxes yet.")
     if boxes:
-        listed = _grid(
+        listed = grid(
             ("Box", "Outside (mm)", "Empty (g)", "Most goods (g)", "Remove it"),
             _box_rows(view, boxes),
         )
-    return _page(
+    return framed(
         view,
         "Boxes",
         "boxes",
@@ -782,33 +798,33 @@ def boxes_page(view: View) -> Response:
             {},
             h2({}, "Add a box, or change one"),
             form(
-                {"method": "post", "action": f"{_base(view)}/boxes"},
-                _field(
+                {"method": "post", "action": f"{base_in(view)}/boxes"},
+                field(
                     "Name",
-                    _text("name", required=True),
+                    text_input("name", required=True),
                     "The name of a box above changes that one.",
                 ),
                 fieldset(
                     {},
                     legend({}, "Its size outside, packed and closed"),
-                    _field(
+                    field(
                         "Length (mm)",
                         _number("length_mm", MILLIMETRES, None, required=True),
                     ),
-                    _field(
+                    field(
                         "Width (mm)",
                         _number("width_mm", MILLIMETRES, None, required=True),
                     ),
-                    _field(
+                    field(
                         "Height (mm)",
                         _number("height_mm", MILLIMETRES, None, required=True),
                     ),
                 ),
-                _field(
+                field(
                     "Weight of the empty box (g)",
                     _number("weight_g", EMPTY_BOX_GRAMS, None, required=True),
                 ),
-                _field(
+                field(
                     "Most weight of goods it takes (g)",
                     _number("max_goods_g", GRAMS, None, required=True),
                 ),

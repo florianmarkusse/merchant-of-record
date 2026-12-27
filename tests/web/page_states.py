@@ -35,6 +35,7 @@ from mor.ids import (
     CarrierInvoiceId,
     HsCode,
     JournalKey,
+    MerchantId,
     VarianceCaseId,
 )
 from mor.ledger.account import DisputeBorne, MerchantPayable
@@ -43,6 +44,7 @@ from mor.ledger.store import record_entry
 from mor.markets.store import load_market
 from mor.merchants.classifications import classify
 from mor.merchants.return_settings import ReturnChoices, set_return_settings
+from mor.merchants.store import read_merchant
 from mor.messaging.guard import DuplicateGuard
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -1074,6 +1076,49 @@ async def _admin_pages(setup: Setup, shops: Shops) -> list[PageState]:
     pages.append(await _in_admin(shops, "boxes", "one", "200 × 150 × 50"))
     pages.append(await _in_admin(shops, "defaults", "all given", "How we read your"))
     pages.append(await _in_admin(shops, one, "all given", "809,091 VND"))
+    pages.extend(await _storefront_settings_pages(setup, shops, connection.merchant_id))
+    return pages
+
+
+async def _storefront_settings_pages(
+    setup: Setup, shops: Shops, merchant_id: MerchantId
+) -> list[PageState]:
+    """In the admin and at staff, before we approve the merchant and once it is live."""
+    listed, one = "/staff/merchants", "/staff/merchants/{merchant_id}"
+    address = f"{listed}/{merchant_public_id(merchant_id)}"
+    waits = "once we have approved your business"
+    pages = [
+        await _in_admin(shops, "storefront", "not approved", waits),
+        await _in_admin(shops, "share", "not live", "Your storefront is not live"),
+        await _open(setup, listed, "one waits", "waits for our approval", listed),
+        await _open(setup, one, "not approved", "Save and approve", address),
+    ]
+    async with await connect(setup.url) as conn:
+        seller = await read_merchant(conn, merchant_id)
+        where = await storefront(conn, merchant_id)
+    assert seller is not None
+    form = {
+        "legal_name": "Linen Co., Ltd.",
+        "display_name": seller.display_name,
+        "slug": "checkout",
+        "seen_legal_name": seller.legal_name,
+        "seen_display_name": seller.display_name,
+        "seen_slug": where.slug,
+        "decide": "approve",
+    }
+    url = f"http://mor{address}"
+    refused = await setup.wired.control.post(url, data=form, headers=SAME_SITE)
+    assert refused.status_code == 422
+    said = "kept for ourselves"
+    pages.append(_state(one, "an address of ours", said, refused))
+    sent = await setup.wired.control.post(
+        url, data=form | {"slug": "linen"}, headers=SAME_SITE
+    )
+    assert sent.status_code == 303, sent.text
+    pages.append(await _open(setup, one, "approved", "approved.", address))
+    await enter(shops, "storefront/state", {"move": "go_live"})
+    pages.append(await _in_admin(shops, "storefront", "live", "Pause it"))
+    pages.append(await _in_admin(shops, "share", "live", "Announcement bar"))
     return pages
 
 
