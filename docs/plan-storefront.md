@@ -5,7 +5,7 @@ session.
 
 ## Where this stands
 
-Steps 1 to 6c are built and not deployed: `mor.catalog` and `/staff/products`;
+Steps 1 to 6c, and the code of 6d, are built and not deployed: `mor.catalog` and `/staff/products`;
 `mor.shops` (port, registry, apps, store, inbound, renewing, syncing, comparing, redactions,
 forgetting),
 `mor.shops.shopify`, `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
@@ -14,14 +14,15 @@ forgetting),
 `mor.dev_vendors.shop`, `mor.storefront` (addresses, slugs, store, settings, approving,
 carts, selling, showing), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072`, `0078`, `0079` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`. Shopify's module was tried on
+`0072`, `0078`, `0079`, `0084` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
+`0030`. Shopify's module was tried on
 a development store on 27-Dec-2026. A shop's products are read after its webhooks and compared every
 night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
-prices include tax. **Next: step 6d**, which waits for nothing; its deploy at
-Shopify needs the owner.
+prices include tax, and `POST S/brand` its logo and color. **Next: the end of step 6d**,
+its deploy at Shopify, which needs the owner.
 
 Our example storefront is at `http://example.localhost:8741` once seeded. The Sandbox
 Shop's goes live from our app in its fake shop's admin (Storefront, Go live), as
@@ -248,20 +249,37 @@ contrast; without a logo the name stands as text. Read first how our app gets a 
 that API. S §12 and the listing's review notes, which name three permissions, change with
 it, and the app is deployed at Shopify again (ask the owner first).
 
+Built but for that deploy (`mor.shops.branding`, `mor.storefront.brands`,
+`mor.web.brand_css`). Then, on the development store with a logo and a color: approve the
+new permission, compare, and look at the preview. To see there: that the Admin token opens
+the Storefront API, and how a shop that has not approved yet refuses it. We take a 403 or
+`ACCESS_DENIED` for that, and a 401 for a token no longer good, which doubts the
+connection; if a missing permission answers 401, `shopify.read_brand` has to change.
+
 ### 7. Merchant order confirmation and oversales
 
 Tier: heavy — money, stock confirmation and concurrency with cancelling.
 
-S §7: `order_confirmation` (`awaiting_merchant`, `confirmed`, `out_of_stock`, `timed_out`,
-`cancelled`), the label waiting for confirmation, the Orders page in our portal /
-embedded app with "Confirm stock & get label" and "Out of stock — refund buyer",
+Decided: both ways, a number the merchant sets and waiting for its confirmation, and the
+merchant bears an order it cannot send from a number it set. Too big for one session, so
+split it first: the numbers and what a payment takes off, then what waits.
+
+S §7: the numbers the merchant sets, with their page in our app; what we sold taken off as
+a buyer pays; `order_confirmation` (`awaiting_merchant`, `confirmed`, `out_of_stock`,
+`timed_out`, `cancelled`), the label waiting for confirmation, the Orders page in our
+portal / embedded app with "Confirm stock & get label" and "Out of stock — refund buyer",
 `out_of_stock` with its entries and credit note, and the 2-day timeout under the order's
 lock.
 
-Settle first: a cancellation is one per shipment (`shipment_cancellation`), and an order
-still in `awaiting_merchant` has no shipment yet. A buyer who cancels then needs a way
-that transitions `order_confirmation` to `cancelled` and refunds without going through a
-shipment.
+Today stock is compared once, as a checkout starts (`mor.storefront.selling.goods_of`),
+never at payment, and nothing takes off what our own orders sold: two of our buyers can
+pay for the last one.
+
+Settle first: which lock a payment takes what it sells under, and when one that ends
+without money gives it back. And a cancellation is one per shipment
+(`shipment_cancellation`), while an order in `awaiting_merchant` has none yet: a buyer who
+cancels then needs a way that transitions `order_confirmation` to `cancelled` and refunds
+without going through a shipment.
 
 ### 8. The storefront's fuzzers
 
