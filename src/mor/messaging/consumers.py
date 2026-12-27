@@ -15,6 +15,7 @@ import httpx2
 from messaging_kit.codec import WrongFact, expect
 from messaging_kit.outcome import ConsumerOutcome, Deferred, Ran, Skipped, Stale
 
+import mor.bank.accounts
 import mor.bank.fetch
 import mor.bank.inbound
 import mor.bank.matching
@@ -60,10 +61,13 @@ import mor.storefront.carts
 from mor.checkout.sessions import lock_session
 from mor.config import Environment
 from mor.db.connect import Connection
+from mor.ids import BankAccountId
 from mor.messaging.delivery import Candidate, EffectRun, run_steps
 from mor.messaging.facts import (
     BankEntryReceivedV1,
     BankInboxStoredV1,
+    BankShowedConversionV1,
+    BankShowedTransferV1,
     BankStatementDueV1,
     CarrierEventReceivedV2,
     CarrierEventUnmatchedV1,
@@ -120,6 +124,7 @@ from mor.messaging.facts import (
     QuoteInputsArrivedV1,
     RailEventReceivedV1,
     RailInboxStoredV1,
+    RailMovementNamedV1,
     RefundEventReceivedV1,
     RefundEventsWantedV1,
     RefundPollDueV1,
@@ -404,7 +409,8 @@ async def run_effect(
                 fact,
                 PayoutConversionWantedV1
                 | PayoutConversionDoubtedV1
-                | PayoutConversionPollDueV1,
+                | PayoutConversionPollDueV1
+                | BankShowedConversionV1,
             ):
                 raise WrongFact(expected="rail_convert", actual=fact)
             return await run_steps(
@@ -416,7 +422,10 @@ async def run_effect(
             )
         case ConsumerName.RAIL_TRANSFER_CREATE:
             if not isinstance(
-                fact, PayoutInstructionMadeV1 | PayoutInstructionDoubtedV1
+                fact,
+                PayoutInstructionMadeV1
+                | PayoutInstructionDoubtedV1
+                | BankShowedTransferV1,
             ):
                 raise WrongFact(expected="rail_transfer_create", actual=fact)
             return await run_steps(
@@ -602,25 +611,28 @@ async def run_local(
             return await mor.bank.inbound.decode_inbox(conn, stored_bank, now, rng)
         case ConsumerName.BANK_ENTRY_MATCH:
             # Under the bank account's lock, which an entry names and a
-            # payout reaches through its destination (none: it stays in
-            # transit, and nothing is locked).
-            if not isinstance(fact, BankEntryReceivedV1 | SettlementPayoutReportedV1):
+            # payout or a rail's movement reaches through where it is shown
+            # (none: it stays in transit, and nothing is locked).
+            if not isinstance(
+                fact,
+                BankEntryReceivedV1 | SettlementPayoutReportedV1 | RailMovementNamedV1,
+            ):
                 raise WrongFact(expected="bank_entry_match", actual=fact)
+            shown_at: BankAccountId | None
             match fact:
                 case BankEntryReceivedV1(bank_account_id=bank_account_id):
-                    pass
+                    shown_at = bank_account_id
                 case SettlementPayoutReportedV1(settlement_payout_id=payout_id):
-                    destination = await mor.bank.matching.destination_of(
-                        conn, payout_id
+                    shown_at = await mor.bank.matching.destination_of(conn, payout_id)
+                case RailMovementNamedV1(
+                    rail_account_id=rail_account_id, currency=currency
+                ):
+                    shown_at = await mor.bank.accounts.rail_bank_account(
+                        conn, rail_account_id, currency
                     )
-                    if destination is None:
-                        return await mor.bank.matching.match_account(
-                            conn, None, now, rng
-                        )
-                    bank_account_id = destination
-            bank_account = await mor.bank.matching.lock_bank_account(
-                conn, bank_account_id
-            )
+            if shown_at is None:
+                return await mor.bank.matching.match_account(conn, None, now, rng)
+            bank_account = await mor.bank.matching.lock_bank_account(conn, shown_at)
             return await mor.bank.matching.match_account(conn, bank_account, now, rng)
         case ConsumerName.SHIPMENT_CREATE:
             order_id = expect(fact, OrderPaidV1).order_id

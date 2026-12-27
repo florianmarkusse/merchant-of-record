@@ -32,6 +32,7 @@ from mor.messaging.facts import (
     MerchantPayoutReturnedV1,
     PayoutInstructionMadeV1,
     PayoutPollDueV1,
+    RailMovementNamedV1,
 )
 from mor.messaging.guard import VendorRequestState
 from mor.messaging.store import append_fact
@@ -363,6 +364,10 @@ async def apply_news(
             " WHERE id = %(id)s",
             {"theirs": news.provider_transfer_id, "id": instruction.id},
         )
+        named = RailMovementNamedV1(
+            rail_account_id=account.id, currency=instruction.currency
+        )
+        await append_fact(conn, named, actor, now, rng)
     elif known != news.provider_transfer_id:
         detail = f"the rail shows a second transfer: {news.provider_transfer_id}"
         await settle_transfer(

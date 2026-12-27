@@ -22,7 +22,11 @@ from mor.ids import (
     new_uuid7,
 )
 from mor.ledger.store import record_entry
-from mor.messaging.facts import PayoutConversionEndedV1, PayoutConversionWantedV1
+from mor.messaging.facts import (
+    PayoutConversionEndedV1,
+    PayoutConversionWantedV1,
+    RailMovementNamedV1,
+)
 from mor.messaging.guard import VendorRequestState
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
@@ -310,6 +314,11 @@ async def book_conversion(
         },
     )
     await _write_step(conn, conversion.id, state, None, actor, now)
+    for currency in (conversion.sell_currency, conversion.buy_currency):
+        named = RailMovementNamedV1(
+            rail_account_id=conversion.rail_account_id, currency=currency
+        )
+        await append_fact(conn, named, actor, now, rng)
     reference = Fraction(
         conversion.reference_numerator, conversion.reference_denominator
     )

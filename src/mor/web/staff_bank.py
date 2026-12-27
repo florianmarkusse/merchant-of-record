@@ -1,12 +1,12 @@
 """The staff Bank pages (docs/design-payments.md §7, the bank statement): per
 bank account our `bank` balance beside the bank's own and what sits in
-suspense; its entries, unexplained ones first, each credit with a form to
-link it to a payout no rule matched, and any entry with a form for a note.
-Linking books the match (decided 25-Nov-2026); a note books nothing.
+suspense; its entries, unexplained ones first, each with a form to link it to what no
+rule matched (a PSP's payout, a transfer to a merchant, a conversion, a carrier we paid)
+and one for a note. Linking books the match (decided 25-Nov-2026); a note books nothing.
 
     GET  /staff/bank                                  every account
     GET  /staff/bank/{account}                        one account
-    POST /staff/bank/{account}/entries/{entry}/link   {"payout"}
+    POST /staff/bank/{account}/entries/{entry}/link   {"what"}
     POST /staff/bank/{account}/entries/{entry}/note   {"note"}
 
 Mounted outside prod only until staff sign-in exists, as the other staff
@@ -47,6 +47,14 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
+from mor.bank.entries import (
+    Carrier,
+    Conversion,
+    Linkable,
+    PspPayout,
+    Transfer,
+    side_of,
+)
 from mor.bank.matching import (
     AlreadyNoted,
     EmptyNote,
@@ -60,19 +68,32 @@ from mor.bank.matching import (
 )
 from mor.bank.review import (
     BankSummary,
+    CarrierFacts,
+    Choice,
+    ConversionFacts,
     EntryRow,
-    LinkablePayout,
+    PspPayoutFacts,
+    TransferFacts,
     bank_summaries,
     bank_summary,
     entries_of,
-    linkable_payouts,
+    linkable,
 )
 from mor.db.connect import connect
-from mor.ids import ActorId, BankAccountId, BankEntryId, SettlementPayoutId
+from mor.ids import (
+    ActorId,
+    BankAccountId,
+    BankEntryId,
+    CarrierCode,
+    PayoutConversionId,
+    PayoutInstructionId,
+    SettlementPayoutId,
+)
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.web.forms import read_form, same_origin
 from mor.web.staff_layout import money_text, staff_page
+from mor.web.staff_payout import conversion_text, payout_address, transfer_text
 
 
 PAGE = "/staff/bank"
@@ -81,7 +102,7 @@ ENTRIES_SHOWN = 100
 
 
 class LinkForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    payout: str
+    what: str  # as `_choice_value` writes it
 
 
 class NoteForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -146,38 +167,118 @@ def render_accounts(summaries: list[BankSummary]) -> Html:
             {"class": "muted"},
             "Per bank account, one currency each: our books (bank) beside the"
             " bank's own balance after the last transaction read, and what"
-            " sits in suspense because nothing explains it yet. Each PSP payout"
-            " leaves suspense once its credit is matched.",
+            " sits in suspense because nothing explains it yet. An entry"
+            " leaves suspense once it is matched to what we knew of.",
         ),
         listing,
     )
 
 
+def _choice_value(named: Linkable) -> str:
+    match named:
+        case PspPayout(payout_id=payout_id):
+            return f"payout:{payout_id}"
+        case Transfer(instruction_id=instruction_id):
+            return f"transfer:{instruction_id}"
+        case Conversion(conversion_id=conversion_id):
+            return f"conversion:{conversion_id}"
+        case Carrier(carrier=carrier):
+            return f"carrier:{carrier}"
+
+
+def _parse_choice(text: str) -> Linkable | None:
+    kind, _, name = text.partition(":")
+    if kind == "carrier":
+        return Carrier(CarrierCode(name))
+    try:
+        found = uuid.UUID(name)
+    except ValueError:
+        return None
+    if kind == "payout":
+        return PspPayout(SettlementPayoutId(found))
+    if kind == "transfer":
+        return Transfer(PayoutInstructionId(found))
+    if kind == "conversion":
+        return Conversion(PayoutConversionId(found))
+    return None
+
+
+def _choice_text(choice: Choice, currency: Currency) -> str:
+    match choice.facts:
+        case PspPayoutFacts() as payout:
+            return (
+                f"payout {payout.vendor_payout_id} ({payout.psp_account},"
+                f" {_money(payout.net_minor, currency)},"
+                f" {nato_minute(payout.paid_out_at)})"
+            )
+        case TransferFacts() as transfer:
+            what = "back from" if transfer.comes_in else "to"
+            return (
+                f"transfer {transfer.number} {what} {transfer.merchant_name}"
+                f" ({_money(transfer.amount_minor, currency)},"
+                f" {transfer_text(transfer.state)}, {nato_minute(transfer.created_at)})"
+            )
+        case ConversionFacts() as conversion:
+            what = "bought" if conversion.comes_in else "sold"
+            amount = "amount unknown"
+            if conversion.amount_minor is not None:
+                amount = _money(conversion.amount_minor, currency)
+            return (
+                f"{what} by conversion {conversion.number} for"
+                f" {conversion.merchant_name} ({amount},"
+                f" {conversion_text(conversion.state)},"
+                f" {nato_minute(conversion.created_at)})"
+            )
+        case CarrierFacts() as paid:
+            return (
+                f"paid to carrier {paid.carrier}"
+                f" (we owe {_money(paid.owed_minor, currency)})"
+            )
+
+
+def _matched(entry: EntryRow) -> Child:
+    """What it was matched to, or nothing."""
+    by = f" ({entry.matched_by})"
+    if entry.psp_payout is not None:
+        return f"payout {entry.psp_payout}{by}"
+    if entry.carrier is not None:
+        return f"paid to carrier {entry.carrier}{by}"
+    if entry.merchant_payout is None:
+        return None
+    what = f"conversion {entry.conversion}"
+    if entry.transfer is not None:
+        what = f"transfer {entry.transfer}"
+        if entry.amount_minor > 0:
+            what += " come back"
+    href = payout_address(entry.merchant_payout)
+    return [a({"href": href}, f"{what} of a merchant's payout"), by]
+
+
 def _explained(
-    account_id: BankAccountId, entry: EntryRow, payouts: list[LinkablePayout]
+    account_id: BankAccountId, entry: EntryRow, choices: list[Choice]
 ) -> Child:
-    if entry.payout is not None:
-        return f"payout {entry.payout} ({entry.matched_by})"
+    matched = _matched(entry)
+    if matched is not None:
+        return matched
     if entry.note is not None:
         when = "" if entry.noted_at is None else nato_minute(entry.noted_at)
         return f"{entry.note} ({entry.noted_by}, {when})"
     forms: list[Child] = []
     action = f"{PAGE}/{account_id}/entries/{entry.id}"
-    if entry.amount_minor > 0 and payouts:
-        options: list[Child] = []
-        for payout in payouts:
+    options: list[Child] = []
+    for choice in choices:
+        if choice.side == side_of(entry.amount_minor):
             options.append(
                 option(
-                    {"value": str(payout.id)},
-                    f"{payout.vendor_payout_id} ({payout.psp_account},"
-                    f" {_money(payout.net_minor, entry.currency)},"
-                    f" {nato_minute(payout.paid_out_at)})",
+                    {"value": _choice_value(choice.named)},
+                    _choice_text(choice, entry.currency),
                 )
             )
+    if options:
         forms.append(
             form(
                 {"method": "post", "action": f"{action}/link"},
-                label({}, "Is payout ", select({"name": "payout"}, options)),
+                label({}, "Is ", select({"name": "what"}, options)),
                 " ",
                 button({"type": "submit"}, "Link"),
             )
@@ -200,7 +301,7 @@ def _explained(
 def render_account(
     summary: BankSummary,
     entries: list[EntryRow],
-    payouts: list[LinkablePayout],
+    choices: list[Choice],
     note: str | None,
 ) -> Html:
     rows: list[Child] = []
@@ -213,7 +314,7 @@ def render_account(
                 td({"class": "num"}, _money(entry.amount_minor, entry.currency)),
                 td({}, entry.counterparty),
                 td({}, entry.remittance),
-                td({}, _explained(summary.id, entry, payouts)),
+                td({}, _explained(summary.id, entry, choices)),
             )
         )
     listing: Child = p({"class": "muted"}, "No entries read yet.")
@@ -253,8 +354,9 @@ def render_account(
         ),
         p(
             {"class": "muted"},
-            f"{summary.external_ref}. A credit is matched to a PSP payout when"
-            " the payout's id is in its text and nothing else claims either."
+            f"{summary.external_ref}. An entry is matched to a PSP's payout, or"
+            " to a transfer or a conversion of a merchant's payout, when its id is in"
+            " the text and nothing else claims either. What we paid a carrier you link."
             " Linking one by hand books the same match; a note books nothing"
             " and leaves the entry in suspense.",
         ),
@@ -293,9 +395,9 @@ async def account_page(
         if summary is None:
             return Response("no such account", status_code=404)
         entries = await entries_of(conn, account_id, ENTRIES_SHOWN)
-        payouts = await linkable_payouts(conn, account_id)
+        choices = await linkable(conn, account_id)
     note = request.query_params.get("note")
-    return HTMLResponse(render_account(summary, entries, payouts, note).markup)
+    return HTMLResponse(render_account(summary, entries, choices, note).markup)
 
 
 def _back(account_id: BankAccountId, note: str) -> Response:
@@ -320,9 +422,8 @@ async def link_entry(
     sent = await read_form(request, LinkForm)
     if sent is None:
         return Response("bad form", status_code=400)
-    try:
-        payout_id = SettlementPayoutId(uuid.UUID(sent.payout))
-    except ValueError:
+    named = _parse_choice(sent.what)
+    if named is None:
         return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
@@ -331,7 +432,7 @@ async def link_entry(
         if await bank_summary(conn, account_id) is None:
             return Response("no such account", status_code=404)
         account = await lock_bank_account(conn, account_id)
-        result = await link(conn, account, entry_id, payout_id, PERSON, now, rng)
+        result = await link(conn, account, entry_id, named, PERSON, now, rng)
     match result:
         case Linked():
             return _back(account_id, "linked")

@@ -270,6 +270,7 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "payouts/run.py::_write_uses": PAYOUT_RUNS,
         "payouts/settings.py::schedule_run": PAYOUT_RUNS,
         "payouts/store.py::insert_instruction": PAYOUT_RUNS,
+        "payouts/store.py::apply_news": PAYOUT_RUNS,
         "payouts/store.py::settle_transfer": PAYOUT_RUNS,
         "payouts/store.py::schedule_poll": PAYOUT_RUNS,
         "web/staff_payout.py::post_approve": PAYOUT_RUNS,

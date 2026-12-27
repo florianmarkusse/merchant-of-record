@@ -5,6 +5,7 @@ from datetime import date, datetime
 
 from postgresql_kit.rows import fetch_all, fetch_one
 
+from mor.bank.port import BankSide
 from mor.db.connect import Connection
 from mor.ids import (
     ActorId,
@@ -137,6 +138,113 @@ async def unmatched_events(conn: Connection, limit: int) -> list[UnmatchedEvent]
 
 
 @dataclass(frozen=True, kw_only=True)
+class InTransit:
+    """What we moved for payouts and our bank has not shown, of a merchant or of a rail,
+    in one currency. Money to leave is below zero."""
+
+    whose: str
+    currency: Currency
+    in_transit_minor: int  # the ledger's
+    awaited_minor: int  # what the bank has still to show of what we know
+
+
+def unexplained(row: InTransit) -> int:
+    """What stays once the bank has shown all we know of: a charge, or a movement it
+    showed that the rail never told us of."""
+    return row.in_transit_minor - row.awaited_minor
+
+
+async def in_transit(conn: Connection) -> list[InTransit]:
+    """Merchants first, then rails, by name."""
+    merchants = await fetch_all(
+        conn,
+        """
+        WITH moved AS (
+          SELECT l.account_scope AS merchant, l.currency, l.amount_minor AS ledger,
+                 0::bigint AS awaited
+          FROM journal_line l WHERE l.account_kind = 'merchant_payout_in_transit'
+          UNION ALL
+          SELECT r.merchant_id::text AS merchant, p.currency, 0::bigint AS ledger,
+                 -p.amount_minor AS awaited
+          FROM merchant_payout p JOIN merchant_payout_run r ON r.id = p.run_id
+          WHERE p.state IN ('awaiting_approval', 'funding')
+          UNION ALL
+          SELECT r.merchant_id::text AS merchant, i.currency, 0::bigint AS ledger,
+                 CASE WHEN i.state IN ('requested', 'pending', 'paid', 'needs_person')
+                      THEN -i.amount_minor ELSE 0 END
+                 + CASE WHEN i.state <> 'given_up' AND EXISTS (
+                               SELECT 1 FROM bank_match m
+                               WHERE m.instruction_id = i.id AND m.side = 'out')
+                        THEN i.amount_minor ELSE 0 END
+                 - CASE WHEN i.state IN ('failed', 'returned') AND EXISTS (
+                               SELECT 1 FROM bank_match m
+                               WHERE m.instruction_id = i.id AND m.side = 'in')
+                        THEN i.amount_minor ELSE 0 END AS awaited
+          FROM payout_instruction i
+          JOIN merchant_payout p ON p.id = i.payout_id
+          JOIN merchant_payout_run r ON r.id = p.run_id
+        )
+        SELECT s.display_name AS whose, o.currency,
+               sum(o.ledger)::bigint AS in_transit_minor,
+               sum(o.awaited)::bigint AS awaited_minor
+        FROM moved o JOIN merchant s ON s.id::text = o.merchant
+        GROUP BY s.id, s.display_name, o.currency
+        HAVING sum(o.ledger) <> 0 OR sum(o.awaited) <> 0
+        ORDER BY s.display_name COLLATE "und-x-icu", s.id, o.currency
+        """,
+        {},
+        InTransit,
+    )
+    rails = await fetch_all(
+        conn,
+        """
+        WITH moved AS (
+          SELECT l.account_scope AS rail, l.currency, l.amount_minor AS ledger,
+                 0::bigint AS awaited
+          FROM journal_line l WHERE l.account_kind = 'funds_in_transit'
+          UNION ALL
+          SELECT c.rail_account_id::text AS rail, c.sell_currency AS currency,
+                 0::bigint AS ledger, -c.sold_minor AS awaited
+          FROM payout_conversion c
+          WHERE c.state IN ('booked', 'settled')
+            AND NOT EXISTS (SELECT 1 FROM bank_match m
+                            WHERE m.conversion_id = c.id AND m.side = 'out')
+          UNION ALL
+          SELECT c.rail_account_id::text AS rail, c.buy_currency AS currency,
+                 0::bigint AS ledger, c.bought_minor AS awaited
+          FROM payout_conversion c
+          WHERE c.state IN ('booked', 'settled')
+            AND NOT EXISTS (SELECT 1 FROM bank_match m
+                            WHERE m.conversion_id = c.id AND m.side = 'in')
+        )
+        SELECT a.name AS whose, o.currency,
+               sum(o.ledger)::bigint AS in_transit_minor,
+               sum(o.awaited)::bigint AS awaited_minor
+        FROM moved o JOIN rail_account a ON a.id::text = o.rail
+        GROUP BY a.id, a.name, o.currency
+        HAVING sum(o.ledger) <> 0 OR sum(o.awaited) <> 0
+        ORDER BY a.name COLLATE "und-x-icu", a.id, o.currency
+        """,
+        {},
+        InTransit,
+    )
+    return merchants + rails
+
+
+@dataclass(frozen=True, kw_only=True)
+class BankShown:
+    """An entry of our bank that is one of a payout's transfers or conversions."""
+
+    transfer: int | None  # its number, or the conversion's
+    conversion: int | None
+    side: BankSide
+    amount_minor: int
+    currency: Currency
+    bank_name: str
+    booked_on: date
+
+
+@dataclass(frozen=True, kw_only=True)
 class PayoutFacts:
     id: MerchantPayoutId
     merchant_id: MerchantId
@@ -242,6 +350,7 @@ class PayoutHistory:
     instructions: list[InstructionSeen]
     steps: list[StepSeen]
     events: list[EventSeen]
+    bank: list[BankShown]
 
 
 async def payout_history(
@@ -341,6 +450,22 @@ async def payout_history(
         {"payout": payout_id},
         EventSeen,
     )
+    bank = await fetch_all(
+        conn,
+        """
+        SELECT i.number AS transfer, c.number AS conversion, m.side, e.amount_minor,
+               e.currency, b.name AS bank_name, e.booked_on
+        FROM bank_match m
+        JOIN bank_entry e ON e.id = m.entry_id
+        JOIN bank_account b ON b.id = e.bank_account_id
+        LEFT JOIN payout_instruction i ON i.id = m.instruction_id
+        LEFT JOIN payout_conversion c ON c.id = m.conversion_id
+        WHERE i.payout_id = %(payout)s OR c.payout_id = %(payout)s
+        ORDER BY e.booked_on, m.matched_at, m.entry_id
+        """,
+        {"payout": payout_id},
+        BankShown,
+    )
     return PayoutHistory(
         facts=facts,
         parts=parts,
@@ -350,6 +475,7 @@ async def payout_history(
         instructions=instructions,
         steps=steps,
         events=events,
+        bank=bank,
     )
 
 

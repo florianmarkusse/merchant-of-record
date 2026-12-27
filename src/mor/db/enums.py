@@ -26,7 +26,7 @@ from psycopg.rows import TupleRow
 from psycopg.types.enum import EnumInfo, register_enum
 
 from mor.audit import ActorKind
-from mor.bank.port import BankProvider
+from mor.bank.port import BankProvider, BankSide
 from mor.carrier_invoices.records import VarianceBearer, VarianceCause
 from mor.carriers.port import ChargeGroup, Incoterm, ShipmentEventKind
 from mor.carriers.records import (
@@ -242,6 +242,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("psp_operation", PspOperation),
     DatabaseEnum("psp_provider", PspProvider),
     DatabaseEnum("bank_provider", BankProvider),
+    DatabaseEnum("bank_side", BankSide),
     DatabaseEnum("rail_event_kind", RailEventKind),
     DatabaseEnum("rail_provider", RailProvider),
     DatabaseEnum("rail_status_mode", RailStatusMode),

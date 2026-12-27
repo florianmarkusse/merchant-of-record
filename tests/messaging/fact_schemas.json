@@ -47,6 +47,65 @@
     },
     "$ref": "#/$defs/BankInboxStoredV1"
   },
+  "bank_showed_conversion/v1": {
+    "$defs": {
+      "BankShowedConversionV1": {
+        "additionalProperties": false,
+        "properties": {
+          "conversion_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payout_id",
+          "conversion_id"
+        ],
+        "title": "BankShowedConversionV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/BankShowedConversionV1"
+  },
+  "bank_showed_transfer/v1": {
+    "$defs": {
+      "BankShowedTransferV1": {
+        "additionalProperties": false,
+        "properties": {
+          "instruction_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payout_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "side": {
+            "$ref": "#/$defs/BankSide"
+          }
+        },
+        "required": [
+          "payout_id",
+          "instruction_id",
+          "side"
+        ],
+        "title": "BankShowedTransferV1",
+        "type": "object"
+      },
+      "BankSide": {
+        "enum": [
+          "in",
+          "out"
+        ],
+        "title": "BankSide"
+      }
+    },
+    "$ref": "#/$defs/BankShowedTransferV1"
+  },
   "bank_statement_due/v1": {
     "$defs": {
       "BankStatementDueV1": {
@@ -1848,6 +1907,49 @@
       }
     },
     "$ref": "#/$defs/RailInboxStoredV1"
+  },
+  "rail_movement_named/v1": {
+    "$defs": {
+      "Currency": {
+        "enum": [
+          "AUD",
+          "CAD",
+          "CHF",
+          "EUR",
+          "GBP",
+          "IDR",
+          "JPY",
+          "KRW",
+          "MYR",
+          "NZD",
+          "PHP",
+          "SGD",
+          "THB",
+          "USD",
+          "VND"
+        ],
+        "title": "Currency"
+      },
+      "RailMovementNamedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "$ref": "#/$defs/Currency"
+          },
+          "rail_account_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rail_account_id",
+          "currency"
+        ],
+        "title": "RailMovementNamedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/RailMovementNamedV1"
   },
   "refund_event_received/v1": {
     "$defs": {

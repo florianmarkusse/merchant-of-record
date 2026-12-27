@@ -15,26 +15,41 @@ from hypothesis import given, strategies
 from mor.audit import Actor, ActorKind
 from mor.bank.dev_client import decode_transactions
 from mor.bank.entries import (
+    Conversion,
+    Expected,
     Pair,
-    UnmatchedCredit,
-    UnmatchedPayout,
+    PspPayout,
+    Transfer,
+    UnmatchedEntry,
     bank_entry,
     match_entry,
     pairs,
     tokens,
 )
-from mor.bank.port import BankAccount, BankProvider, BankTransaction
+from mor.bank.port import BankAccount, BankProvider, BankSide, BankTransaction
 from mor.dev_vendors.bank import Page, Transaction, decimal_text, iso_exponent
 from mor.ids import (
     ActorId,
     BankAccountId,
     BankEntryId,
     BankTransactionId,
+    CarrierCode,
+    MerchantId,
+    PayoutConversionId,
+    PayoutInstructionId,
     PspAccountId,
-    PspPayoutId,
+    RailAccountId,
     SettlementPayoutId,
 )
-from mor.ledger.account import Account, Bank, BankSuspense, PayoutInTransit
+from mor.ledger.account import (
+    Account,
+    Bank,
+    BankSuspense,
+    CarrierPayable,
+    FundsInTransit,
+    MerchantPayoutInTransit,
+    PayoutInTransit,
+)
 from mor.ledger.entry import JournalEntry
 from mor.money.amount import Money
 from mor.money.currency import Currency, exponent
@@ -43,7 +58,12 @@ from mor.vendor_failures import UndecodableBody
 
 
 BANK = BankAccountId(uuid.UUID("01a1fac0-0000-7000-8000-0000000000b1"))
-PSP = PspAccountId(uuid.UUID("01a1fac0-0000-7000-8000-000000000001"))
+CLEARED: tuple[Account, ...] = (
+    PayoutInTransit(PspAccountId(uuid.UUID(int=1))),
+    MerchantPayoutInTransit(MerchantId(uuid.UUID(int=2))),
+    FundsInTransit(RailAccountId(uuid.UUID(int=3))),
+    CarrierPayable(CarrierCode("carrier_1")),
+)
 ACTOR = Actor(ActorKind.SYSTEM, ActorId("test"))
 NOW = datetime(2026, 11, 25, 9, 0, tzinfo=UTC)
 DAY = date(2026, 11, 25)
@@ -91,23 +111,23 @@ def test_an_entry_puts_what_the_bank_shows_in_bank_against_suspense(
     assert _moved(entry, BankSuspense(BANK)) == -amount
 
 
-@given(arrived=strategies.integers(1, 10**12))
-def test_a_match_moves_what_arrived_from_suspense_to_clear_the_transit(
-    arrived: int,
+@given(amount=_amounts, clears=strategies.sampled_from(CLEARED))
+def test_a_match_moves_what_the_bank_shows_from_suspense_to_what_it_clears(
+    amount: int, clears: Account
 ) -> None:
     entry = match_entry(
         BANK,
         BankTransactionId("txn-1"),
-        PSP,
-        PspPayoutId("po-1"),
-        Money(arrived, Currency.SGD),
+        clears,
+        "payout po-1",
+        Money(amount, Currency.SGD),
         DAY,
         ACTOR,
         NOW,
         random.Random(0),
     )
-    assert _moved(entry, BankSuspense(BANK)) == arrived
-    assert _moved(entry, PayoutInTransit(PSP)) == -arrived
+    assert _moved(entry, BankSuspense(BANK)) == amount
+    assert _moved(entry, clears) == -amount
 
 
 _ids = strategies.text(
@@ -120,75 +140,89 @@ _texts = strategies.text(
 
 @dataclass(frozen=True)
 class _Books:
-    unmatched_credits: list[UnmatchedCredit]
-    payouts: list[UnmatchedPayout]
+    entries: list[UnmatchedEntry]
+    expected: list[Expected]
+
+
+_BOTH = (BankSide.OUT, BankSide.IN)
+_sides = strategies.sampled_from(_BOTH)
 
 
 @strategies.composite
 def _books(draw: strategies.DrawFn) -> _Books:
-    """Payouts with distinct ids; credits whose texts name some of them, or
-    parts of them, or nothing."""
-    payout_ids = draw(strategies.lists(_ids, max_size=5, unique=True))
-    payouts: list[UnmatchedPayout] = []
-    for number, payout_id in enumerate(payout_ids):
-        payouts.append(
-            UnmatchedPayout(
-                SettlementPayoutId(uuid.UUID(int=number + 1)), PspPayoutId(payout_id)
+    """What is expected, of every kind and on either side, each with one or two
+    references of its own; entries whose texts name some of them, or parts of them, or
+    nothing."""
+    names = draw(strategies.lists(_ids, max_size=8, unique=True))
+    expected: list[Expected] = []
+    left = list(names)
+    while left:
+        references = [left.pop()]
+        if left and draw(strategies.booleans()):
+            references.append(left.pop())
+        named_id = uuid.UUID(int=len(expected) + 1)
+        named = draw(
+            strategies.sampled_from(
+                (
+                    PspPayout(SettlementPayoutId(named_id)),
+                    Transfer(PayoutInstructionId(named_id)),
+                    Conversion(PayoutConversionId(named_id)),
+                )
             )
         )
-    credits_drawn: list[UnmatchedCredit] = []
+        sides = draw(strategies.sampled_from(((BankSide.OUT,), (BankSide.IN,), _BOTH)))
+        for side in sides:
+            expected.append(Expected(named, side, tuple(references)))
+    entries: list[UnmatchedEntry] = []
     for number in range(draw(strategies.integers(0, 5))):
         words: list[str] = []
         for _ in range(draw(strategies.integers(0, 3))):
-            if payout_ids and draw(strategies.booleans()):
-                words.append(draw(strategies.sampled_from(payout_ids)))
+            if names and draw(strategies.booleans()):
+                words.append(draw(strategies.sampled_from(names)))
             else:
                 words.append(draw(_texts))
-        credits_drawn.append(
-            UnmatchedCredit(BankEntryId(uuid.UUID(int=100 + number)), " ".join(words))
+        entries.append(
+            UnmatchedEntry(
+                BankEntryId(uuid.UUID(int=100 + number)), draw(_sides), " ".join(words)
+            )
         )
-    return _Books(credits_drawn, payouts)
+    return _Books(entries, expected)
+
+
+def _names(entry: UnmatchedEntry, each: Expected) -> bool:
+    if entry.side != each.side:
+        return False
+    for reference in each.references:
+        if reference in tokens(entry.remittance):
+            return True
+    return False
 
 
 @given(books=_books())
 def test_a_pair_is_a_whole_reference_with_one_candidate_on_each_side(
     books: _Books,
 ) -> None:
-    unmatched_credits = books.unmatched_credits
-    payouts = books.payouts
-    found = pairs(unmatched_credits, payouts)
-    names: dict[BankEntryId, frozenset[str]] = {}
-    for unmatched in unmatched_credits:
-        names[unmatched.entry_id] = tokens(unmatched.remittance)
-    candidates: dict[BankEntryId, set[SettlementPayoutId]] = {}
-    claimants: dict[SettlementPayoutId, set[BankEntryId]] = {}
-    for unmatched in unmatched_credits:
-        for payout in payouts:
-            if payout.vendor_payout_id in names[unmatched.entry_id]:
-                candidates.setdefault(unmatched.entry_id, set()).add(payout.payout_id)
-                claimants.setdefault(payout.payout_id, set()).add(unmatched.entry_id)
-    expected: list[Pair] = []
-    for unmatched in unmatched_credits:
-        mine = candidates.get(unmatched.entry_id, set())
-        if len(mine) == 1:
-            (payout_id,) = mine
-            if claimants[payout_id] == {unmatched.entry_id}:
-                expected.append(Pair(unmatched.entry_id, payout_id))
-    assert found == expected
+    wanted: list[Pair] = []
+    for entry in books.entries:
+        mine = [each for each in books.expected if _names(entry, each)]
+        if len(mine) != 1:
+            continue
+        claimants = [other for other in books.entries if _names(other, mine[0])]
+        if len(claimants) == 1:
+            wanted.append(Pair(entry.entry_id, mine[0].named))
+    assert pairs(books.entries, books.expected) == wanted
 
 
-@given(payout_id=_ids.map(PspPayoutId), cut=strategies.integers(1, 11))
+@given(reference=_ids, cut=strategies.integers(1, 11), side=_sides)
 def test_a_reference_cut_short_matches_nothing(
-    payout_id: PspPayoutId, cut: int
+    reference: str, cut: int, side: BankSide
 ) -> None:
-    shortened = payout_id[: max(len(payout_id) - cut, 0)]
-    payout = UnmatchedPayout(SettlementPayoutId(uuid.UUID(int=1)), payout_id)
-    credit_seen = UnmatchedCredit(
-        BankEntryId(uuid.UUID(int=2)), f"PAYOUT {shortened}X {shortened}"
+    shortened = reference[: max(len(reference) - cut, 0)]
+    each = Expected(Transfer(PayoutInstructionId(uuid.UUID(int=1))), side, (reference,))
+    seen = UnmatchedEntry(
+        BankEntryId(uuid.UUID(int=2)), side, f"PAYOUT {shortened}X {shortened}"
     )
-    if shortened == payout_id:
-        return
-    assert pairs([credit_seen], [payout]) == []
+    assert pairs([seen], [each]) == []
 
 
 @given(

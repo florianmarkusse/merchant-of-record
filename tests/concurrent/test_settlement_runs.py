@@ -44,10 +44,10 @@ from postgresql_kit.connection import transaction
 from postgresql_kit.rows import has_row, one_value
 
 from mor.bank.accounts import create_bank_account, set_payout_destination
-from mor.bank.entries import Pair
+from mor.bank.entries import PspPayout
 from mor.bank.fetch import start_reading
 from mor.bank.port import BankProvider
-from mor.bank.review import entries_of, linkable_payouts
+from mor.bank.review import entries_of, linkable
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.bank import BANK_FAULTS, BankFault
 from mor.dev_vendors.psp import CUT_FAULTS, RECONCILIATION_DELAY, CutFault
@@ -83,6 +83,7 @@ from tests.concurrent.run import (
 )
 from tests.flow import reach
 from tests.flow.payment_checks import (
+    CreditLink,
     check_bank_drained,
     check_bank_matches,
     check_drained,
@@ -215,7 +216,7 @@ class _Settlement:
     # What a person linked, as the driver saw it accepted.
     links: dict[BankEntryId, SettlementPayoutId]
     # The link on its way: committed or not, the driver has no answer yet.
-    sending: Pair | None
+    sending: CreditLink | None
     met: set[str]
 
 
@@ -285,13 +286,13 @@ async def _a_bank_read_fails(state: _Settlement) -> None:
     assert response.status_code == 204, response.text
 
 
-async def _send_link(state: _Settlement, sent: Pair) -> None:
+async def _send_link(state: _Settlement, sent: CreditLink) -> None:
     """The form sent. Whatever the workers do meanwhile, it is taken once at
     most, and refused only for a match that stands."""
     state.sending = sent
     response = await state.control.post(
         f"http://mor/staff/bank/{state.bank_id}/entries/{sent.entry_id}/link",
-        data={"payout": str(sent.payout_id)},
+        data={"what": f"payout:{sent.payout_id}"},
         headers=SAME_SITE,
     )
     state.sending = None
@@ -326,10 +327,11 @@ async def _offered(state: _Settlement) -> _BankPage | None:
         page = _BankPage([], [])
         async with await open_ours(state.run) as conn:
             for entry in await entries_of(conn, state.bank_id, ENTRIES_SHOWN):
-                if entry.payout is None and entry.amount_minor > 0:
+                if entry.psp_payout is None and entry.amount_minor > 0:
                     page.entries.append(entry.id)
-            for payout in await linkable_payouts(conn, state.bank_id):
-                page.payouts.append(payout.id)
+            for choice in await linkable(conn, state.bank_id):
+                if isinstance(choice.named, PspPayout):
+                    page.payouts.append(choice.named.payout_id)
         if page.entries and page.payouts:
             return page
         await idle(state.run)
@@ -343,7 +345,7 @@ async def _a_person_links_a_credit(state: _Settlement) -> None:
     page = await _offered(state)
     if page is None:
         return
-    sent = Pair(state.rng.choice(page.entries), state.rng.choice(page.payouts))
+    sent = CreditLink(state.rng.choice(page.entries), state.rng.choice(page.payouts))
     twice = state.rng.randrange(3) == 2
     await answered(state.run)
     await _send_link(state, sent)

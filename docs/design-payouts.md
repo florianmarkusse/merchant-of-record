@@ -2,9 +2,8 @@
 
 Status: what is built of slice 9: which orders are safe to pay, what of a merchant's
 balance is payable, the monthly run that makes up a payout, a person's approval, the
-conversions that gather its money, and the rail that sends it (`mor.payouts`, `mor.rails`,
-`/staff/payouts`), so far only a fake one. The bank's side is designed in
-`plan-payouts.md` and moves here once it is built.
+conversions that gather its money, the rail that sends it, so far only a fake one, and what
+our bank shows of it (`mor.payouts`, `mor.rails`, `mor.bank`, `/staff/payouts`).
 
 ## 1. Which orders are paid
 
@@ -219,7 +218,7 @@ never made (`given_up`); what is missing is then bought anew. Until that is know
 payout of that account converts, nor sends in either of the two currencies.
 
 ```
-requested ─▶ booked ─▶ settled
+requested ─▶ booked ─▶ settled ◀─ given_up, once our bank shows it (§10)
     ├──────▶ settled
     ├──────▶ refused       the next look tries another way, in the same round
     └──────▶ needs_person ─▶ booked, settled, refused or given_up
@@ -244,7 +243,7 @@ once the payout goes out, per currency:
 ```
 
 - **`funds_in_transit`** is per rail account, and is what conversions moved until the bank
-  shows it (`plan-payouts.md` §6).
+  shows it (§10).
 - **The fee is cleared once.** What is cleared is all that is left in `fx_fee_collected` of
   the orders this merchant's payouts released. A refund after the payout gives some of it
   back, so what is left is below zero, and the next payout clears that as our cost (term 14
@@ -265,7 +264,10 @@ lost after the work, by a timeout or an error, an error before it, and a refused
 transfer may be sent back at any time after it was paid, and an event may come twice, forged
 or out of order. On an account without keys a transfer sent twice is two rows, which is how a
 test sees that nothing was paid twice. The sandbox page puts money in an account, settles its
-conversions, and has a button for each end of a transfer.
+conversions, and has a button for each end of a transfer. Each thing it does with our money
+is a pending transaction at the fake bank account named for the currency, but for a top-up;
+that bank can leave the reference out, name only the rail's id, take a charge or list a
+transaction twice.
 
 ## 9. Transfers
 
@@ -294,7 +296,44 @@ requested ─▶ pending ─▶ paid ─▶ returned
 - **An event that names no transfer of ours**, or a second one under our reference, is a
   `rail_event_unmatched` row, listed on `/staff/payouts`.
 - **A polled rail is asked daily for 30 days after it paid**, as a transfer can come back. What
-  comes back later shows at the bank (`plan-payouts.md` §6).
+  comes back later shows at the bank (§10).
 - Every step is a `payout_instruction_step`, with who or what made it and why. A step that
   moves money has its entry under its number.
 - The account number is unsealed for the call alone. No page, log or fact holds it.
+
+## 10. At our bank
+
+The rail says what it did; our bank's statement shows that it happened. `rail_bank_account`
+names, per rail account and currency, the bank account whose statement shows it, set once.
+`bank_entry_match` (`design-payments.md` §7, the bank statement) then matches four kinds of
+entry besides a PSP's payout, by reference and never by amount:
+
+```
+a transfer leaving, and its money coming back (then the other way round):
+  Dr merchant_payout_in_transit:{merchant}
+  Cr bank_suspense:{bank account}
+what a conversion sold; what it bought is the other way round:
+  Dr funds_in_transit:{rail account}
+  Cr bank_suspense:{bank account}
+a debit that paid a carrier, which only a person links:
+  Dr carrier_payable:{carrier}
+  Cr bank_suspense:{bank account}
+```
+
+- **The reference** is our id or the rail's. Ours exists before the rail hears of it. The
+  rail's may reach the bank's text before it reaches us, so `rail_movement_named`, written
+  where we learn it, runs the match again.
+- **An entry is one thing, once.** `bank_match` has the entry as its key, names one of the
+  four, and takes each side of a transfer or conversion once. A transfer that left twice
+  leaves two candidates, so both wait for a person.
+- **The bank can know more than we do**: a transfer or conversion that a person gave up
+  leaves after all, or money comes back after a polled rail was last asked (§9). The match
+  writes `bank_showed_transfer` or `bank_showed_conversion`, and we ask the rail. Its answer,
+  never the bank's entry, moves the transfer or books the conversion.
+- **A conversion given up that the rail made otherwise than asked** stays given up, with
+  why: its payout went on without it. Its entries stay in transit for a person.
+- **A person links** what names nothing, on the bank page, to what the account still
+  expects on that side. Money coming back is offered only where the rail said that it did.
+- **What does not clear**: once a payout is over and the bank showed all of it, both
+  in-transit accounts are zero. `/staff/payouts` lists each that is not, with what the bank
+  has still to show and what nothing explains, such as a charge. There is no write-off yet.

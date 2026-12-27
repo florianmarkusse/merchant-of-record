@@ -5,11 +5,17 @@ takes: cut, read the settlement, book at the bank, read the bank. Every
 merchant, buyer and address here is made up."""
 
 import dataclasses
+from datetime import timedelta
 
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
-from mor.bank.accounts import create_bank_account, set_payout_destination
+from mor.bank.accounts import (
+    bank_account_by_name,
+    create_bank_account,
+    set_payout_destination,
+    set_rail_bank_account,
+)
 from mor.bank.fetch import start_reading
 from mor.bank.port import BankAccount, BankProvider
 from mor.db.connect import connect
@@ -17,6 +23,7 @@ from mor.ledger.account import Bank, BankSuspense, PayoutInTransit
 from mor.ledger.store import balance
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
+from mor.rails.port import RailAccount
 from mor.settlement.fetch import start_settlement_reading
 from tests.helpers import VENDOR_TIMEOUT
 from tests.payments.support import (
@@ -133,3 +140,42 @@ async def bank_says(setup: Setup, bank: BankAccount) -> int:
             {"name": bank.name},
             int,
         )
+
+
+async def show_rail(setup: Setup, rail: RailAccount, currency: Currency) -> BankAccount:
+    """Our bank account that shows what a rail does in a currency, on both sides. The
+    one that is there already, or a new one."""
+    name = f"bank-{currency.value.lower()}"
+    async with await connect(setup.url) as conn, transaction(conn):
+        bank = await bank_account_by_name(conn, name)
+        if bank is None:
+            bank = await create_bank_account(
+                conn,
+                name,
+                BankProvider.FAKE,
+                ProviderAccountKind.FAKE,
+                f"http://mor/_fake/bank/{name}",
+                f"FAKE-{currency.value}-0001",
+                currency,
+                setup.clock[0],
+                setup.rng,
+                VENDOR_TIMEOUT,
+            )
+            await start_reading(conn, bank.id, ACTOR, setup.clock[0], setup.rng)
+        await set_rail_bank_account(conn, rail.id, bank, setup.clock[0])
+    control = setup.wired.control
+    for url, body in (
+        (f"{bank.base_url}/setup", {"currency": currency.value}),
+        (f"{rail.base_url}/banks", {"currency": currency.value, "bank_account": name}),
+    ):
+        answer = await control.post(url, json=body)
+        assert answer.status_code == 204, answer.text
+    return bank
+
+
+async def bank_day(setup: Setup, *banks: BankAccount) -> None:
+    """Each bank books what is pending, and we read and match it."""
+    for bank in banks:
+        await book_at_bank(setup, bank)
+    setup.clock[0] += timedelta(hours=1, minutes=1)
+    await drain(setup)

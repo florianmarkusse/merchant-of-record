@@ -45,7 +45,7 @@ async def _with_seed(
         async with await connect(url) as conn, transaction(conn):
             psps = await seed_psp_accounts(conn, settings, NOW, rng)
             assert not isinstance(psps, SeedInProd)
-            banks = await seed_bank_accounts(conn, settings, psps, NOW, rng)
+            banks = await seed_bank_accounts(conn, settings, psps, [], NOW, rng)
             assert not isinstance(banks, SeedInProd)
         assert await set_up_fake_psp(wired.control, settings, psps) is None
         await body(wired, psps)

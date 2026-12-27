@@ -24,6 +24,14 @@ class BankProvider(StrEnum):
     FAKE = "fake"
 
 
+class BankSide(StrEnum):
+    """Whether an entry took money out of the account or put it in; matches
+    `bank_side`."""
+
+    OUT = "out"
+    IN = "in"
+
+
 @dataclass(frozen=True, kw_only=True)
 class BankAccount:
     id: BankAccountId

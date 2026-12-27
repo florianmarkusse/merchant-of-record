@@ -2,11 +2,12 @@
 consumer
 
     rail_convert ← payout_conversion_wanted, payout_conversion_doubted,
-                   payout_conversion_poll_due
+                   payout_conversion_poll_due, bank_showed_conversion
 
 After a `sent` conversion without an answer the account's `convert_guard` decides, as
 `transfer_guard` does for a transfer: `vendor_constraint` sends again with the same key,
-`none` only looks it up, and one the rail does not show goes to a person.
+`none` only looks it up, and one the rail does not show goes to a person. One that a
+person gave up is looked for again once our bank shows it.
 """
 
 import random
@@ -21,6 +22,7 @@ from mor.config import Environment
 from mor.db.connect import Connection
 from mor.ids import ActorId, PayoutConversionId
 from mor.messaging.facts import (
+    BankShowedConversionV1,
     PayoutConversionDoubtedV1,
     PayoutConversionPollDueV1,
     PayoutConversionWantedV1,
@@ -54,7 +56,10 @@ from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 CONVERTER = Actor(ActorKind.SYSTEM, ActorId("rail_convert"))
 
 type ConversionFact = (
-    PayoutConversionWantedV1 | PayoutConversionDoubtedV1 | PayoutConversionPollDueV1
+    PayoutConversionWantedV1
+    | PayoutConversionDoubtedV1
+    | PayoutConversionPollDueV1
+    | BankShowedConversionV1
 )
 
 
@@ -112,6 +117,13 @@ async def prepare_convert(
         case PayoutConversionDoubtedV1():
             if conversion.state != ConversionState.NEEDS_PERSON:
                 return NoCall(Stale())
+            return find
+        case BankShowedConversionV1():
+            if conversion.state not in (
+                ConversionState.NEEDS_PERSON,
+                ConversionState.GIVEN_UP,
+            ):
+                return NoCall(Stale())  # known, or its own fact is asking
             return find
         case PayoutConversionPollDueV1():
             if conversion.state != ConversionState.BOOKED:
@@ -193,17 +205,27 @@ async def _shown(
     now: datetime,
     rng: random.Random,
 ) -> None:
-    """The rail has it. While what it bought is not there yet, we look again."""
+    """The rail has it, also where a person gave it up. While what it bought is not
+    there yet, we look again."""
     match conversion.state:
-        case ConversionState.REQUESTED | ConversionState.NEEDS_PERSON:
+        case (
+            ConversionState.REQUESTED
+            | ConversionState.NEEDS_PERSON
+            | ConversionState.GIVEN_UP
+        ):
             await _set_request(conn, conversion.id, VendorRequestState.SUCCEEDED)
             if not _as_asked(conversion, made):
                 detail = f"the rail sold {made.sold} for {made.bought}, not as asked"
+                state = ConversionState.NEEDS_PERSON
+                if conversion.state == ConversionState.GIVEN_UP:
+                    # The payout went on without it, so it holds up nothing: the bank's
+                    # entries stay in transit, where staff see them.
+                    state = ConversionState.GIVEN_UP
                 await settle_conversion(
                     conn,
                     payout,
                     conversion,
-                    ConversionState.NEEDS_PERSON,
+                    state,
                     detail,
                     CONVERTER,
                     now,
@@ -223,9 +245,7 @@ async def _shown(
                     now,
                     rng,
                 )
-        case (
-            ConversionState.SETTLED | ConversionState.REFUSED | ConversionState.GIVEN_UP
-        ):
+        case ConversionState.SETTLED | ConversionState.REFUSED:
             return
     if made.status == ConversionStatus.PENDING:
         await _schedule_poll(conn, payout, conversion, account, now, rng)

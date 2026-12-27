@@ -219,7 +219,7 @@ def test_a_bank_account_per_currency_is_seeded_once_with_every_psp_paying_in(
                 async with await connect(database_url) as conn, transaction(conn):
                     psps = await seed_psp_accounts(conn, settings, NOW, rng)
                     assert not isinstance(psps, SeedInProd)
-                    banks = await seed_bank_accounts(conn, settings, psps, NOW, rng)
+                    banks = await seed_bank_accounts(conn, settings, psps, [], NOW, rng)
                     assert not isinstance(banks, SeedInProd)
                 assert await set_up_fake_psp(wired.control, settings, psps) is None
                 assert await set_up_fake_bank(wired.control, banks, psps) is None
@@ -345,12 +345,21 @@ def test_each_payout_currency_gets_a_rail_even_one_from_before_there_were_any(
             assert rail is not None
             assert rail.most_per_transfer == Money(499_999_999, Currency.VND)
             assert await payout_rail(conn, Currency.USD) is not None
+            banks = await seed_bank_accounts(conn, settings, [], rails, NOW, rng)
+            assert not isinstance(banks, SeedInProd)
         rows = "SELECT count(*) FROM payout_currency"
         assert await count_rows(database_url, rows) == 3
         wired = wire(database_url, lambda: NOW, lambda: rng)
         async with wired.http, wired.control:
-            assert await set_up_fake_rails(wired.control, settings, rails) is None
+            assert await set_up_fake_bank(wired.control, banks, []) is None
+            assert (
+                await set_up_fake_rails(wired.control, settings, rails, banks) is None
+            )
         accounts = "SELECT count(*) FROM fake_vendor.rail_fake_account"
         assert await count_rows(database_url, accounts) == 2
+        shown = "SELECT count(*) FROM rail_bank_account"
+        assert await count_rows(database_url, shown) == 2 * len(Currency)
+        theirs = "SELECT count(*) FROM fake_vendor.rail_fake_bank"
+        assert await count_rows(database_url, theirs) == 2 * len(Currency)
 
     asyncio.run(body())

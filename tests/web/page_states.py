@@ -82,7 +82,7 @@ from mor.shipments.inbound import store_inbox
 from mor.shipments.records import Reading, State
 from mor.shipments.rule_run import record_run
 from mor.shipments.store import lock_shipment
-from tests.bank.support import book_at_bank, look_again, open_bank
+from tests.bank.support import bank_day, book_at_bank, look_again, open_bank, show_rail
 from tests.carrier_invoices.support import fake_charge, fake_invoice, fake_line
 from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, shown_on
 from tests.disputes.support import dispute, our_dispute
@@ -1376,7 +1376,7 @@ async def _payout_pages(setup: Setup) -> list[PageState]:
         await run_month(conn, payee, now.date().replace(day=1), now, setup.rng)
     pages.append(await _open(setup, route, "a month run", "nothing was due", url))
     pages.extend(await _one_payout_pages(setup, in_vnd))
-    pages.append(await _open(setup, route, "a payout", "what did not arrive", url))
+    pages.append(await _open(setup, route, "a payout", "approved, on its way", url))
     return pages
 
 
@@ -1474,6 +1474,35 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
     )
     assert given_up.status_code == 303, given_up.text
     pages.append(await _open(setup, route, "failed", "never sent, a person", url))
+    runs_page = "/staff/payouts/{merchant_id}"
+    runs = f"/staff/payouts/{merchant_public_id(merchant_id)}"
+    not_there = "what did not arrive"
+    pages.append(await _open(setup, runs_page, "a failed payout", not_there, runs))
+    # The rail sent it after all, and the bank shows it with a charge.
+    bank = await show_rail(setup, account, Currency.VND)
+    await control.post(f"{fake}/pages-rail/bank-fault", json={"fault": "charge"})
+    late = await control.post(
+        f"{fake}/pages-rail/transfers",
+        json={
+            "reference": str(history.instructions[0].id),
+            "amount": str(history.instructions[0].amount_minor),
+            "currency": "VND",
+            "method": "local_transfer",
+            "holder": "Synthetic Co",
+            "bank": "Test Bank",
+            "account_number": "0123456789",
+        },
+        headers={"Idempotency-Key": "late"},
+    )
+    assert late.status_code == 201, late.text
+    await bank_day(setup, bank)
+    pages.append(await _open(setup, route, "at the bank", "transfer 1 left", url))
+    pages.append(await _open(setup, menu, "a charge", "Unexplained", menu))
+    at_bank = f"/staff/bank/{bank.id}"
+    matched = "transfer 1 of a merchant"
+    pages.append(
+        await _open(setup, "/staff/bank/{account_id}", "a transfer", matched, at_bank)
+    )
     return pages
 
 

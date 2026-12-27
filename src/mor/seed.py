@@ -59,6 +59,7 @@ from mor.bank.accounts import (
     bank_account_by_name,
     create_bank_account,
     set_payout_destination,
+    set_rail_bank_account,
 )
 from mor.bank.fetch import start_reading
 from mor.bank.port import BankAccount, BankProvider
@@ -507,9 +508,13 @@ async def seed_payout_currencies(
 
 
 async def set_up_fake_rails(
-    http: httpx2.AsyncClient, settings: Settings, rails: list[RailAccount]
+    http: httpx2.AsyncClient,
+    settings: Settings,
+    rails: list[RailAccount],
+    banks: list[BankAccount],
 ) -> FakeUnreachable | None:
-    """The rail's side: each account as set on its dashboard."""
+    """The rail's side: each account as set on its dashboard, and the bank accounts that
+    show what it does."""
     for account in rails:
         pushes = account.status_mode == RailStatusMode.PUSH
         webhook_url = f"{settings.self_url}/webhooks/rail/{account.id}"
@@ -523,10 +528,17 @@ async def set_up_fake_rails(
                     "webhook_secret": account.webhook_secret,
                 },
             )
+            if response.status_code != 204:
+                return FakeUnreachable(f"status {response.status_code}")
+            for bank in banks:
+                response = await http.post(
+                    f"{account.base_url}/banks",
+                    json={"currency": bank.currency.value, "bank_account": bank.name},
+                )
+                if response.status_code != 204:
+                    return FakeUnreachable(f"status {response.status_code}")
         except httpx2.TransportError as error:
             return FakeUnreachable(repr(error))
-        if response.status_code != 204:
-            return FakeUnreachable(f"status {response.status_code}")
     return None
 
 
@@ -534,11 +546,13 @@ async def seed_bank_accounts(
     conn: Connection,
     settings: Settings,
     psps: list[PspAccount],
+    rails: list[RailAccount],
     now: datetime,
     rng: random.Random,
 ) -> list[BankAccount] | SeedInProd:
     """A bank account per currency, made if missing, read from now on, with
-    every PSP account paying out that currency into it. Never commits."""
+    every PSP account paying out that currency into it and every rail paying it out of
+    it. Never commits."""
     if settings.environment == Environment.PROD:
         return SeedInProd()
     seeded: list[BankAccount] = []
@@ -562,6 +576,8 @@ async def seed_bank_accounts(
         await start_reading(conn, account.id, SEEDER, now, rng)
         for psp in psps:
             await set_payout_destination(conn, psp.id, account, now)
+        for rail in rails:
+            await set_rail_bank_account(conn, rail.id, account, now)
         seeded.append(account)
     return seeded
 
@@ -754,10 +770,10 @@ async def _main() -> int:
         assert not isinstance(shop_apps, SeedInProd)
         psps = await seed_psp_accounts(conn, settings, now, rng)
         assert not isinstance(psps, SeedInProd)
-        banks = await seed_bank_accounts(conn, settings, psps, now, rng)
-        assert not isinstance(banks, SeedInProd)
         rails = await seed_payout_currencies(conn, settings, now, rng)
         assert not isinstance(rails, SeedInProd)
+        banks = await seed_bank_accounts(conn, settings, psps, rails, now, rng)
+        assert not isinstance(banks, SeedInProd)
     async with httpx2.AsyncClient() as http:
         unreachable = await subscribe_carrier_webhooks(http, settings, carriers)
         if unreachable is None:
@@ -767,7 +783,7 @@ async def _main() -> int:
         if unreachable is None:
             unreachable = await set_up_fake_bank(http, banks, psps)
         if unreachable is None:
-            unreachable = await set_up_fake_rails(http, settings, rails)
+            unreachable = await set_up_fake_rails(http, settings, rails, banks)
         if unreachable is None:
             unreachable = await set_up_fake_shops(http, settings, shop_apps)
     if unreachable is not None:

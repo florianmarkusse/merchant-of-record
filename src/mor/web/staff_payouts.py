@@ -56,11 +56,14 @@ from mor.payouts.records import (
 )
 from mor.payouts.release import Held, HoldReason, Releasable
 from mor.payouts.review import (
+    InTransit,
     PayoutWaiting,
     RunSeen,
     UnmatchedEvent,
+    in_transit,
     payouts_waiting,
     recent_runs,
+    unexplained,
     unmatched_events,
 )
 from mor.payouts.run import holds_left
@@ -194,9 +197,52 @@ def _unmatched(events: Sequence[UnmatchedEvent]) -> list[Child]:
     ]
 
 
+def _in_transit(rows: Sequence[InTransit]) -> list[Child]:
+    if not rows:
+        return []
+    cells: list[Child] = []
+    for row in rows:
+        rest = unexplained(row)
+        found: Child = "nothing"
+        if rest != 0:
+            found = strong({}, _money(rest, row.currency))
+        cells.append(
+            tr(
+                {},
+                td({}, row.whose),
+                td({"class": "num"}, _money(row.in_transit_minor, row.currency)),
+                td({"class": "num"}, _money(row.awaited_minor, row.currency)),
+                td({"class": "num"}, found),
+            )
+        )
+    return [
+        h2({}, "In transit"),
+        p(
+            {"class": "muted"},
+            "What we moved for payouts and our bank has not shown yet, per merchant"
+            " and, for conversions, per rail; below zero is money still to leave. What"
+            " the bank has still to show goes away by itself. The rest is a charge, or"
+            " an entry of a transfer or conversion that the rail never told us of:"
+            " look at the ",
+            a({"href": "/staff/bank"}, "bank"),
+            " page.",
+        ),
+        _table(
+            (
+                "Merchant or rail",
+                "In transit",
+                "The bank has still to show",
+                "Unexplained",
+            ),
+            cells,
+        ),
+    ]
+
+
 def render_merchants(
     shown: Sequence[MerchantRow],
     waiting: Sequence[PayoutWaiting],
+    transit: Sequence[InTransit],
     unmatched: Sequence[UnmatchedEvent],
 ) -> Html:
     rows: list[Child] = []
@@ -227,6 +273,7 @@ def render_merchants(
         ),
         h2({}, "Waiting for you"),
         _waiting(waiting),
+        _in_transit(transit),
         _unmatched(unmatched),
         h2({}, "Every merchant"),
         listing,
@@ -383,8 +430,9 @@ async def merchants_page(
             balance = await merchant_balance(conn, seller.id, now)
             shown.append(MerchantRow(seller, balance))
         waiting = await payouts_waiting(conn)
+        transit = await in_transit(conn)
         unmatched = await unmatched_events(conn, EVENTS_SHOWN)
-    return HTMLResponse(render_merchants(shown, waiting, unmatched).markup)
+    return HTMLResponse(render_merchants(shown, waiting, transit, unmatched).markup)
 
 
 async def merchant_page(

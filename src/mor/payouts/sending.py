@@ -1,7 +1,8 @@
 """Sending a payout's transfers through its rail (docs/design-payouts.md §9): the effect
 consumers.
 
-    rail_transfer_create ← payout_instruction_made, payout_instruction_doubted
+    rail_transfer_create ← payout_instruction_made, payout_instruction_doubted,
+                           bank_showed_transfer
     rail_transfer_poll   ← payout_poll_due: fetch the transfer into the rail's inbox
 
 After a `sent` transfer without an answer the account's `transfer_guard` decides:
@@ -20,6 +21,7 @@ from messaging_kit.outcome import Applied, Done, NoCall, RetryLater, Stale
 from postgresql_kit.rows import one_row
 
 from mor.audit import Actor, ActorKind
+from mor.bank.port import BankSide
 from mor.config import Environment
 from mor.db.connect import Connection
 from mor.ids import (
@@ -29,6 +31,7 @@ from mor.ids import (
     RailTransferId,
 )
 from mor.messaging.facts import (
+    BankShowedTransferV1,
     PayoutInstructionDoubtedV1,
     PayoutInstructionMadeV1,
     PayoutPollDueV1,
@@ -75,7 +78,7 @@ POLLER = Actor(ActorKind.SYSTEM, ActorId("rail_transfer_poll"))
 
 @dataclass(frozen=True)
 class Sending:
-    fact: PayoutInstructionMadeV1 | PayoutInstructionDoubtedV1
+    fact: PayoutInstructionMadeV1 | PayoutInstructionDoubtedV1 | BankShowedTransferV1
     secret_keys: SecretKeys = field(repr=False)
 
 
@@ -177,6 +180,20 @@ async def _request(
 # --- rail_transfer_create ------------------------------------------------------------
 
 
+def _news_from_bank(state: TransferState, side: BankSide) -> bool:
+    """Whether what our bank showed is more than we knew of the transfer. One not
+    answered yet is asked for by its own fact."""
+    match side:
+        case BankSide.OUT:
+            return state in (TransferState.NEEDS_PERSON, TransferState.GIVEN_UP)
+        case BankSide.IN:
+            return state not in (
+                TransferState.REQUESTED,
+                TransferState.FAILED,
+                TransferState.RETURNED,
+            )
+
+
 async def prepare_create(
     conn: Connection, sending: Sending, now: datetime, rng: random.Random
 ) -> NoCall | CreateCall | FindCall:
@@ -188,6 +205,10 @@ async def prepare_create(
     match fact:
         case PayoutInstructionDoubtedV1():
             if instruction.state != TransferState.NEEDS_PERSON:
+                return NoCall(Stale())
+            return find
+        case BankShowedTransferV1(side=side):
+            if not _news_from_bank(instruction.state, side):
                 return NoCall(Stale())
             return find
         case PayoutInstructionMadeV1():

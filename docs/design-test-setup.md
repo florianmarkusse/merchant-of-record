@@ -64,6 +64,7 @@ account at the fake duty vendor and the fake carrier for every vendor the
 market data names (pushing carriers subscribe their webhooks at the fake), one
 fake PSP account per wiring with a default route, one fake bank account per
 currency, a fake payout rail for VND (pushing, with keys) and one for USD (polled, without),
+both paying out of those bank accounts,
 and the Sandbox Shop merchant with its API
 key and two products, one of them waiting for our HS code, and our app at the fake shop
 platform per way it gives tokens, in a shop linked to that merchant. Synthetic data only.

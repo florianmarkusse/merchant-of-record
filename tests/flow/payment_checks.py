@@ -439,6 +439,14 @@ class _MatchRow:
     own_payout: bool
 
 
+@dataclass(frozen=True)
+class CreditLink:
+    """A bank credit that is a PSP's payout."""
+
+    entry_id: BankEntryId
+    payout_id: SettlementPayoutId
+
+
 async def check_bank_matches(
     conn: Connection, links: Mapping[BankEntryId, SettlementPayoutId]
 ) -> None:

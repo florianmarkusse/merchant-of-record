@@ -11,6 +11,7 @@ import pytest
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
+from mor.bank.entries import PspPayout
 from mor.bank.inbound import store_inbox
 from mor.bank.matching import (
     Linked,
@@ -144,7 +145,13 @@ def test_a_credit_without_its_reference_stays_in_suspense_for_a_person(
             account = await lock_bank_account(conn, bank.id)
             assert (
                 await link(
-                    conn, account, entry_id, payout_id, ACTOR, setup.clock[0], setup.rng
+                    conn,
+                    account,
+                    entry_id,
+                    PspPayout(payout_id),
+                    ACTOR,
+                    setup.clock[0],
+                    setup.rng,
                 )
                 == Linked()
             )
@@ -155,7 +162,13 @@ def test_a_credit_without_its_reference_stays_in_suspense_for_a_person(
         async with await connect(setup.url) as conn, transaction(conn):
             account = await lock_bank_account(conn, bank.id)
             again = await link(
-                conn, account, entry_id, payout_id, ACTOR, setup.clock[0], setup.rng
+                conn,
+                account,
+                entry_id,
+                PspPayout(payout_id),
+                ACTOR,
+                setup.clock[0],
+                setup.rng,
             )
         assert isinstance(again, NotLinkable)
         assert await _matches(setup) == 1

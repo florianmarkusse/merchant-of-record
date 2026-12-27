@@ -60,11 +60,11 @@ from postgresql_test_kit.digest import table_digests_async
 
 from mor.audit import Actor, ActorKind
 from mor.bank.accounts import create_bank_account, set_payout_destination
-from mor.bank.entries import Pair
+from mor.bank.entries import PspPayout
 from mor.bank.fetch import start_reading
 from mor.bank.matching import Linked, NotLinkable, link, lock_bank_account
 from mor.bank.port import BankProvider
-from mor.bank.review import entries_of, linkable_payouts
+from mor.bank.review import entries_of, linkable
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.bank import BANK_FAULTS, BankFault, ListFault
 from mor.dev_vendors.psp import CUT_FAULTS, CutFault
@@ -89,6 +89,7 @@ from mor.settlement.fetch import start_settlement_reading
 from tests.budget import Profile, examples
 from tests.flow import reach
 from tests.flow.payment_checks import (
+    CreditLink,
     StoredDelivery,
     catch_up,
     check_bank_drained,
@@ -519,7 +520,7 @@ class SettlementFlow(RuleBasedStateMachine):
         """A person opens the bank page and links a credit it offers to a
         payout it offers, right or wrong; the form may go out twice."""
         page = self.run(self._bank_page())
-        sent = Pair(
+        sent = CreditLink(
             data.draw(strategies.sampled_from(page.entries)),
             data.draw(strategies.sampled_from(page.payouts)),
         )
@@ -536,8 +537,8 @@ class SettlementFlow(RuleBasedStateMachine):
         page = self.run(self._bank_page())
         entry = data.draw(strategies.sampled_from(page.entries))
         payouts = data.draw(strategies.permutations(page.payouts))
-        self.run(self._send_link(Pair(entry, payouts[0])))
-        self.run(self._send_link(Pair(entry, payouts[1])))
+        self.run(self._send_link(CreditLink(entry, payouts[0])))
+        self.run(self._send_link(CreditLink(entry, payouts[1])))
 
     @precondition(lambda self: self.run(self._page_offers(2, 1)))
     @rule(data=strategies.data())
@@ -548,8 +549,8 @@ class SettlementFlow(RuleBasedStateMachine):
         page = self.run(self._bank_page())
         entries = data.draw(strategies.permutations(page.entries))
         payout = data.draw(strategies.sampled_from(page.payouts))
-        self.run(self._send_link(Pair(entries[0], payout)))
-        self.run(self._send_link(Pair(entries[1], payout)))
+        self.run(self._send_link(CreditLink(entries[0], payout)))
+        self.run(self._send_link(CreditLink(entries[1], payout)))
 
     @precondition(lambda self: self.run(self._a_match_is_due_on_the_page()))
     @rule(data=strategies.data())
@@ -558,7 +559,7 @@ class SettlementFlow(RuleBasedStateMachine):
     ) -> None:
         """Only drawn while the rule's match is due: a short moment."""
         page = self.run(self._bank_page())
-        sent = Pair(
+        sent = CreditLink(
             data.draw(strategies.sampled_from(page.entries)),
             data.draw(strategies.sampled_from(page.payouts)),
         )
@@ -614,11 +615,12 @@ class SettlementFlow(RuleBasedStateMachine):
     async def _bank_page(self) -> _BankPage:
         entries: list[BankEntryId] = []
         for entry in await entries_of(self.worker, self.bank_id, ENTRIES_SHOWN):
-            if entry.payout is None and entry.amount_minor > 0:
+            if entry.psp_payout is None and entry.amount_minor > 0:
                 entries.append(entry.id)
         payouts: list[SettlementPayoutId] = []
-        for payout in await linkable_payouts(self.worker, self.bank_id):
-            payouts.append(payout.id)
+        for choice in await linkable(self.worker, self.bank_id):
+            if isinstance(choice.named, PspPayout):
+                payouts.append(choice.named.payout_id)
         return _BankPage(entries, payouts)
 
     async def _page_offers(self, entries: int, payouts: int) -> bool:
@@ -632,15 +634,15 @@ class SettlementFlow(RuleBasedStateMachine):
                 return await self._page_offers(1, 1)
         return False
 
-    async def _matches(self) -> list[Pair]:
+    async def _matches(self) -> list[CreditLink]:
         return await fetch_all(
             self.worker,
             "SELECT entry_id, payout_id FROM bank_match ORDER BY entry_id, payout_id",
             {},
-            Pair,
+            CreditLink,
         )
 
-    async def _send_link(self, sent: Pair) -> None:
+    async def _send_link(self, sent: CreditLink) -> None:
         """The form sent. The model: taken exactly when nothing has matched
         the credit or the payout yet; refused, it changes nothing."""
         before = await self._matches()
@@ -664,7 +666,7 @@ class SettlementFlow(RuleBasedStateMachine):
                 conn,
                 account,
                 sent.entry_id,
-                sent.payout_id,
+                PspPayout(sent.payout_id),
                 PERSON,
                 self.now,
                 self.rng,

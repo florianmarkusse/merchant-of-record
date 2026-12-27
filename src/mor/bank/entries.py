@@ -4,12 +4,17 @@
     an entry the bank shows, as it is stored, in its currency:
       Dr bank:{bank account}             the amount (a debit the other way)
       Cr bank_suspense:{bank account}    the same
-    a credit matched to a PSP payout, by rule or by a person:
-      Dr bank_suspense:{bank account}    what arrived
-      Cr payout_in_transit:{psp account} the same
+    an entry matched to what we knew of, by rule or by a person:
+      Dr bank_suspense:{bank account}    what the bank shows (a debit the other way)
+      Cr {what it clears}                the same
 
-What arrived is matched whatever the payout said: a shortfall or an excess
-stays in `payout_in_transit`, shown on the payout, never written off here.
+What it clears: `payout_in_transit` for a PSP's payout, `merchant_payout_in_transit`
+for a transfer to a merchant and for its money coming back, `funds_in_transit` for
+either side of a conversion (docs/design-payouts.md §10), `carrier_payable` for a
+carrier's bill we paid.
+
+What the bank shows is matched whatever we expected: a shortfall or an excess stays in
+transit, shown to staff, never written off here.
 """
 
 import random
@@ -19,16 +24,18 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 
 from mor.audit import Actor
+from mor.bank.port import BankSide
 from mor.ids import (
     BankAccountId,
     BankEntryId,
     BankTransactionId,
+    CarrierCode,
     JournalKey,
-    PspAccountId,
-    PspPayoutId,
+    PayoutConversionId,
+    PayoutInstructionId,
     SettlementPayoutId,
 )
-from mor.ledger.account import Account, Bank, BankSuspense, PayoutInTransit
+from mor.ledger.account import Account, Bank, BankSuspense
 from mor.ledger.entry import JournalEntry, Line, build_entry, credit, debit
 from mor.money.amount import Money
 
@@ -90,26 +97,22 @@ def bank_entry(
 def match_entry(
     bank_account_id: BankAccountId,
     vendor_entry_id: BankTransactionId,
-    psp_account_id: PspAccountId,
-    vendor_payout_id: PspPayoutId,
-    arrived: Money,
+    clears: Account,
+    what: str,
+    amount: Money,
     booked_on: date,
     actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> JournalEntry:
-    """A credit explained as a PSP's payout: what arrived leaves suspense
-    and clears what the payout put in transit."""
+    """An entry explained: it leaves suspense and clears what we had in transit or
+    owed. `amount` is signed, as the bank shows it."""
     lines: list[Line] = []
-    _post(lines, BankSuspense(bank_account_id), arrived)
-    _post(
-        lines,
-        PayoutInTransit(psp_account_id),
-        Money(-arrived.amount_minor, arrived.currency),
-    )
+    _post(lines, BankSuspense(bank_account_id), amount)
+    _post(lines, clears, Money(-amount.amount_minor, amount.currency))
     return build_entry(
         match_key(bank_account_id, vendor_entry_id),
-        f"bank entry {vendor_entry_id} is payout {vendor_payout_id}",
+        f"bank entry {vendor_entry_id} is {what}",
         booked_at(booked_on),
         actor,
         lines,
@@ -121,22 +124,64 @@ def match_entry(
 # --- matching -----------------------------------------------------------------
 
 
+def side_of(amount_minor: int) -> BankSide:
+    """Of an entry, whose amount is never zero."""
+    return BankSide.IN if amount_minor > 0 else BankSide.OUT
+
+
 @dataclass(frozen=True)
-class UnmatchedCredit:
+class UnmatchedEntry:
     entry_id: BankEntryId
+    side: BankSide
     remittance: str
 
 
 @dataclass(frozen=True)
-class UnmatchedPayout:
+class PspPayout:
     payout_id: SettlementPayoutId
-    vendor_payout_id: PspPayoutId
+
+
+@dataclass(frozen=True)
+class Transfer:
+    """To a merchant: it goes out, and its money may come back in."""
+
+    instruction_id: PayoutInstructionId
+
+
+@dataclass(frozen=True)
+class Conversion:
+    """What it sold goes out of one account, what it bought comes into another."""
+
+    conversion_id: PayoutConversionId
+
+
+type Named = PspPayout | Transfer | Conversion
+
+
+@dataclass(frozen=True)
+class Carrier:
+    """Whose bill an entry paid. Only a person says so: a carrier's debit need not name
+    an invoice of ours."""
+
+    carrier: CarrierCode
+
+
+type Linkable = Named | Carrier
+
+
+@dataclass(frozen=True)
+class Expected:
+    """What an entry of this side may be, and each reference that names it."""
+
+    named: Named
+    side: BankSide
+    references: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class Pair:
     entry_id: BankEntryId
-    payout_id: SettlementPayoutId
+    named: Named
 
 
 _TOKEN = re.compile(r"[A-Za-z0-9_-]+")
@@ -149,24 +194,24 @@ def tokens(remittance: str) -> frozenset[str]:
 
 
 def pairs(
-    unmatched_credits: Sequence[UnmatchedCredit], payouts: Sequence[UnmatchedPayout]
+    entries: Sequence[UnmatchedEntry], expected: Sequence[Expected]
 ) -> list[Pair]:
-    """A credit and a payout pair when the payout's id is a whole word of
-    the credit's text and each is the other's only candidate. Never by
+    """An entry and what is expected on its side pair when a reference of it is a whole
+    word of the entry's text and each is the other's only candidate. Never by
     amount: two candidates on either side pair nothing, for a person."""
-    candidates: dict[BankEntryId, list[SettlementPayoutId]] = {}
-    claimed_by: dict[SettlementPayoutId, int] = {}
-    for unmatched in unmatched_credits:
-        words = tokens(unmatched.remittance)
-        found: list[SettlementPayoutId] = []
-        for payout in payouts:
-            if payout.vendor_payout_id in words:
-                found.append(payout.payout_id)
-                claimed_by[payout.payout_id] = claimed_by.get(payout.payout_id, 0) + 1
-        candidates[unmatched.entry_id] = found
+    candidates: dict[BankEntryId, list[Expected]] = {}
+    claimed_by: dict[Expected, int] = {}
+    for entry in entries:
+        words = tokens(entry.remittance)
+        found: list[Expected] = []
+        for each in expected:
+            if each.side == entry.side and not words.isdisjoint(each.references):
+                found.append(each)
+                claimed_by[each] = claimed_by.get(each, 0) + 1
+        candidates[entry.entry_id] = found
     paired: list[Pair] = []
-    for unmatched in unmatched_credits:
-        found = candidates[unmatched.entry_id]
+    for entry in entries:
+        found = candidates[entry.entry_id]
         if len(found) == 1 and claimed_by[found[0]] == 1:
-            paired.append(Pair(unmatched.entry_id, found[0]))
+            paired.append(Pair(entry.entry_id, found[0].named))
     return paired

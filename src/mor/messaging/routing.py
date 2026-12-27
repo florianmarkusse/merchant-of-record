@@ -288,7 +288,9 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.BANK_STATEMENT_FETCH,)
         case MessageType.BANK_INBOX_STORED:
             return (ConsumerName.BANK_INBOX_DECODE,)
-        case MessageType.BANK_ENTRY_RECEIVED:
+        # Our bank may show what a rail did under the rail's own id, before the rail
+        # tells it to us (docs/design-payouts.md §10): both run the match.
+        case MessageType.BANK_ENTRY_RECEIVED | MessageType.RAIL_MOVEMENT_NAMED:
             return (ConsumerName.BANK_ENTRY_MATCH,)
         case MessageType.SHIPMENT_CREATED | MessageType.SHIPMENT_BOOKING_RETRIED:
             return (ConsumerName.CARRIER_BOOK,)
@@ -372,11 +374,14 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             MessageType.PAYOUT_CONVERSION_WANTED
             | MessageType.PAYOUT_CONVERSION_DOUBTED
             | MessageType.PAYOUT_CONVERSION_POLL_DUE
+            | MessageType.BANK_SHOWED_CONVERSION
         ):
             return (ConsumerName.RAIL_CONVERT,)
         # A payout's transfers (docs/design-payouts.md §9).
         case (
-            MessageType.PAYOUT_INSTRUCTION_MADE | MessageType.PAYOUT_INSTRUCTION_DOUBTED
+            MessageType.PAYOUT_INSTRUCTION_MADE
+            | MessageType.PAYOUT_INSTRUCTION_DOUBTED
+            | MessageType.BANK_SHOWED_TRANSFER
         ):
             return (ConsumerName.RAIL_TRANSFER_CREATE,)
         case MessageType.PAYOUT_POLL_DUE:

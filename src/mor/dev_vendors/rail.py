@@ -6,6 +6,10 @@ A made-up payout API, with rail-side accounts as a path segment
 
     POST A/setup                 {"keyed", "webhook_url"?, "webhook_secret"?,
                                   "settles_later"?}
+    POST A/banks                 {"currency", "bank_account"}: the fake bank account
+                                 that shows what is sold, bought, sent and sent back in
+                                 this currency, but no top-up
+    POST A/bank-fault            {"fault"}: what the bank gets wrong about the next one
     POST A/top-up                {"amount", "currency"}: money of ours arrives
     GET  A/balances              {"balances": [{"amount", "currency"}]}
     POST A/conversions           {"reference", "sell_currency", "buy_currency",
@@ -67,6 +71,12 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from mor.dev_vendors.answers import json_answer
+from mor.dev_vendors.bank import (
+    RailBankFault,
+    RailMovement,
+    iso_exponent,
+    move_rail_money,
+)
 from mor.dev_vendors.connection import FakeConnection
 from mor.dev_vendors.hang import Hang
 from mor.ids import RailConversionId, RailEventId, RailTransferId
@@ -127,6 +137,15 @@ class TransferBody(
     holder: Annotated[str, msgspec.Meta(min_length=1)]
     bank: Annotated[str, msgspec.Meta(min_length=1)]
     account_number: Annotated[str, msgspec.Meta(min_length=1)]
+
+
+class BankBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    currency: str
+    bank_account: str
+
+
+class BankFaultBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    fault: RailBankFault
 
 
 class TopUpBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -416,6 +435,97 @@ async def _take(
     )
 
 
+async def handle_bank(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    try:
+        asked = msgspec.json.decode(await request.body(), type=BankBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    async with await open_connection(database_url) as conn, transaction(conn):
+        known = await has_row(
+            conn,
+            "SELECT 1 FROM bank_fake_account"
+            " WHERE name = %(bank)s AND currency = %(currency)s",
+            {"bank": asked.bank_account, "currency": asked.currency},
+        )
+        account = await _lock_account(conn, request.path_params["account"])
+        if account is None or not known:
+            return _error(404, "unknown_account")
+        await conn.execute(
+            """
+            INSERT INTO rail_fake_bank (account, currency, bank_account)
+            VALUES (%(account)s, %(currency)s, %(bank)s)
+            ON CONFLICT (account, currency)
+            DO UPDATE SET bank_account = excluded.bank_account
+            """,
+            {
+                "account": account.name,
+                "currency": asked.currency,
+                "bank": asked.bank_account,
+            },
+        )
+    return Response(status_code=204)
+
+
+async def handle_bank_fault(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    try:
+        asked = msgspec.json.decode(await request.body(), type=BankFaultBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    async with await open_connection(database_url) as conn, transaction(conn):
+        account = await _lock_account(conn, request.path_params["account"])
+        if account is None:
+            return _error(404, "unknown_account")
+        await conn.execute(
+            """
+            INSERT INTO rail_fake_bank_fault (account, fault)
+            VALUES (%(account)s, %(fault)s)
+            ON CONFLICT (account) DO UPDATE SET fault = excluded.fault
+            """,
+            {"account": account.name, "fault": asked.fault},
+        )
+    return Response(status_code=204)
+
+
+async def _show_at_bank(
+    conn: FakeConnection,
+    account: str,
+    movement: RailMovement,
+    currency: str,
+    amount_minor: int,
+    reference: str,
+    rail_id: RailTransferId | RailConversionId,
+) -> None:
+    """Under the account's lock. `amount_minor`: signed. Nothing where no bank account
+    was named for the currency."""
+    bank_account = await maybe_value(
+        conn,
+        "SELECT bank_account FROM rail_fake_bank"
+        " WHERE account = %(account)s AND currency = %(currency)s",
+        {"account": account, "currency": currency},
+        str,
+    )
+    if bank_account is None:
+        return
+    scripted = await maybe_value(
+        conn,
+        "DELETE FROM rail_fake_bank_fault WHERE account = %(account)s RETURNING fault",
+        {"account": account},
+        str,
+    )
+    fault = None
+    if scripted is not None:
+        fault = msgspec.convert(scripted, RailBankFault)
+    # The bank's exponents are ISO 4217's, ours of IDR is not.
+    in_bank_units = amount_minor * 10 ** (iso_exponent(currency) - _exponent(currency))
+    await move_rail_money(
+        conn, bank_account, movement, in_bank_units, reference, str(rail_id), fault
+    )
+
+
 async def handle_top_up(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
@@ -560,6 +670,34 @@ async def _make_conversion(
     )
 
 
+async def _show_sold(
+    conn: FakeConnection, account: _Account, made: _ConversionRow
+) -> None:
+    await _show_at_bank(
+        conn,
+        account.name,
+        "FX",
+        made.sell_currency,
+        -made.sold_minor,
+        made.reference,
+        made.id,
+    )
+
+
+async def _show_bought(
+    conn: FakeConnection, account: _Account, made: _ConversionRow
+) -> None:
+    await _show_at_bank(
+        conn,
+        account.name,
+        "FX",
+        made.buy_currency,
+        made.bought_minor,
+        made.reference,
+        made.id,
+    )
+
+
 async def handle_convert(
     request: Request,
     database_url: str,
@@ -607,9 +745,12 @@ async def handle_convert(
                 return _error(422, "insufficient_funds")
             if not account.settles_later:
                 await _add(conn, account.name, asked.buy_currency, deal.bought_minor)
-        made = before or await _make_conversion(
-            conn, account, asked, deal, key, clock()
-        )
+        made = before
+        if made is None:
+            made = await _make_conversion(conn, account, asked, deal, key, clock())
+            await _show_sold(conn, account, made)
+            if made.settled:
+                await _show_bought(conn, account, made)
     if fault == "fail_500_after_work":
         return _error(500, "internal_error")
     if fault == "timeout_after_work":
@@ -653,6 +794,7 @@ async def handle_settle(
         )
         for row in waiting:
             await _add(conn, account.name, row.buy_currency, row.bought_minor)
+            await _show_bought(conn, account, row)
             await conn.execute(
                 "UPDATE rail_fake_conversion SET settled = true WHERE id = %(id)s",
                 {"id": row.id},
@@ -735,13 +877,23 @@ async def handle_create(
             )
         if before is None and fault == "account_refused":
             return _error(422, "account_refused")
-        if before is None:
+        made = before
+        if made is None:
             leaves = _minor(asked.amount, asked.currency)
             if leaves is None:
                 return _error(400, "invalid_amount")
             if not await _take(conn, account.name, asked.currency, leaves):
                 return _error(422, "insufficient_funds")
-        made = before or await _make_transfer(conn, account, asked, key, clock())
+            made = await _make_transfer(conn, account, asked, key, clock())
+            await _show_at_bank(
+                conn,
+                account.name,
+                "TRANSFER",
+                made.currency,
+                -leaves,
+                made.reference,
+                made.id,
+            )
     if fault == "fail_500_after_work":
         return _error(500, "internal_error")
     if fault == "timeout_after_work":
@@ -883,6 +1035,15 @@ async def handle_release(
                 back = _minor(row.amount, row.currency)
                 assert back is not None, "checked when it was made"
                 await _add(conn, account.name, row.currency, back)
+                await _show_at_bank(
+                    conn,
+                    account.name,
+                    "TRANSFER RETURNED",
+                    row.currency,
+                    back,
+                    row.reference,
+                    row.id,
+                )
             await conn.execute(
                 """
                 INSERT INTO rail_fake_event
@@ -968,6 +1129,12 @@ def make_app(
     async def setup(request: Request) -> Response:
         return await handle_setup(request, database_url, open_connection)
 
+    async def bank(request: Request) -> Response:
+        return await handle_bank(request, database_url, open_connection)
+
+    async def bank_fault(request: Request) -> Response:
+        return await handle_bank_fault(request, database_url, open_connection)
+
     async def top_up(request: Request) -> Response:
         return await handle_top_up(request, database_url, open_connection)
 
@@ -1008,6 +1175,8 @@ def make_app(
         routes=[
             Route("/_fake/rail/fault", fault, methods=["POST"]),
             Route(f"{base}/setup", setup, methods=["POST"]),
+            Route(f"{base}/banks", bank, methods=["POST"]),
+            Route(f"{base}/bank-fault", bank_fault, methods=["POST"]),
             Route(f"{base}/top-up", top_up, methods=["POST"]),
             Route(f"{base}/balances", balances, methods=["GET"]),
             Route(f"{base}/conversions", convert, methods=["POST"]),

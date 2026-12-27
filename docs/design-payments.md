@@ -722,6 +722,7 @@ bank_statement_due (scheduled, per bank account)
           transaction ─▶ bank_entry_received
              └▶ bank_entry_match
 settlement_payout_reported ─▶ bank_entry_match
+rail_movement_named        ─▶ bank_entry_match
 ```
 
 **Booking an entry**, on import, keyed `bank-entry:{bank account}:{entry
@@ -742,7 +743,8 @@ opaque `nextPageKey`, and so does the fake.
 
 **Matching** (`bank_entry_match`, under the bank account's row lock, so
 an entry and a payout arriving at once serialize), each run over every
-unmatched credit and unmatched payout of the account:
+unmatched entry of the account and all that it may be: a PSP's payout, below, and what a
+payout to a merchant moved, by the same rule (`design-payouts.md` §10):
 
 - a credit and a payout match when the payout's id is a whole token of
   the credit's remittance text, the payout's destination is this account,
@@ -761,11 +763,11 @@ unmatched credit and unmatched payout of the account:
 
 - either side may come first: a credit read before the payout report
   waits in suspense, and the payout's fact runs the match again.
-  `bank_match` is unique on the entry and on the payout, and append-only.
+  `bank_match` is unique on the entry and on what it is, and append-only.
 
-**A person links** a credit no rule matched to a payout of the same
-account and currency on the staff page, booking the same entry with the
-person as actor (the correction has one meaning, so
+**A person links** an entry no rule matched to what the account still expects on
+that side, or a debit to the carrier it paid, on the staff page, booking the same entry with
+the person as actor (the correction has one meaning, so
 it books). Any other entry (a debit we did not make, a credit nobody
 announced) gets a note, booking nothing; it stays in `bank_suspense`.
 
@@ -796,8 +798,9 @@ the newest page read, which `bank` must equal), `bank_entry (id,
 bank_account_id, vendor_entry_id, amount_minor, currency, remittance,
 counterparty, booked_on, balance_after_minor, inbox_id, recorded_at)`
 unique on
-`(bank_account_id, vendor_entry_id)`, `bank_match (entry_id unique,
-payout_id unique, actor, matched_at)`, `bank_entry_note (entry_id
+`(bank_account_id, vendor_entry_id)`, `bank_match (entry_id unique, side, actor,
+matched_at)` with one of `payout_id` (unique), `instruction_id`, `conversion_id` (each
+unique per side) and `carrier`, `bank_entry_note (entry_id
 unique, note, actor, noted_at)` and `settlement_payout_note (payout_id
 unique, note, actor, noted_at)`, all append-only. Ledger kinds `bank`
 and `bank_suspense`, scoped by bank account.

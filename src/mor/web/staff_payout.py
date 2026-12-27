@@ -50,6 +50,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
+from mor.bank.port import BankSide
 from mor.db.connect import Connection, connect
 from mor.ids import (
     ActorId,
@@ -89,6 +90,7 @@ from mor.payouts.records import (
     WithdrawnReason,
 )
 from mor.payouts.review import (
+    BankShown,
     ConversionSeen,
     DecisionSeen,
     InstructionSeen,
@@ -165,7 +167,7 @@ def wait_text(wait: FundingWait) -> str:
             return "waits for money: all that its rail account holds is too little"
 
 
-def _conversion_text(state: ConversionState) -> str:
+def conversion_text(state: ConversionState) -> str:
     match state:
         case ConversionState.REQUESTED:
             return "not answered yet"
@@ -181,7 +183,7 @@ def _conversion_text(state: ConversionState) -> str:
             return "never made, a person found"
 
 
-def _transfer_text(state: TransferState) -> str:
+def transfer_text(state: TransferState) -> str:
     match state:
         case TransferState.REQUESTED:
             return "not answered yet"
@@ -441,7 +443,7 @@ def _conversions(history: PayoutHistory) -> list[Child]:
                     {"class": "num"},
                     _optional_money(each.bought_minor, each.buy_currency),
                 ),
-                td({}, _conversion_text(each.state)),
+                td({}, conversion_text(each.state)),
                 td({}, each.rail_name),
                 td({}, each.provider_conversion_id or "unknown"),
                 td({}, "unknown" if at is None else nato_minute(at)),
@@ -454,7 +456,7 @@ def _conversions(history: PayoutHistory) -> list[Child]:
             tr(
                 {},
                 td({"class": "num"}, str(step.number)),
-                td({}, _conversion_text(step.state)),
+                td({}, conversion_text(step.state)),
                 td({}, step.detail or ""),
                 td({}, nato_minute(step.recorded_at)),
                 td({}, step.actor_id),
@@ -497,7 +499,7 @@ def _transfers(history: PayoutHistory) -> list[Child]:
                 {},
                 td({"class": "num"}, str(each.number)),
                 td({"class": "num"}, _money(each.amount_minor, each.currency)),
-                td({}, _transfer_text(each.state)),
+                td({}, transfer_text(each.state)),
                 td({}, each.rail_name),
                 td({}, each.provider_transfer_id or "unknown"),
                 td({"class": "num"}, str(each.sends)),
@@ -509,7 +511,7 @@ def _transfers(history: PayoutHistory) -> list[Child]:
             tr(
                 {},
                 td({"class": "num"}, str(step.number)),
-                td({}, _transfer_text(step.state)),
+                td({}, transfer_text(step.state)),
                 td({}, step.detail or ""),
                 td({}, nato_minute(step.recorded_at)),
                 td({}, step.actor_id),
@@ -558,6 +560,40 @@ def _transfers(history: PayoutHistory) -> list[Child]:
     ]
 
 
+def _shown_text(entry: BankShown) -> str:
+    if entry.transfer is not None:
+        match entry.side:
+            case BankSide.OUT:
+                return f"transfer {entry.transfer} left"
+            case BankSide.IN:
+                return f"transfer {entry.transfer} came back"
+    match entry.side:
+        case BankSide.OUT:
+            return f"conversion {entry.conversion}: what it sold left"
+        case BankSide.IN:
+            return f"conversion {entry.conversion}: what it bought came in"
+
+
+def _bank(history: PayoutHistory) -> Html | None:
+    if not history.instructions and not history.conversions:
+        return None
+    rows: list[Child] = []
+    for entry in history.bank:
+        rows.append(
+            tr(
+                {},
+                td({}, _shown_text(entry)),
+                td({"class": "num"}, _money(entry.amount_minor, entry.currency)),
+                td({}, entry.bank_name),
+                td({}, nato_date(entry.booked_on)),
+            )
+        )
+    said: Child = p({"class": "muted"}, "Nothing yet.")
+    if rows:
+        said = _grid(("What", "Amount", "Bank account", "Booked"), rows)
+    return section({}, h2({}, "What our bank showed"), said)
+
+
 def render(shown: PayoutPage, note: str | None) -> Html:
     history = shown.history
     name = str(payout_public_id(history.facts.id))
@@ -584,6 +620,7 @@ def render(shown: PayoutPage, note: str | None) -> Html:
         section({}, h2({}, "What it pays"), _parts(history)),
         _conversions(history),
         _transfers(history),
+        _bank(history),
     )
 
 

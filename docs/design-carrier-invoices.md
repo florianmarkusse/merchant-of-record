@@ -15,9 +15,8 @@ buyer paid us for it, and has a person decide who bears each difference
 
 Out of scope:
 
-- paying the carrier. The debit shows in `bank_suspense` with a note, as
-  today; linking it to the invoices it pays comes after the payout rail
-  (slice 9), so until then `carrier_payable` only grows;
+- paying the carrier. We pay it at the bank by hand, and a person links the debit to the
+  carrier, not to an invoice (`design-payouts.md` §10);
 - the merchant's statement (merchant surfaces), a real carrier's file (slice 10).
 
 ## 2. What real carriers send
@@ -374,8 +373,9 @@ has prices of its own, most lines it bills leave a difference.
    ours and never reaches a merchant's deduction.
 3. **Small differences are decided in bulk by a person**, per invoice and group,
    not taken as ours under an automatic limit.
-4. **Linking the bank debit that pays a carrier waits for slice 9.** Until then
-   `carrier_payable` only grows, also after we have paid.
+4. **The bank debit that pays a carrier is linked by a person**
+   (`design-payouts.md` §10): `Dr carrier_payable, Cr bank_suspense`. What is left in
+   `carrier_payable` is what we still owe it.
 
 Still open with ShipX, and answered only in its own module (slice 10): how duties
 are invoiced (CON-3) and the 7 days for a freight complaint (CON-7).

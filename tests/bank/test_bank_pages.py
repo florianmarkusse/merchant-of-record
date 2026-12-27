@@ -63,16 +63,18 @@ def test_a_person_links_a_credit_no_rule_matched_on_the_bank_page(
         action = f"{page_url}/entries/{entry_id}/link"
 
         refused = await setup.wired.control.post(
-            action, data={"payout": str(payout_id)}, headers={"origin": "http://evil"}
+            action,
+            data={"what": f"payout:{payout_id}"},
+            headers={"origin": "http://evil"},
         )
         assert refused.status_code == 403
         linked = await setup.wired.control.post(
-            action, data={"payout": str(payout_id)}, headers=SAME_SITE
+            action, data={"what": f"payout:{payout_id}"}, headers=SAME_SITE
         )
         assert linked.status_code == 303
         assert "linked" in _said(linked.headers["location"])
         again = await setup.wired.control.post(
-            action, data={"payout": str(payout_id)}, headers=SAME_SITE
+            action, data={"what": f"payout:{payout_id}"}, headers=SAME_SITE
         )
         assert "not linked" in _said(again.headers["location"])
 

@@ -19,6 +19,7 @@ from typing import ClassVar
 import msgspec
 from messaging_kit.codec import UndecodableFact, decode_payload
 
+from mor.bank.port import BankSide
 from mor.carriers.port import ShipmentEventKind
 from mor.ids import (
     BankAccountId,
@@ -70,6 +71,7 @@ from mor.ids import (
     ShopItemId,
     TrackingNumber,
 )
+from mor.money.currency import Currency
 from mor.payouts.records import WithdrawnReason
 from mor.payouts.transfers import TransferState
 from mor.psp.port import (
@@ -234,6 +236,9 @@ class MessageType(StrEnum):
     PAYOUT_POLL_DUE = "payout_poll_due"
     RAIL_INBOX_STORED = "rail_inbox_stored"
     RAIL_EVENT_RECEIVED = "rail_event_received"
+    RAIL_MOVEMENT_NAMED = "rail_movement_named"
+    BANK_SHOWED_TRANSFER = "bank_showed_transfer"
+    BANK_SHOWED_CONVERSION = "bank_showed_conversion"
 
 
 type AggregateId = (
@@ -1555,6 +1560,40 @@ class PayoutPollDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     state: TransferState
 
 
+class BankShowedTransferV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Our bank showed a transfer leaving, or its money coming back: the rail is asked
+    where that is news (docs/design-payouts.md §10)."""
+
+    message_type: ClassVar[MessageType] = MessageType.BANK_SHOWED_TRANSFER
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+    instruction_id: PayoutInstructionId
+    side: BankSide
+
+
+class BankShowedConversionV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Our bank showed one side of a conversion: the rail is asked for one that nobody
+    knew was made."""
+
+    message_type: ClassVar[MessageType] = MessageType.BANK_SHOWED_CONVERSION
+    schema_version: ClassVar[int] = 1
+
+    payout_id: MerchantPayoutId
+    conversion_id: PayoutConversionId
+
+
+class RailMovementNamedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """The rail told us its own id of something it did in this currency, which may be
+    all that our bank's text names."""
+
+    message_type: ClassVar[MessageType] = MessageType.RAIL_MOVEMENT_NAMED
+    schema_version: ClassVar[int] = 1
+
+    rail_account_id: RailAccountId
+    currency: Currency
+
+
 class RailInboxStoredV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     message_type: ClassVar[MessageType] = MessageType.RAIL_INBOX_STORED
     schema_version: ClassVar[int] = 1
@@ -1702,6 +1741,9 @@ type Fact = (
     | PayoutPollDueV1
     | RailInboxStoredV1
     | RailEventReceivedV1
+    | RailMovementNamedV1
+    | BankShowedTransferV1
+    | BankShowedConversionV1
     | CartExpiryDueV1
 )
 
@@ -1878,9 +1920,14 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | PayoutInstructionDoubtedV1(payout_id=payout_id)
             | PayoutPollDueV1(payout_id=payout_id)
             | RailEventReceivedV1(payout_id=payout_id)
+            | BankShowedTransferV1(payout_id=payout_id)
+            | BankShowedConversionV1(payout_id=payout_id)
         ):
             return Aggregate(AggregateType.MERCHANT_PAYOUT, payout_id)
-        case RailInboxStoredV1(rail_account_id=rail_account_id):
+        case (
+            RailInboxStoredV1(rail_account_id=rail_account_id)
+            | RailMovementNamedV1(rail_account_id=rail_account_id)
+        ):
             return Aggregate(AggregateType.RAIL_ACCOUNT, rail_account_id)
         case (
             MerchantPayoutDueV1(merchant_id=merchant_id)
@@ -2151,6 +2198,12 @@ def decode(
             decoded = decode_payload(payload, RailInboxStoredV1)
         case MessageType.RAIL_EVENT_RECEIVED:
             decoded = decode_payload(payload, RailEventReceivedV1)
+        case MessageType.RAIL_MOVEMENT_NAMED:
+            decoded = decode_payload(payload, RailMovementNamedV1)
+        case MessageType.BANK_SHOWED_TRANSFER:
+            decoded = decode_payload(payload, BankShowedTransferV1)
+        case MessageType.BANK_SHOWED_CONVERSION:
+            decoded = decode_payload(payload, BankShowedConversionV1)
         case MessageType.CART_EXPIRY_DUE:
             decoded = decode_payload(payload, CartExpiryDueV1)
     if isinstance(decoded, str):

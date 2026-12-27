@@ -67,6 +67,9 @@ BANK_FAULTS: tuple[BankFault, ...] = (
     "unannounced",
     "unexpected_debit",
 )
+# What the bank can get wrong about a payout rail's movement: no reference in the text,
+# only the rail's own id, a charge taken off besides, a transaction listed twice.
+type RailBankFault = Literal["no_reference", "rail_id_only", "charge", "listed_twice"]
 type ListFault = Literal["fail_500", "timeout"]
 
 PAGE_SIZE = 3
@@ -75,6 +78,7 @@ CHARGE_MINOR = 1500
 UNANNOUNCED_MINOR = 420000
 DEBIT_MINOR = 2500
 PSP_NAME = "Fake PSP B.V."
+RAIL_NAME = "Fake Rail Ltd"
 
 
 class SetupBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -239,6 +243,41 @@ async def credit_payout(
             None,
             ["unexpected_debit"],
         )
+
+
+type RailMovement = Literal["TRANSFER", "TRANSFER RETURNED", "FX"]
+
+
+async def move_rail_money(
+    conn: FakeConnection,
+    bank_account: str,
+    movement: RailMovement,
+    amount_minor: int,
+    reference: str,
+    rail_id: str,
+    fault: RailBankFault | None,
+) -> None:
+    """What a payout rail did with our money, as a pending transaction in the rail's own
+    transaction: signed, in ISO 4217's minor units."""
+    description = f"{movement} {reference} {rail_id}"
+    amount = amount_minor
+    faults: list[BankFault] = []
+    match fault:
+        case None:
+            pass
+        case "no_reference":
+            description = movement
+            faults.append("no_reference")
+        case "rail_id_only":
+            description = f"{movement} {rail_id}"
+        case "charge":
+            amount -= CHARGE_MINOR
+            faults.append("short")
+        case "listed_twice":
+            faults.append("listed_twice")
+    if amount == 0:
+        return
+    await _pending(conn, bank_account, amount, description, RAIL_NAME, None, faults)
 
 
 async def handle_setup(

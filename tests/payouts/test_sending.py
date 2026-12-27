@@ -183,7 +183,7 @@ def test_an_approved_payout_is_sent_once_and_paid(
         )
         await _release(setup, payout_id, "paid")
         assert await _payout_state(setup, payout_id) == PayoutState.PAID
-        # Until the bank shows it leaving (step 5).
+        # No bank account of ours is named as the one that shows it.
         assert await _in_transit(setup) == PRICE
         shown = await show_payout(setup, payout_id)
         assert "123456789" not in shown
