@@ -5,19 +5,19 @@ session.
 
 ## Where this stands
 
-Steps 1 to 5c are built and not deployed: `mor.catalog` and `/staff/products`;
+Steps 1 to 5d are built and not deployed: `mor.catalog` and `/staff/products`;
 `mor.shops` (port, registry, apps, store, inbound, renewing, syncing, comparing, redactions,
 forgetting),
-`mor.shops.shopify`, `mor.web.shops` (opening our app), `mor.sealed`, the fake platform
+`mor.shops.shopify`, `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
+(the merchant's pages), `mor.sealed`, the fake platform
 `mor.dev_vendors.shop`, and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072` and the fakes' `0021`, `0022`, `0024`, `0025`. Shopify's module has met no store yet, only answers
+`0072` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`. Shopify's module has met no store yet, only answers
 written from its docs (`tests/shops/test_shopify.py`). A shop's products are read after its webhooks and compared every
 night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
-prices include tax. **Next: step 5d**, which needs no Shopify account. Its design is
-agreed with the owner: S §9 (the shell, what the merchant enters, the pages).
+prices include tax. **Next: step 5e**, which waits on the owner; step 6 does not.
 
 **5e waits on the owner's login.** The Partner organization BorderTabby exists (its id is in
 `npx -y @shopify/cli@latest organization list`; the organization "My Store" beside it is not
@@ -32,8 +32,9 @@ with the name "BorderTabby" and template `none`. Terms are the owner's to accept
 Trying it in the sandbox needs `SECRET_KEYS` from `.env.sandbox`, a file the owner makes
 once (`design-test-setup.md` §2; the hooks refuse an agent's write to it), and then the
 seed, which installs our app in a fake shop per flavour. Tests have a key of their own
-(`tests.helpers.KEYS`). Opening the app at the fake is by hand (`POST S/open` at the fake, then `POST /shops/{app_id}/open`
-with the session as bearer), as no page does it before step 5d.
+(`tests.helpers.KEYS`). Our app opens in the fake shop's admin, `GET S/admin` at the fake
+(`design-test-setup.md` §3). A fake shop made before the fakes' migration `0026` knows no
+address of our app until the seed runs again.
 
 Before trying step 1 or 2 by hand: a database whose market data was loaded before
 migration `0061` knows no HS prefixes, so no product gets a category from its code. Load
@@ -176,28 +177,7 @@ browser suite too. The boxes are entered here, as no platform gives them (S §4)
 says that the size is the outside, packed. `abroad` prices only the first variant that
 can be. The SKUs given twice come from `mor.catalog.needs.skus_given_twice`.
 
-What 5c left for the pages to call. The four that only tests call are in
-`vulture_whitelist.py`, and leave it here:
-
-- `mor.catalog.entering.lock_entry` comes first in the transaction of every form, and
-  answers `ShopLeft` for an uninstalled shop. Its `LockedEntry` goes to the writers:
-  `mor.catalog.defaults` (`add_maker`, `set_shop_defaults`, `set_type_weight`,
-  `remove_type_weight`, `set_own_facts`), `mor.catalog.boxes.set_boxes` and
-  `mor.catalog.shop_prices.answer_prices`. A refusal after a write (a maker added, then
-  `NoSuchProduct`) needs `tx.force_rollback`.
-- The form about tax carries the `setting_number` it was shown (`ShopPrices`), and gets
-  `SettingChanged` when it is not that any more. It parses the rate itself: `TaxTakenOut`
-  raises on one that is not between 0 and 1.
-- `mor.catalog.seller_catalog.read_seller_catalog` reads a merchant's products with what
-  they need, and `mor.catalog.abroad.abroad` a product's price per country.
-- The tests' forms are in `tests/flow/entering_actions.py`.
-
-`mor.web.shops.open_app` connects the shop and answers JSON. `mor.web.csp.with_policy`
-puts one policy on every response, so the shell needs its own. From Shopify's docs (read
-27-Dec-2026): App Bridge is `https://cdn.shopify.com/shopifycloud/app-bridge.js` after a
-`shopify-api-key` meta tag; it adds the token to a `fetch` to our own address that sets no
-`Authorization`, and asks again with a new one after a 401 with
-`X-Shopify-Retry-Invalid-Session-Request: 1`; a link into the admin has `target="_top"`.
+Done.
 
 ### 5e. On a development store, and the listing
 
@@ -225,6 +205,21 @@ What to know of `mor.shops.shopify`:
 - The webhooks to subscribe to are `app/uninstalled`, `products/create`, `products/update`,
   `products/delete`, `inventory_levels/update` and `inventory_items/update`, beside the
   privacy topics. A price that is no whole number of our minor units is not read.
+
+What to know of the pages (S §9; `mor.web.shop_layout`, `ts/shop_app.ts`), which have met
+only the fake's admin. From Shopify's docs (read 27-Dec-2026), to see on the store:
+
+- App Bridge (`mor.shops.shopify.APP_BRIDGE`) adds the token to a `fetch` to our own
+  address that sets no `Authorization`, and asks again with a new one after a 401 with
+  `X-Shopify-Retry-Invalid-Session-Request: 1`. Each form answers with a redirect: see
+  that the request it leads to has the token too.
+- The shell's policy (`mor.web.csp.embedded_policy`) allows the origin of that script and
+  nothing more of Shopify's: see in the console whether App Bridge wants to connect or
+  frame anything else.
+- The page in view is `page` in the shell's address, beside the parameters the admin
+  gives: see that a reload in the admin keeps it. Our menu is on the page itself;
+  Shopify's own (`s-app-nav`, in the admin's sidebar) is not used.
+- A product's link is `shopify://admin/products/…` with `target="_top"`.
 
 Ask the owner each time before: choosing public distribution (it cannot be changed
 later), opening a tunnel, submitting the listing. A tunnel may forward only `/shops/` and
