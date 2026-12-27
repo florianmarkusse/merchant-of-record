@@ -5,18 +5,21 @@ session.
 
 ## Where this stands
 
-Steps 1, 2, 3a and 3b are built and not deployed: `mor.catalog` and `/staff/products`;
-`mor.shops` (port, registry, apps, store, inbound, renewing), `mor.web.shops` (opening our
-app), `mor.sealed`, the fake platform `mor.dev_vendors.shop`, and migrations `0058`,
-`0061`, `0062`, `0065` and the fakes' `0021`. Products and boxes come from the seed and
-tests only, and nothing reads a shop's products yet. Connecting is fuzzed
-(`tests/flow/test_connecting_flow_fuzz.py`), serially: its concurrent run comes with
-step 4. **Next: step 4**, which waits on nothing.
+Steps 1 to 4 are built and not deployed: `mor.catalog` and `/staff/products`;
+`mor.shops` (port, registry, apps, store, inbound, renewing, syncing, comparing),
+`mor.web.shops` (opening our app), `mor.sealed`, the fake platform
+`mor.dev_vendors.shop`, and migrations `0058`, `0061`, `0062`, `0065`, `0066` and the
+fakes' `0021`, `0022`. A shop's products are read after its webhooks and compared every
+night. Connecting and the sync are fuzzed serially
+(`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
+the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
+the fake shops: `POST S/products` there does. **Next: step 5**, which waits on the
+owner's Partner account and development store.
 
 Trying it in the sandbox needs `SECRET_KEYS` from `.env.sandbox`, a file the owner makes
 once (`design-test-setup.md` §2; the hooks refuse an agent's write to it), and then the
-seed, which installs our app in a fake shop per flavour. Step 4 needs neither: tests
-have a key of their own (`tests.helpers.KEYS`). Opening the app at the fake is by hand (`POST S/open` at the fake, then `POST /shops/{app_id}/open`
+seed, which installs our app in a fake shop per flavour. Tests have a key of their own
+(`tests.helpers.KEYS`). Opening the app at the fake is by hand (`POST S/open` at the fake, then `POST /shops/{app_id}/open`
 with the session as bearer), as no page does it before step 5.
 
 Before trying step 1 or 2 by hand: a database whose market data was loaded before
@@ -98,45 +101,9 @@ Done.
 Tier: heavy — concurrency between webhooks, reads and the full comparison.
 
 S §5, and the first and last invariants of S §10 that concern the catalog. Each check
-seen to fail on a planted bug.
+seen to fail on a planted bug. The concurrent run covers connecting too.
 
-The concurrent run covers connecting too. To build on: `tests/flow/connecting_checks.py`
-(what holds after every action; `check_connections` ends in the advisory lock rule,
-which a worker mid-call breaks), the model in `test_connecting_flow_fuzz.py`,
-`tests/shops/support.py` (the merchant's and the platform's actions, for any shop) and
-the three pinned races in `tests/shops/test_connecting.py`. Traps:
-
-- Only `strict` shows an older token stored over a newer one: in `rotating` the tokens
-  of a session and of a refresh live side by side.
-- What happens while a call waits is where the bugs are. The serial machine has it by
-  `wire`'s `answered`, and draws which call: a first opening makes two (a token, then
-  the shop's name), and `shop_connected` without its consumer showed only when the shop
-  removed our app during the last one.
-- `drain` of the payments' tests never reaches a renewal, 50 minutes ahead: move the
-  clock.
-- The serial machine runs in rounds (`fuzz_check.rounds`). Its rarest milestone, a late
-  notice at a connected shop, came in 2% of 450 runs: a new rule can thin it out, so time
-  it again and set `most_examples` in `deploy/soak.toml`.
-
-A read takes its token from `lock_connection`, and a shop's refusal of it appends
-`shop_access_doubted`. `decode_inbox` (`mor.shops.inbound`) drops every topic but
-`app/uninstalled`; the fake sends `products/create`, `products/update` and
-`inventory/update`, and its products can still get fields. `shop_connected` also comes
-when a shop connects again, so it can start the full comparison.
-
-There is no update of a product yet, only `create_product`. What a sync writes takes
-`lock_product`, then calls `suggest_merchant_code`, which adds a row only when the code
-says something else. A SKU that joins a product we classified has to get the product's
-code (`product_codes_in_force`): that takes the merchant's lock before the product's.
-The staff pages read a merchant's whole catalog at once: time them on a large shop.
-
-SKUs given twice (S §4): the staff Products page lists each with the products and
-variants that carry it, from one function that step 5 uses too (`shared_skus` gives only
-the SKUs today). When a sync ends the clash, the SKU gets the code of the product that
-kept it, by the same rule as a SKU that joins one.
-
-A synced product needs no category: it follows from our HS code, or from the staff's
-choice (`category_of`, S §4).
+Done.
 
 ### 5. Shopify, and the app's first pages
 
@@ -152,7 +119,15 @@ the form says that the size is the outside, packed. `mor.web.staff_prices.abroad
 only the first variant that can be. The merchant
 sees its SKUs given twice at the top, each with its products and a link to them in its
 shop (S §4). Ends with the
-listing's text and review notes. The user makes the Partner
+listing's text and review notes.
+
+To build on: the Shopify module gives a `ShopProduct` (`mor.shops.port`) through the pure
+readers in `mor.shops.reading`; a change to how a product is read raises
+`READING_VERSION` (`mor.shops.syncing`), and the next comparison reads all anew. The SKUs
+given twice come from `mor.catalog.needs.skus_given_twice`. A comparison costs one call
+per page and one per product that differs: hold that against Shopify's limits. The
+privacy webhooks decide what happens to a shop's products after it removed our app;
+today they stay. The user makes the Partner
 account and the development store before this step.
 
 ### 6. The storefront
