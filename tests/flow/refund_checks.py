@@ -380,8 +380,8 @@ async def check_refunds_drained(conn: Connection, late: Container[str]) -> None:
 
 async def check_refunds_ended(conn: Connection, late: Container[str]) -> None:
     """Each buyer has their money once, unless the PSP has no more of it to give (some
-    went back on its dashboard, or by a late call), and each refund of an order its
-    credit note."""
+    went back on its dashboard, by a late call or through the buyer's bank), and each
+    refund of an order its credit note."""
     standing = await _check_the_psp_s_refunds_are_known(conn, late)
     refunds = await fetch_all(
         conn,
@@ -391,6 +391,10 @@ async def check_refunds_ended(conn: Connection, late: Container[str]) -> None:
           a.amount_minor - (SELECT coalesce(sum(f.amount_minor), 0)::bigint
             FROM fake_vendor.psp_fake_refund f
             WHERE f.payment_id = a.provider_payment_id AND f.status <> 'failed')
+          - (SELECT coalesce(sum(d.amount_minor), 0)::bigint
+            FROM fake_vendor.psp_fake_dispute d
+            WHERE d.payment_id = a.provider_payment_id
+              AND d.status IN ('lost', 'accepted'))
             AS room
         FROM refund r JOIN payment_attempt a ON a.id = r.attempt_id
         ORDER BY r.id, a.id

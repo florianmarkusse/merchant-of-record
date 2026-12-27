@@ -29,6 +29,7 @@ from mor.ids import (
     TrackingNumber,
 )
 from mor.messaging.guard import DuplicateGuard, VendorRequestState
+from mor.messaging.worker import drain_once
 from mor.psp.port import (
     DisputeEvidence,
     DisputeReason,
@@ -37,8 +38,8 @@ from mor.psp.port import (
     StatusMode,
 )
 from tests.disputes.support import bank, dispute, our_dispute
-from tests.helpers import count_rows
-from tests.payments.psp_calls import script, sgd
+from tests.helpers import ENV, KEYS, count_rows
+from tests.payments.psp_calls import script, sgd, tell
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
@@ -50,6 +51,7 @@ from tests.payments.support import (
 from tests.refunds.support import paid_order
 
 
+ON_ITS_WAY = DisputeAnswerOutcome.ON_ITS_WAY
 TAKEN = DisputeAnswerOutcome.TAKEN
 NEEDS_PERSON = DisputeAnswerOutcome.NEEDS_PERSON
 ARRIVED = "SELECT count(*) FROM fake_vendor.psp_fake_dispute_evidence"
@@ -202,6 +204,27 @@ def test_a_lost_reply_is_asked_again_with_the_same_key(
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
 
+def test_an_inquiry_s_evidence_told_of_after_its_dispute_was_lost_is_the_inquiry_s(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        theirs = await _disputed(setup, "inquiry")
+        await script(setup, "evidence", "timeout_after_work")
+        assert await _decide(setup, theirs, 1) == AnswerDecided(1)
+        async with await connect(setup.url) as worker:
+            await drain_once(
+                worker, setup.wired.http, ENV, KEYS, setup.clock[0], setup.rng
+            )
+        assert (await _answers(setup, theirs))[0].outcome == ON_ITS_WAY
+        for outcome in ("opened", "lost"):  # both before we ask again
+            await tell(setup, f"disputes/{theirs}/release", {"outcome": outcome})
+        await drain(setup)
+        (sent,) = await _answers(setup, theirs)
+        assert (sent.outcome, sent.of_inquiry) == (TAKEN, True)
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
 @pytest.mark.parametrize("fault", ["fail_500", "fail_500_after_work"])
 def test_without_keys_a_lost_reply_waits_for_a_person_and_is_never_sent_again(
     database_url: str, fault: str
@@ -338,7 +361,10 @@ def test_what_can_be_sent_follows_where_the_dispute_stands(
         (DisputeStatus.UNDER_REVIEW, True, False),
         (DisputeStatus.WON, True, False),
         (DisputeStatus.LOST, True, False),
-        (DisputeStatus.ACCEPTED, False, False),
+        # The same, and its bank decided since; or a person accepted it at the PSP.
+        (DisputeStatus.WON, False, True),
+        (DisputeStatus.LOST, False, True),
+        (DisputeStatus.ACCEPTED, False, True),
     ],
 )
 def test_the_reply_tells_what_the_evidence_was_taken_for(

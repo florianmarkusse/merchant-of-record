@@ -111,6 +111,17 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "shipments/polling.py::complete_poll": "flow/test_shipment_flow_fuzz.py",
         "shipments/tracking.py::move_tracking": "flow/test_shipment_flow_fuzz.py",
         "invoices/credit_notes.py::_issue": "flow/test_refund_flow_fuzz.py",
+        "disputes/answering.py::_end": "flow/test_dispute_flow_fuzz.py",
+        "disputes/answers.py::decide_answer": "flow/test_dispute_flow_fuzz.py",
+        "disputes/decisions.py::decide_dispute": "flow/test_dispute_flow_fuzz.py",
+        "disputes/inbound.py::_book_funds": "flow/test_dispute_flow_fuzz.py",
+        "disputes/inbound.py::apply_event": "flow/test_dispute_flow_fuzz.py",
+        "disputes/polling.py::start_dispute_listing": "flow/test_dispute_flow_fuzz.py",
+        "disputes/polling.py::complete_list": "flow/test_dispute_flow_fuzz.py",
+        "disputes/polling.py::complete_poll": "flow/test_dispute_flow_fuzz.py",
+        "disputes/store.py::undo_decision": "flow/test_dispute_flow_fuzz.py",
+        "disputes/store.py::stand": "flow/test_dispute_flow_fuzz.py",
+        "settlement/dispute_lines.py::_settle": "flow/test_dispute_flow_fuzz.py",
         "refunds/flow.py::complete_poll": "flow/test_refund_flow_fuzz.py",
         "refunds/requests.py::_insert_refund": "flow/test_refund_flow_fuzz.py",
         "refunds/requests.py::refund_second_capture": "flow/test_refund_flow_fuzz.py",
@@ -148,24 +159,9 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
 )
 
 HTTP_DELEGATES = "HTTP handler delegating to fuzzed flow, tested via web tests"
-DISPUTES_COME_NEXT = (
-    "in tests/disputes/ until step 13 of docs/plan-refunds-disputes.md builds the"
-    " dispute fuzzers, which then take its place"
-)
 
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
     {
-        "disputes/answering.py::_end": DISPUTES_COME_NEXT,
-        "disputes/answers.py::decide_answer": DISPUTES_COME_NEXT,
-        "disputes/decisions.py::decide_dispute": DISPUTES_COME_NEXT,
-        "disputes/inbound.py::_book_funds": DISPUTES_COME_NEXT,
-        "disputes/inbound.py::apply_event": DISPUTES_COME_NEXT,
-        "disputes/polling.py::start_dispute_listing": DISPUTES_COME_NEXT,
-        "disputes/polling.py::complete_list": DISPUTES_COME_NEXT,
-        "disputes/polling.py::complete_poll": DISPUTES_COME_NEXT,
-        "disputes/store.py::undo_decision": DISPUTES_COME_NEXT,
-        "disputes/store.py::stand": DISPUTES_COME_NEXT,
-        "settlement/dispute_lines.py::_settle": DISPUTES_COME_NEXT,
         "markets/load.py::_main": "CLI loader for static market files",
         "merchants/__main__.py::_main": "CLI setup for merchant records",
         "merchants/__main__.py::_link": (

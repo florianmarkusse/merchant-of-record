@@ -319,8 +319,8 @@ class _SettledLine:
 async def check_settlement_is_booked_once(conn: Connection) -> None:
     """Settlement's rows and the ledger agree (docs/design-payments.md §7,
     design-payments.md §7): a booked line has its order, its second capture
-    or its refund, and its one entry unless it moved nothing (a refund's fee may
-    be zero), taking its fee out of `psp_clearing`; a booked payout put
+    or its refund, and its one entry unless it moved nothing (a refund's fee and a
+    dispute's may be zero), taking its fee out of `psp_clearing`; a booked payout put
     its net on the way to the bank; the rounding entries hold exactly the
     rounding each payout says is booked, and only a balanced payout has
     any; what is in transit is the booked nets less the credits matched to
@@ -335,7 +335,8 @@ async def check_settlement_is_booked_once(conn: Connection) -> None:
             SELECT 1 FROM order_ o WHERE o.attempt_id = l.attempt_id)
            AND NOT EXISTS (SELECT 1 FROM payment_attempt a
              WHERE a.id = l.attempt_id AND a.state = 'captured_again'))
-          OR (l.refund_id IS NULL OR l.fee_minor <> 0) AND NOT EXISTS (
+          OR (l.refund_id IS NULL AND l.provider_dispute_id IS NULL
+              OR l.fee_minor <> 0) AND NOT EXISTS (
             SELECT 1 FROM journal_entry e WHERE e.idempotency_key =
               'settlement:' || l.account_id::text || ':' || l.vendor_line_id))
         ORDER BY l.vendor_line_id
@@ -739,7 +740,7 @@ async def check_settlement_drained(conn: Connection) -> None:
     that much (design-payments.md §7). `psp_clearing` then
     holds what the orders put in, less the fees booked and the nets the
     fake paid out, plus the rounding booked, plus second captures less what
-    refunds paid (in SGD, where the fake's
+    refunds paid and disputes took (in SGD, where the fake's
     units are ours)."""
     async with conn.cursor(row_factory=class_row(_SettledLineRow)) as lines_cur:
         await lines_cur.execute(
@@ -841,6 +842,9 @@ async def check_settlement_drained(conn: Connection) -> None:
               WHERE reason = 'second_capture')
           - (SELECT coalesce(sum(r.amount_minor), 0) FROM refund_request t
               JOIN refund r ON r.id = t.refund_id WHERE t.outcome = 'succeeded')
+          + (SELECT coalesce(sum(CASE v.kind WHEN 'funds_returned' THEN v.amount_minor
+                                 ELSE -v.amount_minor END), 0)
+              FROM dispute_event v WHERE v.kind IN ('funds_taken', 'funds_returned'))
             AS expected
         """,
         {},

@@ -1,4 +1,5 @@
 import random
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -140,6 +141,8 @@ class RefusingTransport(httpx2.AsyncBaseTransport):
         self.crash_next: CrashPoint | None = None
         self.hold_next_refund = False
         self.held: list[HeldCall] = []
+        # How often each idempotency key reached a vendor, whatever it answered.
+        self.arrived: Counter[str] = Counter()
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         if self.refuse_next > 0:
@@ -159,6 +162,9 @@ class RefusingTransport(httpx2.AsyncBaseTransport):
                     )
                 )
                 raise httpx2.ReadTimeout("no answer: still on its way", request=request)
+        key = request.headers.get("idempotency-key")
+        if key is not None:
+            self.arrived[key] += 1
         response = await self.inner.handle_async_request(request)
         if self.answered is not None:
             await self.answered()

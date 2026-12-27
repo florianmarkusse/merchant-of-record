@@ -95,6 +95,14 @@ SHIPPING = {
 }
 
 
+# The test market's fees, with 2% for a conversion.
+CONVERTED = (
+    "psp_fee,,3,,,2026-01-01,placeholder,made up,\n"
+    "fx,,2,,,2026-01-01,agreed,made up,\n"
+    "mor_margin,,5,,,2026-01-01,placeholder,made up,\n"
+)
+
+
 def quote_market(
     shipping: dict[str, str] | None = None, duty_sources: str = "", groups: str = ""
 ) -> MarketSet:

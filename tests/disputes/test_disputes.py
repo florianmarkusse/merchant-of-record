@@ -52,7 +52,7 @@ from tests.payments.support import (
     drain,
     with_setup,
 )
-from tests.quote.fixtures import quote_market
+from tests.quote.fixtures import CONVERTED, quote_market
 from tests.races import second_waits
 from tests.refunds.support import (
     again,
@@ -80,12 +80,6 @@ from tests.shipments.support import (
 
 
 VND_PRICE = Money(500_000, Currency.VND)
-# The test market's fees, with 2% for a conversion.
-CONVERTED = (
-    "psp_fee,,3,,,2026-01-01,placeholder,made up,\n"
-    "fx,,2,,,2026-01-01,agreed,made up,\n"
-    "mor_margin,,5,,,2026-01-01,placeholder,made up,\n"
-)
 # The webhook's signature is refused, so its news stays at the PSP.
 UNHEARD = "bad_signature"
 FEE = 1500  # what the fake keeps for a card's dispute

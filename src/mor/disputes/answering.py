@@ -188,20 +188,19 @@ async def send_answer(
 
 def taken_of_inquiry(shown: ProviderDispute) -> bool:
     """Which of the two the PSP took our evidence for. A key sent again shows the
-    dispute as it is by then: one that asks for evidence anew was an inquiry when it
-    took ours."""
+    dispute as it is by then: an inquiry that became one asks for evidence anew, so a
+    dispute that has none took ours as an inquiry, however it ended since."""
     match shown.status:
         case DisputeStatus.INQUIRY | DisputeStatus.CLOSED:
             return True
-        case DisputeStatus.NEEDS_RESPONSE:
-            return not shown.evidence_submitted
         case (
-            DisputeStatus.UNDER_REVIEW
+            DisputeStatus.NEEDS_RESPONSE
+            | DisputeStatus.UNDER_REVIEW
             | DisputeStatus.WON
             | DisputeStatus.LOST
             | DisputeStatus.ACCEPTED
         ):
-            return False
+            return not shown.evidence_submitted
 
 
 async def complete_answer(
@@ -220,7 +219,8 @@ async def complete_answer(
         case ProviderDispute():
             state = VendorRequestState.SUCCEEDED
             outcome = DisputeAnswerOutcome.TAKEN
-            of_inquiry = taken_of_inquiry(result)
+            # An inquiry has nothing to accept.
+            of_inquiry = answer.evidence is not None and taken_of_inquiry(result)
         case DisputeRefused(reason=reason):
             state = VendorRequestState.REFUSED
             outcome = DisputeAnswerOutcome.REFUSED

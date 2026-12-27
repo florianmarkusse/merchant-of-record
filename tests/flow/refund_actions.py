@@ -321,6 +321,10 @@ async def stuck_refunds(conn: Connection) -> list[StuckRefund]:
           a.amount_minor - (SELECT coalesce(sum(f.amount_minor), 0)::bigint
             FROM fake_vendor.psp_fake_refund f
             WHERE f.payment_id = a.provider_payment_id AND f.status <> 'failed')
+          - (SELECT coalesce(sum(d.amount_minor), 0)::bigint
+            FROM fake_vendor.psp_fake_dispute d
+            WHERE d.payment_id = a.provider_payment_id
+              AND d.status IN ('lost', 'accepted'))
             AS room
         FROM refund r JOIN payment_attempt a ON a.id = r.attempt_id
         WHERE r.state IN ('failed', 'needs_person')
@@ -353,7 +357,8 @@ async def _pending_paid(worker: Connection, world: Refunding) -> None:
 
 
 async def _unsettled(conn: Connection) -> bool:
-    """A payment, a refund or money that came back which no batch has."""
+    """A payment, a refund, money that came back or that a dispute moved, which no batch
+    has."""
     return await one_value(
         conn,
         """
@@ -369,6 +374,10 @@ async def _unsettled(conn: Connection) -> bool:
             WHERE f.status = 'failed' AND v.kind = 'refund_succeeded'
               AND NOT EXISTS (SELECT 1 FROM fake_vendor.psp_fake_refund_settled s
                 WHERE s.refund_id = f.id AND s.type = 'refund_returned'))
+          OR EXISTS (SELECT 1 FROM fake_vendor.psp_fake_event v
+            WHERE v.kind IN ('dispute_funds_taken', 'dispute_funds_returned')
+              AND NOT EXISTS (SELECT 1 FROM fake_vendor.psp_fake_dispute_settled s
+                WHERE s.event_id = v.id))
         """,
         {},
         bool,
@@ -376,8 +385,8 @@ async def _unsettled(conn: Connection) -> bool:
 
 
 async def _settle_everything(worker: Connection, world: Refunding) -> None:
-    """The PSP pays nothing out while refunds leave less than its smallest payout, so
-    other buyers pay until it does; then all of it is read."""
+    """The PSP pays nothing out while refunds and disputes leave less than its smallest
+    payout, so other buyers pay until it does; then all of it is read."""
     for _ in range(12):
         await cut(world)
         if not await _unsettled(worker):

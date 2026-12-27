@@ -87,7 +87,8 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   for refunds, 130 for `refund-flow` and 60 for `refund-runs` (about 3 minutes each);
   for connecting shops, 150 for `connecting-flow` (about 5 minutes); for a shop's
   products, 150 for `catalog-flow` and 60 for `shop-runs` (about 4 minutes each);
-  for returns, 130 for `return-flow` and 60 for `return-runs` (3 to 7 minutes each).
+  for returns, 130 for `return-flow` and 60 for `return-runs` (3 to 7 minutes each);
+  for disputes, 130 for `dispute-flow` and 60 for `dispute-runs` (4 to 6 minutes each).
 - Fuzzer runs side by side need a copy of the tree each, with `PYTHONPATH` on
   it, as one checkout's runs wait for each other, and a `--hypothesis-seed`
   each, as `pyproject.toml` pins it to 0 and two runs would draw the same
@@ -123,6 +124,16 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   `.hypothesis/reach/`; judge a rare milestone on over 100 runs. A new rule can
   thin one out: compare its reach with `main`'s on the same seeds, over 300 runs
   each (100 s with 8 copies of `shipment-flow` side by side).
+- A concurrent run that starts at a scene has the two that must meet due at once, and
+  each scene is a milestone: a race found only by chance goes unseen for many runs, and
+  so does its dropped lock. The start takes last the payment that leaves something due,
+  as taking another runs whatever is due.
+- The fake PSP cuts no settlement under `SMALLEST_PAYOUT_MINOR`, so a test that refunds
+  or disputes much needs other payments beside it (`other_payments` in
+  `tests/disputes/support.py`).
+- What fuzzers share for refunds, returns and disputes is in `tests/flow/`, an
+  `_actions.py` and a `_checks.py` each. A person's form carries the number the page
+  showed (`seen`, `number`), stale at times.
 - A new page, or a new state of one, joins `tests/web/page_states.py`: the
   accessibility test reads each, and fails on a page route it did not open.
   A color a stylesheet newly pairs is listed in `pairs_of`

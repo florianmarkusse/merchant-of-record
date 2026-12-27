@@ -25,6 +25,7 @@ from mor.messaging.facts import MessageType
 
 __all__ = [
     "AHEAD",
+    "AHEAD_FACTS",
     "CARRIER_DATES",
     "CARRIER_DATE_FACTS",
     "GIVEN",
@@ -68,6 +69,9 @@ AHEAD = frozenset(
         "public.shop_connection.access_ends_at",
     }
 )
+
+# A fact whose payload names such a moment too.
+AHEAD_FACTS = frozenset({MessageType.DISPUTE_EVENT_RECEIVED})
 
 # Moments that stand for a day: a bank's booking is effective at its start.
 WHOLE_DAYS = frozenset({"public.journal_entry.effective_at"})
@@ -121,7 +125,7 @@ async def check_moments(
         first,
         last,
         ahead=AHEAD | CARRIER_DATES if dated_ahead else AHEAD,
-        ahead_facts=CARRIER_DATE_FACTS if dated_ahead else frozenset(),
+        ahead_facts=(AHEAD_FACTS | CARRIER_DATE_FACTS if dated_ahead else AHEAD_FACTS),
         whole_days=WHOLE_DAYS,
         given=GIVEN,
     )
