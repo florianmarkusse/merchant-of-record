@@ -5,24 +5,26 @@ rewritten with the step that builds each part.
 
 ## Where this stands
 
-Steps 1 and 2 are built and not deployed. Step 2 added `mor.payouts` (`settings`,
-`deciding`, `entries`, `run`, `review`), `mor.web.staff_payout_settings` and the migrations
-`0074` and `0075`, to apply to `mor_dev` and `mor_sandbox` once pushed. **Next: step 3**,
-which waits on nothing.
+Steps 1 to 3 are built and not deployed. Step 3 added `mor.rails`, the fake rail
+(`mor.dev_vendors.rail`), `mor.payouts` (`approving`, `sending`, `inbound`, `store`,
+`transfers`), `mor.web.staff_payout` and the migrations `0076`, `0077` and
+`migrations_fake/0027`. **Next: step 4**, which waits on nothing.
 
-What step 3 has to know:
+What step 4 has to know:
 
-- A payout ends at `awaiting_approval`, the only `payout_state` there is: the other states
-  need a migration of their own before the one that uses them.
-- A run's month is over for good (`UNIQUE (merchant_id, month)` and its trigger), so a
-  withdrawn payout needs a rule for "the run is done again": a number beside the month, say.
-- The reversing entry gives back what was sent and leaves the reserve held: the payout's
-  orders stay released, so no later run would hold it back again. It names the payout's run,
-  as every entry on `merchant_payable` names an order or a run.
-- `payout_currency` holds the method, the minimum and the fee; the rail account and the most
-  per transfer join it. Prod has no rows: they come with its rail account.
+- `approve` writes the instructions at once, so converting comes between the two: the payout
+  needs a state, or its instructions a condition, for "bought, not sent yet".
+- A withdrawn payout gives each currency back at the run's own rate, which is right only while
+  nothing was converted. Once a conversion was made, only the paths of a failed transfer hold:
+  the money stays in the currency bought.
+- A failed transfer's money is in the rail's account in the currency paid in, so the next
+  payout must not buy it a second time: what an account lacks is asked of its balance.
+- `rail_account` has one guard, `transfer_guard`; `convert` needs its own.
+- Prod has no `payout_currency` rows and no rail account: both come with the real rail.
 - Real rates are loaded by hand, and those in `docs/markets/` are older than 5 days: a
   merchant paid in another currency than it prices in waits until someone loads new ones.
+
+Step 6 also takes the `PAYOUT_RUNS` lines out of `tests/test_coverage_ledger.py`.
 
 It builds terms 20 to 23, 25, 38 and 39 of `merchant-contract.md`: a monthly payout of
 the orders that are safe to pay, less a reserve, through a fake rail, followed until our
@@ -39,32 +41,9 @@ Built: `design-payouts.md` §3 to §5.
 
 ## 4. The payout and the rail
 
-```
-awaiting_approval ─▶ instructed ─▶ paid ─▶ returned
-        │                 └──────▶ failed
-        └─▶ withdrawn (it no longer fits the balance, or a person says no)
-```
-
-- **A person approves each payout** on the staff page, at the amount shown. Under the
-  merchant's lock we check that the balance still covers it. If a refund has eaten into
-  it, the payout is withdrawn and the run is done again with today's balance.
-- **Automating it is one function.** `approval_needed(payout, terms)` says `by_person` or
-  `automatic`, and answers `by_person` for everything now. Both ways call the same
-  `approve`, with the same check under the lock and the actor recorded, so a limit per
-  merchant later changes that function and one setting, not the flow.
-- `failed`, `returned` and `withdrawn` book a reversing entry. The money is the merchant's
-  balance again, its orders stay released, and the next run pays it.
-- **The rail** is a port like the others: `src/mor/rails/` with `port.py`, `registry.py`
-  and `dev_client.py`; accounts are `fake`, `sandbox` or `live`. It has two operations
-  that move money, `convert` and `transfer`, each with its duplicate guard. On `none` a
-  lost answer waits for a person and is never sent again.
-- Status comes by webhook or by polling, through the one inbound path.
-- A payout above the rail's limit (VND 499,999,999) goes out as several
-  `payout_instruction` rows, each with its own key. The payout is `paid` once all are. If
-  only some fail, only their amount is reversed.
-- **The fake** offers each guard, push and poll, and these faults: an answer lost after
-  the work, a refused account, a transfer returned days later, an event sent twice or out
-  of order. It counts transfers per key, which proves that nothing was paid twice.
+Built: `design-payouts.md` §6 to §8. `convert`, the rail's second operation that moves money,
+comes with step 4, with its own duplicate guard: on `none` a lost answer waits for a person
+and is never sent again.
 
 ## 5. Currencies and converting
 
@@ -98,10 +77,9 @@ A person can also link a debit to a carrier (`Dr carrier_payable, Cr bank_suspen
 
 ## 7. Settings, pages and the API
 
-- Terms and destinations are built (`design-payouts.md` §4). A changed destination is used
-  only by payouts approved after it, and the approval page says that it changed.
-- **Staff**: payouts to approve, those that failed or wait for a person, and per merchant
-  the balance with every held order and why.
+- Terms and destinations, the payouts that wait for a person, a payout's own page and each
+  merchant's balance are built (`design-payouts.md` §2, §4, §6). Still to do: a list of the
+  payouts that failed or came back.
 - **Merchant API**: `GET /v1/balance` (held, payable, reserve) and `GET /v1/payouts`, each
   payout with its orders and deductions.
 
@@ -146,6 +124,8 @@ Tier: heavy — a new port that moves money, under each guard.
 
 §4: approval, instructions, status by push and poll, failed and returned transfers. Tried
 with an account that already holds the payout's currency.
+
+Done.
 
 ### 4. Converting
 
