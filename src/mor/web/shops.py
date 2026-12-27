@@ -1,8 +1,10 @@
-"""A merchant opens our app in its shop's admin (docs/design-storefront.md §9): the
-platform's signed session says which shop and who, and gets us the shop's tokens.
+"""A merchant opens our app in its shop's admin (docs/design-storefront.md §9). The
+admin opens `shell`, a page without any data. Its script then calls `open_app`: the
+platform's signed session says which shop and who, and gets us the shop's tokens. After
+that it fetches the pages (`mor.web.shop_pages`).
 
-This is the one handler that calls a vendor itself, as the session it asks with ends
-within a minute. It holds the shop's `opening_lock` and then its connection's lock
+`open_app` is the one handler that calls a vendor itself, as the session it asks with
+ends within a minute. It holds the shop's `opening_lock` and then its connection's lock
 (`mor.shops.store`) across the call, so two openings, and an opening and a renewal,
 never cross. Nothing is lost if it dies in between: the merchant opens the app again.
 
@@ -13,7 +15,6 @@ token may be from before it removed our app: a shop that is not connected stays 
 opening again asks again."""
 
 import random
-import uuid
 from datetime import datetime
 
 import httpx2
@@ -22,11 +23,10 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import Response
 
-from mor.audit import Actor, ActorKind
 from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.db.locks import advisory_lock
-from mor.ids import ActorId, MerchantId, PublicMerchantId, ShopAppId
+from mor.ids import MerchantId, PublicMerchantId
 from mor.merchants.records import DEFAULT_DAILY_VENDOR_ASKS
 from mor.merchants.store import create_merchant
 from mor.public_ids import merchant_public_id
@@ -53,6 +53,8 @@ from mor.shops.store import (
     store_access,
 )
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
+from mor.web import shop_layout
+from mor.web.shop_session import actor_of, bearer, parse_app_id
 
 
 class AppOpened(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -84,13 +86,6 @@ NOT_INSTALLED = "not_installed"
 NO_ANSWER = "no_answer"
 
 
-def _bearer(request: Request) -> str | None:
-    header = request.headers.get("authorization", "")
-    if not header.startswith("Bearer "):
-        return None
-    return header.removeprefix("Bearer ").strip()
-
-
 def _first_request(
     app: ShopApp,
     opened: OpenedShop,
@@ -105,6 +100,25 @@ def _first_request(
             return SessionRequest(session_token)
 
 
+async def shell(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
+    """The shop in the address decides only who may frame the page."""
+    app_id = parse_app_id(request)
+    if app_id is None:
+        return shop_layout.not_found()
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
+        app = await read_app(conn, settings.secret_keys, app_id)
+    if app is None:
+        return shop_layout.not_found()
+    frame = registry.admin_frame(app, request.query_params.get("shop", ""))
+    if frame is None:
+        return shop_layout.no_shop()
+    return shop_layout.shell(app, frame)
+
+
 async def open_app(
     request: Request,
     settings: Settings,
@@ -113,11 +127,10 @@ async def open_app(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    try:
-        app_id = ShopAppId(uuid.UUID(request.path_params["app_id"]))
-    except ValueError:
+    app_id = parse_app_id(request)
+    if app_id is None:
         return Response(status_code=404)
-    session_token = _bearer(request)
+    session_token = bearer(request)
     if session_token is None:
         return _not_opened(401, "no_session")
     async with await connect(
@@ -128,7 +141,10 @@ async def open_app(
             return Response(status_code=404)
         opened = registry.read_session(app, session_token, now)
         if isinstance(opened, SessionRefused):
-            return _not_opened(401, "session_refused")
+            refused = _not_opened(401, "session_refused")
+            retry = registry.retry_header(app)
+            refused.headers[retry.name] = retry.value
+            return refused
         asked = _first_request(app, opened, session_token, now, rng)
         async with advisory_lock(conn, opening_lock(app.id, opened.shop_domain)):
             standing = await connection_of_shop(conn, app.id, opened.shop_domain)
@@ -140,12 +156,6 @@ async def open_app(
                 return await _open_again(
                     conn, settings, http, app, opened, standing, asked, now, rng
                 )
-
-
-def _actor(opened: OpenedShop) -> Actor:
-    return Actor(
-        ActorKind.MERCHANT_SHOP, ActorId(f"{opened.shop_domain}/{opened.person}")
-    )
 
 
 async def _open_first(
@@ -186,7 +196,7 @@ async def _open_first(
                 return _not_opened(503, NO_ANSWER)
             case ShopProfile():
                 profile = read
-    actor = _actor(opened)
+    actor = actor_of(opened)
     async with transaction(conn):
         await lock_app(conn, app.id)
         if await redacted_since(conn, app.id, shop_domain, redactions):
@@ -260,7 +270,7 @@ async def _open_again(
             connection,
             granted,
             redactions,
-            _actor(opened),
+            actor_of(opened),
             now,
             rng,
         )

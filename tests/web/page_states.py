@@ -19,7 +19,8 @@ from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.catalog.boxes import set_boxes
 from mor.catalog.entering import lock_entry_by_hand
-from mor.catalog.store import create_product
+from mor.catalog.shop_prices import shop_prices_of
+from mor.catalog.store import create_product, products_of
 from mor.catalog.suggestions import suggest_merchant_code
 from mor.checkout import addresses
 from mor.checkout.flow import QUOTE_VALID_FOR
@@ -90,12 +91,16 @@ from tests.refunds.support import (
 from tests.returns.support import depot
 from tests.shipments.support import CARRIER, fat_body, fault, shipment_of_session
 from tests.shops.catalog import goods, put
+from tests.shops.pages import enter, fetch
 from tests.shops.support import (
+    SHOP,
+    Shops,
     compare_now,
     install,
     open_app,
     register_app,
     set_taxes,
+    the_connection,
     uninstall,
     work,
 )
@@ -964,6 +969,64 @@ async def _product_pages(setup: Setup) -> list[PageState]:
     return pages
 
 
+ADMIN = "/shops/{app_id}"
+
+
+async def _in_admin(shops: Shops, path: str, state: str, said: str) -> PageState:
+    """One of our pages there, `path` being its product's own where it is of one."""
+    route = f"{ADMIN}/{path}"
+    if path.startswith("products/"):
+        route = f"{ADMIN}/products/{{product_id}}"
+    return _state(route, state, said, await fetch(shops, path))
+
+
+async def _admin_pages(setup: Setup, shops: Shops) -> list[PageState]:
+    """Our app in the admin of a shop with a SKU given twice and prices with tax, before
+    and after its merchant entered what is asked."""
+    shell = f"/shops/{shops.app.id}?shop={SHOP}"
+    pages = [await _open(setup, ADMIN, "opening", "Opening…", shell)]
+    pages.append(
+        await _in_admin(shops, "products", "a SKU twice", "We cannot tell these apart")
+    )
+    pages.append(await _in_admin(shops, "boxes", "none", "You gave no boxes yet"))
+    pages.append(await _in_admin(shops, "defaults", "none", "You gave no maker yet"))
+    async with await connect(setup.url) as conn:
+        connection = await the_connection(shops)
+        product = (await products_of(conn, connection.merchant_id))[0]
+        prices = await shop_prices_of(conn, connection.merchant_id)
+    one = f"products/{product_public_id(product.id)}"
+    pages.append(
+        await _in_admin(shops, one, "prices with tax", "How should we read your prices")
+    )
+    box = {"length_mm": "200", "width_mm": "150", "height_mm": "50"}
+    for path, form in (
+        (
+            "prices",
+            {
+                "setting_number": str(prices[connection.id].setting_number),
+                "reading": "tax_taken_out",
+                "rate": "10",
+            },
+        ),
+        (
+            "makers",
+            {
+                "name": "Weaver Co.",
+                "line1": "1 Loom Street",
+                "city": "Hue",
+                "country": "VN",
+                "as_default": "yes",
+            },
+        ),
+        ("boxes", box | {"name": "Small", "weight_g": "40", "max_goods_g": "900"}),
+    ):
+        await enter(shops, path, form)
+    pages.append(await _in_admin(shops, "boxes", "one", "200 × 150 × 50"))
+    pages.append(await _in_admin(shops, "defaults", "all given", "How we read your"))
+    pages.append(await _in_admin(shops, one, "all given", "809,091 VND"))
+    return pages
+
+
 async def _synced_shop_pages(setup: Setup) -> list[PageState]:
     """A merchant's shop before it is compared with ours, then with a SKU given twice,
     and gone."""
@@ -980,6 +1043,7 @@ async def _synced_shop_pages(setup: Setup) -> list[PageState]:
     await compare_now(shops)
     asks = "the merchant has not said how to read them"
     pages.append(await _open(setup, route, "prices with tax", asks, route))
+    pages.extend(await _admin_pages(setup, shops))
     await uninstall(shops)
     await work(shops)
     pages.append(await _open(setup, route, "a shop gone", "removed our app", route))

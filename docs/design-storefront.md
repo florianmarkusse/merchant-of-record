@@ -380,7 +380,13 @@ delivery and duties included", a button, and a close button.
   alone, once the platform's module took it for a shop's address. Its script calls the
   opening first, then fetches the pages. On every request the shop is the token's, never
   the address's, and a shop that is not connected is told to open the app again. The
-  platform's module names its script and the origins that may frame us.
+  platform's module names its script and the origins that may frame us. The page in view
+  is `page` in the shell's own address, so a reload and the browser's Back lead to it.
+- **A session that ended** is answered with 401 and the header the platform's module
+  names, on which its script asks again with a new one.
+- **A form** that did its work leads to a page, whose address says what was done as one of
+  a closed set (`Said`), never as text. One we cannot read is a 422: the script shows why
+  at the form and keeps what was typed.
 - **What the merchant enters** is written under the connection's row lock, then the
   merchant's (`mor.catalog.entering.lock_entry`), and refused once the shop is uninstalled, so nothing is entered while its
   data is deleted. A product's own values keep who changed them last and when; a field
@@ -389,6 +395,10 @@ delivery and duties included", a button, and a close button.
   with a link to its products in the shop (`shopify://admin/products/…`); one
   product with its prices per country and its own origin, weight and maker; the
   shop's defaults; its boxes. They use a stylesheet of ours, not Shopify's components.
+  What a product needs is told apart by who has to do it, the merchant or we. While a
+  shop's prices include tax and its merchant has not said how to read them, each page asks
+  that first. A maker is added and never changed; at most 20 boxes, each known by its
+  name. Asking for a missing price abroad is a button, under the daily limit (§6).
 - **Whose shop it is.** A shop that installs the app becomes a new merchant with KYB
   pending, under the shop's name until KYB gives the legal one. For a merchant we have
   already, staff link the shop's address to it before it installs. Never by email.

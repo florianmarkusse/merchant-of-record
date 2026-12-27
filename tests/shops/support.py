@@ -133,6 +133,7 @@ async def register_app(
                 None if app.signing_key is None else public_pem(app.signing_key)
             ),
             "webhook_url": f"http://mor/webhooks/shop/{app.id}",
+            "app_url": f"http://mor/shops/{app.id}",
         },
     )
     return shops

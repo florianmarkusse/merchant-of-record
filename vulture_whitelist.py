@@ -76,10 +76,3 @@ _.handle_startendtag
 _.handle_endtag
 _.handle_data
 _.attrs
-
-# What a merchant enters from our app in its shop. Only tests call these until its
-# pages do (docs/plan-storefront.md, step 5d), and then these four lines go.
-_.lock_entry
-_.answer_prices
-_.set_own_facts
-_.remove_type_weight

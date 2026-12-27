@@ -628,6 +628,7 @@ async def set_up_fake_shops(
                     "client_secret": app.client_secret,
                     "public_key": None if key is None else public_pem(key),
                     "webhook_url": f"{settings.self_url}/webhooks/shop/{app.id}",
+                    "app_url": f"{settings.self_url}/shops/{app.id}",
                 },
             ),
             (

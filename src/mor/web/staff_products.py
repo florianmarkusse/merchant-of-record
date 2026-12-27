@@ -2,7 +2,7 @@
 its variants still need before they are sold, those without our code first, and one
 product with what its code is decided from, the suggestions, and a form that sets it
 for each of its SKUs. It also shows what the product costs abroad
-(`mor.web.staff_prices`) and the boxes it may go in.
+(`mor.web.abroad_html`) and the boxes it may go in.
 
     GET  /staff/products                          the list, per merchant
     GET  /staff/products/{product_id}             one product
@@ -21,8 +21,8 @@ then the actor is this page, not a person.
 """
 
 import random
+from collections.abc import Mapping
 from datetime import datetime
-from fractions import Fraction
 from typing import Annotated
 from urllib.parse import urlencode
 
@@ -60,7 +60,8 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
-from mor.catalog.abroad import Abroad, abroad, request_for_one
+from mor.catalog.abroad import Abroad, abroad
+from mor.catalog.asking import CannotPrice, NoSuchChoice, NothingToAsk, ask_abroad
 from mor.catalog.boxes import Box
 from mor.catalog.categories import choose_category
 from mor.catalog.classifying import (
@@ -91,7 +92,6 @@ from mor.catalog.seller_catalog import (
 from mor.catalog.shop_prices import AsListed, ShopPrices, TaxTakenOut
 from mor.catalog.store import merchant_of_product
 from mor.catalog.suggestions import Suggestion
-from mor.checkout.countries import sold_into
 from mor.config import Environment
 from mor.db.connect import connect
 from mor.ids import (
@@ -107,13 +107,7 @@ from mor.markets.store import market_in_force
 from mor.merchants.classifications import SkuClassification, parse_our_code
 from mor.merchants.store import merchants, read_merchant
 from mor.public_ids import merchant_public_id, parse_product_id, product_public_id
-from mor.quote.build import InputsMissing
-from mor.quote.estimates import (
-    LimitReached,
-    ask_within_limit,
-    estimate,
-    storefront_limit,
-)
+from mor.quote.estimates import LimitReached
 from mor.quote.inputs import Asked
 from mor.quote.refusals import Refusal
 from mor.shops.comparing import (
@@ -125,9 +119,9 @@ from mor.shops.comparing import (
     connection_known,
 )
 from mor.shops.records import CatalogRunState, ConnectionState
+from mor.web.abroad_html import country_names, render_abroad
 from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import money_text, staff_page
-from mor.web.staff_prices import render_abroad
+from mor.web.staff_layout import money_text, percent_text, staff_page
 
 
 PAGE = "/staff/products"
@@ -347,17 +341,6 @@ def _connection_text(state: ConnectionState) -> str:
             return "removed our app"
 
 
-def _percent(rate: Fraction) -> str:
-    """As text with decimals where it ends, else as a fraction of one."""
-    percent = rate * 100
-    for decimals in range(5):
-        scaled = percent * 10**decimals
-        if scaled.denominator == 1:
-            whole, rest = divmod(scaled.numerator, 10**decimals)
-            return f"{whole}.{rest:0{decimals}d}%" if decimals else f"{whole}%"
-    return str(rate)
-
-
 def _prices_text(prices: ShopPrices) -> str:
     match prices.include_tax:
         case None:
@@ -372,7 +355,7 @@ def _prices_text(prices: ShopPrices) -> str:
         case AsListed():
             return "with tax, taken as listed"
         case TaxTakenOut(rate=rate):
-            return f"with tax, {_percent(rate)} taken out"
+            return f"with tax, {percent_text(rate)} taken out"
 
 
 def _shops(catalog: SellerCatalog) -> Child:
@@ -487,7 +470,8 @@ async def product_page(
                 conn, market, catalog.facts, product, chosen, environment, now
             )
     note = request.query_params.get("note")
-    return HTMLResponse(render_product(catalog, product, prices, note).markup)
+    names = country_names(market)
+    return HTMLResponse(render_product(catalog, product, prices, names, note).markup)
 
 
 def _back(product_id: ProductId, note: str) -> Response:
@@ -603,50 +587,33 @@ async def ask_prices(
             return Response("no such product", status_code=404)
         seller = await read_merchant(conn, merchant_id)
         assert seller is not None, "a product's merchant exists: a foreign key says so"
-        market = await market_in_force(conn)
         country = CountryCode(sent.country)
-        if market is None or country not in sold_into(market, now.date()):
-            return Response("we do not sell there", status_code=400)
-        catalog = await read_seller_catalog(conn, seller, categories_of(market))
-        product = product_of_id(catalog, product_id)
-        if product is None:
-            return Response("no such product", status_code=404)
-        for variant in product.variants:
-            if variant.id == sent.variant:
-                break
-        else:
-            return Response("no such variant", status_code=400)
-        wanted = request_for_one(
-            catalog.facts,
-            product,
-            variant,
-            chosen_category(catalog, product),
-            country,
-            now,
-        )
-        if wanted is None:
-            return _back(product_id, "not asked: the product lacks what a price needs")
-        missing = await estimate(conn, market, wanted, environment)
-        if not isinstance(missing, InputsMissing):
-            return _back(product_id, f"nothing to ask for {country}")
-        asked = await ask_within_limit(
+        asked = await ask_abroad(
             conn,
-            merchant_id,
-            storefront_limit(seller.kyb_state),
-            missing,
+            seller,
+            product_id,
+            sent.variant,
+            country,
+            environment,
             PERSON,
             now,
             rng,
         )
-        match asked:
-            case Asked():
-                note = f"asked for {country}: look again in a moment"
-            case LimitReached():
-                tx.force_rollback = True
-                note = "not asked: today's limit of new lookups is reached"
-            case Refusal(message=message):
-                tx.force_rollback = True
-                note = f"not asked: {message}"
+        if not isinstance(asked, Asked):
+            tx.force_rollback = True
+    match asked:
+        case Asked():
+            note = f"asked for {country}: look again in a moment"
+        case NoSuchChoice():
+            return Response("no such product, variant or country", status_code=400)
+        case CannotPrice():
+            note = "not asked: the product lacks what a price needs"
+        case NothingToAsk():
+            note = f"nothing to ask for {country}"
+        case LimitReached():
+            note = "not asked: today's limit of new lookups is reached"
+        case Refusal(message=message):
+            note = f"not asked: {message}"
     return _back(product_id, note)
 
 
@@ -848,7 +815,11 @@ def _variant_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
 
 
 def render_product(
-    catalog: SellerCatalog, product: Product, prices: Abroad | None, note: str | None
+    catalog: SellerCatalog,
+    product: Product,
+    prices: Abroad | None,
+    countries: Mapping[CountryCode, str],
+    note: str | None,
 ) -> Html:
     title = main_text(product.details).title
     suggestions = catalog.suggestions.get(product.id, [])
@@ -896,6 +867,6 @@ def render_product(
                 _variant_rows(catalog, product),
             ),
         ),
-        render_abroad(_address(product.id), prices),
+        render_abroad(_address(product.id), prices, countries),
         section({}, h2({}, "The merchant's boxes"), _boxes(catalog.facts.boxes)),
     )

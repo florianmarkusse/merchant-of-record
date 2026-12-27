@@ -15,7 +15,7 @@ import random
 import re
 from collections.abc import Mapping
 from datetime import datetime, timedelta
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx2
 from conventions_core import json_utils
@@ -44,6 +44,7 @@ from mor.shops.port import (
     AccessRefused,
     AccessRequest,
     AccessResult,
+    AdminFrame,
     CatalogPage,
     ListedProduct,
     OtherNotice,
@@ -55,6 +56,7 @@ from mor.shops.port import (
     RateLimited,
     RedactionAsked,
     RefreshRequest,
+    RetryHeader,
     SessionRefused,
     SessionRequest,
     ShopNotice,
@@ -79,6 +81,7 @@ HEADERS = WebhookHeaders(
     topic_header="Shop-Topic",
     delivery_header="Shop-Delivery-Id",
 )
+RETRY = RetryHeader("Shop-Retry-Session", "1")
 ASSERTION_LASTS = timedelta(minutes=1)
 COUNTRY = re.compile(r"[A-Z]{2}")
 LANGUAGE = re.compile(r"[a-z]{2}")
@@ -114,6 +117,25 @@ def read_session(
     if shop_domain is None:
         return SessionRefused("`dest` is no shop's address")
     return OpenedShop(shop_domain, ShopPersonId(person))
+
+
+def admin_frame(app: ShopApp, shop: str) -> AdminFrame | None:
+    if parse_shop_domain(shop) is None:
+        return None
+    platform = urlsplit(app.base_url)
+    origin = f"{platform.scheme}://{platform.netloc}"
+    return AdminFrame(
+        script_url=f"{origin}/_fake/shop/js/bridge.js",
+        client_id_meta="fake-shop-client",
+        framed_by=(origin,),
+    )
+
+
+def product_address(
+    app: ShopApp, shop_domain: ShopDomain, platform_product_id: ShopProductId
+) -> str:
+    product = quote(str(platform_product_id), safe="")
+    return f"{_shop_url(app, shop_domain)}/admin/products/{product}"
 
 
 def sign_request(

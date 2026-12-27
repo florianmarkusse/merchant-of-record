@@ -280,7 +280,7 @@ def test_the_page_shows_the_price_abroad_before_the_merchant_may_sell(
     async def body(shop: Shop) -> None:
         shown = words(await _page(shop))
         # The goods and the total of the example worked by hand.
-        assert "SG 540.00 SGD 649.28 SGD Express" in shown
+        assert "Singapore 540.00 SGD 649.28 SGD Express" in shown
         assert "Mailer 200 × 150 × 100 50 2000" in shown
 
     asyncio.run(_with_shop(database_url, rng, quote_market(), body))
@@ -293,7 +293,7 @@ def test_a_missing_price_is_asked_once_and_counted_for_the_storefront(
         await _carrier(shop)
         before = await _page(shop)
         assert "540.00 SGD" in before  # the goods need no carrier
-        assert "Ask for SG" in before
+        assert "Ask for Singapore" in before
         # Looking asks nobody.
         lookups = "SELECT count(*) FROM shipping_price_lookup"
         assert await count_rows(shop.url, lookups) == 0
@@ -306,7 +306,7 @@ def test_a_missing_price_is_asked_once_and_counted_for_the_storefront(
         async with await connect(shop.url) as worker:
             await drain_once(worker, shop.wired.http, ENV, KEYS, NOW, shop.rng)
         after = await _page(shop)
-        assert "Ask for SG" not in after and "being fetched" not in after
+        assert "Ask for Singapore" not in after and "being fetched" not in after
         assert _note(await _ask(shop)) == "nothing to ask for SG"
 
     asyncio.run(_with_shop(database_url, rng, live_market(), body))

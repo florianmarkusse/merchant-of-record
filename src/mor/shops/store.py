@@ -16,16 +16,18 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from postgresql_kit.rows import has_row, maybe_value, one_row, one_value
+from postgresql_kit.rows import fetch_all, has_row, maybe_value, one_row, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor
 from mor.db.connect import Connection
 from mor.ids import (
     MerchantId,
+    ProductId,
     ShopAppId,
     ShopConnectionId,
     ShopDomain,
+    ShopProductId,
     new_uuid7,
 )
 from mor.messaging.facts import (
@@ -137,6 +139,31 @@ async def share_connection(
         {"connection": connection_id},
         ShopStanding,
     )
+
+
+@dataclass(frozen=True)
+class _ProductRow:
+    id: ProductId
+    platform_product_id: ShopProductId
+
+
+async def platform_products_of(
+    conn: Connection, connection_id: ShopConnectionId
+) -> dict[ProductId, ShopProductId]:
+    """What the shop calls each product of ours that is from it."""
+    rows = await fetch_all(
+        conn,
+        """
+        SELECT id, platform_product_id FROM shop_product
+        WHERE connection_id = %(connection)s ORDER BY id
+        """,
+        {"connection": connection_id},
+        _ProductRow,
+    )
+    found: dict[ProductId, ShopProductId] = {}
+    for row in rows:
+        found[row.id] = row.platform_product_id
+    return found
 
 
 def _access_place(connection_id: ShopConnectionId) -> str:

@@ -22,7 +22,16 @@ there as a path segment (`A` = /_fake/shop/{flavour}/{app}) and a shop by its ad
 What the merchant and its shop do, called by the seed, the tests and a person:
 
     POST A/setup                {"client", "client_secret", "public_key",
-                                "webhook_url"}: our app as the platform knows it
+                                "webhook_url", "app_url"}: our app as the platform
+                                knows it
+    GET  S/admin                a page for a person: the shop's admin, with our app in a
+                                frame; 409 when it is not installed
+    GET  S/admin/products/{product}   the product's own page there
+    GET  /_fake/shop/js/admin.js, /_fake/shop/js/bridge.js
+                                the admin's script, and the one our app's page loads, as
+                                Shopify's App Bridge: it gives each `fetch` a session
+                                from the admin around it, and asks once more after a 401
+                                with `Shop-Retry-Session: 1`
     POST S/install              {"name", "country"}: again after an uninstall too
     POST S/open                 {"person"}: 200 {"session_token"}: the merchant opens
                                 our app; 409 when it is not installed
@@ -58,10 +67,26 @@ import hmac
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Literal
+from urllib.parse import urlencode
 
 import httpx2
 import msgspec
+from html_builder import (
+    Child,
+    a,
+    body,
+    document,
+    h1,
+    head,
+    html,
+    iframe,
+    meta,
+    p,
+    script,
+    title,
+)
 from joserfc import jwt
 from joserfc.errors import JoseError
 from joserfc.jwk import OctKey, RSAKey
@@ -71,7 +96,7 @@ from psycopg.rows import class_row
 from starlette.applications import Starlette
 from starlette.datastructures import FormData
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import HTMLResponse, Response
 from starlette.routing import Route
 
 from mor.dev_vendors.answers import json_answer
@@ -97,6 +122,7 @@ class SetupBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only
     client_secret: str
     public_key: str | None
     webhook_url: str
+    app_url: str
 
 
 class InstallBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -257,6 +283,7 @@ class _App:
     client_secret: str
     public_key: str | None
     webhook_url: str
+    app_url: str | None  # None: registered before the fake knew it
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -295,7 +322,8 @@ async def _read_app(conn: FakeConnection, flavour: Flavour, app: str) -> _App | 
     async with conn.cursor(row_factory=class_row(_App)) as cur:
         await cur.execute(
             """
-            SELECT client, client_secret, public_key, webhook_url FROM shop_fake_app
+            SELECT client, client_secret, public_key, webhook_url, app_url
+            FROM shop_fake_app
             WHERE flavour = %(flavour)s AND app = %(app)s
             """,
             {"flavour": flavour, "app": app},
@@ -364,12 +392,14 @@ async def handle_setup(
         await conn.execute(
             """
             INSERT INTO shop_fake_app
-              (flavour, app, client, client_secret, public_key, webhook_url)
+              (flavour, app, client, client_secret, public_key, webhook_url,
+               app_url)
             VALUES (%(flavour)s, %(app)s, %(client)s, %(client_secret)s,
-                %(public_key)s, %(webhook_url)s)
+                %(public_key)s, %(webhook_url)s, %(app_url)s)
             ON CONFLICT (flavour, app) DO UPDATE
             SET client = EXCLUDED.client, client_secret = EXCLUDED.client_secret,
-                public_key = EXCLUDED.public_key, webhook_url = EXCLUDED.webhook_url
+                public_key = EXCLUDED.public_key, webhook_url = EXCLUDED.webhook_url,
+                app_url = EXCLUDED.app_url
             """,
             {
                 "flavour": flavour,
@@ -378,6 +408,7 @@ async def handle_setup(
                 "client_secret": asked.client_secret,
                 "public_key": asked.public_key,
                 "webhook_url": asked.webhook_url,
+                "app_url": asked.app_url,
             },
         )
     return Response(status_code=204)
@@ -452,6 +483,84 @@ async def handle_open(
     return json_answer(SessionAnswer(session))
 
 
+# --- the shop's admin, for a person --------------------------------------------------
+
+# Built from ts/ by `npx tsc`.
+SCRIPTS = Path(__file__).resolve().parents[3] / "static/js"
+
+
+def _admin_page(status: int, name: str, *content: Child) -> Response:
+    page = html(
+        {"lang": "en"},
+        head(
+            {},
+            meta({"charset": "utf-8"}),
+            meta(
+                {"name": "viewport", "content": "width=device-width, initial-scale=1"}
+            ),
+            title({}, f"{name} · Fake shop admin"),
+        ),
+        body({}, content),
+    )
+    return HTMLResponse(document(page).markup, status_code=status)
+
+
+async def handle_admin(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    """Our app in a frame, opened on the shop's name alone, as a real admin does: who
+    the person is only the session says, which the admin's script asks for."""
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    async with await open_connection(database_url) as conn, transaction(conn):
+        app = await _read_app(conn, at.flavour, at.app)
+        shop = await _lock_shop(conn, at)
+    if app is None or app.app_url is None or shop is None or not shop.installed:
+        return _error(409, "not_installed")
+    asked = dict(request.query_params) | {"shop": at.shop}
+    return _admin_page(
+        200,
+        shop.name,
+        h1({}, f"{shop.name}: the shop's admin"),
+        iframe(
+            {
+                "id": "app",
+                "title": "The app",
+                "width": "100%",
+                "height": "900",
+                "src": f"{app.app_url}?{urlencode(asked)}",
+                "data-open": f"/_fake/shop/{at.flavour}/{at.app}/{at.shop}/open",
+            }
+        ),
+        script({"src": "/_fake/shop/js/admin.js"}),
+    )
+
+
+async def handle_admin_product(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    async with await open_connection(database_url) as conn, transaction(conn):
+        products = await _products(conn, at)
+    for product in products:
+        if product.product == request.path_params["product"]:
+            return _admin_page(
+                200,
+                product.title,
+                h1({}, product.title),
+                p({}, f"{len(product.variants)} variants, as the shop has it."),
+                p({}, a({"href": "../../admin"}, "Back to the app")),
+            )
+    return _error(404, "unknown_product")
+
+
+def _script(name: str) -> Response:
+    return Response((SCRIPTS / name).read_bytes(), media_type="text/javascript")
+
+
 # --- webhooks ------------------------------------------------------------------------
 
 
@@ -467,7 +576,7 @@ async def _hold(
     conn: FakeConnection, at: _At, about: str, news: msgspec.Struct
 ) -> _Webhook:
     """A webhook of a change, in the change's own transaction, not sent yet."""
-    body = msgspec.json.encode(news).decode()
+    written = msgspec.json.encode(news).decode()
     seq = await one_value(
         conn,
         """
@@ -480,11 +589,11 @@ async def _hold(
             "app": at.app,
             "shop": at.shop,
             "about": about,
-            "body": body,
+            "body": written,
         },
         int,
     )
-    return _Webhook(seq=seq, shop=at.shop, about=about, body=body)
+    return _Webhook(seq=seq, shop=at.shop, about=about, body=written)
 
 
 async def _push(
@@ -500,16 +609,16 @@ async def _push(
     secret = app.client_secret
     if how == "bad_signature":
         secret += "-wrong"
-    body = webhook.body.encode()
+    raw = webhook.body.encode()
     delivered = True
     for _ in range(2 if how == "twice" else 1):
         try:
             answer = await outgoing.post(
                 app.webhook_url,
-                content=body,
+                content=raw,
                 headers={
                     "Shop-Signature": hmac.new(
-                        secret.encode(), body, hashlib.sha256
+                        secret.encode(), raw, hashlib.sha256
                     ).hexdigest(),
                     "Shop-Domain": webhook.shop,
                     "Shop-Topic": webhook.about,
@@ -1359,6 +1468,18 @@ def make_app(
             request, database_url, open_connection, clock, hang
         )
 
+    async def admin(request: Request) -> Response:
+        return await handle_admin(request, database_url, open_connection)
+
+    async def admin_product(request: Request) -> Response:
+        return await handle_admin_product(request, database_url, open_connection)
+
+    async def admin_script(request: Request) -> Response:
+        return _script("fake_shop_admin.js")
+
+    async def bridge_script(request: Request) -> Response:
+        return _script("fake_shop_bridge.js")
+
     async def script_fault(request: Request) -> Response:
         return await handle_script_fault(request, database_url, open_connection)
 
@@ -1367,10 +1488,14 @@ def make_app(
     return Starlette(
         routes=[
             Route("/_fake/shop/faults", script_fault, methods=["POST"]),
+            Route("/_fake/shop/js/admin.js", admin_script, methods=["GET"]),
+            Route("/_fake/shop/js/bridge.js", bridge_script, methods=["GET"]),
             Route(f"{app}/setup", setup, methods=["POST"]),
             Route(f"{app}/webhooks/release", release, methods=["POST"]),
             Route(f"{at}/install", install, methods=["POST"]),
             Route(f"{at}/open", open_app, methods=["POST"]),
+            Route(f"{at}/admin", admin, methods=["GET"]),
+            Route(f"{at}/admin/products/{{product}}", admin_product, methods=["GET"]),
             Route(f"{at}/uninstall", uninstall, methods=["POST"]),
             Route(f"{at}/redact", redact, methods=["POST"]),
             Route(f"{at}/customers", customers, methods=["POST"]),

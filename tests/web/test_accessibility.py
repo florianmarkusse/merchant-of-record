@@ -262,6 +262,19 @@ def pairs_of(stylesheet: str) -> list[Pair]:
             ]
         case "invoice.css":
             return [*_pairs(TEXT, "ink", "bg"), *_pairs(TEXT, "muted", "bg")]
+        case "shop.css":
+            return [
+                *_pairs(TEXT, "text", "bg", "surface", "accent-soft"),
+                *_pairs(TEXT, "text", "warn-soft", "bad-soft"),
+                *_pairs(TEXT, "muted", "bg", "surface"),
+                *_pairs(TEXT, "accent", "bg", "surface", "accent-soft", "warn-soft"),
+                *_pairs(TEXT, "on-accent", "accent"),
+                *_pairs(BOUNDARY, "edge", "bg", "surface", "warn-soft"),
+                *_pairs(BOUNDARY, "accent", "bg", "surface", "accent-soft"),
+                *_pairs(BOUNDARY, "accent", "warn-soft"),
+                *_pairs(BOUNDARY, "warn", "warn-soft"),
+                *_pairs(BOUNDARY, "bad", "bad-soft"),
+            ]
         case "staff.css":
             return [
                 *_pairs(TEXT, "text", "bg", "surface", "accent-soft"),

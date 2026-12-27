@@ -60,7 +60,10 @@ market data names (pushing carriers subscribe their webhooks at the fake), one
 fake PSP account per wiring with a default route, one fake bank account per
 currency, and the Sandbox Shop merchant with its API
 key and two products, one of them waiting for our HS code, and our app at the fake shop
-platform per way it gives tokens, in a shop linked to that merchant. Synthetic data only. Running it again changes nothing: insert, and a
+platform per way it gives tokens, in a shop linked to that merchant. Synthetic data only.
+Our app opens in that shop's admin at
+`/_fake/shop/{flavour}/sandbox-{flavour}/sandbox-shop.example/admin`, with the flavours of
+`mor.dev_vendors.shop`; its products are put there with `POST …/products`. Running it again changes nothing: insert, and a
 conflict means it was done.
 
 ## 4. The page

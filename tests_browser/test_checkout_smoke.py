@@ -6,24 +6,15 @@ made up."""
 
 import re
 import time
-from collections.abc import Iterator
-from dataclasses import dataclass
 
 import httpx2
 import playwright.sync_api
 import postgresql_kit.rows_sync
-import pytest
-from playwright.sync_api import (
-    Browser,
-    ConsoleMessage,
-    Error,
-    Page,
-    expect,
-    sync_playwright,
-)
+from playwright.sync_api import Browser, Page, expect
 
 from tests.cluster import connect_sync
 from tests_browser.conftest import DATABASE_URL, Smoke
+from tests_browser.watched import Watched, open_page
 
 
 ADDRESS = {
@@ -61,14 +52,6 @@ RELOAD_AFTER_MS = 500
 PUSHING_SERVICE = "DHL Express Worldwide"
 
 
-@pytest.fixture(scope="module")
-def browser() -> Iterator[Browser]:
-    with sync_playwright() as driver:
-        launched = driver.chromium.launch()
-        yield launched
-        launched.close()
-
-
 def _checkout(smoke: Smoke, reference: str) -> str:
     """A new checkout session of the Sandbox Shop: its page."""
     answer = httpx2.post(
@@ -81,33 +64,6 @@ def _checkout(smoke: Smoke, reference: str) -> str:
     )
     assert answer.status_code == 201, answer.text
     return str(answer.json()["url"])
-
-
-@dataclass(frozen=True)
-class Watched:
-    """A page, and what its console said against the CSP and every error
-    its scripts raised, as they come."""
-
-    page: Page
-    refused: list[str]
-
-
-def _open(browser: Browser, url: str, javascript: bool = True) -> Watched:
-    context = browser.new_context(java_script_enabled=javascript)
-    page = context.new_page()
-    refused: list[str] = []
-
-    def on_console(message: ConsoleMessage) -> None:
-        if "Refused to" in message.text or "Content Security Policy" in message.text:
-            refused.append(message.text)
-
-    def on_error(error: Error) -> None:
-        refused.append(f"error: {error}")
-
-    page.on("console", on_console)
-    page.on("pageerror", on_error)
-    page.goto(url)
-    return Watched(page, refused)
 
 
 def _quote(page: Page) -> None:
@@ -141,7 +97,7 @@ def _ends_on_the_order_page(watched: Watched) -> None:
 def test_a_card_typed_in_the_psps_fields_ends_on_the_order_page(
     smoke: Smoke, browser: Browser
 ) -> None:
-    watched = _open(browser, _checkout(smoke, "smoke-card"))
+    watched = open_page(browser, _checkout(smoke, "smoke-card"))
     _quote(watched.page)
     _pay(watched.page, "Card")
     # Only the card form: the link to the PSP's page is hidden.
@@ -154,7 +110,7 @@ def test_a_card_typed_in_the_psps_fields_ends_on_the_order_page(
 def test_a_declined_card_lets_the_buyer_pay_again(
     smoke: Smoke, browser: Browser
 ) -> None:
-    watched = _open(browser, _checkout(smoke, "smoke-declined"))
+    watched = open_page(browser, _checkout(smoke, "smoke-declined"))
     _quote(watched.page)
     _pay(watched.page, "Card")
     _type_card(watched.page, "4000000000000002")
@@ -169,7 +125,7 @@ def test_a_declined_card_lets_the_buyer_pay_again(
 def test_a_card_that_asks_for_3ds_is_paid_once_passed(
     smoke: Smoke, browser: Browser
 ) -> None:
-    watched = _open(browser, _checkout(smoke, "smoke-3ds"))
+    watched = open_page(browser, _checkout(smoke, "smoke-3ds"))
     _quote(watched.page)
     _pay(watched.page, "Card")
     _type_card(watched.page, "4000000000003220")
@@ -180,7 +136,7 @@ def test_a_card_that_asks_for_3ds_is_paid_once_passed(
 def test_without_javascript_the_buyer_pays_on_the_psps_page(
     smoke: Smoke, browser: Browser
 ) -> None:
-    watched = _open(browser, _checkout(smoke, "smoke-nojs"), javascript=False)
+    watched = open_page(browser, _checkout(smoke, "smoke-nojs"), javascript=False)
     _quote(watched.page)
     _pay(watched.page, "Card")
     watched.page.get_by_role("link", name="Continue to payment").click()
@@ -189,7 +145,7 @@ def test_without_javascript_the_buyer_pays_on_the_psps_page(
 
 
 def test_a_qr_payment_ends_on_the_order_page(smoke: Smoke, browser: Browser) -> None:
-    watched = _open(browser, _checkout(smoke, "smoke-qr"))
+    watched = open_page(browser, _checkout(smoke, "smoke-qr"))
     _quote(watched.page)
     _pay(watched.page, "QR")
     expect(watched.page.get_by_text("Scan this code")).to_be_visible()
@@ -213,7 +169,7 @@ def test_a_qr_payment_ends_on_the_order_page(smoke: Smoke, browser: Browser) -> 
 def test_the_order_page_follows_the_parcel_to_its_delivery(
     smoke: Smoke, browser: Browser
 ) -> None:
-    watched = _open(browser, _checkout(smoke, "smoke-parcel"))
+    watched = open_page(browser, _checkout(smoke, "smoke-parcel"))
     page = watched.page
     _quote(page)
     # The seed's account of this carrier pushes its events, so no poll to wait
@@ -255,7 +211,7 @@ def test_the_buyer_cancels_the_order_and_gets_the_money_back(
     smoke: Smoke, browser: Browser
 ) -> None:
     """The form's POST passes our own origin check in a real browser."""
-    watched = _open(browser, _checkout(smoke, "smoke-cancel"))
+    watched = open_page(browser, _checkout(smoke, "smoke-cancel"))
     page = watched.page
     _quote(page)
     _pay(page, "Card")
@@ -289,7 +245,7 @@ def test_a_carriers_bill_is_uploaded_and_a_difference_decided(
 ) -> None:
     """The sandbox's carrier bills the parcels of the journeys above, by its own
     prices; the staff pages take its file, and a person takes a difference as ours."""
-    watched = _open(browser, f"{smoke.self_url}/_fake/")
+    watched = open_page(browser, f"{smoke.self_url}/_fake/")
     page = watched.page
     with connect_sync(DATABASE_URL) as conn:
         carrier = postgresql_kit.rows_sync.one_value(
@@ -325,7 +281,7 @@ def test_a_carriers_bill_is_uploaded_and_a_difference_decided(
 def test_the_staff_pages_load_under_the_policy(smoke: Smoke, browser: Browser) -> None:
     """Each staff page, the quote's share bar among them, with rows from
     the journeys above."""
-    watched = _open(browser, f"{smoke.self_url}/staff/markets")
+    watched = open_page(browser, f"{smoke.self_url}/staff/markets")
     for link in (
         "/staff/markets?country=SG&goods=500.00&currency=SGD&hs=610910"
         "&origin=VN&weight=1000&length=200&width=150&height=100",

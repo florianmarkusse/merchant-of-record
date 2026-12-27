@@ -159,6 +159,12 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
 )
 
 HTTP_DELEGATES = "HTTP handler delegating to fuzzed flow, tested via web tests"
+# `tests/flow/entering_actions.py` calls the writers these forms call.
+ENTERED = (
+    "a merchant's form in its shop's admin, under the locks of `lock_entry`: what it"
+    " writes is fuzzed against its shop's deletion, and the form itself is tested in"
+    " tests/shops/test_shop_pages.py"
+)
 
 NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
     {
@@ -202,6 +208,14 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
             " code is in force, and lines already sold keep theirs"
         ),
         "web/staff_products.py::ask_prices": HTTP_DELEGATES,
+        "web/shop_pages.py::post_ask": HTTP_DELEGATES,
+        "web/shop_pages.py::post_own": ENTERED,
+        "web/shop_pages.py::post_defaults": ENTERED,
+        "web/shop_pages.py::post_maker": ENTERED,
+        "web/shop_pages.py::post_type_weight": ENTERED,
+        "web/shop_pages.py::post_prices": ENTERED,
+        "web/shop_pages.py::post_box": ENTERED,
+        "web/shop_pages.py::post_box_removal": ENTERED,
         "web/staff_products.py::set_category": (
             "one product_category_choice, numbered under the product's lock: sent"
             " twice, the second is refused, as the first changed what its form was"

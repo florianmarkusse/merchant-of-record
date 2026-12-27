@@ -13,9 +13,11 @@ from mor.shops import dev_client, shopify
 from mor.shops.port import (
     AccessRequest,
     AccessResult,
+    AdminFrame,
     PageResult,
     ProductResult,
     ProfileResult,
+    RetryHeader,
     SessionRefused,
     ShopNotice,
     SignedRequest,
@@ -104,6 +106,35 @@ def read_session(
             return dev_client.read_session(app, session_token, now)
         case ShopPlatform.SHOPIFY:
             return shopify.read_session(app, session_token, now)
+
+
+def admin_frame(app: ShopApp, shop: str) -> AdminFrame | None:
+    """For the shop that a page's address names; None if it is no shop's address. The
+    address proves nothing: only a session says which shop opened our app."""
+    match app.platform:
+        case ShopPlatform.FAKE:
+            return dev_client.admin_frame(app, shop)
+        case ShopPlatform.SHOPIFY:
+            return shopify.admin_frame(shop)
+
+
+def retry_header(app: ShopApp) -> RetryHeader:
+    match app.platform:
+        case ShopPlatform.FAKE:
+            return dev_client.RETRY
+        case ShopPlatform.SHOPIFY:
+            return shopify.RETRY
+
+
+def product_address(
+    app: ShopApp, shop_domain: ShopDomain, platform_product_id: ShopProductId
+) -> str:
+    """Where the merchant finds a product in its admin, for a link out of our frame."""
+    match app.platform:
+        case ShopPlatform.FAKE:
+            return dev_client.product_address(app, shop_domain, platform_product_id)
+        case ShopPlatform.SHOPIFY:
+            return shopify.product_address(platform_product_id)
 
 
 def sign_request(

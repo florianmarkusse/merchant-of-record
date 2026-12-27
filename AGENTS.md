@@ -113,12 +113,12 @@ this project.
   - Money: `int` minor units with a currency enum; exact rates as
     `fractions.Fraction`. Never `float` or `Decimal` for amounts.
 - Frontend: the staff pages' stylesheet is
-  `static/css/staff.css`; scripts are strict TypeScript in `ts/`, compiled
+  `static/css/staff.css`, a shop admin's `shop.css`; scripts are strict TypeScript in `ts/`, compiled
   by `tsc` into git-ignored `static/js/` (no bundler, no framework, as in
   the other projects). Run `npm install` once; the Stop hook runs `npx
   tsc` from then on. Every page works without them: a script only
   improves a form or table the server already handles.
-  The stylesheets (`staff.css`, `buyer.css`, `invoice.css`) share one scale of
+  The stylesheets (`staff.css`, `shop.css`, `buyer.css`, `invoice.css`) share one scale of
   spacing (`--space-*`) and type sizes (`--text-*`), written in each `:root`,
   since a page links one stylesheet: a change to a step is made in every file
   that has it. The invoice's text sizes are in `em`, so it has no type steps.

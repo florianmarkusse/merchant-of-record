@@ -54,6 +54,23 @@ class AccessRefused:
     detail: str
 
 
+@dataclass(frozen=True, kw_only=True)
+class AdminFrame:
+    """How a page of ours stands in a shop's admin."""
+
+    script_url: str  # the platform's own, which gives our requests their session
+    client_id_meta: str  # the `<meta>` in which that script looks for our client id
+    framed_by: tuple[str, ...]  # the origins that may frame it, each in full
+
+
+@dataclass(frozen=True)
+class RetryHeader:
+    """Beside a 401, it makes the platform's script ask again with a new session."""
+
+    name: str
+    value: str
+
+
 type AccessResult = AccessGranted | AccessRefused | CallFailure
 
 

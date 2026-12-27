@@ -53,6 +53,7 @@ from mor.shops.port import (
     AccessRefused,
     AccessRequest,
     AccessResult,
+    AdminFrame,
     CatalogPage,
     ListedProduct,
     OtherNotice,
@@ -64,6 +65,7 @@ from mor.shops.port import (
     RateLimited,
     RedactionAsked,
     RefreshRequest,
+    RetryHeader,
     SessionRefused,
     SessionRequest,
     ShopNotice,
@@ -89,6 +91,9 @@ HEADERS = WebhookHeaders(
     # `X-Shopify-Event-Id` is shared by several deliveries.
     delivery_header="X-Shopify-Webhook-Id",
 )
+RETRY = RetryHeader("X-Shopify-Retry-Invalid-Session-Request", "1")
+ADMIN = "https://admin.shopify.com"
+APP_BRIDGE = "https://cdn.shopify.com/shopifycloud/app-bridge.js"
 ASSERTION_LASTS = timedelta(minutes=4)  # five at most
 ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 CLOCKS_DIFFER = timedelta(seconds=10)  # a session lasts a minute
@@ -100,7 +105,8 @@ MOST_VARIANT_PAGES = 50  # a product has 2,048 variants at most
 PRODUCT_TOPICS = ("products/create", "products/update", "products/delete")
 CUSTOMER_TOPICS = ("customers/data_request", "customers/redact")
 
-_ORIGIN = re.compile(r"https://([a-z0-9][a-z0-9-]*\.myshopify\.com)")
+_SHOP = re.compile(r"[a-z0-9][a-z0-9-]*\.myshopify\.com")
+_ORIGIN = re.compile(rf"https://({_SHOP.pattern})")
 _LOCALE = re.compile(r"([a-z]{2})(?:-[A-Za-z]+)?")
 # Filipino has no code of two letters, and Tagalog, which it is based on, has.
 _FILIPINO = "fil"
@@ -191,6 +197,21 @@ def read_session(
     if token.claims.get("iss") != f"{shop}/admin":
         return SessionRefused("`iss` is not the shop's admin")
     return OpenedShop(ShopDomain(origin.group(1)), ShopPersonId(person))
+
+
+def admin_frame(shop: str) -> AdminFrame | None:
+    if _SHOP.fullmatch(shop) is None:
+        return None
+    return AdminFrame(
+        script_url=APP_BRIDGE,
+        client_id_meta="shopify-api-key",
+        framed_by=(f"https://{shop}", ADMIN),
+    )
+
+
+def product_address(platform_product_id: ShopProductId) -> str:
+    """App Bridge opens it in the admin around us."""
+    return f"shopify://admin/products/{platform_product_id.rpartition('/')[2]}"
 
 
 def _token_url(shop_domain: ShopDomain) -> str:

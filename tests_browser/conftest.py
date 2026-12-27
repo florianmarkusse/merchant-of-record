@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from playwright.sync_api import Browser, sync_playwright
 from postgresql_kit.administration import replace_database
 
 import tests.cluster
@@ -127,3 +128,11 @@ def smoke(
             process.terminate()
         for process in started:
             process.wait(timeout=10)
+
+
+@pytest.fixture(scope="session")
+def browser() -> Iterator[Browser]:
+    with sync_playwright() as driver:
+        launched = driver.chromium.launch()
+        yield launched
+        launched.close()

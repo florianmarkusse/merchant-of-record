@@ -28,6 +28,7 @@ from mor.web import (
     order_pages,
     order_return_form,
     sandbox,
+    shop_pages,
     shops,
     staff_bank,
     staff_carrier_cases,
@@ -99,6 +100,63 @@ def make_app(
     async def open_shop_app(request: Request) -> Response:
         return await shops.open_app(
             request, settings, open_connection, http, clock(), make_rng()
+        )
+
+    async def shop_shell(request: Request) -> Response:
+        return await shops.shell(request, settings, open_connection)
+
+    async def shop_products(request: Request) -> Response:
+        return await shop_pages.page(
+            request, "products", settings, open_connection, clock()
+        )
+
+    async def shop_defaults(request: Request) -> Response:
+        return await shop_pages.page(
+            request, "defaults", settings, open_connection, clock()
+        )
+
+    async def shop_boxes(request: Request) -> Response:
+        return await shop_pages.page(
+            request, "boxes", settings, open_connection, clock()
+        )
+
+    async def shop_one_product(request: Request) -> Response:
+        return await shop_pages.one_product(request, settings, open_connection, clock())
+
+    async def shop_set_own(request: Request) -> Response:
+        return await shop_pages.post_own(request, settings, open_connection, clock())
+
+    async def shop_ask(request: Request) -> Response:
+        return await shop_pages.post_ask(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def shop_set_defaults(request: Request) -> Response:
+        return await shop_pages.post_defaults(
+            request, settings, open_connection, clock()
+        )
+
+    async def shop_add_maker(request: Request) -> Response:
+        return await shop_pages.post_maker(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def shop_set_type_weight(request: Request) -> Response:
+        return await shop_pages.post_type_weight(
+            request, settings, open_connection, clock()
+        )
+
+    async def shop_answer_prices(request: Request) -> Response:
+        return await shop_pages.post_prices(request, settings, open_connection, clock())
+
+    async def shop_save_box(request: Request) -> Response:
+        return await shop_pages.post_box(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def shop_remove_box(request: Request) -> Response:
+        return await shop_pages.post_box_removal(
+            request, settings, open_connection, clock(), make_rng()
         )
 
     async def api_create_checkout_session(request: Request) -> Response:
@@ -475,8 +533,26 @@ def make_app(
         Route("/webhooks/psp/{account_id}", psp_webhook, methods=["POST"]),
         Route("/webhooks/carrier/{account_id}", carrier_webhook, methods=["POST"]),
         Route("/webhooks/shop/{app_id}", shop_webhook, methods=["POST"]),
-        # A merchant opens our app in its shop: the platform's session is the bearer.
+        # Our app in a shop's admin: the shell without data, then every other with the
+        # platform's session as the bearer.
+        Route("/shops/{app_id}", shop_shell, methods=["GET"]),
         Route("/shops/{app_id}/open", open_shop_app, methods=["POST"]),
+        Route("/shops/{app_id}/products", shop_products, methods=["GET"]),
+        Route(
+            "/shops/{app_id}/products/{product_id}", shop_one_product, methods=["GET"]
+        ),
+        Route(
+            "/shops/{app_id}/products/{product_id}/own", shop_set_own, methods=["POST"]
+        ),
+        Route("/shops/{app_id}/products/{product_id}/ask", shop_ask, methods=["POST"]),
+        Route("/shops/{app_id}/defaults", shop_defaults, methods=["GET"]),
+        Route("/shops/{app_id}/defaults", shop_set_defaults, methods=["POST"]),
+        Route("/shops/{app_id}/makers", shop_add_maker, methods=["POST"]),
+        Route("/shops/{app_id}/type-weights", shop_set_type_weight, methods=["POST"]),
+        Route("/shops/{app_id}/prices", shop_answer_prices, methods=["POST"]),
+        Route("/shops/{app_id}/boxes", shop_boxes, methods=["GET"]),
+        Route("/shops/{app_id}/boxes", shop_save_box, methods=["POST"]),
+        Route("/shops/{app_id}/boxes/remove", shop_remove_box, methods=["POST"]),
         # The merchant API, in every environment: each has its own keys.
         Route("/v1/checkout_sessions", api_create_checkout_session, methods=["POST"]),
         Route(

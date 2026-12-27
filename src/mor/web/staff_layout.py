@@ -4,6 +4,7 @@
 without them."""
 
 from datetime import date
+from fractions import Fraction
 from pathlib import Path
 
 from conventions_core.dates import iso_day, nato_date
@@ -120,6 +121,17 @@ def money_text(money: Money) -> str:
         whole = whole[:-3]
     groups.insert(0, whole)
     return f"{sign}{','.join(groups)}{dot}{fraction} {money.currency.value}"
+
+
+def percent_text(rate: Fraction) -> str:
+    """As text with decimals where it ends, else as a fraction of one."""
+    percent = rate * 100
+    for decimals in range(5):
+        scaled = percent * 10**decimals
+        if scaled.denominator == 1:
+            whole, rest = divmod(scaled.numerator, 10**decimals)
+            return f"{whole}.{rest:0{decimals}d}%" if decimals else f"{whole}%"
+    return str(rate)
 
 
 def day_input(day: date, name: str = "on") -> Html:
