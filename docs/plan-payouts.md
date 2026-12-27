@@ -5,16 +5,24 @@ rewritten with the step that builds each part.
 
 ## Where this stands
 
-Step 1 is built and not deployed: `mor.payouts` (`release`, `balance`),
-`mor.web.staff_payouts`, `journal_entry.order_id` with its trigger (migration `0073`, to
-apply to `mor_dev` and `mor_sandbox` once pushed). **Next: step 2**, which waits on nothing.
+Steps 1 and 2 are built and not deployed. Step 2 added `mor.payouts` (`settings`,
+`deciding`, `entries`, `run`, `review`), `mor.web.staff_payout_settings` and the migrations
+`0074` and `0075`, to apply to `mor_dev` and `mor_sandbox` once pushed. **Next: step 3**,
+which waits on nothing.
 
-What step 2 has to know:
+What step 3 has to know:
 
-- An entry of a payout is on `merchant_payable` and is no order's. The trigger
-  (`ledger_check_entry`) and `build_entry` refuse it until they also take a payout's id.
-- `merchant_balance` reads every order the merchant ever had. Once payouts take orders, the
-  released ones are summed in the query instead of read one by one, in the same statement.
+- A payout ends at `awaiting_approval`, the only `payout_state` there is: the other states
+  need a migration of their own before the one that uses them.
+- A run's month is over for good (`UNIQUE (merchant_id, month)` and its trigger), so a
+  withdrawn payout needs a rule for "the run is done again": a number beside the month, say.
+- The reversing entry gives back what was sent and leaves the reserve held: the payout's
+  orders stay released, so no later run would hold it back again. It names the payout's run,
+  as every entry on `merchant_payable` names an order or a run.
+- `payout_currency` holds the method, the minimum and the fee; the rail account and the most
+  per transfer join it. Prod has no rows: they come with its rail account.
+- Real rates are loaded by hand, and those in `docs/markets/` are older than 5 days: a
+  merchant paid in another currency than it prices in waits until someone loads new ones.
 
 It builds terms 20 to 23, 25, 38 and 39 of `merchant-contract.md`: a monthly payout of
 the orders that are safe to pay, less a reserve, through a fake rail, followed until our
@@ -27,32 +35,7 @@ Built: `design-payouts.md`. The run asks `mor.payouts.balance.merchant_balance`,
 
 ## 3. The run
 
-`merchant_payout_due` is a scheduled fact, one per merchant and month, due on the 1st at
-00:00 UTC; each run schedules the next. The run locks the merchant, then in one
-transaction:
-
-1. stops, recording why, if the merchant is not approved (KYB) or has no destination;
-2. gives back the reserve holds whose 120 days are over;
-3. finds the releasable orders and `payable`;
-4. if `payable` is negative, takes from the reserve, oldest hold first, as far as it goes;
-5. holds back the reserve: the merchant's rate times what the newly released orders add;
-6. if what is left is below the minimum, records `carried_over`: no order is released and
-   no reserve is held. After three in a row it pays anyway, less the transfer fee;
-7. otherwise writes the payout, its orders and its entry.
-
-```
-Dr merchant_payable:{merchant}            what leaves the balance
-Cr merchant_payout_in_transit:{merchant}  what we send
-Cr reserve:{merchant}                     what we hold back
-```
-
-Where the merchant prices in another currency than it is paid in, what we send goes
-through `fx_position` at the rate of §5. The balance and the reserve stay in the
-currencies of its prices, and one payout takes them all, so a debt in one is set off
-against another.
-
-`UNIQUE (merchant_id, month)` on the run and `UNIQUE (order_id)` on the released orders
-are the guards; the merchant's lock serializes a run with an approval.
+Built: `design-payouts.md` §3 to §5.
 
 ## 4. The payout and the rail
 
@@ -85,17 +68,8 @@ awaiting_approval ─▶ instructed ─▶ paid ─▶ returned
 
 ## 5. Currencies and converting
 
-**The currency a merchant is paid in is its own setting**, whatever it prices in: VND by
-local transfer or USD by SWIFT now. What a currency needs (the method, the minimum, the
-most per transfer) is a row of the rail account, so another currency is a row and a rail
-that serves it, never a branch in the code.
-
-**The rate, where the two differ**: our reference rate (the ECB's, and the
-State Bank of Vietnam's for VND) on the day of the run, stored with the payout. The
-merchant gets its price's full worth, as the cost of converting was already passed on to
-the buyer (term 39); what converting costs beyond that is ours. The provider's own rate
-would make the merchant pay its markup. A run whose rate is more than 5 days old waits, and
-staff see it.
+The currency a merchant is paid in and the reference rate are built (`design-payouts.md`
+§3, §4). What converting costs beyond that rate is ours.
 
 **Converting itself**: we owe VND, say, and hold the buyers' SGD, GBP and so on. Before
 the transfer, the payout buys exactly what the account in its currency lacks. It sells the
@@ -124,11 +98,8 @@ A person can also link a debit to a carrier (`Dr carrier_payable, Cr bank_suspen
 
 ## 7. Settings, pages and the API
 
-- **Terms per merchant**, append-only: the reserve rate (0 to 10%), set by staff.
-- **Destination per merchant**, append-only: holder, bank, account number and currency.
-  The number is encrypted (`mor.sealed`), and pages show its last four digits. Staff enter
-  it for now. A changed one is used only by payouts approved after it, and the approval
-  page says that it changed.
+- Terms and destinations are built (`design-payouts.md` §4). A changed destination is used
+  only by payouts approved after it, and the approval page says that it changed.
 - **Staff**: payouts to approve, those that failed or wait for a person, and per merchant
   the balance with every held order and why.
 - **Merchant API**: `GET /v1/balance` (held, payable, reserve) and `GET /v1/payouts`, each
@@ -166,6 +137,8 @@ Tier: heavy — a money flow with the merchant's lock.
 
 §3 and the settings of §7: terms, destinations, the reserve and its holds, the minimum,
 the payout with its orders and entry. It ends at `awaiting_approval`.
+
+Done.
 
 ### 3. The rail and its fake
 
