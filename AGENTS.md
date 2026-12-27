@@ -78,7 +78,9 @@ this project.
   form whose work the server also does when the form is sent. Payment
   provider components (card fields, wallets) need JavaScript and are
   allowed in checkout; the server still takes the outcome from the
-  provider, never from the browser. Merchant-facing JSON APIs and
+  provider, never from the browser. The merchant's pages inside a shop
+  platform's admin need JavaScript too, as only the platform's script can say
+  who is signed in (`docs/design-storefront.md` §9). Merchant-facing JSON APIs and
   webhooks come next to this, not instead of it.
 - Libraries:
   - Web: Starlette with plain handlers; the request is an argument, never

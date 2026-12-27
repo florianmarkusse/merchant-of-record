@@ -130,7 +130,9 @@ merchant sees which of these is missing:
 4. **we have classified it** (`design-shipments.md` §4);
 5. it has a `merchant_sku`, unique in the shop;
 6. the maker's name and address are known (merchant contract, term 33);
-7. it is active in the shop and in stock.
+7. it is active in the shop and in stock. A variant whose stock the shop does not
+   count is in stock. One that the shop goes on selling at zero is not: that is often a
+   pre-order, which we do not ship abroad.
 
 - Shopify has fields for origin and HS code, which many shops leave empty; Haravan's docs
   show neither where we looked. So the app has **shop-wide defaults** (origin, maker,
@@ -201,7 +203,9 @@ merchant sees which of these is missing:
   repeated webhook only costs one more read, so nothing depends on it.
 - **A stock webhook names only a variant.** One we do not know may be in a product that
   is being read at that moment, from before its stock changed. So the news is kept, and
-  the match runs from both sides (`design-messaging.md` §7).
+  the match runs from both sides (`design-messaging.md` §7). Shopify names the inventory
+  item and not the variant (`inventory_levels/update`), so a variant keeps its item's id
+  and the news is matched on that.
 - **A product the shop deleted** becomes `removed`: it loses its variants and is shown
   nowhere, and its row and the decisions on it stay. Brought back, it is the same one.
 - **A full comparison** (`catalog_run`) at connecting, then nightly (01:00 in Hanoi), and
@@ -331,6 +335,19 @@ delivery and duties included", a button, and a close button.
 - Then: the storefront's settings, go live or pause, and orders with their labels.
 - Sign-in is the platform's own signed session, so no password of ours is needed. These
   are the first merchant pages, and later the dashboard's.
+- **Each request carries that session** (Shopify's docs read 27-Dec-2026). Shopify wants
+  its App Bridge script first on every page, and its token (an ID token) lasts a
+  minute. So the page the admin opens is an empty shell without any data; a small script
+  of ours fetches each page, which the server renders, and sends each form, with a fresh
+  token as the bearer. The server checks it on every request. There is no cookie and no
+  session of ours, and a request without the token is refused, so another site cannot
+  forge one. These pages therefore need JavaScript, an exception (`AGENTS.md`).
+- **Their security policy is their own**: only they allow the platform's script, and
+  `frame-ancestors` names that shop and `https://admin.shopify.com`, never a wildcard,
+  which Shopify's review refuses. Every other page keeps `'none'`.
+- **The pages**: the products and what each still needs, the SKUs given twice on top; one
+  product with its prices per country and its own origin, weight and maker; the
+  shop's defaults; its boxes. They use a stylesheet of ours, not Shopify's components.
 - **Whose shop it is.** A shop that installs the app becomes a new merchant with KYB
   pending, under the shop's name until KYB gives the legal one. For a merchant we have
   already, staff link the shop's address to it before it installs. Never by email.
@@ -361,9 +378,19 @@ delivery and duties included", a button, and a close button.
   app again, disconnects nobody. One for a shop we do not know yet is kept and
   matched once it connects.
 - **Uninstalled**: the storefront closes and open checkouts can no longer be paid. Paid
-  orders run to their end from our own records. The platform's catalog copy is deleted
-  within its term; what an order needs is already in its snapshot. Shopify's three
-  privacy webhooks are answered from the first version.
+  orders run to their end from our own records.
+- **What we delete after that.** Shopify sends `shop/redact` 48 hours after an uninstall
+  and wants all data of the shop gone within 30 days of it, except what the law makes us
+  keep. We delete its products with their texts and variants, the bodies of its
+  webhooks, and the suggestions and texts our codes were decided from, though they are
+  labelled examples (§4). We keep orders, invoices, the ledger and the codes of SKUs that
+  were sold. The append-only tables among them get one narrow way to delete, for this
+  alone. It runs under the locks that opening the app takes, and deletes nothing if the
+  shop is connected again by then; a shop we still think connected is doubted first.
+- **The two webhooks about customers** (`customers/data_request`, `customers/redact`) may
+  carry an email address and a phone number. We hold no data of the shop's customers, so
+  one is checked, answered with 200, and kept as its topic and delivery id without its
+  body. A wrong signature on any of the three is answered with 401.
 
 ## 10. Testing
 
