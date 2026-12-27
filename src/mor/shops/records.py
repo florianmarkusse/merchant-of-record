@@ -21,6 +21,7 @@ class ShopPlatform(StrEnum):
     """Matches the `shop_platform` enum type."""
 
     FAKE = "fake"
+    SHOPIFY = "shopify"
 
 
 class TokenMode(StrEnum):
@@ -60,6 +61,7 @@ class ShopApp:
     platform: ShopPlatform
     kind: ProviderAccountKind
     name: str
+    # The platform's own. Shopify's is its admin's, as each shop has an address there.
     base_url: str
     timeout: timedelta
     token_mode: TokenMode

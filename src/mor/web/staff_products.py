@@ -245,6 +245,10 @@ def _need_text(need: Need) -> str:
             return "stock"
 
 
+def _stock_text(stock: int | None) -> str:
+    return "not counted" if stock is None else str(stock)
+
+
 def _needs_text(needs: tuple[Need, ...]) -> str:
     if not needs:
         return "Nothing: ready to sell"
@@ -861,7 +865,7 @@ def _variant_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
                 td({}, " / ".join(details.option_values) or "the only one"),
                 td({}, details.merchant_sku or ""),
                 td({"class": "num"}, money_text(details.price)),
-                td({"class": "num"}, str(details.stock)),
+                td({"class": "num"}, _stock_text(details.stock)),
                 td({"class": "num"}, "" if facts.weight_g is None else facts.weight_g),
                 td({}, facts.origin_country or ""),
                 td({}, maker),

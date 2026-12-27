@@ -2,9 +2,9 @@
 
     a webhook names a product ─────────────┐
     a comparison finds it otherwise ───────┤
-    a webhook names a variant's stock ──┬──┴▶ product_doubted ▶ shop_product_read
-        (kept while we know no such     │        (effect): the product as it is now
-        variant: shop_stock_unmatched)  │        ├─ given ─▶ written over ours
+    a webhook names an item's stock ────┬──┴▶ product_doubted ▶ shop_product_read
+        (kept while no variant we know  │        (effect): the product as it is now
+        has it: shop_stock_unmatched)   │        ├─ given ─▶ written over ours
     product_variants_added ─────────────┘        ├─ gone ──▶ taken off sale
         ▶ shop_stock_match                       ├─ refused ▶ the token is doubted,
                                                  │            and it is read again
@@ -46,15 +46,15 @@ from mor.ids import (
     ProductId,
     ShopConnectionId,
     ShopDomain,
+    ShopItemId,
     ShopProductId,
-    ShopVariantId,
     new_uuid7,
 )
 from mor.messaging.facts import (
     ProductDoubtedV1,
     ProductVariantsAddedV1,
     ShopAccessDoubtedV1,
-    ShopStockUnmatchedV1,
+    ShopStockUnmatchedV2,
 )
 from mor.messaging.store import append_fact
 from mor.sealed import SecretKeys
@@ -76,7 +76,7 @@ READER = Actor(ActorKind.SYSTEM, ActorId("shop_product_read"))
 STOCK_MATCHER = Actor(ActorKind.SYSTEM, ActorId("shop_stock_match"))
 # How a product is read into our tables: a change to it is a new version, so that the
 # next comparison finds every product otherwise and reads it anew.
-READING_VERSION = 1
+READING_VERSION = 2
 
 
 def digest_of(product: ShopProduct) -> str:
@@ -316,18 +316,18 @@ async def _record_read(
 # --- a variant's stock ---------------------------------------------------------------
 
 
-async def product_with_variant(
+async def product_with_item(
     conn: Connection,
     connection_id: ShopConnectionId,
-    platform_variant_id: ShopVariantId,
+    platform_item_id: ShopItemId,
 ) -> ProductId | None:
     found = await maybe_value(
         conn,
         """
         SELECT product_id FROM variant
-        WHERE connection_id = %(connection)s AND platform_variant_id = %(platform_id)s
+        WHERE connection_id = %(connection)s AND platform_item_id = %(item)s
         """,
-        {"connection": connection_id, "platform_id": platform_variant_id},
+        {"connection": connection_id, "item": platform_item_id},
         uuid.UUID,
     )
     return None if found is None else ProductId(found)
@@ -339,7 +339,7 @@ async def _has_kept_news(conn: Connection, product_id: ProductId) -> bool:
         """
         SELECT 1 FROM shop_stock_unmatched u
         JOIN variant v ON v.connection_id = u.connection_id
-          AND v.platform_variant_id = u.platform_variant_id
+          AND v.platform_item_id = u.platform_item_id
         WHERE v.product_id = %(product)s
         """,
         {"product": product_id},
@@ -348,20 +348,18 @@ async def _has_kept_news(conn: Connection, product_id: ProductId) -> bool:
 
 async def match_stock(
     conn: Connection,
-    fact: ShopStockUnmatchedV1 | ProductVariantsAddedV1,
+    fact: ShopStockUnmatchedV2 | ProductVariantsAddedV1,
     now: datetime,
     rng: random.Random,
 ) -> ConsumerOutcome:
-    """Consumer `shop_stock_match`. News of the stock of a variant we did not know, and
-    the variant, are each committed with the fact that runs this, so whichever commits
+    """Consumer `shop_stock_match`. News of the stock of an item we did not know, and
+    its variant, are each committed with the fact that runs this, so whichever commits
     second sees both. Locks nothing: a doubt too many costs one more read."""
     match fact:
-        case ShopStockUnmatchedV1(
-            shop_connection_id=connection_id, platform_variant_id=platform_variant_id
+        case ShopStockUnmatchedV2(
+            shop_connection_id=connection_id, platform_item_id=platform_item_id
         ):
-            product_id = await product_with_variant(
-                conn, connection_id, platform_variant_id
-            )
+            product_id = await product_with_item(conn, connection_id, platform_item_id)
             if product_id is None:
                 return Stale()  # its product, once read, runs the match
         case ProductVariantsAddedV1(product_id=product_id):

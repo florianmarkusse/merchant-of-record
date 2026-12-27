@@ -2,6 +2,7 @@
 every platform (docs/design-storefront.md §4). What is left out or no such thing
 becomes None: the variant then lacks it, and the merchant sees that. Pure."""
 
+import math
 import re
 from datetime import timedelta
 from typing import TypeIs
@@ -96,4 +97,11 @@ def retry_after(header: str | None) -> timedelta:
     """How long the platform asks us to wait, within reason."""
     if header is None or _SECONDS.fullmatch(header) is None:
         return SOONEST
-    return min(max(timedelta(seconds=int(header)), SOONEST), LATEST)
+    return wait_of(int(header))
+
+
+def wait_of(seconds: float) -> timedelta:
+    most = LATEST.total_seconds()
+    return timedelta(
+        seconds=math.ceil(min(max(seconds, SOONEST.total_seconds()), most))
+    )

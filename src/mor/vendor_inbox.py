@@ -11,6 +11,7 @@ decoding does differ per inbox, so each inbox module writes its own
 check are here.
 """
 
+import base64
 import hashlib
 import hmac
 from dataclasses import dataclass
@@ -59,6 +60,10 @@ def body_sha256(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
 
 
+def _mac(secret: str, body: bytes) -> hmac.HMAC:
+    return hmac.new(secret.encode("utf-8"), body, hashlib.sha256)
+
+
 def hmac_sha256_signed(secret: str, body: bytes, signature: str | None) -> bool:
     """Whether `signature` is the HMAC-SHA256 of the raw body under the
     account's secret, hex, as the fakes sign their webhooks. Compared in
@@ -66,5 +71,14 @@ def hmac_sha256_signed(secret: str, body: bytes, signature: str | None) -> bool:
     module whose vendor signs this way calls it."""
     if signature is None or secret == "":
         return False
-    expected = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, signature)
+    # As bytes: `compare_digest` raises on text that is not ASCII.
+    expected = _mac(secret, body).hexdigest()
+    return hmac.compare_digest(expected.encode("ascii"), signature.encode("utf-8"))
+
+
+def hmac_sha256_signed_base64(secret: str, body: bytes, signature: str | None) -> bool:
+    """The same, the signature in base64, as Shopify signs."""
+    if signature is None or secret == "":
+        return False
+    expected = base64.b64encode(_mac(secret, body).digest())
+    return hmac.compare_digest(expected, signature.encode("utf-8"))

@@ -2586,12 +2586,12 @@
     },
     "$ref": "#/$defs/ShopNoticeUnmatchedV1"
   },
-  "shop_stock_unmatched/v1": {
+  "shop_stock_unmatched/v2": {
     "$defs": {
-      "ShopStockUnmatchedV1": {
+      "ShopStockUnmatchedV2": {
         "additionalProperties": false,
         "properties": {
-          "platform_variant_id": {
+          "platform_item_id": {
             "type": "string"
           },
           "shop_connection_id": {
@@ -2601,12 +2601,12 @@
         },
         "required": [
           "shop_connection_id",
-          "platform_variant_id"
+          "platform_item_id"
         ],
-        "title": "ShopStockUnmatchedV1",
+        "title": "ShopStockUnmatchedV2",
         "type": "object"
       }
     },
-    "$ref": "#/$defs/ShopStockUnmatchedV1"
+    "$ref": "#/$defs/ShopStockUnmatchedV2"
   }
 }

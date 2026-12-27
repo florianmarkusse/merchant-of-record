@@ -7,7 +7,7 @@ from postgresql_kit.rows import fetch_all, one_value
 
 from mor.catalog.descriptions import text_of_html
 from mor.db.connect import Connection, connect
-from mor.ids import MerchantSku, ShopDomain, ShopProductId, ShopVariantId
+from mor.ids import MerchantSku, ShopDomain, ShopItemId, ShopProductId, ShopVariantId
 from tests.shops.support import SHOP, Shops, at_the_platform
 
 
@@ -17,7 +17,7 @@ class Size:
 
     platform_variant_id: ShopVariantId
     sku: MerchantSku | None
-    stock: int = 5
+    stock: int | None = 5  # None: not counted
     price_minor: int = 890_000
     hs_code: str | None = "6204.49"
 
@@ -48,7 +48,12 @@ def goods(product: str, *skus: str) -> Goods:
     return Goods(platform_product_id=ShopProductId(product), sizes=tuple(sizes))
 
 
-def with_stock(product: Goods, stock: int) -> Goods:
+def item_of(platform_variant_id: ShopVariantId) -> ShopItemId:
+    """What the shop counts its stock of, which is no variant's id."""
+    return ShopItemId(f"item-{platform_variant_id}")
+
+
+def with_stock(product: Goods, stock: int | None) -> Goods:
     """Its first variant's."""
     first = replace(product.sizes[0], stock=stock)
     return replace(product, sizes=(first, *product.sizes[1:]))
@@ -67,6 +72,7 @@ async def put(
                 "price_minor": each.price_minor,
                 "currency": "VND",
                 "weight_g": 210,
+                "item": item_of(each.platform_variant_id),
                 "stock": each.stock,
                 "origin_country": "VN",
                 "hs_code": each.hs_code,
@@ -102,7 +108,7 @@ async def delete(
 async def set_stock(
     shops: Shops,
     platform_variant_id: ShopVariantId,
-    stock: int,
+    stock: int | None,
     push: str = "once",
     shop: ShopDomain = SHOP,
 ) -> None:
@@ -126,6 +132,7 @@ class OnSale:
     description: str
     option_names: list[str]
     platform_variant_id: ShopVariantId | None
+    platform_item_id: ShopItemId | None
     position: int | None
     option_values: list[str] | None
     sku: MerchantSku | None
@@ -141,7 +148,8 @@ async def in_the_shop(conn: Connection, shop: ShopDomain) -> list[OnSale]:
         conn,
         """
         SELECT p.product AS platform_product_id, p.active, p.title, p.description,
-               p.option_names, v.variant AS platform_variant_id, v.position,
+               p.option_names, v.variant AS platform_variant_id,
+               v.item AS platform_item_id, v.position,
                v.option_values, v.sku, v.price_minor, v.currency::text AS currency,
                v.weight_g, v.stock, v.origin_country
         FROM fake_vendor.shop_fake_product p
@@ -163,7 +171,8 @@ async def as_we_hold(conn: Connection, shop: ShopDomain) -> list[OnSale]:
         conn,
         """
         SELECT s.platform_product_id, p.state = 'active' AS active, t.title,
-               t.description, p.option_names, v.platform_variant_id, v.position,
+               t.description, p.option_names, v.platform_variant_id,
+               v.platform_item_id, v.position,
                v.option_values, v.merchant_sku AS sku, v.price_minor,
                v.currency::text AS currency, v.weight_g, v.stock, v.origin_country
         FROM shop_connection c

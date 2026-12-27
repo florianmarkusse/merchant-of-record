@@ -130,7 +130,7 @@ from mor.messaging.facts import (
     ShopConnectedV1,
     ShopInboxStoredV1,
     ShopNoticeUnmatchedV1,
-    ShopStockUnmatchedV1,
+    ShopStockUnmatchedV2,
 )
 from mor.messaging.routing import (
     ConsumerName,
@@ -739,7 +739,7 @@ async def run_local(
             return await mor.shops.inbound.match_notice(conn, fact, now, rng)
         case ConsumerName.SHOP_STOCK_MATCH:
             # Locks nothing: it only doubts a product, whose reader decides.
-            if not isinstance(fact, ShopStockUnmatchedV1 | ProductVariantsAddedV1):
+            if not isinstance(fact, ShopStockUnmatchedV2 | ProductVariantsAddedV1):
                 raise WrongFact(expected="shop_stock_match", actual=fact)
             return await mor.shops.syncing.match_stock(conn, fact, now, rng)
         case ConsumerName.CATALOG_RUN_START:

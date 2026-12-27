@@ -59,7 +59,7 @@ from mor.ids import (
     ShopConnectionId,
     ShopDomain,
     ShopInboxId,
-    ShopVariantId,
+    ShopItemId,
     TrackingNumber,
 )
 from mor.psp.port import (
@@ -1310,14 +1310,14 @@ class ProductVariantsAddedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=
     product_id: ProductId
 
 
-class ShopStockUnmatchedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """A shop says that the stock changed of a variant we do not know yet."""
+class ShopStockUnmatchedV2(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """A shop says that the stock changed of an item no variant we know has."""
 
     message_type: ClassVar[MessageType] = MessageType.SHOP_STOCK_UNMATCHED
-    schema_version: ClassVar[int] = 1
+    schema_version: ClassVar[int] = 2
 
     shop_connection_id: ShopConnectionId
-    platform_variant_id: ShopVariantId
+    platform_item_id: ShopItemId
 
 
 class CatalogPageDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -1441,7 +1441,7 @@ type Fact = (
     | ShopAccessDoubtedV1
     | ProductDoubtedV1
     | ProductVariantsAddedV1
-    | ShopStockUnmatchedV1
+    | ShopStockUnmatchedV2
     | CatalogPageDueV1
     | CatalogRunDueV1
 )
@@ -1592,7 +1592,7 @@ def aggregate_of(fact: Fact) -> Aggregate:
             ShopConnectedV1(shop_connection_id=connection_id)
             | ShopAccessDueV1(shop_connection_id=connection_id)
             | ShopAccessDoubtedV1(shop_connection_id=connection_id)
-            | ShopStockUnmatchedV1(shop_connection_id=connection_id)
+            | ShopStockUnmatchedV2(shop_connection_id=connection_id)
             | CatalogRunDueV1(shop_connection_id=connection_id)
         ):
             return Aggregate(AggregateType.SHOP_CONNECTION, connection_id)
@@ -1610,7 +1610,12 @@ def decode(
 ) -> Fact | UndecodableFact[MessageType]:
     """Bytes from the outbox back into the record they were written from.
     Of each type only its newest version is still in flight."""
-    newest = 2 if message_type == MessageType.CARRIER_EVENT_RECEIVED else 1
+    newest = 1
+    if message_type in (
+        MessageType.CARRIER_EVENT_RECEIVED,
+        MessageType.SHOP_STOCK_UNMATCHED,
+    ):
+        newest = 2
     if schema_version != newest:
         return UndecodableFact(
             message_type=message_type,
@@ -1819,7 +1824,7 @@ def decode(
         case MessageType.PRODUCT_VARIANTS_ADDED:
             decoded = decode_payload(payload, ProductVariantsAddedV1)
         case MessageType.SHOP_STOCK_UNMATCHED:
-            decoded = decode_payload(payload, ShopStockUnmatchedV1)
+            decoded = decode_payload(payload, ShopStockUnmatchedV2)
         case MessageType.CATALOG_PAGE_DUE:
             decoded = decode_payload(payload, CatalogPageDueV1)
         case MessageType.CATALOG_RUN_DUE:

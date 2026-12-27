@@ -4,8 +4,8 @@
     raw bytes ─▶ store_inbox (once per delivery id) + shop_inbox_stored
     shop_inbox_decode (per app): "uninstalled" doubts the shop's connection, or is
         kept as a shop_notice_unmatched row with its fact while there is none;
-        a product, or the product of a variant whose stock changed, is doubted
-        (`mor.shops.syncing`), or the variant kept as a shop_stock_unmatched row
+        a product, or the product of an item whose stock changed, is doubted
+        (`mor.shops.syncing`), or the item kept as a shop_stock_unmatched row
     shop_notice_match (on shop_notice_unmatched, and on shop_connected): a kept notice
         doubts the connection of the shop it names
 
@@ -35,8 +35,8 @@ from mor.ids import (
     ShopDeliveryId,
     ShopDomain,
     ShopInboxId,
+    ShopItemId,
     ShopTopic,
-    ShopVariantId,
     new_uuid7,
 )
 from mor.messaging.facts import (
@@ -44,7 +44,7 @@ from mor.messaging.facts import (
     ShopConnectedV1,
     ShopInboxStoredV1,
     ShopNoticeUnmatchedV1,
-    ShopStockUnmatchedV1,
+    ShopStockUnmatchedV2,
 )
 from mor.messaging.store import append_fact
 from mor.shops import registry
@@ -57,7 +57,7 @@ from mor.shops.port import (
 )
 from mor.shops.records import ShopPlatform
 from mor.shops.store import connection_of_shop, has_unmatched_notice
-from mor.shops.syncing import doubt_product, name_product, product_with_variant
+from mor.shops.syncing import doubt_product, name_product, product_with_item
 from mor.vendor_inbox import (
     AlreadyStored,
     Stored,
@@ -165,11 +165,11 @@ async def decode_inbox(
             )
             await doubt_product(conn, product_id, DECODER, now, rng)
             return Applied()
-        case StockChanged(platform_variant_id=platform_variant_id):
+        case StockChanged(platform_item_id=platform_item_id):
             if standing is None:
                 return Stale()
             return await _doubt_stock(
-                conn, stored.inbox_id, standing.id, platform_variant_id, now, rng
+                conn, stored.inbox_id, standing.id, platform_item_id, now, rng
             )
         case Uninstalled():
             pass
@@ -207,13 +207,13 @@ async def _doubt_stock(
     conn: Connection,
     inbox_id: ShopInboxId,
     connection_id: ShopConnectionId,
-    platform_variant_id: ShopVariantId,
+    platform_item_id: ShopItemId,
     now: datetime,
     rng: random.Random,
 ) -> ConsumerOutcome:
-    """A platform names the variant alone. One we do not know may be in a product that
-    is being read at this moment, from before its stock changed: the news is kept."""
-    product_id = await product_with_variant(conn, connection_id, platform_variant_id)
+    """A platform names the item alone. One we do not know may be in a product that is
+    being read at this moment, from before its stock changed: the news is kept."""
+    product_id = await product_with_item(conn, connection_id, platform_item_id)
     if product_id is not None:
         await doubt_product(conn, product_id, DECODER, now, rng)
         return Applied()
@@ -221,15 +221,15 @@ async def _doubt_stock(
         conn,
         """
         INSERT INTO shop_stock_unmatched
-          (inbox_id, connection_id, platform_variant_id, recorded_at)
-        VALUES (%(inbox)s, %(connection)s, %(platform_id)s, %(now)s)
+          (inbox_id, connection_id, platform_item_id, recorded_at)
+        VALUES (%(inbox)s, %(connection)s, %(item)s, %(now)s)
         ON CONFLICT (inbox_id) DO NOTHING
         RETURNING inbox_id
         """,
         {
             "inbox": inbox_id,
             "connection": connection_id,
-            "platform_id": platform_variant_id,
+            "item": platform_item_id,
             "now": now,
         },
     )
@@ -237,8 +237,8 @@ async def _doubt_stock(
         return Stale()  # decoded before: its fact went out then
     await append_fact(
         conn,
-        ShopStockUnmatchedV1(
-            shop_connection_id=connection_id, platform_variant_id=platform_variant_id
+        ShopStockUnmatchedV2(
+            shop_connection_id=connection_id, platform_item_id=platform_item_id
         ),
         DECODER,
         now,

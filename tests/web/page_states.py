@@ -913,7 +913,10 @@ async def _product_pages(setup: Setup) -> list[PageState]:
             conn,
             setup.shop.merchant_id,
             replace(LINEN_DRESS, image_urls=("https://shop.example/1.jpg",)),
-            (dress_size("S"), replace(dress_size("M"), merchant_sku=None)),
+            (
+                replace(dress_size("S"), stock=None),
+                replace(dress_size("M"), merchant_sku=None),
+            ),
             ACTOR,
             now,
             setup.rng,
@@ -931,6 +934,7 @@ async def _product_pages(setup: Setup) -> list[PageState]:
         (f"{address}?{urlencode({'note': 'not classified: x'})}"),
     )
     pages.append(before)
+    assert "not counted" in before.html, "the stock of the first size"
     sent = await setup.wired.control.post(
         f"http://mor{address}/classify",
         data={"hs_code": "6204.49", "shown": shown_on(before.html)},

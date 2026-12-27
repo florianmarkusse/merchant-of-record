@@ -188,7 +188,7 @@ class _VariantRow:
     weight_g: int | None
     origin_country: CountryCode | None
     merchant_hs_code: HsCode | None
-    stock: int
+    stock: int | None
 
 
 async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product]:

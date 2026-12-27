@@ -30,7 +30,8 @@ What the merchant and its shop do, called by the seed, the tests and a person:
     POST S/products             {"product", ..., "variants", "push"?}: a new product, or
                                 the next version of one
     POST S/products/{product}/delete  {"push"?}
-    POST S/stock                {"variant", "stock", "push"?}: no new version
+    POST S/stock                {"variant", "stock", "push"?}: no new version;
+                                null: the shop counts it no more
                                 these three also while our app is not installed, which
                                 sends us nothing
     POST A/webhooks/release     send the webhooks held or failed, the newest first, so
@@ -112,7 +113,8 @@ class Variant(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=T
     price_minor: int
     currency: str
     weight_g: int | None
-    stock: int
+    item: str
+    stock: int | None
     origin_country: str | None = None
     hs_code: str | None = None
 
@@ -138,7 +140,7 @@ class DeleteBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 class StockBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     variant: str
-    stock: int
+    stock: int | None
     push: PushHow = "once"
 
 
@@ -206,8 +208,10 @@ class DeletedNews(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 class StockNews(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    variant: str
-    stock: int
+    """Names the item and not its variant, as Shopify's does."""
+
+    item: str
+    stock: int | None
 
 
 def _error(status: int, code: str) -> Response:
@@ -691,10 +695,11 @@ async def _add_variants(conn: FakeConnection, at: _At, asked: ProductBody) -> No
             """
             INSERT INTO shop_fake_variant
               (flavour, app, shop, product, variant, position, option_values, sku,
-               price_minor, currency, weight_g, stock, origin_country, hs_code)
+               price_minor, currency, weight_g, item, stock, origin_country, hs_code)
             VALUES (%(flavour)s, %(app)s, %(shop)s, %(product)s, %(variant)s,
                 %(position)s, %(option_values)s, %(sku)s, %(price_minor)s,
-                %(currency)s, %(weight_g)s, %(stock)s, %(origin_country)s, %(hs_code)s)
+                %(currency)s, %(weight_g)s, %(item)s, %(stock)s, %(origin_country)s,
+                %(hs_code)s)
             """,
             {
                 "flavour": at.flavour,
@@ -708,6 +713,7 @@ async def _add_variants(conn: FakeConnection, at: _At, asked: ProductBody) -> No
                 "price_minor": variant.price_minor,
                 "currency": variant.currency,
                 "weight_g": variant.weight_g,
+                "item": variant.item,
                 "stock": variant.stock,
                 "origin_country": variant.origin_country,
                 "hs_code": variant.hs_code,
@@ -734,13 +740,13 @@ async def handle_stock(
             shop = await _lock_shop(conn, at)
             if app is None or shop is None:
                 return _error(404, "unknown_shop")
-            changed = await has_row(
+            item = await maybe_value(
                 conn,
                 """
                 UPDATE shop_fake_variant SET stock = %(stock)s
                 WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
                   AND variant = %(variant)s
-                RETURNING variant
+                RETURNING item
                 """,
                 {
                     "stock": asked.stock,
@@ -749,12 +755,13 @@ async def handle_stock(
                     "shop": at.shop,
                     "variant": asked.variant,
                 },
+                str,
             )
-            if not changed:
+            if item is None:
                 return _error(404, "unknown_variant")
             if not shop.installed:
                 return Response(status_code=204)
-            news = StockNews(asked.variant, asked.stock)
+            news = StockNews(item, asked.stock)
             webhook = await _hold(conn, at, "inventory/update", news)
         await _push(conn, app, webhook, asked.push, outgoing)
     return Response(status_code=204)
@@ -1056,7 +1063,8 @@ class _VariantRow:
     price_minor: int
     currency: str
     weight_g: int | None
-    stock: int
+    item: str
+    stock: int | None
     origin_country: str | None
     hs_code: str | None
 
@@ -1078,7 +1086,7 @@ async def _products(conn: FakeConnection, at: _At) -> list[Product]:
         conn,
         """
         SELECT product, variant, option_values, sku, price_minor, currency, weight_g,
-               stock, origin_country, hs_code
+               item, stock, origin_country, hs_code
         FROM shop_fake_variant
         WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
         ORDER BY position, variant
@@ -1096,6 +1104,7 @@ async def _products(conn: FakeConnection, at: _At) -> list[Product]:
                 price_minor=row.price_minor,
                 currency=row.currency,
                 weight_g=row.weight_g,
+                item=row.item,
                 stock=row.stock,
                 origin_country=row.origin_country,
                 hs_code=row.hs_code,

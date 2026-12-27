@@ -47,6 +47,11 @@ OWN_CODES = ("6204.49", "610910", None)
 MOST_SIZES = 3
 
 
+def new_stock(picks: random.Random) -> int | None:
+    """None: the shop does not count it."""
+    return picks.choice((-1, 0, 1, 2, 3, None))
+
+
 def new_goods(platform_product_id: ShopProductId, picks: random.Random) -> Goods:
     """The product's next version, all of it drawn anew."""
     sizes: list[Size] = []
@@ -55,7 +60,7 @@ def new_goods(platform_product_id: ShopProductId, picks: random.Random) -> Goods
             Size(
                 platform_variant_id=ShopVariantId(f"{platform_product_id}-{name}"),
                 sku=picks.choice((*SKUS, None)),
-                stock=picks.randint(-1, 3),
+                stock=new_stock(picks),
                 price_minor=picks.choice((890_000, 1_200_000)),
                 hs_code=picks.choice(OWN_CODES),
             )

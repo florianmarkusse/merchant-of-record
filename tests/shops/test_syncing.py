@@ -139,6 +139,19 @@ def test_a_change_a_deletion_and_new_stock_are_read_after_their_webhooks(
     _run(database_url, body)
 
 
+def test_stock_that_the_shop_counts_no_more_is_told_of_too(database_url: str) -> None:
+    async def body(shops: Shops) -> None:
+        await _connect(shops, SHIRT)
+        uncounted = "SELECT count(*) FROM variant WHERE stock IS NULL"
+        for stock, how_many in ((None, 1), (4, 0)):
+            await set_stock(shops, ShopVariantId("p-1-0"), stock)
+            await work(shops)
+            assert await count_rows(shops.url, uncounted) == how_many
+            assert await is_synced(shops)
+
+    _run(database_url, body)
+
+
 def test_a_repeated_webhook_reads_again_and_changes_nothing(database_url: str) -> None:
     async def body(shops: Shops) -> None:
         await _connect(shops, SHIRT)
@@ -246,7 +259,7 @@ def test_a_shop_installed_anew_refuses_the_old_token_and_is_read_with_a_new_one(
     _run(database_url, body)
 
 
-def test_news_of_the_stock_of_an_unknown_variant_waits_for_it(
+def test_news_of_the_stock_of_an_unknown_item_waits_for_its_variant(
     database_url: str,
 ) -> None:
     async def body(shops: Shops) -> None:

@@ -39,6 +39,7 @@ SHIRT = {
             "price_minor": 890_000,
             "currency": "VND",
             "weight_g": 210,
+            "item": "i-1",
             "stock": 5,
         }
     ],

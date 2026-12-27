@@ -9,7 +9,7 @@ import httpx2
 from mor.config import Environment
 from mor.ids import ShopDomain, ShopProductId, ShopTopic
 from mor.provider_accounts import require_allowed
-from mor.shops import dev_client
+from mor.shops import dev_client, shopify
 from mor.shops.port import (
     AccessRequest,
     AccessResult,
@@ -35,6 +35,8 @@ async def ask_access(
     match app.platform:
         case ShopPlatform.FAKE:
             return await dev_client.ask_access(http, app, shop_domain, request)
+        case ShopPlatform.SHOPIFY:
+            return await shopify.ask_access(http, app, shop_domain, request)
 
 
 async def read_shop(
@@ -48,6 +50,8 @@ async def read_shop(
     match app.platform:
         case ShopPlatform.FAKE:
             return await dev_client.read_shop(http, app, shop_domain, access_token)
+        case ShopPlatform.SHOPIFY:
+            return await shopify.read_shop(http, app, shop_domain, access_token)
 
 
 async def read_product(
@@ -62,6 +66,10 @@ async def read_product(
     match app.platform:
         case ShopPlatform.FAKE:
             return await dev_client.read_product(
+                http, app, shop_domain, access_token, platform_product_id
+            )
+        case ShopPlatform.SHOPIFY:
+            return await shopify.read_product(
                 http, app, shop_domain, access_token, platform_product_id
             )
 
@@ -81,6 +89,8 @@ async def read_page(
             return await dev_client.read_page(
                 http, app, shop_domain, access_token, page
             )
+        case ShopPlatform.SHOPIFY:
+            return await shopify.read_page(http, app, shop_domain, access_token, page)
 
 
 # What a shop sends us, and what we sign: pure, no environment check.
@@ -92,6 +102,8 @@ def read_session(
     match app.platform:
         case ShopPlatform.FAKE:
             return dev_client.read_session(app, session_token, now)
+        case ShopPlatform.SHOPIFY:
+            return shopify.read_session(app, session_token, now)
 
 
 def sign_request(
@@ -100,21 +112,29 @@ def sign_request(
     match app.platform:
         case ShopPlatform.FAKE:
             return dev_client.sign_request(app, shop_domain, now, rng)
+        case ShopPlatform.SHOPIFY:
+            return shopify.sign_request(app, shop_domain, now, rng)
 
 
 def webhook_headers(app: ShopApp) -> WebhookHeaders:
     match app.platform:
         case ShopPlatform.FAKE:
             return dev_client.HEADERS
+        case ShopPlatform.SHOPIFY:
+            return shopify.HEADERS
 
 
 def verify_webhook(app: ShopApp, body: bytes, signature: str | None) -> bool:
     match app.platform:
         case ShopPlatform.FAKE:
             return dev_client.verify_webhook(app, body, signature)
+        case ShopPlatform.SHOPIFY:
+            return shopify.verify_webhook(app, body, signature)
 
 
 def read_notice(platform: ShopPlatform, topic: ShopTopic, body: bytes) -> ShopNotice:
     match platform:
         case ShopPlatform.FAKE:
             return dev_client.read_notice(topic, body)
+        case ShopPlatform.SHOPIFY:
+            return shopify.read_notice(topic, body)

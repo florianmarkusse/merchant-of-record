@@ -136,6 +136,10 @@ def test_each_thing_missing_is_the_one_need(
     assert needs_of(seller, product, variant, None) == (need,)
 
 
+def test_stock_the_shop_does_not_count_is_in_stock() -> None:
+    assert needs_of(SELLER, LINEN_DRESS, replace(SIZE_S, stock=None), None) == ()
+
+
 def test_without_a_sku_there_is_no_code_either() -> None:
     variant = replace(SIZE_S, merchant_sku=None)
     assert needs_of(SELLER, LINEN_DRESS, variant, None) == (

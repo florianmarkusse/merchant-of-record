@@ -70,7 +70,8 @@ class VariantDetails:
     weight_g: int | None  # one unit's
     origin_country: CountryCode | None
     merchant_hs_code: HsCode | None  # only a hint
-    stock: int  # below zero once the shop oversold
+    # Below zero once the shop oversold; None where it does not count it.
+    stock: int | None
 
 
 @dataclass(frozen=True)

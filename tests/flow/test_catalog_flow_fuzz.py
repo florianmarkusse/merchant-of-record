@@ -64,6 +64,7 @@ from tests.flow.catalog_actions import (
     classify,
     known_products,
     new_goods,
+    new_stock,
     product_in,
     shop_has,
     shown_now,
@@ -703,7 +704,7 @@ class CatalogFlow(RuleBasedStateMachine):
             if product is None or variant.startswith(f"{product}-"):
                 there.append(variant)
         if there:
-            variant, stock = picks.choice(there), picks.randint(-1, 3)
+            variant, stock = picks.choice(there), new_stock(picks)
             await set_stock(self.world, variant, stock, push, shop)
             self._changed(shop)
 

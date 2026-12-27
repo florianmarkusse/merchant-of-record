@@ -173,6 +173,6 @@ def needs_of(
             pass
         case ProductState.INACTIVE | ProductState.REMOVED:
             needs.append(Need.ACTIVE)
-    if variant.stock <= 0:
+    if variant.stock is not None and variant.stock <= 0:
         needs.append(Need.STOCK)
     return tuple(needs)

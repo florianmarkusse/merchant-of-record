@@ -10,7 +10,7 @@ from datetime import timedelta
 from hypothesis import given, strategies
 
 from mor.catalog.descriptions import text_of_html
-from mor.ids import ShopProductId, ShopTopic, ShopVariantId
+from mor.ids import ShopItemId, ShopProductId, ShopTopic
 from mor.shops import reading
 from mor.shops.dev_client import product_of, read_notice
 from mor.shops.port import (
@@ -125,6 +125,7 @@ VARIANT: dict[str, object] = {
     "price_minor": 890_000,
     "currency": "VND",
     "weight_g": 210,
+    "item": "i-1",
     "stock": 5,
     "origin_country": "VN",
     "hs_code": "6204.49",
@@ -165,7 +166,7 @@ def test_a_product_with_any_values_is_read_or_undecodable(
                 details = variant.details
                 assert details.price.amount_minor >= 0
                 assert details.weight_g is None or details.weight_g > 0
-                assert abs(details.stock) < 2**31
+                assert details.stock is None or abs(details.stock) < 2**31
 
 
 @given(body=strategies.one_of(strategies.binary(max_size=60), JSON.map(json.dumps)))
@@ -180,12 +181,12 @@ def test_any_webhook_is_a_notice(body: bytes | str) -> None:
         )
 
 
-def test_a_webhook_names_a_product_or_a_variant() -> None:
-    body = b'{"product": "p-1", "variant": "v-1"}'
+def test_a_webhook_names_a_product_or_an_item() -> None:
+    body = b'{"product": "p-1", "item": "i-1"}'
     changed = read_notice(ShopTopic("products/update"), body)
     assert changed == ProductChanged(ShopProductId("p-1"))
     sold = read_notice(ShopTopic("inventory/update"), body)
-    assert sold == StockChanged(ShopVariantId("v-1"))
+    assert sold == StockChanged(ShopItemId("i-1"))
 
 
 @given(header=strategies.one_of(strategies.none(), strategies.text(max_size=6)))

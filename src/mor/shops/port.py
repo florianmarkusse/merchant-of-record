@@ -15,6 +15,7 @@ from mor.ids import (
     CountryCode,
     LanguageCode,
     ShopDomain,
+    ShopItemId,
     ShopProductId,
     ShopVariantId,
 )
@@ -89,6 +90,7 @@ type ProfileResult = ShopProfile | AccessRefused | CallFailure
 @dataclass(frozen=True)
 class ShopVariant:
     platform_variant_id: ShopVariantId
+    platform_item_id: ShopItemId  # the variant's own; what news of its stock names
     details: VariantDetails
 
 
@@ -155,7 +157,9 @@ class ProductChanged:
 
 @dataclass(frozen=True)
 class StockChanged:
-    platform_variant_id: ShopVariantId
+    """How much there is, or whether it is counted."""
+
+    platform_item_id: ShopItemId
 
 
 @dataclass(frozen=True)

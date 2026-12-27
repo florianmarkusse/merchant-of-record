@@ -72,7 +72,7 @@ shop_product        id, connection_id, platform_product_id, a digest of what was
                     last (empty: the shop has none such), the run that saw it last
                     UNIQUE (connection_id, platform_product_id)
 shop_stock_unmatched
-                    news of the stock of a variant we did not know yet
+                    news of the stock of an item no variant we know has
 product             id (its shop_product's, if a shop has it), merchant_id,
                     connection_id (empty for one made by hand), state (active, inactive,
                     removed), product_type, material, options, images, and its own
@@ -80,7 +80,8 @@ product             id (its shop_product's, if a shop has it), merchant_id,
 product_text        product_id, language, title, description
 variant             id, product_id, platform_variant_id, position, option values,
                     merchant_sku, price_minor, currency, weight_g, origin_country,
-                    merchant_hs_code, stock
+                    merchant_hs_code, platform_item_id (what its stock is counted of),
+                    stock (empty: the shop does not count it)
 maker               id, merchant_id, name, address; a correction is a new row
 catalog_defaults    merchant_id, origin_country, maker_id
 product_type_weight merchant_id, product_type, weight_g
@@ -201,11 +202,11 @@ merchant sees which of these is missing:
   on the body's hash as the other inboxes are: a shop uninstalled twice may send the
   same bytes, and the second must count. Where none is documented (Haravan), a
   repeated webhook only costs one more read, so nothing depends on it.
-- **A stock webhook names only a variant.** One we do not know may be in a product that
-  is being read at that moment, from before its stock changed. So the news is kept, and
-  the match runs from both sides (`design-messaging.md` §7). Shopify names the inventory
-  item and not the variant (`inventory_levels/update`), so a variant keeps its item's id
-  and the news is matched on that.
+- **A stock webhook names only an item**, what a variant's stock is counted of, and not
+  the variant (Shopify's `inventory_levels/update`). So a variant keeps its item's id.
+  An item we do not know may be in a product that is being read at that moment, from
+  before its stock changed. So the news is kept, and the match runs from both sides
+  (`design-messaging.md` §7). Whether stock is counted at all is news of it too.
 - **A product the shop deleted** becomes `removed`: it loses its variants and is shown
   nowhere, and its row and the decisions on it stay. Brought back, it is the same one.
 - **A full comparison** (`catalog_run`) at connecting, then nightly (01:00 in Hanoi), and
@@ -458,6 +459,11 @@ deploy: the merchant then finds the order in our app.
 
 **The app is free.** Our margin is in the buyer's price, so nothing goes through
 Shopify's billing.
+
+**Not answered: a shop whose prices include tax.** Shopify's `Shop.taxesIncluded` says so,
+and we read a price as the merchant's own, without tax (`design-architecture.md` §8). Such
+a shop's merchant would be paid its home tax on top, and the buyer abroad would pay it.
+To settle before prices abroad are shown to merchants.
 
 **To read in the docs when the part starts:** the exact inventory options of Shopify's
 `orderCreate` and its webhook topics; how Haravan installs an app, lets it add a script,

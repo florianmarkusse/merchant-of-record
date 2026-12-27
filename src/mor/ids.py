@@ -168,6 +168,7 @@ ShopDeliveryId = NewType("ShopDeliveryId", str)  # one webhook, retries included
 ShopTopic = NewType("ShopTopic", str)  # what a webhook is about
 ShopProductId = NewType("ShopProductId", str)  # a product, as the platform names it
 ShopVariantId = NewType("ShopVariantId", str)
+ShopItemId = NewType("ShopItemId", str)  # what of a variant the stock is counted of
 
 # The PSP's ids for what it reports
 PspPaymentId = NewType("PspPaymentId", str)

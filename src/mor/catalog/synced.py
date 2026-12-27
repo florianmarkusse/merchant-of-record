@@ -30,6 +30,7 @@ from mor.ids import (
     MerchantSku,
     ProductId,
     ShopConnectionId,
+    ShopItemId,
     ShopVariantId,
     VariantId,
     new_uuid7,
@@ -160,11 +161,14 @@ async def write_product(
                 product_id,
                 connection_id,
                 variant.platform_variant_id,
+                variant.platform_item_id,
                 position,
                 variant.details,
             )
         else:
-            await _update_variant(conn, variant_id, position, variant.details)
+            await _update_variant(
+                conn, variant_id, variant.platform_item_id, position, variant.details
+            )
         variants.append(Variant(variant_id, variant.details))
     for variant in held:
         if variant.platform_variant_id in ids:
@@ -262,25 +266,27 @@ async def _insert_variant(
     product_id: ProductId,
     connection_id: ShopConnectionId,
     platform_variant_id: ShopVariantId,
+    platform_item_id: ShopItemId,
     position: int,
     details: VariantDetails,
 ) -> None:
     await conn.execute(
         """
         INSERT INTO variant
-          (id, product_id, connection_id, platform_variant_id, position, option_values,
-           merchant_sku, price_minor, currency, weight_g, origin_country,
-           merchant_hs_code, stock)
+          (id, product_id, connection_id, platform_variant_id, platform_item_id,
+           position, option_values, merchant_sku, price_minor, currency, weight_g,
+           origin_country, merchant_hs_code, stock)
         VALUES
-          (%(id)s, %(product)s, %(connection)s, %(platform_id)s, %(position)s,
-           %(option_values)s, %(sku)s, %(price_minor)s, %(currency)s, %(weight_g)s,
-           %(origin)s, %(merchant_hs_code)s, %(stock)s)
+          (%(id)s, %(product)s, %(connection)s, %(platform_id)s, %(item)s,
+           %(position)s, %(option_values)s, %(sku)s, %(price_minor)s, %(currency)s,
+           %(weight_g)s, %(origin)s, %(merchant_hs_code)s, %(stock)s)
         """,
         {
             "id": variant_id,
             "product": product_id,
             "connection": connection_id,
             "platform_id": platform_variant_id,
+            "item": platform_item_id,
             "position": position,
             "option_values": list(details.option_values),
             "sku": details.merchant_sku,
@@ -295,12 +301,17 @@ async def _insert_variant(
 
 
 async def _update_variant(
-    conn: Connection, variant_id: VariantId, position: int, details: VariantDetails
+    conn: Connection,
+    variant_id: VariantId,
+    platform_item_id: ShopItemId,
+    position: int,
+    details: VariantDetails,
 ) -> None:
     await conn.execute(
         """
         UPDATE variant
-        SET position = %(position)s, option_values = %(option_values)s,
+        SET platform_item_id = %(item)s, position = %(position)s,
+            option_values = %(option_values)s,
             merchant_sku = %(sku)s, price_minor = %(price_minor)s,
             currency = %(currency)s, weight_g = %(weight_g)s,
             origin_country = %(origin)s, merchant_hs_code = %(merchant_hs_code)s,
@@ -309,6 +320,7 @@ async def _update_variant(
         """,
         {
             "id": variant_id,
+            "item": platform_item_id,
             "position": position,
             "option_values": list(details.option_values),
             "sku": details.merchant_sku,

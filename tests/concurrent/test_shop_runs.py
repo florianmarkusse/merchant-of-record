@@ -69,6 +69,7 @@ from tests.flow.catalog_actions import (
     classify,
     known_products,
     new_goods,
+    new_stock,
     shop_has,
     shown_now,
 )
@@ -271,7 +272,8 @@ async def _sell_a_new_product(state: _World, shop: ShopDomain) -> None:
     await put(state.shops, goods, "once", shop)
     for _ in range(state.rng.choice(TURNS_BETWEEN)):
         await postgresql_scheduler.gate(state.run.schedule, "turn: before it sells")
-    sold = goods.sizes[0].stock - 1
+    stock = goods.sizes[0].stock
+    sold = 3 if stock is None else stock - 1  # or it is counted from now
     await set_stock(state.shops, goods.sizes[0].platform_variant_id, sold, "once", shop)
     _changed(state, shop)
 
@@ -327,7 +329,7 @@ async def _act(state: _World, action: str) -> None:
                 await set_stock(
                     state.shops,
                     rng.choice(variants),
-                    rng.randint(-1, 3),
+                    new_stock(rng),
                     rng.choice(PUSHES),
                     shop,
                 )
