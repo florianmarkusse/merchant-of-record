@@ -22,17 +22,23 @@ HEADER = b"content-security-policy"
 VENDOR_PREFIX = "/_fake/"
 
 
-def _policy(scripts: Sequence[str], frames: str, framed_by: str) -> str:
+def _policy(
+    scripts: Sequence[str],
+    frames: str,
+    framed_by: str,
+    images: Sequence[str] = (),
+    forms: Sequence[str] = (),
+) -> str:
     sources = " ".join(scripts)
     directives = (
         "default-src 'self'",
         f"script-src 'self' {sources}".rstrip(),
         f"frame-src {frames}",
         "connect-src 'self'",
-        "img-src 'self'",
+        " ".join(("img-src 'self'", *images)),
         "style-src 'self'",
         "font-src 'self'",
-        "form-action 'self'",
+        " ".join(("form-action 'self'", *forms)),
         f"frame-ancestors {framed_by}",
         "base-uri 'none'",
         "object-src 'none'",
@@ -50,6 +56,12 @@ def embedded_policy(script_url: str, framed_by: tuple[str, ...]) -> str:
     script = urlsplit(script_url)
     origin = f"{script.scheme}://{script.netloc}"
     return _policy((origin,), "'none'", " ".join(framed_by))
+
+
+def storefront_policy(checkout: str, images: tuple[str, ...]) -> str:
+    """A storefront's pages show the pictures its shop's platform keeps, and the cart's
+    form ends at checkout on our own host, which a browser holds `form-action` to."""
+    return _policy((), "'none'", "'none'", images, (checkout,))
 
 
 def with_policy(app: ASGIApp, header: str) -> ASGIApp:

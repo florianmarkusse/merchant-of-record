@@ -241,6 +241,7 @@ def wire(
             database_url=database_url,
             self_url="http://mor",
             fake_psp_origin="http://psp.mor",
+            storefront_origin="http://{slug}.shops.mor",
             secret_keys=KEYS,
         ),
         mor.web.main.Fakes(fakes, outgoing),

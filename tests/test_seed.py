@@ -54,6 +54,7 @@ def test_the_seed_is_refused_in_prod(database_url: str) -> None:
             database_url=database_url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            storefront_origin="http://{slug}.shops.mor",
             secret_keys=KEYS,
         )
         async with await connect(database_url) as conn:
@@ -72,6 +73,7 @@ def test_each_routed_carrier_gets_one_account_at_the_fake(
             database_url=database_url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            storefront_origin="http://{slug}.shops.mor",
             secret_keys=KEYS,
         )
         async with await connect(database_url) as conn, transaction(conn):
@@ -116,6 +118,7 @@ def test_the_sandbox_merchant_gets_one_key_shown_once(
             database_url=database_url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            storefront_origin="http://{slug}.shops.mor",
             secret_keys=KEYS,
         )
         async with await connect(database_url) as conn, transaction(conn):
@@ -130,6 +133,7 @@ def test_the_sandbox_merchant_gets_one_key_shown_once(
                     database_url=database_url,
                     self_url=SELF_URL,
                     fake_psp_origin="http://psp.mor",
+                    storefront_origin="http://{slug}.shops.mor",
                     secret_keys=KEYS,
                 ),
                 NOW,
@@ -155,6 +159,7 @@ def test_psp_accounts_are_seeded_once_per_wiring_with_one_default_route(
             database_url=database_url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            storefront_origin="http://{slug}.shops.mor",
             secret_keys=KEYS,
         )
         try:
@@ -204,6 +209,7 @@ def test_a_bank_account_per_currency_is_seeded_once_with_every_psp_paying_in(
             database_url=database_url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            storefront_origin="http://{slug}.shops.mor",
             secret_keys=KEYS,
         )
         try:
@@ -256,6 +262,7 @@ def test_the_psp_seed_is_refused_in_prod(database_url: str, rng: random.Random) 
                     database_url=database_url,
                     self_url=SELF_URL,
                     fake_psp_origin="http://psp.mor",
+                    storefront_origin="http://{slug}.shops.mor",
                     secret_keys=KEYS,
                 ),
                 NOW,
@@ -276,6 +283,7 @@ def test_our_app_is_seeded_once_per_way_to_get_tokens_and_opens_as_the_sandbox_s
             database_url=database_url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            storefront_origin="http://{slug}.shops.mor",
             secret_keys=KEYS,
         )
         async with wired.http, wired.control:
@@ -315,6 +323,7 @@ def test_each_payout_currency_gets_a_rail_even_one_from_before_there_were_any(
             database_url=database_url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            storefront_origin="http://{slug}.shops.mor",
             secret_keys=KEYS,
         )
         old = PayoutCurrency(

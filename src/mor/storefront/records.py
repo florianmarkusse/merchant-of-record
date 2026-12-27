@@ -37,6 +37,7 @@ class Storefront:
     state: StorefrontState
     preview_token: str = field(repr=False)
     marketplace_listed: bool
+    example: bool  # ours, with made-up products: open without its token, never live
 
 
 @dataclass(frozen=True)

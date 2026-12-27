@@ -126,7 +126,17 @@ from tests.shops.support import (
     set_taxes,
     the_connection,
     uninstall,
+    with_shops,
     work,
+)
+from tests.storefront.support import (
+    load_a_market,
+    open_shop,
+    sell_abroad,
+    set_line,
+    storefront,
+    variant_of,
+    visitor_at,
 )
 
 
@@ -1063,6 +1073,70 @@ async def _admin_pages(setup: Setup, shops: Shops) -> list[PageState]:
     pages.append(await _in_admin(shops, "boxes", "one", "200 × 150 × 50"))
     pages.append(await _in_admin(shops, "defaults", "all given", "How we read your"))
     pages.append(await _in_admin(shops, one, "all given", "809,091 VND"))
+    return pages
+
+
+STOREFRONT = "/{language}/{country}"
+
+
+async def _on_storefront(
+    shops: Shops, visitor: httpx2.AsyncClient, path: str, state: str, said: str
+) -> PageState:
+    """One of its pages for a buyer in Singapore."""
+    route = f"{STOREFRONT}{path}"
+    if path.startswith("/products/"):
+        route = f"{STOREFRONT}/products/{{product_id}}"
+    return _state(route, state, said, await visitor.get(f"/en/sg{path}"))
+
+
+async def storefront_pages(database_url: str) -> list[PageState]:
+    """A live storefront with one product, from the country to a cart with a total and
+    one that cannot be ordered; then a preview."""
+    pages: list[PageState] = []
+
+    async def body(shops: Shops) -> None:
+        dress = goods("p-1", "LIN-S", "LIN-M")
+        merchant_id = await open_shop(shops, dress)
+        await load_a_market(shops)
+        async with await connect(shops.url) as conn:
+            where = await storefront(conn, merchant_id)
+            product = (await products_of(conn, merchant_id))[0]
+            variant = await variant_of(conn, "LIN-S")
+        one = f"/products/{product_public_id(product.id)}"
+        async with visitor_at(shops, where.slug) as visitor:
+            hidden = await visitor.get(f"/preview/{where.preview_token}/en/sg")
+            pages.append(_state(STOREFRONT, "a preview", "private preview", hidden))
+            await sell_abroad(shops, merchant_id)
+            first = await visitor.get("/")
+            pages.append(_state("/", "live", "Where should we deliver", first))
+            linked = await visitor.get(one)
+            pages.append(
+                _state(
+                    "/products/{product_id}", "live", "Where should we deliver", linked
+                )
+            )
+            for path, said in (
+                ("", "Linen shirt"),
+                (one, "Put in cart"),
+                ("/cart", "Your cart is empty"),
+                ("/terms", "You buy from"),
+                ("/returns", "You can return an order"),
+                ("/contact", "About a payment"),
+            ):
+                pages.append(await _on_storefront(shops, visitor, path, "live", said))
+            await set_line(visitor, variant, 2)
+            await work(shops)
+            pages.append(
+                await _on_storefront(
+                    shops, visitor, "/cart", "a total", "Estimated total"
+                )
+            )
+            await set_line(visitor, variant, 9)
+            pages.append(
+                await _on_storefront(shops, visitor, "/cart", "too few", "Only 5 left")
+            )
+
+    await with_shops(database_url, "signed", body)
     return pages
 
 

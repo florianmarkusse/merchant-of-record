@@ -36,7 +36,7 @@ from mor.ids import ActorId, VariantId
 from mor.markets.store import market_in_force
 from mor.merchants.store import read_merchant, share_merchant
 from mor.storefront.carts import name_session
-from mor.storefront.records import LockedCart, StorefrontState
+from mor.storefront.records import Cart, LockedCart, StorefrontState
 from mor.storefront.store import storefront_by_id
 
 
@@ -94,26 +94,26 @@ type NoCheckout = NotSelling | EmptyCart | LinesRefused | TooHeavy
 
 
 @dataclass(frozen=True)
-class _Offer:
+class Offer:
     product: Product
     variant: Variant
 
 
-def _offers(catalog: SellerCatalog) -> dict[VariantId, _Offer]:
-    found: dict[VariantId, _Offer] = {}
+def offers_of(catalog: SellerCatalog) -> dict[VariantId, Offer]:
+    found: dict[VariantId, Offer] = {}
     for product in catalog.products:
         for variant in product.variants:
-            found[variant.id] = _Offer(product, variant)
+            found[variant.id] = Offer(product, variant)
     return found
 
 
-def _line_name(offer: _Offer) -> str:
+def line_name(offer: Offer) -> str:
     title = main_text(offer.product.details).title
     options = " / ".join(offer.variant.details.option_values)
     return f"{title} ({options})" if options else title
 
 
-def _sold(catalog: SellerCatalog, offer: _Offer, quantity: int) -> SoldLine:
+def _sold(catalog: SellerCatalog, offer: Offer, quantity: int) -> SoldLine:
     """For one that needs nothing: `needs_of` names each of these that is missing."""
     product, details = offer.product.details, offer.variant.details
     facts = customs_facts(catalog.facts.defaults, product, details)
@@ -131,7 +131,7 @@ def _sold(catalog: SellerCatalog, offer: _Offer, quantity: int) -> SoldLine:
     if product.material is not None:
         description = f"{description}, {product.material}"
     return SoldLine(
-        name=_line_name(offer),
+        name=line_name(offer),
         quantity=quantity,
         unit_price=price,
         category=category,
@@ -154,13 +154,11 @@ class Goods:
     goods_g: int
 
 
-def goods_of(
-    catalog: SellerCatalog, cart: LockedCart
-) -> Goods | EmptyCart | LinesRefused:
+def goods_of(catalog: SellerCatalog, cart: Cart) -> Goods | EmptyCart | LinesRefused:
     """Pure: what the cart holds as it would be sold."""
     if not cart.items:
         return EmptyCart()
-    offers = _offers(catalog)
+    offers = offers_of(catalog)
     refused: list[LineRefusal] = []
     lines: list[SoldLine] = []
     goods_g = 0

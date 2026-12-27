@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from urllib.parse import urlsplit
 
 from mor.sealed import SecretKeys, parse_secret_keys
 
@@ -15,6 +16,8 @@ class Environment(StrEnum):
     PROD = "prod"
 
 
+# Where a storefront's slug stands in the pattern of their addresses.
+SLUG_PLACE = "{slug}"
 DEFAULT_SELF_URL = "http://127.0.0.1:8741"
 
 
@@ -30,6 +33,9 @@ class Settings:
     # under another origin, so the CSP must allow it as it would a real
     # PSP's (docs/design-payments.md §4, card fields). Unused in prod.
     fake_psp_origin: str
+    # The address of a storefront, with `{slug}` for its name: a host of its own, apart
+    # from ours (docs/design-storefront.md §6).
+    storefront_origin: str
     # What the secrets in our database are encrypted with (`mor.sealed`).
     secret_keys: SecretKeys
 
@@ -42,6 +48,33 @@ def fake_origin_for(self_url: str) -> str:
     """`127.0.0.1` beside `localhost`: two origins, one server. Another
     host has no such twin, and the fake then shares our origin."""
     return self_url.replace("//127.0.0.1", "//localhost", 1)
+
+
+def storefronts_beside(self_url: str) -> str:
+    """Under `localhost`, whose names all lead a browser to this machine."""
+    port = urlsplit(self_url).port
+    return f"http://{SLUG_PLACE}.localhost" + ("" if port is None else f":{port}")
+
+
+def _storefront_origin(
+    env: Mapping[str, str], environment: Environment, self_url: str
+) -> str:
+    origin = env.get("STOREFRONT_ORIGIN")
+    if origin is None:
+        if environment == Environment.PROD:
+            raise ValueError("STOREFRONT_ORIGIN must be set in prod")
+        return storefronts_beside(self_url)
+    parts = urlsplit(origin)
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.netloc.startswith(f"{SLUG_PLACE}.")
+        or origin != f"{parts.scheme}://{parts.netloc}"
+    ):
+        raise ValueError(
+            f"STOREFRONT_ORIGIN must be like https://{SLUG_PLACE}.shops.example,"
+            f" got {origin!r}"
+        )
+    return origin
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -73,5 +106,6 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         database_url=database_url,
         self_url=self_url,
         fake_psp_origin=fake_psp_origin,
+        storefront_origin=_storefront_origin(env, environment, self_url),
         secret_keys=parse_secret_keys(raw_keys),
     )

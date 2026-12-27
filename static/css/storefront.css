@@ -1,0 +1,174 @@
+/* A merchant's storefront (src/mor/web/storefront_html.py): one template for all,
+   mobile first, light and dark. */
+
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --text: #1c2026;
+  --muted: #5c6470;
+  --line: #dde1e7;
+  --edge: #7d8590; /* a control's border: 3:1 on the surface */
+  --accent: #1d5fd1;
+  --on-accent: #ffffff;
+  --bad: #b3261e;
+  --bad-soft: #fbe5e3;
+  --soft: #e8effb;
+  --radius: 8px;
+  color-scheme: light;
+  /* one scale of spacing and type sizes, the same in every stylesheet here */
+  --space-1: 0.125rem;
+  --space-2: 0.25rem;
+  --space-3: 0.375rem;
+  --space-4: 0.5rem;
+  --space-5: 0.625rem;
+  --space-6: 0.75rem;
+  --space-7: 1rem;
+  --space-8: 1.25rem;
+  --space-9: 1.5rem;
+  --space-10: 2rem;
+  --space-11: 3rem;
+  --space-12: 4rem;
+  --text-s: 0.8rem;
+  --text-m: 0.875rem;
+  --text-l: 1rem;
+  --text-xl: 1.125rem;
+  --text-2xl: 1.25rem;
+  --text-3xl: 1.5rem;
+  --text-body: 16px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171c;
+    --surface: #1c2027;
+    --text: #e6e8eb;
+    --muted: #9aa3ae;
+    --line: #2e343d;
+    --edge: #727b87;
+    --accent: #7aa7ff;
+    --on-accent: #0b1220;
+    --bad: #ff8a80;
+    --bad-soft: #3d1c1a;
+  --soft: #1b2a45;
+    color-scheme: dark;
+  }
+}
+
+/* Every element starts with no margin: a container spaces its children with
+   `gap`, and a margin only aligns. */
+* { box-sizing: border-box; margin: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: var(--text-body)/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+header, main, footer {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-7);
+}
+
+header, header nav, footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-7);
+  align-items: baseline;
+}
+
+header { justify-content: space-between; }
+h1, h2, li, .name { overflow-wrap: anywhere; } /* a shop names itself and its goods */
+.name { font-size: var(--text-2xl); font-weight: 700; color: var(--text); text-decoration: none; }
+h1 { font-size: var(--text-3xl); }
+h2 { font-size: var(--text-xl); }
+a { color: var(--accent); }
+
+.banner {
+  background: var(--soft);
+  color: var(--text);
+  padding: var(--space-4) var(--space-7);
+  text-align: center;
+}
+
+main, section, form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+}
+
+section, .lines > li {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--space-6) var(--space-7);
+}
+
+section, form, main > p { max-width: 40rem; }
+
+.countries, .products, .lines { list-style: none; padding: 0; display: grid; gap: var(--space-7); }
+.countries, .products { grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); }
+.products li { display: grid; gap: var(--space-2); align-content: start; }
+.products a { display: grid; gap: var(--space-4); }
+
+img {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.pictures { display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
+.price { font-size: var(--text-xl); font-weight: 700; }
+.muted, .waiting, footer { color: var(--muted); font-size: var(--text-m); }
+.mark {
+  justify-self: start;
+  background: var(--soft);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: var(--space-1) var(--space-4);
+  font-size: var(--text-m);
+}
+
+.lines > li { display: flex; flex-wrap: wrap; gap: var(--space-6); align-items: end; }
+.lines strong, .lines .error { flex-basis: 100%; }
+
+label { display: grid; gap: var(--space-2); }
+label span { color: var(--muted); font-size: var(--text-m); }
+
+input, select, button {
+  font: inherit;
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  width: 100%;
+}
+
+button {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  cursor: pointer;
+}
+
+button.secondary {
+  background: var(--surface);
+  color: var(--accent);
+  border-color: var(--edge);
+}
+
+.error { color: var(--bad); font-size: var(--text-m); }
+
+.notice {
+  background: var(--bad-soft);
+  border-radius: var(--radius);
+  padding: var(--space-5) var(--space-6);
+}
+
+table { width: 100%; border-collapse: collapse; }
+td, th { padding: var(--space-3) 0; text-align: left; font-weight: normal; }
+td.amount { text-align: right; font-variant-numeric: tabular-nums; }
+.total th, .total td { font-weight: 700; border-top: 1px solid var(--line); }

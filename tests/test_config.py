@@ -16,6 +16,7 @@ def test_defaults_to_dev_and_the_local_dev_database() -> None:
         database_url="postgresql:///mor_dev",
         self_url=DEFAULT_SELF_URL,
         fake_psp_origin="http://localhost:8741",
+        storefront_origin="http://{slug}.localhost:8741",
         secret_keys=KEYS,
     )
 
@@ -27,6 +28,7 @@ def test_reads_environment_and_database_url() -> None:
             "DATABASE_URL": "postgresql:///other",
             "SELF_URL": "http://127.0.0.1:9000/",
             "SECRET_KEYS": DEV_SECRET_KEYS,
+            "STOREFRONT_ORIGIN": "https://{slug}.shops.example",
         }
     )
     assert settings == Settings(
@@ -34,6 +36,7 @@ def test_reads_environment_and_database_url() -> None:
         database_url="postgresql:///other",
         self_url="http://127.0.0.1:9000",
         fake_psp_origin="http://localhost:9000",
+        storefront_origin="https://{slug}.shops.example",
         secret_keys=KEYS,
     )
 
@@ -47,3 +50,23 @@ def test_no_secret_keys_are_refused_outside_dev(environment: str) -> None:
 def test_unknown_environment_is_refused_at_startup() -> None:
     with pytest.raises(ValueError, match="ENVIRONMENT"):
         load_settings({"ENVIRONMENT": "production"})
+
+
+def test_prod_names_where_its_storefronts_are() -> None:
+    env = {"ENVIRONMENT": "prod", "SECRET_KEYS": DEV_SECRET_KEYS}
+    with pytest.raises(ValueError, match="STOREFRONT_ORIGIN"):
+        load_settings(env)
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://shops.example",
+        "https://shops.example/{slug}",
+        "https://{slug}.shops.example/",
+        "ftp://{slug}.shops.example",
+    ],
+)
+def test_an_address_without_a_host_per_storefront_is_refused(origin: str) -> None:
+    with pytest.raises(ValueError, match="STOREFRONT_ORIGIN"):
+        load_settings({"STOREFRONT_ORIGIN": origin})

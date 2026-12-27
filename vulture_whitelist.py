@@ -77,15 +77,10 @@ _.handle_endtag
 _.handle_data
 _.attrs
 
-# The storefront without its pages: the fuzzers and tests call these, and step 6b's
-# pages will (`docs/plan-storefront.md`). Its names go from here with that step.
-_.open_cart  # storefront.carts
-_.cart_of
-_.lock_cart
-_.set_quantity
-_.preview_token  # storefront.records
-_.marketplace_listed
-_.start_checkout  # storefront.selling
+# What a merchant and staff decide of a storefront: the fuzzers and tests call these,
+# and step 6c's pages will (`docs/plan-storefront.md`). They go from here with it.
+_.marketplace_listed  # storefront.records
 _.go_live  # storefront.settings
 _.pause
 _.list_on_marketplace
+_.change_slug  # storefront.store

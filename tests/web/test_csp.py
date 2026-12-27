@@ -57,6 +57,7 @@ def test_prod_allows_no_fake_psp(database_url: str, rng: random.Random) -> None:
                 database_url=database_url,
                 self_url="http://mor",
                 fake_psp_origin="http://psp.mor",
+                storefront_origin="http://{slug}.shops.mor",
                 secret_keys=KEYS,
             ),
             None,

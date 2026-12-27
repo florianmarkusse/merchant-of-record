@@ -57,7 +57,7 @@ class Smoke:
     api_key: str
 
 
-def _run(*args: str) -> str:
+def run_command(*args: str) -> str:
     done = subprocess.run(
         ["uv", "run", *args],
         cwd=REPO,
@@ -97,9 +97,9 @@ def smoke(
 ) -> Iterator[Smoke]:
     logs = tmp_path_factory.mktemp("smoke")
     replace_database(DATABASE_URL)
-    _run("python", "-m", "mor.db.migrate")
-    _run("python", "-m", "mor.dev_vendors.migrate")
-    _run("python", "-m", "mor.markets.load", "--write")
+    run_command("python", "-m", "mor.db.migrate")
+    run_command("python", "-m", "mor.dev_vendors.migrate")
+    run_command("python", "-m", "mor.markets.load", "--write")
     # The pages' scripts and the fake PSP's, from ts/.
     subprocess.run(["npx", "tsc"], cwd=REPO, check=True)
     started: list[subprocess.Popen[bytes]] = []
@@ -119,7 +119,7 @@ def smoke(
                 )
             started.append(process)
             _wait_for(log, ready, process)
-        seeded = _run("python", "-m", "mor.seed")
+        seeded = run_command("python", "-m", "mor.seed")
         found = re.search(r"API key \(shown once\): (\S+)", seeded)
         assert found is not None, seeded
         yield Smoke(SELF_URL, found.group(1))

@@ -93,6 +93,7 @@ HEADERS = WebhookHeaders(
 )
 RETRY = RetryHeader("X-Shopify-Retry-Invalid-Session-Request", "1")
 ADMIN = "https://admin.shopify.com"
+IMAGE_ORIGIN = "https://cdn.shopify.com"  # each picture of a shop we read is there
 APP_BRIDGE = "https://cdn.shopify.com/shopifycloud/app-bridge.js"
 ASSERTION_LASTS = timedelta(minutes=4)  # five at most
 ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"

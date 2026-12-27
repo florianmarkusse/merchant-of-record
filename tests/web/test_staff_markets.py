@@ -62,6 +62,7 @@ async def _get(
             database_url=url,
             self_url="http://mor",
             fake_psp_origin="http://psp.mor",
+            storefront_origin="http://{slug}.shops.mor",
             secret_keys=KEYS,
         ),
         None,

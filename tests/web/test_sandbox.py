@@ -39,6 +39,7 @@ async def _with_seed(
             database_url=url,
             self_url=SELF_URL,
             fake_psp_origin="http://psp.mor",
+            storefront_origin="http://{slug}.shops.mor",
             secret_keys=KEYS,
         )
         async with await connect(url) as conn, transaction(conn):

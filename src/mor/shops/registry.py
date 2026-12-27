@@ -95,6 +95,12 @@ async def read_page(
             return await shopify.read_page(http, app, shop_domain, access_token, page)
 
 
+def image_origins() -> tuple[str, ...]:
+    """Where the platforms keep their shops' pictures, for the policy of our
+    storefronts. The fake shows none."""
+    return (shopify.IMAGE_ORIGIN,)
+
+
 # What a shop sends us, and what we sign: pure, no environment check.
 
 

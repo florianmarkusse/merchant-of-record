@@ -92,6 +92,21 @@ async def check_storefronts(conn: Connection) -> None:
         int,
     )
     assert unlike_its_last == 0, "a storefront without its last change"
+    not_kept = await one_value(
+        conn,
+        """
+        SELECT count(*) FROM storefront s
+        JOIN storefront_slug k ON k.slug = s.slug
+        WHERE CASE WHEN s.state IN ('live', 'paused') THEN k.live_at IS NULL
+          ELSE k.live_at IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM storefront_change c
+            WHERE c.storefront_id = s.id AND c.state = 'live'
+          ) END
+        """,
+        {},
+        int,
+    )
+    assert not_kept == 0, "a slug that was live is not kept, or one that was not is"
 
 
 async def storefronts_reached(conn: Connection) -> set[str]:

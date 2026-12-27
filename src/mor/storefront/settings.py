@@ -24,7 +24,9 @@ class Moved:
 
 @dataclass(frozen=True)
 class NotMoved:
-    reason: Literal["no_storefront", "closed", "not_approved", "not_live", "not_yet"]
+    reason: Literal[
+        "no_storefront", "closed", "not_approved", "not_live", "not_yet", "example"
+    ]
 
 
 async def go_live(
@@ -45,6 +47,8 @@ async def go_live(
             return NotMoved("closed")
         case StorefrontState.PREVIEW | StorefrontState.PAUSED:
             pass
+    if storefront.example:
+        return NotMoved("example")
     # Until a storefront's order waits for its merchant's confirmation
     # (docs/design-storefront.md §7): it would book its label at once.
     if environment == Environment.PROD:

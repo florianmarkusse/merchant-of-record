@@ -13,8 +13,14 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import override
 
+from tests.helpers import empty_tables
 from tests.payments.support import Setup, with_setup
-from tests.web.page_states import WIRING, page_states
+from tests.web.page_states import (
+    WIRING,
+    PageState,
+    page_states,
+    storefront_pages,
+)
 
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -184,13 +190,21 @@ def test_every_page_has_one_h1_ordered_headings_unique_ids_and_named_controls(
     faults: list[str] = []
     opened: set[str] = set()
 
-    async def body(setup: Setup) -> None:
-        for page in await page_states(setup):
+    def read(pages: list[PageState]) -> None:
+        for page in pages:
             opened.add(page.route)
             for fault in structure_faults(page.html):
                 faults.append(f"{page.route} ({page.state}): {fault}")
 
+    async def body(setup: Setup) -> None:
+        read(await page_states(setup))
+
+    async def at_storefront() -> None:
+        await empty_tables(database_url)
+        read(await storefront_pages(database_url))
+
     asyncio.run(with_setup(database_url, WIRING, body))
+    asyncio.run(at_storefront())
     assert faults == []
     # A new page joins tests/web/page_states.py, or NOT_PAGES if it is none.
     assert opened == _page_routes()
@@ -274,6 +288,16 @@ def pairs_of(stylesheet: str) -> list[Pair]:
                 *_pairs(BOUNDARY, "accent", "warn-soft"),
                 *_pairs(BOUNDARY, "warn", "warn-soft"),
                 *_pairs(BOUNDARY, "bad", "bad-soft"),
+            ]
+        case "storefront.css":
+            return [
+                *_pairs(TEXT, "text", "bg", "surface", "soft", "bad-soft"),
+                *_pairs(TEXT, "muted", "bg", "surface"),
+                *_pairs(TEXT, "accent", "bg", "surface"),
+                *_pairs(TEXT, "bad", "surface"),
+                *_pairs(TEXT, "on-accent", "accent"),
+                *_pairs(BOUNDARY, "edge", "bg", "surface"),
+                *_pairs(BOUNDARY, "accent", "bg", "surface"),
             ]
         case "staff.css":
             return [

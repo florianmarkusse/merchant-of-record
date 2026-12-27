@@ -113,7 +113,9 @@ catalog_run         one full comparison of a shop: number, state, who asked, sta
                     ended, counts; one running per connection
 storefront          id, merchant_id UNIQUE, slug UNIQUE, state, the preview link's token,
                     marketplace_listed (whether its sellable catalog may also appear on
-                    our shared marketplace; default off), its look
+                    our shared marketplace; default off), example (ours, below)
+storefront_slug     slug UNIQUE, storefront_id, live_at: the one in force, and each it
+                    was live under
 storefront_change   storefront_id, number, state, who and when; append-only
 merchant_box_set    merchant_id, number: the boxes whole, the newest in force
 merchant_box        box_set_id, position, name, outside size, own weight, most goods
@@ -278,9 +280,10 @@ merchant types in as little as possible.
   only staff do, so nobody is approved and then takes a brand's name.
 - **Logo and accent colour** (checked for contrast) come from the shop where its platform
   gives them, never as an upload to us or an address to paste. Without a logo the name
-  stands there as text. Shopify has both in its Storefront API (`Shop.brand`, docs read
-  27-Dec-2026), which needs one permission more than §12 names, and in its Admin API only
-  in the unstable version.
+  stands there as text, as it does everywhere until `plan-storefront.md` 6d. Shopify has
+  both in its Storefront API (`Shop.brand`, docs read 27-Dec-2026), which needs
+  `unauthenticated_read_product_listings`. We ask for it, as merchants approve three read
+  permissions as it is, and before the app is listed, so that nobody has to approve twice.
 
 Pages: home with the collection, product with its variants, cart, and the terms, returns
 and contact pages. The cart's button makes a checkout session **through the same
@@ -302,29 +305,39 @@ function as the API**, and the buyer goes on at the existing checkout.
   estimates. A merchant whose KYB is not approved (pending or suspended) has 100, as anyone who installs the app
   becomes a merchant. Over the limit the cart says shipping is worked out at checkout, which has
   no such limit, so no buyer is stopped.
-- **Address.** `{slug}.bordertabby.com`, the domain being configuration, with one
+- **Address.** `{slug}.bordertabby.com`, the pattern being configuration
+  (`STOREFRONT_ORIGIN`; `{slug}.localhost` on a laptop), with one
   wildcard certificate. The slug is made from the merchant's name as it installs our app
   (`Linen House`: `linen-house`), or from its shop's address where the name has no Latin
   letters, with a number where it is taken. Until we approve the merchant only the
   preview is there, and staff may change the slug as they approve, so nobody takes
-  another brand's name. One that was ever live is never given to another merchant. A
+  another brand's name. One that was ever live leads to the one in force and is never given to
+  another merchant; one that never was is free again once changed. A
   merchant's own domain comes later: the host is looked up in a table from the start.
-  Staff and merchant pages live on another host, and no cookie is ever set for the
-  parent domain, as every storefront shares it.
+  A storefront's host serves its pages and our static files alone, and our own host none
+  of them (`mor.web.hosts`). No cookie is ever set for the
+  parent domain, as every storefront shares it. A browser takes them all for one site, so
+  `SameSite` does not keep them apart: each form's origin is checked.
+- **The policy** of these pages names the platform's image servers, and our own host in
+  `form-action`, as the cart's form is redirected to checkout there.
 - **Checkout stays on one host of ours in v1**: wallets register each domain with the PSP.
 - **Search engines.** Every storefront page is `noindex` by default, so it never competes
   with the merchant's own shop. Being found abroad, with `hreflang` between the two
   shops, is a later setting the merchant turns on.
 - **Languages.** English first. Product text has a language on its row, our own words are
   a typed table per language, and paths begin with the language and the country the buyer
-  picked (`/en/sg/…`) from day one, where a link with `?country=SG` leads too. So looking
+  picked (`/en/sg/…`) from day one, where a link with `?country=SG` leads too. Without
+  one the first page asks where the buyer is, and we do not guess it. So looking
   around needs no cookie.
   Adding a language then changes no address and no table.
 - **Preview.** Before approval the merchant sees its storefront through a private link,
   with its real products and no way to pay. It shows every active product and marks those
-  that buyers would not see yet, or a new merchant's would be empty.
+  that buyers would not see yet, or a new merchant's would be empty. The link's token is
+  in each path (`/preview/{token}/…`), so it needs no cookie, and no other site is told
+  the address. Its cart shows the estimate, and has no button to check out.
 - **Our example storefront** is a merchant of our own with made-up products, in `preview`
-  with an open link. Each page says that it is an example, and it takes no payment.
+  with an open link. Each page says that it is an example, it takes no payment and never
+  goes live. The seed makes it outside prod; prod's comes with the deploy slice.
 - **Going live** is the merchant's own step, once it is approved. Prod refuses it until
   orders wait for the merchant's confirmation (§7).
 - **Paused** starts no new checkout; one that is open can still be paid until it expires.
@@ -338,7 +351,8 @@ function as the API**, and the buyer goes on at the existing checkout.
   our stored stock. Its prices then hold as those of an API session do.
 - **A cart ends** 30 days after its last change, and starts empty once its newest session
   is paid. Its lines name variants without a foreign key: one that the shop took away
-  must not wait for a cart. A page only reads; what costs an ask starts from a form.
+  must not wait for a cart. A page only reads; what costs an ask starts from a form:
+  putting something in the cart, or a button where the total is not held.
 - **Open to a shared marketplace.** Because every merchant's synced products, variants,
   pricing and sellability live in the same tables keyed by `merchant_id`, and checkout
   already runs on one central host, a merchant can later opt into listing its sellable

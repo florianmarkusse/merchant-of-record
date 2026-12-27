@@ -20,6 +20,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Lifespan
 
 import mor.psp.registry
+import mor.shops.registry
 from mor.config import Environment, Settings
 from mor.web import (
     api,
@@ -46,9 +47,11 @@ from mor.web import (
     staff_settlement,
     staff_shipment,
     staff_shipments,
+    storefront,
     webhooks,
 )
 from mor.web.api_wire import ApproveIn, RejectIn
+from mor.web.hosts import by_host
 from mor.web.staff_layout import STATIC_DIR
 
 
@@ -576,6 +579,83 @@ def make_app(
             request, url, open_connection, clock(), make_rng()
         )
 
+    async def storefront_pick_country(request: Request) -> Response:
+        return await storefront.pick_country(
+            request, settings, open_connection, clock()
+        )
+
+    async def storefront_home(request: Request) -> Response:
+        return await storefront.home(request, settings, open_connection, clock())
+
+    async def storefront_product(request: Request) -> Response:
+        return await storefront.one_product(request, settings, open_connection, clock())
+
+    async def storefront_cart(request: Request) -> Response:
+        return await storefront.show_cart(request, settings, open_connection, clock())
+
+    async def storefront_set_line(request: Request) -> Response:
+        return await storefront.post_line(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def storefront_total(request: Request) -> Response:
+        return await storefront.post_total(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def storefront_checkout(request: Request) -> Response:
+        return await storefront.post_checkout(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def storefront_terms(request: Request) -> Response:
+        return await storefront.info(
+            request, "terms", settings, open_connection, clock()
+        )
+
+    async def storefront_returns(request: Request) -> Response:
+        return await storefront.info(
+            request, "returns", settings, open_connection, clock()
+        )
+
+    async def storefront_contact(request: Request) -> Response:
+        return await storefront.info(
+            request, "contact", settings, open_connection, clock()
+        )
+
+    # A storefront's host has these pages alone, plain and under a preview's link.
+    storefront_pages: list[BaseRoute] = [
+        Route("/", storefront_pick_country, methods=["GET"]),
+        Route("/products/{product_id}", storefront_pick_country, methods=["GET"]),
+        Route("/{language}/{country}", storefront_home, methods=["GET"]),
+        Route(
+            "/{language}/{country}/products/{product_id}",
+            storefront_product,
+            methods=["GET"],
+        ),
+        Route("/{language}/{country}/cart", storefront_cart, methods=["GET"]),
+        Route(
+            "/{language}/{country}/cart/lines", storefront_set_line, methods=["POST"]
+        ),
+        Route("/{language}/{country}/cart/total", storefront_total, methods=["POST"]),
+        Route(
+            "/{language}/{country}/cart/checkout", storefront_checkout, methods=["POST"]
+        ),
+        Route("/{language}/{country}/terms", storefront_terms, methods=["GET"]),
+        Route("/{language}/{country}/returns", storefront_returns, methods=["GET"]),
+        Route("/{language}/{country}/contact", storefront_contact, methods=["GET"]),
+    ]
+    static = Mount(
+        "/static", StaticFiles(directory=STATIC_DIR, check_dir=False), name="static"
+    )
+    storefronts = Starlette(
+        routes=[
+            static,
+            Mount("/preview/{token}", routes=storefront_pages),
+            *storefront_pages,
+        ]
+    )
+
     routes: list[BaseRoute] = [
         Route("/webhooks/psp/{account_id}", psp_webhook, methods=["POST"]),
         Route("/webhooks/carrier/{account_id}", carrier_webhook, methods=["POST"]),
@@ -650,11 +730,7 @@ def make_app(
         Route("/o/{token}/credit-notes/{number}.pdf", credit_note_pdf, methods=["GET"]),
         Route("/o/{token}/credit-notes/{number}", credit_note_page, methods=["GET"]),
         # Stylesheets and compiled scripts (static/js/ comes from ts/).
-        Mount(
-            "/static",
-            StaticFiles(directory=STATIC_DIR, check_dir=False),
-            name="static",
-        ),
+        static,
     ]
     # Staff pages: outside prod only until staff sign-in exists
     # (design-quote.md §5b); then mounted in prod behind it.
@@ -941,7 +1017,13 @@ def make_app(
         )
         routes.extend(fakes.app.routes)
     header = csp.policy(mor.psp.registry.browser_origins(settings))
-    return csp.with_policy(
-        Starlette(routes=routes, lifespan=lifespan),
-        header=header,
+    return by_host(
+        settings,
+        csp.with_policy(Starlette(routes=routes, lifespan=lifespan), header=header),
+        csp.with_policy(
+            storefronts,
+            header=csp.storefront_policy(
+                settings.self_url, mor.shops.registry.image_origins()
+            ),
+        ),
     )

@@ -13,6 +13,7 @@ RESERVED = frozenset(
         "api",
         "app",
         "checkout",
+        "example",
         "help",
         "mail",
         "marketplace",

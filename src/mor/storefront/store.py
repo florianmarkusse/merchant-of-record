@@ -26,7 +26,7 @@ from mor.storefront.records import Storefront, StorefrontState
 from mor.storefront.slugs import numbered, slug_from
 
 
-_COLUMNS = "id, merchant_id, slug, state, preview_token, marketplace_listed"
+_COLUMNS = "id, merchant_id, slug, state, preview_token, marketplace_listed, example"
 
 
 async def storefront_of(conn: Connection, merchant_id: MerchantId) -> Storefront | None:
@@ -48,6 +48,72 @@ async def storefront_by_id(conn: Connection, storefront_id: StorefrontId) -> Sto
     )
     assert found is not None, "a foreign key names it, and none is ever removed"
     return found
+
+
+async def storefront_at(conn: Connection, slug: StorefrontSlug) -> Storefront | None:
+    """The one with this address, now or before: the caller compares its slug."""
+    return await fetch_one(
+        conn,
+        f"""
+        SELECT {_COLUMNS} FROM storefront
+        WHERE id = (SELECT k.storefront_id FROM storefront_slug k
+                    WHERE k.slug = %(slug)s)
+        """,
+        {"slug": slug},
+        Storefront,
+    )
+
+
+async def _claim(
+    conn: Connection, slug: StorefrontSlug, storefront_id: StorefrontId
+) -> bool:
+    """False: another storefront has it, or was live under it."""
+    return await has_row(
+        conn,
+        """
+        INSERT INTO storefront_slug (slug, storefront_id)
+        VALUES (%(slug)s, %(storefront)s)
+        ON CONFLICT (slug) DO UPDATE SET slug = EXCLUDED.slug
+          WHERE storefront_slug.storefront_id = EXCLUDED.storefront_id
+        RETURNING slug
+        """,
+        {"slug": slug, "storefront": storefront_id},
+    )
+
+
+async def change_slug(
+    conn: Connection, storefront: Storefront, slug: StorefrontSlug, now: datetime
+) -> bool:
+    """Its address from now, under the merchant's lock, which `storefront` was read
+    under. The one before leads to it if it ever was live, and else is free again.
+    False: the address is another's."""
+    if slug == storefront.slug:
+        return True
+    if not await _claim(conn, slug, storefront.id):
+        return False
+    await conn.execute(
+        "UPDATE storefront SET slug = %(slug)s WHERE id = %(id)s",
+        {"slug": slug, "id": storefront.id},
+    )
+    match storefront.state:
+        case StorefrontState.LIVE | StorefrontState.PAUSED:  # buyers can look at both
+            await _keep_slug(conn, slug, now)
+        case StorefrontState.PREVIEW | StorefrontState.CLOSED:
+            pass
+    await conn.execute(
+        "DELETE FROM storefront_slug WHERE slug = %(slug)s AND live_at IS NULL",
+        {"slug": storefront.slug},
+    )
+    return True
+
+
+async def _keep_slug(conn: Connection, slug: StorefrontSlug, now: datetime) -> None:
+    """Buyers find it there: no other merchant ever gets it."""
+    await conn.execute(
+        "UPDATE storefront_slug SET live_at = %(now)s"
+        " WHERE slug = %(slug)s AND live_at IS NULL",
+        {"now": now, "slug": slug},
+    )
 
 
 async def _record_change(
@@ -95,6 +161,8 @@ async def move(
         "UPDATE storefront SET state = %(state)s WHERE id = %(id)s",
         {"state": state, "id": storefront.id},
     )
+    if state == StorefrontState.LIVE:
+        await _keep_slug(conn, storefront.slug, now)
     await _record_change(conn, storefront.id, state, actor, now)
 
 
@@ -102,37 +170,52 @@ async def _insert(
     conn: Connection,
     merchant_id: MerchantId,
     slug: StorefrontSlug,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
-) -> StorefrontId:
-    """Under the first of the slug's numbers that nobody has."""
+    *,
+    example: bool,
+) -> None:
+    """In preview, under the first of the slug's numbers that nobody has."""
     storefront_id = StorefrontId(new_uuid7(now, rng))
     token = base64.urlsafe_b64encode(rng.randbytes(32)).decode().rstrip("=")
     number = 1
-    while True:
-        made = await has_row(
-            conn,
-            """
-            INSERT INTO storefront
-              (id, merchant_id, slug, state, preview_token, marketplace_listed,
-               created_at)
-            VALUES (%(id)s, %(merchant)s, %(slug)s, %(state)s, %(token)s, false,
-                    %(now)s)
-            ON CONFLICT (slug) DO NOTHING
-            RETURNING id
-            """,
-            {
-                "id": storefront_id,
-                "merchant": merchant_id,
-                "slug": numbered(slug, number),
-                "state": StorefrontState.PREVIEW,
-                "token": token,
-                "now": now,
-            },
-        )
-        if made:
-            return storefront_id
+    while not await _claim(conn, numbered(slug, number), storefront_id):
         number += 1
+    await conn.execute(
+        """
+        INSERT INTO storefront
+          (id, merchant_id, slug, state, preview_token, marketplace_listed, example,
+           created_at)
+        VALUES (%(id)s, %(merchant)s, %(slug)s, %(state)s, %(token)s, false,
+                %(example)s, %(now)s)
+        """,
+        {
+            "id": storefront_id,
+            "merchant": merchant_id,
+            "slug": numbered(slug, number),
+            "state": StorefrontState.PREVIEW,
+            "token": token,
+            "example": example,
+            "now": now,
+        },
+    )
+    await _record_change(conn, storefront_id, StorefrontState.PREVIEW, actor, now)
+
+
+async def make_example(
+    conn: Connection,
+    merchant_id: MerchantId,
+    slug: StorefrontSlug,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """The storefront of a merchant of our own with made-up products, if it has none."""
+    known = await lock_merchant(conn, merchant_id)
+    assert known, "the caller made or read it"
+    if await storefront_of(conn, merchant_id) is None:
+        await _insert(conn, merchant_id, slug, actor, now, rng, example=True)
 
 
 async def shop_came(
@@ -153,8 +236,7 @@ async def shop_came(
         seller = await read_merchant(conn, merchant_id)
         assert seller is not None
         slug = slug_from(seller.display_name, shop_domain)
-        storefront_id = await _insert(conn, merchant_id, slug, now, rng)
-        await _record_change(conn, storefront_id, StorefrontState.PREVIEW, actor, now)
+        await _insert(conn, merchant_id, slug, actor, now, rng, example=False)
     elif storefront.state == StorefrontState.CLOSED:
         await move(conn, storefront, StorefrontState.PREVIEW, actor, now)
 

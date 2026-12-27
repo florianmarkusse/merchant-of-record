@@ -116,6 +116,7 @@ def test_a_running_worker_wakes_for_a_new_probe_without_its_fallback_poll(
                     database_url=database_url,
                     self_url="http://mor",
                     fake_psp_origin="http://psp.mor",
+                    storefront_origin="http://{slug}.shops.mor",
                     secret_keys=KEYS,
                 ),
                 timedelta(days=1),

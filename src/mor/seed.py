@@ -109,6 +109,7 @@ from mor.ids import (
     ShopClientId,
     ShopDomain,
     ShopSigningKeyId,
+    StorefrontSlug,
 )
 from mor.markets.store import latest_load, read_market
 from mor.merchants.classifications import classifications_in_force, classify
@@ -148,6 +149,8 @@ from mor.shops.apps import NewApp, app_named, create_app, read_app
 from mor.shops.records import ShopApp, ShopPlatform, SigningKey, TokenMode
 from mor.shops.signing_keys import new_signing_key, public_pem
 from mor.shops.store import link_shop, linked_merchant
+from mor.storefront.addresses import storefront_origin
+from mor.storefront.store import make_example
 
 
 SEEDER = Actor(ActorKind.SYSTEM, ActorId("seed"))
@@ -743,6 +746,8 @@ async def _main() -> int:
         assert not isinstance(carriers, SeedInProd)
         key = await seed_merchant(conn, settings, now, rng)
         assert not isinstance(key, SeedInProd)
+        example = await seed_example(conn, settings, now, rng)
+        assert not isinstance(example, SeedInProd)
         shop_apps = await seed_shop_apps(conn, settings, now, rng)
         assert not isinstance(shop_apps, SeedInProd)
         psps = await seed_psp_accounts(conn, settings, now, rng)
@@ -780,6 +785,8 @@ async def _main() -> int:
     print(f"{len(banks)} fake bank accounts, one per currency")
     print(f"{len(rails)} fake payout rails, one per currency we pay in")
     print(f"{len(shop_apps)} fake shop apps, each installed in {SANDBOX_SHOP}")
+    example_url = storefront_origin(settings, StorefrontSlug("example"))
+    print(f"our example storefront: {example_url}")
     if key is not None:
         print(f"Sandbox Shop API key (shown once): {key.text}")
     return 0
@@ -898,6 +905,45 @@ async def _seed_catalog(
         conn, merchant_id, DRESS, tuple(sizes), SEEDER, now, rng
     )
     await suggest_merchant_code(conn, dress, now, rng)
+
+
+EXAMPLE_MERCHANT = ("Example Store of ours", "Example Store")
+
+
+async def seed_example(
+    conn: Connection, settings: Settings, now: datetime, rng: random.Random
+) -> None | SeedInProd:
+    """Our example storefront: a merchant of our own with the made-up products, which
+    anyone may look at and nobody buys from (docs/design-storefront.md §6). Never
+    commits."""
+    if settings.environment == Environment.PROD:
+        return SeedInProd()
+    legal_name, display_name = EXAMPLE_MERCHANT
+    for seller in await merchants(conn):
+        if seller.legal_name == legal_name:
+            return None
+    created = await create_merchant(
+        conn,
+        legal_name,
+        display_name,
+        CountryCode("VN"),
+        DEFAULT_DAILY_VENDOR_ASKS,
+        SEEDER,
+        now,
+        rng,
+    )
+    await set_ship_from(conn, created.id, SANDBOX_SHIP_FROM, SEEDER, now, rng)
+    await _seed_catalog(conn, created.id, now, rng)
+    entry = await lock_entry_by_hand(conn, created.id)
+    await set_boxes(conn, entry, SANDBOX_BOXES, SEEDER, now, rng)
+    codes = [(MerchantSku("SANDBOX-TEE"), HsCode("610910"))]
+    for size in DRESS_SIZES:
+        codes.append((MerchantSku(f"SANDBOX-DRESS-{size}"), HsCode("620449")))
+    for sku, hs_code in codes:
+        await classify(conn, created.id, sku, hs_code, SEEDER, now, rng)
+    slug = StorefrontSlug("example")
+    await make_example(conn, created.id, slug, SEEDER, now, rng)
+    return None
 
 
 async def seed_merchant(

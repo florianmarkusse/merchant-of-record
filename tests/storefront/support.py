@@ -2,26 +2,37 @@
 fake platform (docs/design-storefront.md §6). Every shop and person is made up."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+import httpx2
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_row, one_value
 
 from mor.catalog.entering import lock_entry_by_hand
 from mor.checkout.records import CheckoutSession
 from mor.db.connect import Connection, connect
-from mor.ids import CartId, HsCode, MerchantId, MerchantSku, VariantId
+from mor.ids import (
+    CartId,
+    HsCode,
+    MerchantId,
+    MerchantSku,
+    StorefrontSlug,
+    VariantId,
+)
+from mor.markets.store import load_market
 from mor.storefront.carts import lock_cart, open_cart, set_quantity
 from mor.storefront.records import Storefront
 from mor.storefront.selling import NoCheckout, start_checkout
 from mor.storefront.settings import Moved, go_live
 from mor.storefront.store import storefront_of
-from tests.flow.catalog_actions import classify, known_products, shown_now
+from tests.flow.catalog_actions import STAFF, classify, known_products, shown_now
 from tests.flow.entering_actions import MERCHANT
 from tests.flow.forgetting_checks import enter
 from tests.flow.storefront_actions import CART_URL, open_for_business
 from tests.helpers import ENV
+from tests.quote.fixtures import quote_market
 from tests.shops.catalog import Goods, put
 from tests.shops.support import (
     Shops,
@@ -49,6 +60,13 @@ async def open_shop(shops: Shops, *products: Goods) -> MerchantId:
     assert answer.status_code == 200, answer.text
     await work(shops)
     return (await the_connection(shops)).merchant_id
+
+
+async def load_a_market(shops: Shops) -> None:
+    async with await connect(shops.url) as conn, transaction(conn):
+        await load_market(
+            conn, quote_market(), "test", STAFF, shops.clock[0], shops.rng
+        )
 
 
 async def sell_abroad(shops: Shops, merchant_id: MerchantId) -> None:
@@ -136,3 +154,33 @@ async def count(conn: Connection, table: str) -> int:
             return await one_value(conn, "SELECT count(*) FROM cart_line", {}, int)
         case _:
             raise AssertionError(table)
+
+
+def host_of(slug: StorefrontSlug) -> str:
+    return f"http://{slug}.shops.mor"
+
+
+@asynccontextmanager
+async def visitor_at(
+    shops: Shops, slug: StorefrontSlug
+) -> AsyncGenerator[httpx2.AsyncClient]:
+    """A buyer's browser at a storefront: it keeps its cookies, and its forms name where
+    they were sent from."""
+    host = host_of(slug)
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=shops.wired.app),
+        base_url=host,
+        headers={"origin": host},
+    ) as visitor:
+        yield visitor
+
+
+async def set_line(
+    visitor: httpx2.AsyncClient, variant_id: VariantId, quantity: int, base: str = ""
+) -> httpx2.Response:
+    sent = await visitor.post(
+        f"{base}/en/sg/cart/lines",
+        data={"variant": str(variant_id), "quantity": str(quantity)},
+    )
+    assert sent.status_code == 303, sent.text
+    return sent
