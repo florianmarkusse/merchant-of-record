@@ -7,8 +7,7 @@ rewritten with the step that builds each part.
 
 Step 1 is built and not deployed: `mor.payouts` (`release`, `balance`),
 `mor.web.staff_payouts`, `journal_entry.order_id` with its trigger (migration `0073`, to
-apply to `mor_dev` and `mor_sandbox` once pushed). **Next: step 2**, which waits on the
-owner's answer to §9: which exchange rate counts.
+apply to `mor_dev` and `mor_sandbox` once pushed). **Next: step 2**, which waits on nothing.
 
 What step 2 has to know:
 
@@ -91,10 +90,12 @@ local transfer or USD by SWIFT now. What a currency needs (the method, the minim
 most per transfer) is a row of the rail account, so another currency is a row and a rail
 that serves it, never a branch in the code.
 
-**The rate, where the two differ** (proposed, §9): our reference rate (the ECB's, and the
+**The rate, where the two differ**: our reference rate (the ECB's, and the
 State Bank of Vietnam's for VND) on the day of the run, stored with the payout. The
 merchant gets its price's full worth, as the cost of converting was already passed on to
-the buyer (term 39). A run whose rate is more than 5 days old waits, and staff see it.
+the buyer (term 39); what converting costs beyond that is ours. The provider's own rate
+would make the merchant pay its markup. A run whose rate is more than 5 days old waits, and
+staff see it.
 
 **Converting itself**: we owe VND, say, and hold the buyers' SGD, GBP and so on. Before
 the transfer, the payout buys exactly what the account in its currency lacks. It sells the
@@ -148,12 +149,6 @@ Rules this applies: one aggregate per step, with the payout run as the planned e
 (`design-architecture.md` §4); facts only; no call to a vendor inside a transaction; an
 append-only ledger; exact rates and named rounding; time starts work and never decides it.
 
-## 9. Open, before step 2
-
-Which rate counts when a merchant is paid in another currency than it prices in? Proposed:
-the reference rate on the day of the run (§5). The alternative is the rate the provider
-really gave, which costs us nothing but makes the merchant pay the provider's markup.
-
 ## Steps
 
 ### 1. The order on its entries, and what is releasable
@@ -162,6 +157,8 @@ Tier: heavy — the plan's first step, and a change to the ledger.
 
 §1 and §2: `order_id` with its trigger and backfill, the pure function, the balance in
 one statement, and the staff page that shows each held order and why.
+
+Done.
 
 ### 2. The run
 
