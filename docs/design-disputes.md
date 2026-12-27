@@ -1,8 +1,7 @@
 # Disputes (slice 8d)
 
-Status: built, except the fuzzers (§5), which `plan-refunds-disputes.md` still has. The
-dispute, its money, who bears it and our answers are in `mor.disputes` (§2 to §4), its
-settlement lines in `mor.settlement.dispute_lines`, its staff pages in
+Status: built. The dispute, its money, who bears it and our answers are in
+`mor.disputes` (§2 to §4), its settlement lines in `mor.settlement.dispute_lines`, its staff pages in
 `mor.web.staff_disputes` and its API in `mor.web.api`.
 
 ## 1. What real PSPs do
@@ -194,10 +193,33 @@ long as evidence can still be sent. We submit, as the dispute is against us.
 
 **Testing**:
 
-- The transition table is total; money entries balance; the flow machine and the
-  concurrent run check after every action that `dispute_held` equals what open
-  disputes took, that a loss is borne by exactly one side, and that no refund starts
-  while one is open.
+- The transition table is total; money entries balance
+  (`tests/disputes/test_dispute_properties.py`).
+- The flow machine (`dispute-flow` in `tests/flow/test_dispute_flow_fuzz.py`) and the
+  concurrent runs (`dispute-runs` in `tests/concurrent/test_dispute_runs.py`) share their
+  actions and checks (`tests/flow/dispute_actions.py`, `dispute_checks.py`), beside those
+  of refunds and settlement.
+- After every action: each dispute stands where all its events put it; `dispute_held` is
+  what was taken, less what came back or was lost; a loss is borne by exactly one side, as
+  the newest decision on it says; a settlement line is booked only for a move we heard of;
+  an answer the PSP took is there as we wrote it, for the inquiry or the dispute as we
+  say, and never reaches it twice without a key; and no refund starts while a dispute is
+  open, nor for more than a lost one left. Why an answer, a decision or a refund is
+  refused is worked out beside the code.
+- After draining, each dispute ended by its bank: ours stand as the PSP's do, with all
+  their news; no answer is on its way; and what a dispute held up was refunded, unless it
+  took the money.
+- A concurrent run starts at a scene where people and steps that must not both win meet
+  over one dispute, such as a decision beside the win that ends its loss: each is a
+  milestone.
+- Left out of both is a return beside a dispute, which has a test by hand
+  (`test_a_return_that_came_back_meanwhile_is_refunded_after`).
+
+**Open**: a decision takes no more of the conversion fee than refunds and other disputes
+left, but a refund made after a decision takes its units' whole share of it. Where a
+partly disputed payment is refunded later, the two can come to a few percent more than
+the buyer paid of it (56% lost, then one of two units refunded: SGD 1.06 of 1.00), which
+we bear. Whether the merchant bears that, or we go on doing so, is for the owner.
 
 ## 6. Tax on a lost dispute: later
 

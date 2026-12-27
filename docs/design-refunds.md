@@ -1,6 +1,6 @@
 # Refunds, cancelling and returns (slice 8a to 8c)
 
-Status: decided. Built are the fake PSP's refunds and the port (§3, §10), the
+Status: built: the fake PSP's refunds and the port (§3, §10), the
 refund with its amount and entries (§3 to §5) in `mor.refunds`, its settlement lines
 in `mor.settlement.refund_lines`, the credit note (§6) in `mor.invoices`, cancelling
 before pickup (§7) in `mor.shipments.cancelling`, the refund of a parcel that never

@@ -39,24 +39,27 @@ Before trying step 1 or 2 by hand: a database whose market data was loaded befor
 migration `0061` knows no HS prefixes, so no product gets a category from its code. Load
 it again (`mor.markets.load --write`), then seed.
 
-**It runs beside `plan-refunds-disputes.md`**, each in its own worktree. What they share:
-
-- Step 8 here builds on cancelling before pickup (`design-refunds.md` §7), which is built.
-- Both add migrations. Take the next free number after a rebase on `origin/main`, just
-  before the commit, and look again if the push has to rebase: two files with one
-  number do not conflict in git.
-- Both add to `mor.db.enums`, `mor.ids`, `mor.messaging.facts` and `routing`, the coverage
-  ledger and `deploy/soak.toml`. Those merge line by line; run the full checks after a
-  rebase.
-- Step 8 here adds to the refund reasons and who bears them, which returns (step 8a
-  there) also changed: build on `main` as it is then.
+**Refunds, returns and disputes are built** (`design-refunds.md`, `design-disputes.md`).
+Step 8 here builds on cancelling before pickup (`design-refunds.md` §7) and adds to the
+refund reasons and who bears them, which returns share.
 
 **Before the app can be listed** (after step 5d): a public server (Deploy) and staff
 sign-in, slices of their own in `README.md`. They can be built beside this plan too.
 
 ## How a step is done
 
-As in `plan-refunds-disputes.md`, the same section. To follow: `mor.carriers` (port,
+- Read first: the design, `.ai/rules/commands-and-tests.md`, and the conventions'
+  `testing.md`, `storage.md`, `postgresql.md` and `messaging.md`; with a fuzzer
+  `fuzzing.md`, with pages `web.md`, for the port and fakes `vendors.md`.
+- What a new thing has to join: a database enum `mor.db.enums`; an id `mor.ids`; a
+  string code `ast-grep/rules/typed-domain-codes.yml`; a function that sends facts
+  `tests/test_coverage_ledger.py`; a fact version its recorded schema; a page
+  `tests/web/page_states.py`; a fuzzer `deploy/soak.toml`.
+- A migration takes the next free number after a rebase on `origin/main`, just before
+  the commit; look again if the push has to rebase, as two files with one number do not
+  conflict in git. It is applied to `mor_dev` and `mor_sandbox` once it is pushed.
+
+To follow: `mor.carriers` (port,
 registry, capabilities), `mor.vendor_inbox` (inbox), `mor.shipments.flow` (an effect with
 a guard), `mor.dev_vendors` (a fake), `mor.merchants.classifications`.
 
