@@ -15,15 +15,14 @@ invoice fuzzers. The market data says what a carrier does with a parcel it canno
 and which services carry a return, a merchant sets through the API what happens to
 returned goods, and a person of ours refunds a parcel lost, returned or destroyed (R §8),
 under the shipment fuzzers. Returns are built in `mor.returns`, with the API and the
-buyer's and staff pages (R §8, §9), under tests of their own (`tests/returns/`,
-`tests/web/test_return_pages.py`) and no fuzzer yet. **Next: step 9.** No decision blocks a
-step. What is still
+buyer's and staff pages (R §8, §9), under a flow machine and concurrent runs of their own
+(R §11). **Next: step 10.** No decision blocks a step. What is still
 open in the merchant's contract (`merchant-contract.md` §2) is a talk of its own and
 changes no step here.
 
-Before a fuzzer step, look at the last nightly soak: step 9 builds on the shipment
-fuzzers, whose first night with cancelling and with parcels that never arrive is the one
-after 26-Dec-2026, steps 9 and 13 on the refund ones.
+Look at the first nightly soak after 26-Dec-2026: it is the first with cancelling, with
+parcels that never arrive and with `return-flow`, `return-runs` and `return-replay`, whose
+budgets are from short runs. Step 13 builds on the refund fuzzers.
 
 **`plan-storefront.md` is built beside this one**, in another worktree. Its step 8
 changes the refund reasons, which returns share: whichever comes second rebases on the
@@ -31,7 +30,7 @@ other. Both add
 migrations: take the next free number after a rebase on `origin/main`, and look again if
 the push has to rebase, as git sees no conflict between two files with one number.
 
-Known from steps 1 to 8:
+Known from steps 1 to 9:
 
 - `Wiring` in `tests/payments/support.py` draws `refunds` and `partial_refunds`; the
   fake's `refund` operation takes the call faults and `balance_short`. A pending refund
@@ -47,24 +46,20 @@ Known from steps 1 to 8:
   buyer's country, and why; it needs the services that go there, from `return_services`
   in `mor.quote.returning`. Every row of `return_services.csv` is a placeholder, so on
   prod every buyer keeps the item.
-- Step 9: what a person asks for is `mor.returns.requests`: `ask_return` (the order locked,
-  and the number the form named), `approve_claim`, `reject_claim`, `reopen_return`,
-  `refund_without_return`. `may_return` says what a page offers and holds no lock, so a
-  fuzzer's buyer may act on a stale answer.
-- Step 9: what people read is `mor.returns.review`; `recent_returns` says which returns wait
-  on a person, a check of its own, as `recent_shipments` is for a label that failed.
-- Step 9: the functions listed as `RETURNS_COME_NEXT` in `tests/test_coverage_ledger.py`
-  get their fuzzer; the three handlers among them become `HTTP_DELEGATES`. A return whose only scan a person takes
-  back after its last day has no close due any more: see that a fuzzer reaches it, and
-  decide whether the correction asks for the close again.
-- Step 9: `shipment-runs` fails on seed 176226, before returns as after them: polled
-  events released at the moment the last poll stopped a silent parcel are never fetched,
-  as a person has to poll it again. `check_tracking_drained` leaves out what came after
-  polling was `over`, and not after it `stopped`: put that right first, with the seed as
-  an `@example`.
-- Step 9: `tests/flow/undelivered_actions.py` checks that a parcel had not arrived
-  when it was refunded as lost or undeliverable, and that the staff list is right. Its
-  checks read all shipments of an order: a return's have to be left out.
+- What the return fuzzers share is `tests/flow/return_actions.py` and `return_checks.py`:
+  the rules of any snapshot, and `check_returns_drained`. A new way to refund units shows
+  there as `owes` and `units_free`, worked out from the rows. A run that asks a dispute
+  about an order with a return needs them beside its own.
+- `correct_as_shown` (`tests/flow/correction_actions.py`) and `FakeLabel`
+  (`fake_labels.py`) serve the shipment and the return fuzzers.
+- A concurrent run that starts at a scene (`tests/concurrent/test_return_runs.py`) has the
+  two that must meet due at once, and each scene is a milestone. A race found by chance
+  got a scene of its own, as its planted bug then went unseen for 90 runs.
+- A serial machine runs in rounds, until each milestone was reached 100 times: one below
+  2 in 100 costs hours, so the deep start draws what is rare.
+- A step that holds a row and updates it twice has its foreign keys checked, which locks
+  what it names (`docs/design-architecture.md`, "One step locks one aggregate"): a table
+  of step 10 that a step locks before its children is locked `FOR NO KEY UPDATE`.
 - `ask_cancel` refuses a return's label.
 - The checks about cancelling are `tests/flow/cancel_checks.py`, the actions
   `cancel_actions.py`. The fake scans one label of a shipment, as one parcel goes by
@@ -76,7 +71,7 @@ Known from steps 1 to 8:
 - What the refund fuzzers share is `tests/flow/refund_actions.py` (`Refunding`, the
   PSP's and the staff's actions, `drain_refunds`) and `refund_checks.py`. `late` names
   the refunds a call reached after we gave up on it: only those may be paid twice.
-- Steps 9 and 13: a concurrent run's start takes the payment that leaves something due
+- Step 13: a concurrent run's start takes the payment that leaves something due
   last, as taking the next one runs whatever is due. A pair that must meet is a milestone
   of its own, or a dropped lock goes unseen. Walk to rare cases in one rule: random steps
   alone reached six of the refunds' milestones in under 1 run in 100.
@@ -199,6 +194,8 @@ Done.
 Tier: heavy — a flow machine and a concurrent run.
 
 R §11 for returns, beside the cancelling the shipment fuzzers have.
+
+Done.
 
 ### 10. The fake's disputes, and the port
 
