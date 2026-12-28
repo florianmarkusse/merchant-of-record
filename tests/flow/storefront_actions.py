@@ -14,7 +14,7 @@ from typing import Literal
 
 import httpx2
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import fetch_all, has_row, one_value
 
 from mor.catalog.entering import ShopLeft, lock_entry
 from mor.catalog.needs import needs_of
@@ -565,6 +565,8 @@ async def pay_for(
             case Paying():
                 assert state in (StorefrontState.LIVE, StorefrontState.PAUSED), state
                 assert with_our_app > 0, "paid at a merchant without a shop"
+                held_back = await _took_what_is_held_back(conn, session_id)
+                assert not held_back, "sold what its merchant does not have"
                 return "a checkout can be paid"
             case NotPayable(reason="storefront_closed"):
                 assert state in (StorefrontState.CLOSED, StorefrontState.PREVIEW), state
@@ -578,6 +580,24 @@ async def pay_for(
                 return f"no payment: {reason}"
             case AlreadyPaying():
                 return "no payment: under way already"
+
+
+async def _took_what_is_held_back(
+    conn: Connection, session_id: CheckoutSessionId
+) -> bool:
+    """Whether the payment just started took, of the shop's stock, what its merchant
+    said it does not have."""
+    return await has_row(
+        conn,
+        """
+        SELECT 1 FROM stock_taking t JOIN payment_attempt a ON a.id = t.attempt_id
+        WHERE a.session_id = %(session)s AND a.state = 'requested'
+          AND t.quantity_id IS NULL
+          AND EXISTS (SELECT 1 FROM stock_hold h
+                      WHERE h.variant_id = t.variant_id AND h.released_at IS NULL)
+        """,
+        {"session": session_id},
+    )
 
 
 @dataclass(frozen=True)

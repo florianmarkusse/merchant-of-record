@@ -145,6 +145,7 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "shops/syncing.py::complete_read": "flow/test_catalog_flow_fuzz.py",
         "shops/syncing.py::doubt_product": "flow/test_catalog_flow_fuzz.py",
         "shops/syncing.py::doubt_refused_access": "flow/test_catalog_flow_fuzz.py",
+        "orders/confirming.py::confirm": "flow/test_catalog_flow_fuzz.py",
         "storefront/carts.py::open_cart": "flow/test_catalog_flow_fuzz.py",
         "storefront/carts.py::expire_cart": "flow/test_catalog_flow_fuzz.py",
         "shops/inbound.py::store_inbox": "flow/test_connecting_flow_fuzz.py",
@@ -252,11 +253,6 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/shop_quantities.py::_say": (
             "a merchant's number for our storefront, whose writer the catalog fuzzers"
             " call beside payments; the forms: tests/storefront/test_quantity_page.py"
-        ),
-        "orders/confirming.py::confirm": (
-            "one move of an order that waits, under its lock, with one fact: raced"
-            " against the buyer's cancelling and the clock in"
-            " tests/storefront/test_confirming.py"
         ),
         "web/shop_orders.py::post_answer": HTTP_DELEGATES,
         "web/shop_orders.py::post_cancel": HTTP_DELEGATES,

@@ -24,11 +24,12 @@ for two buyers with a checkout each, by the merchant's number or by stock. As st
 they give it another address, some turns after they opened its page.
 
 The monitor checks every connection's history, the rules of catalog_checks.py and that
-nothing is left of a deleted shop, and those of storefront_checks.py and
-taking_checks.py, one snapshot at a
-time. Drained, every shop that has our app is connected with a token it takes, and what
-we hold is what the shop has: first with every webhook told and no comparison since,
-where nothing was missed, then after a night, whatever got lost.
+nothing is left of a deleted shop, and those of storefront_checks.py,
+taking_checks.py and confirming_checks.py, one snapshot at a time. Drained, every shop
+that has our app is connected with a token it takes, and what we hold is what the shop
+has: first with every webhook told and no comparison since, where nothing was missed,
+then after a night, whatever got lost. Orders that wait for their merchant get no answer
+here but the end of their 2 days (`test_confirming_runs.py` has the rest).
 """
 
 import asyncio
@@ -58,6 +59,7 @@ from mor.ids import (
     StorefrontSlug,
 )
 from mor.messaging.routing import ConsumerName
+from mor.orders.confirmations import TIME_TO_CONFIRM
 from mor.shops.comparing import RunStarted, ask_for_run, next_night
 from mor.shops.records import RedactionEnd
 from tests.budget import Profile, examples
@@ -103,6 +105,11 @@ from tests.flow.catalog_checks import (
     check_catalog,
     check_tax_setting,
     is_told_and_read,
+)
+from tests.flow.confirming_checks import (
+    check_confirmations,
+    check_confirmations_ended,
+    nothing_seen,
 )
 from tests.flow.connecting_checks import (
     CONNECTED,
@@ -530,6 +537,8 @@ async def _drive(state: _World, actions: Sequence[str]) -> None:
         assert await _open(state, shop) == 200, shop
     await _settle(state)
     await _check_told(state)
+    move_clock(state.run, TIME_TO_CONFIRM)
+    await _settle(state)
     now = state.run.clock[0]
     move_clock(state.run, next_night(now) - now)
     await _settle(state)
@@ -890,6 +899,7 @@ async def _check_drained(state: _World, wired: Wired) -> None:
         await check_storefronts(conn)
         await check_takings(conn)
         await check_none_left_open(conn, state.run.clock[0])
+        await check_confirmations_ended(conn)
         state.met |= await check_carts_end(conn, wired, state.run.clock, state.rng)
         await check_moments(conn, RUN_START, state.run.clock[0])
 
@@ -953,6 +963,7 @@ async def _one_run(seed: int) -> ShopRun:
         await _start(state)
 
         kept: dict[StorefrontSlug, StorefrontId] = {}
+        seen = nothing_seen()
 
         async def every_moment(conn: Connection) -> None:
             await check_kept_slugs(conn, kept)
@@ -961,6 +972,7 @@ async def _one_run(seed: int) -> ShopRun:
             await check_forgotten(conn)
             await check_storefronts(conn)
             await check_takings(conn)
+            await check_confirmations(conn, seen)
 
         async def drive() -> None:
             await _drive(state, actions)

@@ -32,8 +32,9 @@ Shop's goes live from our app in its fake shop's admin (Storefront, Go live), as
 `tests_browser/test_storefront_smoke.py` does. In prod `live_blocker`
 (`mor.storefront.settings`) answers `no_emails` until the notify slice of `README.md`
 tells a merchant that an order waits for it: the owner's decision of 28-Dec-2026.
-Not tried: whether Shopify's admin lets the frame our app is in download a label
-(`ts/shop_app.ts`).
+Shopify's frame does not keep a label from being downloaded (`design-storefront.md` §7).
+Not tried: a real label from our app in it, with a tunnel, and in Shopify's mobile app,
+where such downloads are reported to do nothing.
 
 **At Shopify** the Partner organization BorderTabby has the app BorderTabby and the
 development store `bordertabby-dev.myshopify.com` (demo products, prices with tax, a

@@ -18,14 +18,18 @@ worker runs. Its storefront goes live or pauses, and a buyer fills a cart there,
 a checkout from it and pays, then or some steps later; the PSP says how that ended, or
 its buyer leaves it open. Two buyers want the last one. The merchant sets how many it
 lets us sell, on a form it was shown now or before. Staff change its address, on what
-they saw now or before.
+they saw now or before. An order from the shop's own stock waits for its merchant, which
+has it or not; it or the buyer cancels, 2 days pass, or the buyer's bank takes the money
+first, and whoever comes second is told so. What it does not have it may sell again.
 
-After every action: the rules of `catalog_checks.py`, `storefront_checks.py` and
-`taking_checks.py`.
+After every action: the rules of `catalog_checks.py`, `storefront_checks.py`,
+`taking_checks.py` and `confirming_checks.py`, and no refund beside an open dispute.
 Whenever a shop told us all and nothing is left to do, what we hold is what it has.
 After draining with faults off: it is so for every shop that has our app, its tax
 setting and its look too, once a night has passed, whatever got lost. Of a shop we
-deleted nothing is left, and what its merchant entered goes with its last.
+deleted nothing is left, and what its merchant entered goes with its last. Past the 2
+days of each order and the end of each dispute, it has its shipment or its buyer the
+money.
 """
 
 import asyncio
@@ -59,6 +63,7 @@ from mor.ids import (
     HsCode,
     MerchantId,
     MerchantSku,
+    OrderId,
     ProductId,
     ShopConnectionId,
     ShopDomain,
@@ -71,6 +76,7 @@ from mor.ids import (
 from mor.messaging.delivery import Candidate
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import drain_once, find_candidates, run_one
+from mor.orders.confirmations import TIME_TO_CONFIRM
 from mor.payments.attempts import TIME_TO_PAY
 from mor.shops.comparing import RunStarted, ask_for_run, next_night
 from mor.shops.port import ShopBrand
@@ -98,6 +104,34 @@ from tests.flow.catalog_checks import (
     check_tax_setting,
     is_told_and_read,
 )
+from tests.flow.confirming_actions import (
+    ANSWERS,
+    BANKS_WORDS,
+    CANCELS,
+    CONFIRMING_MILESTONES,
+    WORDS,
+    WaitedOrder,
+    Word,
+    bank_decides,
+    dispute_order,
+    disputes_open,
+    end_every_dispute,
+    give_word,
+    held_variants,
+    is_held_back,
+    order_of,
+    orders_that_waited,
+    pay_at_the_psp,
+    pick_order,
+    sell_it_again,
+    shop_of,
+)
+from tests.flow.confirming_checks import (
+    check_confirmations,
+    check_confirmations_ended,
+    confirmations_reached,
+    nothing_seen,
+)
 from tests.flow.connecting_checks import (
     CONNECTED,
     UNINSTALLED,
@@ -105,6 +139,11 @@ from tests.flow.connecting_checks import (
     connections,
     merchant_ids,
     unhandled_but_renewals,
+)
+from tests.flow.dispute_checks import (
+    BEGINNING,
+    check_no_refund_started_beside_a_dispute,
+    moment_now,
 )
 from tests.flow.entering_actions import (
     WHATS,
@@ -220,6 +259,30 @@ LOCAL_STEPS = (
     ConsumerName.SHOP_STOCK_MATCH,
     ConsumerName.CATALOG_RUN_START,
     ConsumerName.SHOP_REDACT,
+    ConsumerName.ORDER_CREATE,
+    ConsumerName.ORDER_CONFIRMATION_EXPIRE,
+    ConsumerName.SHIPMENT_CREATE,
+    ConsumerName.DISPUTE_REFUNDS_RESUME,
+)
+# What may follow the word of an order, in the same run.
+type Then = Literal[
+    "nothing",
+    "another word",
+    "it is answered again",
+    "it is cancelled",
+    "its time is up",
+    "its product changes",
+    "sold again",
+    "another buyer pays",
+]
+# What an order may meet in a step of its own.
+type Event = Literal["a word", "its time is up", "sold again", "its bank moves"]
+EVENTS: tuple[Event, ...] = (
+    "a word",
+    "a word",
+    "its time is up",
+    "sold again",
+    "its bank moves",
 )
 MILESTONES = (
     "product_doubted",
@@ -273,6 +336,10 @@ MILESTONES = (
     "crash in shop_redact",
     "met again: shop_redact",
     *STOREFRONT_MILESTONES,
+    *CONFIRMING_MILESTONES,
+    "crash in order_confirmation_expire",
+    "crash in shipment_create",
+    "held back though its product changed",
     "sold what a payment gave back",
     "refused: the address is another's",
     "refused: the address changed since",
@@ -305,6 +372,30 @@ class _Shop:
     untold: bool = False
 
 
+def _what_may_follow(word: Word | Literal["its time is up"]) -> tuple[Then, ...]:
+    """What meets the state that the word left."""
+    match word:
+        case "it has it":
+            return ("it is cancelled", "it is cancelled", "it is answered again")
+        case "it is out of stock":
+            return (
+                "its product changes",
+                "its product changes",
+                "sold again",
+                "sold again",
+                "another buyer pays",
+                "another buyer pays",
+                "another word",
+            )
+        case "its buyer cancels" | "it cancels" | "its time is up":
+            return (
+                "another word",
+                "another word",
+                "its time is up",
+                "another buyer pays",
+            )
+
+
 class CatalogFlow(RuleBasedStateMachine):
     def __init__(self) -> None:
         super().__init__()
@@ -333,6 +424,8 @@ class CatalogFlow(RuleBasedStateMachine):
         self.answered: set[ShopConnectionId] = set()  # who said how to read its prices
         self.install_asked: dict[str, int] = {}  # `check_redactions`
         self.entered: set[MerchantId] = set()  # who has what it entered in our app
+        self.seen = nothing_seen()  # `check_confirmations`
+        self.moment = BEGINNING  # `check_no_refund_started_beside_a_dispute`
         self.met: set[str] = set()
 
     def run[T](self, step: Coroutine[object, object, T]) -> T:
@@ -901,6 +994,93 @@ class CatalogFlow(RuleBasedStateMachine):
 
         self.run(step())
 
+    # --- orders that wait for their merchant -------------------------------
+
+    @rule(
+        shop=strategies.sampled_from(SHOPS),
+        picks=run_rngs(),
+        disputed=strategies.booleans(),
+        word=strategies.sampled_from((*WORDS, "its time is up")),
+        crash=strategies.booleans(),
+    )
+    def an_order_waits_for_its_merchant(
+        self,
+        shop: ShopDomain,
+        picks: random.Random,
+        disputed: bool,
+        word: Word | Literal["its time is up"],
+        crash: bool,
+    ) -> None:
+        """Walked whole: a buyer has paid for what the shop has. Its bank may
+        dispute that first; somebody decides the order, or nobody in time, and then
+        another comes, or the fact that would make its label comes again."""
+
+        async def step() -> None:
+            variant_id = await self._sells_one(shop, "stock")
+            if variant_id is None:
+                return
+            rival = await self._checked_out(shop, variant_id)
+            session_id = await self._checked_out(shop, variant_id)
+            order_id = None if session_id is None else await self._ordered(session_id)
+            if order_id is None:
+                return
+            if disputed:
+                await dispute_order(self.worker, self.wired.control, order_id)
+                await self._catch_up()
+            if word == "its time is up":
+                await self._time_is_up(order_id, crash=crash)
+            else:
+                await self._give_word(order_id, word, picks)
+            for candidate in await self._due_now((ConsumerName.SHIPMENT_CREATE,)):
+                if crash:
+                    self.met.add("crash in shipment_create")
+                    await crash_in_a_local_step(candidate, self.clock[0], self.rng)
+            if picks.random() < 0.7:
+                await self._catch_up()
+            match picks.choice(_what_may_follow(word)):
+                case "nothing":
+                    pass
+                case "another word":
+                    await self._give_word(order_id, picks.choice(WORDS), picks)
+                case "it is answered again":
+                    await self._give_word(order_id, picks.choice(ANSWERS), picks)
+                case "it is cancelled":
+                    await self._give_word(order_id, picks.choice(CANCELS), picks)
+                case "its time is up":
+                    await self._time_is_up(order_id, crash=False)
+                case "its product changes":
+                    await self._change_all_but_its_stock(shop, variant_id, picks)
+                case "sold again":
+                    await self._sell_again(picks)
+                case "another buyer pays":  # who wanted the same one all along
+                    if rival is not None:
+                        now = self.clock[0]
+                        self.met.add(await pay_for(self.worker, rival, now, self.rng))
+            for delivery in await handled_locally(self.worker):
+                if delivery.consumer == ConsumerName.SHIPMENT_CREATE:
+                    await meet_again(delivery, self.clock[0], self.rng)
+            await self._catch_up()
+
+        self.run(step())
+
+    @rule(picks=run_rngs(), event=strategies.sampled_from(EVENTS))
+    def something_happens_to_an_order(self, picks: random.Random, event: Event) -> None:
+        async def step() -> None:
+            order = await pick_order(self.worker, picks)
+            match event:
+                case "a word":
+                    if order is not None:
+                        await self._give_word(order.id, picks.choice(WORDS), picks)
+                case "its time is up":
+                    if order is not None:
+                        await self._time_is_up(order.id, crash=picks.random() < 0.5)
+                case "sold again":
+                    await self._sell_again(picks)
+                case "its bank moves":
+                    await self._a_bank_moves(order, picks)
+
+        self.run(step())
+
     # --- staff -----------------------------------------------------------
 
     @rule(picks=run_rngs())
@@ -1020,10 +1200,31 @@ class CatalogFlow(RuleBasedStateMachine):
         self.run(self._deliver(candidate))
         self.during = "nothing"  # it may have made no call
 
-    @precondition(lambda self: self._due(READS) != [])
-    @rule(data=strategies.data(), with_call=strategies.booleans())
-    def crash_around_a_read(self, data: strategies.DataObject, with_call: bool) -> None:
-        candidate = data.draw(strategies.sampled_from(self._due(READS)))
+    @rule(
+        data=strategies.data(),
+        shop=strategies.sampled_from(SHOPS),
+        picks=run_rngs(),
+        with_call=strategies.booleans(),
+    )
+    def crash_around_a_read(
+        self,
+        data: strategies.DataObject,
+        shop: ShopDomain,
+        picks: random.Random,
+        with_call: bool,
+    ) -> None:
+        """Of any kind alike: a product changed and a comparison starts, so that each
+        may be due."""
+        self.run(self._start_reading(shop, picks))
+        due = self._due(READS)
+        if not due:
+            return
+        consumer = data.draw(
+            strategies.sampled_from(sorted({each.consumer for each in due}))
+        )
+        candidate = data.draw(
+            strategies.sampled_from([each for each in due if each.consumer == consumer])
+        )
         died = self.run(
             crash_around_a_call(
                 candidate,
@@ -1090,6 +1291,10 @@ class CatalogFlow(RuleBasedStateMachine):
         await check_storefronts(self.worker)
         await check_kept_slugs(self.worker, self.kept_slugs)
         await check_takings(self.worker)
+        await check_confirmations(self.worker, self.seen)
+        moment = await moment_now(self.worker)
+        await check_no_refund_started_beside_a_dispute(self.worker, self.moment, moment)
+        self.moment = moment
         await check_redactions(self.worker, self.install_asked, all_ended=False)
         entered = await still_entered(self.worker, self.entered)
         if entered != self.entered:
@@ -1161,6 +1366,104 @@ class CatalogFlow(RuleBasedStateMachine):
             session_id = picks.choice(sessions)
             self.met.add(
                 await pay_for(self.worker, session_id, self.clock[0], self.rng)
+            )
+
+    async def _checked_out(
+        self, shop: ShopDomain, variant_id: VariantId
+    ) -> CheckoutSessionId | None:
+        """A buyer's checkout of one of it. None: it is not to be had."""
+        now = self.clock[0]
+        for connection in await connections(self.worker):
+            if connection.shop_domain != shop:
+                continue
+            before = set(await quoted_sessions(self.worker))
+            cart_id = await cart_of_one(
+                self.worker, connection.merchant_id, variant_id, now, self.rng
+            )
+            self.met.add(await check_out(self.worker, cart_id, now, self.rng))
+            for session_id in await quoted_sessions(self.worker):
+                if session_id not in before:
+                    return session_id
+        return None
+
+    async def _ordered(self, session_id: CheckoutSessionId) -> OrderId | None:
+        """The buyer pays, and the facts of its order are handled."""
+        now = self.clock[0]
+        self.met.add(await pay_for(self.worker, session_id, now, self.rng))
+        await self._catch_up()
+        await pay_at_the_psp(self.worker, self.wired.control, session_id)
+        await self._catch_up()
+        return await order_of(self.worker, session_id)
+
+    async def _give_word(
+        self, order_id: OrderId, word: Word, picks: random.Random
+    ) -> None:
+        for order in await orders_that_waited(self.worker):
+            if order.id == order_id:
+                shop = await shop_of(self.worker, order.merchant_id, picks)
+                now = self.clock[0]
+                self.met.add(
+                    await give_word(self.worker, shop, order_id, word, now, self.rng)
+                )
+
+    async def _time_is_up(self, order_id: OrderId, *, crash: bool) -> None:
+        for order in await orders_that_waited(self.worker):
+            if order.id == order_id:
+                before = order.expires_at - timedelta(minutes=1)
+                if self.clock[0] < before:  # it waits until then
+                    self.clock[0] = before
+                    await self._catch_up()
+                self.clock[0] = max(self.clock[0], order.expires_at)
+        for candidate in await self._due_now((ConsumerName.ORDER_CONFIRMATION_EXPIRE,)):
+            if crash:
+                self.met.add("crash in order_confirmation_expire")
+                await crash_in_a_local_step(candidate, self.clock[0], self.rng)
+            await self._deliver(candidate)
+
+    async def _change_all_but_its_stock(
+        self, shop: ShopDomain, variant_id: VariantId, picks: random.Random
+    ) -> None:
+        """The product is read anew, and its stock is as it was: that corrects
+        nothing."""
+        await self._catch_up()
+        if not await is_held_back(self.worker, variant_id):
+            return
+        stock = await one_value(
+            self.worker,
+            "SELECT stock FROM variant WHERE id = %(variant)s",
+            {"variant": variant_id},
+            int,
+        )
+        same = replace(
+            size(PRODUCTS[0], "0", MerchantSku(f"ABROAD-{shop}")), stock=stock
+        )
+        changed = replace(
+            new_goods(PRODUCTS[0], picks), title="Sold as before", sizes=(same,)
+        )
+        await put(self.world, changed, "once", shop)
+        self._changed(shop)
+        await self._catch_up()
+        assert await is_held_back(self.worker, variant_id), "sold on, uncorrected"
+        self.met.add("held back though its product changed")
+
+    async def _a_bank_moves(
+        self, order: WaitedOrder | None, picks: random.Random
+    ) -> None:
+        """It decides a dispute, or opens one where there is none."""
+        theirs = await disputes_open(self.worker)
+        if theirs:
+            outcome = picks.choice(BANKS_WORDS)
+            await bank_decides(self.wired.control, picks.choice(theirs), outcome)
+        elif order is not None:
+            await dispute_order(self.worker, self.wired.control, order.id)
+
+    async def _sell_again(self, picks: random.Random) -> None:
+        held = await held_variants(self.worker)
+        if held:
+            chosen = picks.choice(held)
+            shop = await shop_of(self.worker, chosen.merchant_id, picks)
+            self.met.add(
+                await sell_it_again(self.worker, shop, chosen.id, self.clock[0])
             )
 
     async def _sells_one(self, shop: ShopDomain, how: str) -> VariantId | None:
@@ -1238,6 +1541,19 @@ class CatalogFlow(RuleBasedStateMachine):
             case _:
                 raise AssertionError(what)
         await self._catch_up()
+
+    async def _start_reading(self, shop: ShopDomain, picks: random.Random) -> None:
+        """A product and the whole catalog, up to the reads, which are due now."""
+        await self._change(shop, picks.choice(PRODUCTS), picks, "once")
+        for connection in await connections(self.worker):
+            if connection.shop_domain == shop:
+                async with transaction(self.worker):
+                    await ask_for_run(
+                        self.worker, connection.id, STAFF, self.clock[0], self.rng
+                    )
+        starts = (ConsumerName.SHOP_INBOX_DECODE, ConsumerName.CATALOG_RUN_START)
+        for candidate in await self._due_now(starts):
+            await self._deliver(candidate)
 
     async def _compare_with(self, shop: ShopDomain, *, taxed: bool) -> None:
         """The shop's setting is so, and read."""
@@ -1415,9 +1731,13 @@ class CatalogFlow(RuleBasedStateMachine):
             if model.installed:
                 await self._open(shop)
         await self._settle()
+        await end_every_dispute(self.worker, self.wired.control, self.picks)
+        self.clock[0] += TIME_TO_CONFIRM
+        await self._settle()
         self.clock[0] = next_night(self.clock[0])
         await self._settle()
         await self._check_now()
+        await check_confirmations_ended(self.worker)
         for connection in await connections(self.worker):
             shop = connection.shop_domain
             if self.shops[shop].installed:
@@ -1444,6 +1764,7 @@ class CatalogFlow(RuleBasedStateMachine):
         reached |= await catalog_reached(self.worker)
         reached |= await storefronts_reached(self.worker)
         reached |= await takings_reached(self.worker)
+        reached |= await confirmations_reached(self.worker)
         return reached & set(MILESTONES)
 
 

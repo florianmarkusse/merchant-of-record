@@ -466,6 +466,11 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
   - **"Confirm stock & get label"**: `confirmed`, and the label is booked. The page
     reminds it to take the units off in its own shop.
   - **"Out of stock: refund buyer"**: `out_of_stock`, and the buyer is refunded in full.
+- **Getting the label** is a download that our script starts in the frame the admin puts
+  us in. Shopify's frame has no `sandbox` attribute, and its page no such policy, so a
+  browser on a computer allows it (seen on a store, 28-Dec-2026). Shopify's mobile app is
+  reported to ignore one made by a script (`shopify-app-bridge` issue 191, open since
+  2023).
 - **What it does not have is not sold on** (`stock_hold`). Its shop's stock said that it was
   there, so the next buyer would pay for the same missing one. Each variant the order took
   from the stock is held back until its shop's stock of it changes, the shop brings the
@@ -676,6 +681,10 @@ The fuzzers' invariants, after draining with faults off:
   (`out_of_stock`, `timed_out` or `cancelled`);
 - no label exists for an order that waits and was not confirmed, or was refunded;
 - a late confirmation after timeout or buyer cancellation never books a label;
+- an order is decided once and for good, and whoever comes later is told how;
+- an order that is not sent is refunded once, whole, unless a dispute has its money;
+- what the merchant said it does not have is held back until its shop's stock changes or
+  it says that it has it, and is not sold meanwhile without a number;
 - nothing unsellable was ever in a session;
 - after an uninstall, no payment starts;
 - nothing is left of a deleted shop but what §9 keeps, and one that asked is deleted

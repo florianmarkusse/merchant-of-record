@@ -189,12 +189,16 @@ async def _carts(conn: Connection) -> list[CartId]:
     return [each.id for each in found]
 
 
+# A run's drain moves the clock by less: the ends of 2 days to answer, and a night.
+DRAINED_IN = timedelta(days=5)
+
+
 async def check_carts_end(
     conn: Connection, wired: Wired, clock: list[datetime], rng: random.Random
 ) -> set[str]:
     """At a run's end, as it moves the clock by two months: every other cart changes
-    just before its time is over, and stays for as long again."""
-    clock[0] += CART_LIFETIME - timedelta(days=1)
+    a few days before its time is over, and stays for as long again."""
+    clock[0] += CART_LIFETIME - DRAINED_IN
     changed: list[CartId] = []
     for number, cart_id in enumerate(await _carts(conn)):
         async with transaction(conn):
@@ -203,7 +207,7 @@ async def check_carts_end(
                 variant_id = VariantId(cart_id)  # of no product, which a cart may name
                 await set_quantity(conn, cart, variant_id, 1, clock[0])
                 changed.append(cart_id)
-    clock[0] += timedelta(days=1)
+    clock[0] += DRAINED_IN
     await _end_what_is_due(conn, wired, clock[0], rng)
     assert await _carts(conn) == changed, "a cart went before its time, or stayed"
     clock[0] += CART_LIFETIME

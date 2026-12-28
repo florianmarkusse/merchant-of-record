@@ -247,14 +247,16 @@ def test_a_merchant_that_has_it_after_all_sells_it_again(database_url: str) -> N
 def test_an_order_nobody_answered_for_two_days_is_refunded(database_url: str) -> None:
     async def body(shops: Shops) -> None:
         merchant_id = await live_shop(shops, with_stock(SHIRT, 3))
-        order_id = await buy(shops, merchant_id)
+        order_id = await buy(shops, merchant_id, {S: 2, M: 1})
         await work_after(shops, TIME_TO_CONFIRM - timedelta(minutes=1))
         assert await _stands(shops, order_id) == WAITS
         await work_after(shops, timedelta(minutes=1))
         assert await _stands(shops, order_id) == Stands(
             state=ConfirmationState.TIMED_OUT, shipments=0, refunds=1
         )
-        assert (await _refund_of(shops, order_id)).reason == RefundReason.OUT_OF_STOCK
+        assert await _refund_of(shops, order_id) == _Refund(
+            reason=RefundReason.OUT_OF_STOCK, bearer=RefundBearer.MERCHANT, whole=True
+        )
         assert await _left(shops) == 3
         late = await _answer(shops, order_id, "confirm")
         assert "your 2 days were over" in late
