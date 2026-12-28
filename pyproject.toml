@@ -203,9 +203,6 @@ inline-suppression = [
 [tool.conventions.ignores]
 # Each fake is a vendor's own server, joined to the app only outside prod.
 routes-in-route-table = ["src/mor/dev_vendors/*.py"]
-# pytest exports no public type for its capture manager, which the run lock
-# narrows to so its waiting message reaches the terminal.
-allowed-imports = ["tests/cluster.py"]
 # The fakes' and their clients' wire records: the schema is the vendor's, which
 # may add a field at any time, so they set no `forbid_unknown_fields`.
 msgspec-structs-are-frozen-and-closed = [

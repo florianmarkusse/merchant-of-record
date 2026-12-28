@@ -14,8 +14,8 @@ uv run scripts/shop_gateway.py           # what of the local server a tunnel may
 uv run python -m mor.shipments rule-run  # what a changed tracking rule would change of the shipments there are; `--write --reason "…"` changes them, once every worker runs the new rule
 uv run soak run                          # the nightly soak, now; `install` sets up its timer, `test-alert` checks Telegram; --seed <seed> --ref <commit> reruns one
 npx tsc                                  # compile ts/ into static/js/ (after `npm install` once)
-uv run pytest                            # starts the checkout's cluster, recreates mor_test on it, runs the suite; waits while another run in this checkout has it
-uv run python -m tests.cluster           # start that cluster and print its version; `"$(pg_config --bindir)"/pg_ctl stop -D .pgtest` stops it
+uv run pytest                            # starts the checkout's cluster and stops it after, recreates mor_test on it, runs the suite; waits while another run in this checkout has it
+uv run python -m tests.cluster           # print that cluster's version, starting it for the call if no run has it
 HYPOTHESIS_PROFILE=soak uv run pytest    # the long property and fuzz run
 uv run pytest tests_browser              # the browser smoke suite: its own mor_smoke, server and worker on 8742
 uv run python -m tests.messaging.fact_schemas  # record a new fact version's shape (never rewrites an existing one)
@@ -71,10 +71,12 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 - Two steps at once in a test of their own go through `tests/races.py`:
   `run_race` (the scheduler) for steps that open connections, `second_waits`
   for steps that take one.
-- Full checks stopped halfway can leave a backend paused in a worker's database
-  (`mor_test_gw8`, state `T` in `ps`), and a single run then hangs on `DROP
-  DATABASE`: it resumes only its own database's. `kill -CONT` that backend, once
-  its parent is this checkout's cluster (`.pgtest/postmaster.pid`).
+- A run killed halfway can leave a backend paused in a worker's database
+  (`mor_test_gw8`, state `T` in `ps`). The next start removes that cluster,
+  unless another run holds it: then a single run hangs on `DROP DATABASE`, as it
+  resumes only its own database's. `kill -CONT` that backend, once
+  its parent is this checkout's cluster (`postmaster.pid` in the folder `SHOW
+  data_directory` names).
 - The test cluster reports no deadlock of its own: a test that is not on the
   scheduler and deadlocks hangs.
 - A fuzzer's clock starts at `tests.run_clock.RUN_START` and
@@ -105,7 +107,8 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 - A regression test is run on the old code too, and has to fail there on its
   assertion.
 - A migration's backfill is tried on the rows a test leaves in the checkout's
-  `mor_test`: in one transaction, undo the migration, run its file, compare
+  `mor_test`, which lasts only while a process is inside
+  `tests.cluster.running()`, so hold one open before that test runs: in one transaction, undo the migration, run its file, compare
   with what the code wrote, roll back.
 - `uv run ruff format`, then `agent_hook.py ruff`, `scan` and `project-shape`
   go before the full checks, which stop at the first finding, before pytest.
@@ -156,7 +159,7 @@ What a change to one of these takes, beyond the full checks:
 - The full checks pass for the tree they ran on: edit nothing, docs included,
   until they end.
 - A check is tried by planting what it must catch, in a copy of the tree
-  outside the repo, which makes a test cluster of its own, to stop afterwards; a
+  outside the repo, which makes a test cluster of its own; a
   long run's copy goes in `~/.cache`, not in `/tmp`. Some file names have spaces
   (`git ls-files -z -co --exclude-standard | xargs -0 cp --parents -t <copy>`).
   Check that the run is in the copy. Copy `.pytest_cache/d/typed-checks` too:
@@ -164,8 +167,9 @@ What a change to one of these takes, beyond the full checks:
   files, `pyproject.toml`, `ast-grep/` and `sgconfig.yml`, and `agent_hook.py
   scan src tests` run in the copy.
 - The typed checks run by hand in seconds: call `typed_checks.scan.findings` as
-  `tests/test_typed_checks.py` does, on `tests.cluster.url(TEST_DB)`, once a test
-  run has migrated that database. The test itself shows only its first finding.
+  `tests/test_typed_checks.py` does, on `tests.cluster.url(TEST_DB)`, inside
+  `tests.cluster.running()`, on a database migrated in the same block: the
+  cluster's data goes when its last user leaves. The test itself shows only its first finding.
   pyright does not see an id widened to `str`, so run them after a new `NewType`.
 - `scripts/markets.py` has no tests. It is checked against the old one (`git show
   <commit>:scripts/markets.py`, in a scratch folder's `scripts/` with a copy of

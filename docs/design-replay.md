@@ -100,8 +100,9 @@ step, pause, pick and deadlocks. What is particular here:
   scheduler hangs instead of failing. A second run, the browser suite and
   `python -m tests.cluster` leave another run's paused backend paused (tried
   22-Dec-2026), but `DROP DATABASE` waits for every backend of the cluster: the
-  browser suite stands still until the pause ends, and for one a crashed run
-  left, until the next `uv run pytest` resumes it.
+  browser suite stands still until the pause ends. One a crashed run left goes
+  with its cluster at the next start, unless another run holds the cluster: then
+  until the next `uv run pytest` resumes it.
 
 **Checks.** `test_a_shipment_run_replays_the_same_steps_twice` runs two
 seeds twice each. Planted in a copy of the tree (23-Dec-2026):

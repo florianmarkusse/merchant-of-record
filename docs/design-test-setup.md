@@ -102,8 +102,8 @@ may be while it is in use; `uv run soak install` sets it up):
   file is never what runs at night.
 - Its checkout has its own test cluster and `.hypothesis/`, so a pytest run
   by hand never drops a database under it. Two runs in one checkout take
-  turns on the cluster's run lock (`tests/cluster.py`). When the unit ends,
-  systemd stops the cluster with it, and the next run starts it.
+  turns on the cluster's run lock (`tests/cluster.py`). The cluster stops
+  when its last run ends, and its data goes with it.
 - Targets, as plain data in `deploy/soak.toml`: one per flow fuzzer, one
   for the concurrent shipment runs, one for the browser smoke suite and one
   for the pure properties. Each gets an example budget (`SOAK_EXAMPLES`,

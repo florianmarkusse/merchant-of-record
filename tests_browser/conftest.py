@@ -31,6 +31,11 @@ from mor.config import DEV_SECRET_KEYS
 pytest_plugins = ["fuzz_check.thread_audit"]
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    # Nothing is captured yet, so a copy of stderr reaches the terminal later on.
+    config.stash[tests.cluster.TERMINAL] = os.dup(2)
+
+
 @pytest.fixture(scope="session")
 def thread_audit_allowed() -> frozenset[str]:
     return frozenset()
@@ -83,10 +88,11 @@ def _wait_for(log: Path, ready: str, process: subprocess.Popen[bytes]) -> None:
 
 @pytest.fixture(scope="session")
 def smoke_cluster(request: pytest.FixtureRequest) -> Iterator[None]:
-    """The checkout's cluster, started, and `mor_smoke` held by this run."""
-    tests.cluster.ensure_cluster()
+    """The checkout's cluster, running, and `mor_smoke` held by this run."""
     with tests.cluster.only_run(
-        tests.cluster.SMOKE_LOCK, request.config, databases=(SMOKE_DB,)
+        tests.cluster.SMOKE_LOCK,
+        request.config.stash[tests.cluster.TERMINAL],
+        databases=(SMOKE_DB,),
     ):
         yield
 

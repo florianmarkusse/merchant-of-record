@@ -3,28 +3,27 @@
 a parallel run pauses backends with signals, so they must be our processes,
 and the soak's checkout runs beside this one.
 
-Its data is in the git-ignored `.pgtest/`; it answers only on a Unix socket
-in a short folder under `$XDG_RUNTIME_DIR` (a socket's path is at most 107
-bytes). It keeps running between runs, and a reboot stops it.
+Its data is in RAM, or in the git-ignored `.pgtest/` when RAM is short; it
+answers only on a Unix socket in a short folder under `$XDG_RUNTIME_DIR` (a
+socket's path is at most 107 bytes). It runs while a process is inside
+`running`: the last to leave stops it and deletes its data.
 
-    uv run python -m tests.cluster    # start it, print the server's version
-    "$(pg_config --bindir)"/pg_ctl stop -D .pgtest
+    uv run python -m tests.cluster    # print the server's version
 """
 
 import hashlib
 import os
 import re
 import signal
+import sys
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NewType
 
-import conventions_core.process_lock
 import psycopg
 import pytest
-from _pytest.capture import CaptureManager
 from postgresql_kit import test_cluster
 from postgresql_kit.rows_sync import fetch_all
 from psycopg.rows import TupleRow
@@ -33,6 +32,9 @@ from psycopg.rows import TupleRow
 CHECKOUT = Path(__file__).resolve().parent.parent
 DATA = CHECKOUT / ".pgtest"
 SOCKETS = test_cluster.socket_dir(CHECKOUT, Path(os.environ["XDG_RUNTIME_DIR"]))
+
+# The terminal's file descriptor, kept by each suite's `pytest_configure`.
+TERMINAL = pytest.StashKey[int]()
 
 # This process's name under pytest-xdist, empty in a single-process run.
 WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")
@@ -90,19 +92,6 @@ SUITE_LOCK: int = worker_lock(SUITE_LOCK_BASE, TEST_DB, WORKER)
 SMOKE_LOCK: int = worker_lock(SMOKE_LOCK_BASE, SMOKE_DB, WORKER)
 
 
-def _postmaster() -> int | None:
-    """The running cluster's process. After a reboot `postmaster.pid` may
-    name an unrelated process; PostgreSQL's works in its data folder."""
-    try:
-        pid = int((DATA / "postmaster.pid").read_text().split("\n", 1)[0])
-        folder = Path(f"/proc/{pid}/cwd").readlink()
-    except FileNotFoundError, PermissionError:
-        return None
-    if folder != DATA:
-        return None
-    return pid
-
-
 def _stopped_children(postmaster: int) -> list[int]:
     """Child PIDs of `postmaster` currently in stopped (`T`) state."""
     stopped: list[int] = []
@@ -118,19 +107,6 @@ def _stopped_children(postmaster: int) -> list[int]:
     return stopped
 
 
-def _resume_all_paused_backends() -> None:
-    """Resume every paused backend before stopping an older major version:
-    `pg_ctl stop` waits on a paused backend forever."""
-    postmaster = _postmaster()
-    if postmaster is None:
-        return
-    for pid in _stopped_children(postmaster):
-        try:
-            os.kill(pid, signal.SIGCONT)
-        except ProcessLookupError:
-            continue
-
-
 @dataclass(frozen=True)
 class _BackendPid:
     pid: int
@@ -143,9 +119,10 @@ def resume_paused_backends(
     worker's run lock, resume every stopped child of the cluster's postmaster
     connected to one of `databases`, leaving other workers' databases untouched.
     A resumed backend whose client is gone exits by itself."""
-    postmaster = _postmaster()
-    if postmaster is None or not databases:
+    if not databases:
         return []
+    pid_file = test_cluster.data_folder(conn) / "postmaster.pid"
+    postmaster = int(pid_file.read_text().split("\n", 1)[0])
     stopped = set(_stopped_children(postmaster))
     if not stopped:
         return []
@@ -167,44 +144,47 @@ def resume_paused_backends(
     return resumed
 
 
-def ensure_cluster() -> None:
-    """The cluster made, if this checkout has none of the installed major
-    version, and started, unless it answers. Two runs at once take turns on
-    a file lock, which the kernel frees when a run dies. PostgreSQL reports no
-    deadlock: the scheduler does (`fuzz_check.postgresql_scheduler`)."""
-    binaries = test_cluster.binary_dir()
-    with conventions_core.process_lock.exclusive(DATA):
-        if test_cluster.needs_replacement(DATA, binaries):
-            _resume_all_paused_backends()
-            test_cluster.discard_old_cluster(DATA, binaries)
-        test_cluster.ensure_started(
-            DATA, SOCKETS, binaries, scheduler_reports_deadlocks=True
-        )
+def running() -> AbstractContextManager[test_cluster.Started]:
+    """The checkout's cluster, for as long as this process uses it. PostgreSQL
+    reports no deadlock: the scheduler does (`fuzz_check.postgresql_scheduler`)."""
+    return test_cluster.running(
+        DATA,
+        SOCKETS,
+        test_cluster.binary_dir(),
+        ram=test_cluster.ram_folder(CHECKOUT),
+        scheduler_reports_deadlocks=True,
+    )
+
+
+def _say(terminal: int, message: str) -> None:
+    os.write(terminal, f"{message}\n".encode())
 
 
 @contextmanager
 def only_run(
-    key: int, config: pytest.Config, *, databases: tuple[DatabaseName, ...]
+    key: int, terminal: int, *, databases: tuple[DatabaseName, ...]
 ) -> Generator[None]:
-    """Hold this worker's run lock; while another run has it, wait and say
-    so on the terminal (a print would be captured). Once held, resume any
-    backend a crashed run left paused on `databases`. A session lock: a run
+    """The cluster, running, and this worker's run lock held on it; while
+    another run has the lock, wait and say so on `terminal`. Once held, resume
+    any backend a crashed run left paused on `databases`. A session lock: a run
     that dies frees it with its connection."""
-    with connect_sync(ADMIN_URL) as conn:
-        if not test_cluster.try_run_lock(conn, key):
-            capture = config.pluginmanager.get_plugin("capturemanager")
-            assert isinstance(capture, CaptureManager)
-            with capture.global_and_fixture_disabled():
-                print(
+    with running() as started:
+        if started.is_new:
+            _say(terminal, f"PostgreSQL test cluster {started.why}")
+        with connect_sync(ADMIN_URL) as conn:
+            if not test_cluster.try_run_lock(conn, key):
+                _say(
+                    terminal,
                     "another run in this checkout is using the test database: waiting",
-                    flush=True,
                 )
-            test_cluster.acquire_run_lock(conn, key)
-        resume_paused_backends(conn, databases)
-        yield
+                test_cluster.acquire_run_lock(conn, key)
+            resume_paused_backends(conn, databases)
+            yield
 
 
 if __name__ == "__main__":
-    ensure_cluster()
-    with connect_sync(ADMIN_URL) as server:
-        print(server.info.parameter_status("server_version"))
+    with running() as started:
+        if started.is_new:
+            print(f"PostgreSQL test cluster {started.why}", file=sys.stderr)
+        with connect_sync(ADMIN_URL) as server:
+            print(server.info.parameter_status("server_version"))

@@ -20,9 +20,9 @@ from tests.cluster import (
     SCRATCH_DB,
     SUITE_LOCK,
     SUITE_LOCK_BASE,
+    TERMINAL,
     TEST_DB,
     WORKER,
-    ensure_cluster,
     only_run,
 )
 from tests.helpers import SCRATCH_URL, TEST_URL, empty_tables
@@ -32,6 +32,12 @@ from tests.run_clock import make_moments_view
 # Every test fails on a thread started outside `thread_audit_allowed`
 # (fuzzing.md, Checks).
 pytest_plugins = ["fuzz_check.thread_audit"]
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # Nothing is captured yet, so a copy of stderr reaches the terminal later
+    # on too: from an xdist worker as well, whose stdout goes nowhere.
+    config.stash[TERMINAL] = os.dup(2)
 
 
 @pytest.fixture(scope="session")
@@ -120,14 +126,15 @@ async def _migrate_test_database() -> None:
 
 @pytest.fixture(scope="session")
 def test_cluster(request: pytest.FixtureRequest) -> Iterator[None]:
-    """The checkout's cluster, started, and held by this worker until it ends:
+    """The checkout's cluster, running and held by this worker until it ends:
     two runs on the same database would empty each other's tables."""
     if WORKER:
         assert TEST_DB == f"mor_test_{WORKER}"
         assert SCRATCH_DB == f"mor_test_migrations_{WORKER}"
         assert SUITE_LOCK != SUITE_LOCK_BASE
-    ensure_cluster()
-    with only_run(SUITE_LOCK, request.config, databases=(TEST_DB, SCRATCH_DB)):
+    with only_run(
+        SUITE_LOCK, request.config.stash[TERMINAL], databases=(TEST_DB, SCRATCH_DB)
+    ):
         yield
 
 
