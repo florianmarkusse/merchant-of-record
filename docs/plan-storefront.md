@@ -5,7 +5,7 @@ session.
 
 ## Where this stands
 
-Steps 1 to 7c are built and not deployed: `mor.catalog` and
+Steps 1 to 8 are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify`, `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
@@ -21,11 +21,14 @@ and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
 a development store on 27-Dec-2026, and its logo and color on 28-Dec-2026. A shop's products are read after its webhooks and compared every
 night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
-the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
+the concurrent run (`tests/concurrent/test_shop_runs.py`). Orders that wait for their
+merchant are fuzzed in the catalog machine and in a concurrent run of their own
+(`tests/concurrent/test_confirming_runs.py`). The seed puts no products in
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 8**, the storefront's fuzzers. Nothing waits on the owner for it.
+**Next: step 9**, Haravan, which starts with reading its docs. Whether trying it needs an
+account there, which the owner makes, is to be found out first.
 
 Our example storefront is at `http://example.localhost:8741` once seeded. The Sandbox
 Shop's goes live from our app in its fake shop's admin (Storefront, Go live), as
@@ -290,16 +293,11 @@ Done.
 
 Tier: heavy — a flow machine and a concurrent run.
 
-The rest of S §10. Each check seen to fail on a planted bug.
+The rest of S §10: orders that wait for their merchant, in the catalog machine and in
+`confirming-runs`, with their checks in `tests/flow/confirming_checks.py`. Each seen to
+fail on a planted bug.
 
-What step 7c leaves for it: the machine and the concurrent run make orders that wait, but
-no rule answers one, cancels it or lets its 2 days pass on purpose. That is pinned in
-`tests/storefront/test_confirming.py`, its races too. The rules to add are the merchant's
-two answers, a cancel by the buyer and by the merchant, the clock, "sell it again", and a
-dispute opened before an answer. To hold: an order has a shipment only if it waits for
-nobody or was confirmed; one that ended unsent is refunded once and whole unless a dispute
-has its money; a variant held back is not sold without a number.
-`tests/flow/taking_checks.py` counts takings and holds already.
+Done.
 
 ### 9. Haravan
 
