@@ -437,6 +437,10 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
 - **A new number means so many more from now.** What is paid for, or being paid, belongs
   to the number before it. So the form says what was taken when it was shown
   (`shown_quantity`), and is refused if that changed since: the merchant counts again.
+  The page reads that first and the rest after it (`shop_counts`), so a payment between
+  the two is either shown or refuses the form. Its fields start empty, as the number in
+  force sent again would mean so many more, and a number is taken back by a button of its
+  own, never by an empty field.
 - **A number the merchant set is its promise.** If it cannot send after all (sold
   elsewhere, damaged), it cancels before pickup as for any order, and bears that as there:
   its price and our fees (`design-refunds.md` §4, §7). No reason of its own is needed.
@@ -536,7 +540,9 @@ identically across Shopify, Haravan and social-only merchants.
 - **The pages**: the products and what each still needs, the SKUs given twice on top, each
   with a link to its products in the shop (`shopify://admin/products/…`); one
   product with its prices per country and its own origin, weight and maker; the
-  shop's defaults; its boxes; its storefront (`mor.web.shop_storefront`); sharing it.
+  shop's defaults; its boxes; how many we sell of each variant, with what is left, bought
+  and being paid for now (`mor.web.shop_quantities`, §7); its storefront
+  (`mor.web.shop_storefront`); sharing it.
   They use a stylesheet of ours, not Shopify's components.
   What a product needs is told apart by who has to do it, the merchant or we. While a
   shop's prices include tax and its merchant has not said how to read them, each page asks

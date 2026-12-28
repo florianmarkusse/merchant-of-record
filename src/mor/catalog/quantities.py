@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from postgresql_kit.rows import fetch_all, has_row, one_value
+from postgresql_kit.rows import fetch_all, has_row
 
 from mor.audit import Actor
 from mor.catalog.entering import LockedEntry
@@ -36,8 +36,10 @@ class Supply:
 
     variant_id: VariantId
     quantity_id: StorefrontQuantityId | None  # the merchant's number; None: its stock
+    is_own: bool  # that number is the variant's, not one for each of its shop's
     there_are: int | None  # None: its shop does not count it
     taken: int
+    being_paid: int  # of those taken, what is not paid for yet
     installed: bool  # our app, in its shop; True for one made by hand
 
 
@@ -55,16 +57,14 @@ async def supplies_of(
         conn,
         """
         SELECT v.id AS variant_id, q.id AS quantity_id,
+               q.variant_id IS NOT NULL AS is_own,
                coalesce(q.quantity, v.stock) AS there_are,
-               (SELECT coalesce(sum(t.quantity), 0) FROM stock_taking t
-                JOIN payment_attempt a ON a.id = t.attempt_id
-                WHERE t.variant_id = v.id AND t.quantity_id IS NOT DISTINCT FROM q.id
-                  AND a.state <> ALL(%(given_back)s))::int AS taken,
+               k.taken, k.being_paid,
                c.state IS DISTINCT FROM 'uninstalled' AS installed
         FROM variant v
         LEFT JOIN shop_connection c ON c.id = v.connection_id
         LEFT JOIN LATERAL (
-          SELECT k.id, k.quantity FROM storefront_quantity k
+          SELECT k.id, k.variant_id, k.quantity FROM storefront_quantity k
           WHERE k.connection_id = v.connection_id
             AND (k.variant_id = v.id OR k.variant_id IS NULL)
             AND k.quantity IS NOT NULL
@@ -76,6 +76,14 @@ async def supplies_of(
             )
           ORDER BY k.variant_id NULLS LAST, k.id LIMIT 1
         ) q ON true
+        CROSS JOIN LATERAL (
+          SELECT coalesce(sum(t.quantity), 0)::int AS taken,
+                 coalesce(sum(t.quantity) FILTER (WHERE a.state <> 'captured'), 0)::int
+                   AS being_paid
+          FROM stock_taking t JOIN payment_attempt a ON a.id = t.attempt_id
+          WHERE t.variant_id = v.id AND t.quantity_id IS NOT DISTINCT FROM q.id
+            AND a.state <> ALL(%(given_back)s)
+        ) k
         WHERE v.id = ANY(%(variants)s)
         ORDER BY v.id
         """,
@@ -177,51 +185,86 @@ async def take(
 
 
 @dataclass(frozen=True)
+class _SaidRow:
+    variant_id: VariantId | None
+    number: int
+    quantity: int | None
+
+
+@dataclass(frozen=True)
 class _SoldRow:
     variant_id: VariantId
     sold: int
 
 
-async def shown_quantity(
-    conn: Connection, connection_id: ShopConnectionId, variant_id: VariantId | None
-) -> str:
-    """A digest of what a merchant goes by as it sets a number: the one it set before,
-    and how many our buyers took of what the number is for. Not the shop's stock, which
-    the number does not depend on. `variant_id` None: of each variant of the shop."""
-    number = await one_value(
+@dataclass(frozen=True)
+class ShopCounts:
+    """What a merchant goes by as it sets a number: what it said last, of a variant or
+    (None) of each of the shop's, and how many our buyers took, of any number. Not the
+    shop's stock, which a number does not depend on."""
+
+    said: Mapping[VariantId | None, _SaidRow]
+    sold: tuple[_SoldRow, ...]
+
+
+async def shop_counts(conn: Connection, connection_id: ShopConnectionId) -> ShopCounts:
+    """A page reads these before what it shows beside them, so that a payment between
+    the two refuses its form and is never overlooked."""
+    said: dict[VariantId | None, _SaidRow] = {}
+    for row in await fetch_all(
         conn,
         """
-        SELECT coalesce(max(number), 0) FROM storefront_quantity
-        WHERE connection_id = %(shop)s
-          AND variant_id IS NOT DISTINCT FROM %(variant)s::uuid
+        SELECT q.variant_id, q.number, q.quantity FROM storefront_quantity q
+        WHERE q.connection_id = %(shop)s
+          AND NOT EXISTS (
+            SELECT 1 FROM storefront_quantity n
+            WHERE n.connection_id = q.connection_id
+              AND n.variant_id IS NOT DISTINCT FROM q.variant_id
+              AND n.number > q.number
+          )
+        ORDER BY q.id
         """,
-        {"shop": connection_id, "variant": variant_id},
-        int,
-    )
-    rows = await fetch_all(
+        {"shop": connection_id},
+        _SaidRow,
+    ):
+        said[row.variant_id] = row
+    sold = await fetch_all(
         conn,
         """
         SELECT s.id AS variant_id, sum(t.quantity)::int AS sold
         FROM shop_variant s
         JOIN stock_taking t ON t.variant_id = s.id
         JOIN payment_attempt a ON a.id = t.attempt_id
-        WHERE s.connection_id = %(shop)s
-          AND (%(variant)s::uuid IS NULL OR s.id = %(variant)s::uuid)
-          AND a.state <> ALL(%(given_back)s)
+        WHERE s.connection_id = %(shop)s AND a.state <> ALL(%(given_back)s)
         GROUP BY s.id
         ORDER BY s.id
         """,
-        {
-            "shop": connection_id,
-            "variant": variant_id,
-            "given_back": list(states_that_give_back()),
-        },
+        {"shop": connection_id, "given_back": list(states_that_give_back())},
         _SoldRow,
     )
-    digest = hashlib.sha256(f"number={number};".encode())
-    for row in rows:
-        digest.update(f"{row.variant_id}={row.sold};".encode())
+    return ShopCounts(said, tuple(sold))
+
+
+def number_for_each(counts: ShopCounts) -> int | None:
+    """The number in force for each variant of the shop without one of its own."""
+    said = counts.said.get(None)
+    return None if said is None else said.quantity
+
+
+def shown_in(counts: ShopCounts, variant_id: VariantId | None) -> str:
+    """A digest of what a number for the variant, or (None) for each, goes by."""
+    said = counts.said.get(variant_id)
+    digest = hashlib.sha256(f"number={0 if said is None else said.number};".encode())
+    for row in counts.sold:
+        if variant_id is None or row.variant_id == variant_id:
+            digest.update(f"{row.variant_id}={row.sold};".encode())
     return digest.hexdigest()
+
+
+async def shown_quantity(
+    conn: Connection, connection_id: ShopConnectionId, variant_id: VariantId | None
+) -> str:
+    return shown_in(await shop_counts(conn, connection_id), variant_id)
 
 
 @dataclass(frozen=True)

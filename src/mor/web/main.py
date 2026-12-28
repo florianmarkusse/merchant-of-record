@@ -30,6 +30,7 @@ from mor.web import (
     order_return_form,
     sandbox,
     shop_pages,
+    shop_quantities,
     shop_storefront,
     shops,
     staff_bank,
@@ -169,6 +170,19 @@ def make_app(
 
     async def shop_remove_box(request: Request) -> Response:
         return await shop_pages.post_box_removal(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def shop_quantities_page(request: Request) -> Response:
+        return await shop_quantities.page(request, settings, open_connection, clock())
+
+    async def shop_set_quantity(request: Request) -> Response:
+        return await shop_quantities.post_quantity(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def shop_take_back_quantity(request: Request) -> Response:
+        return await shop_quantities.post_taking_back(
             request, settings, open_connection, clock(), make_rng()
         )
 
@@ -747,6 +761,13 @@ def make_app(
         Route("/shops/{app_id}/boxes", shop_boxes, methods=["GET"]),
         Route("/shops/{app_id}/boxes", shop_save_box, methods=["POST"]),
         Route("/shops/{app_id}/boxes/remove", shop_remove_box, methods=["POST"]),
+        Route("/shops/{app_id}/quantities", shop_quantities_page, methods=["GET"]),
+        Route("/shops/{app_id}/quantities", shop_set_quantity, methods=["POST"]),
+        Route(
+            "/shops/{app_id}/quantities/remove",
+            shop_take_back_quantity,
+            methods=["POST"],
+        ),
         Route("/shops/{app_id}/storefront", shop_storefront_page, methods=["GET"]),
         Route(
             "/shops/{app_id}/storefront/state", shop_move_storefront, methods=["POST"]

@@ -1,8 +1,9 @@
 """What a merchant sees in its shop's admin (docs/design-storefront.md §4, §9): its
 products and what each still needs, one product with its prices abroad, the shop's
 defaults, and its boxes. Its storefront's pages are in
-`mor.web.shop_storefront_html`. On top of each, until it is answered, how to read the
-prices of a shop whose prices include tax. The handlers are in `mor.web.shop_pages`."""
+`mor.web.shop_storefront_html`, and how many it sells in `mor.web.shop_quantities_html`.
+On top of each, until it is answered, how to read the prices of a shop whose prices
+include tax. The handlers are in `mor.web.shop_pages`."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -81,6 +82,10 @@ class Said(StrEnum):
     CANNOT_GO_LIVE = "cannot_go_live"
     PAUSED = "paused"
     NOT_LIVE = "not_live"
+    NUMBER_SET = "number_set"
+    NUMBER_TAKEN_BACK = "number_taken_back"
+    SOLD_SINCE = "sold_since"
+    VARIANT_GONE = "variant_gone"
 
 
 def said_text(said: Said) -> str:
@@ -118,6 +123,17 @@ def said_text(said: Said) -> str:
             return "Your storefront is paused: nobody can start an order there."
         case Said.NOT_LIVE:
             return "Not paused: your storefront is not live."
+        case Said.NUMBER_SET:
+            return "Saved: we sell so many more from now."
+        case Said.NUMBER_TAKEN_BACK:
+            return "Your number is taken back."
+        case Said.SOLD_SINCE:
+            return (
+                "Not saved: since you opened the page a buyer ordered some or gave some"
+                " back, or the number was changed. Look again, and count again."
+            )
+        case Said.VARIANT_GONE:
+            return "Not saved: your shop does not have that variant any more."
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -345,7 +361,7 @@ def _need_text(need: Need) -> str:
         case Need.ACTIVE:
             return "to be active in your shop"
         case Need.STOCK:
-            return "stock in your shop"
+            return "stock in your shop or a number you set for us"
 
 
 def _is_ours(need: Need) -> bool:

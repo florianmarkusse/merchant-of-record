@@ -40,6 +40,7 @@ MENU = (
     ("products", "Products"),
     ("defaults", "Shop defaults"),
     ("boxes", "Boxes"),
+    ("quantities", "How many we sell"),
     ("storefront", "Storefront"),
     ("share", "Share your store"),
 )

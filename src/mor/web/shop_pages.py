@@ -19,7 +19,8 @@ What a form leaves empty is taken away. One that did its work leads to a page, w
 address says what was done (`Said`); one we cannot read is answered with 422, and the
 script keeps what was typed. Every form is written under `lock_entry`, which refuses it
 once the shop is uninstalled. `ask` enters nothing: it starts lookups of ours. The
-storefront's pages are in `mor.web.shop_storefront`."""
+storefront's pages are in `mor.web.shop_storefront`, and how many it sells in
+`mor.web.shop_quantities`."""
 
 import random
 from dataclasses import dataclass

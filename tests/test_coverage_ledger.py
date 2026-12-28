@@ -249,6 +249,10 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/shop_pages.py::post_prices": ENTERED,
         "web/shop_pages.py::post_box": ENTERED,
         "web/shop_pages.py::post_box_removal": ENTERED,
+        "web/shop_quantities.py::_say": (
+            "a merchant's number for our storefront, whose writer the catalog fuzzers"
+            " call beside payments; the forms: tests/storefront/test_quantity_page.py"
+        ),
         "web/shop_storefront.py::post_state": HTTP_DELEGATES,
         "web/shop_storefront.py::post_name": SETTLED,
         "web/shop_storefront.py::post_email": SETTLED,

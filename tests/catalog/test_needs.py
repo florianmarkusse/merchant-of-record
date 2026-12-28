@@ -94,8 +94,10 @@ def _needs(
     supply = Supply(
         variant_id=variant.id,
         quantity_id=None,
+        is_own=False,
         there_are=details.stock,
         taken=0,
+        being_paid=0,
         installed=True,
     )
     known = replace(seller, supplies={variant.id: supply})

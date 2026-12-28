@@ -19,6 +19,7 @@ from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
 from mor.catalog.boxes import set_boxes
 from mor.catalog.entering import lock_entry_by_hand
+from mor.catalog.quantities import shown_quantity
 from mor.catalog.shop_prices import shop_prices_of
 from mor.catalog.store import create_product, products_of
 from mor.catalog.suggestions import suggest_merchant_code
@@ -1088,6 +1089,17 @@ async def _admin_pages(setup: Setup, shops: Shops) -> list[PageState]:
     pages.append(await _in_admin(shops, "boxes", "one", "200 × 150 × 50"))
     pages.append(await _in_admin(shops, "defaults", "all given", "How we read your"))
     pages.append(await _in_admin(shops, one, "all given", "809,091 VND"))
+    pages.append(await _in_admin(shops, "quantities", "none set", "You set none"))
+    async with await connect(setup.url) as conn:
+        variant_id = product.variants[0].id
+        of_one = await shown_quantity(conn, connection.id, variant_id)
+        of_each = await shown_quantity(conn, connection.id, None)
+    for form in (
+        {"variant": str(variant_id), "quantity": "7", "seen": of_one},
+        {"quantity": "3", "seen": of_each},
+    ):
+        await enter(shops, "quantities", form)
+    pages.append(await _in_admin(shops, "quantities", "both set", "its own number: 7"))
     pages.extend(await _storefront_settings_pages(setup, shops, connection.merchant_id))
     return pages
 

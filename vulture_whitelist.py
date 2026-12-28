@@ -52,9 +52,6 @@ _.set_price_rule  # carriers.prices
 _.subtract  # money.amount
 _.divide  # money.rounding
 _.retired  # db.enums: labels tests/db/test_schema.py holds the types to
-# catalog.quantities: called by the merchant's page (docs/plan-storefront.md, 7b), which
-# takes this line away.
-_.set_storefront_quantity
 
 # psp.port RefundRefusal: the PSP sends them, and a refusal is kept by its text.
 _.AMOUNT_TOO_LARGE
