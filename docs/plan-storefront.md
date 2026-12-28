@@ -5,7 +5,7 @@ session.
 
 ## Where this stands
 
-Steps 1 to 6c, and the code of 6d, are built and not deployed: `mor.catalog` and
+Steps 1 to 6d are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify`, `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
@@ -16,16 +16,14 @@ carts, selling, showing, brands), its pages `mor.web.storefront` at hosts of the
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
 `0072`, `0078`, `0079`, `0084` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
 `0030`. Shopify's module was tried on
-a development store on 27-Dec-2026. A shop's products are read after its webhooks and compared every
+a development store on 27-Dec-2026, and its logo and color on 28-Dec-2026. A shop's products are read after its webhooks and compared every
 night. Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
 the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no products in
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: the end of step 6d**, the deploy at Shopify and the try there. It waits for the
-owner's yes to the tunnel and the deploy, and for the owner to approve the permission in
-the store. Step 7a needs nothing of it and can go first.
+**Next: step 7a**, how many the storefront sells. Nothing waits on the owner for it.
 
 Our example storefront is at `http://example.localhost:8741` once seeded. The Sandbox
 Shop's goes live from our app in its fake shop's admin (Storefront, Go live), as
@@ -33,8 +31,9 @@ Shop's goes live from our app in its fake shop's admin (Storefront, Go live), as
 (`mor.storefront.settings`) answers `not_yet` until step 7b, which takes that away.
 
 **At Shopify** the Partner organization BorderTabby has the app BorderTabby and the
-development store `bordertabby-dev.myshopify.com` (demo products, prices with tax), which
-has the app installed. `mor_sandbox` holds the app as `bordertabby-dev`. The addresses
+development store `bordertabby-dev.myshopify.com` (demo products, prices with tax, a
+made-up logo and the color `#1d5fd1`), which has the app installed with all four
+permissions. `mor_sandbox` holds the app as `bordertabby-dev`. The addresses
 last deployed are of a closed tunnel, so opening the app in the store fails until one is
 opened again and deployed (`design-test-setup.md` §2; ask the owner first). The Shopify
 CLI is logged in with a passkey. Not tried there: a price abroad, a product with more than
@@ -246,17 +245,13 @@ Done.
 
 Tier: standard — one more read from the shop, with a fallback that exists.
 
-S §6 (logo and color): built (`mor.shops.branding`, `mor.storefront.brands`,
-`mor.web.brand_css`), with the fourth permission in `extensions/shopify/shopify.app.toml`.
+S §6 (logo and color): `mor.shops.branding`, `mor.storefront.brands`,
+`mor.web.brand_css`, with the fourth permission in `extensions/shopify/shopify.app.toml`.
+On the development store the shop's Admin token opened the Storefront API once the
+permission was approved, and the logo came from `shopify.IMAGE_ORIGIN`. How that API
+refuses a token is beside `shopify.read_brand`.
 
-Left, on the development store (`design-test-setup.md` §2; ask the owner before the tunnel
-and the deploy):
-
-- How the Storefront API refuses a token is known (`shopify.read_brand`): 403 with
-  `ACCESS_DENIED`, for a missing permission and for a token it does not know alike.
-- Deploy, give the store a logo and a color, approve, compare, and look at the preview: that
-  the Admin token opens the Storefront API, and that the logo's address is one the pages'
-  policy lets in (`shopify.IMAGE_ORIGIN`).
+Done.
 
 ### 7a. How many the storefront sells
 
