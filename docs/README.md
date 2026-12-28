@@ -89,6 +89,11 @@ Slices of their own, placed when needed:
   carries no reference (Stripe's descriptor "STRIPE", its trace id) with
   the first PSP that needs it, never by amount alone.
 
+- Whether a merchant can get a label in Shopify's mobile app (`design-storefront.md` §7):
+  we may need to check it on a phone, before the app is listed at the latest, with a
+  tunnel (`design-test-setup.md` §2). If nothing downloads there, the label needs a link
+  of its own that works without our script, designed first, as the label is only given to
+  a signed-in merchant.
 - Whether a lost dispute lowers the tax we owe (`design-disputes.md` §6): with the
   first tax filing and a tax adviser. Until then we go on owing it.
 - Messaging: the message's own uuid, version draining, replay

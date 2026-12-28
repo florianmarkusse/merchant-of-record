@@ -68,7 +68,8 @@ An order that waits for its merchant is cancelled without a shipment
 (`mor.orders.confirming.cancel_order`).
 
 **Before the app can be listed**: a public server (Deploy) and staff
-sign-in, slices of their own in `README.md`. They can be built beside this plan too.
+sign-in, slices of their own in `README.md`. They can be built beside this plan too. And
+maybe a check of the label in Shopify's mobile app (`README.md`, Waiting until needed).
 
 ## How a step is done
 
