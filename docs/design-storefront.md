@@ -468,7 +468,7 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
   - **"Out of stock: refund buyer"**: `out_of_stock`, and the buyer is refunded in full.
 - **Getting the label** is a download that our script starts in the frame the admin puts
   us in. Shopify's frame has no `sandbox` attribute, and its page no such policy, so a
-  browser on a computer allows it (seen on a store, 28-Dec-2026). Shopify's mobile app is
+  browser on a computer allows it (done with Chrome on a store, 28-Dec-2026). Shopify's mobile app is
   reported to ignore one made by a script (`shopify-app-bridge` issue 191, open since
   2023).
 - **What it does not have is not sold on** (`stock_hold`). Its shop's stock said that it was

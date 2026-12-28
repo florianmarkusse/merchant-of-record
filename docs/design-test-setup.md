@@ -47,7 +47,8 @@ runs happen (`design-architecture.md` §6).
   after: `cloudflared tunnel --url http://127.0.0.1:8750` before
   `scripts/shop_gateway.py`, which shows only our app's pages, the webhooks and their
   files. Its address is new each time, so a copy of `extensions/shopify/shopify.app.toml`
-  with that address and the app's id is deployed first (`shopify app deploy`).
+  with that address and the app's id is deployed first (`shopify app deploy`). The
+  address can take a few minutes to resolve: a new tunnel does not help.
 - Two processes, as in prod: the server and `python -m
   mor.messaging.worker`. On the laptop they run as systemd user units.
 - Outside prod both restart when a `.py` file under `src/` changes:

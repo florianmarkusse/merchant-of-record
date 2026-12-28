@@ -35,14 +35,16 @@ Shop's goes live from our app in its fake shop's admin (Storefront, Go live), as
 `tests_browser/test_storefront_smoke.py` does. In prod `live_blocker`
 (`mor.storefront.settings`) answers `no_emails` until the notify slice of `README.md`
 tells a merchant that an order waits for it: the owner's decision of 28-Dec-2026.
-Shopify's frame does not keep a label from being downloaded (`design-storefront.md` §7).
-Not tried: a real label from our app in it, with a tunnel, and in Shopify's mobile app,
-where such downloads are reported to do nothing.
+A label from the fake carrier was downloaded from our app in Shopify's admin, with Chrome on
+a computer, on 28-Dec-2026. Not tried: Shopify's mobile app, where such downloads are
+reported to do nothing (`design-storefront.md` §7), and other browsers.
 
 **At Shopify** the Partner organization BorderTabby has the app BorderTabby and the
 development store `bordertabby-dev.myshopify.com` (demo products, prices with tax, a
 made-up logo and the color `#1d5fd1`), which has the app installed with all four
-permissions. `mor_sandbox` holds the app as `bordertabby-dev`. The addresses
+permissions. `mor_sandbox` holds the app as `bordertabby-dev`; its merchant is approved
+there, its storefront live, and `sku-hosted-1` can be sold into Singapore (made-up maker,
+weight and address, and a dress's HS code). The addresses
 last deployed are of a closed tunnel, so opening the app in the store fails until one is
 opened again and deployed (`design-test-setup.md` §2; ask the owner first). The Shopify
 CLI is logged in with a passkey. Not tried there: a price abroad, a product with more than
