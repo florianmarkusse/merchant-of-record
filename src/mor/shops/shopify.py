@@ -13,8 +13,10 @@ How a call ends, beside `mor.shops.calling`:
   nothing of our app: `UndecodableBody`, so it is asked again;
 - a 200 may still be a failure, in `errors`: `THROTTLED` is `RateLimited`, and
   `INTERNAL_SERVER_ERROR` is `OutcomeUnknown`;
-- the brand: a refusal for want of the permission (403, or `ACCESS_DENIED`) is a shop
-  without one, as its merchant has not granted it yet.
+- the brand: the Storefront API gives one refusal (403 with `ACCESS_DENIED`, seen on
+  28-Dec-2026) to a token without the permission and to one it does not know. So the
+  Admin API is asked what the shop granted us, where a token no longer good is a 401. A
+  shop that has not granted the permission yet is one without a brand.
 
 An id there is a `gid://` text, and we keep it so. A webhook gives the number alone.
 
@@ -187,7 +189,10 @@ query Brand {
   }
 }
 """
-_NO_BRAND = ShopBrand(None, None)
+BRAND_SCOPE = "unauthenticated_read_product_listings"
+SCOPES_QUERY = """
+query Scopes { currentAppInstallation { accessScopes { handle } } }
+"""
 
 
 # --- whose session, and our own signature --------------------------------------------
@@ -400,6 +405,24 @@ async def read_shop(
     return ShopProfile(name, CountryCode(country), include_tax)
 
 
+async def _brand_refused(
+    http: httpx2.AsyncClient, app: ShopApp, shop_domain: ShopDomain, access_token: str
+) -> BrandResult:
+    """Why, which the refusal itself does not say."""
+    data = await _ask(http, app, shop_domain, access_token, SCOPES_QUERY, {})
+    if not json_utils.is_object(data):
+        return data
+    scopes = json_utils.list_or_empty(
+        json_utils.get_nested_safe(data, ("currentAppInstallation", "accessScopes"))
+    )
+    if not scopes:
+        return UndecodableBody("no accessScopes")  # our app always has some
+    for scope in scopes:
+        if json_utils.object_or_empty(scope).get("handle") == BRAND_SCOPE:
+            return UndecodableBody("the brand refused, with its permission granted")
+    return ShopBrand(None, None)
+
+
 async def read_brand(
     http: httpx2.AsyncClient, app: ShopApp, shop_domain: ShopDomain, access_token: str
 ) -> BrandResult:
@@ -419,7 +442,7 @@ async def read_brand(
         case 401:
             return AccessRefused("status 401")
         case 403:
-            return _NO_BRAND
+            return await _brand_refused(http, app, shop_domain, access_token)
         case 429 | 430:
             return RateLimited(reading.retry_after(response.headers.get("retry-after")))
         case status:
@@ -428,7 +451,7 @@ async def read_brand(
     if isinstance(answer, UndecodableBody):
         return answer
     if "ACCESS_DENIED" in _codes_of(answer.get("errors")):
-        return _NO_BRAND
+        return await _brand_refused(http, app, shop_domain, access_token)
     data = data_of(answer)
     if not json_utils.is_object(data):
         return data

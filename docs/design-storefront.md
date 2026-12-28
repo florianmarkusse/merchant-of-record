@@ -300,7 +300,9 @@ merchant types in as little as possible.
     which needs `unauthenticated_read_product_listings`. The shop's Admin token carries
     it, and opens that API in the header `Shopify-Storefront-Private-Token`: no second
     token. We ask for it before the app is listed, so that nobody has to approve twice. A
-    shop that has not granted it has no brand for us.
+    shop that has not granted it has no brand for us. That API refuses a token no longer
+    good in the same way, so a refusal is followed by asking the Admin API what the shop
+    granted: only a missing permission clears a logo we have.
 
 Pages: home with the collection, product with its variants, cart, and the terms, returns
 and contact pages. The cart's button makes a checkout session **through the same

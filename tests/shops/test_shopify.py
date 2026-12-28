@@ -593,13 +593,56 @@ def test_a_shop_without_a_brand_we_can_use_has_none(brand: object) -> None:
     assert _brand(lambda _: _look(brand)) == ShopBrand(None, None)
 
 
-def test_a_brand_we_may_not_read_is_none_and_never_costs_the_shop_its_connection() -> (
-    None
-):
-    denied = {"errors": [{"extensions": {"code": "ACCESS_DENIED"}}]}
-    assert _brand(lambda _: httpx2.Response(403)) == ShopBrand(None, None)
-    in_errors = httpx2.Response(200, json=denied)
-    assert _brand(lambda _: in_errors) == ShopBrand(None, None)
+def _denied(status: int) -> httpx2.Response:
+    """As a store answered on 28-Dec-2026, with 403, to a token without the permission
+    and to one it does not know."""
+    errors = [{"message": "", "extensions": {"code": "ACCESS_DENIED"}}]
+    return httpx2.Response(status, json={"errors": errors})
+
+
+def _may(*scopes: str) -> httpx2.Response:
+    handles = [{"handle": scope} for scope in scopes]
+    installation = {"accessScopes": handles}
+    return httpx2.Response(200, json={"data": {"currentAppInstallation": installation}})
+
+
+def _refused_brand(refusal: httpx2.Response, admin: httpx2.Response) -> BrandResult:
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        if not request.url.path.startswith("/admin/"):
+            return refusal
+        assert request.headers["X-Shopify-Access-Token"] == "t"
+        return admin
+
+    return _brand(answer)
+
+
+@pytest.mark.parametrize("status", [200, 403])
+def test_a_shop_that_did_not_let_us_read_its_brand_has_none(status: int) -> None:
+    ended = _refused_brand(_denied(status), _may("read_products", "read_locales"))
+    assert ended == ShopBrand(None, None)
+
+
+@pytest.mark.parametrize("status", [200, 403])
+def test_a_token_no_longer_good_does_not_say_that_a_shop_has_no_brand(
+    status: int,
+) -> None:
+    ended = _refused_brand(_denied(status), httpx2.Response(401))
+    assert isinstance(ended, AccessRefused)
+
+
+def test_a_brand_refused_for_no_reason_we_know_is_asked_again() -> None:
+    allowed = _may("read_products", "unauthenticated_read_product_listings")
+    assert isinstance(_refused_brand(_denied(403), allowed), UndecodableBody)
+    unsaid = httpx2.Response(200, json={"data": {"currentAppInstallation": None}})
+    assert isinstance(_refused_brand(_denied(403), unsaid), UndecodableBody)
+    limited = _refused_brand(_denied(403), httpx2.Response(429))
+    assert isinstance(limited, RateLimited)
+    assert isinstance(
+        _refused_brand(_denied(403), httpx2.Response(502)), OutcomeUnknown
+    )
+
+
+def test_a_brand_query_ends_as_the_platform_says() -> None:
     assert isinstance(_brand(lambda _: httpx2.Response(401)), AccessRefused)
     assert isinstance(_brand(lambda _: httpx2.Response(429)), RateLimited)
     assert isinstance(_brand(lambda _: httpx2.Response(500)), OutcomeUnknown)
