@@ -54,6 +54,9 @@ designed first where it adds tables or message shapes:
 the Shopify and Haravan apps (`design-storefront.md`), being built by
 `plan-storefront.md`.
 
+**Also beside these**: less code by sharing what the domains repeat, and the bugs that
+survey found first (`plan-simplify.md`).
+
 Slices of their own, placed when needed:
 
 - **Staff sign-in** (staff accounts, password plus a second factor,
