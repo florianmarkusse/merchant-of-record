@@ -5,17 +5,18 @@ session.
 
 ## Where this stands
 
-Steps 1 to 7b are built and not deployed: `mor.catalog` and
+Steps 1 to 7c are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify`, `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
 (the merchant's pages) with `mor.web.shop_storefront` (its storefront, and sharing it) and
-`mor.web.shop_quantities` (how many it sells),
+`mor.web.shop_quantities` (how many it sells) and `mor.web.shop_orders` (its orders),
 `mor.web.staff_merchants` (`/staff/merchants`), `mor.sealed`, the fake platform
 `mor.dev_vendors.shop`, `mor.storefront` (addresses, slugs, store, settings, approving,
-carts, selling, showing, brands), how many it sells (`mor.catalog.quantities`), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
+carts, selling, showing, brands), how many it sells (`mor.catalog.quantities`),
+orders that wait for their merchant (`mor.orders.confirmations`, `confirming`, `review`), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072`, `0078`, `0079`, `0084`, `0085` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
+`0072`, `0078`, `0079`, `0084`, `0085`, `0086` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
 `0030`. Shopify's module was tried on
 a development store on 27-Dec-2026, and its logo and color on 28-Dec-2026. A shop's products are read after its webhooks and compared every
 night. Connecting and the sync are fuzzed serially
@@ -24,13 +25,15 @@ the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no prod
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 7c**, orders that wait for the merchant. Nothing waits on the owner for it;
-how a buyer cancels an order that waits is settled first (the step says what is open).
+**Next: step 8**, the storefront's fuzzers. Nothing waits on the owner for it.
 
 Our example storefront is at `http://example.localhost:8741` once seeded. The Sandbox
 Shop's goes live from our app in its fake shop's admin (Storefront, Go live), as
 `tests_browser/test_storefront_smoke.py` does. In prod `live_blocker`
-(`mor.storefront.settings`) answers `not_yet` until step 7c, which takes that away.
+(`mor.storefront.settings`) answers `no_emails` until the notify slice of `README.md`
+tells a merchant that an order waits for it: the owner's decision of 28-Dec-2026.
+Not tried: whether Shopify's admin lets the frame our app is in download a label
+(`ts/shop_app.ts`).
 
 **At Shopify** the Partner organization BorderTabby has the app BorderTabby and the
 development store `bordertabby-dev.myshopify.com` (demo products, prices with tax, a
@@ -55,8 +58,8 @@ migration `0061` knows no HS prefixes, so no product gets a category from its co
 it again (`mor.markets.load --write`), then seed.
 
 **Refunds, returns and disputes are built** (`design-refunds.md`, `design-disputes.md`).
-Step 7c here builds on cancelling before pickup (`design-refunds.md` §7) and adds to the
-refund reasons and who bears them, which returns share.
+An order that waits for its merchant is cancelled without a shipment
+(`mor.orders.confirming.cancel_order`).
 
 **Before the app can be listed**: a public server (Deploy) and staff
 sign-in, slices of their own in `README.md`. They can be built beside this plan too.
@@ -277,30 +280,25 @@ Done.
 
 Tier: heavy — money, and concurrency with cancelling.
 
-S §7, for an order with a line that has no number: `order_confirmation`
-(`awaiting_merchant`, `confirmed`, `out_of_stock`, `timed_out`, `cancelled`), its label
-waiting, the Orders page in our app with "Confirm stock & get label" and "Out of stock —
-refund buyer", `out_of_stock` with its entries and credit note, and the 2-day timeout under
-the order's lock. An order whose every line has a number books its label at once, as API
-orders do, and one the merchant cannot send is cancelled before pickup as it is today.
-Then `live_blocker` lets prod go live. The page for the numbers
-(`mor.web.shop_quantities_html`) says today only that without one we sell from the shop's
-stock: it learns that such an order waits for the merchant's word, and one with a number
-does not.
+S §7: `order_confirmation` and its label waiting, the Orders page in our app, the reason
+`out_of_stock`, the 2-day timeout, cancelling while it waits, and `stock_hold`.
 
-A `stock_taking` of the shop's stock (no `quantity_id`) counts for ever today. Here it
-stops counting once its order is confirmed, as the merchant deducts it in its shop then,
-or is refunded. `quantity_id` also tells which lines have no number, so which orders wait.
-
-Settle first: a cancellation is one per shipment (`shipment_cancellation`), and an order in
-`awaiting_merchant` has none yet. A buyer who cancels then needs a way that transitions
-`order_confirmation` to `cancelled` and refunds without going through a shipment.
+Done.
 
 ### 8. The storefront's fuzzers
 
 Tier: heavy — a flow machine and a concurrent run.
 
-The rest of S §10. After step 7c. Each check seen to fail on a planted bug.
+The rest of S §10. Each check seen to fail on a planted bug.
+
+What step 7c leaves for it: the machine and the concurrent run make orders that wait, but
+no rule answers one, cancels it or lets its 2 days pass on purpose. That is pinned in
+`tests/storefront/test_confirming.py`, its races too. The rules to add are the merchant's
+two answers, a cancel by the buyer and by the merchant, the clock, "sell it again", and a
+dispute opened before an answer. To hold: an order has a shipment only if it waits for
+nobody or was confirmed; one that ended unsent is refunded once and whole unless a dispute
+has its money; a variant held back is not sold without a number.
+`tests/flow/taking_checks.py` counts takings and holds already.
 
 ### 9. Haravan
 
