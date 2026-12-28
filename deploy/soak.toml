@@ -74,21 +74,21 @@ paths = ["tests/flow/test_quote_flow_fuzz.py"]
 [[targets]]
 name = "payment-flow"
 examples = 6000
-most_examples = 4000
+most_examples = 6000
 guard_minutes = 90
 paths = ["tests/flow/test_payment_flow_fuzz.py"]
 
 [[targets]]
 name = "order-flow"
 examples = 6000
-most_examples = 4000
+most_examples = 6000
 guard_minutes = 120
 paths = ["tests/flow/test_order_flow_fuzz.py"]
 
 [[targets]]
 name = "settlement-flow"
 examples = 6000
-most_examples = 4000
+most_examples = 6000
 guard_minutes = 150
 paths = ["tests/flow/test_settlement_flow_fuzz.py"]
 
@@ -102,7 +102,7 @@ paths = ["tests/flow/test_shipment_flow_fuzz.py"]
 [[targets]]
 name = "carrier-invoice-flow"
 examples = 4000
-most_examples = 4000
+most_examples = 6000
 guard_minutes = 180
 paths = ["tests/flow/test_carrier_invoice_flow_fuzz.py"]
 
