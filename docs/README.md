@@ -54,8 +54,8 @@ designed first where it adds tables or message shapes:
 the Shopify and Haravan apps (`design-storefront.md`), being built by
 `plan-storefront.md`.
 
-**Also beside these**: less code by sharing what the domains repeat, and the bugs that
-survey found first (`plan-simplify.md`).
+**Also beside these**: less code by sharing what the domains repeat
+(`plan-simplify.md`).
 
 Slices of their own, placed when needed:
 

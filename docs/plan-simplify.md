@@ -36,7 +36,7 @@ positional, `_get`/`_post` in `main.py`).
 `docs/simplify-survey/notes.md` has the details.
 
 - The main `src` findings of reports 00 to 04 were read against the code and hold; a few of
-  05. Reports 06 to 12 were not, save the bugs named below: a step checks its own first.
+  05. Reports 06 to 12 were not: a step checks its own first.
 - These tests can go: the code they cover was broken and a remaining test failed.
   `test_an_account_that_gives_no_parts_back…`, `test_a_rail_with_keys_is_asked_again…`,
   `test_a_label_booked_met_again…`, `test_a_price_in_another_currency…`, the `divide` tests with
@@ -48,33 +48,13 @@ positional, `_get`/`_post` in `main.py`).
   `rails/accounts.py`: 32 lines less; the row-order check, pyright, ruff and 58 payout tests pass.
 - Rejected: the quantity check in `request_refund` (it guards money), and deleting
   `test_a_refund_that_paid_or_may_still_pay…` (no other refund test covers its pending
-  rule) or `test_money_taken_without_an_order…` (it cannot fail: fix it).
+  rule) or `test_money_taken_without_an_order…` (nothing else covers its branch).
 
-## Bugs found on the way
+## Where this stands
 
-Seen in the code or by running it:
-
-- `checkout/addresses.py`: `\d` accepts Thai numerals. The phone's CHECK wants `[0-9]`, so the buyer
-  should get an error page; a postcode is stored as typed.
-- `markets/records.py`, `_canonical_lines`: a route's `service` is left out of the hash, so a
-  changed live route is "unchanged" and never loads.
-- `bank/inbound.py`: the newest bank page is picked by comparing inbox ids, which `AGENTS.md` forbids.
-- `payments/inbound.py`, `apply_event`: an event with another payment id than the stored one is applied.
-- `payments/attempts.py`, `record_payment`: asserts on something a PSP can cause.
-
-Reported, not checked by a second reading:
-
-- `scripts/markets.py check` refuses a law change entered ahead (08).
-- The loader accepts two landed rates with one key (08).
-- A NUL in an API text field or an address reaches PostgreSQL: a 500 (10).
-- "²" in a staff number field, and an unknown shipment id, give a 500 (09).
-- "1 days" in transit (11).
-
-Tests that check less than they say: `drain` in `tests/payments/support.py` ignores failed
-deliveries; the 11 concurrent runs do not catch `scheduler.Finding`, so a deadlock has no
-last steps; `test_booking.py` redelivers nothing; `test_transfer_properties.py` ends in
-`or once == PAID`; `test_shop_pages.py:394` counts too few tables; `test_every_fact_decodes_back…` can miss a
-record.
+Step 1 is done: the bugs the survey found are fixed, save the market hash (step 10), and
+the tests that checked less than they said now check it. Nothing is deployed. **Next is
+step 2**, in the conventions; it depends on nothing here.
 
 ## Decisions
 
@@ -106,8 +86,7 @@ flow's fuzzers on the bigger budget (`.ai/rules/commands-and-tests.md`).
 
 Tier: heavy — payments, the bank and market data, each fix with a test that failed first.
 
-Check the reported ones first. Split it if the payment and bank fixes need a design. The
-market hash is fixed in step 10.
+The bugs in the reports, save the market hash. Done.
 
 ### 2. Shared helpers in the conventions
 
@@ -123,7 +102,14 @@ fruggals, news-check and recruitment have the same shapes.
 
 Tier: heavy — fuzzers and concurrent runs, whose draws must not change.
 
-00 test harness, A1 to A13. Needs step 2. Keep the replay test of each concurrent run. Split
+First a false alarm of the harness: `the_psp_releases_a_payment` (`tests/concurrent/actions.py`)
+reads the waiting payments and then releases one, which a worker may have cancelled in between
+(`psp_payment_abandon`); the fake answers `not_waiting` and the run fails. The nightly soak can
+meet it. `test_settlement_runs.py` with `seed=96` shows it.
+
+00 test harness, A1 to A13. The 12 runs' `except` also names `scheduler.Finding`, which the
+shared version of A2 keeps, and `drain` takes `may_fail` for a test about a failed delivery.
+Needs step 2. Keep the replay test of each concurrent run. Split
 the flow fuzzers from the concurrent runs if it outgrows a session.
 
 ### 4. Search across the domains
@@ -161,7 +147,8 @@ Tier: heavy — money flows and duplicate guards.
 
 Tier: standard — report 09 gives each function and its home.
 
-`grid`, `{id:uuid}` routes, `back_to`, `posted_form`, `hidden`. Needs step 2 for `hidden`.
+`grid`, `{id:uuid}` routes, `back_to`, `posted_form`, `hidden`. `whole_number` (`forms.py`)
+reads a typed number; `order_return_form.py` and the carrier case pages still do it by hand. Needs step 2 for `hidden`.
 Look at the pages in the browser before and after.
 
 ### 7. API, shop admin and buyer pages
@@ -183,6 +170,10 @@ Tier: standard — 04 and 05 say what changes, less what step 5 took.
 ### 10. Markets, tax, duties and the script
 
 Tier: standard — 08, with the CSV reading by msgspec that `README.md` plans.
+
+It fixes a bug: `_canonical_lines` (`markets/records.py`) leaves a route's `service` out of the
+hash, so a changed live route is "unchanged" and never loads. Write its test first. The script is
+checked against its old version as `.ai/rules/commands-and-tests.md` says.
 
 ### 11. Fake vendors and the seed
 
