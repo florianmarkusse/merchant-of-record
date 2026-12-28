@@ -24,6 +24,7 @@ class ConsumerName(StrEnum):
     PSP_INBOX_DECODE = "psp_inbox_decode"
     PAYMENT_EVENT_APPLY = "payment_event_apply"
     ORDER_CREATE = "order_create"
+    ORDER_CONFIRMATION_EXPIRE = "order_confirmation_expire"
     INVOICE_ISSUE = "invoice_issue"
     SESSION_PAYMENT_ENDED = "session_payment_ended"
     PSP_SETTLEMENT_FETCH = "psp_settlement_fetch"
@@ -89,6 +90,7 @@ type LocalConsumer = Literal[
     ConsumerName.PSP_INBOX_DECODE,
     ConsumerName.PAYMENT_EVENT_APPLY,
     ConsumerName.ORDER_CREATE,
+    ConsumerName.ORDER_CONFIRMATION_EXPIRE,
     ConsumerName.INVOICE_ISSUE,
     ConsumerName.SESSION_PAYMENT_ENDED,
     ConsumerName.SETTLEMENT_LINE_BOOK,
@@ -227,6 +229,12 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
                 ConsumerName.SETTLEMENT_LINE_BOOK,
                 ConsumerName.SHIPMENT_CREATE,
             )
+        # One that waits for its merchant is shipped once confirmed
+        # (docs/design-storefront.md §7).
+        case MessageType.ORDER_CONFIRMATION_CONFIRMED:
+            return (ConsumerName.SHIPMENT_CREATE,)
+        case MessageType.ORDER_CONFIRMATION_DUE:
+            return (ConsumerName.ORDER_CONFIRMATION_EXPIRE,)
         case (
             MessageType.PAYMENT_DECLINED
             | MessageType.PAYMENT_EXPIRED
@@ -462,6 +470,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.PSP_INBOX_DECODE
             | ConsumerName.PAYMENT_EVENT_APPLY
             | ConsumerName.ORDER_CREATE
+            | ConsumerName.ORDER_CONFIRMATION_EXPIRE
             | ConsumerName.INVOICE_ISSUE
             | ConsumerName.SESSION_PAYMENT_ENDED
             | ConsumerName.SETTLEMENT_LINE_BOOK

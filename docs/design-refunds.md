@@ -126,7 +126,7 @@ The reason decides, by a table in code:
 | `cancelled` before pickup | its price and our fees but the conversion fee | nothing |
 | `lost` by the carrier | nothing: it keeps its price | everything; a person claims it from the carrier |
 | `undeliverable`, returned or destroyed | everything but the tax we collected and the conversion fee | nothing |
-| `out_of_stock`, an oversold storefront order that waited for the merchant (not built, `design-storefront.md` §7) | its price: it sent nothing | our fees and the PSP's |
+| `out_of_stock`, a storefront order its merchant did not have or did not answer for (`design-storefront.md` §7) | as `cancelled` | nothing |
 | `second_capture` | nothing | nothing: the money was never ours |
 
 - **The merchant never bears the conversion fee.** What a refund takes off the
@@ -136,7 +136,7 @@ The reason decides, by a table in code:
   us never sells again is the fee lost, and that is ours. So a refund need not
   read the balance.
 - Our margin and the PSP fee the buyer paid stay booked as ours, so the merchant
-  bears them in the first two rows and the fourth. Global-e does the same.
+  bears them in every row but `lost` and `second_capture`. Global-e does the same.
 - `undeliverable` when it is the carrier's fault is refunded as `lost`: the person
   who confirms it (§8) picks.
 - **The merchant's balance may go negative.** We owe the buyer whatever it is, so a
@@ -241,6 +241,8 @@ shipment_cancellation   shipment_id (PK), state (asked | by_hand | cancelled |
                         too_late), who asked and when, who ended it and when
 ```
 
+- **An order that still waits for its merchant has no shipment**: it is cancelled and
+  refunded at once (`design-storefront.md` §7).
 - **One per shipment, for good.** Asked again, by whomever, it is the same one. A
   parcel the carrier has does not come back into our hands, so `too_late` stays.
 - **The carrier's word decides**: its answer to the call (`NotCancellable`), or a scan

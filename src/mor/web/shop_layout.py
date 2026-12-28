@@ -38,6 +38,7 @@ from mor.web.staff_layout import static_url
 NAME = "International shop"
 MENU = (
     ("products", "Products"),
+    ("orders", "Orders"),
     ("defaults", "Shop defaults"),
     ("boxes", "Boxes"),
     ("quantities", "How many we sell"),

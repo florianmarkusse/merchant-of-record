@@ -13,6 +13,7 @@ from postgresql_kit.rows import fetch_all, fetch_one, has_row, one_value
 from mor.audit import Actor
 from mor.catalog.classifying import carriers_of, follow_the_products
 from mor.catalog.descriptions import text_of_html
+from mor.catalog.quantities import sell_again
 from mor.catalog.records import (
     Product,
     ProductDetails,
@@ -55,18 +56,19 @@ class _KeptRow:
     maker_id: MakerId | None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _VariantRow:
     id: VariantId
     platform_variant_id: ShopVariantId
     merchant_sku: MerchantSku | None
+    stock: int | None
 
 
 async def _held_variants(conn: Connection, product_id: ProductId) -> list[_VariantRow]:
     return await fetch_all(
         conn,
         """
-        SELECT id, platform_variant_id, merchant_sku FROM variant
+        SELECT id, platform_variant_id, merchant_sku, stock FROM variant
         WHERE product_id = %(product)s ORDER BY id
         """,
         {"product": product_id},
@@ -147,8 +149,10 @@ async def write_product(
     text = ProductText(read.language, read.title, text_of_html(read.description_html))
     await insert_text(conn, product_id, text)
     ids: dict[ShopVariantId, VariantId] = {}
+    stock_before: dict[VariantId, int | None] = {}
     for variant in held:
         ids[variant.platform_variant_id] = variant.id
+        stock_before[variant.id] = variant.stock
     added = False
     variants: list[Variant] = []
     for position, variant in enumerate(read.variants):
@@ -172,6 +176,12 @@ async def write_product(
             await _update_variant(
                 conn, variant_id, variant.platform_item_id, position, variant.details
             )
+        # Of one it brings back, too, the shop says anew what there is.
+        if (
+            variant_id not in stock_before
+            or stock_before[variant_id] != variant.details.stock
+        ):
+            await sell_again(conn, variant_id, actor, now)
         variants.append(Variant(variant_id, variant.details))
     for variant in held:
         if variant.platform_variant_id in ids:

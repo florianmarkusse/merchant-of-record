@@ -340,6 +340,10 @@ async def stock_for(conn: Connection, variant_id: VariantId, left: int) -> int:
         JOIN payment_attempt a ON a.id = t.attempt_id
         WHERE t.variant_id = %(variant)s AND t.quantity_id IS NULL
           AND a.state NOT IN ('declined', 'expired', 'cancelled', 'captured_again')
+          AND NOT EXISTS (
+            SELECT 1 FROM order_ o
+            JOIN order_confirmation c ON c.order_id = o.id
+            WHERE o.attempt_id = t.attempt_id AND c.decided_at IS NOT NULL)
         """,
         {"variant": variant_id},
         int,

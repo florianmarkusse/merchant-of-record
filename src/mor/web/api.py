@@ -19,6 +19,7 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import Response
 
+import mor.orders.confirming
 from mor.audit import Actor, ActorKind
 from mor.checkout.countries import sold_into
 from mor.checkout.quotes import StoredQuote, read_made_quote, read_quote
@@ -56,6 +57,8 @@ from mor.merchants.store import (
     set_support_email,
     share_merchant,
 )
+from mor.orders.confirmations import read_confirmation
+from mor.orders.confirming import NoShipmentYet, order_cancellation
 from mor.orders.store import lock_order, order_by_session, read_order
 from mor.payouts.balance import merchant_balance
 from mor.payouts.run import holds_left
@@ -82,10 +85,8 @@ from mor.returns.review import (
     merchant_returns,
     returns_of_order,
 )
-from mor.shipments.cancellations import read_cancellation
-from mor.shipments.cancelling import IsAReturn, OnItsWay, ask_cancel
+from mor.shipments.cancelling import OnItsWay
 from mor.shipments.records import (
-    Cancellation,
     CancellationState,
     DocumentKind,
     ReachedMilestone,
@@ -329,10 +330,10 @@ async def get_order(
         tax_invoice = await invoice_for_order(conn, order.id)
         shipment = await order_shipment(conn, order.id)
         reached: list[ReachedMilestone] = []
-        cancellation: Cancellation | None = None
         if shipment is not None:
             reached = await reached_milestones(conn, shipment.id)
-            cancellation = await read_cancellation(conn, shipment.id)
+        confirmation = await read_confirmation(conn, order.id)
+        cancellation = await order_cancellation(conn, order.id)
         refunds = await refunds_of_order(conn, order.id)
         returns = await returns_of_order(conn, order.id, now)
         disputes = await disputes_of_order(conn, order.id, now)
@@ -345,6 +346,7 @@ async def get_order(
             quote,
             address,
             number,
+            confirmation,
             shipment,
             reached,
             cancellation,
@@ -504,18 +506,16 @@ async def cancel_order(
             case Claimed():
                 pass
         # A refusal from here on rolls the claim back.
-        shipment = await order_shipment(conn, own.id)
-        if shipment is None:
-            tx.force_rollback = True
-            return error_response(NO_SHIPMENT_YET)
-        asked = await ask_cancel(
+        asked = await mor.orders.confirming.cancel_order(
             conn,
-            shipment.id,
+            own.id,
             Actor(ActorKind.MERCHANT_API_KEY, ActorId(str(auth.key_id))),
             now,
             rng,
         )
-        assert not isinstance(asked, IsAReturn)  # `order_shipment` gives no return
+        if isinstance(asked, NoShipmentYet):
+            tx.force_rollback = True
+            return error_response(NO_SHIPMENT_YET)
         if isinstance(asked, OnItsWay) or asked.state == CancellationState.TOO_LATE:
             tx.force_rollback = True
             return error_response(TOO_LATE_TO_CANCEL)

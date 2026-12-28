@@ -3,9 +3,18 @@ under `localhost`: our example, which the seed makes, and the Sandbox Shop's, fr
 products to our checkout, without a script and under the pages' own policy. Its merchant
 takes it live in our app first."""
 
+import re
+
 from playwright.sync_api import Browser, expect
 
 from tests_browser.conftest import PORT, Smoke
+from tests_browser.paying import (
+    DECIDED_WITHIN_MS,
+    give_address,
+    pay,
+    reload_until,
+    type_card,
+)
 from tests_browser.watched import open_page
 
 
@@ -61,3 +70,29 @@ def test_a_cart_leads_from_the_merchants_host_to_our_checkout(
     page.wait_for_url(f"{smoke.self_url}/c/**")
     expect(page.get_by_text("2 × Cotton T-shirt")).to_be_visible()
     assert opened.refused == []
+    _pay_and_confirm(smoke, browser, page.url)
+
+
+def _pay_and_confirm(smoke: Smoke, browser: Browser, checkout: str) -> None:
+    """The order waits for its merchant, which confirms it and gets its label: a file
+    that only a request with the platform's session gets."""
+    buyer = open_page(browser, checkout)
+    give_address(buyer.page)
+    pay(buyer.page, "Card")
+    type_card(buyer.page, "4242424242424242")
+    buyer.page.wait_for_url(re.compile(r"/o/"), timeout=DECIDED_WITHIN_MS)
+    expect(buyer.page.get_by_text("is checking that it has")).to_be_visible()
+    opened = open_page(browser, f"{smoke.self_url}/{ADMIN}")
+    app = opened.page.frame_locator("#app")
+    app.get_by_role("link", name="Orders", exact=True).click()
+    app.get_by_role("button", name="Confirm stock & get label").click()
+    expect(app.get_by_role("status")).to_contain_text("Confirmed")
+    # The buyer's page has its number once the label is there.
+    reload_until(buyer.page, "Tracking number:")
+    app.get_by_role("link", name="Orders", exact=True).click()
+    label = app.get_by_role("link", name="Get the label")
+    with opened.page.expect_download() as downloading:
+        label.click()
+    assert downloading.value.suggested_filename.startswith("label-")
+    assert downloading.value.path().read_bytes().startswith(b"%PDF")
+    assert opened.refused == [], opened.refused

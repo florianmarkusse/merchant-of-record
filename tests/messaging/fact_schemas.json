@@ -1009,6 +1009,44 @@
     },
     "$ref": "#/$defs/MerchantPayoutWithdrawnV1"
   },
+  "order_confirmation_confirmed/v1": {
+    "$defs": {
+      "OrderConfirmationConfirmedV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "title": "OrderConfirmationConfirmedV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/OrderConfirmationConfirmedV1"
+  },
+  "order_confirmation_due/v1": {
+    "$defs": {
+      "OrderConfirmationDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "title": "OrderConfirmationDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/OrderConfirmationDueV1"
+  },
   "order_paid/v1": {
     "$defs": {
       "OrderPaidV1": {

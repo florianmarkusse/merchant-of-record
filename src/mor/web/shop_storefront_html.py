@@ -66,8 +66,8 @@ def _blocker_text(blocker: LiveBlocker) -> str:
             return "It cannot go live while your shop does not have our app."
         case "example":
             return "It is our example, which never goes live."
-        case "not_yet":
-            return "It cannot go live yet: we do not take orders for storefronts yet."
+        case "no_emails":
+            return "It cannot go live yet: we cannot email you about new orders yet."
         case "not_approved":
             return (
                 "It can go live once we have approved your business. We contact you"

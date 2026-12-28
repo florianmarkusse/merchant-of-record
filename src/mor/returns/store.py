@@ -54,6 +54,7 @@ def return_reason(reason: RefundReason) -> ReturnReason:
             return reason
         case (
             RefundReason.CANCELLED
+            | RefundReason.OUT_OF_STOCK
             | RefundReason.LOST
             | RefundReason.UNDELIVERABLE
             | RefundReason.SECOND_CAPTURE

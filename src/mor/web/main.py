@@ -29,6 +29,7 @@ from mor.web import (
     order_pages,
     order_return_form,
     sandbox,
+    shop_orders,
     shop_pages,
     shop_quantities,
     shop_storefront,
@@ -171,6 +172,27 @@ def make_app(
     async def shop_remove_box(request: Request) -> Response:
         return await shop_pages.post_box_removal(
             request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def shop_orders_page(request: Request) -> Response:
+        return await shop_orders.page(request, settings, open_connection, clock())
+
+    async def shop_label(request: Request) -> Response:
+        return await shop_orders.label(request, settings, open_connection, clock())
+
+    async def shop_answer_order(request: Request) -> Response:
+        return await shop_orders.post_answer(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def shop_cancel_order(request: Request) -> Response:
+        return await shop_orders.post_cancel(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def shop_sell_again(request: Request) -> Response:
+        return await shop_orders.post_sell_again(
+            request, settings, open_connection, clock()
         )
 
     async def shop_quantities_page(request: Request) -> Response:
@@ -761,6 +783,19 @@ def make_app(
         Route("/shops/{app_id}/boxes", shop_boxes, methods=["GET"]),
         Route("/shops/{app_id}/boxes", shop_save_box, methods=["POST"]),
         Route("/shops/{app_id}/boxes/remove", shop_remove_box, methods=["POST"]),
+        Route("/shops/{app_id}/orders", shop_orders_page, methods=["GET"]),
+        Route("/shops/{app_id}/orders/sell-again", shop_sell_again, methods=["POST"]),
+        Route("/shops/{app_id}/orders/{order_id}/label", shop_label, methods=["GET"]),
+        Route(
+            "/shops/{app_id}/orders/{order_id}/answer",
+            shop_answer_order,
+            methods=["POST"],
+        ),
+        Route(
+            "/shops/{app_id}/orders/{order_id}/cancel",
+            shop_cancel_order,
+            methods=["POST"],
+        ),
         Route("/shops/{app_id}/quantities", shop_quantities_page, methods=["GET"]),
         Route("/shops/{app_id}/quantities", shop_set_quantity, methods=["POST"]),
         Route(

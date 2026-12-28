@@ -22,6 +22,7 @@ from mor.ids import (
     HsCode,
     MerchantId,
     MerchantSku,
+    OrderId,
     StorefrontSlug,
     VariantId,
 )
@@ -38,6 +39,7 @@ from tests.flow.storefront_actions import (
     BUYERS_ADDRESS,
     CART_URL,
     open_for_business,
+    pay_for,
 )
 from tests.helpers import ENV
 from tests.quote.fixtures import quote_market
@@ -159,6 +161,47 @@ async def sell(shops: Shops, merchant_id: MerchantId, sku: MerchantSku) -> None:
     """One of it, into a checkout."""
     started = await check_out(shops, await cart_with(shops, merchant_id, {sku: 1}))
     assert isinstance(started, CheckoutSession), started
+
+
+@dataclass(frozen=True)
+class _OrderIdRow:
+    id: OrderId
+
+
+async def buy(
+    shops: Shops, merchant_id: MerchantId, wanted: dict[MerchantSku, int] | None = None
+) -> OrderId:
+    """A paid order, its facts handled."""
+    cart_id = await cart_with(shops, merchant_id, wanted or {MerchantSku("LIN-S"): 1})
+    started = await check_out(shops, cart_id)
+    assert isinstance(started, CheckoutSession), started
+    await quote(shops, started.id)
+    async with await connect(shops.url) as conn:
+        ended = await pay_for(conn, started.id, shops.clock[0], shops.rng)
+        assert ended == "a checkout can be paid"
+    await work(shops)
+    async with await connect(shops.url) as conn:
+        payment_id = await one_value(
+            conn,
+            "SELECT id FROM fake_vendor.psp_fake_payment"
+            " WHERE status = 'requires_action'",
+            {},
+            str,
+        )
+    answer = await shops.wired.control.post(
+        f"http://mor/_fake/psp/acct/payments/{payment_id}/release",
+        json={"outcome": "paid"},
+    )
+    assert answer.status_code == 200, answer.text
+    await work(shops)
+    async with await connect(shops.url) as conn:
+        made = await one_row(
+            conn,
+            "SELECT id FROM order_ WHERE session_id = %(session)s",
+            {"session": started.id},
+            _OrderIdRow,
+        )
+    return made.id
 
 
 async def count(conn: Connection, table: str) -> int:

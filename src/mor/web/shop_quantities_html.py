@@ -102,6 +102,8 @@ def _source_text(supply: Supply) -> str:
 
 
 def _left_text(supply: Supply) -> str:
+    if supply.held_back:
+        return "0: you said it is out of stock"
     left = left_of(supply)
     return "no limit" if left is None else str(max(left, 0))
 
@@ -177,6 +179,13 @@ def quantities_page(view: View, counts: ShopCounts) -> Response:
             "Your storefront sells from your shop's stock, unless you set a number"
             " here. Then it sells that many, whatever your shop's stock says.",
         ),
+        p(
+            {},
+            "An order from your shop's stock waits until you ",
+            a({"href": f"{base_in(view)}/orders"}, "confirm it"),
+            ", for at most 2 days. One where every product has a number does not wait:"
+            " we book its label as soon as the buyer pays.",
+        ),
         div(
             {"class": "notice info"},
             p(
@@ -199,7 +208,8 @@ def quantities_page(view: View, counts: ShopCounts) -> Response:
             h2({}, "Each variant"),
             p(
                 {"class": "muted"},
-                "Bought and being paid for count from when the number was set. A"
+                "Bought and being paid for count from when the number was set. Of your"
+                " shop's stock, what is bought counts until you confirm its order. A"
                 " payment that fails gives back what it held.",
             ),
             listed,

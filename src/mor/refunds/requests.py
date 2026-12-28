@@ -3,6 +3,7 @@
     request_refund          of an order's units, under the order's lock
     units_left              of an order, for a refund of all of them
     refund_cancelled        (local) of all that is left of a cancelled order
+    refund_unsent           of an order that waited for its merchant and is not sent
     refund_second_capture   (local) of a capture that makes no order, in full
     try_again               a person's, after a failure or a lost answer
 
@@ -42,7 +43,9 @@ from mor.messaging.facts import RefundRequestedV1, RefundRetriedV1
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.orders.confirmations import may_be_sent, read_confirmation
 from mor.orders.flow import service_carrier
+from mor.orders.records import ConfirmationState
 from mor.orders.store import LockedOrder, Order
 from mor.payments.attempts import LockedAttempt, lock_attempt
 from mor.payments.transitions import AttemptState
@@ -74,6 +77,7 @@ from mor.refunds.records import (
     RefundReason,
     RefundState,
     bearer_of,
+    never_sent,
 )
 from mor.refunds.store import insert_try, lock_refund, set_state, tries_of
 from mor.shipments.records import Shipment
@@ -97,7 +101,8 @@ class RefundMade:
 
 @dataclass(frozen=True)
 class NotRefundable:
-    """`not_everything`: a cancelled order goes back whole. `whole_only`: the PSP
+    """`not_everything`: an order that is not sent goes back whole. `not_confirmed`: it
+    waits for its merchant, or will not be sent. `whole_only`: the PSP
     gives no parts back. `no_amount`: the units cost the buyer nothing. `disputed` and
     `taken_by_dispute`: as `mor.disputes.store.RefundBlocker` says."""
 
@@ -106,6 +111,7 @@ class NotRefundable:
         "unknown_line",
         "more_than_left",
         "not_everything",
+        "not_confirmed",
         "whole_only",
         "no_amount",
         "disputed",
@@ -303,6 +309,10 @@ async def request_refund(
     """The order's lock keeps its refunds together within what was captured, and a
     unit is refunded once. Nothing is written before a refusal. `return_id`: the
     return whose units these are, refunded once."""
+    if not never_sent(reason) and not may_be_sent(
+        await read_confirmation(conn, order.id)
+    ):
+        return NotRefundable("not_confirmed")
     session = await session_by_id(conn, order.session_id)
     assert session is not None, order.id
     sold = session.lines
@@ -320,7 +330,7 @@ async def request_refund(
         left = line.quantity - before[number].units
         if units[number] > left:
             return NotRefundable("more_than_left")
-        if reason == RefundReason.CANCELLED and units[number] < left:
+        if never_sent(reason) and units[number] < left:
             return NotRefundable("not_everything")
 
     quote = await read_made_quote(conn, order.quote_id)
@@ -521,6 +531,40 @@ async def refund_cancelled(
                 reason,
             )
             return Applied() if released else Stale()
+
+
+async def refund_unsent(
+    conn: Connection,
+    order: LockedOrder,
+    actor: Actor,
+    now: datetime,
+    rng: random.Random,
+) -> bool:
+    """All of an order that waited for its merchant and is not sent: it has no shipment,
+    and no refund was made while it waited. False: refunded before, or a dispute has the
+    money; once an open one ends, this runs again (`mor.disputes.resuming`)."""
+    confirmation = await read_confirmation(conn, order.id)
+    assert confirmation is not None, order.id
+    match confirmation.state:
+        case ConfirmationState.OUT_OF_STOCK | ConfirmationState.TIMED_OUT:
+            reason = RefundReason.OUT_OF_STOCK
+        case ConfirmationState.CANCELLED:
+            reason = RefundReason.CANCELLED
+        case ConfirmationState.AWAITING_MERCHANT | ConfirmationState.CONFIRMED:
+            raise AssertionError(f"{order.id} {confirmation.state}, not ended")
+    left = await units_left(conn, order)
+    if not left:
+        return False
+    made = await request_refund(conn, order, reason, left, actor, now, rng)
+    match made:
+        case RefundMade():
+            return True
+        case NotRefundable(reason=refused):
+            assert refused in ("no_amount", "disputed", "taken_by_dispute"), (
+                order.id,
+                refused,
+            )
+            return False
 
 
 async def refund_second_capture(

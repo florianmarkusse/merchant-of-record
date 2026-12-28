@@ -54,7 +54,8 @@ from mor.merchants.classifications import SkuClassification
 from mor.merchants.records import KybState, Merchant
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.orders.records import OrderState
+from mor.orders.confirmations import Confirmation
+from mor.orders.records import ConfirmationState, OrderState
 from mor.orders.store import Order
 from mor.public_ids import (
     merchant_public_id,
@@ -187,6 +188,7 @@ type ErrorCode = Literal[
     "invalid_field",
     "idempotency_key_missing",
     "order_not_ready",
+    "order_not_confirmed",
     "too_late_to_cancel",
     "currency_not_supported",
     "unknown_category",
@@ -527,6 +529,17 @@ def not_refundable_error(refused: NotRefundable) -> ApiError:
                 ),
                 param="lines",
             )
+        case "not_confirmed":
+            return ApiError(
+                status=409,
+                type=ErrorType.INVALID_REQUEST,
+                code="order_not_confirmed",
+                message=(
+                    "the order was not confirmed, so nothing of it is sent: while it"
+                    " waits, cancel it to refund it whole"
+                ),
+                param="order_id",
+            )
         case "no_units" | "not_everything":
             # `RefundIn` takes at least one unit, and only a cancelled order has to
             # go back whole, which `shipment_cancel_refund` asks for, not a merchant.
@@ -830,6 +843,14 @@ class CancellationOut(
     asked_at: str
 
 
+class ConfirmationOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """That the order sells from the shop's own stock, so its label waits for the
+    merchant's word (docs/design-storefront.md §7), given in our app."""
+
+    state: ConfirmationState
+    confirm_by: str  # refunded then, if it still waits
+
+
 class RefundLineOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     line: int  # of the order's lines, 0 first
     quantity: int
@@ -863,7 +884,8 @@ class OrderOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=
     ship_to: AddressOut
     invoice_number: str | None  # once issued, moments after payment
     order_url: str  # the buyer's order page, with the invoice
-    shipment: ShipmentOut | None  # made moments after payment
+    confirmation: ConfirmationOut | None  # none: it waits for nobody
+    shipment: ShipmentOut | None  # made moments after payment or confirmation
     cancellation: CancellationOut | None  # none: nobody asked
     refunds: list[RefundOut]  # oldest first
     returns: list[ReturnOut]  # oldest first
@@ -955,6 +977,7 @@ def order_out(
     quote: MadeQuote,
     address: Address,
     invoice_number: str | None,
+    confirmation: Confirmation | None,
     shipment: Shipment | None,
     reached: list[ReachedMilestone],
     cancellation: Cancellation | None,
@@ -1008,6 +1031,13 @@ def order_out(
         ),
         invoice_number=invoice_number,
         order_url=f"{self_url}/o/{order.buyer_token}",
+        confirmation=(
+            None
+            if confirmation is None
+            else ConfirmationOut(
+                confirmation.state, rfc3339_seconds(confirmation.expires_at)
+            )
+        ),
         shipment=(
             None if shipment is None else _shipment_out(shipment, reached, self_url)
         ),

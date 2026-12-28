@@ -140,9 +140,33 @@ async function send(form: HTMLFormElement, button: HTMLElement | null): Promise<
   }
 }
 
+/** A file of ours, which only a request with the merchant's session gets. */
+async function download(link: HTMLAnchorElement): Promise<void> {
+  clearFailures();
+  try {
+    const answer = await fetch(link.href);
+    if (!answer.ok) {
+      fail("failed");
+      return;
+    }
+    const file = document.createElement("a");
+    file.href = URL.createObjectURL(await answer.blob());
+    file.download = link.download;
+    file.click();
+    URL.revokeObjectURL(file.href);
+  } catch {
+    fail("failed");
+  }
+}
+
 document.addEventListener("click", (event) => {
   const link = event.target instanceof Element ? event.target.closest("a") : null;
   if (link === null || link.target !== "" || !link.href.startsWith(`${location.origin}${base}/`)) {
+    return;
+  }
+  if (link.download !== "") {
+    event.preventDefault();
+    void download(link);
     return;
   }
   // A new tab, asked for on purpose, is the browser's.

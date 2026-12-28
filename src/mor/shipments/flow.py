@@ -1,6 +1,8 @@
 """Booking a paid order's label (docs/design-shipments.md §6).
 
-    order_paid ─▶ shipment_create (local, the order's lock): the shipment
+    order_paid | order_confirmation_confirmed
+        ─▶ shipment_create (local, the order's lock): nothing while the order waits
+        for its merchant (docs/design-storefront.md §7), else the shipment
         `booking`, its customs lines, book request #1 not sent;
         shipment_created. A ship-from outside the service's origin, or a
         carrier we hold no account with: `label_failed` at once, no request.
@@ -98,6 +100,7 @@ from mor.messaging.facts import (
 from mor.messaging.guard import DuplicateGuard, VendorRequestState
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
+from mor.orders.confirmations import may_be_sent, read_confirmation
 from mor.orders.store import LockedOrder
 from mor.shipments.cancellations import (
     end_cancelled,
@@ -233,7 +236,10 @@ async def create_shipment(
     conn: Connection, paid_order: LockedOrder, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Consumer `shipment_create`, the order locked: one outbound shipment
-    per order (its unique key)."""
+    per order (its unique key). One that waits for its merchant, or will not be sent,
+    gets none, whichever fact comes, however late."""
+    if not may_be_sent(await read_confirmation(conn, paid_order.id)):
+        return Stale()
     session = await session_by_id(conn, paid_order.session_id)
     assert session is not None  # the order's foreign key
     quote = await read_made_quote(conn, paid_order.quote_id)

@@ -130,16 +130,18 @@ storefront_quantity id, connection_id, variant_id (empty: each variant without a
 stock_taking        attempt_id, variant_id, number, quantity, and what it was taken from:
                     quantity_id (empty: the shop's stock) and how many there were;
                     append-only
-order_confirmation  order_id UNIQUE, state, expires_at (2 days from payment),
-                    decided_by, decided_at
+order_confirmation  order_id UNIQUE, state, expires_at (2 days from payment), who decided
+                    and when; no row for an order that waits for nobody
+stock_hold          order_id, variant_id, held_at, who released it and when: what the
+                    merchant said it does not have (§7)
 ```
 
 - **`Product` is the one `design-merchant-surfaces.md` §3 names**, so payment links use
   it too. A synced product belongs to the platform: our pages never edit what comes
   from there, only add what the platform lacks.
 - **Built so far**: `shop_app` to `shop_stock_unmatched` and `catalog_run` (`mor.shops`),
-  `product` to `product_classification`, the boxes, `shop_variant`, `storefront_quantity`
-  and `stock_taking` (`mor.catalog`).
+  `product` to `product_classification`, the boxes, `shop_variant`, `storefront_quantity`,
+  `stock_taking` and `stock_hold` (`mor.catalog`), `order_confirmation` (`mor.orders`).
 - **A sold line stays a snapshot** (`checkout_session_line`). No sync changes an order. It
   names its variant for what a payment takes (§7), without a foreign key, as the variant
   may go. A variant its shop took away and brings back has the id it had.
@@ -151,7 +153,7 @@ storefront:         preview ─▶ live ⇄ paused; each ─▶ closed (its last
 order_confirmation: awaiting_merchant ─▶ confirmed ─▶ book the label
                                      ├─▶ out_of_stock ─▶ refund in full
                                      ├─▶ timed_out (2 days) ─▶ refund in full
-                                     └─▶ cancelled (buyer cancelled before confirmation)
+                                     └─▶ cancelled (by buyer or merchant, before that)
 ```
 
 ## 4. What is sellable
@@ -402,7 +404,7 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
                  ├─ merchant confirms ───────────▶ confirmed ──▶ book the label
                  ├─ merchant marks out of stock ─▶ out_of_stock ─▶ refund in full
                  ├─ 2 days without an answer ────▶ timed_out ───▶ refund in full
-                 └─ buyer cancels first ─────────▶ cancelled ───▶ refund in full
+                 └─ buyer or merchant cancels ───▶ cancelled ───▶ refund in full
 ```
 
 - **The merchant may set how many our storefront sells**, per variant or one number for
@@ -428,8 +430,9 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
     may be taken.
   - **A payment its buyer leaves open ends after 30 minutes** (`design-payments.md` §4),
     so nobody keeps the last one by walking away.
-  - Until orders wait for their merchant (step 7c of the plan), a paid order's taking of
-    the shop's stock never ends: we can sell too few, never too many.
+  - **A taking of the shop's stock ends with the waiting**: confirmed, the merchant takes
+    it off in its shop; refunded, it was never sold. Between the word and the shop's own
+    count we may offer one too many, whose order waits for the merchant too.
 - **Which number holds.** A variant's own goes before the shop's, and a number before the
   shop's stock, which then does not matter for that variant. Taking a number back (an
   empty one) leaves it to what holds beneath. A product made by hand has no number and
@@ -452,28 +455,45 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
 - **Without a number, stock is checked at payment, then confirmed by the merchant.** The
   pay step makes no remote call. Our copy of the shop's stock can be seconds old and we do
   not reserve stock in the shop, so the merchant confirms before we book the label.
-- **The label waits for confirmation.** Today `order_paid` books it at once. For an order
-  from a storefront that waits, `order_confirmation_confirmed` does, so an oversold order
-  never has a label to cancel. API orders do not change.
-- **How the merchant confirms.** On `order_paid` the merchant is notified (email with the
-  notify slice, and in the Orders page of our portal / embedded app) with the items, SKUs,
-  payout amount and the 2-day deadline. Under the order's row lock it clicks either:
-  - **"Confirm stock & get label"**: transitions to `confirmed`, triggers carrier label
-    booking immediately, and shows the printable label (reminding the merchant to deduct
-    the unit in its own shop).
-  - **"Out of stock — refund buyer"**: transitions to `out_of_stock` and refunds the buyer
-    in full.
-- **2-day safety net.** A scheduled fact fires 2 days after payment. Time only starts
-  that step; the state under the order's lock decides, so a late confirmation meets a
-  refund and is told so.
-- **We bear what an oversale costs of an order that waited** (reason `out_of_stock`,
-  covering both merchant refusal and timeout): the merchant is not paid for goods it did not send, our margin is
-  given up and the PSP's fee is ours. It is a row of its own in `design-refunds.md` §4:
-  `lost`, which we bear too, leaves the merchant its price.
-  How often it happens is counted per merchant, so we see when this gets expensive.
-- **Buyer cancellation before confirmation.** An order still in `awaiting_merchant` has
-  no shipment yet, so a buyer who cancels then transitions `order_confirmation` to
-  `cancelled` and refunds directly without going through `shipment_cancellation`.
+- **The label waits for confirmation.** `order_create` writes the `order_confirmation`
+  with the order, when its payment took anything from the shop's stock. Both `order_paid`
+  and `order_confirmation_confirmed` run `shipment_create`, which under the order's lock
+  makes nothing while it waits or if it will not be sent. So an oversold order never has a
+  label to cancel. API orders have no such row and wait for nobody.
+- **How the merchant confirms.** On the Orders page of our app (`mor.web.shop_orders`),
+  which shows the items, SKUs, what it is paid and the deadline. Under the merchant's lock
+  and then the order's it says either:
+  - **"Confirm stock & get label"**: `confirmed`, and the label is booked. The page
+    reminds it to take the units off in its own shop.
+  - **"Out of stock: refund buyer"**: `out_of_stock`, and the buyer is refunded in full.
+- **What it does not have is not sold on** (`stock_hold`). Its shop's stock said that it was
+  there, so the next buyer would pay for the same missing one. Each variant the order took
+  from the stock is held back until its shop's stock of it changes, the shop brings the
+  variant back, or the merchant says on the Orders page that it has it after all. A number
+  the merchant sets sells whatever is held. The answer is for the whole order, so all its
+  variants without a number are held. The Orders page asks the merchant to correct its
+  stock, and staff see on the merchant's page how many are held, to follow up. The email
+  about it comes with the notify slice.
+- **2-day safety net.** `order_confirmation_due` fires 2 days after payment. Time only
+  starts that step; the state under the order's lock decides, so a late confirmation meets a
+  refund and is told so. Nothing is held back then: we do not know that it is missing.
+- **The merchant bears an order it does not send**, whether it says out of stock, does not
+  answer or its buyer cancels: its price and our fees, as for any order cancelled before
+  pickup (`design-refunds.md` §4). We bear only what is our fault or our carrier's. The
+  reason `out_of_stock`, for a refusal and for silence, is there to count them per merchant
+  (`/staff/merchants`).
+- **Cancelling an order that waits.** `mor.orders.confirming.cancel_order` is the one way
+  in for the buyer's page, the merchant's API and our app. Under the order's lock, one that
+  waits becomes `cancelled` and is refunded in the same transaction; it has no shipment, so
+  no `shipment_cancellation`. Any other goes on to its shipment (`design-refunds.md` §7).
+  Pages and the API show both as the order's one cancellation.
+- **Nothing else refunds an order that was not confirmed** (`not_confirmed`), so a refunded
+  order never gets a label. A dispute holds its refund up as any other, and its end asks
+  again (`design-disputes.md` §2).
+- **In prod no storefront goes live yet** (`no_emails`): without the notify slice's email a
+  merchant hears of an order only by opening our app, and bears our fees for each it misses.
+- **We push merchants to our own app, not the shop's.** A number set with us makes orders
+  wait for nobody, so the Orders page offers it.
 
 ## 8. Sharing the storefront
 
@@ -507,7 +527,7 @@ identically across Shopify, Haravan and social-only merchants.
 - Beside it, built: the storefront's settings (including marketplace opt-in), go live or
   pause, and the share guide (§8). Why a storefront cannot go live is one function
   (`mor.storefront.settings.live_blocker`), for the page and the step alike.
-- Then: orders awaiting confirmation with their labels.
+- And its orders: those that wait for its word, and the others with their labels.
 - Sign-in is the platform's own signed session, so no password of ours is needed. These
   are the first merchant pages, and later the dashboard's.
 - **Each request carries that session** (Shopify's docs read 27-Dec-2026). Shopify wants
@@ -538,7 +558,8 @@ identically across Shopify, Haravan and social-only merchants.
   data is deleted. A product's own values keep who changed them last and when; a field
   left empty goes back to the shop's default.
 - **The pages**: the products and what each still needs, the SKUs given twice on top, each
-  with a link to its products in the shop (`shopify://admin/products/…`); one
+  with a link to its products in the shop (`shopify://admin/products/…`); its
+  orders, those that wait on top, with their labels (`mor.web.shop_orders`, §7); one
   product with its prices per country and its own origin, weight and maker; the
   shop's defaults; its boxes; how many we sell of each variant, with what is left, bought
   and being paid for now (`mor.web.shop_quantities`, §7); its storefront

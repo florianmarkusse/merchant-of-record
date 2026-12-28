@@ -7,7 +7,10 @@
 A payment takes what it sells before it is asked for, under its merchant's lock, shared,
 and then its variants' row locks. What it took counts until its attempt ends without
 money for an order: that state says so by itself, so nothing gives it back and nothing
-can forget to. Never commits."""
+can forget to. What was taken of the shop's stock counts only while its order waits for
+the merchant: that takes it off in its shop then, or its buyer has the money back. What
+the merchant said it does not have is held back until its shop's stock changes. Never
+commits."""
 
 import hashlib
 import random
@@ -21,6 +24,7 @@ from mor.audit import Actor
 from mor.catalog.entering import LockedEntry
 from mor.db.connect import Connection
 from mor.ids import (
+    OrderId,
     PaymentAttemptId,
     ShopConnectionId,
     StorefrontQuantityId,
@@ -40,11 +44,14 @@ class Supply:
     there_are: int | None  # None: its shop does not count it
     taken: int
     being_paid: int  # of those taken, what is not paid for yet
+    held_back: bool  # its merchant said it has none, whatever its shop says
     installed: bool  # our app, in its shop; True for one made by hand
 
 
 def left_of(supply: Supply) -> int | None:
     """Below zero where the shop sold what we had too. None: as many as wanted."""
+    if supply.held_back:
+        return 0
     return None if supply.there_are is None else supply.there_are - supply.taken
 
 
@@ -60,6 +67,10 @@ async def supplies_of(
                q.variant_id IS NOT NULL AS is_own,
                coalesce(q.quantity, v.stock) AS there_are,
                k.taken, k.being_paid,
+               q.id IS NULL AND EXISTS (
+                 SELECT 1 FROM stock_hold h
+                 WHERE h.variant_id = v.id AND h.released_at IS NULL
+               ) AS held_back,
                c.state IS DISTINCT FROM 'uninstalled' AS installed
         FROM variant v
         LEFT JOIN shop_connection c ON c.id = v.connection_id
@@ -83,6 +94,10 @@ async def supplies_of(
           FROM stock_taking t JOIN payment_attempt a ON a.id = t.attempt_id
           WHERE t.variant_id = v.id AND t.quantity_id IS NOT DISTINCT FROM q.id
             AND a.state <> ALL(%(given_back)s)
+            AND (t.quantity_id IS NOT NULL OR NOT EXISTS (
+              SELECT 1 FROM order_ o JOIN order_confirmation c ON c.order_id = o.id
+              WHERE o.attempt_id = a.id AND c.state <> 'awaiting_merchant'
+            ))
         ) k
         WHERE v.id = ANY(%(variants)s)
         ORDER BY v.id
@@ -179,6 +194,52 @@ async def take(
                 "there_were": taking.there_were,
             },
         )
+
+
+# --- what the merchant does not have --------------------------------------------------
+
+
+async def hold_back(
+    conn: Connection, order_id: OrderId, attempt_id: PaymentAttemptId, now: datetime
+) -> None:
+    """What the order sold of the shop's stock, all of it, as the merchant does not say
+    which it lacks. Under the merchant's lock, as whatever writes the stock."""
+    await conn.execute(
+        """
+        INSERT INTO stock_hold (order_id, variant_id, held_at)
+        SELECT %(order)s, t.variant_id, %(now)s FROM stock_taking t
+        WHERE t.attempt_id = %(attempt)s AND t.quantity_id IS NULL
+        ORDER BY t.variant_id
+        """,
+        {"order": order_id, "attempt": attempt_id, "now": now},
+    )
+
+
+async def sell_again(
+    conn: Connection, variant_id: VariantId, actor: Actor, now: datetime
+) -> None:
+    """Its shop's stock changed, or the merchant says that it has it. Under the
+    merchant's lock."""
+    await conn.execute(
+        """
+        WITH held AS (
+          SELECT order_id, variant_id FROM stock_hold
+          WHERE variant_id = %(variant)s AND released_at IS NULL
+          ORDER BY order_id, variant_id FOR UPDATE
+        )
+        UPDATE stock_hold h
+        SET released_by_kind = %(actor_kind)s, released_by_id = %(actor_id)s,
+            released_at = %(now)s
+        FROM held
+        WHERE h.order_id = held.order_id AND h.variant_id = held.variant_id
+        """,
+        {
+            "variant": variant_id,
+            "actor_kind": actor.kind,
+            "actor_id": actor.id,
+            "now": now,
+        },
+    )
 
 
 # --- the merchant's number -----------------------------------------------------------

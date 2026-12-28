@@ -54,6 +54,11 @@ async def left_now(conn: Connection, variant_id: VariantId) -> int | None:
           AND t.quantity_id IS NOT DISTINCT FROM %(number)s::uuid
           AND a.state IN ('requested', 'action_required', 'authorised', 'cancelling',
                           'captured', 'needs_person')
+          AND (t.quantity_id IS NOT NULL OR NOT EXISTS (
+            SELECT 1 FROM order_ o
+            JOIN order_confirmation c ON c.order_id = o.id
+            WHERE o.attempt_id = t.attempt_id AND c.decided_at IS NOT NULL
+          ))
         """,
         {"variant": variant_id, "number": number},
         int,
@@ -66,6 +71,14 @@ async def left_now(conn: Connection, variant_id: VariantId) -> int | None:
             int,
         )
         return there_are - taken
+    held_back = await has_row(
+        conn,
+        "SELECT 1 FROM stock_hold"
+        " WHERE variant_id = %(variant)s AND released_at IS NULL",
+        {"variant": variant_id},
+    )
+    if held_back:
+        return 0
     counted = await has_row(
         conn,
         "SELECT 1 FROM variant WHERE id = %(variant)s AND stock IS NOT NULL",
@@ -99,6 +112,13 @@ async def check_takings(conn: Connection) -> None:
             WHERE t.variant_id = k.variant_id AND t.number <= k.number
               AND t.quantity_id IS NOT DISTINCT FROM k.quantity_id
               AND a.state NOT IN ('declined', 'expired', 'cancelled', 'captured_again')
+              -- One decided may have been so before this one: its goods are off the
+              -- shop's stock by then, or were never there.
+              AND (t.attempt_id = k.attempt_id OR k.quantity_id IS NOT NULL
+                   OR NOT EXISTS (
+                     SELECT 1 FROM order_ o
+                     JOIN order_confirmation c ON c.order_id = o.id
+                     WHERE o.attempt_id = t.attempt_id AND c.decided_at IS NOT NULL))
           )
         """,
         {},

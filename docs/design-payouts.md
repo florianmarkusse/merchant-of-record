@@ -17,7 +17,7 @@ An order is releasable when all of these hold:
 
 | Condition | Read from |
 |---|---|
-| Its parcel's story is over: delivered with the return window closed and, on a polled account, polling `over`; or cancelled; or lost, returned or destroyed, with its refund booked | `shipment`, `refund` |
+| Its parcel's story is over: delivered with the return window closed and, on a polled account, polling `over`; or cancelled, or never confirmed by its merchant; or lost, returned or destroyed, with its refund booked | `shipment`, `order_confirmation`, `refund` |
 | No return is open: none `requested`, and none `approved` that is not refunded yet | `return_request`, `refund` |
 | No dispute is open, and a lost one has a bearer decided | `dispute`, `dispute_decision` |
 | Its money reached our bank: its capture's settlement line is booked and that PSP payout is matched to a bank credit | `settlement_line`, `bank_match` |

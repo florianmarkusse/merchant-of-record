@@ -5,26 +5,23 @@ the console or any error on the page. Every buyer and address here is
 made up."""
 
 import re
-import time
 
 import httpx2
-import playwright.sync_api
 import postgresql_kit.rows_sync
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, expect
 
 from tests.cluster import connect_sync
 from tests_browser.conftest import DATABASE_URL, Smoke
+from tests_browser.paying import (
+    DECIDED_WITHIN_MS,
+    give_address,
+    pay,
+    reload_until,
+    type_card,
+)
 from tests_browser.watched import Watched, open_page
 
 
-ADDRESS = {
-    "Full name": "Tan Mei Ling",
-    "Email": "mei@example.test",
-    "Address": "1 Example Road",
-    "City or district": "Singapore",
-    "Postcode": "123456",
-    "Phone number": "9123 4567",
-}
 SESSION = {
     "lines": [
         {
@@ -46,9 +43,6 @@ SESSION = {
     "return_url": "https://shop.example/thanks",
     "cancel_url": "https://shop.example/cart",
 }
-# Long enough for the worker, the PSP's webhook and the page's next look.
-DECIDED_WITHIN_MS = 30_000
-RELOAD_AFTER_MS = 500
 PUSHING_SERVICE = "DHL Express Worldwide"
 
 
@@ -66,28 +60,6 @@ def _checkout(smoke: Smoke, reference: str) -> str:
     return str(answer.json()["url"])
 
 
-def _quote(page: Page) -> None:
-    page.get_by_role("combobox", name=re.compile("^Country")).select_option(
-        label="Singapore"
-    )
-    for label, value in ADDRESS.items():
-        page.get_by_role("textbox", name=label, exact=True).fill(value)
-    page.get_by_role("button", name="See the price").click()
-
-
-def _pay(page: Page, method: str) -> None:
-    page.get_by_role("radio", name=re.compile(method)).check()
-    page.get_by_role("button", name=re.compile(r"^Pay ")).click()
-
-
-def _type_card(page: Page, number: str) -> None:
-    frame = page.frame_locator("#card-fields iframe")
-    frame.get_by_label("Card number").fill(number)
-    frame.get_by_label("Expiry (MM/YY)").fill("12/30")
-    frame.get_by_label("CVC").fill("123")
-    frame.get_by_role("button", name="Pay").click()
-
-
 def _ends_on_the_order_page(watched: Watched) -> None:
     watched.page.wait_for_url(re.compile(r"/o/"), timeout=DECIDED_WITHIN_MS)
     expect(watched.page.get_by_text("invoice", exact=False).first).to_be_visible()
@@ -98,12 +70,12 @@ def test_a_card_typed_in_the_psps_fields_ends_on_the_order_page(
     smoke: Smoke, browser: Browser
 ) -> None:
     watched = open_page(browser, _checkout(smoke, "smoke-card"))
-    _quote(watched.page)
-    _pay(watched.page, "Card")
+    give_address(watched.page)
+    pay(watched.page, "Card")
     # Only the card form: the link to the PSP's page is hidden.
     expect(watched.page.locator("#card-fields iframe")).to_be_visible()
     expect(watched.page.get_by_role("link", name="Continue to payment")).to_be_hidden()
-    _type_card(watched.page, "4242424242424242")
+    type_card(watched.page, "4242424242424242")
     _ends_on_the_order_page(watched)
 
 
@@ -111,14 +83,14 @@ def test_a_declined_card_lets_the_buyer_pay_again(
     smoke: Smoke, browser: Browser
 ) -> None:
     watched = open_page(browser, _checkout(smoke, "smoke-declined"))
-    _quote(watched.page)
-    _pay(watched.page, "Card")
-    _type_card(watched.page, "4000000000000002")
+    give_address(watched.page)
+    pay(watched.page, "Card")
+    type_card(watched.page, "4000000000000002")
     expect(watched.page.get_by_text("Your payment was declined")).to_be_visible(
         timeout=DECIDED_WITHIN_MS
     )
-    _pay(watched.page, "Card")
-    _type_card(watched.page, "4242424242424242")
+    pay(watched.page, "Card")
+    type_card(watched.page, "4242424242424242")
     _ends_on_the_order_page(watched)
 
 
@@ -126,9 +98,9 @@ def test_a_card_that_asks_for_3ds_is_paid_once_passed(
     smoke: Smoke, browser: Browser
 ) -> None:
     watched = open_page(browser, _checkout(smoke, "smoke-3ds"))
-    _quote(watched.page)
-    _pay(watched.page, "Card")
-    _type_card(watched.page, "4000000000003220")
+    give_address(watched.page)
+    pay(watched.page, "Card")
+    type_card(watched.page, "4000000000003220")
     watched.page.get_by_role("button", name="Complete authentication").click()
     _ends_on_the_order_page(watched)
 
@@ -137,8 +109,8 @@ def test_without_javascript_the_buyer_pays_on_the_psps_page(
     smoke: Smoke, browser: Browser
 ) -> None:
     watched = open_page(browser, _checkout(smoke, "smoke-nojs"), javascript=False)
-    _quote(watched.page)
-    _pay(watched.page, "Card")
+    give_address(watched.page)
+    pay(watched.page, "Card")
     watched.page.get_by_role("link", name="Continue to payment").click()
     watched.page.get_by_role("button", name="Approve").click()
     _ends_on_the_order_page(watched)
@@ -146,8 +118,8 @@ def test_without_javascript_the_buyer_pays_on_the_psps_page(
 
 def test_a_qr_payment_ends_on_the_order_page(smoke: Smoke, browser: Browser) -> None:
     watched = open_page(browser, _checkout(smoke, "smoke-qr"))
-    _quote(watched.page)
-    _pay(watched.page, "QR")
+    give_address(watched.page)
+    pay(watched.page, "QR")
     expect(watched.page.get_by_text("Scan this code")).to_be_visible()
     # The buyer's phone scans the code: the fake's page for that payment.
     with connect_sync(DATABASE_URL) as conn:
@@ -171,7 +143,7 @@ def test_the_order_page_follows_the_parcel_to_its_delivery(
 ) -> None:
     watched = open_page(browser, _checkout(smoke, "smoke-parcel"))
     page = watched.page
-    _quote(page)
+    give_address(page)
     # The seed's account of this carrier pushes its events, so no poll to wait
     # for (src/mor/seed.py, CARRIER_WIRINGS).
     expect(page.get_by_text(PUSHING_SERVICE).first).to_be_visible(
@@ -180,10 +152,10 @@ def test_the_order_page_follows_the_parcel_to_its_delivery(
     choice = page.get_by_role("link", name=PUSHING_SERVICE)
     if choice.count():
         choice.click()
-    _pay(page, "Card")
-    _type_card(page, "4242424242424242")
+    pay(page, "Card")
+    type_card(page, "4242424242424242")
     _ends_on_the_order_page(watched)
-    _reload_until(page, "Tracking number:")
+    reload_until(page, "Tracking number:")
     expect(page.get_by_text("is preparing your parcel.")).to_be_visible()
 
     said = page.get_by_text("Tracking number:").inner_text()
@@ -202,7 +174,7 @@ def test_the_order_page_follows_the_parcel_to_its_delivery(
         json={"tracking_number": tracking_number, "all": True},
     )
     assert released.status_code == 200, released.text
-    _reload_until(page, "Your parcel was delivered.")
+    reload_until(page, "Your parcel was delivered.")
     expect(page.get_by_text("Picked up by the carrier:")).to_be_visible()
     assert watched.refused == [], watched.refused
 
@@ -213,31 +185,18 @@ def test_the_buyer_cancels_the_order_and_gets_the_money_back(
     """The form's POST passes our own origin check in a real browser."""
     watched = open_page(browser, _checkout(smoke, "smoke-cancel"))
     page = watched.page
-    _quote(page)
-    _pay(page, "Card")
-    _type_card(page, "4242424242424242")
+    give_address(page)
+    pay(page, "Card")
+    type_card(page, "4242424242424242")
     _ends_on_the_order_page(watched)
-    _reload_until(page, "Tracking number:")
+    reload_until(page, "Tracking number:")
 
     page.get_by_role("link", name="Cancel this order").click()
     page.get_by_role("button", name="Cancel this order").click()
     page.wait_for_url(re.compile(r"/o/[^/]+$"))
-    _reload_until(page, "Your order is cancelled and will not be sent.")
-    _reload_until(page, re.compile(r"^We (are refunding|refunded) "))
+    reload_until(page, "Your order is cancelled and will not be sent.")
+    reload_until(page, re.compile(r"^We (are refunding|refunded) "))
     assert watched.refused == [], watched.refused
-
-
-def _reload_until(page: Page, text: str | re.Pattern[str]) -> None:
-    """Neither the order page nor a staff page follows the worker by itself."""
-    deadline = time.monotonic() + DECIDED_WITHIN_MS / 1000
-    while time.monotonic() < deadline:
-        try:
-            page.get_by_text(text).first.wait_for(timeout=RELOAD_AFTER_MS)
-        except playwright.sync_api.TimeoutError:
-            page.reload()
-        else:
-            return
-    raise AssertionError(f"never said {text!r}")
 
 
 def test_a_carriers_bill_is_uploaded_and_a_difference_decided(
@@ -267,7 +226,7 @@ def test_a_carriers_bill_is_uploaded_and_a_difference_decided(
     page.get_by_role("combobox", name="Carrier").select_option(label=carrier)
     page.get_by_label("Invoice file, as the carrier gives it").set_input_files(file)
     page.get_by_role("button", name="Upload").click()
-    _reload_until(page, re.compile(r"^Differences to decide \([1-9]"))
+    reload_until(page, re.compile(r"^Differences to decide \([1-9]"))
     number = download.value.suggested_filename.removesuffix(".csv")
     page.get_by_role("link", name=number).click()
     page.get_by_role("link", name=re.compile("to decide$")).first.click()

@@ -112,6 +112,7 @@ class _OrderRow:
     tracking_status: TrackingStatus | None
     return_window_ends_at: datetime | None
     polling_state: PollingState | None
+    will_not_be_sent: bool
     refunded_as_cancelled: bool
     refunded_as_undelivered: bool
     return_undecided: bool
@@ -144,8 +145,13 @@ async def _order_rows(conn: Connection, merchant_id: MerchantId) -> list[_OrderR
         SELECT w.order_id, o.paid_at, w.currency, w.owed_minor,
                s.id AS shipment_id, s.booking_state, s.tracking_status,
                s.return_window_ends_at, s.polling_state,
+               EXISTS (SELECT 1 FROM order_confirmation c
+                       WHERE c.order_id = o.id
+                         AND c.state IN ('out_of_stock', 'timed_out', 'cancelled'))
+                 AS will_not_be_sent,
                EXISTS (SELECT 1 FROM refund r
-                       WHERE r.order_id = o.id AND r.reason = 'cancelled')
+                       WHERE r.order_id = o.id
+                         AND r.reason IN ('cancelled', 'out_of_stock'))
                  AS refunded_as_cancelled,
                EXISTS (SELECT 1 FROM refund r
                        WHERE r.order_id = o.id
@@ -211,6 +217,7 @@ def _facts(row: _OrderRow) -> OrderFacts:
         )
     return OrderFacts(
         parcel=parcel,
+        will_not_be_sent=row.will_not_be_sent,
         refunded_as_cancelled=row.refunded_as_cancelled,
         refunded_as_undelivered=row.refunded_as_undelivered,
         return_undecided=row.return_undecided,

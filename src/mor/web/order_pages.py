@@ -31,18 +31,15 @@ from mor.invoices.credit_notes import credit_note_of_order
 from mor.invoices.records import CreditNote, Invoice
 from mor.invoices.store import invoice_for_order
 from mor.merchants.store import read_merchant
+from mor.orders.confirmations import read_confirmation
+from mor.orders.confirming import NoShipmentYet, cancel_order, order_cancellation
+from mor.orders.records import ConfirmationState
 from mor.orders.store import Order, order_by_token
 from mor.refunds.records import RefundReason
 from mor.refunds.review import refunds_of_order
 from mor.returns.requests import MayReturn, NotReturnable, may_return
 from mor.returns.review import returns_of_order
-from mor.shipments.cancellations import read_cancellation
-from mor.shipments.cancelling import (
-    IsAReturn,
-    OnItsWay,
-    ask_cancel,
-    cancel_offered,
-)
+from mor.shipments.cancelling import OnItsWay, cancel_offered
 from mor.shipments.records import BookingState, Cancellation, TrackingStatus
 from mor.shipments.store import order_shipment, reached_milestones
 from mor.web.forms import same_origin
@@ -83,14 +80,18 @@ async def _parcel(conn: Connection, order_id: OrderId) -> ParcelView:
     """Where the parcel is. A booking that waits on a person is ours to solve:
     the buyer reads that the parcel is being prepared, as before it. The
     tracking number shows once its label is the one we keep."""
+    confirmation = await read_confirmation(conn, order_id)
+    waits_for = None if confirmation is None else confirmation.state
     shipment = await order_shipment(conn, order_id)
+    asked = await order_cancellation(conn, order_id)
     if shipment is None:
         return ParcelView(
             status=TrackingStatus.NONE,
+            confirmation=waits_for,
             tracking_number=None,
             reached=(),
-            cancellation=None,
-            can_cancel=False,
+            cancellation=asked,
+            can_cancel=waits_for == ConfirmationState.AWAITING_MERCHANT,
             window_ends_at=None,
         )
     tracking_number: TrackingNumber | None = None
@@ -106,9 +107,9 @@ async def _parcel(conn: Connection, order_id: OrderId) -> ParcelView:
             | BookingState.CANCELLED
         ):
             pass
-    asked = await read_cancellation(conn, shipment.id)
     return ParcelView(
         status=shipment.tracking_status,
+        confirmation=waits_for,
         tracking_number=tracking_number,
         reached=tuple(await reached_milestones(conn, shipment.id)),
         cancellation=asked,
@@ -223,28 +224,27 @@ async def post_cancel(
             return not_found()
         seller = await read_merchant(conn, order.merchant_id)
         assert seller is not None
-        shipment = await order_shipment(conn, order.id)
         may_withdraw = False
-        if shipment is None:
-            refused = "Your order was paid a moment ago. Try again in a few seconds."
-        else:
-            asked = await ask_cancel(conn, shipment.id, BUYER, now, rng)
-            match asked:
-                case Cancellation():
-                    return _to_order(order.buyer_token)
-                case IsAReturn():
-                    raise AssertionError("`order_shipment` gives no return")
-                case OnItsWay():
-                    refused = "It is too late: the carrier already has your parcel."
-                    match await may_return(conn, order, RefundReason.WITHDRAWAL, now):
-                        case MayReturn():
-                            may_withdraw = True
-                            refused = f"{refused} You can still change your mind."
-                        case NotReturnable():
-                            refused = (
-                                f"{refused} Contact {seller.display_name} if you no"
-                                " longer want it."
-                            )
+        asked = await cancel_order(conn, order.id, BUYER, now, rng)
+        match asked:
+            case Cancellation():
+                return _to_order(order.buyer_token)
+            case NoShipmentYet():
+                refused = (
+                    "Your order was paid or confirmed a moment ago. Try again in a few"
+                    " seconds."
+                )
+            case OnItsWay():
+                refused = "It is too late: the carrier already has your parcel."
+                match await may_return(conn, order, RefundReason.WITHDRAWAL, now):
+                    case MayReturn():
+                        may_withdraw = True
+                        refused = f"{refused} You can still change your mind."
+                    case NotReturnable():
+                        refused = (
+                            f"{refused} Contact {seller.display_name} if you no"
+                            " longer want it."
+                        )
     return _cancel_answer(
         CancelView(
             token=order.buyer_token,

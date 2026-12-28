@@ -80,7 +80,7 @@ from mor.messaging.guard import DuplicateGuard, VendorRequestState
 from mor.messaging.routing import ConsumerName
 from mor.money.currency import Currency
 from mor.money.rounding import RoundingMode
-from mor.orders.records import OrderState
+from mor.orders.records import ConfirmationState, OrderState
 from mor.payments.records import PspOperation
 from mor.payments.transitions import AttemptState
 from mor.payouts.records import (
@@ -218,6 +218,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("merchant_kyb_state", KybState),
     DatabaseEnum("message_type", MessageType, retired=ECHO_FACTS),
     DatabaseEnum("not_offered_reason", NotOfferedReason),
+    DatabaseEnum("order_confirmation_state", ConfirmationState),
     DatabaseEnum("order_state", OrderState),
     DatabaseEnum("payment_action_kind", ActionKind),
     DatabaseEnum("payment_attempt_state", AttemptState),

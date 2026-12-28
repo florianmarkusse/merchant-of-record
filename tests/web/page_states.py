@@ -72,6 +72,7 @@ from mor.psp.port import CaptureMode, SettlementMode, StatusMode
 from mor.public_ids import (
     dispute_public_id,
     merchant_public_id,
+    order_public_id,
     payout_public_id,
     product_public_id,
     refund_public_id,
@@ -143,6 +144,7 @@ from tests.shops.support import (
     work,
 )
 from tests.storefront.support import (
+    buy,
     cart_with,
     check_out,
     load_a_market,
@@ -1222,8 +1224,55 @@ async def storefront_pages(database_url: str) -> list[PageState]:
         await work(shops)
         gone = await shops.wired.control.get(f"/c/cs_{started.id.hex}")
         pages.append(_state(CHECKOUT, "sold out", "Back to your cart", gone))
+        await set_stock(shops, dress.sizes[0].platform_variant_id, 5)
+        await work(shops)
+        pages.extend(await _waiting_order_pages(shops, merchant_id))
 
     await with_shops(database_url, "signed", body)
+    return pages
+
+
+async def _waiting_order_pages(
+    shops: Shops, merchant_id: MerchantId
+) -> list[PageState]:
+    """Orders that wait for their merchant: as it and its buyer see them, one confirmed
+    and one it does not have."""
+    control = shops.wired.control
+    order_page = "/o/{token}"
+    pages = [await _in_admin(shops, "orders", "none", "No order waits for you")]
+    confirmed = await buy(shops, merchant_id)
+    lacking = await buy(shops, merchant_id)
+    async with await connect(shops.url) as conn:
+        token = await one_value(
+            conn,
+            "SELECT buyer_token FROM order_ WHERE id = %(order)s",
+            {"order": lacking},
+            str,
+        )
+    url = f"http://mor/o/{token}"
+    pages.append(await _in_admin(shops, "orders", "two wait", "Answer before"))
+    pages.append(
+        _state(order_page, "waits", "is checking that it has", await control.get(url))
+    )
+    for order_id, answer in ((confirmed, "confirm"), (lacking, "out_of_stock")):
+        path = f"orders/{order_public_id(order_id)}/answer"
+        await enter(shops, path, {"answer": answer})
+    await work(shops)
+    pages.append(
+        await _in_admin(shops, "orders", "answered", "Correct the stock in your shop")
+    )
+    pages.append(
+        _state(order_page, "not in stock", "does not have what", await control.get(url))
+    )
+    one = f"/staff/merchants/{merchant_public_id(merchant_id)}"
+    pages.append(
+        _state(
+            "/staff/merchants/{merchant_id}",
+            "to follow up",
+            "Not sold until it corrects",
+            await control.get(f"http://mor{one}"),
+        )
+    )
     return pages
 
 

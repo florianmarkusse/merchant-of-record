@@ -58,6 +58,7 @@ AHEAD = frozenset(
         "fake_vendor.shop_fake_access.ends_at",
         "public.carrier_invoice.due_on",
         "public.checkout_session.expires_at",
+        "public.order_confirmation.expires_at",
         "public.reserve_hold.ends_at",
         "public.dispute.respond_by",
         "public.dispute_event.respond_by",

@@ -47,6 +47,7 @@ NOT_PAGES = frozenset(
         "/o/{token}/invoice.pdf",
         "/o/{token}/credit-notes/{number}.pdf",
         "/brand/{color}.css",
+        "/shops/{app_id}/orders/{order_id}/label",
     }
 )
 

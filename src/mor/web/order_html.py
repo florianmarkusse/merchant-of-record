@@ -49,6 +49,7 @@ from mor.entity import ENTITY
 from mor.ids import TrackingNumber
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.orders.records import ConfirmationState
 from mor.refunds.records import RefundState
 from mor.refunds.review import OrderRefund
 from mor.returns.requests import MayReturn, NotReturnable
@@ -69,6 +70,7 @@ REFRESH_SECONDS = 2
 @dataclass(frozen=True, kw_only=True)
 class ParcelView:
     status: TrackingStatus
+    confirmation: ConfirmationState | None  # none: it waited for nobody
     tracking_number: TrackingNumber | None  # none until labelled
     reached: tuple[ReachedMilestone, ...]
     cancellation: Cancellation | None
@@ -178,6 +180,27 @@ def _reached(milestone: ShipmentMilestone) -> str:
             return "Destroyed by the carrier"
 
 
+def _not_sent(view: OrderView) -> str:
+    match view.parcel.confirmation:
+        case ConfirmationState.OUT_OF_STOCK:
+            return (
+                f"{view.merchant_name} does not have what you ordered any more, so your"
+                " order will not be sent."
+            )
+        case ConfirmationState.TIMED_OUT:
+            return (
+                f"{view.merchant_name} did not confirm your order in time, so it will"
+                " not be sent."
+            )
+        case (
+            ConfirmationState.CANCELLED
+            | ConfirmationState.CONFIRMED
+            | ConfirmationState.AWAITING_MERCHANT
+            | None
+        ):
+            return "Your order is cancelled and will not be sent."
+
+
 def _cancelling(view: OrderView) -> list[Child] | None:
     """What replaces where the parcel is: None while it is on its way to the buyer."""
     asked = view.parcel.cancellation
@@ -194,7 +217,7 @@ def _cancelling(view: OrderView) -> list[Child] | None:
                 ),
             ]
         case CancellationState.CANCELLED:
-            return [p({}, strong({}, "Your order is cancelled and will not be sent."))]
+            return [p({}, strong({}, _not_sent(view)))]
         case CancellationState.TOO_LATE:
             return None
 
@@ -221,7 +244,10 @@ def _too_late(view: OrderView) -> Child:
 
 def _parcel(view: OrderView) -> list[Child]:
     parcel = view.parcel
-    where: list[Child] = [p({}, strong({}, _where(parcel.status, view.merchant_name)))]
+    stands = _where(parcel.status, view.merchant_name)
+    if parcel.confirmation == ConfirmationState.AWAITING_MERCHANT:
+        stands = f"{view.merchant_name} is checking that it has what you ordered."
+    where: list[Child] = [p({}, strong({}, stands))]
     shown = _cancelling(view) or where
     shown.append(_too_late(view))
     if parcel.tracking_number is not None:
@@ -248,6 +274,11 @@ def _next(view: OrderView) -> str:
                 return "We refund what you paid to the way you paid."
             case CancellationState.TOO_LATE:
                 pass
+    if view.parcel.confirmation == ConfirmationState.AWAITING_MERCHANT:
+        return (
+            f"{view.merchant_name} confirms your order within 2 days and sends it. If"
+            " it cannot, we refund you in full."
+        )
     match view.parcel.status:
         case TrackingStatus.NONE:
             return (

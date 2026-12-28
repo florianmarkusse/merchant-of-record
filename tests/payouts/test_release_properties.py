@@ -33,6 +33,7 @@ ARRIVED = ParcelFacts(
 )
 DONE = OrderFacts(
     parcel=ARRIVED,
+    will_not_be_sent=False,
     refunded_as_cancelled=False,
     refunded_as_undelivered=False,
     return_undecided=False,
@@ -71,6 +72,10 @@ def test_an_order_is_payable_from_the_moment_its_return_window_closes() -> None:
     ("facts", "reason"),
     [
         (replace(DONE, parcel=None), "not_sent"),
+        (
+            replace(DONE, parcel=None, will_not_be_sent=True),
+            "cancelled_not_refunded",
+        ),
         (_with(TrackingStatus.NONE), "not_sent"),
         (_with(TrackingStatus.NONE, BookingState.LABEL_FAILED), "not_sent"),
         (_with(TrackingStatus.NONE, BookingState.CANCELLING), "not_sent"),
@@ -113,6 +118,7 @@ def test_each_thing_still_open_holds_an_order_by_itself(
             _with(TrackingStatus.NONE, BookingState.CANCELLED),
             refunded_as_cancelled=True,
         ),
+        replace(DONE, parcel=None, will_not_be_sent=True, refunded_as_cancelled=True),
         replace(_with(TrackingStatus.LOST), refunded_as_undelivered=True),
         replace(_with(TrackingStatus.DESTROYED), refunded_as_undelivered=True),
         # The dispute took what a refund would have: none will follow.

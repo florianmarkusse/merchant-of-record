@@ -386,8 +386,9 @@ async def _unsettled(conn: Connection) -> bool:
 
 async def _settle_everything(worker: Connection, world: Refunding) -> None:
     """The PSP pays nothing out while refunds and disputes leave less than its smallest
-    payout, so other buyers pay until it does; then all of it is read."""
-    for _ in range(12):
+    payout, so other buyers pay until it does; then all of it is read. A dispute that is
+    lost and won many times, beside cancelled orders, took more than 12 of them."""
+    for _ in range(60):
         await cut(world)
         if not await _unsettled(worker):
             break

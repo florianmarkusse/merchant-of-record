@@ -41,8 +41,9 @@ class ParcelFacts:
 
 @dataclass(frozen=True, kw_only=True)
 class OrderFacts:
-    parcel: ParcelFacts | None  # none: not made yet
-    refunded_as_cancelled: bool
+    parcel: ParcelFacts | None  # none: not made yet, or never
+    will_not_be_sent: bool  # its merchant did not confirm it, or its buyer cancelled
+    refunded_as_cancelled: bool  # or as out of stock
     refunded_as_undelivered: bool
     return_undecided: bool  # a claim nobody judged
     return_unrefunded: bool  # one approved whose buyer is not refunded
@@ -75,6 +76,8 @@ def _undelivered(facts: OrderFacts) -> HoldReason | None:
 
 
 def _parcel(facts: OrderFacts, now: datetime) -> HoldReason | None:
+    if facts.will_not_be_sent:
+        return None if facts.refunded_as_cancelled else "cancelled_not_refunded"
     parcel = facts.parcel
     if parcel is None:
         return "not_sent"

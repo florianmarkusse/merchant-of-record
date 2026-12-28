@@ -22,7 +22,7 @@ class Moved:
     """It has the state asked for, now or already."""
 
 
-type LiveBlocker = Literal["closed", "example", "not_yet", "not_approved"]
+type LiveBlocker = Literal["closed", "example", "no_emails", "not_approved"]
 
 
 @dataclass(frozen=True)
@@ -38,10 +38,10 @@ def live_blocker(
         return "closed"
     if storefront.example:
         return "example"
-    # Until a storefront's order waits for its merchant's confirmation
-    # (docs/design-storefront.md §7): it would book its label at once.
+    # Until a merchant is emailed about an order that waits for it (the notify slice,
+    # docs/README.md): one it misses is refunded after 2 days, and costs it our fees.
     if environment == Environment.PROD:
-        return "not_yet"
+        return "no_emails"
     if seller.kyb_state != KybState.APPROVED:
         return "not_approved"
     return None

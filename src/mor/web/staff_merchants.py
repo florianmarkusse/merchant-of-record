@@ -50,6 +50,7 @@ from mor.db.connect import Connection, connect
 from mor.ids import ActorId, MerchantId, StorefrontSlug
 from mor.merchants.records import KybState, Merchant
 from mor.merchants.store import merchants, read_merchant
+from mor.orders.review import ConfirmationCounts, confirmation_counts
 from mor.public_ids import merchant_public_id, parse_merchant_id
 from mor.shops.comparing import ComparedShop, compared_shops
 from mor.storefront.addresses import storefront_origin
@@ -98,11 +99,12 @@ class MerchantForm(
     seen_slug: StorefrontSlug | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class MerchantSeen:
     seller: Merchant
     storefront: Storefront | None
     shops: tuple[ComparedShop, ...]
+    counts: ConfirmationCounts
 
 
 def merchant_address(merchant_id: MerchantId) -> str:
@@ -307,6 +309,28 @@ def _about(seen: MerchantSeen, settings: Settings) -> list[Child]:
     return said
 
 
+def _confirming(counts: ConfirmationCounts) -> list[Child]:
+    """How well it answers for the orders that wait for it, to follow up."""
+    said: list[Child] = [
+        h2({}, "Orders it confirms"),
+        p(
+            {},
+            f"{counts.waiting} waiting, {counts.confirmed} confirmed,"
+            f" {counts.out_of_stock} out of stock, {counts.timed_out} not answered in"
+            " time.",
+        ),
+    ]
+    if counts.held_back > 0:
+        said.append(
+            p(
+                {"class": "notice bad"},
+                f"Not sold until it corrects its shop's stock: {counts.held_back} of"
+                " its variants, which it said are out of stock. Ask it to.",
+            )
+        )
+    return said
+
+
 def _render(
     seen: MerchantSeen,
     settings: Settings,
@@ -323,6 +347,7 @@ def _render(
         p({"role": "status"}, strong({}, note)) if note else None,
         p({"class": "notice bad", "role": "alert"}, refused) if refused else None,
         _about(seen, settings),
+        _confirming(seen.counts),
         h2({}, "Names and approval"),
         _merchant_form(seen, typed),
     )
@@ -333,9 +358,10 @@ async def _seen(conn: Connection, merchant_id: MerchantId) -> MerchantSeen | Non
     if seller is None:
         return None
     return MerchantSeen(
-        seller,
-        await storefront_of(conn, merchant_id),
-        tuple(await compared_shops(conn, merchant_id)),
+        seller=seller,
+        storefront=await storefront_of(conn, merchant_id),
+        shops=tuple(await compared_shops(conn, merchant_id)),
+        counts=await confirmation_counts(conn, merchant_id),
     )
 
 

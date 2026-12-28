@@ -133,7 +133,7 @@ def test_only_an_approved_merchant_goes_live_and_in_prod_none_yet(
             assert refused == NotMoved("not_approved"), state
         await _approve(shops, merchant_id, KybState.APPROVED)
         in_prod = await _go_live(shops, merchant_id, Environment.PROD)
-        assert in_prod == NotMoved("not_yet")
+        assert in_prod == NotMoved("no_emails")
         assert await _state(shops, merchant_id) == StorefrontState.PREVIEW
         assert await _pause(shops, merchant_id) == NotMoved("not_live")
         for _ in range(2):  # the same step twice changes nothing more

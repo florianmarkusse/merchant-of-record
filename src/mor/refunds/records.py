@@ -25,6 +25,7 @@ class RefundReason(StrEnum):
     DEFECTIVE = "defective"
     NOT_AS_DESCRIBED = "not_as_described"
     CANCELLED = "cancelled"  # before pickup
+    OUT_OF_STOCK = "out_of_stock"  # the merchant had it not, or did not answer
     LOST = "lost"  # by the carrier
     UNDELIVERABLE = "undeliverable"  # returned or destroyed
     SECOND_CAPTURE = "second_capture"  # money taken that makes no order
@@ -35,6 +36,7 @@ type OrderRefundReason = Literal[
     RefundReason.DEFECTIVE,
     RefundReason.NOT_AS_DESCRIBED,
     RefundReason.CANCELLED,
+    RefundReason.OUT_OF_STOCK,
     RefundReason.LOST,
     RefundReason.UNDELIVERABLE,
 ]
@@ -54,11 +56,28 @@ def bearer_of(reason: OrderRefundReason) -> RefundBearer:
             | RefundReason.DEFECTIVE
             | RefundReason.NOT_AS_DESCRIBED
             | RefundReason.CANCELLED
+            | RefundReason.OUT_OF_STOCK
             | RefundReason.UNDELIVERABLE
         ):
             return RefundBearer.MERCHANT
         case RefundReason.LOST:
             return RefundBearer.OURS
+
+
+def never_sent(reason: OrderRefundReason) -> bool:
+    """Of a whole order whose parcel no carrier takes: what we held for one goes back
+    too (docs/design-refunds.md §5)."""
+    match reason:
+        case RefundReason.CANCELLED | RefundReason.OUT_OF_STOCK:
+            return True
+        case (
+            RefundReason.WITHDRAWAL
+            | RefundReason.DEFECTIVE
+            | RefundReason.NOT_AS_DESCRIBED
+            | RefundReason.LOST
+            | RefundReason.UNDELIVERABLE
+        ):
+            return False
 
 
 class RefundState(StrEnum):

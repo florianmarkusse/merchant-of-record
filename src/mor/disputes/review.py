@@ -398,6 +398,11 @@ async def refunds_left_out(conn: Connection, now: datetime) -> list[RefundLeftOu
                   FROM refund_line b JOIN refund g ON g.id = b.refund_id
                   WHERE g.order_id = k.id AND b.line_no = sold.line_no))
           UNION
+          SELECT c.order_id, NULL::uuid AS return_id
+          FROM order_confirmation c
+          WHERE c.state IN ('out_of_stock', 'timed_out', 'cancelled')
+            AND NOT EXISTS (SELECT 1 FROM refund f WHERE f.order_id = c.order_id)
+          UNION
           SELECT r.order_id, r.id AS return_id
           FROM return_request r LEFT JOIN shipment s ON s.return_id = r.id
           WHERE r.state = 'approved'

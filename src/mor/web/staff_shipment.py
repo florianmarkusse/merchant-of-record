@@ -385,6 +385,7 @@ def _of_undelivered(reason: RefundReason) -> UndeliveredReason | None:
             | RefundReason.DEFECTIVE
             | RefundReason.NOT_AS_DESCRIBED
             | RefundReason.CANCELLED
+            | RefundReason.OUT_OF_STOCK
             | RefundReason.SECOND_CAPTURE
         ):
             return None

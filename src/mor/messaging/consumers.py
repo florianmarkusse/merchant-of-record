@@ -30,6 +30,7 @@ import mor.disputes.resuming
 import mor.duties.lookups
 import mor.invoices.credit_notes
 import mor.invoices.store
+import mor.orders.confirming
 import mor.orders.flow
 import mor.payments.flow
 import mor.payments.inbound
@@ -94,6 +95,8 @@ from mor.messaging.facts import (
     MerchantPayoutApprovedV1,
     MerchantPayoutDueV1,
     MerchantPayoutWithdrawnV1,
+    OrderConfirmationConfirmedV1,
+    OrderConfirmationDueV1,
     OrderPaidV1,
     PaymentAbandonDueV1,
     PaymentAttemptCreatedV1,
@@ -527,6 +530,11 @@ async def run_local(
             session = await lock_session(conn, captured.checkout_session_id)
             assert session is not None, f"no session for {captured!r}"
             return await mor.orders.flow.create_order(conn, session, captured, now, rng)
+        case ConsumerName.ORDER_CONFIRMATION_EXPIRE:
+            order_id = expect(fact, OrderConfirmationDueV1).order_id
+            waiting_order = await lock_order(conn, order_id)
+            assert waiting_order is not None, f"no order {order_id}"
+            return await mor.orders.confirming.time_out(conn, waiting_order, now, rng)
         case ConsumerName.INVOICE_ISSUE:
             order_id = expect(fact, OrderPaidV1).order_id
             paid_order = await lock_order(conn, order_id)
@@ -656,7 +664,9 @@ async def run_local(
             bank_account = await mor.bank.matching.lock_bank_account(conn, shown_at)
             return await mor.bank.matching.match_account(conn, bank_account, now, rng)
         case ConsumerName.SHIPMENT_CREATE:
-            order_id = expect(fact, OrderPaidV1).order_id
+            if not isinstance(fact, OrderPaidV1 | OrderConfirmationConfirmedV1):
+                raise WrongFact(expected="shipment_create", actual=fact)
+            order_id = fact.order_id
             paid_order = await lock_order(conn, order_id)
             assert paid_order is not None, f"no order {order_id}"
             return await mor.shipments.flow.create_shipment(conn, paid_order, now, rng)

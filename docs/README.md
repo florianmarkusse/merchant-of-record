@@ -61,8 +61,10 @@ Slices of their own, placed when needed:
   the first prod deploy; until then staff pages are mounted outside prod
   only.
 - **Notify**: buyer emails and merchant webhooks together, with a fake
-  mailbox, and the email to a merchant whose shop gives a SKU twice
-  (`design-storefront.md` §4) (`design-payments.md` §11, `design-psp-integration.md` §6).
+  mailbox, the email to a merchant whose shop gives a SKU twice
+  (`design-storefront.md` §4), and those to a merchant with an order that waits for it, one
+  that is about to time out, and stock to correct in its shop (§7 there): no storefront goes
+  live in prod before these (`design-payments.md` §11, `design-psp-integration.md` §6).
 - **Deploy**, once a VPS exists (`design-test-setup.md` §6): the deploy
   script (with Pango for WeasyPrint), nginx with TLS and per-IP and
   per-key request limits, the heartbeat, a prod database role

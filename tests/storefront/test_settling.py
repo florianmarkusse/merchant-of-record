@@ -212,7 +212,7 @@ def test_in_prod_the_page_says_that_no_storefront_goes_live_yet(
         ) as admin:
             path = f"/shops/{shops.app.id}/storefront"
             page = await admin.get(path)
-            assert "we do not take orders for storefronts yet" in page.text
+            assert "we cannot email you about new orders yet" in page.text
             assert "Go live" not in page.text
             moved = await admin.post(f"{path}/state", data={"move": "go_live"})
             assert "Your storefront is not live" in moved.text

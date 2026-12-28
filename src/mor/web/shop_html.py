@@ -86,6 +86,17 @@ class Said(StrEnum):
     NUMBER_TAKEN_BACK = "number_taken_back"
     SOLD_SINCE = "sold_since"
     VARIANT_GONE = "variant_gone"
+    CONFIRMED = "confirmed"
+    OUT_OF_STOCK = "out_of_stock"
+    CONFIRMED_BEFORE = "confirmed_before"
+    REFUNDED_BEFORE = "refunded_before"
+    CANCELLED_BEFORE = "cancelled_before"
+    TIMED_OUT = "timed_out"
+    ORDER_CANCELLED = "order_cancelled"
+    CANCEL_ASKED = "cancel_asked"
+    TOO_LATE_TO_CANCEL = "too_late_to_cancel"
+    LABEL_ON_ITS_WAY = "label_on_its_way"
+    SOLD_AGAIN = "sold_again"
 
 
 def said_text(said: Said) -> str:
@@ -134,6 +145,34 @@ def said_text(said: Said) -> str:
             )
         case Said.VARIANT_GONE:
             return "Not saved: your shop does not have that variant any more."
+        case Said.CONFIRMED:
+            return (
+                "Confirmed: its label is here in a moment. Take what it sold off the"
+                " stock in your shop now."
+            )
+        case Said.OUT_OF_STOCK:
+            return (
+                "We are refunding the buyer. Correct the stock in your shop: until it"
+                " changes, we do not sell what was in the order."
+            )
+        case Said.CONFIRMED_BEFORE:
+            return "Nothing changed: the order was confirmed before."
+        case Said.REFUNDED_BEFORE:
+            return "Nothing changed: you said before that it is out of stock."
+        case Said.CANCELLED_BEFORE:
+            return "Do not send it: the order was cancelled, and its buyer is refunded."
+        case Said.TIMED_OUT:
+            return "Do not send it: your 2 days were over, and its buyer is refunded."
+        case Said.ORDER_CANCELLED:
+            return "Do not send it: the order is cancelled, and its buyer is refunded."
+        case Said.CANCEL_ASKED:
+            return "Do not send it: we are cancelling its label, then refund its buyer."
+        case Said.TOO_LATE_TO_CANCEL:
+            return "Not cancelled: the carrier already has the parcel."
+        case Said.LABEL_ON_ITS_WAY:
+            return "Not cancelled yet: its label is being made. Try again in a moment."
+        case Said.SOLD_AGAIN:
+            return "We sell it again."
 
 
 @dataclass(frozen=True, kw_only=True)

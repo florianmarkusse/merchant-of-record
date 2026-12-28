@@ -149,6 +149,8 @@ class MessageType(StrEnum):
     PSP_EVENT_RECEIVED = "psp_event_received"
     CHECKOUT_SESSION_COMPLETED = "checkout_session_completed"
     ORDER_PAID = "order_paid"
+    ORDER_CONFIRMATION_DUE = "order_confirmation_due"
+    ORDER_CONFIRMATION_CONFIRMED = "order_confirmation_confirmed"
     INVOICE_ISSUED = "invoice_issued"
     PSP_SETTLEMENT_DUE = "psp_settlement_due"
     SETTLEMENT_LINE_RECEIVED = "settlement_line_received"
@@ -615,6 +617,27 @@ class OrderPaidV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     order_id: OrderId
     checkout_session_id: CheckoutSessionId
     merchant_id: MerchantId
+
+
+class OrderConfirmationDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Scheduled: the merchant had its time to confirm. An order that still waits is
+    refunded, under its lock (docs/design-storefront.md §7)."""
+
+    message_type: ClassVar[MessageType] = MessageType.ORDER_CONFIRMATION_DUE
+    schema_version: ClassVar[int] = 1
+
+    order_id: OrderId
+
+
+class OrderConfirmationConfirmedV1(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True
+):
+    """The merchant has what the order sells: its label is booked next."""
+
+    message_type: ClassVar[MessageType] = MessageType.ORDER_CONFIRMATION_CONFIRMED
+    schema_version: ClassVar[int] = 1
+
+    order_id: OrderId
 
 
 class InvoiceIssuedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -1666,6 +1689,8 @@ type Fact = (
     | PspEventReceivedV1
     | CheckoutSessionCompletedV1
     | OrderPaidV1
+    | OrderConfirmationDueV1
+    | OrderConfirmationConfirmedV1
     | InvoiceIssuedV1
     | PspSettlementDueV1
     | SettlementLineReceivedV1
@@ -1856,6 +1881,8 @@ def aggregate_of(fact: Fact) -> Aggregate:
             return Aggregate(AggregateType.SETTLEMENT_PAYOUT, payout_id)
         case (
             OrderPaidV1(order_id=order_id)
+            | OrderConfirmationDueV1(order_id=order_id)
+            | OrderConfirmationConfirmedV1(order_id=order_id)
             | InvoiceIssuedV1(order_id=order_id)
             | CreditNoteIssuedV1(order_id=order_id)
         ):
@@ -2039,6 +2066,10 @@ def decode(
             decoded = decode_payload(payload, CheckoutSessionCompletedV1)
         case MessageType.ORDER_PAID:
             decoded = decode_payload(payload, OrderPaidV1)
+        case MessageType.ORDER_CONFIRMATION_DUE:
+            decoded = decode_payload(payload, OrderConfirmationDueV1)
+        case MessageType.ORDER_CONFIRMATION_CONFIRMED:
+            decoded = decode_payload(payload, OrderConfirmationConfirmedV1)
         case MessageType.INVOICE_ISSUED:
             decoded = decode_payload(payload, InvoiceIssuedV1)
         case MessageType.PSP_SETTLEMENT_DUE:

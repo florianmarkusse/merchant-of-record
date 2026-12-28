@@ -253,6 +253,14 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
             "a merchant's number for our storefront, whose writer the catalog fuzzers"
             " call beside payments; the forms: tests/storefront/test_quantity_page.py"
         ),
+        "orders/confirming.py::confirm": (
+            "one move of an order that waits, under its lock, with one fact: raced"
+            " against the buyer's cancelling and the clock in"
+            " tests/storefront/test_confirming.py"
+        ),
+        "web/shop_orders.py::post_answer": HTTP_DELEGATES,
+        "web/shop_orders.py::post_cancel": HTTP_DELEGATES,
+        "web/shop_orders.py::post_sell_again": HTTP_DELEGATES,
         "web/shop_storefront.py::post_state": HTTP_DELEGATES,
         "web/shop_storefront.py::post_name": SETTLED,
         "web/shop_storefront.py::post_email": SETTLED,

@@ -59,7 +59,7 @@ from mor.money.convert import converted_minor
 from mor.money.currency import Currency
 from mor.money.rounding import RoundingMode
 from mor.refunds.amounts import RefundPart, Share, plus, total_of
-from mor.refunds.records import OrderRefundReason, RefundBearer, RefundReason, bearer_of
+from mor.refunds.records import OrderRefundReason, RefundBearer, bearer_of, never_sent
 
 
 PASSING_ROUNDING = RoundingMode.HALF_EVEN
@@ -86,7 +86,7 @@ def besides_goods(reason: OrderRefundReason, share: Share) -> int:
     merchant's (§4): not the tax we collected, never the conversion fee, and not
     what we still hold for the carrier."""
     borne = share.fees
-    if reason != RefundReason.CANCELLED:
+    if not never_sent(reason):
         borne += share.shipping + share.duty_paid_fee + share.border
     return borne
 
@@ -146,7 +146,7 @@ def request_entry(
             post(RefundBorne(), Money(total - share.tax, currency))
         case RefundBearer.MERCHANT:
             assert passed is not None, refund_id
-            if reason == RefundReason.CANCELLED:
+            if never_sent(reason):
                 post(ShippingPayable(scope.carrier), Money(share.shipping, currency))
                 held = share.duty_paid_fee + share.border
                 post(DutiesPayable(scope.carrier), Money(held, currency))
