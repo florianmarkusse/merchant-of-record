@@ -88,6 +88,7 @@ async def forget_products(
         """,
         shop,
     )
+    await _forget_numbers(conn, connection_id)
     await follow_the_products(conn, merchant_id, before, actor, now, rng)
     await _forget_codes(conn, merchant_id, connection_id, actor, now, rng)
     await _forget_decisions(conn, connection_id)
@@ -134,6 +135,32 @@ async def forget_products(
         )
         DELETE FROM shop_stock_unmatched u USING gone
         WHERE u.inbox_id = gone.inbox_id
+        """,
+        shop,
+    )
+
+
+async def _forget_numbers(conn: Connection, connection_id: ShopConnectionId) -> None:
+    """How many the merchant let us sell, and which variants the shop named. What our
+    buyers took of them stays with their orders."""
+    shop = {"connection": connection_id}
+    await conn.execute(
+        """
+        WITH gone AS (
+          SELECT id FROM storefront_quantity WHERE connection_id = %(connection)s
+          ORDER BY id FOR UPDATE
+        )
+        DELETE FROM storefront_quantity q USING gone WHERE q.id = gone.id
+        """,
+        shop,
+    )
+    await conn.execute(
+        """
+        WITH gone AS (
+          SELECT id FROM shop_variant WHERE connection_id = %(connection)s
+          ORDER BY id FOR UPDATE
+        )
+        DELETE FROM shop_variant s USING gone WHERE s.id = gone.id
         """,
         shop,
     )

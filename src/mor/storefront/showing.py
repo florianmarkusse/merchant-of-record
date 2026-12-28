@@ -77,7 +77,7 @@ def _shown_variant(
     view: View,
 ) -> ShownVariant | None:
     chosen = chosen_category(catalog, product)
-    needs = needs_of(catalog.facts, product, variant.details, chosen)
+    needs = needs_of(catalog.facts, product, variant, chosen)
     request = request_for_one(
         catalog.facts, product, variant, chosen, view.country, view.now
     )

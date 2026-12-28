@@ -10,12 +10,10 @@ from mor.catalog.categories import choose_category
 from mor.catalog.entering import lock_entry_by_hand
 from mor.catalog.needs import Need
 from mor.catalog.shop_prices import record_tax_setting
-from mor.checkout.addresses import parse_address
-from mor.checkout.flow import submit_address
 from mor.checkout.records import AfterPayment, CheckoutSession
 from mor.checkout.sessions import session_by_id
 from mor.db.connect import Connection, connect
-from mor.ids import CheckoutSessionId, CountryCode, MerchantId, MerchantSku
+from mor.ids import CheckoutSessionId, MerchantId, MerchantSku
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payments.flow import NotPayable, pay
@@ -34,12 +32,11 @@ from mor.storefront.selling import (
 from mor.storefront.settings import pause
 from tests.flow.catalog_actions import STAFF, known_products
 from tests.flow.storefront_actions import (
-    BUYERS_ADDRESS,
     CART_URL,
     first_option,
     pay_for,
 )
-from tests.helpers import ENV, KEYS
+from tests.helpers import KEYS
 from tests.races import second_waits
 from tests.shops.catalog import delete, goods, put, with_stock
 from tests.shops.support import (
@@ -56,6 +53,7 @@ from tests.storefront.support import (
     check_out,
     check_out_on,
     live_shop,
+    quote,
     run_shops,
     storefront,
     variant_of,
@@ -67,18 +65,11 @@ SHIRT = goods("p-1", S, M)  # five of each
 SCARF = goods("p-2", "SCARF")
 
 
-async def _quote(shops: Shops, session_id: CheckoutSessionId) -> None:
-    address = parse_address(BUYERS_ADDRESS, frozenset({CountryCode("SG")}))
-    assert not isinstance(address, dict), address
-    async with await connect(shops.url) as conn, transaction(conn):
-        await submit_address(conn, session_id, address, ENV, shops.clock[0], shops.rng)
-
-
 async def _payable(shops: Shops, merchant_id: MerchantId) -> CheckoutSession:
     """A checkout from a cart, quoted."""
     started = await check_out(shops, await cart_with(shops, merchant_id, {S: 1}))
     assert isinstance(started, CheckoutSession), started
-    await _quote(shops, started.id)
+    await quote(shops, started.id)
     return started
 
 

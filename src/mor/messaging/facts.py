@@ -143,6 +143,7 @@ class MessageType(StrEnum):
     PAYMENT_NEEDS_PERSON = "payment_needs_person"
     PAYMENT_CANCEL_WANTED = "payment_cancel_wanted"
     PAYMENT_POLL_DUE = "payment_poll_due"
+    PAYMENT_ABANDON_DUE = "payment_abandon_due"
     PAYMENT_EVENTS_WANTED = "payment_events_wanted"
     PSP_INBOX_STORED = "psp_inbox_stored"
     PSP_EVENT_RECEIVED = "psp_event_received"
@@ -542,6 +543,16 @@ class PaymentPollDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     or a QR's expiry). What it says decides, under the attempt's lock."""
 
     message_type: ClassVar[MessageType] = MessageType.PAYMENT_POLL_DUE
+    schema_version: ClassVar[int] = 1
+
+    payment_attempt_id: PaymentAttemptId
+
+
+class PaymentAbandonDueV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """Scheduled: the buyer had its time to pay. If the payment still waits for it, the
+    PSP is told to cancel, under the attempt's lock."""
+
+    message_type: ClassVar[MessageType] = MessageType.PAYMENT_ABANDON_DUE
     schema_version: ClassVar[int] = 1
 
     payment_attempt_id: PaymentAttemptId
@@ -1649,6 +1660,7 @@ type Fact = (
     | PaymentNeedsPersonV1
     | PaymentCancelWantedV1
     | PaymentPollDueV1
+    | PaymentAbandonDueV1
     | PaymentEventsWantedV1
     | PspInboxStoredV1
     | PspEventReceivedV1
@@ -1793,6 +1805,7 @@ def aggregate_of(fact: Fact) -> Aggregate:
             | PaymentNeedsPersonV1(payment_attempt_id=attempt_id)
             | PaymentCancelWantedV1(payment_attempt_id=attempt_id)
             | PaymentPollDueV1(payment_attempt_id=attempt_id)
+            | PaymentAbandonDueV1(payment_attempt_id=attempt_id)
             | PaymentEventsWantedV1(payment_attempt_id=attempt_id)
             | PspEventReceivedV1(payment_attempt_id=attempt_id)
             | PaymentCapturedAgainV1(payment_attempt_id=attempt_id)
@@ -2014,6 +2027,8 @@ def decode(
             decoded = decode_payload(payload, PaymentCancelWantedV1)
         case MessageType.PAYMENT_POLL_DUE:
             decoded = decode_payload(payload, PaymentPollDueV1)
+        case MessageType.PAYMENT_ABANDON_DUE:
+            decoded = decode_payload(payload, PaymentAbandonDueV1)
         case MessageType.PAYMENT_EVENTS_WANTED:
             decoded = decode_payload(payload, PaymentEventsWantedV1)
         case MessageType.PSP_INBOX_STORED:

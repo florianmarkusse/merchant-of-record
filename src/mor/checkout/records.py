@@ -19,6 +19,7 @@ from mor.ids import (
     QuoteId,
     SkuClassificationId,
     StorefrontId,
+    VariantId,
 )
 from mor.money.amount import Money
 
@@ -88,6 +89,7 @@ class SoldLine:
     customs: Customs
     classification_id: SkuClassificationId  # gave `customs.hs_code`
     maker_id: MakerId | None  # None: a line of the API, which names none
+    variant_id: VariantId | None  # the same; its shop may take it away since
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -74,6 +74,7 @@ CatalogRunId = NewType("CatalogRunId", uuid.UUID)
 # Storefronts
 StorefrontId = NewType("StorefrontId", uuid.UUID)
 CartId = NewType("CartId", uuid.UUID)
+StorefrontQuantityId = NewType("StorefrontQuantityId", uuid.UUID)
 StorefrontSlug = NewType("StorefrontSlug", str)  # its name in its address
 
 # Market data

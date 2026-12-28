@@ -271,7 +271,7 @@ def _product_row(catalog: SellerCatalog, product: Product) -> Html:
     ready = 0
     for variant in product.variants:
         lacking = needs_of(
-            catalog.facts, product, variant.details, chosen_category(catalog, product)
+            catalog.facts, product, variant, chosen_category(catalog, product)
         )
         if not lacking:
             ready += 1
@@ -795,7 +795,7 @@ def _variant_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
         if details.merchant_sku is not None:
             code = catalog.sku_codes.get(details.merchant_sku)
         chosen = chosen_category(catalog, product)
-        needs = needs_of(catalog.facts, product, details, chosen)
+        needs = needs_of(catalog.facts, product, variant, chosen)
         price = merchant_price(catalog.facts, product, details)
         rows.append(
             tr(

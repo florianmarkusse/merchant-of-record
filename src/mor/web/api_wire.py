@@ -394,6 +394,7 @@ def sold_lines(
                 ),
                 classification_id=classification.id,
                 maker_id=None,
+                variant_id=None,
             )
         )
     return tuple(sold)

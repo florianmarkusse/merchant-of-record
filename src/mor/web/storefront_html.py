@@ -392,8 +392,8 @@ def _why_refused(refused: LineRefusal) -> str:
             return "This is not sold any more. Take it out to go on."
         case NotSellable():
             return "This cannot be ordered at the moment. Take it out to go on."
-        case TooFew(stock=stock):
-            return f"Only {stock} left. Order fewer to go on."
+        case TooFew(left=left):
+            return f"Only {left} left. Order fewer to go on."
 
 
 def _line(place: Place, cart: ShownCart, item: CartItem) -> Html:

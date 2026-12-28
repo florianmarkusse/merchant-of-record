@@ -125,6 +125,7 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                     conn, seller.id, sku, hs_code, ACTOR, NOW, rng
                 ),
                 maker_id=None,
+                variant_id=None,
             )
             for _ in range(2):
                 session = await create_session(

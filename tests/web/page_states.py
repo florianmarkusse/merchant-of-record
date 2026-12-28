@@ -24,7 +24,12 @@ from mor.catalog.store import create_product, products_of
 from mor.catalog.suggestions import suggest_merchant_code
 from mor.checkout import addresses
 from mor.checkout.flow import QUOTE_VALID_FOR
-from mor.checkout.records import SESSION_LIFETIME, AfterPayment, SessionDraft
+from mor.checkout.records import (
+    SESSION_LIFETIME,
+    AfterPayment,
+    CheckoutSession,
+    SessionDraft,
+)
 from mor.checkout.sessions import create_session
 from mor.dates import utc_minute_text
 from mor.db.connect import connect
@@ -37,6 +42,7 @@ from mor.ids import (
     HsCode,
     JournalKey,
     MerchantId,
+    MerchantSku,
     VarianceCaseId,
 )
 from mor.ledger.account import DisputeBorne, MerchantPayable
@@ -119,7 +125,7 @@ from tests.refunds.support import (
 )
 from tests.returns.support import depot
 from tests.shipments.support import CARRIER, fat_body, fault, shipment_of_session
-from tests.shops.catalog import goods, put
+from tests.shops.catalog import goods, put, set_stock
 from tests.shops.pages import enter, fetch
 from tests.shops.support import (
     SHOP,
@@ -136,8 +142,11 @@ from tests.shops.support import (
     work,
 )
 from tests.storefront.support import (
+    cart_with,
+    check_out,
     load_a_market,
     open_shop,
+    quote,
     sell_abroad,
     set_line,
     storefront,
@@ -1126,6 +1135,7 @@ async def _storefront_settings_pages(
 
 
 STOREFRONT = "/{language}/{country}"
+SMALL = MerchantSku("LIN-S")
 
 
 async def _on_storefront(
@@ -1144,13 +1154,13 @@ async def storefront_pages(database_url: str) -> list[PageState]:
     pages: list[PageState] = []
 
     async def body(shops: Shops) -> None:
-        dress = goods("p-1", "LIN-S", "LIN-M")
+        dress = goods("p-1", SMALL, "LIN-M")
         merchant_id = await open_shop(shops, dress)
         await load_a_market(shops)
         async with await connect(shops.url) as conn:
             where = await storefront(conn, merchant_id)
             product = (await products_of(conn, merchant_id))[0]
-            variant = await variant_of(conn, "LIN-S")
+            variant = await variant_of(conn, SMALL)
         one = f"/products/{product_public_id(product.id)}"
         async with visitor_at(shops, where.slug) as visitor:
             hidden = await visitor.get(f"/preview/{where.preview_token}/en/sg")
@@ -1191,6 +1201,15 @@ async def storefront_pages(database_url: str) -> list[PageState]:
             pages.append(
                 await _on_storefront(shops, visitor, "/cart", "too few", "Only 5 left")
             )
+        started = await check_out(
+            shops, await cart_with(shops, merchant_id, {SMALL: 1})
+        )
+        assert isinstance(started, CheckoutSession), started
+        await quote(shops, started.id)
+        await set_stock(shops, dress.sizes[0].platform_variant_id, 0)
+        await work(shops)
+        gone = await shops.wired.control.get(f"/c/cs_{started.id.hex}")
+        pages.append(_state(CHECKOUT, "sold out", "Back to your cart", gone))
 
     await with_shops(database_url, "signed", body)
     return pages

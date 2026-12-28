@@ -140,6 +140,7 @@ class BuyerView:
     methods: tuple[PaymentMethod, ...]  # what routing offers; none: no route
     # The merchant's KYB is approved, and the storefront it started in is open.
     takes_payments: bool
+    sold_out: bool  # of a line, since the checkout started
     status: str  # what the waiting script compares (`buyer.status_text`)
     # The PSP's card form for the newest attempt's action, if it has one
     # (docs/design-payments.md §4, card fields).
@@ -424,6 +425,12 @@ def _quote(view: BuyerView, quote: MadeQuote) -> Html:
 def _pay_form(view: BuyerView, chosen: StoredOption, currency: Currency) -> Html:
     if not view.takes_payments:
         return p({"class": "notice"}, "This shop can't take payments right now.")
+    if view.sold_out:
+        return p(
+            {"class": "notice", "role": "status"},
+            "There aren't enough left of something in this order. ",
+            a({"href": view.session.cancel_url}, "Back to your cart"),
+        )
     if not view.methods:
         return p(
             {"class": "notice"},

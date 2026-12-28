@@ -1038,6 +1038,25 @@
     },
     "$ref": "#/$defs/OrderPaidV1"
   },
+  "payment_abandon_due/v1": {
+    "$defs": {
+      "PaymentAbandonDueV1": {
+        "additionalProperties": false,
+        "properties": {
+          "payment_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payment_attempt_id"
+        ],
+        "title": "PaymentAbandonDueV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/PaymentAbandonDueV1"
+  },
   "payment_action_required/v1": {
     "$defs": {
       "PaymentActionRequiredV1": {

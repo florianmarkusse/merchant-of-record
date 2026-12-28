@@ -4,10 +4,11 @@ product's own origin, weight and maker) stays as it was. A variant the shop has 
 goes, as what was sold of it is in the order's own lines. Never commits."""
 
 import random
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from postgresql_kit.rows import fetch_all, fetch_one, has_row
+from postgresql_kit.rows import fetch_all, fetch_one, has_row, one_value
 
 from mor.audit import Actor
 from mor.catalog.classifying import carriers_of, follow_the_products
@@ -154,7 +155,9 @@ async def write_product(
         variant_id = ids.pop(variant.platform_variant_id, None)
         if variant_id is None:
             added = True
-            variant_id = VariantId(new_uuid7(now, rng))
+            variant_id = await _id_of(
+                conn, connection_id, variant.platform_variant_id, now, rng
+            )
             await _insert_variant(
                 conn,
                 variant_id,
@@ -259,6 +262,39 @@ async def _remove_variant(conn: Connection, variant_id: VariantId) -> None:
     await conn.execute(
         "DELETE FROM variant WHERE id = %(variant)s", {"variant": variant_id}
     )
+
+
+async def _id_of(
+    conn: Connection,
+    connection_id: ShopConnectionId,
+    platform_variant_id: ShopVariantId,
+    now: datetime,
+    rng: random.Random,
+) -> VariantId:
+    """The id we know the shop's variant by, also from before it took it away."""
+    named = {
+        "id": VariantId(new_uuid7(now, rng)),
+        "connection": connection_id,
+        "platform_id": platform_variant_id,
+    }
+    await conn.execute(
+        """
+        INSERT INTO shop_variant (id, connection_id, platform_variant_id)
+        VALUES (%(id)s, %(connection)s, %(platform_id)s)
+        ON CONFLICT (connection_id, platform_variant_id) DO NOTHING
+        """,
+        named,
+    )
+    known = await one_value(
+        conn,
+        """
+        SELECT id FROM shop_variant
+        WHERE connection_id = %(connection)s AND platform_variant_id = %(platform_id)s
+        """,
+        {"connection": connection_id, "platform_id": platform_variant_id},
+        uuid.UUID,
+    )
+    return VariantId(known)
 
 
 async def _insert_variant(

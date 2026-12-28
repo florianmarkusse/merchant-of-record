@@ -527,6 +527,7 @@ class QuoteFlow(RuleBasedStateMachine):
                     ),
                     classification_id=classification_id,
                     maker_id=None,
+                    variant_id=None,
                 )
                 session = await create_session(
                     conn,

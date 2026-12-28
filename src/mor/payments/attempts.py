@@ -6,7 +6,7 @@ Every function runs under the caller's transaction and never commits;
 import random
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import NewType
 
 from postgresql_kit.rows import has_row
@@ -27,6 +27,7 @@ from mor.ids import (
 )
 from mor.messaging.facts import (
     Fact,
+    PaymentAbandonDueV1,
     PaymentActionRequiredV1,
     PaymentAttemptCreatedV1,
     PaymentAuthorisedV1,
@@ -47,6 +48,10 @@ from mor.psp.port import ActionKind, BuyerAction, PaymentMethod, PspAccount, Sta
 
 
 FLOW = Actor(ActorKind.SYSTEM, ActorId("payments"))
+
+# How long a buyer may take from pressing pay, on every checkout of ours, whoever sent
+# it there: a page it left open holds what it would buy (docs/design-storefront.md §7).
+TIME_TO_PAY = timedelta(minutes=30)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -362,6 +367,14 @@ async def move(
         case AttemptState.ACTION_REQUIRED:
             fact = PaymentActionRequiredV1(payment_attempt_id=attempt_id)
             await _schedule_polls(conn, attempt, account, now, rng)
+            await append_fact(
+                conn,
+                PaymentAbandonDueV1(payment_attempt_id=attempt_id),
+                FLOW,
+                now,
+                rng,
+                deliver_at=max(now, attempt.created_at + TIME_TO_PAY),
+            )
         case AttemptState.AUTHORISED:
             fact = PaymentAuthorisedV1(payment_attempt_id=attempt_id)
         case AttemptState.CAPTURED:

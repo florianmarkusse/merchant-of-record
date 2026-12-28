@@ -16,6 +16,7 @@ from mor.catalog.needs import (
     merchant_price,
     needs_of,
 )
+from mor.catalog.quantities import left_of
 from mor.catalog.records import Product, Variant, main_text
 from mor.catalog.seller_catalog import (
     SellerCatalog,
@@ -70,7 +71,7 @@ class NotSellable:
 @dataclass(frozen=True)
 class TooFew:
     variant_id: VariantId
-    stock: int
+    left: int
 
 
 type LineRefusal = Gone | NotSellable | TooFew
@@ -145,6 +146,7 @@ def _sold(catalog: SellerCatalog, offer: Offer, quantity: int) -> SoldLine:
         ),
         classification_id=code.id,
         maker_id=facts.maker_id,
+        variant_id=offer.variant.id,
     )
 
 
@@ -167,14 +169,14 @@ def goods_of(catalog: SellerCatalog, cart: Cart) -> Goods | EmptyCart | LinesRef
         if offer is None:
             refused.append(Gone(item.variant_id))
             continue
-        details = offer.variant.details
         chosen = chosen_category(catalog, offer.product)
-        needs = needs_of(catalog.facts, offer.product, details, chosen)
+        needs = needs_of(catalog.facts, offer.product, offer.variant, chosen)
         if needs:
             refused.append(NotSellable(item.variant_id, needs))
             continue
-        if details.stock is not None and details.stock < item.quantity:
-            refused.append(TooFew(item.variant_id, details.stock))
+        left = left_of(catalog.facts.supplies[item.variant_id])
+        if left is not None and left < item.quantity:
+            refused.append(TooFew(item.variant_id, left))
             continue
         line = _sold(catalog, offer, item.quantity)
         goods_g += line.customs.weight_g * item.quantity

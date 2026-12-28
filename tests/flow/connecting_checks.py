@@ -239,7 +239,7 @@ async def unhandled_but_renewals(conn: Connection) -> int:
         WHERE d.handled_at IS NULL
           AND o.message_type NOT IN (
             'shop_access_due', 'catalog_run_due', 'checkout_session_expiry_due',
-            'cart_expiry_due'
+            'cart_expiry_due', 'payment_abandon_due'
           )
         """,
         {},

@@ -101,6 +101,7 @@ SELLER = SellerFacts(
     categories=(Category(APPAREL, "Apparel", (HsCode("62"),)),),
     shops={},
     left=frozenset(),
+    supplies={},
     shared=frozenset(),
 )
 

@@ -17,7 +17,7 @@ import pytest
 from postgresql_kit.connection import transaction
 
 import mor.psp.dev_client
-from mor.checkout.flow import QUOTE_VALID_FOR
+from mor.checkout.flow import QUOTE_VALID_FOR, refresh_quote
 from mor.checkout.records import SESSION_LIFETIME
 from mor.db.connect import connect
 from mor.ledger.account import FxPosition, MerchantPayable, PspClearing
@@ -28,12 +28,13 @@ from mor.messaging.routing import ConsumerName
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.payments.attempts import TIME_TO_PAY
 from mor.payments.inbound import store_inbox
 from mor.payments.transitions import AttemptState
 from mor.psp.port import CaptureMode, InboundMode, StatusMode
 from mor.vendor_inbox import Stored, UndecodableKind
 from mor.web.staff_layout import money_text
-from tests.helpers import count_rows, wire
+from tests.helpers import ENV, count_rows, wire
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
@@ -44,6 +45,7 @@ from tests.payments.support import (
     Wiring,
     attempts_of,
     drain,
+    drain_all_but_invoices,
     pay_on_page,
     quoted_session,
     release,
@@ -165,7 +167,7 @@ def test_poll_account_captures_once_after_the_buyer_approves(
 
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
-        await drain(setup)
+        await drain_all_but_invoices(setup)  # a polled clock runs past its time
         (attempt,) = await attempts_of(setup)
         await release(setup, attempt, "paid")
         setup.clock[0] += timedelta(minutes=1)  # the poll's turn
@@ -187,7 +189,8 @@ def test_poll_account_captures_once_after_the_buyer_approves(
             await count_rows(
                 setup.url,
                 "SELECT count(*) FROM outbox_delivery"
-                " WHERE handled_at IS NULL AND consumer::text LIKE 'psp_%%'",
+                " WHERE handled_at IS NULL AND consumer::text LIKE 'psp_%%'"
+                " AND consumer <> 'psp_payment_abandon'",  # its time is not up
             )
             == 0
         )
@@ -483,10 +486,15 @@ def test_a_session_being_paid_does_not_expire_until_the_payment_ends(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        await pay_on_page(setup)
-        await drain(setup)
+        # Paid for just before the session ends.
+        setup.clock[0] = NOW + SESSION_LIFETIME - timedelta(minutes=10)
+        async with await connect(setup.url) as conn, transaction(conn):
+            await refresh_quote(conn, setup.session_id, ENV, setup.clock[0], setup.rng)
+        paid = await pay_on_page(setup)
+        assert paid.status_code == 303
+        await drain_all_but_invoices(setup)
         setup.clock[0] = NOW + SESSION_LIFETIME + timedelta(minutes=1)
-        await drain(setup)
+        await drain_all_but_invoices(setup)
         assert await session_state(setup) == "paying"
         page = await setup.wired.control.get(setup.page)
         assert page.status_code == 200  # not sent away to the cart
@@ -496,6 +504,59 @@ def test_a_session_being_paid_does_not_expire_until_the_payment_ends(
         assert await session_state(setup) == "expired"
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+def test_a_payment_left_open_is_cancelled_at_the_psp_after_half_an_hour(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        await pay_on_page(setup)
+        await drain_all_but_invoices(setup)
+        setup.clock[0] = NOW + TIME_TO_PAY - timedelta(seconds=1)
+        await drain_all_but_invoices(setup)
+        (attempt,) = await attempts_of(setup)
+        assert attempt.state == AttemptState.ACTION_REQUIRED
+        setup.clock[0] = NOW + TIME_TO_PAY
+        await drain_all_but_invoices(setup)
+        (attempt,) = await attempts_of(setup)
+        assert attempt.state == AttemptState.CANCELLED
+        assert (
+            await count_rows(
+                setup.url,
+                "SELECT count(*) FROM fake_vendor.psp_fake_payment"
+                " WHERE status = 'cancelled'",
+            )
+            == 1
+        )
+        assert await session_state(setup) != "paying"
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+@pytest.mark.parametrize("capture_mode", list(CaptureMode))
+def test_a_payment_made_before_its_time_ran_out_counts_though_we_heard_nothing(
+    database_url: str, capture_mode: CaptureMode
+) -> None:
+    """Its webhook never came. One the buyer approved and we capture ourselves would
+    have been undone by a cancel."""
+    wiring = replace(FAT_SALE_KEYED, capture_mode=capture_mode)
+
+    async def body(setup: Setup) -> None:
+        await pay_on_page(setup)
+        await drain_all_but_invoices(setup)
+        (attempt,) = await attempts_of(setup)
+        released = await setup.wired.control.post(
+            f"http://mor/_fake/psp/acct/payments/{attempt.provider_payment_id}/release",
+            json={"outcome": "paid", "push": "bad_signature"},
+        )
+        assert released.status_code == 200, released.text
+        setup.clock[0] = NOW + TIME_TO_PAY
+        await drain(setup)
+        (attempt,) = await attempts_of(setup)
+        assert attempt.state == AttemptState.CAPTURED
+        assert await session_state(setup) == "completed"
+
+    asyncio.run(with_setup(database_url, wiring, body))
 
 
 def test_goods_priced_in_another_currency_convert_through_fx_position(
@@ -600,7 +661,7 @@ def test_a_lost_capture_answer_on_an_unkeyed_account_goes_to_a_person(
 
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
-        await drain(setup)
+        await drain_all_but_invoices(setup)  # a polled clock runs past its time
         await setup.wired.control.post(
             "http://mor/_fake/psp/faults",
             json={"account": "acct", "operation": "capture", "fault": "fail_500"},

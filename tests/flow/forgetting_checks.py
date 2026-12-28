@@ -32,6 +32,8 @@ class _Left:
     news: int
     answers: int
     bodies: int
+    numbers: int
+    variants: int
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -59,6 +61,10 @@ async def check_forgotten(conn: Connection) -> None:
            WHERE u.connection_id = c.id) AS news,
           (SELECT count(*) FROM shop_price_answer a
            WHERE a.connection_id = c.id) AS answers,
+          (SELECT count(*) FROM storefront_quantity q
+           WHERE q.connection_id = c.id) AS numbers,
+          (SELECT count(*) FROM shop_variant s
+           WHERE s.connection_id = c.id) AS variants,
           (SELECT count(*) FROM shop_inbox i
            JOIN outbox o ON o.aggregate_id = i.app_id
              AND o.message_type = 'shop_inbox_stored'
@@ -74,6 +80,7 @@ async def check_forgotten(conn: Connection) -> None:
     for shop in left:
         found = (shop.products, shop.named, shop.news, shop.answers, shop.bodies)
         assert found == (0, 0, 0, 0, 0), shop
+        assert (shop.numbers, shop.variants) == (0, 0), shop
     unconnected = await one_value(
         conn,
         """

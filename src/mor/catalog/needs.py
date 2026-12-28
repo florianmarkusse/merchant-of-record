@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from mor.catalog.boxes import Box, box_for
+from mor.catalog.quantities import Supply, left_of
 from mor.catalog.records import (
     CatalogDefaults,
     Product,
@@ -23,6 +24,7 @@ from mor.ids import (
     MakerId,
     MerchantSku,
     ShopConnectionId,
+    VariantId,
 )
 from mor.markets.records import Category
 from mor.merchants.records import KybState
@@ -59,6 +61,7 @@ class SellerFacts:
     categories: tuple[Category, ...]  # of the market data in force
     shops: Mapping[ShopConnectionId, ShopPrices]  # how each one's prices are read
     left: Set[ShopConnectionId]  # the shops that removed our app
+    supplies: Mapping[VariantId, Supply]  # what there is of each for our buyers
     shared: Set[MerchantSku]  # on more than one variant (`skus_given_twice`)
 
 
@@ -153,12 +156,13 @@ def skus_given_twice(
 def needs_of(
     seller: SellerFacts,
     product: Product,
-    variant: VariantDetails,
+    sold: Variant,
     chosen: GoodsCategory | None,
 ) -> tuple[Need, ...]:
     """Everything it lacks, in the order of `Need`; nothing when it is sellable.
     `chosen`: the category a person chose for the product. Without our code the
     category is not asked for, as the code most often gives it."""
+    variant = sold.details
     needs: list[Need] = []
     match seller.kyb_state:
         case KybState.APPROVED:
@@ -200,6 +204,9 @@ def needs_of(
             pass
         case ProductState.INACTIVE | ProductState.REMOVED:
             needs.append(Need.ACTIVE)
-    if variant.stock is not None and variant.stock <= 0:
+    # Without a supply its shop took it away since the products were read.
+    supply = seller.supplies.get(sold.id)
+    left = 0 if supply is None else left_of(supply)
+    if left is not None and left <= 0:
         needs.append(Need.STOCK)
     return tuple(needs)

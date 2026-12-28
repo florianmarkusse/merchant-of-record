@@ -15,10 +15,13 @@ run a delivery, crash around a read or in a local step, let one meet its fact ag
 clock moves, now and then to the next night. While a read waits for its answer, the
 merchant changes the same product, removes our app, asks for its deletion too, or the
 worker runs. Its storefront goes live or pauses, and a buyer fills a cart there, starts
-a checkout from it and pays, then or some steps later. Staff change its address, on what
+a checkout from it and pays, then or some steps later; the PSP says how that ended, or
+its buyer leaves it open. Two buyers want the last one. The merchant sets how many it
+lets us sell, on a form it was shown now or before. Staff change its address, on what
 they saw now or before.
 
-After every action: the rules of `catalog_checks.py` and `storefront_checks.py`.
+After every action: the rules of `catalog_checks.py`, `storefront_checks.py` and
+`taking_checks.py`.
 Whenever a shop told us all and nothing is left to do, what we hold is what it has.
 After draining with faults off: it is so for every shop that has our app, its tax
 setting and its look too, once a night has passed, whatever got lost. Of a shop we
@@ -52,6 +55,7 @@ from mor.db.connect import Connection, connect
 from mor.dev_vendors.shop import FLAVOURS, Flavour
 from mor.ids import (
     CartId,
+    CheckoutSessionId,
     HsCode,
     MerchantId,
     MerchantSku,
@@ -62,10 +66,12 @@ from mor.ids import (
     ShopVariantId,
     StorefrontId,
     StorefrontSlug,
+    VariantId,
 )
 from mor.messaging.delivery import Candidate
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import drain_once, find_candidates, run_one
+from mor.payments.attempts import TIME_TO_PAY
 from mor.shops.comparing import RunStarted, ask_for_run, next_night
 from mor.shops.port import ShopBrand
 from mor.storefront.approving import Naming
@@ -100,7 +106,14 @@ from tests.flow.connecting_checks import (
     merchant_ids,
     unhandled_but_renewals,
 )
-from tests.flow.entering_actions import WHATS, Form, What, open_form, send_form
+from tests.flow.entering_actions import (
+    WHATS,
+    Form,
+    What,
+    enter_what_sells,
+    open_form,
+    send_form,
+)
 from tests.flow.forgetting_checks import (
     check_forgotten,
     check_redactions,
@@ -120,21 +133,31 @@ from tests.flow.storefront_actions import (
     MOVES,
     STOREFRONT_MILESTONES,
     Move,
+    answer_payments,
+    cart_of_one,
     check_out,
     fill_a_cart,
     merchants_selling,
     move_storefront,
+    only_variant,
     open_address_form,
     open_for_business,
     pay_for,
     quoted_sessions,
     send_address_form,
+    set_number,
+    stock_for,
 )
 from tests.flow.storefront_checks import (
     check_carts_end,
     check_kept_slugs,
     check_storefronts,
     storefronts_reached,
+)
+from tests.flow.taking_checks import (
+    check_none_left_open,
+    check_takings,
+    takings_reached,
 )
 from tests.helpers import (
     ENV,
@@ -242,11 +265,15 @@ MILESTONES = (
     "refused: the shop left",
     "refused: the setting changed",
     "refused: its maker or product went",
+    "a number set",
+    "refused: a buyer took some since",
+    "refused: its variant went",
     "an answer lapsed",
     "an answer went with its shop",
     "crash in shop_redact",
     "met again: shop_redact",
     *STOREFRONT_MILESTONES,
+    "sold what a payment gave back",
     "refused: the address is another's",
     "refused: the address changed since",
     "a sold maker outlived its shop",
@@ -358,7 +385,9 @@ class CatalogFlow(RuleBasedStateMachine):
                 await enter(self.worker, merchant_id, self.clock[0], rng)
                 self.entered.add(merchant_id)
             sellers = sorted(await merchant_ids(self.worker))
-            await open_for_business(self.worker, sellers, self.clock[0], rng)
+            await open_for_business(
+                self.worker, self.wired.control, sellers, self.clock[0], rng
+            )
             if ran:
                 await catch_up(self.worker, self.wired.http, self.clock[0], rng)
 
@@ -747,6 +776,77 @@ class CatalogFlow(RuleBasedStateMachine):
     def a_buyer_pays(self, picks: random.Random) -> None:
         self.run(self._pay(picks))
 
+    @rule(picks=run_rngs())
+    def a_buyer_answers_at_the_psp(self, picks: random.Random) -> None:
+        self.run(answer_payments(self.worker, self.wired.control, picks))
+
+    @rule(
+        shop=strategies.sampled_from(SHOPS),
+        picks=run_rngs(),
+        how=strategies.sampled_from(("its number", "its shop's number", "stock")),
+        then=strategies.sampled_from(
+            ("answered", "answered", "left open", "nothing", "taken away")
+        ),
+    )
+    def two_buyers_want_the_last_one(
+        self, shop: ShopDomain, picks: random.Random, how: str, then: str
+    ) -> None:
+        """Walked whole: both check out, one pays, and the other can only once that
+        payment ended without money, or no more once the shop took it away. A form for
+        its number was open all the while."""
+
+        async def step() -> None:
+            variant_id = await self._sells_one(shop, how)
+            if variant_id is None:
+                return
+            now = self.clock[0]
+            for connection in await connections(self.worker):
+                if connection.shop_domain == shop:
+                    shown = await open_form(
+                        self.worker,
+                        connection.id,
+                        connection.merchant_id,
+                        "a number",
+                        picks,
+                    )
+                    sessions: list[CheckoutSessionId] = []
+                    for _ in range(2):
+                        before = set(await quoted_sessions(self.worker))
+                        cart_id = await cart_of_one(
+                            self.worker,
+                            connection.merchant_id,
+                            variant_id,
+                            now,
+                            self.rng,
+                        )
+                        self.met.add(
+                            await check_out(self.worker, cart_id, now, self.rng)
+                        )
+                        after = await quoted_sessions(self.worker)
+                        sessions.extend(each for each in after if each not in before)
+                    for session_id in sessions:
+                        self.met.add(
+                            await pay_for(self.worker, session_id, now, self.rng)
+                        )
+                    await self._catch_up()
+                    if then == "answered":
+                        await answer_payments(self.worker, self.wired.control, picks)
+                    if then == "left open":
+                        self.clock[0] += TIME_TO_PAY
+                    if then == "taken away":
+                        await delete(self.world, PRODUCTS[0], "once", shop)
+                        self._changed(shop)
+                    await self._catch_up()
+                    now = self.clock[0]
+                    for session_id in sessions:
+                        if session_id in await quoted_sessions(self.worker):
+                            self.met.add(
+                                await pay_for(self.worker, session_id, now, self.rng)
+                            )
+                    await self._send(replace(shown, variant_id=variant_id), picks)
+
+        self.run(step())
+
     @rule(
         shop=strategies.sampled_from(SHOPS),
         picks=run_rngs(),
@@ -989,6 +1089,7 @@ class CatalogFlow(RuleBasedStateMachine):
         await check_forgotten(self.worker)
         await check_storefronts(self.worker)
         await check_kept_slugs(self.worker, self.kept_slugs)
+        await check_takings(self.worker)
         await check_redactions(self.worker, self.install_asked, all_ended=False)
         entered = await still_entered(self.worker, self.entered)
         if entered != self.entered:
@@ -1061,6 +1162,59 @@ class CatalogFlow(RuleBasedStateMachine):
             self.met.add(
                 await pay_for(self.worker, session_id, self.clock[0], self.rng)
             )
+
+    async def _sells_one(self, shop: ShopDomain, how: str) -> VariantId | None:
+        """The shop's storefront is live with one of a variant, by the merchant's number
+        or the shop's stock. None: something else keeps it from being sold."""
+        await self._faults_off()
+        await self._install(shop)
+        await self._open(shop)
+        await self._compare_with(shop, taxed=False)
+        for connection in await connections(self.worker):
+            if connection.shop_domain == shop:
+                there = await enter_what_sells(
+                    self.worker, connection.id, self.clock[0], self.rng
+                )
+                if not there:
+                    return None
+                self.entered.add(connection.merchant_id)
+        sku = MerchantSku(f"ABROAD-{shop}")
+        one = replace(
+            new_goods(PRODUCTS[0], random.Random(0)),
+            active=True,
+            sizes=(size(PRODUCTS[0], "0", sku),),
+        )
+        await put(self.world, one, "once", shop)
+        self._changed(shop)
+        await self._catch_up()
+        await self._classify_the_shops(shop, PRODUCTS[0], CODES[0])
+        await self._move_storefront(shop, "go live")
+        product_id = await product_in(self.worker, shop, PRODUCTS[0])
+        if product_id is None:
+            return None
+        variant_id = await only_variant(self.worker, product_id)
+        if variant_id is None:
+            return None
+        for connection in await connections(self.worker):
+            if connection.shop_domain != shop:
+                continue
+            match how:
+                case "its number":
+                    own, whole_shops = 1, None
+                case "its shop's number":
+                    own, whole_shops = None, 1
+                case "stock":
+                    own, whole_shops = None, None
+                    left = await stock_for(self.worker, variant_id, 1)
+                    platform = ShopVariantId(f"{PRODUCTS[0]}-0")
+                    await set_stock(self.world, platform, left, "once", shop)
+                    await self._catch_up()
+                case _:
+                    raise AssertionError(how)
+            now, rng = self.clock[0], self.rng
+            await set_number(self.worker, connection.id, None, whole_shops, now, rng)
+            await set_number(self.worker, connection.id, variant_id, own, now, rng)
+        return variant_id
 
     async def _happens(self, shop: ShopDomain, what: str, picks: random.Random) -> None:
         match what:
@@ -1272,6 +1426,7 @@ class CatalogFlow(RuleBasedStateMachine):
                 await check_tax_setting(self.worker, shop)
                 await check_brand(self.worker, shop)
         await check_redactions(self.worker, self.install_asked, all_ended=True)
+        await check_none_left_open(self.worker, self.clock[0])
         self.met |= await check_carts_end(self.worker, self.wired, self.clock, self.rng)
         await check_moments(self.worker, RUN_START, self.clock[0])
         if replay.tracing():
@@ -1288,6 +1443,7 @@ class CatalogFlow(RuleBasedStateMachine):
         reached = self.met | await reach.facts_sent(self.worker)
         reached |= await catalog_reached(self.worker)
         reached |= await storefronts_reached(self.worker)
+        reached |= await takings_reached(self.worker)
         return reached & set(MILESTONES)
 
 

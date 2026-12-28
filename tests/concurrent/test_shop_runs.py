@@ -18,11 +18,14 @@ its call or in a local step; a fact is met again; the clock moves, now and then 
 token's renewal or to the next night. The people open our app from a shop, also twice at
 once, classify a product some turns after they read its page, ask for a comparison,
 enter what a merchant does, some turns after they are shown the form, let its storefront
-go live or pause, and buy there: a cart, a checkout from it, and the pay step. As staff
+go live or pause, and buy there: a cart, a checkout from it, the pay step, and what they
+do at the PSP. Where the shops do not leave, there is one of the goods that sell abroad
+for two buyers with a checkout each, by the merchant's number or by stock. As staff
 they give it another address, some turns after they opened its page.
 
 The monitor checks every connection's history, the rules of catalog_checks.py and that
-nothing is left of a deleted shop, and those of storefront_checks.py, one snapshot at a
+nothing is left of a deleted shop, and those of storefront_checks.py and
+taking_checks.py, one snapshot at a
 time. Drained, every shop that has our app is connected with a token it takes, and what
 we hold is what the shop has: first with every webhook told and no comparison since,
 where nothing was missed, then after a night, whatever got lost.
@@ -45,10 +48,12 @@ from mor.db.connect import Connection, connect
 from mor.dev_vendors.shop import FLAVOURS
 from mor.ids import (
     CartId,
+    CheckoutSessionId,
     MerchantId,
     MerchantSku,
     ShopDomain,
     ShopProductId,
+    ShopVariantId,
     StorefrontId,
     StorefrontSlug,
 )
@@ -88,6 +93,7 @@ from tests.flow.catalog_actions import (
     known_products,
     new_goods,
     new_stock,
+    product_in,
     shop_has,
     shown_now,
 )
@@ -117,21 +123,30 @@ from tests.flow.forgetting_checks import (
 from tests.flow.storefront_actions import (
     MOVES,
     STOREFRONT_MILESTONES,
+    answer_payments,
+    cart_of_one,
     check_out,
     fill_a_cart,
     merchants_selling,
     move_storefront,
+    only_variant,
     open_address_form,
     open_for_business,
     pay_for,
     quoted_sessions,
     send_address_form,
+    set_number,
 )
 from tests.flow.storefront_checks import (
     check_carts_end,
     check_kept_slugs,
     check_storefronts,
     storefronts_reached,
+)
+from tests.flow.taking_checks import (
+    check_none_left_open,
+    check_takings,
+    takings_reached,
 )
 from tests.helpers import (
     TEST_URL,
@@ -249,6 +264,8 @@ VISITS = (
     "buys",
     "pays",
     "pays",
+    "answers at the PSP",
+    "answers at the PSP",
 )
 MILESTONES = (
     "a shop connected during the run",
@@ -278,6 +295,7 @@ MILESTONES = (
     "answered",
     "refused: the shop left",
     "refused: the setting changed",
+    "a number set",
     "a task paused at a lock",
     *STOREFRONT_MILESTONES,
     "a cart ended",
@@ -312,6 +330,7 @@ class _World:
     opening: int  # how many people are at it
     met: set[str]
     carts: list[CartId]  # full, for the buyers
+    last_ones: list[CheckoutSessionId]  # each for the only one there is
     leaving: bool  # both shops removed our app before the tasks start
 
 
@@ -651,7 +670,9 @@ async def _enters_something(state: _World, rng: random.Random) -> None:
         for _ in range(rng.choice(READING_TURNS)):
             await postgresql_scheduler.gate(state.run.schedule, "turn: fills it in")
         now = state.run.clock[0]
-        state.met.add(await send_form(conn, form, rng, now, stream(state.run)))
+        state.met.add(
+            await send_form(conn, form, rng, now, stream(state.run), alone=False)
+        )
 
 
 async def _moves_its_storefront(state: _World, rng: random.Random) -> None:
@@ -689,15 +710,25 @@ async def _buys(state: _World, rng: random.Random) -> None:
             return
         for _ in range(rng.choice(READING_TURNS)):
             await postgresql_scheduler.gate(state.run.schedule, "turn: looks around")
-        state.met.add(await check_out(conn, cart_id, state.run.clock[0], ids))
+        state.met.add(
+            await check_out(conn, cart_id, state.run.clock[0], ids, alone=False)
+        )
 
 
 async def _pays(state: _World, rng: random.Random) -> None:
     async with await open_ours(state.run) as conn:
         sessions = await quoted_sessions(conn)
+        if state.last_ones:
+            sessions = [state.last_ones.pop()]
         if sessions:
             now, ids = state.run.clock[0], stream(state.run)
-            state.met.add(await pay_for(conn, rng.choice(sessions), now, ids))
+            session_id = rng.choice(sessions)
+            state.met.add(await pay_for(conn, session_id, now, ids, alone=False))
+
+
+async def _answers_at_the_psp(state: _World, rng: random.Random) -> None:
+    async with await open_ours(state.run) as conn:
+        await answer_payments(conn, state.shops.wired.control, rng)
 
 
 async def _visit(state: _World, rng: random.Random) -> None:
@@ -708,6 +739,8 @@ async def _visit(state: _World, rng: random.Random) -> None:
     rng.shuffle(visits)
     if state.leaving:
         visits.insert(0, rng.choice(("buys", "pays")))
+    elif state.last_ones:
+        visits.insert(0, "pays")
     for visit in visits:
         await postgresql_scheduler.gate(state.run.schedule, f"turn: {visit}")
         match visit:
@@ -725,6 +758,8 @@ async def _visit(state: _World, rng: random.Random) -> None:
                 await _buys(state, rng)
             case "pays":
                 await _pays(state, rng)
+            case "answers at the PSP":
+                await _answers_at_the_psp(state, rng)
             case "enters something":
                 await _enters_something(state, rng)
             case _:
@@ -764,6 +799,32 @@ async def _start_selling(state: _World, merchant_id: MerchantId) -> None:
                 await uninstall(state.shops, "once", shop)
             renewal = (ConsumerName.SHOP_ACCESS_RENEW,)
             await run_all_but(state.run, conn, state.shops.wired.http, renewal)
+        else:
+            await _leave_one(state, conn, merchant_id)
+
+
+async def _leave_one(state: _World, conn: Connection, merchant_id: MerchantId) -> None:
+    """One of the first shop's goods is left, and two buyers have a checkout for it."""
+    now, ids = state.run.clock[0], stream(state.run)
+    shop, platform = SHOPS[0], ShopProductId("abroad")
+    product_id = await product_in(conn, shop, platform)
+    assert product_id is not None, "read just now"
+    variant_id = await only_variant(conn, product_id)
+    assert variant_id is not None, "its one size"
+    if state.rng.randrange(2) == 0:
+        for connection in await connections(conn):
+            if connection.shop_domain == shop:
+                await set_number(conn, connection.id, variant_id, 1, now, ids)
+    else:
+        await set_stock(state.shops, ShopVariantId(f"{platform}-0"), 1, "once", shop)
+        await run_all_but(state.run, conn, state.shops.wired.http, ())
+    before = set(await quoted_sessions(conn))
+    for _ in range(2):
+        cart_id = await cart_of_one(conn, merchant_id, variant_id, now, ids)
+        await check_out(conn, cart_id, now, ids)
+    for session_id in await quoted_sessions(conn):
+        if session_id not in before:
+            state.last_ones.append(session_id)
 
 
 async def _start(state: _World) -> None:
@@ -781,7 +842,9 @@ async def _start(state: _World) -> None:
     async with await open_ours(state.run) as conn:
         await enter(conn, merchant_id, state.run.clock[0], stream(state.run))
         now, ids = state.run.clock[0], stream(state.run)
-        await open_for_business(conn, [merchant_id], now, ids)
+        await open_for_business(
+            conn, state.shops.wired.control, [merchant_id], now, ids
+        )
     for shop in SHOPS[:2]:
         assert await _open(state, shop) == 200
     if rng.randrange(2) == 0:
@@ -825,6 +888,8 @@ async def _check_drained(state: _World, wired: Wired) -> None:
             await check_tax_setting(conn, connection.shop_domain)
             await check_brand(conn, connection.shop_domain)
         await check_storefronts(conn)
+        await check_takings(conn)
+        await check_none_left_open(conn, state.run.clock[0])
         state.met |= await check_carts_end(conn, wired, state.run.clock, state.rng)
         await check_moments(conn, RUN_START, state.run.clock[0])
 
@@ -834,6 +899,7 @@ async def _reached(state: _World) -> set[str]:
     async with await connect(TEST_URL) as conn:
         reached |= await catalog_reached(conn)
         reached |= await storefronts_reached(conn)
+        reached |= await takings_reached(conn)
     if state.run.crashes > 0:
         reached.add("a worker crashed")
     if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
@@ -881,6 +947,7 @@ async def _one_run(seed: int) -> ShopRun:
             opening=0,
             met=set(),
             carts=[],
+            last_ones=[],
             leaving=False,
         )
         await _start(state)
@@ -893,6 +960,7 @@ async def _one_run(seed: int) -> ShopRun:
             await check_catalog(conn)
             await check_forgotten(conn)
             await check_storefronts(conn)
+            await check_takings(conn)
 
         async def drive() -> None:
             await _drive(state, actions)

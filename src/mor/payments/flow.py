@@ -6,6 +6,8 @@ pay-another-way steps, and the effect consumers that talk to the PSP.
                           | declined | the state the PSP reports
     psp_payment_capture ← payment_authorised: capture the attempt's amount
     psp_payment_cancel  ← payment_cancel_wanted: the buyer chose another way
+    psp_payment_abandon ← payment_abandon_due: the buyer's time is up. Ask how the
+                          payment stands, and cancel one that still waits
     psp_payment_poll    ← payment_poll_due, payment_events_wanted: fetch the
                           payment's events into the inbox
 
@@ -30,8 +32,9 @@ from messaging_kit.outcome import Applied, Done, NoCall, RetryLater, Stale
 from psycopg.rows import class_row
 
 from mor.audit import Actor
+from mor.catalog.quantities import SoldOut, hold_goods, take
 from mor.checkout.quotes import read_made_quote
-from mor.checkout.records import SessionState
+from mor.checkout.records import SessionState, SoldLine
 from mor.checkout.sessions import lock_session, read_address, set_session_state
 from mor.config import Environment
 from mor.db.connect import Connection
@@ -41,6 +44,7 @@ from mor.ids import (
     PspIdempotencyKey,
     PspPaymentId,
     PspRequestId,
+    VariantId,
     new_uuid7,
 )
 from mor.merchants.records import KybState
@@ -115,7 +119,17 @@ class NotPayable:
         "unknown_method",
         "merchant_not_approved",
         "storefront_closed",
+        "sold_out",
     ]
+
+
+def wanted_of(lines: tuple[SoldLine, ...]) -> dict[VariantId, int]:
+    """How many of each variant; none for lines of the API, which name none."""
+    wanted: dict[VariantId, int] = {}
+    for line in lines:
+        if line.variant_id is not None:
+            wanted[line.variant_id] = wanted.get(line.variant_id, 0) + line.quantity
+    return wanted
 
 
 async def pay(
@@ -169,6 +183,10 @@ async def pay(
             method = offered
     if method is None:
         return NotPayable("unknown_method")
+    # Last, so that whoever is refused above held up no other buyer.
+    takings = await hold_goods(conn, wanted_of(session.lines))
+    if isinstance(takings, SoldOut):
+        return NotPayable("sold_out")
     attempt_id = await insert_attempt(
         conn,
         session,
@@ -183,6 +201,7 @@ async def pay(
         now,
         rng,
     )
+    await take(conn, attempt_id, takings)
     await set_session_state(
         conn, session, SessionState.PAYING, session.address_id, session.quote_id
     )
@@ -258,6 +277,13 @@ class CaptureCall:
 class CancelCall:
     account: PspAccount
     request_id: PspRequestId
+    provider_payment_id: PspPaymentId
+
+
+@dataclass(frozen=True)
+class AbandonCall:
+    account: PspAccount
+    reference: str
     provider_payment_id: PspPaymentId
 
 
@@ -839,6 +865,63 @@ async def complete_cancel(
         case UndecodableBody(detail=detail):
             return await _needs_person(
                 conn, attempt, account, f"cancel answer: {detail}", now, rng
+            )
+
+
+# --- psp_payment_abandon --------------------------------------------------
+
+
+async def prepare_abandon(
+    conn: Connection, attempt_id: PaymentAttemptId, now: datetime, rng: random.Random
+) -> NoCall | AbandonCall:
+    """A look only reads at the PSP, so no request row and no guard."""
+    attempt = await lock_attempt(conn, attempt_id)
+    if attempt.state != AttemptState.ACTION_REQUIRED:
+        return NoCall(Stale())
+    assert attempt.provider_payment_id is not None
+    return AbandonCall(
+        await _account(conn, attempt), str(attempt.id), attempt.provider_payment_id
+    )
+
+
+async def ask_how_it_stands(
+    http: httpx2.AsyncClient, environment: Environment, call: AbandonCall
+) -> FindResult:
+    return await registry.find_payments(http, environment, call.account, call.reference)
+
+
+async def complete_abandon(
+    conn: Connection,
+    attempt_id: PaymentAttemptId,
+    call: AbandonCall,
+    result: FindResult,
+    now: datetime,
+    rng: random.Random,
+) -> Done | RetryLater:
+    """The PSP is asked before the cancel: its news that the buyer approved can be late
+    or lost, and a cancel would undo an approval that is not captured yet. One that
+    still waits for its buyer, or that the PSP does not show, is cancelled, and the
+    answer to that decides."""
+    attempt = await lock_attempt(conn, attempt_id)
+    if attempt.state != AttemptState.ACTION_REQUIRED:
+        return Done(Stale())
+    match result:
+        case Found(payments=payments):
+            for found in payments:
+                if (
+                    found.provider_payment_id == call.provider_payment_id
+                    and found.status != PaymentStatus.REQUIRES_ACTION
+                ):
+                    return await apply_payment(
+                        conn, attempt, call.account, found, now, rng
+                    )
+            await move(conn, attempt, AttemptState.CANCELLING, call.account, now, rng)
+            return Done(Applied())
+        case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):
+            return RetryLater(f"abandon lookup: {detail}")
+        case UndecodableBody(detail=detail):
+            return await _needs_person(
+                conn, attempt, call.account, f"lookup answer: {detail}", now, rng
             )
 
 

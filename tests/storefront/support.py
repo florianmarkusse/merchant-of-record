@@ -11,10 +11,14 @@ from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_row, one_value
 
 from mor.catalog.entering import lock_entry_by_hand
+from mor.checkout.addresses import parse_address
+from mor.checkout.flow import submit_address
 from mor.checkout.records import CheckoutSession
 from mor.db.connect import Connection, connect
 from mor.ids import (
     CartId,
+    CheckoutSessionId,
+    CountryCode,
     HsCode,
     MerchantId,
     MerchantSku,
@@ -30,7 +34,11 @@ from mor.storefront.store import storefront_of
 from tests.flow.catalog_actions import STAFF, classify, known_products, shown_now
 from tests.flow.entering_actions import MERCHANT
 from tests.flow.forgetting_checks import enter
-from tests.flow.storefront_actions import CART_URL, open_for_business
+from tests.flow.storefront_actions import (
+    BUYERS_ADDRESS,
+    CART_URL,
+    open_for_business,
+)
 from tests.helpers import ENV
 from tests.quote.fixtures import quote_market
 from tests.shops.catalog import Goods, put
@@ -74,7 +82,7 @@ async def sell_abroad(shops: Shops, merchant_id: MerchantId) -> None:
     now, rng = shops.clock[0], shops.rng
     async with await connect(shops.url) as conn:
         await enter(conn, merchant_id, now, rng)
-        await open_for_business(conn, [merchant_id], now, rng)
+        await open_for_business(conn, shops.wired.control, [merchant_id], now, rng)
         for product_id in await known_products(conn):
             shown = await shown_now(conn, product_id)
             assert shown is not None
@@ -138,6 +146,13 @@ async def check_out_on(
 async def check_out(shops: Shops, cart_id: CartId) -> CheckoutSession | NoCheckout:
     async with await connect(shops.url) as conn, transaction(conn):
         return await check_out_on(conn, shops, cart_id)
+
+
+async def quote(shops: Shops, session_id: CheckoutSessionId) -> None:
+    address = parse_address(BUYERS_ADDRESS, frozenset({CountryCode("SG")}))
+    assert not isinstance(address, dict), address
+    async with await connect(shops.url) as conn, transaction(conn):
+        await submit_address(conn, session_id, address, ENV, shops.clock[0], shops.rng)
 
 
 async def sell(shops: Shops, merchant_id: MerchantId, sku: MerchantSku) -> None:

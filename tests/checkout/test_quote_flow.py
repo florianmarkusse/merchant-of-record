@@ -79,6 +79,7 @@ def _line(classification_id: SkuClassificationId, hs_code: HsCode) -> SoldLine:
         ),
         classification_id=classification_id,
         maker_id=None,
+        variant_id=None,
     )
 
 

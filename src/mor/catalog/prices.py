@@ -84,7 +84,7 @@ def cart_request(
     for line in lines:
         details = line.variant.details
         needs: list[Need] = []
-        for need in needs_of(seller, line.product, details, line.chosen):
+        for need in needs_of(seller, line.product, line.variant, line.chosen):
             if need in PRICE_NEEDS:
                 needs.append(need)
         if needs:

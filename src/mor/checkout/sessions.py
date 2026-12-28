@@ -35,6 +35,7 @@ from mor.ids import (
     QuoteId,
     SkuClassificationId,
     StorefrontId,
+    VariantId,
     new_uuid7,
 )
 from mor.messaging.facts import CheckoutSessionCreatedV1, CheckoutSessionExpiryDueV1
@@ -89,12 +90,13 @@ async def create_session(
             INSERT INTO checkout_session_line
               (session_id, line_no, name, quantity, unit_price_minor, currency,
                category, merchant_sku, customs_description, origin_country,
-               weight_g, merchant_hs_code, classification_id, hs_code, maker_id)
+               weight_g, merchant_hs_code, classification_id, hs_code, maker_id,
+               variant_id)
             VALUES (%(session_id)s, %(line_no)s, %(name)s, %(quantity)s,
                 %(unit_price_minor)s, %(currency)s, %(category)s, %(merchant_sku)s,
                 %(customs_description)s, %(origin_country)s, %(weight_g)s,
                 %(merchant_hs_code)s, %(classification_id)s, %(hs_code)s,
-                %(maker_id)s)
+                %(maker_id)s, %(variant_id)s)
             """,
             {
                 "session_id": session_id,
@@ -112,6 +114,7 @@ async def create_session(
                 "classification_id": line.classification_id,
                 "hs_code": line.customs.hs_code,
                 "maker_id": line.maker_id,
+                "variant_id": line.variant_id,
             },
         )
     await append_fact(
@@ -185,6 +188,7 @@ class _LineRow:
     classification_id: SkuClassificationId
     hs_code: HsCode
     maker_id: MakerId | None
+    variant_id: VariantId | None
 
 
 async def _session(conn: Connection, row: _SessionRow | None) -> CheckoutSession | None:
@@ -195,7 +199,8 @@ async def _session(conn: Connection, row: _SessionRow | None) -> CheckoutSession
             """
             SELECT name, quantity, unit_price_minor, currency, category,
                    merchant_sku, customs_description, origin_country, weight_g,
-                   merchant_hs_code, classification_id, hs_code, maker_id
+                   merchant_hs_code, classification_id, hs_code, maker_id,
+                   variant_id
             FROM checkout_session_line WHERE session_id = %(id)s ORDER BY line_no
             """,
             {"id": row.id},
@@ -219,6 +224,7 @@ async def _session(conn: Connection, row: _SessionRow | None) -> CheckoutSession
                 ),
                 classification_id=line.classification_id,
                 maker_id=line.maker_id,
+                variant_id=line.variant_id,
             )
         )
     return CheckoutSession(

@@ -772,7 +772,7 @@ def test_a_shop_that_left_sells_nothing_before_it_asks_for_deletion(
             (seller,) = await merchants(conn)
             catalog = await read_seller_catalog(conn, seller, ())
         (shirt,) = catalog.products
-        found = needs_of(catalog.facts, shirt, shirt.variants[0].details, None)
+        found = needs_of(catalog.facts, shirt, shirt.variants[0], None)
         return Need.INSTALLED in found
 
     async def body(shops: Shops) -> None:

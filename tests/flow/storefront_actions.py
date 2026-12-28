@@ -12,11 +12,17 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+import httpx2
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
 
 from mor.catalog.entering import ShopLeft, lock_entry
 from mor.catalog.needs import needs_of
+from mor.catalog.quantities import (
+    QuantitySet,
+    set_storefront_quantity,
+    shown_quantity,
+)
 from mor.catalog.seller_catalog import (
     categories_of,
     chosen_category,
@@ -32,6 +38,8 @@ from mor.ids import (
     CheckoutSessionId,
     CountryCode,
     MerchantId,
+    ProductId,
+    PspPaymentId,
     ShopConnectionId,
     StorefrontId,
     StorefrontSlug,
@@ -76,6 +84,7 @@ from mor.storefront.settings import Moved, NotMoved, go_live, pause
 from mor.storefront.store import storefront_of
 from tests.flow.catalog_actions import STAFF
 from tests.flow.entering_actions import MERCHANT
+from tests.flow.taking_checks import left_now
 from tests.helpers import ENV, VENDOR_TIMEOUT
 from tests.quote.fixtures import WAREHOUSE, quote_market
 
@@ -111,11 +120,16 @@ STOREFRONT_MILESTONES = (
     "no checkout: a line cannot be sold",
     "a checkout can be paid",
     "no payment: the storefront closed",
+    "no payment: sold out",
+    "a payment took of a number",
+    "a payment took of the shop's stock",
+    "a payment left open ended",
 )
 
 
 async def open_for_business(
     conn: Connection,
+    control: httpx2.AsyncClient,
     merchant_ids: Sequence[MerchantId],
     now: datetime,
     rng: random.Random,
@@ -145,6 +159,19 @@ async def open_for_business(
         for merchant_id in merchant_ids:
             await set_ship_from(conn, merchant_id, WAREHOUSE, STAFF, now, rng)
             await set_kyb_state(conn, merchant_id, KybState.APPROVED, STAFF, now, rng)
+    response = await control.post(
+        "http://mor/_fake/psp/acct/setup",
+        json={
+            "capture": CaptureMode.SALE.value,
+            "keyed": True,
+            "webhook_url": f"http://mor/webhooks/psp/{account.id}",
+            "webhook_secret": "whsec-test",
+            "webhook_payload": "full",
+            "refunds": "at_once",
+            "partial_refunds": True,
+        },
+    )
+    assert response.status_code == 204, response.text
 
 
 async def move_storefront(
@@ -237,7 +264,7 @@ async def _variants(
     for product in catalog.products:
         for variant in product.variants:
             chosen = chosen_category(catalog, product)
-            needs = needs_of(catalog.facts, product, variant.details, chosen)
+            needs = needs_of(catalog.facts, product, variant, chosen)
             if not sellable or not needs:
                 found.append(variant.id)
     return found
@@ -270,6 +297,73 @@ async def fill_a_cart(
     for variant_id in picks.sample(shown, picks.randint(1, min(2, len(shown)))):
         await put_in_the_cart(conn, cart.id, variant_id, picks.choice((1, 2, 2)), now)
     return cart.id
+
+
+async def cart_of_one(
+    conn: Connection,
+    merchant_id: MerchantId,
+    variant_id: VariantId,
+    now: datetime,
+    rng: random.Random,
+) -> CartId:
+    where = await storefront_of(conn, merchant_id)
+    assert where is not None
+    async with transaction(conn):
+        cart = await open_cart(conn, where.id, now, rng)
+    await put_in_the_cart(conn, cart.id, variant_id, 1, now)
+    return cart.id
+
+
+@dataclass(frozen=True)
+class _VariantId:
+    id: VariantId
+
+
+async def only_variant(conn: Connection, product_id: ProductId) -> VariantId | None:
+    """None: it has several, or none, as when its latest version was not read yet."""
+    found = await fetch_all(
+        conn,
+        "SELECT id FROM variant WHERE product_id = %(product)s ORDER BY id",
+        {"product": product_id},
+        _VariantId,
+    )
+    return found[0].id if len(found) == 1 else None
+
+
+async def stock_for(conn: Connection, variant_id: VariantId, left: int) -> int:
+    """The stock its shop has to have for so many to be left, beside what payments took
+    of it."""
+    taken = await one_value(
+        conn,
+        """
+        SELECT coalesce(sum(t.quantity), 0)::int FROM stock_taking t
+        JOIN payment_attempt a ON a.id = t.attempt_id
+        WHERE t.variant_id = %(variant)s AND t.quantity_id IS NULL
+          AND a.state NOT IN ('declined', 'expired', 'cancelled', 'captured_again')
+        """,
+        {"variant": variant_id},
+        int,
+    )
+    return taken + left
+
+
+async def set_number(
+    conn: Connection,
+    connection_id: ShopConnectionId,
+    variant_id: VariantId | None,
+    quantity: int | None,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """The merchant's own, on what it is shown at this moment."""
+    async with transaction(conn):
+        entry = await lock_entry(conn, connection_id)
+        assert not isinstance(entry, ShopLeft)
+        seen = await shown_quantity(conn, connection_id, variant_id)
+        ended = await set_storefront_quantity(
+            conn, entry, connection_id, variant_id, quantity, seen, MERCHANT, now, rng
+        )
+        assert ended == QuantitySet(), ended
 
 
 async def put_in_the_cart(
@@ -314,7 +408,7 @@ async def _unsellable_lines(conn: Connection, session: CheckoutSession) -> int:
           LEFT JOIN catalog_defaults d ON d.merchant_id = p.merchant_id
           WHERE p.merchant_id = %(merchant)s AND v.merchant_sku = l.merchant_sku
             AND p.state = 'active' AND c.state <> 'uninstalled'
-            AND (v.stock IS NULL OR v.stock >= l.quantity)
+            AND v.id = l.variant_id
             AND l.maker_id = coalesce(p.maker_id, d.maker_id)
             AND l.currency = v.currency
             AND (l.unit_price_minor = v.price_minor OR c.prices_include_tax)
@@ -340,9 +434,15 @@ async def _unsellable_lines(conn: Connection, session: CheckoutSession) -> int:
 
 
 async def check_out(
-    conn: Connection, cart_id: CartId, now: datetime, rng: random.Random
+    conn: Connection,
+    cart_id: CartId,
+    now: datetime,
+    rng: random.Random,
+    *,
+    alone: bool = True,
 ) -> str:
-    """The buyer goes from its cart to checkout, and gives its address there."""
+    """The buyer goes from its cart to checkout, and gives its address there. `alone`:
+    no other buyer pays at this moment, as a checkout holds nothing back from one."""
     async with transaction(conn):
         cart = await lock_cart(conn, cart_id, now)
         if cart is None:
@@ -362,6 +462,10 @@ async def check_out(
             case CheckoutSession():
                 assert state == StorefrontState.LIVE, started
                 assert await _unsellable_lines(conn, started) == 0, started
+                for line in started.lines if alone else ():
+                    assert line.variant_id is not None
+                    left = await left_now(conn, line.variant_id)
+                    assert left is None or left >= line.quantity, (left, line)
     address = parse_address(BUYERS_ADDRESS, frozenset({CountryCode("SG")}))
     assert not isinstance(address, dict), address
     async with transaction(conn):
@@ -384,6 +488,13 @@ async def quoted_sessions(conn: Connection) -> list[CheckoutSessionId]:
     return [each.id for each in found]
 
 
+@dataclass(frozen=True)
+class _LineRow:
+    variant_id: VariantId
+    quantity: int
+    there: bool
+
+
 async def first_option(conn: Connection, session_id: CheckoutSessionId) -> str:
     return await one_value(
         conn,
@@ -397,13 +508,42 @@ async def first_option(conn: Connection, session_id: CheckoutSessionId) -> str:
     )
 
 
+async def _too_few(conn: Connection, session_id: CheckoutSessionId) -> bool:
+    """Whether a line's variant is gone, its shop left, or not enough of it is left."""
+    lines = await fetch_all(
+        conn,
+        """
+        SELECT l.variant_id, l.quantity, EXISTS (
+          SELECT 1 FROM variant v JOIN shop_connection c ON c.id = v.connection_id
+          WHERE v.id = l.variant_id AND c.state <> 'uninstalled'
+        ) AS there
+        FROM checkout_session_line l WHERE l.session_id = %(session)s
+        ORDER BY l.session_id, l.line_no
+        """,
+        {"session": session_id},
+        _LineRow,
+    )
+    for line in lines:
+        if not line.there:
+            return True
+        left = await left_now(conn, line.variant_id)
+        if left is not None and left < line.quantity:
+            return True
+    return False
+
+
 async def pay_for(
-    conn: Connection, session_id: CheckoutSessionId, now: datetime, rng: random.Random
+    conn: Connection,
+    session_id: CheckoutSessionId,
+    now: datetime,
+    rng: random.Random,
+    *,
+    alone: bool = True,
 ) -> str:
-    """The pay step up to its commit, which these runs leave out: what a payment does
-    from there is the payment runs' to check."""
-    async with transaction(conn) as tx:
-        tx.force_rollback = True
+    """The pay step. The worker then asks the PSP, whose page `answer_payments` answers
+    in some runs, or nobody does. `alone`: no other payment ends at this moment, which
+    gives back what it took without waiting for this one."""
+    async with transaction(conn):
         option = await first_option(conn, session_id)
         paid = await pay(conn, session_id, option, "card", CART_URL, BUYER, now, rng)
         state = await _state_of(conn, session_id)
@@ -425,8 +565,39 @@ async def pay_for(
             case NotPayable(reason="storefront_closed"):
                 assert state in (StorefrontState.CLOSED, StorefrontState.PREVIEW), state
                 return "no payment: the storefront closed"
+            case NotPayable(reason="sold_out"):
+                if alone:
+                    assert await _too_few(conn, session_id), "refused for nothing"
+                return "no payment: sold out"
             case NotPayable(reason=reason):
                 assert reason in ("session_over", "quote_lapsed", "not_quoted"), reason
                 return f"no payment: {reason}"
             case AlreadyPaying():
-                raise AssertionError("no payment of these runs is ever committed")
+                return "no payment: under way already"
+
+
+@dataclass(frozen=True)
+class _FakePayment:
+    id: PspPaymentId
+
+
+async def answer_payments(
+    conn: Connection, control: httpx2.AsyncClient, picks: random.Random
+) -> None:
+    """One buyer whom the PSP waits for pays, is declined or lets it lapse."""
+    waiting = await fetch_all(
+        conn,
+        "SELECT id FROM fake_vendor.psp_fake_payment"
+        " WHERE status = 'requires_action' ORDER BY id",
+        {},
+        _FakePayment,
+    )
+    if waiting:
+        outcome = picks.choice(("paid", "declined", "declined", "expired"))
+        chosen = picks.choice(waiting)
+        response = await control.post(
+            f"http://mor/_fake/psp/acct/payments/{chosen.id}/release",
+            json={"outcome": outcome, "push": "once"},
+        )
+        # 409: it was answered or cancelled at the same moment.
+        assert response.status_code in (200, 409), response.text

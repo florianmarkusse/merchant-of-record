@@ -17,6 +17,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
+from mor.catalog.quantities import SoldOut, supplies_of, to_take
 from mor.checkout.addresses import ADDRESS_RULES, AddressErrors, parse_address
 from mor.checkout.flow import (
     LIVE_STATES,
@@ -48,6 +49,7 @@ from mor.payments.flow import (
     Paying,
     pay,
     pay_another_way,
+    wanted_of,
 )
 from mor.psp import registry
 from mor.psp.accounts import read_psp_account, route_for
@@ -163,6 +165,9 @@ async def _view(
     storefront_open = session.storefront_id is None or await may_be_paid(
         conn, session.storefront_id
     )
+    # Only to show it: the pay step asks it under its locks.
+    wanted = wanted_of(session.lines)
+    enough = to_take(await supplies_of(conn, list(wanted)), wanted)
     attempt = await _latest_attempt(conn, session.id)
     card_fields: CardFields | None = None
     if attempt is not None and attempt.action is not None:
@@ -185,6 +190,7 @@ async def _view(
         attempt=attempt,
         methods=methods,
         takes_payments=seller.kyb_state == KybState.APPROVED and storefront_open,
+        sold_out=isinstance(enough, SoldOut),
         status=status_text(session, attempt),
         card_fields=card_fields,
     )
@@ -382,6 +388,7 @@ async def post_pay(
                     | "no_route"
                     | "merchant_not_approved"
                     | "storefront_closed"
+                    | "sold_out"
                 ):
                     pass  # the page shows why, as it now stands
     return RedirectResponse(page, status_code=303)

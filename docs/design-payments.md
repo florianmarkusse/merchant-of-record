@@ -143,7 +143,9 @@ method). The handler locks the session and checks, under the lock:
 - the session is `quoted`, and the quote is its newest;
 - `now < valid_until` (time is the promise here; the lock decides);
 - the merchant's KYB state is `approved` (§6);
-- the option and method exist, and routing gives an account for them.
+- the option and method exist, and routing gives an account for them;
+- last, under the variants' locks, there is enough left of what a storefront sells
+  (`design-storefront.md` §7). The attempt takes it.
 
 Then it inserts the attempt (`requested`, its `number` in the session, the
 quote, option, amount and currency, account, route, return URL: the worker makes the PSP call and
@@ -176,6 +178,7 @@ and QR methods cannot hold at all.
 | `payment_attempt_created` | `psp_payment_create` | effect | create at the PSP; `action_required` with the redirect or QR, or `declined` |
 | `payment_authorised` | `psp_payment_capture` | effect | capture the attempt's amount (authorise accounts only) |
 | `payment_cancel_wanted` | `psp_payment_cancel` | effect | cancel; `AlreadyFinal` applies the PSP's real state |
+| `payment_abandon_due` | `psp_payment_abandon` | effect | the buyer's time is up: look the payment up; one that still waits is cancelled, any other state is applied |
 | `psp_inbox_stored` | `psp_inbox_decode` | local | the stored webhook, poll page or thin pointer to our events; an event naming no attempt or refund of the account is a `psp_event_unmatched` row, once by the PSP's id, listed on the account's settlement page |
 | `payment_events_wanted` | `psp_payment_fetch` | effect | a thin webhook's fetch of the payment's state, also after it ended without a capture: the PSP may have captured it after all |
 | `psp_event_received` | `payment_event_apply` | local | lock the attempt, apply the event by the transition table |
@@ -187,8 +190,16 @@ and QR methods cannot hold at all.
 - The transition table is pure: every (state, event) gives a new state or
   `StaleEvent`, and a property checks it is total.
 - Time only triggers: the QR's `expires_at` schedules one
-  `payment_poll_due`; what the PSP then says decides. No attempt is
-  expired by our clock.
+  `payment_poll_due`; what the PSP then says decides.
+- **A buyer has 30 minutes from pressing pay** (`TIME_TO_PAY`), on every checkout we host,
+  whichever sent it there: a storefront, a marketplace, a shop's plugin, our API. Without
+  an end of ours a card payment left open would keep its session, and the goods it took,
+  for as long as the PSP keeps it. The clock only starts the step, and the PSP decides:
+  - It is asked how the payment stands before anything is cancelled. News of an approval
+    can be late or lost, and `cancelling` does not honour `authorised`, so a cancel sent
+    unasked would undo what the buyer approved.
+  - One that still waits becomes `cancelling`, as "Pay another way" does, so a capture
+    that comes first is honoured (`AlreadyFinal`). With no answer it is asked again.
 - A session in `paying` does not expire: `checkout_session_expire` leaves
   it alone, and `session_payment_ended` expires it if its time passed.
   A captured payment is always honoured (`design-architecture.md` §4).

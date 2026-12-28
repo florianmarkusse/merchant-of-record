@@ -95,6 +95,7 @@ from mor.messaging.facts import (
     MerchantPayoutDueV1,
     MerchantPayoutWithdrawnV1,
     OrderPaidV1,
+    PaymentAbandonDueV1,
     PaymentAttemptCreatedV1,
     PaymentAuthorisedV1,
     PaymentCancelledV1,
@@ -252,6 +253,15 @@ async def run_effect(
                 prepare=mor.payments.flow.prepare_cancel,
                 call=mor.payments.flow.send_cancel,
                 complete=mor.payments.flow.complete_cancel,
+            )
+        case ConsumerName.PSP_PAYMENT_ABANDON:
+            attempt_id = expect(fact, PaymentAbandonDueV1).payment_attempt_id
+            return await run_steps(
+                run,
+                attempt_id,
+                prepare=mor.payments.flow.prepare_abandon,
+                call=mor.payments.flow.ask_how_it_stands,
+                complete=mor.payments.flow.complete_abandon,
             )
         case ConsumerName.PSP_PAYMENT_POLL:
             attempt_id = expect(fact, PaymentPollDueV1).payment_attempt_id

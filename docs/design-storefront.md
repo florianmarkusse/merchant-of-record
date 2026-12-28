@@ -122,7 +122,14 @@ merchant_box        box_set_id, position, name, outside size, own weight, most g
                     weight
 cart, cart_line     storefront_id, a digest of its token, the newest session made from
                     it, when it changed last; variant_id, quantity
-storefront_quantity how many of a variant, or of each, the merchant lets us sell (§7)
+shop_variant        id, connection_id, platform_variant_id: the id a variant has whenever
+                    its shop has it
+storefront_quantity id, connection_id, variant_id (empty: each variant without a number of
+                    its own), number, quantity (empty: none from now), who and when;
+                    append-only, the newest in force (§7)
+stock_taking        attempt_id, variant_id, number, quantity, and what it was taken from:
+                    quantity_id (empty: the shop's stock) and how many there were;
+                    append-only
 order_confirmation  order_id UNIQUE, state, expires_at (2 days from payment),
                     decided_by, decided_at
 ```
@@ -131,8 +138,11 @@ order_confirmation  order_id UNIQUE, state, expires_at (2 days from payment),
   it too. A synced product belongs to the platform: our pages never edit what comes
   from there, only add what the platform lacks.
 - **Built so far**: `shop_app` to `shop_stock_unmatched` and `catalog_run` (`mor.shops`),
-  `product` to `product_classification` and the boxes (`mor.catalog`).
-- **A sold line stays a snapshot** (`checkout_session_line`). No sync changes an order.
+  `product` to `product_classification`, the boxes, `shop_variant`, `storefront_quantity`
+  and `stock_taking` (`mor.catalog`).
+- **A sold line stays a snapshot** (`checkout_session_line`). No sync changes an order. It
+  names its variant for what a payment takes (§7), without a foreign key, as the variant
+  may go. A variant its shop took away and brings back has the id it had.
 
 ```
 connection:         connected ⇄ needs_reconnect ─▶ uninstalled ─▶ connected (installed again)
@@ -156,7 +166,8 @@ merchant sees which of these is missing:
 5. it has a `merchant_sku`, unique in the shop;
 6. the maker's name and address are known (merchant contract, term 33);
 7. its merchant said how to read its price, where the shop's prices include tax (below);
-8. its shop still has our app, and it is active there and in stock. A variant whose
+8. its shop still has our app, and it is active there and in stock (§7: what is left
+   beside what our buyers took). A variant whose
    stock the shop does not count is in stock. One that the shop goes on selling at zero
    is not: that is often a pre-order, which we do not ship abroad.
 
@@ -401,8 +412,31 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
 - **What we sold is taken off, under a lock, as a buyer pays**, whichever way a variant is
   sold: from the number the merchant set, for good, until it sets another; from the
   shop's stock while the order waits, as the shop's own count falls only once the merchant
-  deducts it there. A payment that fails gives it back. So two of our buyers never pay for
-  the same last one.
+  deducts it there. So two of our buyers never pay for the same last one
+  (`mor.catalog.quantities`).
+  - **The lock**: paying holds the merchant's lock shared, then takes its variants' row
+    locks in the order of their ids. Whoever writes a variant or a number, and a shop
+    that leaves, holds the merchant's lock alone, so none of them crosses a payment. A
+    line with too few left, or whose variant or shop is gone, refuses the payment
+    (`sold_out`), and the page leads back to the cart.
+  - **A checkout holds nothing back.** It starts only with enough left, and the payment
+    decides.
+  - **What is left is never stored**: the number, or the shop's stock, less the takings
+    whose payment did not end without money. So a payment that is declined, expires or is
+    cancelled gives back what it took by its end alone, and a second capture, which is
+    refunded, took nothing either. One that waits for a person still counts, as its money
+    may be taken.
+  - **A payment its buyer leaves open ends after 30 minutes** (`design-payments.md` §4),
+    so nobody keeps the last one by walking away.
+  - Until orders wait for their merchant (step 7c of the plan), a paid order's taking of
+    the shop's stock never ends: we can sell too few, never too many.
+- **Which number holds.** A variant's own goes before the shop's, and a number before the
+  shop's stock, which then does not matter for that variant. Taking a number back (an
+  empty one) leaves it to what holds beneath. A product made by hand has no number and
+  sells from its stock.
+- **A new number means so many more from now.** What is paid for, or being paid, belongs
+  to the number before it. So the form says what was taken when it was shown
+  (`shown_quantity`), and is refused if that changed since: the merchant counts again.
 - **A number the merchant set is its promise.** If it cannot send after all (sold
   elsewhere, damaged), it cancels before pickup as for any order, and bears that as there:
   its price and our fees (`design-refunds.md` §4, §7). No reason of its own is needed.
@@ -541,12 +575,14 @@ identically across Shopify, Haravan and social-only merchants.
   app again, disconnects nobody. One for a shop we do not know yet is kept and
   matched once it connects.
 - **Uninstalled**: the storefront closes and open checkouts can no longer be paid. Paid
-  orders run to their end from our own records.
+  orders run to their end from our own records. The numbers it set for our storefront (§7)
+  stay, and nothing sells by them until the merchant goes live again.
 - **What we delete after that.** Shopify sends `shop/redact` 48 hours after an uninstall
   and wants all data of the shop gone within 30 days of it, except what the law makes us
   keep. We delete its products with their texts and variants, the bodies of its
-  webhooks, and the suggestions and texts our codes were decided from, though they are
-  labelled examples (§4). We keep orders, invoices, the ledger and the codes of SKUs that
+  webhooks, the numbers it set for our storefront with the ids its variants had (§7), and
+  the suggestions and texts our codes were decided from, though they are
+  labelled examples (§4). We keep orders with what each took, invoices, the ledger and the codes of SKUs that
   a checkout line names.
 - **What the merchant entered in our app** (the default origin and maker, the weight per
   product type, the makers, the boxes) goes with its last shop. It stays while another
@@ -603,7 +639,12 @@ The fuzzers' invariants, after draining with faults off:
 - a shop that has the app is connected, or is once its merchant opens the app; one that
   has not is not;
 - our catalog equals the shop's;
-- we never sold more of a variant than the merchant set, or than its shop had for us;
+- we never sold more of a variant than the merchant set, or than its shop had for us: as
+  each payment took its goods, there was enough beside those that still count, by the same
+  number or by stock;
+- a payment is refused as sold out only when something is, and a merchant's number only
+  when what it was shown changed;
+- no payment waits for its buyer past its time;
 - each paid storefront order that waits is confirmed with a label, or refunded in full
   (`out_of_stock`, `timed_out` or `cancelled`);
 - no label exists for an order that waits and was not confirmed, or was refunded;

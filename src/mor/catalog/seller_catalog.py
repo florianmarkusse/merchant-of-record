@@ -8,6 +8,7 @@ from mor.catalog.categories import CategoryChoice, choices_in_force
 from mor.catalog.classifying import ProductClassification, product_codes_in_force
 from mor.catalog.defaults import Maker, catalog_defaults, makers_of
 from mor.catalog.needs import Carrier, SellerFacts, skus_given_twice
+from mor.catalog.quantities import supplies_of
 from mor.catalog.records import Product
 from mor.catalog.shop_prices import shop_prices_of
 from mor.catalog.store import products_of
@@ -20,6 +21,7 @@ from mor.ids import (
     MerchantSku,
     ProductId,
     ShopConnectionId,
+    VariantId,
 )
 from mor.markets.records import Category, MarketSet
 from mor.merchants.classifications import SkuClassification, classifications_in_force
@@ -54,6 +56,10 @@ async def read_seller_catalog(
     conn: Connection, seller: Merchant, categories: tuple[Category, ...]
 ) -> SellerCatalog:
     products = await products_of(conn, seller.id)
+    variant_ids: list[VariantId] = []
+    for product in products:
+        for variant in product.variants:
+            variant_ids.append(variant.id)
     sku_codes = await classifications_in_force(conn, seller.id)
     codes: dict[MerchantSku, HsCode] = {}
     for sku, classification in sku_codes.items():
@@ -77,6 +83,7 @@ async def read_seller_catalog(
             # After the products and the shops, so that it has each one of theirs.
             shops=await shop_prices_of(conn, seller.id),
             left=left,
+            supplies=await supplies_of(conn, variant_ids),
             shared=given_twice.keys(),
         ),
         products=products,

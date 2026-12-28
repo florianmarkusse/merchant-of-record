@@ -18,6 +18,7 @@ class ConsumerName(StrEnum):
     PSP_PAYMENT_CREATE = "psp_payment_create"
     PSP_PAYMENT_CAPTURE = "psp_payment_capture"
     PSP_PAYMENT_CANCEL = "psp_payment_cancel"
+    PSP_PAYMENT_ABANDON = "psp_payment_abandon"
     PSP_PAYMENT_POLL = "psp_payment_poll"
     PSP_PAYMENT_FETCH = "psp_payment_fetch"
     PSP_INBOX_DECODE = "psp_inbox_decode"
@@ -128,6 +129,7 @@ type EffectConsumer = Literal[
     ConsumerName.PSP_PAYMENT_CREATE,
     ConsumerName.PSP_PAYMENT_CAPTURE,
     ConsumerName.PSP_PAYMENT_CANCEL,
+    ConsumerName.PSP_PAYMENT_ABANDON,
     ConsumerName.PSP_PAYMENT_POLL,
     ConsumerName.PSP_PAYMENT_FETCH,
     ConsumerName.PSP_SETTLEMENT_FETCH,
@@ -201,6 +203,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.PSP_PAYMENT_CANCEL,)
         case MessageType.PAYMENT_POLL_DUE:
             return (ConsumerName.PSP_PAYMENT_POLL,)
+        case MessageType.PAYMENT_ABANDON_DUE:
+            return (ConsumerName.PSP_PAYMENT_ABANDON,)
         # Its own consumer from when deliveries ran in order and a poll
         # scheduled for later held it back. Folding it into
         # psp_payment_poll would retire a `consumer_name` value for no
@@ -499,6 +503,7 @@ def consumer_kind(consumer: ConsumerName) -> Local | Effect:
             | ConsumerName.PSP_PAYMENT_CREATE
             | ConsumerName.PSP_PAYMENT_CAPTURE
             | ConsumerName.PSP_PAYMENT_CANCEL
+            | ConsumerName.PSP_PAYMENT_ABANDON
             | ConsumerName.PSP_PAYMENT_POLL
             | ConsumerName.PSP_PAYMENT_FETCH
             | ConsumerName.PSP_SETTLEMENT_FETCH

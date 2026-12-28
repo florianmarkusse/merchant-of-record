@@ -16,6 +16,7 @@ from mor.catalog.needs import (
     needs_of,
     skus_given_twice,
 )
+from mor.catalog.quantities import Supply
 from mor.catalog.records import (
     CatalogDefaults,
     Product,
@@ -66,6 +67,7 @@ SELLER = SellerFacts(
     ),
     shops={},
     left=frozenset(),
+    supplies={},
     shared=frozenset(),
 )
 SIZE_S = dress_size("S")
@@ -81,8 +83,27 @@ def _of(details: ProductDetails, shop: ShopConnectionId | None = None) -> Produc
     )
 
 
+def _needs(
+    seller: SellerFacts,
+    product: Product,
+    details: VariantDetails,
+    chosen: GoodsCategory | None,
+) -> tuple[Need, ...]:
+    """With as many for our buyers as the shop has."""
+    variant = Variant(VariantId(new_uuid7(NOW, random.Random(6))), details)
+    supply = Supply(
+        variant_id=variant.id,
+        quantity_id=None,
+        there_are=details.stock,
+        taken=0,
+        installed=True,
+    )
+    known = replace(seller, supplies={variant.id: supply})
+    return needs_of(known, product, variant, chosen)
+
+
 def test_a_variant_with_everything_needs_nothing() -> None:
-    assert needs_of(SELLER, _of(LINEN_DRESS), SIZE_S, None) == ()
+    assert _needs(SELLER, _of(LINEN_DRESS), SIZE_S, None) == ()
 
 
 @pytest.mark.parametrize(
@@ -149,7 +170,7 @@ def test_a_variant_with_everything_needs_nothing() -> None:
 def test_each_thing_missing_is_the_one_need(
     seller: SellerFacts, product: ProductDetails, variant: VariantDetails, need: Need
 ) -> None:
-    assert needs_of(seller, _of(product), variant, None) == (need,)
+    assert _needs(seller, _of(product), variant, None) == (need,)
 
 
 @pytest.mark.parametrize(
@@ -167,16 +188,16 @@ def test_a_price_that_may_include_tax_needs_the_merchants_answer(
 ) -> None:
     prices = ShopPrices(include_tax=include_tax, setting_number=1, answer=answer)
     seller = replace(SELLER, shops={SHOP: prices})
-    assert needs_of(seller, _of(LINEN_DRESS, SHOP), SIZE_S, None) == needs
+    assert _needs(seller, _of(LINEN_DRESS, SHOP), SIZE_S, None) == needs
 
 
 def test_stock_the_shop_does_not_count_is_in_stock() -> None:
-    assert needs_of(SELLER, _of(LINEN_DRESS), replace(SIZE_S, stock=None), None) == ()
+    assert _needs(SELLER, _of(LINEN_DRESS), replace(SIZE_S, stock=None), None) == ()
 
 
 def test_without_a_sku_there_is_no_code_either() -> None:
     variant = replace(SIZE_S, merchant_sku=None)
-    assert needs_of(SELLER, _of(LINEN_DRESS), variant, None) == (
+    assert _needs(SELLER, _of(LINEN_DRESS), variant, None) == (
         Need.SKU,
         Need.CLASSIFICATION,
     )
@@ -184,8 +205,8 @@ def test_without_a_sku_there_is_no_code_either() -> None:
 
 def test_a_chosen_category_goes_before_the_codes() -> None:
     unknown = replace(SELLER, codes={SKU: HsCode("847330")})
-    assert needs_of(unknown, _of(LINEN_DRESS), SIZE_S, APPAREL) == ()
-    assert needs_of(SELLER, _of(LINEN_DRESS), SIZE_S, CERAMICS) == (
+    assert _needs(unknown, _of(LINEN_DRESS), SIZE_S, APPAREL) == ()
+    assert _needs(SELLER, _of(LINEN_DRESS), SIZE_S, CERAMICS) == (
         Need.OFFERED_CATEGORY,
     )
 

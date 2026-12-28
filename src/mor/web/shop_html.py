@@ -425,7 +425,7 @@ def _product_row(view: View, product: Product) -> Html:
     ready = 0
     for variant in product.variants:
         lacking = needs_of(
-            catalog.facts, product, variant.details, chosen_category(catalog, product)
+            catalog.facts, product, variant, chosen_category(catalog, product)
         )
         if not lacking:
             ready += 1
@@ -497,7 +497,7 @@ def _variant_rows(view: View, product: Product) -> list[Child]:
         details = variant.details
         facts = customs_facts(catalog.facts.defaults, product.details, details)
         chosen = chosen_category(catalog, product)
-        needs = set(needs_of(catalog.facts, product, details, chosen))
+        needs = set(needs_of(catalog.facts, product, variant, chosen))
         price = merchant_price(catalog.facts, product, details)
         origin = ""
         if facts.origin_country is not None:

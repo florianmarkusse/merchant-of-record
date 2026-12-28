@@ -46,6 +46,37 @@ OPEN_STATES = (
 )
 
 
+def gives_back(state: AttemptState) -> bool:
+    """Whether the attempt ended without money for an order, so that others may buy what
+    it took (docs/design-storefront.md §7). None of these is ever left for a state that
+    is not: money that comes after all is refunded."""
+    match state:
+        case (
+            AttemptState.DECLINED
+            | AttemptState.EXPIRED
+            | AttemptState.CANCELLED
+            | AttemptState.CAPTURED_AGAIN
+        ):
+            return True
+        case (
+            AttemptState.REQUESTED
+            | AttemptState.ACTION_REQUIRED
+            | AttemptState.AUTHORISED
+            | AttemptState.CANCELLING
+            | AttemptState.CAPTURED
+            | AttemptState.NEEDS_PERSON  # its money may be taken
+        ):
+            return False
+
+
+def states_that_give_back() -> tuple[AttemptState, ...]:
+    found: list[AttemptState] = []
+    for state in AttemptState:
+        if gives_back(state):
+            found.append(state)
+    return tuple(found)
+
+
 @dataclass(frozen=True)
 class StaleEvent:
     """The attempt is already past what this event says."""

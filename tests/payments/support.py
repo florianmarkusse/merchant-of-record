@@ -100,6 +100,7 @@ def line(price: Money, classification_id: SkuClassificationId) -> SoldLine:
         ),
         classification_id=classification_id,
         maker_id=None,
+        variant_id=None,
     )
 
 

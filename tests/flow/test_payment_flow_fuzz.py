@@ -71,6 +71,7 @@ from tests.flow.payment_checks import (
     psp_faults_off,
 )
 from tests.flow.run_rng import run_rngs
+from tests.flow.taking_checks import check_none_left_open, takings_reached
 from tests.helpers import ENV, KEYS, TEST_URL, crash_around_a_call, empty_tables, wire
 from tests.payments.support import (
     ACTOR,
@@ -108,6 +109,7 @@ MILESTONES = (
     "invoice_issued",
     "checkout_session_expired",
     DOUBLE_PAY_WAITED,
+    "a payment left open ended",
 )
 TALLY: Counter[str] = Counter()
 
@@ -487,6 +489,7 @@ class PaymentFlow(RuleBasedStateMachine):
 
     async def _reached(self) -> set[str]:
         reached = await reach.facts_sent(self.worker) & set(MILESTONES)
+        reached |= await takings_reached(self.worker) & set(MILESTONES)
         if self.double_pay_waited:
             reached.add(DOUBLE_PAY_WAITED)
         return reached
@@ -503,6 +506,7 @@ class PaymentFlow(RuleBasedStateMachine):
             self.now += timedelta(minutes=5)
             await catch_up(self.worker, self.http, self.now, self.rng)
         await check_drained(self.worker)
+        await check_none_left_open(self.worker, self.now)
         await check_moments(self.worker, T0, self.now)
         if replay.tracing():
             replay.write_table_digests(await table_digests_async(self.worker))

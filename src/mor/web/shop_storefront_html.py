@@ -242,7 +242,7 @@ def _copy_field(name: str, text: str, hint: str | None = None) -> Html:
 def _can_be_sold(view: View, product: Product) -> bool:
     chosen = chosen_category(view.catalog, product)
     for variant in product.variants:
-        if not needs_of(view.catalog.facts, product, variant.details, chosen):
+        if not needs_of(view.catalog.facts, product, variant, chosen):
             return True
     return False
 
