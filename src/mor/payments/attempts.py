@@ -275,12 +275,8 @@ async def record_payment(
     now: datetime,
 ) -> LockedAttempt:
     """The PSP's id for the payment and what the buyer must do, kept as the
-    PSP gave them. The id never changes once known."""
-    if attempt.provider_payment_id not in (None, provider_payment_id):
-        raise AssertionError(
-            f"attempt {attempt.id} is {attempt.provider_payment_id} at the PSP,"
-            f" not {provider_payment_id}"
-        )
+    PSP gave them. The id never changes once known: the caller has checked."""
+    assert attempt.provider_payment_id in (None, provider_payment_id), attempt.id
     keep = attempt.action if action is None else action
     await conn.execute(
         """

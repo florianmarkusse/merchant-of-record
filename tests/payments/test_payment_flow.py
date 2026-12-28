@@ -14,24 +14,32 @@ from datetime import timedelta
 
 import psycopg
 import pytest
+from messaging_kit.outcome import Applied, Done
 from postgresql_kit.connection import transaction
 
 import mor.psp.dev_client
 from mor.checkout.flow import QUOTE_VALID_FOR, refresh_quote
 from mor.checkout.records import SESSION_LIFETIME
 from mor.db.connect import connect
+from mor.ids import PspEventId, PspPaymentId
 from mor.ledger.account import FxPosition, MerchantPayable, PspClearing
 from mor.ledger.store import balance
-from mor.messaging.facts import PaymentDeclinedV1
+from mor.messaging.facts import PaymentDeclinedV1, PspEventReceivedV1
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.payments.attempts import TIME_TO_PAY
-from mor.payments.inbound import store_inbox
+from mor.payments.attempts import TIME_TO_PAY, Attempt, lock_attempt
+from mor.payments.flow import (
+    CreateCall,
+    complete_create,
+    prepare_create,
+    send_create,
+)
+from mor.payments.inbound import apply_event, store_inbox
 from mor.payments.transitions import AttemptState
-from mor.psp.port import CaptureMode, InboundMode, StatusMode
+from mor.psp.port import CaptureMode, InboundMode, PspEventKind, StatusMode
 from mor.vendor_inbox import Stored, UndecodableKind
 from mor.web.staff_layout import money_text
 from tests.helpers import ENV, count_rows, wire
@@ -786,6 +794,106 @@ def test_a_psp_event_naming_no_payment_is_kept_once_for_a_person(
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
 
+def _event(attempt: Attempt, payment_id: PspPaymentId, kind: str) -> bytes:
+    return json.dumps(
+        {
+            "events": [
+                {
+                    "id": "EV-OTHER",
+                    "payment_id": payment_id,
+                    "reference": str(attempt.id),
+                    "kind": kind,
+                    "amount_minor": attempt.amount.amount_minor,
+                    "currency": attempt.amount.currency.value,
+                    "occurred_at": "2043-11-18T12:00:00Z",
+                }
+            ]
+        }
+    ).encode()
+
+
+def test_an_event_of_another_payment_at_the_psp_goes_to_a_person_and_moves_nothing(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        await pay_on_page(setup)
+        await drain_all_but_invoices(setup)
+        (attempt,) = await attempts_of(setup)
+        assert attempt.state == AttemptState.ACTION_REQUIRED
+        async with await connect(setup.url) as conn, transaction(conn):
+            await store_inbox(
+                conn,
+                setup.shop.account.id,
+                InboundMode.PUSH_FAT,
+                _event(attempt, PspPaymentId("PAY-OTHER"), "captured"),
+                None,
+                setup.clock[0],
+                setup.rng,
+            )
+        await drain_all_but_invoices(setup)
+        assert await attempts_of(setup) == [attempt]
+        assert await count_rows(setup.url, "SELECT count(*) FROM payment_event") == 0
+        unmatched = await count_rows(
+            setup.url, "SELECT count(*) FROM psp_event_unmatched"
+        )
+        assert unmatched == 1
+        page = await setup.wired.control.get(
+            f"http://mor/staff/settlement/{setup.shop.account.id}"
+        )
+        assert "EV-OTHER" in page.text
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+def test_an_answer_about_another_payment_than_its_event_named_goes_to_a_person(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        await pay_on_page(setup)
+        (attempt,) = await attempts_of(setup)
+        async with await connect(setup.url) as conn:
+            async with transaction(conn):
+                call = await prepare_create(conn, attempt.id, setup.clock[0], setup.rng)
+            assert isinstance(call, CreateCall)
+            answer = await send_create(setup.wired.http, ENV, call)
+            # While the call was out, an event named another payment.
+            async with transaction(conn):
+                stored = await store_inbox(
+                    conn,
+                    setup.shop.account.id,
+                    InboundMode.PUSH_FAT,
+                    _event(attempt, PspPaymentId("PAY-OTHER"), "authorised"),
+                    None,
+                    setup.clock[0],
+                    setup.rng,
+                )
+                assert isinstance(stored, Stored)
+                event = PspEventReceivedV1(
+                    payment_attempt_id=attempt.id,
+                    vendor_event_id=PspEventId("EV-OTHER"),
+                    provider_payment_id=PspPaymentId("PAY-OTHER"),
+                    kind=PspEventKind.AUTHORISED,
+                    amount_minor=attempt.amount.amount_minor,
+                    currency=attempt.amount.currency.value,
+                    occurred_at=setup.clock[0],
+                    inbox_id=stored.inbox_id,
+                )
+                locked = await lock_attempt(conn, attempt.id)
+                await apply_event(conn, locked, event, setup.clock[0], setup.rng)
+            async with transaction(conn):
+                done = await complete_create(
+                    conn, attempt.id, call, answer, setup.clock[0], setup.rng
+                )
+        assert done == Done(Applied())
+        (attempt,) = await attempts_of(setup)
+        assert attempt.state == AttemptState.NEEDS_PERSON
+        assert attempt.provider_payment_id == "PAY-OTHER"
+        assert attempt.ended_reason is not None
+        assert "PAY-OTHER" in attempt.ended_reason
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
 # A good event, then one whose currency we do not know.
 _HALF_READABLE = json.dumps(
     {
@@ -830,7 +938,7 @@ def test_an_undecodable_psp_body_fails_its_delivery_and_writes_nothing(
                 conn, setup.shop.account.id, mode, stored_body, None, NOW, setup.rng
             )
         assert isinstance(stored, Stored)
-        await drain(setup)
+        await drain(setup, may_fail=True)
         decoder = ConsumerName.PSP_INBOX_DECODE
         await assert_failed_undecodable(setup.url, decoder, kind, stored.inbox_id)
         assert await rows_written(setup.url, decoder) == 0

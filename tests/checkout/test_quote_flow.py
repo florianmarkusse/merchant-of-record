@@ -282,6 +282,18 @@ def test_an_address_gets_a_stored_quote_and_the_page_shows_four_lines(
     asyncio.run(_with_setup(database_url, body))
 
 
+def test_a_delivery_of_one_day_is_not_said_to_take_days(database_url: str) -> None:
+    async def body(setup: Setup) -> None:
+        await _post(setup, "/address", SG_ADDRESS)
+        page = _words((await setup.wired.control.get(setup.page)).text)
+        assert "1 day" in page and "1 days" not in page
+        assert "5–8 days" in page
+
+    transit = "exp,SG,1,1,verified,,,,\neco,SG,5,8,verified,,,,\n"
+    market = quote_market({"transit": transit})
+    asyncio.run(_with_setup(database_url, body, market))
+
+
 def test_a_bad_address_is_shown_back_with_its_errors_and_nothing_stored(
     database_url: str,
 ) -> None:
@@ -293,6 +305,22 @@ def test_a_bad_address_is_shown_back_with_its_errors_and_nothing_stored(
         assert "This isn't a postcode for that country." in words
         assert "Please fill this in." in words
         assert 'value="Tan Mei Ling"' in response.text  # kept for the buyer
+        assert await count_rows(setup.url, "SELECT count(*) FROM checkout_address") == 0
+
+    asyncio.run(_with_setup(database_url, body))
+
+
+def test_an_address_in_digits_or_text_we_cannot_store_is_shown_back(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        for wrong, says in (
+            ({addresses.PHONE: "๙๑๒๓ ๔๕๖๗"}, "a phone number"),
+            ({addresses.NAME: "Mei\x00Ling"}, "a character we can't use"),
+        ):
+            response = await _post(setup, "/address", SG_ADDRESS | wrong)
+            assert response.status_code == 400, response.text
+            assert says in _words(response.text)
         assert await count_rows(setup.url, "SELECT count(*) FROM checkout_address") == 0
 
     asyncio.run(_with_setup(database_url, body))

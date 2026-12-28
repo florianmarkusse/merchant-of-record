@@ -433,6 +433,49 @@ def test_a_live_route_is_priced_by_asking_the_carrier_from_the_page(
     asyncio.run(body())
 
 
+def test_a_number_that_is_none_is_refused_wherever_staff_type_one(
+    database_url: str, rng: random.Random
+) -> None:
+    async def body() -> None:
+        async with await connect(database_url) as conn, transaction(conn):
+            await load_market(conn, live_market(), "live", LOADER, NOW, rng)
+        wired = wire(database_url, lambda: NOW, lambda: rng)
+        typed = "/staff/markets?country=SG&goods=50.00&currency=SGD"
+        for weight in ("²", "9" * 5000):
+            text = (
+                await _get(
+                    database_url, Environment.TEST, f"{typed}&weight={weight}", rng
+                )
+            ).text
+            assert _error(text, "weight") == "Whole numbers above zero."
+            asked = await wired.control.post(
+                "http://mor/staff/markets/shipping_prices",
+                data={
+                    "country": "SG",
+                    "service": "exp",
+                    "weight": weight,
+                    "length": "200",
+                    "width": "150",
+                    "height": "100",
+                    "back": LIVE_QUOTE,
+                },
+                headers={"origin": "http://mor"},
+            )
+            assert asked.status_code == 400
+        text = (
+            await _get(database_url, Environment.TEST, f"{typed}&hs=6109²", rng)
+        ).text
+        assert _error(text, "hs") == "Digits only."
+        asked = await wired.control.post(
+            "http://mor/staff/markets/duty_lookups",
+            data={"country": "TH", "origin": "VN", "hs": "6109²", "back": CHECK},
+            headers={"origin": "http://mor"},
+        )
+        assert asked.status_code == 400
+
+    asyncio.run(body())
+
+
 def test_asking_a_carrier_from_another_site_is_refused(
     database_url: str, rng: random.Random
 ) -> None:

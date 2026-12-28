@@ -78,6 +78,20 @@ def test_each_bad_field_is_named() -> None:
     }
 
 
+def test_a_number_in_other_digits_or_text_we_cannot_store_is_refused() -> None:
+    thai_postcode = TH | {addresses.POSTCODE: "๑๐๑๑๐"}
+    assert parse_address(thai_postcode, OFFERED) == {addresses.POSTCODE: "postcode"}
+    thai_phone = TH | {addresses.PHONE: "๐๘๑๒๓๔๕๖๗๘"}
+    assert parse_address(thai_phone, OFFERED) == {addresses.PHONE: "phone"}
+    thai_dial_code = TH | {addresses.DIAL_CODE: "+๖๖"}
+    assert parse_address(thai_dial_code, OFFERED) == {addresses.PHONE: "phone"}
+    with_nul = SG | {addresses.NAME: "Mei\x00Ling", addresses.LINE2: "\x00"}
+    assert parse_address(with_nul, OFFERED) == {
+        addresses.NAME: "unstorable",
+        addresses.LINE2: "unstorable",
+    }
+
+
 def test_only_a_country_offered_for_this_cart_may_be_chosen() -> None:
     assert parse_address(SG, frozenset({CountryCode("TH")})) == {
         addresses.COUNTRY: "country"
@@ -91,7 +105,7 @@ def test_only_a_country_offered_for_this_cart_may_be_chosen() -> None:
 form_values = strategies.dictionaries(
     strategies.sampled_from(addresses.FIELDS + ("other",)),
     strategies.text(max_size=40)
-    | strategies.sampled_from(("SG", "TH", "+66", "123456", "a@b.co")),
+    | strategies.sampled_from(("SG", "TH", "+66", "123456", "๑๒๓๔๕๖", "a@b.co")),
     max_size=12,
 )
 
@@ -101,7 +115,10 @@ def test_any_form_gives_an_address_or_errors_by_field(values: dict[str, str]) ->
     parsed = parse_address(values, OFFERED)
     if isinstance(parsed, Address):
         assert parsed.country in OFFERED
-        assert parsed.phone_number.isdigit()
+        assert parsed.phone_number.isascii() and parsed.phone_number.isdigit()
+        assert parsed.postcode is None or parsed.postcode.isascii()
+        for text in (parsed.name, parsed.email, parsed.line1, parsed.city):
+            assert "\x00" not in text
     else:
         assert parsed
         for field in parsed:

@@ -789,7 +789,7 @@ def test_an_undecodable_settlement_fails_its_delivery_and_writes_nothing(
                 setup.rng,
             )
         assert isinstance(stored, Stored)
-        await drain(setup)
+        await drain(setup, may_fail=True)
         decoder = ConsumerName.PSP_INBOX_DECODE
         await assert_failed_undecodable(
             setup.url, decoder, UndecodableKind.PSP_SETTLEMENT, stored.inbox_id

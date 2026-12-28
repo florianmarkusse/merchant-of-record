@@ -96,7 +96,7 @@ from mor.tax.line_rates import (
     VendorUnknownCode,
     duty_source_for,
 )
-from mor.web.forms import read_form, same_origin
+from mor.web.forms import read_form, same_origin, whole_number
 from mor.web.staff_data_html import DataView, render_answers_page, render_data_page
 from mor.web.staff_quote_html import (
     PAGE,
@@ -111,6 +111,7 @@ from mor.web.staff_sessions_html import render_session_page, render_sessions_pag
 
 LOADS_SHOWN = 10
 ANSWERS_SHOWN = 200
+SIZE_DIGITS = 9  # of a parcel's grams or millimetres: they fit an integer column
 PERSON = Actor(ActorKind.STAFF, ActorId("staff-markets-page"))
 FIELDS = (
     "country",
@@ -165,7 +166,7 @@ def read_order(fields: dict[str, str]) -> OrderForm | dict[str, str] | None:
         errors["goods"] = f"Enter a price ({goods.reason.replace('_', ' ')})."
     hs_text = fields.get("hs", "").replace(".", "").replace(" ", "")
     hs_code = HsCode(hs_text) if hs_text else None
-    if hs_code is not None and not hs_code.isdigit():
+    if hs_code is not None and not (hs_code.isascii() and hs_code.isdigit()):
         errors["hs"] = "Digits only."
     origin = CountryCode(fields.get("origin", "").strip().upper() or "VN")
     parcel = _parcel(fields, errors)
@@ -214,13 +215,13 @@ def _parcel(fields: dict[str, str], errors: dict[str, str]) -> Parcel | None:
         return None
     sizes: list[int] = []
     for name in ("weight", "length", "width", "height"):
-        text = fields.get(name, "").strip() or "1"
-        if not text.isdigit() or int(text) == 0:
+        size = whole_number(fields.get(name, "").strip() or "1", SIZE_DIGITS)
+        if size is None or size == 0:
             # The box's three sizes share one field on the form.
             where = "weight" if name == "weight" else "length"
             errors[where] = "Whole numbers above zero."
             return None
-        sizes.append(int(text))
+        sizes.append(size)
     return Parcel(
         weight_g=sizes[0], length_mm=sizes[1], width_mm=sizes[2], height_mm=sizes[3]
     )
@@ -431,7 +432,8 @@ async def ask_vendor(
     country = CountryCode(form.country.strip().upper())
     origin = CountryCode(form.origin.strip().upper() or "VN")
     hs_code = HsCode(form.hs.replace(".", "").replace(" ", ""))
-    if not hs_code.isdigit() or not 4 <= len(hs_code) <= 10:
+    digits = hs_code.isascii() and hs_code.isdigit()
+    if not digits or not 4 <= len(hs_code) <= 10:
         return Response("HS code: 4 to 10 digits", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
@@ -485,9 +487,10 @@ async def ask_carrier(
         return Response("bad form", status_code=400)
     sizes: list[int] = []
     for text in (form.weight, form.length, form.width, form.height):
-        if not text.isdigit() or int(text) == 0:
+        size = whole_number(text, SIZE_DIGITS)
+        if size is None or size == 0:
             return Response("parcel: whole numbers above zero", status_code=400)
-        sizes.append(int(text))
+        sizes.append(size)
     parcel = Parcel(
         weight_g=sizes[0], length_mm=sizes[1], width_mm=sizes[2], height_mm=sizes[3]
     )

@@ -179,7 +179,7 @@ and QR methods cannot hold at all.
 | `payment_authorised` | `psp_payment_capture` | effect | capture the attempt's amount (authorise accounts only) |
 | `payment_cancel_wanted` | `psp_payment_cancel` | effect | cancel; `AlreadyFinal` applies the PSP's real state |
 | `payment_abandon_due` | `psp_payment_abandon` | effect | the buyer's time is up: look the payment up; one that still waits is cancelled, any other state is applied |
-| `psp_inbox_stored` | `psp_inbox_decode` | local | the stored webhook, poll page or thin pointer to our events; an event naming no attempt or refund of the account is a `psp_event_unmatched` row, once by the PSP's id, listed on the account's settlement page |
+| `psp_inbox_stored` | `psp_inbox_decode` | local | the stored webhook, poll page or thin pointer to our events; an event naming no attempt or refund of the account, or another payment than its attempt's, is a `psp_event_unmatched` row, once by the PSP's id, listed on the account's settlement page |
 | `payment_events_wanted` | `psp_payment_fetch` | effect | a thin webhook's fetch of the payment's state, also after it ended without a capture: the PSP may have captured it after all |
 | `psp_event_received` | `payment_event_apply` | local | lock the attempt, apply the event by the transition table |
 | `payment_poll_due` | `psp_payment_poll` | effect | fetch the state (poll accounts, and once at the action's expiry on every account) |
@@ -804,7 +804,8 @@ transaction listed twice, a credit nobody announced, a debit we did not
 make, and the list answering 500 or timing out.
 
 **Tables**: `bank_account`, `psp_payout_destination`, `bank_cursor
-(bank_account_id, page_key)`, `bank_inbox`, `bank_balance_shown
+(bank_account_id, page_key)`, `bank_inbox` (each page with its `number`, taken
+under the cursor's lock: the highest was read last), `bank_balance_shown
 (bank_account_id, inbox_id, balance_minor)` (the bank's balance after
 the newest page read, which `bank` must equal), `bank_entry (id,
 bank_account_id, vendor_entry_id, amount_minor, currency, remittance,

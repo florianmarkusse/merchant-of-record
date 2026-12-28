@@ -5,11 +5,12 @@ orders API. A payment in, the rows, the fake carrier's labels and the
 API's answer out. Every merchant, buyer and address here is made up."""
 
 import asyncio
+import uuid
 from dataclasses import dataclass, replace
 from datetime import timedelta
 
 import pytest
-from messaging_kit.outcome import Failed
+from messaging_kit.outcome import Failed, Stale
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
@@ -18,7 +19,7 @@ from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.checkout import addresses
 from mor.db.connect import connect
-from mor.ids import CountryCode
+from mor.ids import CountryCode, ShipmentId
 from mor.merchants.records import KeyEnv
 from mor.merchants.ship_from import set_ship_from
 from mor.merchants.store import create_api_key, create_merchant
@@ -27,9 +28,11 @@ from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import find_candidates, run_one
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.orders.store import lock_order
 from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import order_public_id, shipment_public_id
 from mor.seed import carrier_flavour
+from mor.shipments.flow import create_shipment
 from mor.shipments.records import (
     BookingState,
     DocumentKind,
@@ -150,8 +153,29 @@ def test_a_paid_order_gets_one_label_with_its_customs_and_documents(
         assert label is not None and label.body.startswith(b"%PDF-")
         assert commercial is not None and commercial.body.startswith(b"%PDF-")
 
-        # Redelivering order_paid makes no second shipment.
-        assert await count_rows(setup.url, "SELECT 1 FROM shipment") == 1
+        # The paid order met again makes no second shipment.
+        async with await connect(setup.url) as conn, transaction(conn):
+            order = await lock_order(conn, shipment.order_id)
+            assert order is not None
+            met = await create_shipment(conn, order, setup.clock[0], setup.rng)
+        assert met == Stale()
+        await drain(setup)
+        assert await count_rows(setup.url, "SELECT count(*) FROM shipment") == 1
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+@pytest.mark.parametrize("step", ["book", "poll"])
+def test_a_shipment_that_does_not_exist_is_not_found(
+    database_url: str, step: str
+) -> None:
+    async def body(setup: Setup) -> None:
+        nobodys = shipment_public_id(ShipmentId(uuid.UUID(int=1)))
+        response = await setup.wired.control.post(
+            f"http://mor/staff/shipments/{nobodys}/{step}",
+            headers={"origin": "http://mor"},
+        )
+        assert response.status_code == 404
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 

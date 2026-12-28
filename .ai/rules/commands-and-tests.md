@@ -115,7 +115,8 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
   The full checks run pytest in parallel (8 minutes on a busy machine, against
   over 15 for a plain `uv run pytest`). They leave out the browser suite, which
   can run beside them, as it has its own database.
-- `drain` (`tests/payments/support.py`) moves the clock on by 2 minutes, so a
+- `drain` (`tests/payments/support.py`) fails the test when a delivery fails, unless
+  the test is about that (`may_fail=True`). It moves the clock on by 2 minutes, so a
   test reads `setup.clock[0]` again after it. On an account that polls it runs on past the
   30 minutes a buyer has to pay: `drain_all_but_invoices` stays at its moment. The worker's batch shares one
   `now`, so rows it writes tie on their time and an order by it needs more than

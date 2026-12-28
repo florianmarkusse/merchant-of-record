@@ -34,7 +34,7 @@ def test_news_told_again_changes_nothing(
 ) -> None:
     once = _after(state, news)
     if news:
-        assert _after(once, news[-1:]) == once or once == TransferState.PAID
+        assert _after(once, news[-1:]) == once
 
 
 @given(state=STATES, news=NEWS)

@@ -296,7 +296,8 @@ file            ─▶ effect consumer: fetch the file   ┘    + fact <port>_in
   id reaches the vendor before it can send anything (the PSP's reference
   is our attempt or refund), an event naming none is the vendor's mistake: a row
   for a person (`psp_event_unmatched`), once by the vendor's id, and the
-  delivery succeeds. Where the vendor's own id is the key and we learn it
+  delivery succeeds. So is an event with our reference and another payment than
+  the PSP gave us for it. Where the vendor's own id is the key and we learn it
   only from its answer (a carrier's tracking number), an event can come
   first: it is kept (`carrier_event_unmatched`) with a fact, and the
   answer's fact runs the same match, so whichever side commits second

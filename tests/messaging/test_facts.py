@@ -26,12 +26,14 @@ SPECS = fact_specs_from_union(Fact)
 
 
 def test_every_fact_decodes_back_to_itself_by_its_own_type_and_version() -> None:
-    assert_facts_round_trip(
-        SPECS,
-        encode=encode,
-        decode=decode,
-        to_message_type=MessageType,
-    )
+    # Each by itself: drawn from all of them, one could go without an example.
+    for spec in SPECS:
+        assert_facts_round_trip(
+            (spec,),
+            encode=encode,
+            decode=decode,
+            to_message_type=MessageType,
+        )
 
 
 def test_every_message_type_is_named_by_one_record() -> None:

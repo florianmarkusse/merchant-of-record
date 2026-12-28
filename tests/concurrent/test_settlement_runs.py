@@ -38,7 +38,7 @@ from datetime import timedelta
 
 import httpx2
 import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler, rounds
+from fuzz_check import parallel_run, postgresql_scheduler, rounds, scheduler
 from hypothesis import Phase, given, settings, strategies
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import has_row, one_value
@@ -608,7 +608,7 @@ async def _one_run(seed: int) -> SettlementRun:
         await run_concurrently(run, wired.http, every_moment, drive)
         await _check_drained(state)
         return SettlementRun(run.schedule["core"]["steps"], await _reached(state))
-    except (AssertionError, psycopg.Error) as error:
+    except (AssertionError, psycopg.Error, scheduler.Finding) as error:
         error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
         raise
     finally:

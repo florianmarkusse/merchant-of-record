@@ -79,7 +79,7 @@ def describe_changes(old: MarketSet | None, new: MarketSet) -> list[str]:
             "landed rate",
             old.landed_rates,
             new.landed_rates,
-            _landed_key,
+            landed_key,
             _landed_fields,
         )
     )
@@ -93,7 +93,7 @@ def describe_changes(old: MarketSet | None, new: MarketSet) -> list[str]:
         )
     )
     lines.extend(_table("FX rate", old.fx_rates, new.fx_rates, _fx_key, _fx_fields))
-    lines.extend(_table("HS rate", old.hs_rates, new.hs_rates, _hs_key, _hs_fields))
+    lines.extend(_table("HS rate", old.hs_rates, new.hs_rates, hs_key, _hs_fields))
     lines.extend(
         _table(
             "duty source",
@@ -118,7 +118,7 @@ def describe_changes(old: MarketSet | None, new: MarketSet) -> list[str]:
             "surcharge",
             old.surcharges,
             new.surcharges,
-            _surcharge_key,
+            surcharge_key,
             _surcharge_fields,
         )
     )
@@ -184,7 +184,7 @@ def _card_rate_key(row: CardRate) -> Hashable:
     return f"{row.rate_card} zone {row.zone} {decimal_text(row.weight_kg)} kg"
 
 
-def _surcharge_key(row: Surcharge) -> Hashable:
+def surcharge_key(row: Surcharge) -> str:
     card = row.rate_card or "every card"
     places = " ".join(row.destinations) or "everywhere"
     return f"{row.service} {card} {row.name} {places}"
@@ -248,7 +248,7 @@ def _fx_key(row: FxRate) -> Hashable:
     return f"{row.base.value}/{row.quote.value}"
 
 
-def _hs_key(rate: HsRate) -> Hashable:
+def hs_key(rate: HsRate) -> str:
     place = rate.scope.country or rate.scope.group
     origin = rate.origin or "any origin"
     agreement = rate.preference.agreement if rate.preference else "standard"
@@ -265,7 +265,7 @@ def _duty_source_key(row: DutySource) -> Hashable:
     return row.country
 
 
-def _landed_key(rate: LandedRate) -> Hashable:
+def landed_key(rate: LandedRate) -> str:
     place = rate.scope.country or rate.scope.group
     category = rate.category or "every category"
     started = ""

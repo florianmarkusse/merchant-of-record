@@ -502,7 +502,7 @@ def test_an_undecodable_body_is_kept_and_its_delivery_fails_visibly(
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, mode)
         assert await _post_carrier(setup, carrier, b'{"not": "events"}') == 200
-        await drain(setup)
+        await drain(setup, may_fail=True)
         async with await connect(setup.url) as conn:
             kept = await one_value(conn, "SELECT id FROM carrier_inbox", {}, uuid.UUID)
         decoder = ConsumerName.CARRIER_INBOX_DECODE
@@ -562,7 +562,7 @@ def test_a_match_that_meets_an_undecodable_body_sends_none_of_its_events(
             )
 
         # The booking is sent again: the label is ours, and its match runs.
-        await drain(setup)
+        await drain(setup, may_fail=True)
         labelled = await shipment_of_session(setup)
         assert labelled.tracking_number == tracking_number
         await assert_failed_undecodable(

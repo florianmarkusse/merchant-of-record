@@ -61,7 +61,7 @@ from mor.shipments.records import (
     TrackingStatus,
 )
 from mor.web.order_return_html import ReturnsView, returns_section
-from mor.web.staff_layout import money_text, static_url
+from mor.web.staff_layout import days_text, money_text, static_url
 
 
 REFRESH_SECONDS = 2
@@ -102,10 +102,7 @@ def order_status(invoice_number: str | None) -> str:
 def _days(option: StoredOption) -> str:
     if option.transit is None:
         return ""
-    days = option.transit
-    if days.low == days.high:
-        return f", {days.low} days"
-    return f", {days.low}–{days.high} days"
+    return f", {days_text(option.transit.low, option.transit.high)}"
 
 
 def _address(ship_to: Address) -> Html:

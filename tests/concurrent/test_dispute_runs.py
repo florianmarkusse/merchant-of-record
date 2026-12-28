@@ -33,7 +33,7 @@ from typing import Literal
 
 import httpx2
 import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler, rounds
+from fuzz_check import parallel_run, postgresql_scheduler, rounds, scheduler
 from hypothesis import Phase, given, settings, strategies
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all
@@ -819,7 +819,12 @@ async def _one_run(seed: int) -> DisputeRun:
         await run_concurrently(run, wired.http, every_moment, drive, visit)
         await _drain_and_check(state, seed)
         return DisputeRun(run.schedule["core"]["steps"], await _reached(state))
-    except (AssertionError, psycopg.Error, httpx2.HTTPError) as error:
+    except (
+        AssertionError,
+        psycopg.Error,
+        httpx2.HTTPError,
+        scheduler.Finding,
+    ) as error:
         error.add_note(f"seed {seed}: {scene}")
         error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
         raise

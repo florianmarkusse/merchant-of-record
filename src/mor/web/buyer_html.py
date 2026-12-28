@@ -75,7 +75,7 @@ from mor.quote.build import Part
 from mor.quote.groups import group_of
 from mor.quote.refusals import RefusalCode
 from mor.web.qr import qr_svg
-from mor.web.staff_layout import money_text, static_url
+from mor.web.staff_layout import days_text, money_text, static_url
 
 
 # Wording needs legal input per country (design-merchant-surfaces §5): a
@@ -105,6 +105,7 @@ ERROR_WORDS: Final = MappingProxyType[AddressError, str](
     {
         "required": "Please fill this in.",
         "too_long": "This is too long.",
+        "unstorable": "This contains a character we can't use.",
         "email": "This doesn't look like an email address.",
         "phone": "Please give a phone number with digits only.",
         "postcode": "This isn't a postcode for that country.",
@@ -345,10 +346,7 @@ def _chosen(quote: MadeQuote, key: str) -> StoredOption:
 def _days(choice: StoredOption) -> str:
     if choice.transit is None:
         return ""
-    days = choice.transit
-    if days.low == days.high:
-        return f"{days.low} days"
-    return f"{days.low}–{days.high} days"
+    return days_text(choice.transit.low, choice.transit.high)
 
 
 def _quote(view: BuyerView, quote: MadeQuote) -> Html:

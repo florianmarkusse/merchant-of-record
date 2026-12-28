@@ -22,6 +22,13 @@ def same_origin(request: Request) -> bool:
     return urlsplit(origin).netloc == host
 
 
+def whole_number(text: str, max_digits: int) -> int | None:
+    """What a person typed, if it is one: digits 0 to 9 alone."""
+    if not (text.isascii() and text.isdigit() and len(text) <= max_digits):
+        return None
+    return int(text)
+
+
 async def read_form[T](request: Request, form_type: type[T]) -> T | None:
     """A URL-encoded form into its record, or None if it is not one."""
     body = await request.body()

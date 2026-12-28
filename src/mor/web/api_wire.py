@@ -86,9 +86,11 @@ from mor.web.api_return_wire import ReturnOut, return_shown
 
 # --- what comes in -----------------------------------------------------------------
 
-type Text = Annotated[str, Meta(min_length=1, max_length=500)]
+# No NUL in any of these, which PostgreSQL stores in no text.
+type Text = Annotated[str, Meta(pattern=r"^[^\x00]+$", max_length=500)]
+type Reference = Annotated[str, Meta(pattern=r"^[^\x00]+$", max_length=200)]
 type Country = Annotated[CountryCode, Meta(pattern="^[A-Z]{2}$")]
-type Url = Annotated[str, Meta(pattern="^https?://", max_length=2000)]
+type Url = Annotated[str, Meta(pattern=r"^https?://[^\x00]*$", max_length=2000)]
 
 
 class MoneyIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -107,10 +109,10 @@ class LineIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=Tr
     name: Text
     quantity: Annotated[int, Meta(ge=1, le=10_000)]
     unit_price: MoneyIn
-    category: Annotated[str, Meta(min_length=1, max_length=100)]
+    category: Annotated[str, Meta(pattern=r"^[^\x00]+$", max_length=100)]
     customs: CustomsIn
     # Required: we classify per SKU (docs/design-shipments.md §4).
-    merchant_sku: Annotated[MerchantSku, Meta(min_length=1, max_length=200)]
+    merchant_sku: Annotated[MerchantSku, Meta(pattern=r"^[^\x00]+$", max_length=200)]
 
 
 class ParcelIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
@@ -128,7 +130,7 @@ class SessionIn(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only
     parcel: ParcelIn
     return_url: Url
     cancel_url: Url
-    merchant_reference: Annotated[str, Meta(min_length=1, max_length=200)] | None = None
+    merchant_reference: Reference | None = None
     # Where the buyer lands once paid (docs/design-payments.md §6).
     after_payment: Literal["our_page", "merchant_page"] = "our_page"
 

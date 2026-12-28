@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 import httpx2
-from messaging_kit.outcome import Failed
+from messaging_kit.outcome import Failed, RunResult
 from postgresql_kit.connection import transaction
 
 from mor.audit import Actor, ActorKind
@@ -307,18 +307,25 @@ async def pay_on_page(setup: Setup, method: str = "card") -> httpx2.Response:
     )
 
 
-async def drain(setup: Setup, rounds: int = 20) -> None:
-    """Run the worker until idle, moving the clock past any retry's wait."""
+async def drain(setup: Setup, rounds: int = 20, *, may_fail: bool = False) -> None:
+    """Run the worker until idle, moving the clock past any retry's wait. A
+    delivery that fails is a bug of ours, and fails the test, unless it is what the
+    test is about (`may_fail`)."""
     async with await connect(setup.url) as worker:
         for _ in range(rounds):
-            if not await drain_once(
-                worker, setup.wired.http, ENV, KEYS, setup.clock[0], setup.rng
-            ):
+            if not await _drained(setup, worker, may_fail):
                 setup.clock[0] += timedelta(minutes=2)
-                if not await drain_once(
-                    worker, setup.wired.http, ENV, KEYS, setup.clock[0], setup.rng
-                ):
+                if not await _drained(setup, worker, may_fail):
                     return
+
+
+async def _drained(setup: Setup, worker: Connection, may_fail: bool) -> list[RunResult]:
+    results = await drain_once(
+        worker, setup.wired.http, ENV, KEYS, setup.clock[0], setup.rng
+    )
+    for result in results:
+        assert may_fail or not isinstance(result, Failed), result
+    return results
 
 
 async def attempts_of(setup: Setup) -> list[Attempt]:

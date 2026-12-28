@@ -31,6 +31,7 @@ from mor.ids import (
     TaxNumber,
     ZoneCode,
 )
+from mor.markets.changes import hs_key, landed_key, surcharge_key
 from mor.markets.records import (
     Amount,
     Band,
@@ -1167,7 +1168,9 @@ def _check_references(market: MarketSet, errors: list[SourceError]) -> None:
             if member not in countries:
                 problem = f"{group.code} lists unknown country {member}"
                 errors.append(SourceError("groups", 0, problem))
+    landed: set[str] = set()
     for rate in market.landed_rates:
+        _once_at(errors, "landed_rates", rate.line_no, landed, landed_key(rate))
         country, group = rate.scope.country, rate.scope.group
         if country is not None and country not in countries:
             problem = f"unknown country {country}"
@@ -1186,7 +1189,9 @@ def _check_references(market: MarketSet, errors: list[SourceError]) -> None:
         scheme = f"{registration.country} {registration.scheme}"
         _once(errors, "registrations", registered, scheme)
     groups_and_countries = groups | countries
+    by_code: set[str] = set()
     for hs in market.hs_rates:
+        _once_at(errors, "hs_rates", hs.line_no, by_code, hs_key(hs))
         place = hs.scope.country or hs.scope.group or ""
         if place not in groups_and_countries:
             problem = f"{place} is neither a country code nor a group"
@@ -1264,6 +1269,16 @@ def _once[Key: str](
     seen.add(key)
 
 
+def _once_at(
+    errors: list[SourceError], file: str, line_no: int, seen: set[str], key: str
+) -> None:
+    """The same for rows that know their line. The key is what the loader calls the
+    row by, so two of one key would show as a change of one and both be loaded."""
+    if key in seen:
+        errors.append(SourceError(file, line_no, f"{key} is given twice"))
+    seen.add(key)
+
+
 def _check_shipping(
     market: MarketSet,
     countries: set[CountryCode],
@@ -1302,7 +1317,10 @@ def _check_shipping(
         if rate.rate_card not in card_service:
             problem = f"unknown rate_card {rate.rate_card}"
             errors.append(SourceError("rates", 0, problem))
+    charged: set[str] = set()
     for surcharge in market.surcharges:
+        key = surcharge_key(surcharge)
+        _once_at(errors, "surcharges", surcharge.line_no, charged, key)
         if surcharge.service not in services:
             problem = f"unknown service {surcharge.service}"
             errors.append(SourceError("surcharges", surcharge.line_no, problem))

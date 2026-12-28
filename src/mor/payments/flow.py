@@ -458,10 +458,13 @@ async def apply_payment(
     reason: str | None = None,
 ) -> Done:
     """The payment as the PSP showed it in an answer, by the same table as
-    its events: an answer and a webhook racing each other end alike."""
-    attempt = await record_payment(
-        conn, attempt, psp_payment.provider_payment_id, psp_payment.action, now
-    )
+    its events: an answer and a webhook racing each other end alike. An answer
+    about another payment than the attempt's goes to a person."""
+    theirs = psp_payment.provider_payment_id
+    if attempt.provider_payment_id not in (None, theirs):
+        detail = f"the PSP answered with {theirs}, not {attempt.provider_payment_id}"
+        return await _needs_person(conn, attempt, account, detail, now, rng)
+    attempt = await record_payment(conn, attempt, theirs, psp_payment.action, now)
     kind = _event_kind(psp_payment.status)
     if kind is None:
         if attempt.state != AttemptState.REQUESTED:

@@ -23,14 +23,19 @@ from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.quote.build import Quote, QuoteLine, QuoteRequest, build_quote
 from mor.quote.refusals import Refusal, offered_in
+from mor.web.api_dispute_wire import StatementIn
 from mor.web.api_estimates import EstimateOut, estimate_out
 from mor.web.api_returns import ReturnsIn
 from mor.web.api_wire import (
     ApiError,
+    ApproveIn,
+    CancelIn,
     ErrorType,
     EstimateIn,
     RefundIn,
+    RejectIn,
     SessionIn,
+    SettingsIn,
     decode,
 )
 from tests.quote.fixtures import quote_market
@@ -82,7 +87,17 @@ json_values = strategies.recursive(
 
 
 def _decodes_or_refuses(body: bytes) -> None:
-    for record in (SessionIn, EstimateIn, RefundIn, ReturnsIn):
+    for record in (
+        SessionIn,
+        EstimateIn,
+        RefundIn,
+        ReturnsIn,
+        ApproveIn,
+        RejectIn,
+        StatementIn,
+        CancelIn,
+        SettingsIn,
+    ):
         decoded = decode(body, record)
         if isinstance(decoded, ApiError):
             assert decoded.status == 400

@@ -412,6 +412,30 @@ def test_bad_requests_name_what_is_wrong(database_url: str, rng: random.Random) 
                 param="lines[0].unit_price",
             ),
             _BadRequest(
+                sent=SESSION | {"lines": [LINE | {"name": "Linen\x00shirt"}]},
+                key="k",
+                code="invalid_field",
+                param="lines[0].name",
+            ),
+            _BadRequest(
+                sent=SESSION | {"lines": [LINE | {"merchant_sku": "LIN\x0001"}]},
+                key="k",
+                code="invalid_field",
+                param="lines[0].merchant_sku",
+            ),
+            _BadRequest(
+                sent=SESSION | {"merchant_reference": "\x00"},
+                key="k",
+                code="invalid_field",
+                param="merchant_reference",
+            ),
+            _BadRequest(
+                sent=SESSION | {"return_url": "https://shop.example/\x00"},
+                key="k",
+                code="invalid_field",
+                param="return_url",
+            ),
+            _BadRequest(
                 sent=SESSION | {"lines": []},
                 key="k",
                 code="invalid_field",
@@ -1050,6 +1074,14 @@ async def _versions(url: str) -> int:
             },
             "invalid_field",
             "default.address.postcode",
+        ),
+        (
+            {
+                "default": _return_to(VN_ADDRESS | {"name": "A\x00B"}),
+                "countries": {},
+            },
+            "invalid_field",
+            "default.address.name",
         ),
     ],
 )

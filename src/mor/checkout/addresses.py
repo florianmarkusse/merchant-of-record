@@ -36,42 +36,42 @@ ADDRESS_RULES = (
     AddressRule(
         country=CountryCode("SG"),
         dial_code=DialCode("+65"),
-        postcode=re.compile(r"^\d{6}$"),
+        postcode=re.compile(r"^[0-9]{6}$"),
         postcode_required=True,
         region_required=False,
     ),
     AddressRule(
         country=CountryCode("MY"),
         dial_code=DialCode("+60"),
-        postcode=re.compile(r"^\d{5}$"),
+        postcode=re.compile(r"^[0-9]{5}$"),
         postcode_required=True,
         region_required=True,
     ),
     AddressRule(
         country=CountryCode("TH"),
         dial_code=DialCode("+66"),
-        postcode=re.compile(r"^\d{5}$"),
+        postcode=re.compile(r"^[0-9]{5}$"),
         postcode_required=True,
         region_required=True,
     ),
     AddressRule(
         country=CountryCode("ID"),
         dial_code=DialCode("+62"),
-        postcode=re.compile(r"^\d{5}$"),
+        postcode=re.compile(r"^[0-9]{5}$"),
         postcode_required=True,
         region_required=True,
     ),
     AddressRule(
         country=CountryCode("PH"),
         dial_code=DialCode("+63"),
-        postcode=re.compile(r"^\d{4}$"),
+        postcode=re.compile(r"^[0-9]{4}$"),
         postcode_required=True,
         region_required=True,
     ),
     AddressRule(
         country=CountryCode("VN"),
         dial_code=DialCode("+84"),
-        postcode=re.compile(r"^\d{6}$"),
+        postcode=re.compile(r"^[0-9]{6}$"),
         postcode_required=False,
         region_required=True,
     ),
@@ -113,13 +113,13 @@ COUNTRY = "country"
 FIELDS = (NAME, EMAIL, DIAL_CODE, PHONE, LINE1, LINE2, CITY, REGION, POSTCODE, COUNTRY)
 
 type AddressError = Literal[
-    "required", "too_long", "email", "phone", "postcode", "country"
+    "required", "too_long", "unstorable", "email", "phone", "postcode", "country"
 ]
 type AddressErrors = dict[str, AddressError]
 
 MAX_FIELD = 200
-_DIAL_CODE = re.compile(r"^\+\d{1,4}$")
-_PHONE_DIGITS = re.compile(r"^\d{4,15}$")
+_DIAL_CODE = re.compile(r"^\+[0-9]{1,4}$")
+_PHONE_DIGITS = re.compile(r"^[0-9]{4,15}$")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -138,6 +138,8 @@ def parse_address(
         text = _text(values, field)
         if len(text) > MAX_FIELD:
             errors[field] = "too_long"
+        elif "\x00" in text:  # PostgreSQL stores none in text
+            errors[field] = "unstorable"
         texts[field] = text
     for field in (NAME, EMAIL, PHONE, LINE1, CITY):
         if not texts[field] and field not in errors:

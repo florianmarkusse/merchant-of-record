@@ -775,7 +775,7 @@ async def _one_run(seed: int) -> PaymentRun:
         await run_concurrently(run, wired.http, every_moment, drive)
         await _check_drained(state)
         return PaymentRun(run.schedule["core"]["steps"], await _reached(state))
-    except (AssertionError, psycopg.Error) as error:
+    except (AssertionError, psycopg.Error, scheduler.Finding) as error:
         error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
         raise
     finally:

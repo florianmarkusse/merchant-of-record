@@ -19,7 +19,7 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 import html_builder
-from conventions_core.dates import nato_date, parse_iso_day
+from conventions_core.dates import iso_day, nato_date, parse_iso_day
 from html_builder import (
     Child,
     Html,
@@ -1280,18 +1280,40 @@ def check_landed_rates(data: Data, known: Known) -> list[str]:
         key = BandKey(row["country"], row["category"], row["charge"])
         bands.setdefault(key, []).append(row)
     for key, rows in bands.items():
-        kinds = [row["applies"] for row in rows]
-        limits = {
-            (r["limit_minor"], r["limit_currency"], r["limit_basis"]) for r in rows
-        }
-        overlap = len(set(kinds)) != len(kinds) or ("always" in kinds and len(rows) > 1)
-        if overlap or len(limits) > 1:
+        # A row with a later start replaces its band's from that day, so the rows are
+        # looked at as they stand on each day one starts.
+        starts = sorted({row["effective_from"] for row in rows})
+        if any(_overlap(rates_in_force(rows, start)) for start in starts):
             errors.append(
                 f"landed_rates.csv: {key.country or '-'} {key.category or '-'} "
                 f"{key.charge or '-'}: rows overlap; "
                 "use one always row, or up_to and above with the same limit"
             )
     return errors
+
+
+def _overlap(rows: list[Row]) -> bool:
+    kinds = [row["applies"] for row in rows]
+    limits = {(r["limit_minor"], r["limit_currency"], r["limit_basis"]) for r in rows}
+    twice = len(set(kinds)) != len(kinds)
+    return twice or ("always" in kinds and len(rows) > 1) or len(limits) > 1
+
+
+def rates_in_force(rows: Sequence[Row], on: str) -> list[Row]:
+    """Of one place, category and charge, each collector's and band's newest rows
+    started by the ISO day `on`, as the quotes read them (`mor.markets.rules`). Two
+    from one day both stay: `check` refuses them."""
+    newest: dict[str, str] = {}
+    for row in rows:
+        start = row["effective_from"]
+        band = f"{row['collected']} {row['applies']}"
+        if start <= on and start >= newest.get(band, ""):
+            newest[band] = start
+    kept: list[Row] = []
+    for row in rows:
+        if newest.get(f"{row['collected']} {row['applies']}") == row["effective_from"]:
+            kept.append(row)
+    return kept
 
 
 NEAR_LIMIT_PERCENT = 10  # within 10% of a border limit at display rates
@@ -1546,21 +1568,23 @@ class FoundRate:
 
 
 def landed_rate(
-    data: Data, code: str, category: str, charge: Charge, values: Values
+    data: Data, code: str, category: str, charge: Charge, values: Values, today: date
 ) -> FoundRate | None:
-    """The most specific landed rate for a charge whose band holds the values,
-    or may hold them."""
+    """The most specific landed rate in force for a charge whose band holds the
+    values, or may hold them."""
     places = [code, *groups_of(data, code)]
     categories = [category, ""] if category else [""]
     for place in places:
         for wanted in categories:
+            rows: list[Row] = []
             for row in table_rows(data, "landed_rates"):
                 if (
-                    row["country"] != place
-                    or row["category"] != wanted
-                    or row["charge"] != charge
+                    row["country"] == place
+                    and row["category"] == wanted
+                    and row["charge"] == charge
                 ):
-                    continue
+                    rows.append(row)
+            for row in rates_in_force(rows, iso_day(today)):
                 match in_band(data.fx, row, values):
                     case True:
                         return FoundRate(row, decided=True)
@@ -1584,7 +1608,12 @@ def payer_for(row: Row, duty_paid: DutyPaid) -> Payer:
 
 
 def landed_lines(
-    data: Data, code: str, scenario: Row, values: Values, duty_paid: DutyPaid
+    data: Data,
+    code: str,
+    scenario: Row,
+    values: Values,
+    duty_paid: DutyPaid,
+    today: date,
 ) -> list[Landed]:
     """Duties, fees and taxes on a parcel: duties and fees first, then taxes on
     goods, freight and the duties and fees before them."""
@@ -1592,7 +1621,7 @@ def landed_lines(
     duties = Fraction(0)
     duties_known = True
     for charge in CHARGES:
-        found = landed_rate(data, code, scenario["category"], charge, values)
+        found = landed_rate(data, code, scenario["category"], charge, values, today)
         if found is None:
             continue
         row = found.row
@@ -1754,7 +1783,9 @@ def fee_cents(
             raise ValueError(f"unknown basis {row['basis']!r}; run check first")
 
 
-def all_in(data: Data, card: Row, code: str, scenario: Row) -> AllIn | None:
+def all_in(
+    data: Data, card: Row, code: str, scenario: Row, today: date
+) -> AllIn | None:
     name = card["rate_card"]
     mapping = zone_row(data, name, code)
     if mapping is None:
@@ -1802,7 +1833,7 @@ def all_in(data: Data, card: Row, code: str, scenario: Row) -> AllIn | None:
     border = border_for(data, code, scenario, freight_with_fuel)
     duty_paid = duty_paid_for(data, service, code)
     landed = landed_lines(
-        data, code, scenario, Values(goods, freight_with_fuel), duty_paid
+        data, code, scenario, Values(goods, freight_with_fuel), duty_paid, today
     )
     landed = agree_with_border(landed, border)
     border_amount = at_border(landed)
@@ -2675,7 +2706,7 @@ def all_in_grid(
             if superseded_by(data, card, code, today) is not None:
                 row.append(None)
             else:
-                row.append(all_in(data, card, code, scenario))
+                row.append(all_in(data, card, code, scenario, today))
         grid.append(row)
     return grid
 

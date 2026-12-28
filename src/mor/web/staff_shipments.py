@@ -68,6 +68,7 @@ from mor.shipments.store import (
     ShipmentSummary,
     UnmatchedLabel,
     carrier_dates,
+    read_shipment,
     recent_shipments,
     unmatched_labels,
 )
@@ -112,6 +113,8 @@ async def book(
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
+        if await read_shipment(conn, shipment_id) is None:
+            return Response("no such shipment", status_code=404)
         retried = await book_again(conn, shipment_id, PERSON, now, rng)
         match retried:
             case BookingRetried():
@@ -136,6 +139,8 @@ async def poll(
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
+        if await read_shipment(conn, shipment_id) is None:
+            return Response("no such shipment", status_code=404)
         polled = await poll_again(conn, shipment_id, PERSON, now, rng)
         match polled:
             case PolledAgain():

@@ -98,7 +98,7 @@ async def _run(url: str, facts: list[int], seed: int, pick: scheduler.Pick) -> P
         async with await postgresql_kit.connection.connect(url) as observer:
             await postgresql_scheduler.run(schedule, work, observer)
         await _check(url, facts, results)
-    except AssertionError as error:
+    except (AssertionError, scheduler.Finding) as error:
         error.add_note("\n".join(steps))
         raise
     return ProbeRun(steps, results)

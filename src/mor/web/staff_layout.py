@@ -109,6 +109,13 @@ def staff_page(
     return document(page)
 
 
+def days_text(low: int, high: int) -> str:
+    """How long a delivery takes: "1 day", "3–5 days"."""
+    if low != high:
+        return f"{low}–{high} days"
+    return "1 day" if low == 1 else f"{low} days"
+
+
 def money_text(money: Money) -> str:
     """An amount for people: digits grouped by thousands, then the currency
     ("7,430.02 THB")."""

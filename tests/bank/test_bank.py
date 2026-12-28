@@ -6,6 +6,7 @@ buyer and address here is made up."""
 import asyncio
 import json
 import uuid
+from datetime import timedelta
 
 import pytest
 from postgresql_kit.connection import transaction
@@ -20,6 +21,7 @@ from mor.bank.matching import (
     lock_bank_account,
 )
 from mor.bank.port import BankAccount
+from mor.bank.review import bank_summary
 from mor.db.connect import connect
 from mor.dev_vendors.bank import CHARGE_MINOR, DEBIT_MINOR, UNANNOUNCED_MINOR
 from mor.ids import BankEntryId, BankTransactionId, SettlementPayoutId
@@ -281,6 +283,37 @@ def _transaction(transaction_id: BankTransactionId, amount: str) -> dict[str, ob
     }
 
 
+def test_the_balance_shown_is_of_the_page_read_last_whatever_the_clock_said(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        bank = await open_bank(setup)
+        async with await connect(setup.url) as conn, transaction(conn):
+            for entry_id, balance_after, stored_at in (
+                ("BT-1", "10.00", NOW),
+                ("BT-2", "20.00", NOW - timedelta(minutes=1)),
+            ):
+                listed = _transaction(BankTransactionId(entry_id), "10.00")
+                page = json.dumps(
+                    {
+                        "transactions": [
+                            listed | {"balanceAfterMutation": balance_after}
+                        ],
+                        "nextPageKey": None,
+                        "hasMore": False,
+                    }
+                ).encode()
+                stored = await store_inbox(conn, bank.id, page, stored_at, setup.rng)
+                assert isinstance(stored, Stored)
+        await drain(setup)
+        async with await connect(setup.url) as conn:
+            summary = await bank_summary(conn, bank.id)
+        assert summary is not None
+        assert summary.bank_balance_minor == 2000 == summary.ledger_minor
+
+    asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
+
+
 def test_an_undecodable_bank_page_fails_its_delivery_and_books_nothing(
     database_url: str,
 ) -> None:
@@ -300,7 +333,7 @@ def test_an_undecodable_bank_page_fails_its_delivery_and_books_nothing(
         async with await connect(setup.url) as conn, transaction(conn):
             stored = await store_inbox(conn, bank.id, page, NOW, setup.rng)
         assert isinstance(stored, Stored)
-        await drain(setup)
+        await drain(setup, may_fail=True)
         decoder = ConsumerName.BANK_INBOX_DECODE
         await assert_failed_undecodable(
             setup.url, decoder, UndecodableKind.BANK_TRANSACTIONS, stored.inbox_id

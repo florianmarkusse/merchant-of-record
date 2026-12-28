@@ -88,7 +88,7 @@ from mor.tax.line_rates import (
     VendorNeedsPerson,
     VendorUnknownCode,
 )
-from mor.web.staff_layout import day_input, money_text, staff_page
+from mor.web.staff_layout import day_input, days_text, money_text, staff_page
 
 
 PAGE = "/staff/markets"
@@ -718,7 +718,7 @@ def _option_tags(offer: ShippingOption) -> list[Child]:
 def _days_text(offer: ShippingOption) -> str:
     if offer.transit_days is None:
         return "unknown"
-    return f"{offer.transit_days.low}–{offer.transit_days.high} days"
+    return days_text(offer.transit_days.low, offer.transit_days.high)
 
 
 def _options_table(view: QuoteView, quote: Quote, chosen: ShippingOption) -> Html:

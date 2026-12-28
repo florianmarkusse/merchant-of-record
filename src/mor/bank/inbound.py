@@ -48,13 +48,18 @@ async def store_inbox(
     rng: random.Random,
 ) -> Stored[BankInboxId] | AlreadyStored:
     """Keep the raw bytes, nothing decoded, with the fact that starts the
-    decoding. Insert, and a conflict means stored already. Never commits."""
+    decoding. Insert, and a conflict means stored already. The caller holds the
+    account's cursor, under which the page's number is taken. Never commits."""
     inbox_id = BankInboxId(new_uuid7(now, rng))
     inserted = await has_row(
         conn,
         """
-        INSERT INTO bank_inbox (id, bank_account_id, body_sha256, body, received_at)
-        VALUES (%(id)s, %(account)s, %(body_sha256)s, %(body)s, %(now)s)
+        INSERT INTO bank_inbox
+          (id, bank_account_id, number, body_sha256, body, received_at)
+        VALUES (%(id)s, %(account)s,
+                (SELECT coalesce(max(number), 0) + 1 FROM bank_inbox
+                 WHERE bank_account_id = %(account)s),
+                %(body_sha256)s, %(body)s, %(now)s)
         ON CONFLICT (bank_account_id, body_sha256) DO NOTHING
         RETURNING id
         """,
@@ -106,7 +111,9 @@ async def decode_inbox(
             ON CONFLICT (bank_account_id) DO UPDATE
             SET inbox_id = excluded.inbox_id,
                 balance_minor = excluded.balance_minor
-            WHERE bank_balance_shown.inbox_id < excluded.inbox_id
+            WHERE (SELECT number FROM bank_inbox
+                   WHERE id = bank_balance_shown.inbox_id)
+                < (SELECT number FROM bank_inbox WHERE id = excluded.inbox_id)
             """,
             {
                 "account": account_id,

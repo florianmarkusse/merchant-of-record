@@ -344,7 +344,18 @@ async def apply_event(
 ) -> ConsumerOutcome:
     """Consumer `payment_event_apply`, per attempt, the attempt locked:
     record the event once, and move the attempt as the transition table
-    says."""
+    says. An event of another payment at the PSP than the attempt's moves nothing: it
+    is kept for a person."""
+    if attempt.provider_payment_id not in (None, event.provider_payment_id):
+        await record_unmatched(
+            conn,
+            attempt.psp_account_id,
+            event.vendor_event_id,
+            str(attempt.id),
+            event.inbox_id,
+            now,
+        )
+        return Applied()
     inserted = await has_row(
         conn,
         """

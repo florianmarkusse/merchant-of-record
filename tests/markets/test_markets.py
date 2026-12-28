@@ -88,6 +88,41 @@ def test_a_rate_that_does_not_parse_names_its_column() -> None:
     ]
 
 
+def test_a_rate_given_twice_is_refused_with_its_line() -> None:
+    again = SG_GST.splitlines(keepends=True)[0].replace("40000", "50000")
+    assert parse(market_texts(SG_GST + again)) == [
+        SourceError(
+            "landed_rates",
+            4,
+            "SG, every category, import_tax, seller, up_to is given twice",
+        )
+    ]
+    # From another day on it is a change, entered ahead.
+    ahead = again.replace("goods_freight_duty,,", "goods_freight_duty,2027-01-01,")
+    assert not isinstance(parse(market_texts(SG_GST + ahead)), list)
+
+    duty = "SG,61,duty,,,,0,,verified,Customs,https://example.test/sg,,,\n"
+    raised = duty.replace(",0,", ",5,")
+    assert parse(market_texts(SG_GST, hs_rows=duty + raised)) == [
+        SourceError(
+            "hs_rates",
+            3,
+            "SG, HS 61, duty, any origin, standard is given twice",
+        )
+    ]
+
+
+def test_a_surcharge_given_twice_is_refused_with_its_line() -> None:
+    texts = read_texts(MARKETS_DIR)
+    assert not isinstance(texts, list), texts
+    lines = texts["surcharges"].splitlines(keepends=True)
+    texts["surcharges"] += lines[1]
+    errors = parse(texts)
+    assert isinstance(errors, list)
+    assert [error.line_no for error in errors] == [len(lines) + 1]
+    assert errors[0].problem.endswith("is given twice")
+
+
 @given(text=strategies.text(max_size=400))
 def test_any_landed_rates_text_gives_a_set_or_errors(text: str) -> None:
     result = parse(market_texts("") | {"landed_rates": LANDED_HEADER + text})

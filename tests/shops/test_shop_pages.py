@@ -398,16 +398,20 @@ def test_a_form_we_cannot_read_writes_nothing(
         refused = await send(shops, path, form)
         assert refused.status_code == 422
         assert 'role="alert">Not saved' in refused.text
-        for table in ("merchant_box", "maker", "catalog_defaults"):
-            async with await connect(shops.url) as conn:
-                match table:
-                    case "merchant_box":
-                        sql = "SELECT count(*) FROM merchant_box"
-                    case "maker":
-                        sql = "SELECT count(*) FROM maker"
-                    case _:
-                        sql = "SELECT count(*) FROM catalog_defaults"
-                assert await one_value(conn, sql, {}, int) == 0
+        async with await connect(shops.url) as conn:
+            written = await one_value(
+                conn,
+                """
+                SELECT (SELECT count(*) FROM merchant_box)
+                     + (SELECT count(*) FROM maker)
+                     + (SELECT count(*) FROM catalog_defaults)
+                     + (SELECT count(*) FROM product_type_weight)
+                     + (SELECT count(*) FROM shop_price_answer)
+                """,
+                {},
+                int,
+            )
+        assert written == 0
 
     _run(database_url, body)
 
