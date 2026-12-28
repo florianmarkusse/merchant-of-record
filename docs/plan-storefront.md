@@ -5,16 +5,16 @@ session.
 
 ## Where this stands
 
-Steps 1 to 6d are built and not deployed: `mor.catalog` and
+Steps 1 to 7a are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify`, `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
 (the merchant's pages) with `mor.web.shop_storefront` (its storefront, and sharing it),
 `mor.web.staff_merchants` (`/staff/merchants`), `mor.sealed`, the fake platform
 `mor.dev_vendors.shop`, `mor.storefront` (addresses, slugs, store, settings, approving,
-carts, selling, showing, brands), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
+carts, selling, showing, brands), how many it sells (`mor.catalog.quantities`), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072`, `0078`, `0079`, `0084` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
+`0072`, `0078`, `0079`, `0084`, `0085` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
 `0030`. Shopify's module was tried on
 a development store on 27-Dec-2026, and its logo and color on 28-Dec-2026. A shop's products are read after its webhooks and compared every
 night. Connecting and the sync are fuzzed serially
@@ -23,12 +23,13 @@ the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no prod
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 7a**, how many the storefront sells. Nothing waits on the owner for it.
+**Next: step 7b**, the merchant's page for how many the storefront sells. Nothing waits
+on the owner for it. Until then a number is set only by code, and all sells from stock.
 
 Our example storefront is at `http://example.localhost:8741` once seeded. The Sandbox
 Shop's goes live from our app in its fake shop's admin (Storefront, Go live), as
 `tests_browser/test_storefront_smoke.py` does. In prod `live_blocker`
-(`mor.storefront.settings`) answers `not_yet` until step 7b, which takes that away.
+(`mor.storefront.settings`) answers `not_yet` until step 7c, which takes that away.
 
 **At Shopify** the Partner organization BorderTabby has the app BorderTabby and the
 development store `bordertabby-dev.myshopify.com` (demo products, prices with tax, a
@@ -53,7 +54,7 @@ migration `0061` knows no HS prefixes, so no product gets a category from its co
 it again (`mor.markets.load --write`), then seed.
 
 **Refunds, returns and disputes are built** (`design-refunds.md`, `design-disputes.md`).
-Step 7b here builds on cancelling before pickup (`design-refunds.md` §7) and adds to the
+Step 7c here builds on cancelling before pickup (`design-refunds.md` §7) and adds to the
 refund reasons and who bears them, which returns share.
 
 **Before the app can be listed**: a public server (Deploy) and staff
@@ -236,7 +237,7 @@ going live and pausing, `marketplace_listed`), and the "Share your international
 page (addresses, text to copy, guides for Shopify's announcement bar and menus and for
 social bios). A staff form sets the slug and approves the merchant's KYB in one step. It
 is the main way; `python -m mor.merchants kyb` calls the same function, to automate it
-later. In prod a storefront stays in `preview` until step 7b: before that an order would
+later. In prod a storefront stays in `preview` until step 7c: before that an order would
 not wait for merchant confirmation.
 
 Done.
@@ -255,21 +256,27 @@ Done.
 
 ### 7a. How many the storefront sells
 
-Tier: heavy — what a payment takes under a lock, and gives back.
+Done.
 
-S §7: the number a merchant sets, per variant or one for each variant of the shop, with
-its page in our app, and what we sold taken off as a buyer pays, from that number or from
-the shop's stock. Today stock is compared once, as a checkout starts
-(`mor.storefront.selling.goods_of`), never at payment, and nothing takes off what our own
-orders sold: two of our buyers can pay for the last one.
+S §7: what a payment takes under the variants' locks, the numbers a merchant sets
+(without their page, step 7b), and the 30 minutes a buyer has to pay on any checkout of
+ours (`design-payments.md` §4). Fuzzed in `test_catalog_flow_fuzz.py` and
+`test_shop_runs.py`, with their checks in `tests/flow/taking_checks.py`.
 
-Settle first, in S §7: which lock a payment takes what it sells under, beside the
-merchant's shared one that paying takes today; when a payment that ends without money
-gives it back; and what becomes of the numbers as a shop leaves or is deleted (S §9). The
-new writes join the shop and catalog fuzzers, with the invariant that we never sold more
-than there was for us.
+### 7b. The merchant's page for how many it sells
 
-### 7b. Orders that wait for the merchant
+Tier: standard — one page and its form over what step 7a built.
+
+S §7, §9: in our app, a number for each variant of the shop and one for each variant by
+itself, set, changed and taken back. It shows what a merchant needs to count by: how many
+are left, how many were bought since the number was set, and how many are being paid for
+now ("6 left, 1 being paid for now"). The form carries `shown_quantity`, and
+`set_storefront_quantity` answers `SoldSince` (count again) or `NoSuchVariant`. It says
+that a new number means so many more from now, and that a number is a promise (merchant
+contract, term 40). It joins `tests/web/page_states.py`, and takes
+`set_storefront_quantity` out of `vulture_whitelist.py`.
+
+### 7c. Orders that wait for the merchant
 
 Tier: heavy — money, and concurrency with cancelling.
 
@@ -281,6 +288,10 @@ the order's lock. An order whose every line has a number books its label at once
 orders do, and one the merchant cannot send is cancelled before pickup as it is today.
 Then `live_blocker` lets prod go live.
 
+A `stock_taking` of the shop's stock (no `quantity_id`) counts for ever today. Here it
+stops counting once its order is confirmed, as the merchant deducts it in its shop then,
+or is refunded. `quantity_id` also tells which lines have no number, so which orders wait.
+
 Settle first: a cancellation is one per shipment (`shipment_cancellation`), and an order in
 `awaiting_merchant` has none yet. A buyer who cancels then needs a way that transitions
 `order_confirmation` to `cancelled` and refunds without going through a shipment.
@@ -289,7 +300,7 @@ Settle first: a cancellation is one per shipment (`shipment_cancellation`), and 
 
 Tier: heavy — a flow machine and a concurrent run.
 
-The rest of S §10. After step 7b. Each check seen to fail on a planted bug.
+The rest of S §10. After step 7c. Each check seen to fail on a planted bug.
 
 ### 9. Haravan
 
