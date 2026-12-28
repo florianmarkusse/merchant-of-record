@@ -105,7 +105,7 @@ from mor.payouts.settings import (
     payout_rail,
 )
 from mor.payouts.store import payout_merchant
-from mor.payouts.transfers import TransferState
+from mor.payouts.transfers import TransferState, can_look_again
 from mor.public_ids import merchant_public_id, parse_payout_id, payout_public_id
 from mor.web.forms import read_form, same_origin
 from mor.web.staff_layout import money_text, staff_page
@@ -367,6 +367,37 @@ def _stuck(address: str, transfer: InstructionSeen) -> Html:
     )
 
 
+def _look_again(history: PayoutHistory) -> Html | None:
+    """For those that went out. One that needs a person has its own section."""
+    forms: list[Child] = []
+    for each in history.instructions:
+        if each.state == TransferState.NEEDS_PERSON or not can_look_again(each.state):
+            continue
+        forms.append(
+            form(
+                {
+                    "method": "post",
+                    "action": f"{payout_address(history.facts.id)}/look-again",
+                },
+                input_({"type": "hidden", "name": "transfer", "value": str(each.id)}),
+                button({"type": "submit"}, f"Look again for transfer {each.number}"),
+            )
+        )
+    if not forms:
+        return None
+    return section(
+        {},
+        h2({}, "Ask the rail again"),
+        p(
+            {},
+            "For a transfer that takes long, or whose money came back without the rail"
+            " telling us. We only ask what the rail has of it, and never send it again."
+            " What it says is under What happened to them.",
+        ),
+        forms,
+    )
+
+
 def _gathering(history: PayoutHistory) -> Html | None:
     """Why it waits, and the button for once that was mended."""
     facts = history.facts
@@ -620,6 +651,7 @@ def render(shown: PayoutPage, note: str | None) -> Html:
         section({}, h2({}, "What it pays"), _parts(history)),
         _conversions(history),
         _transfers(history),
+        _look_again(history),
         _bank(history),
     )
 

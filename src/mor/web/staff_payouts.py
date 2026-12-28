@@ -2,8 +2,8 @@
 how much of it may be paid now, per order why it is held, and what became of each
 monthly run.
 
-    GET  /staff/payouts                 the payouts that wait for a person, and every
-                                        merchant
+    GET  /staff/payouts                 the payouts that wait for a person, are late or
+                                        did not arrive, and every merchant
     GET  /staff/payouts/{merchant_id}   one merchant's balance, runs and orders
 
 They only read; the forms are `mor.web.staff_payout_settings`, and a payout has its own
@@ -56,11 +56,17 @@ from mor.payouts.records import (
 )
 from mor.payouts.release import Held, HoldReason, Releasable
 from mor.payouts.review import (
+    LATE_AFTER_LOCAL,
+    LATE_AFTER_SWIFT,
     InTransit,
+    LatePayout,
+    NotArrived,
     PayoutWaiting,
     RunSeen,
     UnmatchedEvent,
     in_transit,
+    late_payouts,
+    not_arrived,
     payouts_waiting,
     recent_runs,
     unexplained,
@@ -79,7 +85,12 @@ from mor.public_ids import (
     shipment_public_id,
 )
 from mor.web.staff_layout import money_text, staff_page
-from mor.web.staff_payout import payout_address, state_text, wait_text
+from mor.web.staff_payout import (
+    payout_address,
+    state_text,
+    transfer_text,
+    wait_text,
+)
 from mor.web.staff_payout_settings import render_settings
 
 
@@ -172,6 +183,66 @@ def _waiting(payouts: Sequence[PayoutWaiting]) -> Child:
     return _table(("Merchant", "Month from", "Amount", "What it needs", "Made"), rows)
 
 
+def _late(payouts: Sequence[LatePayout], now: datetime) -> list[Child]:
+    if not payouts:
+        return []
+    rows: list[Child] = []
+    for payout in payouts:
+        days = (now - payout.approved_at).days
+        rows.append(
+            tr(
+                {},
+                td({}, a({"href": payout_address(payout.id)}, payout.merchant_name)),
+                td({}, nato_date(payout.month)),
+                td({"class": "num"}, _money(payout.amount_minor, payout.currency)),
+                td({}, state_text(payout.state)),
+                td({}, f"{nato_minute(payout.approved_at)}, {days} days ago"),
+            )
+        )
+    return [
+        h2({}, "Late"),
+        p(
+            {"class": "muted"},
+            f"Approved more than {LATE_AFTER_LOCAL.days} days ago, or"
+            f" {LATE_AFTER_SWIFT.days} by SWIFT, and still not paid. On its page you"
+            " can have the rail asked again.",
+        ),
+        _table(("Merchant", "Month from", "Amount", "State", "Approved"), rows),
+    ]
+
+
+def _not_arrived(transfers: Sequence[NotArrived]) -> list[Child]:
+    if not transfers:
+        return []
+    rows: list[Child] = []
+    for each in transfers:
+        rows.append(
+            tr(
+                {},
+                td({}, a({"href": payout_address(each.payout_id)}, each.merchant_name)),
+                td({}, nato_date(each.month)),
+                td({"class": "num"}, str(each.number)),
+                td({"class": "num"}, _money(each.amount_minor, each.currency)),
+                td({}, transfer_text(each.state)),
+                td({}, each.detail or ""),
+                td({}, nato_minute(each.ended_at)),
+            )
+        )
+    return [
+        h2({}, "Failed or sent back"),
+        p(
+            {"class": "muted"},
+            "The money is in the merchant's balance again, and goes with its next"
+            " payout. Ask the merchant whether its account is right before then."
+            " Each stays here until a later run has paid the money out.",
+        ),
+        _table(
+            ("Merchant", "Month from", "Transfer", "Amount", "What", "Why", "When"),
+            rows,
+        ),
+    ]
+
+
 def _unmatched(events: Sequence[UnmatchedEvent]) -> list[Child]:
     if not events:
         return []
@@ -242,8 +313,11 @@ def _in_transit(rows: Sequence[InTransit]) -> list[Child]:
 def render_merchants(
     shown: Sequence[MerchantRow],
     waiting: Sequence[PayoutWaiting],
+    late: Sequence[LatePayout],
+    unpaid: Sequence[NotArrived],
     transit: Sequence[InTransit],
     unmatched: Sequence[UnmatchedEvent],
+    now: datetime,
 ) -> Html:
     rows: list[Child] = []
     for row in shown:
@@ -273,6 +347,8 @@ def render_merchants(
         ),
         h2({}, "Waiting for you"),
         _waiting(waiting),
+        _late(late, now),
+        _not_arrived(unpaid),
         _in_transit(transit),
         _unmatched(unmatched),
         h2({}, "Every merchant"),
@@ -430,9 +506,12 @@ async def merchants_page(
             balance = await merchant_balance(conn, seller.id, now)
             shown.append(MerchantRow(seller, balance))
         waiting = await payouts_waiting(conn)
+        late = await late_payouts(conn, now)
+        unpaid = await not_arrived(conn)
         transit = await in_transit(conn)
         unmatched = await unmatched_events(conn, EVENTS_SHOWN)
-    return HTMLResponse(render_merchants(shown, waiting, transit, unmatched).markup)
+    shown_page = render_merchants(shown, waiting, late, unpaid, transit, unmatched, now)
+    return HTMLResponse(shown_page.markup)
 
 
 async def merchant_page(

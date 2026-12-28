@@ -246,6 +246,12 @@ def make_app(
     async def api_get_dispute(request: Request) -> Response:
         return await api.get_dispute(request, settings, open_connection, clock())
 
+    async def api_get_balance(request: Request) -> Response:
+        return await api.get_balance(request, settings, open_connection, clock())
+
+    async def api_list_payouts(request: Request) -> Response:
+        return await api.list_payouts(request, settings, open_connection)
+
     async def api_add_statement(request: Request) -> Response:
         return await api.add_dispute_statement(
             request, settings, open_connection, clock()
@@ -772,6 +778,8 @@ def make_app(
         Route("/v1/returns/{return_id}/reject", api_reject_return, methods=["POST"]),
         Route("/v1/merchant", api_get_merchant, methods=["GET"]),
         Route("/v1/merchant/settings", api_merchant_settings, methods=["POST"]),
+        Route("/v1/balance", api_get_balance, methods=["GET"]),
+        Route("/v1/payouts", api_list_payouts, methods=["GET"]),
         Route("/v1/disputes", api_list_disputes, methods=["GET"]),
         Route("/v1/disputes/{dispute_id}", api_get_dispute, methods=["GET"]),
         Route(

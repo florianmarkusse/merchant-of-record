@@ -25,7 +25,6 @@ from mor.money.currency import Currency
 from mor.payouts.balance import merchant_balance
 from mor.payouts.records import ConversionState, PayoutState
 from mor.payouts.review import in_transit
-from mor.payouts.store import RETURNS_LOOKED_FOR
 from mor.payouts.transfers import TransferState
 
 
@@ -505,7 +504,6 @@ class _BothSides:
     currency: Currency
     theirs: str | None
     shown: bool  # by our bank
-    unasked: bool  # it came back after a polled rail was last asked
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -532,28 +530,21 @@ async def _said_by_people(conn: Connection) -> set[Currency]:
     return {each.currency for each in found}
 
 
-async def _check_as_the_rail_has_them(conn: Connection, unclear: set[Currency]) -> None:
+async def _check_as_the_rail_has_them(conn: Connection) -> None:
     """One given up was never made, or a person said that its entry is another's: once
-    our bank showed it, we asked the rail. One that came back too late for a poll is
-    known only from the bank, unless that hid it (`unclear`; docs/design-payouts.md
-    §10, open)."""
+    our bank showed it, we asked the rail."""
     said = await _said_by_people(conn)
     transfers = await fetch_all(
         conn,
         """
         SELECT i.id, i.state, i.currency, f.status::text AS theirs,
                EXISTS (SELECT 1 FROM bank_match m
-                       WHERE m.instruction_id = i.id AND m.side = 'out') AS shown,
-               a.status_mode = 'poll' AND EXISTS (
-                 SELECT 1 FROM fake_vendor.rail_fake_event e
-                 WHERE e.transfer_id = f.id AND e.kind = 'returned'
-                   AND e.occurred_at >= i.updated_at + %(looked_for)s) AS unasked
+                       WHERE m.instruction_id = i.id AND m.side = 'out') AS shown
         FROM payout_instruction i
-        JOIN rail_account a ON a.id = i.rail_account_id
         LEFT JOIN fake_vendor.rail_fake_transfer f ON f.reference = i.id::text
-        ORDER BY i.id, f.id, a.id
+        ORDER BY i.id, f.id
         """,
-        {"looked_for": RETURNS_LOOKED_FOR},
+        {},
         _BothSides,
     )
     for each in transfers:
@@ -565,8 +556,7 @@ async def _check_as_the_rail_has_them(conn: Connection, unclear: set[Currency]) 
             ):
                 raise AssertionError(f"never ended: {each}")
             case TransferState.PAID:
-                hidden = each.unasked and each.currency in unclear
-                assert each.theirs == "paid" or hidden, each
+                assert each.theirs == "paid", each
             case TransferState.RETURNED:
                 assert each.theirs == "returned", each
             case TransferState.FAILED:  # refused, and never made
@@ -662,7 +652,7 @@ async def check_payouts_drained(conn: Connection) -> None:
     )
     assert open_ones == 0, f"{open_ones} payouts never ended"
     unclear = await _unclear_currencies(conn)
-    await _check_as_the_rail_has_them(conn, unclear)
+    await _check_as_the_rail_has_them(conn)
     left = [row for row in await in_transit(conn) if row.currency not in unclear]
     assert left == [], left
 
@@ -716,6 +706,7 @@ PAYOUT_REACHED = (
     "two merchants' payouts sent",
     "a return's order held, then released",
     "a transit account cleared",
+    "a person looked again and nothing had changed",
 )
 
 
@@ -761,6 +752,8 @@ async def payouts_reached(conn: Connection) -> set[str]:
           FROM return_request q JOIN merchant_payout_order o ON o.order_id = q.order_id
           JOIN merchant_payout p ON p.id = o.payout_id
           WHERE q.requested_at < p.created_at
+        UNION SELECT 'a person looked again and nothing had changed'
+          FROM payout_instruction_step WHERE detail LIKE 'looked again:%%'
         UNION SELECT 'a transit account cleared' FROM journal_line
           WHERE account_kind = 'merchant_payout_in_transit'
           GROUP BY account_scope, currency HAVING sum(amount_minor) = 0

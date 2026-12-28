@@ -51,6 +51,7 @@ from mor.payouts.settings import (
     set_payout_currency,
     set_payout_terms,
 )
+from mor.payouts.store import RETURNS_LOOKED_FOR
 from mor.public_ids import merchant_public_id
 from mor.rails.port import RailAccount, RailStatusMode
 from mor.refunds.records import RefundReason
@@ -509,6 +510,14 @@ class OurTransfer:
     amount_minor: int
     currency: Currency
     made: int
+
+
+async def transfers_sent(conn: Connection) -> list[OurTransfer]:
+    """Those that a person may look again for though nobody has to."""
+    return [
+        *await our_transfers(conn, "pending"),
+        *await our_transfers(conn, "paid"),
+    ]
 
 
 async def our_transfers(conn: Connection, state: str) -> list[OurTransfer]:
@@ -994,6 +1003,37 @@ async def _people_find_what_was_made_after_all(conn: Connection, state: Paying) 
                 break
 
 
+async def _people_look_again_for_what_came_back(
+    conn: Connection, state: Paying
+) -> None:
+    """A polled rail does not tell of money that came back after it was last asked, and
+    the bank may show it and name nothing. A person who looks at the rail knows it. Only
+    those: any other the rail or the bank has to tell us of."""
+    unseen = await fetch_all(
+        conn,
+        """
+        SELECT i.id, i.payout_id, i.idempotency_key AS key, i.amount_minor, i.currency,
+               1::bigint AS made
+        FROM payout_instruction i
+        JOIN rail_account a ON a.id = i.rail_account_id
+        WHERE i.state = 'paid' AND a.status_mode = 'poll'
+          AND EXISTS (
+            SELECT 1 FROM fake_vendor.rail_fake_transfer f
+            JOIN fake_vendor.rail_fake_event e ON e.transfer_id = f.id
+            WHERE f.reference = i.id::text AND e.kind = 'returned'
+              AND e.occurred_at >= i.updated_at + %(looked_for)s)
+          AND NOT EXISTS (SELECT 1 FROM bank_match m
+                          WHERE m.instruction_id = i.id AND m.side = 'in')
+        ORDER BY i.id, a.id
+        """,
+        {"looked_for": RETURNS_LOOKED_FOR},
+        OurTransfer,
+    )
+    for transfer in unseen:
+        note = await press_transfer(state, transfer, "look-again")
+        assert "nothing done" not in note, note
+
+
 async def drain_payouts(conn: Connection, state: Paying) -> None:
     """With faults off and money at the rail: people decide all that waits, every
     transfer ends, a last month is paid, and our bank shows all of it."""
@@ -1013,6 +1053,7 @@ async def drain_payouts(conn: Connection, state: Paying) -> None:
     for _ in range(2):
         await bank_day(conn, state)
         await _people_find_what_was_made_after_all(conn, state)
+        await _people_look_again_for_what_came_back(conn, state)
         await _until_nothing_waits(conn, state)
 
 

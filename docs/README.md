@@ -6,7 +6,7 @@ describe the design as it is now: when something changes, the document it
 changes is rewritten and the decisions it overturns are updated, never
 amended by a newer page. Git holds the history.
 
-Status as of 27-Dec-2026.
+Status as of 28-Dec-2026.
 
 ## Built
 
@@ -22,7 +22,8 @@ Status as of 27-Dec-2026.
 | 6b | The fake's tracking, the carrier inbox, each shipment's status from its events, its milestones and return window, polling until it is over or a person takes it, tracking on the order page and in the orders API, the staff page's checks of event dates and of events no shipment has, a person's corrections of a shipment's events, a changed rule run again over them | `design-shipments.md` |
 | 7 | Carrier invoices: an uploaded file stored, read and booked as owed, its lines matched to shipments and what we held cleared, a person deciding who bears each difference, what was held and never billed | `design-carrier-invoices.md` |
 | 8 | Refunds with their credit notes, an order cancelled before pickup, returns and parcels that never arrive, disputes with our answers and who bears a lost one: each through settlement, the API and the pages | `design-refunds.md`, `design-disputes.md` |
-| Layer 3 | Concurrent flow runs: shipments with tracking, carrier invoices with people deciding, settlement with the bank, payment, the order with its invoice, refunds with merchants asking and staff trying again, orders cancelled beside their booking, scan and bill, returns, disputes with staff answering and deciding, shops connecting while their products are read (up to eight workers, a driver and a monitor on the shared scheduler, so a finding replays) | `design-architecture.md` §10 |
+| 9 | Paying merchants against the fake rail: which orders are safe to pay, the monthly run, its approval, the conversions that gather its money, its transfers and what our bank shows of them, what is late or did not arrive, and the balance and payouts in the merchant's API | `design-payouts.md` |
+| Layer 3 | Concurrent flow runs: shipments with tracking, carrier invoices with people deciding, settlement with the bank, payment, the order with its invoice, refunds with merchants asking and staff trying again, orders cancelled beside their booking, scan and bill, returns, disputes with staff answering and deciding, payouts with people approving and linking, shops connecting while their products are read (up to eight workers, a driver and a monitor on the shared scheduler, so a finding replays) | `design-architecture.md` §10 |
 | 6b-1, 6b-2 | The fake carrier's tracking; the carrier inbox: webhooks stored raw, decoded into our event kinds, an event before its label is ours matched once it is; every inbox on one shared shape, and a PSP event naming no payment kept as a row | `design-shipments.md`, `design-messaging.md` §7 |
 
 The checks that run after every change (ruff, pyright strict, vulture,
@@ -31,9 +32,9 @@ The checks that run after every change (ruff, pyright strict, vulture,
 
 ## Next, in this order
 
-Slices 5 to 8 are done. The first nightly soak after 26-Dec-2026 still has to be looked
+Slices 5 to 9 are done. The first nightly soak after 28-Dec-2026 still has to be looked
 at: it is the first with cancelling, parcels that never arrive, returns, carrier invoice
-runs and disputes, whose budgets are from short runs.
+runs, disputes and payouts, whose budgets are from short runs.
 
 Every race is on the scheduler for parallel runs
 (`design-replay.md`) or pinned.
@@ -46,11 +47,6 @@ lock, a deadlock, a webhook landing inside a worker's step.
 Then the slices of the whole flow (`design-architecture.md` §2), each
 designed first where it adds tables or message shapes:
 
-9. Payout runs against the fake rail, being built by `plan-payouts.md`. Which orders
-   are safe to pay, the monthly run that makes up a payout, its approval, the
-   conversions that gather its money, its transfers and what our bank shows of them are
-   built and fuzzed (`design-payouts.md`); the merchant's API and the rest of the pages
-   come next.
 10. The first real carrier module, once the quotes decide which
     (`plan-logistics-next.md`).
 
@@ -71,7 +67,9 @@ Slices of their own, placed when needed:
   script (with Pango for WeasyPrint), nginx with TLS and per-IP and
   per-key request limits, the heartbeat, a prod database role
   without `TRUNCATE` on ledger tables, and prod's own `SECRET_KEYS` with a copy apart
-  from the backups (`design-test-setup.md` §2).
+  from the backups (`design-test-setup.md` §2). Its `sql_checks` hold the alert for
+  payouts that are late or did not arrive: the queries of `late_payouts` and `not_arrived`
+  in `mor.payouts.review` (`design-payouts.md` §6).
 - **Merchant surfaces**: payment links and products, the rest of the API,
   the dashboard (`design-merchant-surfaces.md`).
 - **Market data in the database**, after staff sign-in, designed first: staff
@@ -127,7 +125,7 @@ Slices of their own, placed when needed:
 
 - `design-test-setup.md`, `design-quote.md`, `design-markets-data.md`,
   `design-payments.md`, `design-shipments.md`, `design-carrier-invoices.md`,
-  `design-refunds.md`, `design-disputes.md`, `design-payouts.md` (being built).
+  `design-refunds.md`, `design-disputes.md`, `design-payouts.md`.
 
 **Input for slices not built yet**:
 

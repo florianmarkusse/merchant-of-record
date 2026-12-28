@@ -1,5 +1,5 @@
 """Whether a payout is sent (docs/design-payouts.md §6), and what a person does with a
-transfer or a conversion whose answer was lost.
+transfer they doubt, or a conversion whose answer was lost.
 
     awaiting_approval ─▶ funding      approved, for good: `mor.payouts.funding` gathers
                                       its money and writes its transfers
@@ -60,7 +60,7 @@ from mor.payouts.store import (
     set_payout_state,
     settle_transfer,
 )
-from mor.payouts.transfers import TransferState
+from mor.payouts.transfers import TransferState, can_look_again
 
 
 type ApprovalNeeded = Literal["by_person", "automatic"]
@@ -281,7 +281,7 @@ async def _withdraw(
     return Withdrawn(reason)
 
 
-# --- a transfer whose answer was lost ------------------------------------------------
+# --- a transfer in doubt -------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -302,10 +302,10 @@ async def look_again(
     now: datetime,
     rng: random.Random,
 ) -> Done | NotStuck:
-    """Ask the rail once more whether it has the transfer. Never sends it."""
+    """Ask the rail once more what it has of the transfer. Never sends it."""
     payout = await lock_payout(conn, payout_id)
     instruction = await instruction_of(conn, payout, instruction_id)
-    if instruction.state != TransferState.NEEDS_PERSON:
+    if not can_look_again(instruction.state):
         return NotStuck()
     doubted = PayoutInstructionDoubtedV1(
         payout_id=payout.id, instruction_id=instruction.id

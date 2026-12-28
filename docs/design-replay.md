@@ -191,7 +191,7 @@ examples; "found" is within the first run of one seed):
   the next entry ran the match again. The concurrent run then finds it in 12 s; the serial
   machine, where the id seldom comes second, does not in 90 examples.
 - The unchanged code gave two findings in about 2,000 examples: a rail's money that comes
-  back unseen (`design-payouts.md` §10, open), and the fake bank's charge taking the whole
+  back unseen, which a person now finds (`design-payouts.md` §10), and the fake bank's charge taking the whole
   of a credit, so that no entry was left.
 - The next month scheduled twice: not found, and harmless, as the second fact finds the
   month already run.

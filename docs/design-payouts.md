@@ -1,9 +1,10 @@
 # Paying merchants
 
-Status: what is built of slice 9: which orders are safe to pay, what of a merchant's
+Status: slice 9, built and not deployed: which orders are safe to pay, what of a merchant's
 balance is payable, the monthly run that makes up a payout, a person's approval, the
-conversions that gather its money, the rail that sends it, so far only a fake one, and what
-our bank shows of it (`mor.payouts`, `mor.rails`, `mor.bank`, `/staff/payouts`).
+conversions that gather its money, the rail that sends it, so far only a fake one, what
+our bank shows of it, and what the merchant is told (`mor.payouts`, `mor.rails`, `mor.bank`,
+`/staff/payouts`, `/v1/balance`, `/v1/payouts`).
 
 ## 1. Which orders are paid
 
@@ -63,8 +64,8 @@ payable    = owed − held
 **The staff pages**: `/staff/payouts` has every merchant's owed, held and payable amounts
 per currency. `/staff/payouts/{merchant}` has each unpaid order with every reason that
 holds it, what became of each month, what the reserve holds, and the forms of §4. The
-first also lists the payouts that wait for a person, and a payout has a page of its own
-(§6).
+first also lists the payouts that wait for a person, those that are late or did not arrive
+(§6), and a payout has a page of its own.
 
 ## 3. The monthly run
 
@@ -184,6 +185,19 @@ a transfer that did not arrive, in the currency paid in:
   has: converting it back would book a second rate move. A transfer fee that was taken stays
   ours, as the transfer was made.
 
+**What staff hear of without looking for it**, on `/staff/payouts`, whatever else a payout
+waits for:
+
+- **Late** (`late_payouts`): approved 3 days ago, or 7 by SWIFT, and still not ended. It
+  counts from the approval, so money that is not there yet makes a payout late too. The days
+  are our own choice, not a rail's promise.
+- **Failed or sent back** (`not_arrived`): each transfer whose money is the balance again, at
+  once, with why. It stays until a later run of that merchant paid the money out again or
+  found that none is due, as until then its account may have to be mended.
+- **The alert** is these two as `sql_checks` of the deploy kit, which send a Telegram message
+  when one begins to fail. It comes with the deploy slice (`README.md`): until then nothing
+  runs that could send it.
+
 ## 7. Gathering its money
 
 A payout is sent from the rail's account in the currency paid in, and only whole. Every
@@ -289,6 +303,10 @@ requested ─▶ pending ─▶ paid ─▶ returned
 - **The person** looks at the rail, then asks us to look again, or says that it was never sent
   (`given_up`), which gives the money back. The rail's news still counts after that: if it made
   the transfer after all, the money is taken again.
+- **A person may look again at any transfer that went out**, also one that is paid
+  (`can_look_again`): it takes long, or its money came back unseen. We only look for our
+  reference. What the rail says counts as its news does; if that is nothing new, or it no
+  longer shows the transfer, a step says so and no money moves.
 - **Events** come by webhook or by polling through one path: raw bytes, then one
   `rail_event_received` per event, then applied once by the rail's event id under the payout's
   lock. `returned` heard before `paid` ends the same way. An amount that is not ours goes to a
@@ -338,11 +356,9 @@ a debit that paid a carrier, which only a person links:
   in-transit accounts are zero. `/staff/payouts` lists each that is not, with what the bank
   has still to show and what nothing explains, such as a charge. There is no write-off yet.
 
-**Open**: a transfer that a polled rail sends back after the 30 days (§9), whose entry
-names nothing at our bank, cannot be put right. Its credit is offered no link, as the rail
-did not say to us that it came back, and only a transfer that waits for a person can be
-looked at again. So the payout stays `paid` and the credit unexplained, with a note at
-most. Letting a person look again at a paid transfer would close it. For the owner.
+- **What neither tells us, a person finds.** Money that a polled rail sends back after the 30
+  days, and that our bank shows without a reference, is an unexplained credit. A person who
+  sees it at the rail has us look again at the paid transfer (§9), and can then link it.
 
 ## 11. Testing
 
@@ -359,8 +375,9 @@ most. Letting a person look again at a paid transfer would close it. For the own
   that names a movement by the rail's id is matched, or a fact that runs the match waits.
 - After draining: every payout ended as the rail has it, every in-transit account is zero,
   and each merchant has one run scheduled. A currency is left out of the first two where
-  the bank hid what an entry was, took a charge, or a person said what an entry is. The
-  one open case of §10 is let through.
+  the bank hid what an entry was, took a charge, or a person said what an entry is. In the
+  drain a person looks again only at what came back after the last poll and is matched to
+  nothing: any other the rail or the bank has to tell us of.
 - Whoever gives up a transfer that the rail makes after all may have to say so: a polled
   rail does not tell, and the bank may name an id we never learned. The drain has a person
   who looks at the rail and links it.
@@ -370,3 +387,35 @@ most. Letting a person look again at a paid transfer would close it. For the own
 - The run beside a refund is also pinned, stopped after each number of turns
   (`tests/payouts/test_run_beside_refund.py`): §2's one statement split in two fails it.
 - The planted bugs each check was tried on are in `design-replay.md`.
+
+## 12. What the merchant is told
+
+- **`GET /v1/balance`**: per currency what is held, payable (below zero: owed to us) and in
+  the reserve. It asks what the run asks (§1, §2), so it is what a run would find now.
+- **`GET /v1/payouts`** (`mor.payouts.told`): the newest first, 12 at a time. Our own steps
+  before the money arrives are all `processing`, so they can change without the API changing.
+- **Per currency** a payout shows what its `orders` came to, what was there from `earlier`,
+  what went to the `reserve`, and what was `paid`. The first two less the third is what was
+  converted. `earlier` is deductions from orders paid before, and money that came back: from
+  the reserve, or from a payout that was withdrawn or did not arrive.
+- **Per order** it shows what the payout paid for it, stored as the run read it, and every
+  sale, refund, dispute and carrier difference in the ledger. One made after the payout
+  counts in a later one, as `earlier`.
+
+## 13. Not built, and what prod needs
+
+- Prod has no `payout_currency` rows and no rail account: both come with the real rail, whose
+  account must hold money before a payout is sent, and needs a `rail_bank_account` row per
+  currency: without one its movements stay in transit.
+- Airwallex's guards are read in its docs when its module is built. They do not say how long
+  it keeps a key, which decides its `convert_guard`.
+- Real rates are loaded by hand, and those in `docs/markets/` are older than 5 days: a
+  merchant paid in another currency than it prices in waits until someone loads new ones, at
+  the run and again when its payout converts.
+- Not built: objecting to a deduction (term 26 of `merchant-contract.md`), a merchant that
+  leaves (28), collecting a negative balance (27, shown and taken from the next sales),
+  a write-off of what stays in transit, the self-billed document a Vietnamese merchant needs
+  (it waits for the adviser), and telling the merchant (`payout_paid`, the notify slice).
+
+Compliance, named and not answered: whether paying merchants needs a licence, and whether
+export proceeds may arrive in VND (`merchant-contract.md` §2).

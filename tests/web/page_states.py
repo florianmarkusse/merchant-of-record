@@ -1522,6 +1522,8 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
     async with await connect(setup.url) as conn:
         history = await payout_history(conn, payout_id)
     assert history is not None
+    setup.clock[0] += timedelta(days=4)
+    pages.append(await _open(setup, menu, "one late", "Late</h2>", menu))
     given_up = await control.post(
         f"http://mor{url}/give-up",
         data={"transfer": str(history.instructions[0].id)},
@@ -1529,6 +1531,7 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
     )
     assert given_up.status_code == 303, given_up.text
     pages.append(await _open(setup, route, "failed", "never sent, a person", url))
+    pages.append(await _open(setup, menu, "one failed", "sent back</h2>", menu))
     runs_page = "/staff/payouts/{merchant_id}"
     runs = f"/staff/payouts/{merchant_public_id(merchant_id)}"
     not_there = "what did not arrive"
@@ -1552,6 +1555,8 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
     assert late.status_code == 201, late.text
     await bank_day(setup, bank)
     pages.append(await _open(setup, route, "at the bank", "transfer 1 left", url))
+    again = "Ask the rail again"
+    pages.append(await _open(setup, route, "look again", again, url))
     pages.append(await _open(setup, menu, "a charge", "Unexplained", menu))
     at_bank = f"/staff/bank/{bank.id}"
     matched = "transfer 1 of a merchant"

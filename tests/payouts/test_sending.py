@@ -2,7 +2,7 @@
 §9): under each guard, by push and by poll, with every fault the fake has."""
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 
 import pytest
@@ -34,7 +34,7 @@ from mor.payouts.settings import (
 from mor.payouts.transfers import TransferState
 from mor.rails.port import RailStatusMode
 from tests.helpers import KEYS, count_rows
-from tests.payments.support import ACTOR, Setup, drain, drain_all_but
+from tests.payments.support import ACTOR, Setup, drain, drain_all_but, words
 from tests.payouts.support import (
     PRICE,
     SAME_SITE,
@@ -378,6 +378,145 @@ def test_a_rail_without_keys_that_shows_nothing_waits_for_a_person(
         assert await _owed(setup) == PRICE
 
     with_sold(database_url, None, body)
+
+
+def test_a_person_may_look_again_at_a_transfer_until_it_ended(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup, _sold: Sold) -> None:
+        payout_id = await _waiting(setup)
+        await approve_payout(setup, payout_id)
+        transfer = str((await history_of(setup, payout_id)).instructions[0].id)
+        form = {"transfer": transfer}
+        button = "Look again for transfer 1"
+        for state in (TransferState.PENDING, TransferState.PAID):
+            if state == TransferState.PAID:
+                await _release(setup, payout_id, "paid")
+            assert button in await show_payout(setup, payout_id)
+            await press(setup, payout_id, "look-again", form)
+            await drain(setup)
+            assert await _states(setup, payout_id) == [state]
+            said = (await history_of(setup, payout_id)).steps[-1].detail
+            assert said == f"looked again: the rail says it is {state}"
+        assert await _made(setup) == 1
+        await _release(setup, payout_id, "returned")
+        assert button not in await show_payout(setup, payout_id)
+        after = await press(setup, payout_id, "look-again", form)
+        assert "needs nobody any more" in after
+
+    with_sold(database_url, None, body)
+
+
+def test_looking_again_finds_what_the_rail_never_told_us(database_url: str) -> None:
+    async def body(setup: Setup, _sold: Sold) -> None:
+        payout_id = await _waiting(setup)
+        await approve_payout(setup, payout_id)
+        transfer = str((await history_of(setup, payout_id)).instructions[0].id)
+        for outcome, state in (
+            ("paid", PayoutState.PAID),
+            ("returned", PayoutState.RETURNED),
+        ):
+            before = await _payout_state(setup, payout_id)
+            await _release(setup, payout_id, outcome, push="bad_signature")
+            assert await _payout_state(setup, payout_id) == before
+            await press(setup, payout_id, "look-again", {"transfer": transfer})
+            await drain(setup)
+            assert await _payout_state(setup, payout_id) == state
+        assert await _owed(setup) == PRICE
+
+    with_sold(database_url, None, body)
+
+
+def test_a_paid_transfer_the_rail_no_longer_shows_stays_paid(database_url: str) -> None:
+    async def body(setup: Setup, _sold: Sold) -> None:
+        payout_id = await _waiting(setup)
+        await approve_payout(setup, payout_id)
+        await _release(setup, payout_id, "paid")
+        async with await connect(setup.url) as conn, transaction(conn):
+            await conn.execute(
+                "UPDATE fake_vendor.rail_fake_transfer SET reference = 'gone'"
+            )
+        transfer = str((await history_of(setup, payout_id)).instructions[0].id)
+        await press(setup, payout_id, "look-again", {"transfer": transfer})
+        await drain(setup)
+        assert await _states(setup, payout_id) == [TransferState.PAID]
+        assert "does not show the transfer" in await show_payout(setup, payout_id)
+        assert await _owed(setup) == 0
+
+    with_sold(database_url, None, body)
+
+
+# --- what staff are told ------------------------------------------------------------
+
+
+async def _listed(setup: Setup) -> str:
+    shown = await setup.wired.control.get("http://mor/staff/payouts")
+    assert shown.status_code == 200, shown.text
+    return words(shown.text)
+
+
+@pytest.mark.parametrize(
+    ("method", "days"), [(PayoutMethod.LOCAL_TRANSFER, 3), (PayoutMethod.SWIFT, 7)]
+)
+def test_a_payout_not_paid_in_time_is_listed_as_late(
+    database_url: str, method: PayoutMethod, days: int
+) -> None:
+    async def body(setup: Setup, _sold: Sold) -> None:
+        account = await make_rail(setup)
+        await top_up(setup, account, Money(1_000_000, Currency.SGD))
+        paid_in = replace(sgd(1000), method=method)
+        await set_up(setup, paid_in, rail=PayoutRail(account.id, None))
+        payout_id = (await next_month(setup)).payout_id
+        assert payout_id is not None
+        await press_approve(setup, payout_id)
+        decision = (await history_of(setup, payout_id)).decision
+        assert decision is not None
+        await drain(setup)
+        setup.clock[0] = decision.decided_at + timedelta(days=days, seconds=-1)
+        assert "Late" not in await _listed(setup)
+        setup.clock[0] += timedelta(seconds=1)
+        assert f"{days} days ago" in await _listed(setup)
+        await _release(setup, payout_id, "paid")
+        assert "Late" not in await _listed(setup)
+
+    with_sold(database_url, None, body)
+
+
+def test_a_payout_without_its_money_is_late_too(database_url: str) -> None:
+    async def body(setup: Setup, _sold: Sold) -> None:
+        account = await make_rail(setup)
+        await set_up(setup, sgd(1000), rail=PayoutRail(account.id, None))
+        payout_id = (await next_month(setup)).payout_id
+        assert payout_id is not None
+        await approve_payout(setup, payout_id)
+        assert await _payout_state(setup, payout_id) == PayoutState.FUNDING
+        setup.clock[0] += timedelta(days=4)
+        assert "Late" in await _listed(setup)
+
+    with_sold(database_url, None, body)
+
+
+@pytest.mark.parametrize("outcomes", [("failed",), ("paid", "returned")])
+def test_a_transfer_that_did_not_arrive_is_listed_until_its_money_is_paid_again(
+    database_url: str, outcomes: tuple[str, ...]
+) -> None:
+    async def body(setup: Setup, _sold: Sold) -> None:
+        payout_id = await _waiting(setup)
+        await approve_payout(setup, payout_id)
+        for outcome in outcomes:
+            assert "Failed or sent back" not in await _listed(setup)
+            await _release(setup, payout_id, outcome)
+        assert "Failed or sent back" in await _listed(setup)
+        again = await next_month(setup)
+        assert again.payout_id is not None
+        assert "Failed or sent back" not in await _listed(setup)
+        await press(setup, again.payout_id, "refuse")  # so it is not paid after all
+        assert "Failed or sent back" in await _listed(setup)
+
+    with_sold(database_url, None, body)
+
+
+# --- news of one given up -----------------------------------------------------------
 
 
 def test_news_of_a_transfer_a_person_gave_up_takes_the_money_again(

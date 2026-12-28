@@ -87,6 +87,22 @@ def is_sent(state: TransferState) -> bool:
             return False
 
 
+def can_look_again(state: TransferState) -> bool:
+    """Whether a person may have the rail asked for it once more: one in doubt or that
+    takes long, and one paid, as its money can still come back. One not answered yet is
+    asked for by its own fact."""
+    match state:
+        case TransferState.PENDING | TransferState.PAID | TransferState.NEEDS_PERSON:
+            return True
+        case (
+            TransferState.REQUESTED
+            | TransferState.FAILED
+            | TransferState.RETURNED
+            | TransferState.GIVEN_UP
+        ):
+            return False
+
+
 def payout_state(states: Sequence[TransferState]) -> PayoutState:
     """Of an approved payout, which has at least one transfer. It has ended once all of
     them have, and is paid only if all are."""

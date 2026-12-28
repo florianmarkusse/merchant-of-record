@@ -108,6 +108,7 @@ from tests.flow.payout_actions import (
     send_rail_events_again,
     settle_conversions,
     start_paying,
+    transfers_sent,
     transfers_there,
 )
 from tests.flow.payout_checks import (
@@ -323,6 +324,9 @@ async def _sees_to_it(
     state: _Payouts, visit: Literal["gives up", "looks again"], rng: random.Random
 ) -> None:
     found = await _stuck(state)
+    if visit == "looks again":
+        async with await open_ours(state.run) as conn:
+            found.extend(await transfers_sent(conn))
     if not found:
         return
     stuck = rng.choice(found)

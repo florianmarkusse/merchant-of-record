@@ -11,10 +11,10 @@ currency.
 Actions: the month turns; a person approves or refuses, from a page that may be old,
 and changes the terms or the currency a merchant is paid in; the rail pays, fails or
 sends back a transfer, settles, fails, loses its reply, and makes what a person had
-given up; a person asks it again, gives up, or says what an entry of the bank is; the
-bank books, and hides a reference or takes a charge; buyers return, dispute and are
-refunded beside all that; run a delivery, crash around a call or in a step, or let one
-meet its fact again; the clock moves.
+given up; a person asks it again, also for one that was paid, gives up, or says what an
+entry of the bank is; the bank books, and hides a reference or takes a charge; buyers
+return, dispute and are refunded beside all that; run a delivery, crash around a call or
+in a step, or let one meet its fact again; the clock moves.
 
 After every action, the rules in payment_checks.py, refund_checks.py, dispute_checks.py
 and payout_checks.py. After draining, every payout ended as the rail has it, and every
@@ -144,6 +144,7 @@ from tests.flow.payout_actions import (
     send_rail_events_again,
     settle_conversions,
     start_paying,
+    transfers_sent,
     transfers_there,
 )
 from tests.flow.payout_checks import (
@@ -559,6 +560,18 @@ class PayoutFlow(RuleBasedStateMachine):
         assert "nothing done" not in note, note
         if then == "made after all" and step == "give-up" and stuck.made == 0:
             self._make_late(stuck)
+
+    @precondition(lambda self: self.run(transfers_sent(self.worker)) != [])
+    @rule(data=strategies.data(), answered=strategies.booleans())
+    def a_person_looks_again_at_one_that_went_out(
+        self, data: strategies.DataObject, answered: bool
+    ) -> None:
+        sent = self.run(transfers_sent(self.worker))
+        transfer = data.draw(strategies.sampled_from(sent))
+        note = self.run(press_transfer(self.state, transfer, "look-again"))
+        assert "nothing done" not in note, note
+        if answered:
+            self.run(run_only(self.worker, self.state.world, MOVING))
 
     @precondition(lambda self: self.run(self._stuck()) != [])
     @rule(late=strategies.booleans(), money=strategies.booleans())

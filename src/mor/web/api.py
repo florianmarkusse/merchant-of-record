@@ -57,9 +57,13 @@ from mor.merchants.store import (
     share_merchant,
 )
 from mor.orders.store import lock_order, order_by_session, read_order
+from mor.payouts.balance import merchant_balance
+from mor.payouts.run import holds_left
+from mor.payouts.told import PayoutFacts, merchant_payout, merchant_payouts
 from mor.public_ids import (
     parse_dispute_id,
     parse_order_id,
+    parse_payout_id,
     parse_refund_id,
     parse_return_id,
     parse_session_id,
@@ -94,6 +98,7 @@ from mor.web.api_dispute_wire import (
     dispute_out,
 )
 from mor.web.api_estimates import estimate_out, refusal_error
+from mor.web.api_payout_wire import PayoutListIn, balance_out, payout_list_out
 from mor.web.api_return_wire import ReturnListIn, return_list_out, return_out
 from mor.web.api_returns import (
     ReturnsIn,
@@ -138,6 +143,7 @@ ESTIMATE_RETRY_S = 2
 MAX_IDEMPOTENCY_KEY = 255
 RETURNS_SHOWN = 100
 DISPUTES_SHOWN = 100
+PAYOUTS_SHOWN = 12  # a year of them, each with all its orders
 
 AUTH_FAILED = ApiError(
     status=401,
@@ -737,6 +743,64 @@ async def get_dispute(
     if found is None:
         return error_response(NO_SUCH_DISPUTE)
     return json_response(200, dispute_out(found))
+
+
+async def get_balance(
+    request: Request, settings: Settings, open_connection: Connect, now: datetime
+) -> Response:
+    """What a payout run would find now (docs/design-payouts.md §2)."""
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
+        auth = await _authenticated(conn, request, settings)
+        if auth is None:
+            return error_response(AUTH_FAILED)
+        balance = await merchant_balance(conn, auth.merchant.id, now)
+        holds = await holds_left(conn, auth.merchant.id)
+    return json_response(200, balance_out(balance.currencies, holds))
+
+
+async def list_payouts(
+    request: Request, settings: Settings, open_connection: Connect
+) -> Response:
+    """Each month's payout with its orders (docs/design-payouts.md §12), the newest
+    first."""
+    async with await connect(
+        settings.database_url, open_connection=open_connection
+    ) as conn:
+        auth = await _authenticated(conn, request, settings)
+        if auth is None:
+            return error_response(AUTH_FAILED)
+        try:
+            sent = msgspec.convert(dict(request.query_params), PayoutListIn)
+        except msgspec.ValidationError as error:
+            return error_response(
+                ApiError(
+                    status=400,
+                    type=ErrorType.INVALID_REQUEST,
+                    code="invalid_field",
+                    message=str(error),
+                )
+            )
+        after: PayoutFacts | None = None
+        if sent.starting_after:
+            after_id = parse_payout_id(sent.starting_after)
+            if after_id is not None:
+                after = await merchant_payout(conn, auth.merchant.id, after_id)
+            if after is None:
+                return error_response(
+                    ApiError(
+                        status=400,
+                        type=ErrorType.INVALID_REQUEST,
+                        code="invalid_field",
+                        message="no such payout",
+                        param="starting_after",
+                    )
+                )
+        # One more than shown says whether there are more.
+        found = await merchant_payouts(conn, auth.merchant.id, after, PAYOUTS_SHOWN + 1)
+    has_more = len(found) > PAYOUTS_SHOWN
+    return json_response(200, payout_list_out(found[:PAYOUTS_SHOWN], has_more))
 
 
 async def add_dispute_statement(

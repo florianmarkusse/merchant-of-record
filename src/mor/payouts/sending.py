@@ -7,7 +7,8 @@ consumers.
 
 After a `sent` transfer without an answer the account's `transfer_guard` decides:
 `vendor_constraint` sends again with the same key; `none` only looks it up, and one the
-rail does not show goes to a person. It is never sent again.
+rail does not show goes to a person. It is never sent again. A person may have a
+transfer looked up later too: whatever the rail then says is a step of the transfer.
 
 Each is three steps, run by `mor.messaging.delivery.run_steps`.
 """
@@ -53,7 +54,7 @@ from mor.payouts.store import (
     schedule_poll,
     settle_transfer,
 )
-from mor.payouts.transfers import TransferState
+from mor.payouts.transfers import TransferState, can_look_again
 from mor.rails import registry
 from mor.rails.accounts import read_rail_account
 from mor.rails.port import (
@@ -204,7 +205,7 @@ async def prepare_create(
     find = FindCall(account, str(instruction.id))
     match fact:
         case PayoutInstructionDoubtedV1():
-            if instruction.state != TransferState.NEEDS_PERSON:
+            if not can_look_again(instruction.state):
                 return NoCall(Stale())
             return find
         case BankShowedTransferV1(side=side):
@@ -257,6 +258,7 @@ def _news(shown: RailTransfer, now: datetime) -> TransferNews:
 
 async def _unanswered(
     conn: Connection,
+    sending: Sending,
     payout: LockedPayout,
     instruction: Instruction,
     state: TransferState,
@@ -265,7 +267,13 @@ async def _unanswered(
     rng: random.Random,
 ) -> Done:
     """The rail showed no transfer, unless its news was here first."""
-    if instruction.state not in (TransferState.REQUESTED, TransferState.NEEDS_PERSON):
+    if isinstance(sending.fact, PayoutInstructionDoubtedV1) and instruction.state in (
+        TransferState.PENDING,
+        TransferState.PAID,
+    ):
+        # The rail had it before, so its silence now moves no money.
+        state = instruction.state
+    elif instruction.state not in (TransferState.REQUESTED, TransferState.NEEDS_PERSON):
         return Done(Stale())
     await settle_transfer(
         conn, payout, instruction, state, detail, now, SENDER, now, rng
@@ -295,12 +303,26 @@ async def complete_create(
             if transfers:
                 detail = f"the rail shows {len(transfers)} transfers, not one"
             return await _unanswered(
-                conn, payout, instruction, TransferState.NEEDS_PERSON, detail, now, rng
+                conn,
+                sending,
+                payout,
+                instruction,
+                TransferState.NEEDS_PERSON,
+                detail,
+                now,
+                rng,
             )
         case TransferRefused(reason=reason):
             await _set_request(conn, instruction.id, VendorRequestState.REFUSED)
             return await _unanswered(
-                conn, payout, instruction, TransferState.FAILED, reason, now, rng
+                conn,
+                sending,
+                payout,
+                instruction,
+                TransferState.FAILED,
+                reason,
+                now,
+                rng,
             )
         case Unavailable(detail=detail):
             if isinstance(answer, CreateSent):
@@ -312,6 +334,7 @@ async def complete_create(
         case UndecodableBody(detail=detail):
             return await _unanswered(
                 conn,
+                sending,
                 payout,
                 instruction,
                 TransferState.NEEDS_PERSON,
@@ -323,7 +346,24 @@ async def complete_create(
     fresh = await apply_news(
         conn, payout, instruction, call.account, _news(shown, now), SENDER, now, rng
     )
-    return Done(Applied() if fresh else Stale())
+    if fresh:
+        return Done(Applied())
+    if isinstance(sending.fact, PayoutInstructionDoubtedV1):
+        # The person who asked is told that nothing changed.
+        detail = f"looked again: the rail says it is {shown.status}"
+        await settle_transfer(
+            conn,
+            payout,
+            instruction,
+            instruction.state,
+            detail,
+            now,
+            SENDER,
+            now,
+            rng,
+        )
+        return Done(Applied())
+    return Done(Stale())
 
 
 # --- rail_transfer_poll --------------------------------------------------------------

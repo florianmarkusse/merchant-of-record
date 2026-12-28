@@ -1,7 +1,7 @@
 """What staff see of a merchant's payout runs, and of one payout. Only reads."""
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from postgresql_kit.rows import fetch_all, fetch_one
 
@@ -25,6 +25,7 @@ from mor.payouts.records import (
     Destination,
     FundingWait,
     PayoutDecision,
+    PayoutMethod,
     PayoutState,
     RunState,
     WithdrawnReason,
@@ -109,6 +110,99 @@ async def payouts_waiting(conn: Connection) -> list[PayoutWaiting]:
         """,
         {},
         PayoutWaiting,
+    )
+
+
+# How long an approved payout may take before a person has to look. Our own choice, not
+# what a rail promises.
+LATE_AFTER_LOCAL = timedelta(days=3)
+LATE_AFTER_SWIFT = timedelta(days=7)
+
+
+@dataclass(frozen=True, kw_only=True)
+class LatePayout:
+    """Approved long ago, and not all of it paid, failed or sent back."""
+
+    id: MerchantPayoutId
+    merchant_name: str
+    month: date
+    state: PayoutState
+    amount_minor: int
+    currency: Currency
+    approved_at: datetime
+
+
+async def late_payouts(conn: Connection, now: datetime) -> list[LatePayout]:
+    """The longest waiting first, whatever it waits for."""
+    return await fetch_all(
+        conn,
+        """
+        SELECT p.id, m.display_name AS merchant_name, r.month, p.state,
+               p.amount_minor, p.currency, d.decided_at AS approved_at
+        FROM merchant_payout p
+        JOIN merchant_payout_decision d ON d.payout_id = p.id
+        JOIN merchant_payout_run r ON r.id = p.run_id
+        JOIN merchant m ON m.id = r.merchant_id
+        WHERE p.state IN ('funding', 'instructed')
+          AND d.decided_at <= CASE
+                WHEN (SELECT c.method FROM payout_currency c
+                      WHERE c.currency = p.currency
+                      ORDER BY c.number DESC LIMIT 1) = %(swift)s
+                THEN %(swift_before)s::timestamptz
+                ELSE %(local_before)s::timestamptz END
+        ORDER BY d.decided_at, p.id, d.payout_id, r.id, m.id
+        """,
+        {
+            "swift": PayoutMethod.SWIFT,
+            "swift_before": now - LATE_AFTER_SWIFT,
+            "local_before": now - LATE_AFTER_LOCAL,
+        },
+        LatePayout,
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class NotArrived:
+    """A transfer whose money is the merchant's balance again."""
+
+    payout_id: MerchantPayoutId
+    merchant_name: str
+    month: date
+    number: int  # the transfer's
+    state: TransferState
+    detail: str | None  # why, as the rail or a person said
+    amount_minor: int
+    currency: Currency
+    ended_at: datetime
+
+
+async def not_arrived(conn: Connection) -> list[NotArrived]:
+    """The newest first, each until a later run of its merchant paid the money out
+    again or found that none is due. Until then the account may have to be mended."""
+    return await fetch_all(
+        conn,
+        """
+        SELECT p.id AS payout_id, m.display_name AS merchant_name, r.month, i.number,
+               i.state,
+               (SELECT s.detail FROM payout_instruction_step s
+                WHERE s.instruction_id = i.id AND s.state = i.state
+                ORDER BY s.number LIMIT 1) AS detail,
+               i.amount_minor, i.currency, i.updated_at AS ended_at
+        FROM payout_instruction i
+        JOIN merchant_payout p ON p.id = i.payout_id
+        JOIN merchant_payout_run r ON r.id = p.run_id
+        JOIN merchant m ON m.id = r.merchant_id
+        WHERE i.state IN ('failed', 'returned', 'given_up')
+          AND NOT EXISTS (
+            SELECT 1 FROM merchant_payout_run later
+            LEFT JOIN merchant_payout again ON again.run_id = later.id
+            WHERE later.merchant_id = r.merchant_id
+              AND later.updated_at > i.updated_at
+              AND (later.state = 'nothing_due' OR again.state <> 'withdrawn'))
+        ORDER BY i.updated_at DESC, i.id, p.id, r.id, m.id
+        """,
+        {},
+        NotArrived,
     )
 
 

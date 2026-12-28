@@ -1,12 +1,12 @@
 # Merchant and buyer surfaces
 
 Status: input for what is not built: payment links and products, the
-rest of the merchant API (refunds, disputes, balance, payouts, webhook
-endpoints), returns on the order page, the dashboard, and other channels.
+rest of the merchant API (statements, webhook endpoints), the dashboard, and
+other channels.
 What is built is described where it was built: checkout sessions, the API
 conventions, estimates and the buyer's checkout pages in `design-quote.md`
 §5; the pay step, the order page and the orders API in `design-payments.md`
-§4 and §6.
+§4 and §6; the balance and payouts API in `design-payouts.md` §12.
 
 ## 1. The surfaces
 
@@ -17,7 +17,7 @@ pages are ours too, not the merchant's.
 | Group | Surface | Used by | State |
 |---|---|---|---|
 | Merchant | **Dashboard** (server-rendered HTML) | merchant staff | not built (§7) |
-| Merchant | **Merchant API** (JSON) + webhooks | merchant developers | sessions, estimates, orders, refunds, returns and settings built; the rest §4 |
+| Merchant | **Merchant API** (JSON) + webhooks | merchant developers | sessions, estimates, orders, refunds, returns, disputes, balance, payouts and settings built; the rest §4 |
 | Buyer | **Hosted checkout** | buyers | built |
 | Buyer | **Order page**: status, invoice, tracking, return request | buyers | built |
 | Buyer | **Payment link pages** (a product page that leads to checkout) | buyers | not built (§3) |
@@ -116,8 +116,8 @@ Still to build:
 - `payment_links`: create (inline lines or product references), update,
   deactivate.
 - `orders/{id}/shipments`: book a label, get it (the shipment slice).
-- `balance`, `payouts`, `statements` (the per-payout document a VN
-  merchant needs for its own tax treatment; slice 9).
+- `statements` (the per-payout document a VN merchant needs for its own tax
+  treatment; it waits for the adviser).
 - `webhook_endpoints`: create, rotate secret, list deliveries, resend.
   Webhooks are past-tense facts with a schema version
   (`checkout_completed`, `order_paid`, `shipment_label_created`,

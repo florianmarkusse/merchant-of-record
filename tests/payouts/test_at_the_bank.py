@@ -250,6 +250,36 @@ def test_money_back_long_after_a_polled_rail_was_last_asked_is_owed_again(
     with_sold(database_url, None, body)
 
 
+def test_money_back_that_neither_the_rail_nor_the_bank_explains_is_found_by_a_person(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup, _sold: Sold) -> None:
+        start = await _waiting(setup, mode=POLL)
+        await approve_payout(setup, start.payout_id)
+        await _release(setup, "paid")
+        await bank_day(setup, start.bank)
+        for _ in range(35):
+            setup.clock[0] += timedelta(days=1, minutes=1)
+            await drain(setup)
+        await _bank_fault(setup, "no_reference")
+        await _release(setup, "returned")
+        await bank_day(setup, start.bank)
+        assert await _transfer(setup, start.payout_id) == TransferState.PAID
+        (sent,) = (await history_of(setup, start.payout_id)).instructions
+        (back,) = await _unmatched(setup)
+        what = f"transfer:{sent.id}"
+        assert "not linked" in await _link(setup, start.bank.id, back.id, what)
+
+        await press(setup, start.payout_id, "look-again", {"transfer": str(sent.id)})
+        await drain(setup)
+        assert await _transfer(setup, start.payout_id) == TransferState.RETURNED
+        assert -await balance_of(setup, "merchant_payable") == PRICE
+        assert "note=linked" in await _link(setup, start.bank.id, back.id, what)
+        assert await _transit(setup) == []
+
+    with_sold(database_url, None, body)
+
+
 def test_a_transfer_a_person_gave_up_is_taken_again_once_the_bank_shows_it(
     database_url: str,
 ) -> None:
