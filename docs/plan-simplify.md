@@ -86,7 +86,9 @@ flow's fuzzers on the bigger budget (`.ai/rules/commands-and-tests.md`).
 
 Tier: heavy — payments, the bank and market data, each fix with a test that failed first.
 
-The bugs in the reports, save the market hash. Done.
+The bugs in the reports, save the market hash.
+
+Done.
 
 ### 2. Shared helpers in the conventions
 
