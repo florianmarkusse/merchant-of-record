@@ -5,11 +5,12 @@ session.
 
 ## Where this stands
 
-Steps 1 to 7a are built and not deployed: `mor.catalog` and
+Steps 1 to 7b are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify`, `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
-(the merchant's pages) with `mor.web.shop_storefront` (its storefront, and sharing it),
+(the merchant's pages) with `mor.web.shop_storefront` (its storefront, and sharing it) and
+`mor.web.shop_quantities` (how many it sells),
 `mor.web.staff_merchants` (`/staff/merchants`), `mor.sealed`, the fake platform
 `mor.dev_vendors.shop`, `mor.storefront` (addresses, slugs, store, settings, approving,
 carts, selling, showing, brands), how many it sells (`mor.catalog.quantities`), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
@@ -23,8 +24,8 @@ the concurrent run (`tests/concurrent/test_shop_runs.py`). The seed puts no prod
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 7b**, the merchant's page for how many the storefront sells. Nothing waits
-on the owner for it. Until then a number is set only by code, and all sells from stock.
+**Next: step 7c**, orders that wait for the merchant. Nothing waits on the owner for it;
+how a buyer cancels an order that waits is settled first (the step says what is open).
 
 Our example storefront is at `http://example.localhost:8741` once seeded. The Sandbox
 Shop's goes live from our app in its fake shop's admin (Storefront, Go live), as
@@ -267,14 +268,10 @@ ours (`design-payments.md` §4). Fuzzed in `test_catalog_flow_fuzz.py` and
 
 Tier: standard — one page and its form over what step 7a built.
 
-S §7, §9: in our app, a number for each variant of the shop and one for each variant by
-itself, set, changed and taken back. It shows what a merchant needs to count by: how many
-are left, how many were bought since the number was set, and how many are being paid for
-now ("6 left, 1 being paid for now"). The form carries `shown_quantity`, and
-`set_storefront_quantity` answers `SoldSince` (count again) or `NoSuchVariant`. It says
-that a new number means so many more from now, and that a number is a promise (merchant
-contract, term 40). It joins `tests/web/page_states.py`, and takes
-`set_storefront_quantity` out of `vulture_whitelist.py`.
+S §7, §9: `mor.web.shop_quantities`, "How many we sell" in our app. `Supply` says whether
+a number is the variant's own and how much of what was taken is still being paid for.
+
+Done.
 
 ### 7c. Orders that wait for the merchant
 
@@ -286,7 +283,10 @@ waiting, the Orders page in our app with "Confirm stock & get label" and "Out of
 refund buyer", `out_of_stock` with its entries and credit note, and the 2-day timeout under
 the order's lock. An order whose every line has a number books its label at once, as API
 orders do, and one the merchant cannot send is cancelled before pickup as it is today.
-Then `live_blocker` lets prod go live.
+Then `live_blocker` lets prod go live. The page for the numbers
+(`mor.web.shop_quantities_html`) says today only that without one we sell from the shop's
+stock: it learns that such an order waits for the merchant's word, and one with a number
+does not.
 
 A `stock_taking` of the shop's stock (no `quantity_id`) counts for ever today. Here it
 stops counting once its order is confirmed, as the merchant deducts it in its shop then,
