@@ -1048,11 +1048,15 @@ name = "postgresql-kit"
 version = "0.1.0"
 source = { editable = "/home/florian/Desktop/conventions/postgresql-kit" }
 dependencies = [
+    { name = "conventions-core" },
     { name = "psycopg" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "psycopg", specifier = ">=3.3.9" }]
+requires-dist = [
+    { name = "conventions-core", editable = "../conventions/conventions-core" },
+    { name = "psycopg", specifier = ">=3.3.9" },
+]
 
 [[package]]
 name = "postgresql-test-kit"
