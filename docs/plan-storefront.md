@@ -252,11 +252,9 @@ S §6 (logo and color): built (`mor.shops.branding`, `mor.storefront.brands`,
 Left, on the development store (`design-test-setup.md` §2; ask the owner before the tunnel
 and the deploy):
 
-- Before the new permission is approved there, compare the shop and see how the Storefront
-  API refuses our token. We take a 403 or `ACCESS_DENIED` for a missing permission, and a
-  401 for a token no longer good, which doubts the connection. If a missing permission
-  answers 401, `shopify.read_brand` has to change.
-- Then give the store a logo and a color, approve, compare, and look at the preview: that
+- How the Storefront API refuses a token is known (`shopify.read_brand`): 403 with
+  `ACCESS_DENIED`, for a missing permission and for a token it does not know alike.
+- Deploy, give the store a logo and a color, approve, compare, and look at the preview: that
   the Admin token opens the Storefront API, and that the logo's address is one the pages'
   policy lets in (`shopify.IMAGE_ORIGIN`).
 
