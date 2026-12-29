@@ -86,13 +86,22 @@ Step 8d is done. Refund and dispute histories share the store's readers and reco
 return. Returns read straight into `ReturnRequest` and `ReturnUnits`. An unknown line
 has no free units, so it gets `more_than_left`. Each quantity is still checked before
 summing so a negative quantity cannot cancel a positive one on the same line.
-**Next is step 9.**
+Step 9 is done. `booked_account` (`shipments/store.py`) reads a shipment's carrier account,
+and `new_request` gives a request its number and key in the insert. Matching an invoice line
+reads its account with the line. The worker makes the `EffectRun`, and the tuple
+`EFFECT_CONSUMERS` tells the two kinds of consumer apart. `tests/shipments/support.py` has
+`release_events` and `labels_at_the_carrier`. The reports' medium findings (`live_prices`, the
+empty success records, a wider `expect`, `test_a_price_in_another_currency…` and the wake tests)
+were left.
+**Next is step 10.**
 
 ## Decisions
 
 Not done, though they save lines:
 
 - The fact decoder as a table (05, about 128): pyright would no longer catch a missing type.
+- One bare uuid for `Aggregate.id` (05, about 26): the typed-id check refuses the widening from
+  each domain id, and the union takes them as they are.
 - `writing(...)`, one context manager for connect and transaction (09, about 175): it hides
   transactions from the candidate rule `reads-inside-transaction`.
 - Adapters for the handler wrappers in `main.py` (11, about 400): indirection the house rules
@@ -293,6 +302,8 @@ Done.
 ### 9. Shipments, carrier invoices, messaging
 
 Tier: standard — 04 and 05 say what changes, less what step 5 took.
+
+Done.
 
 ### 10. Markets, tax, duties and the script
 
