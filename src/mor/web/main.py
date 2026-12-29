@@ -6,7 +6,7 @@ so local development is one web server.
 """
 
 import random
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -73,6 +73,17 @@ class Fakes:
 
     app: Starlette
     http: httpx2.AsyncClient
+
+
+type Endpoint = Callable[[Request], Awaitable[Response]]
+
+
+def _get(path: str, endpoint: Endpoint) -> Route:
+    return Route(path, endpoint, methods=["GET"])
+
+
+def _post(path: str, endpoint: Endpoint) -> Route:
+    return Route(path, endpoint, methods=["POST"])
 
 
 def make_app(
@@ -725,25 +736,17 @@ def make_app(
 
     # A storefront's host has these pages alone, plain and under a preview's link.
     storefront_pages: list[BaseRoute] = [
-        Route("/", storefront_pick_country, methods=["GET"]),
-        Route("/products/{product_id}", storefront_pick_country, methods=["GET"]),
-        Route("/{language}/{country}", storefront_home, methods=["GET"]),
-        Route(
-            "/{language}/{country}/products/{product_id}",
-            storefront_product,
-            methods=["GET"],
-        ),
-        Route("/{language}/{country}/cart", storefront_cart, methods=["GET"]),
-        Route(
-            "/{language}/{country}/cart/lines", storefront_set_line, methods=["POST"]
-        ),
-        Route("/{language}/{country}/cart/total", storefront_total, methods=["POST"]),
-        Route(
-            "/{language}/{country}/cart/checkout", storefront_checkout, methods=["POST"]
-        ),
-        Route("/{language}/{country}/terms", storefront_terms, methods=["GET"]),
-        Route("/{language}/{country}/returns", storefront_returns, methods=["GET"]),
-        Route("/{language}/{country}/contact", storefront_contact, methods=["GET"]),
+        _get("/", storefront_pick_country),
+        _get("/products/{product_id}", storefront_pick_country),
+        _get("/{language}/{country}", storefront_home),
+        _get("/{language}/{country}/products/{product_id}", storefront_product),
+        _get("/{language}/{country}/cart", storefront_cart),
+        _post("/{language}/{country}/cart/lines", storefront_set_line),
+        _post("/{language}/{country}/cart/total", storefront_total),
+        _post("/{language}/{country}/cart/checkout", storefront_checkout),
+        _get("/{language}/{country}/terms", storefront_terms),
+        _get("/{language}/{country}/returns", storefront_returns),
+        _get("/{language}/{country}/contact", storefront_contact),
     ]
     static = Mount(
         "/static", StaticFiles(directory=STATIC_DIR, check_dir=False), name="static"
@@ -752,119 +755,91 @@ def make_app(
         routes=[
             static,
             # Before the pages: `/{language}/{country}` would take it.
-            Route("/brand/{color}.css", storefront.brand_stylesheet, methods=["GET"]),
+            _get("/brand/{color}.css", storefront.brand_stylesheet),
             Mount("/preview/{token}", routes=storefront_pages),
             *storefront_pages,
         ]
     )
 
     routes: list[BaseRoute] = [
-        Route("/webhooks/psp/{account_id}", psp_webhook, methods=["POST"]),
-        Route("/webhooks/carrier/{account_id}", carrier_webhook, methods=["POST"]),
-        Route("/webhooks/rail/{account_id}", rail_webhook, methods=["POST"]),
-        Route("/webhooks/shop/{app_id}", shop_webhook, methods=["POST"]),
+        _post("/webhooks/psp/{account_id}", psp_webhook),
+        _post("/webhooks/carrier/{account_id}", carrier_webhook),
+        _post("/webhooks/rail/{account_id}", rail_webhook),
+        _post("/webhooks/shop/{app_id}", shop_webhook),
         # Our app in a shop's admin: the shell without data, then every other with the
         # platform's session as the bearer.
-        Route("/shops/{app_id}", shop_shell, methods=["GET"]),
-        Route("/shops/{app_id}/open", open_shop_app, methods=["POST"]),
-        Route("/shops/{app_id}/products", shop_products, methods=["GET"]),
-        Route(
-            "/shops/{app_id}/products/{product_id}", shop_one_product, methods=["GET"]
-        ),
-        Route(
-            "/shops/{app_id}/products/{product_id}/own", shop_set_own, methods=["POST"]
-        ),
-        Route("/shops/{app_id}/products/{product_id}/ask", shop_ask, methods=["POST"]),
-        Route("/shops/{app_id}/defaults", shop_defaults, methods=["GET"]),
-        Route("/shops/{app_id}/defaults", shop_set_defaults, methods=["POST"]),
-        Route("/shops/{app_id}/makers", shop_add_maker, methods=["POST"]),
-        Route("/shops/{app_id}/type-weights", shop_set_type_weight, methods=["POST"]),
-        Route("/shops/{app_id}/prices", shop_answer_prices, methods=["POST"]),
-        Route("/shops/{app_id}/boxes", shop_boxes, methods=["GET"]),
-        Route("/shops/{app_id}/boxes", shop_save_box, methods=["POST"]),
-        Route("/shops/{app_id}/boxes/remove", shop_remove_box, methods=["POST"]),
-        Route("/shops/{app_id}/orders", shop_orders_page, methods=["GET"]),
-        Route("/shops/{app_id}/orders/sell-again", shop_sell_again, methods=["POST"]),
-        Route("/shops/{app_id}/orders/{order_id}/label", shop_label, methods=["GET"]),
-        Route(
-            "/shops/{app_id}/orders/{order_id}/answer",
-            shop_answer_order,
-            methods=["POST"],
-        ),
-        Route(
-            "/shops/{app_id}/orders/{order_id}/cancel",
-            shop_cancel_order,
-            methods=["POST"],
-        ),
-        Route("/shops/{app_id}/quantities", shop_quantities_page, methods=["GET"]),
-        Route("/shops/{app_id}/quantities", shop_set_quantity, methods=["POST"]),
-        Route(
-            "/shops/{app_id}/quantities/remove",
-            shop_take_back_quantity,
-            methods=["POST"],
-        ),
-        Route("/shops/{app_id}/storefront", shop_storefront_page, methods=["GET"]),
-        Route(
-            "/shops/{app_id}/storefront/state", shop_move_storefront, methods=["POST"]
-        ),
-        Route("/shops/{app_id}/storefront/name", shop_set_name, methods=["POST"]),
-        Route("/shops/{app_id}/storefront/email", shop_set_email, methods=["POST"]),
-        Route(
-            "/shops/{app_id}/storefront/marketplace",
-            shop_set_marketplace,
-            methods=["POST"],
-        ),
-        Route("/shops/{app_id}/share", shop_share, methods=["GET"]),
+        _get("/shops/{app_id}", shop_shell),
+        _post("/shops/{app_id}/open", open_shop_app),
+        _get("/shops/{app_id}/products", shop_products),
+        _get("/shops/{app_id}/products/{product_id}", shop_one_product),
+        _post("/shops/{app_id}/products/{product_id}/own", shop_set_own),
+        _post("/shops/{app_id}/products/{product_id}/ask", shop_ask),
+        _get("/shops/{app_id}/defaults", shop_defaults),
+        _post("/shops/{app_id}/defaults", shop_set_defaults),
+        _post("/shops/{app_id}/makers", shop_add_maker),
+        _post("/shops/{app_id}/type-weights", shop_set_type_weight),
+        _post("/shops/{app_id}/prices", shop_answer_prices),
+        _get("/shops/{app_id}/boxes", shop_boxes),
+        _post("/shops/{app_id}/boxes", shop_save_box),
+        _post("/shops/{app_id}/boxes/remove", shop_remove_box),
+        _get("/shops/{app_id}/orders", shop_orders_page),
+        _post("/shops/{app_id}/orders/sell-again", shop_sell_again),
+        _get("/shops/{app_id}/orders/{order_id}/label", shop_label),
+        _post("/shops/{app_id}/orders/{order_id}/answer", shop_answer_order),
+        _post("/shops/{app_id}/orders/{order_id}/cancel", shop_cancel_order),
+        _get("/shops/{app_id}/quantities", shop_quantities_page),
+        _post("/shops/{app_id}/quantities", shop_set_quantity),
+        _post("/shops/{app_id}/quantities/remove", shop_take_back_quantity),
+        _get("/shops/{app_id}/storefront", shop_storefront_page),
+        _post("/shops/{app_id}/storefront/state", shop_move_storefront),
+        _post("/shops/{app_id}/storefront/name", shop_set_name),
+        _post("/shops/{app_id}/storefront/email", shop_set_email),
+        _post("/shops/{app_id}/storefront/marketplace", shop_set_marketplace),
+        _get("/shops/{app_id}/share", shop_share),
         # The merchant API, in every environment: each has its own keys.
-        Route("/v1/checkout_sessions", api_create_checkout_session, methods=["POST"]),
-        Route(
-            "/v1/checkout_sessions/{session_id}",
-            api_get_checkout_session,
-            methods=["GET"],
-        ),
-        Route("/v1/estimates", api_create_estimate, methods=["POST"]),
-        Route("/v1/orders/{order_id}", api_get_order, methods=["GET"]),
-        Route("/v1/orders/{order_id}/label", api_get_order_label, methods=["GET"]),
-        Route("/v1/orders/{order_id}/cancel", api_cancel_order, methods=["POST"]),
-        Route("/v1/refunds", api_create_refund, methods=["POST"]),
-        Route("/v1/refunds/{refund_id}", api_get_refund, methods=["GET"]),
-        Route("/v1/returns", api_list_returns, methods=["GET"]),
-        Route("/v1/returns/{return_id}", api_get_return, methods=["GET"]),
-        Route("/v1/returns/{return_id}/approve", api_approve_return, methods=["POST"]),
-        Route("/v1/returns/{return_id}/reject", api_reject_return, methods=["POST"]),
-        Route("/v1/merchant", api_get_merchant, methods=["GET"]),
-        Route("/v1/merchant/settings", api_merchant_settings, methods=["POST"]),
-        Route("/v1/balance", api_get_balance, methods=["GET"]),
-        Route("/v1/payouts", api_list_payouts, methods=["GET"]),
-        Route("/v1/disputes", api_list_disputes, methods=["GET"]),
-        Route("/v1/disputes/{dispute_id}", api_get_dispute, methods=["GET"]),
-        Route(
-            "/v1/disputes/{dispute_id}/statements", api_add_statement, methods=["POST"]
-        ),
-        Route("/v1/merchant/returns", api_get_returns, methods=["GET"]),
-        Route("/v1/merchant/returns", api_post_returns, methods=["POST"]),
+        _post("/v1/checkout_sessions", api_create_checkout_session),
+        _get("/v1/checkout_sessions/{session_id}", api_get_checkout_session),
+        _post("/v1/estimates", api_create_estimate),
+        _get("/v1/orders/{order_id}", api_get_order),
+        _get("/v1/orders/{order_id}/label", api_get_order_label),
+        _post("/v1/orders/{order_id}/cancel", api_cancel_order),
+        _post("/v1/refunds", api_create_refund),
+        _get("/v1/refunds/{refund_id}", api_get_refund),
+        _get("/v1/returns", api_list_returns),
+        _get("/v1/returns/{return_id}", api_get_return),
+        _post("/v1/returns/{return_id}/approve", api_approve_return),
+        _post("/v1/returns/{return_id}/reject", api_reject_return),
+        _get("/v1/merchant", api_get_merchant),
+        _post("/v1/merchant/settings", api_merchant_settings),
+        _get("/v1/balance", api_get_balance),
+        _get("/v1/payouts", api_list_payouts),
+        _get("/v1/disputes", api_list_disputes),
+        _get("/v1/disputes/{dispute_id}", api_get_dispute),
+        _post("/v1/disputes/{dispute_id}/statements", api_add_statement),
+        _get("/v1/merchant/returns", api_get_returns),
+        _post("/v1/merchant/returns", api_post_returns),
         # The buyer's checkout page: its link is its own bearer token.
-        Route("/c/{session_id}", buyer_page, methods=["GET"]),
-        Route("/c/{session_id}/address", buyer_address, methods=["POST"]),
-        Route("/c/{session_id}/refresh", buyer_refresh, methods=["POST"]),
-        Route("/c/{session_id}/pay", buyer_pay, methods=["POST"]),
-        Route("/c/{session_id}/pay-another-way", buyer_another_way, methods=["POST"]),
-        Route("/c/{session_id}/status", buyer_status, methods=["GET"]),
+        _get("/c/{session_id}", buyer_page),
+        _post("/c/{session_id}/address", buyer_address),
+        _post("/c/{session_id}/refresh", buyer_refresh),
+        _post("/c/{session_id}/pay", buyer_pay),
+        _post("/c/{session_id}/pay-another-way", buyer_another_way),
+        _get("/c/{session_id}/status", buyer_status),
         # The buyer's order page and invoice: its token is the bearer secret.
-        Route("/o/{token}", order_page, methods=["GET"]),
-        Route("/o/{token}/status", order_status, methods=["GET"]),
-        Route("/o/{token}/cancel", order_cancel_page, methods=["GET"]),
-        Route("/o/{token}/cancel", order_cancel, methods=["POST"]),
-        Route("/o/{token}/withdraw", withdraw_page, methods=["GET"]),
-        Route("/o/{token}/withdraw", post_withdraw, methods=["POST"]),
-        Route("/o/{token}/claim", claim_page, methods=["GET"]),
-        Route("/o/{token}/claim", post_claim, methods=["POST"]),
-        Route("/o/{token}/returns/{number}/label.pdf", return_label, methods=["GET"]),
-        Route("/o/{token}/invoice", invoice_page, methods=["GET"]),
-        Route("/o/{token}/invoice.pdf", invoice_pdf, methods=["GET"]),
+        _get("/o/{token}", order_page),
+        _get("/o/{token}/status", order_status),
+        _get("/o/{token}/cancel", order_cancel_page),
+        _post("/o/{token}/cancel", order_cancel),
+        _get("/o/{token}/withdraw", withdraw_page),
+        _post("/o/{token}/withdraw", post_withdraw),
+        _get("/o/{token}/claim", claim_page),
+        _post("/o/{token}/claim", post_claim),
+        _get("/o/{token}/returns/{number}/label.pdf", return_label),
+        _get("/o/{token}/invoice", invoice_page),
+        _get("/o/{token}/invoice.pdf", invoice_pdf),
         # The PDF first: the page's path would take its name too.
-        Route("/o/{token}/credit-notes/{number}.pdf", credit_note_pdf, methods=["GET"]),
-        Route("/o/{token}/credit-notes/{number}", credit_note_page, methods=["GET"]),
+        _get("/o/{token}/credit-notes/{number}.pdf", credit_note_pdf),
+        _get("/o/{token}/credit-notes/{number}", credit_note_page),
         # Stylesheets and compiled scripts (static/js/ comes from ts/).
         static,
     ]
@@ -873,257 +848,114 @@ def make_app(
     if settings.environment != Environment.PROD:
         routes.extend(
             [
-                Route("/staff/markets", staff_quote_page, methods=["GET"]),
-                Route("/staff/markets/answers", staff_answers_page, methods=["GET"]),
-                Route("/staff/markets/data", staff_data_page, methods=["GET"]),
-                Route("/staff/markets/sessions", staff_sessions_page, methods=["GET"]),
-                Route(
-                    "/staff/markets/sessions/{session_id}",
-                    staff_session_page,
-                    methods=["GET"],
-                ),
-                Route(
-                    "/staff/markets/duty_lookups", staff_ask_vendor, methods=["POST"]
-                ),
-                Route(
-                    "/staff/markets/shipping_prices",
-                    staff_ask_carrier,
-                    methods=["POST"],
-                ),
-                Route("/staff/refunds", staff_refunds_page, methods=["GET"]),
-                Route("/staff/refunds/{refund_id}", staff_one_refund, methods=["GET"]),
-                Route(
-                    "/staff/refunds/{refund_id}/again",
-                    staff_refund_again,
-                    methods=["POST"],
-                ),
-                Route("/staff/disputes", staff_disputes_page, methods=["GET"]),
-                Route(
-                    "/staff/disputes/{dispute_id}", staff_one_dispute, methods=["GET"]
-                ),
-                Route(
-                    "/staff/disputes/{dispute_id}/evidence",
-                    staff_dispute_evidence,
-                    methods=["POST"],
-                ),
-                Route(
-                    "/staff/disputes/{dispute_id}/accept",
-                    staff_accept_dispute,
-                    methods=["POST"],
-                ),
-                Route(
-                    "/staff/disputes/{dispute_id}/decide",
-                    staff_decide_dispute,
-                    methods=["POST"],
-                ),
-                Route("/staff/returns", staff_returns_page, methods=["GET"]),
-                Route("/staff/returns/{return_id}", staff_one_return, methods=["GET"]),
-                Route(
-                    "/staff/returns/{return_id}", staff_decide_return, methods=["POST"]
-                ),
-                Route("/staff/settlement", staff_settlement_accounts, methods=["GET"]),
-                Route(
-                    "/staff/settlement/{account_id:uuid}",
-                    staff_settlement_account,
-                    methods=["GET"],
-                ),
-                Route(
+                _get("/staff/markets", staff_quote_page),
+                _get("/staff/markets/answers", staff_answers_page),
+                _get("/staff/markets/data", staff_data_page),
+                _get("/staff/markets/sessions", staff_sessions_page),
+                _get("/staff/markets/sessions/{session_id}", staff_session_page),
+                _post("/staff/markets/duty_lookups", staff_ask_vendor),
+                _post("/staff/markets/shipping_prices", staff_ask_carrier),
+                _get("/staff/refunds", staff_refunds_page),
+                _get("/staff/refunds/{refund_id}", staff_one_refund),
+                _post("/staff/refunds/{refund_id}/again", staff_refund_again),
+                _get("/staff/disputes", staff_disputes_page),
+                _get("/staff/disputes/{dispute_id}", staff_one_dispute),
+                _post("/staff/disputes/{dispute_id}/evidence", staff_dispute_evidence),
+                _post("/staff/disputes/{dispute_id}/accept", staff_accept_dispute),
+                _post("/staff/disputes/{dispute_id}/decide", staff_decide_dispute),
+                _get("/staff/returns", staff_returns_page),
+                _get("/staff/returns/{return_id}", staff_one_return),
+                _post("/staff/returns/{return_id}", staff_decide_return),
+                _get("/staff/settlement", staff_settlement_accounts),
+                _get("/staff/settlement/{account_id:uuid}", staff_settlement_account),
+                _post(
                     "/staff/settlement/{account_id:uuid}/exceptions/{exception_id:uuid}",
                     staff_settlement_resolve,
-                    methods=["POST"],
                 ),
-                Route(
+                _post(
                     "/staff/settlement/{account_id:uuid}/payouts/{payout_id:uuid}/note",
                     staff_settlement_payout_note,
-                    methods=["POST"],
                 ),
-                Route("/staff/merchants", staff_merchants_page, methods=["GET"]),
-                Route(
-                    "/staff/merchants/{merchant_id}",
-                    staff_one_merchant,
-                    methods=["GET"],
+                _get("/staff/merchants", staff_merchants_page),
+                _get("/staff/merchants/{merchant_id}", staff_one_merchant),
+                _post("/staff/merchants/{merchant_id}", staff_settle_merchant),
+                _get("/staff/classifications", staff_classifications_page),
+                _post("/staff/classifications", staff_classify),
+                _get("/staff/products", staff_products_page),
+                _post("/staff/products/compare", staff_compare_shop),
+                _get("/staff/products/{product_id}", staff_one_product),
+                _post("/staff/products/{product_id}/classify", staff_classify_product),
+                _post("/staff/products/{product_id}/category", staff_choose_category),
+                _post("/staff/products/{product_id}/ask", staff_ask_prices),
+                _get("/staff/shipments", staff_shipments_page),
+                _get("/staff/shipments/{shipment_id}", staff_one_shipment),
+                _get(
+                    "/staff/shipments/{shipment_id}/correct", staff_preview_correction
                 ),
-                Route(
-                    "/staff/merchants/{merchant_id}",
-                    staff_settle_merchant,
-                    methods=["POST"],
+                _post("/staff/shipments/{shipment_id}/correct", staff_correct_shipment),
+                _post("/staff/shipments/{shipment_id}/cancel", staff_cancel_shipment),
+                _post(
+                    "/staff/shipments/{shipment_id}/refund", staff_refund_undelivered
                 ),
-                Route(
-                    "/staff/classifications",
-                    staff_classifications_page,
-                    methods=["GET"],
+                _post("/staff/shipments/{shipment_id}/book", staff_book_again),
+                _post("/staff/shipments/{shipment_id}/poll", staff_poll_again),
+                _get("/staff/payouts", staff_payout_merchants),
+                _get("/staff/payouts/{merchant_id}", staff_payout_merchant),
+                _post("/staff/payouts/{merchant_id}/terms", staff_payout_terms),
+                _post(
+                    "/staff/payouts/{merchant_id}/destination", staff_payout_destination
                 ),
-                Route("/staff/classifications", staff_classify, methods=["POST"]),
-                Route("/staff/products", staff_products_page, methods=["GET"]),
-                Route("/staff/products/compare", staff_compare_shop, methods=["POST"]),
-                Route(
-                    "/staff/products/{product_id}", staff_one_product, methods=["GET"]
-                ),
-                Route(
-                    "/staff/products/{product_id}/classify",
-                    staff_classify_product,
-                    methods=["POST"],
-                ),
-                Route(
-                    "/staff/products/{product_id}/category",
-                    staff_choose_category,
-                    methods=["POST"],
-                ),
-                Route(
-                    "/staff/products/{product_id}/ask",
-                    staff_ask_prices,
-                    methods=["POST"],
-                ),
-                Route("/staff/shipments", staff_shipments_page, methods=["GET"]),
-                Route(
-                    "/staff/shipments/{shipment_id}",
-                    staff_one_shipment,
-                    methods=["GET"],
-                ),
-                Route(
-                    "/staff/shipments/{shipment_id}/correct",
-                    staff_preview_correction,
-                    methods=["GET"],
-                ),
-                Route(
-                    "/staff/shipments/{shipment_id}/correct",
-                    staff_correct_shipment,
-                    methods=["POST"],
-                ),
-                Route(
-                    "/staff/shipments/{shipment_id}/cancel",
-                    staff_cancel_shipment,
-                    methods=["POST"],
-                ),
-                Route(
-                    "/staff/shipments/{shipment_id}/refund",
-                    staff_refund_undelivered,
-                    methods=["POST"],
-                ),
-                Route(
-                    "/staff/shipments/{shipment_id}/book",
-                    staff_book_again,
-                    methods=["POST"],
-                ),
-                Route(
-                    "/staff/shipments/{shipment_id}/poll",
-                    staff_poll_again,
-                    methods=["POST"],
-                ),
-                Route("/staff/payouts", staff_payout_merchants, methods=["GET"]),
-                Route(
-                    "/staff/payouts/{merchant_id}",
-                    staff_payout_merchant,
-                    methods=["GET"],
-                ),
-                Route(
-                    "/staff/payouts/{merchant_id}/terms",
-                    staff_payout_terms,
-                    methods=["POST"],
-                ),
-                Route(
-                    "/staff/payouts/{merchant_id}/destination",
-                    staff_payout_destination,
-                    methods=["POST"],
-                ),
-                Route("/staff/payout/{payout_id}", staff_one_payout, methods=["GET"]),
-                Route(
-                    "/staff/payout/{payout_id}/approve",
-                    staff_payout_approve,
-                    methods=["POST"],
-                ),
-                Route(
-                    "/staff/payout/{payout_id}/refuse",
-                    staff_payout_refuse,
-                    methods=["POST"],
-                ),
-                Route(
-                    "/staff/payout/{payout_id}/look-again",
-                    staff_payout_look_again,
-                    methods=["POST"],
-                ),
-                Route(
-                    "/staff/payout/{payout_id}/give-up",
-                    staff_payout_give_up,
-                    methods=["POST"],
-                ),
-                Route(
+                _get("/staff/payout/{payout_id}", staff_one_payout),
+                _post("/staff/payout/{payout_id}/approve", staff_payout_approve),
+                _post("/staff/payout/{payout_id}/refuse", staff_payout_refuse),
+                _post("/staff/payout/{payout_id}/look-again", staff_payout_look_again),
+                _post("/staff/payout/{payout_id}/give-up", staff_payout_give_up),
+                _post(
                     "/staff/payout/{payout_id}/look-for-money",
                     staff_payout_look_for_money,
-                    methods=["POST"],
                 ),
-                Route(
+                _post(
                     "/staff/payout/{payout_id}/look-for-conversion",
                     staff_payout_look_for_conversion,
-                    methods=["POST"],
                 ),
-                Route(
+                _post(
                     "/staff/payout/{payout_id}/give-up-conversion",
                     staff_payout_give_up_conversion,
-                    methods=["POST"],
                 ),
-                Route("/staff/bank", staff_bank_accounts, methods=["GET"]),
-                Route(
-                    "/staff/bank/{account_id:uuid}", staff_bank_account, methods=["GET"]
-                ),
-                Route(
+                _get("/staff/bank", staff_bank_accounts),
+                _get("/staff/bank/{account_id:uuid}", staff_bank_account),
+                _post(
                     "/staff/bank/{account_id:uuid}/entries/{entry_id:uuid}/link",
                     staff_bank_link,
-                    methods=["POST"],
                 ),
-                Route(
+                _post(
                     "/staff/bank/{account_id:uuid}/entries/{entry_id:uuid}/note",
                     staff_bank_note,
-                    methods=["POST"],
                 ),
-                Route(
-                    "/staff/carrier-invoices",
-                    staff_carrier_invoices_page,
-                    methods=["GET"],
-                ),
-                Route(
-                    "/staff/carrier-invoices",
-                    staff_upload_carrier_invoices,
-                    methods=["POST"],
-                ),
-                Route(
+                _get("/staff/carrier-invoices", staff_carrier_invoices_page),
+                _post("/staff/carrier-invoices", staff_upload_carrier_invoices),
+                _get(
                     "/staff/carrier-invoices/{invoice_id:uuid}",
                     staff_one_carrier_invoice,
-                    methods=["GET"],
                 ),
-                Route(
+                _post(
                     "/staff/carrier-invoices/{invoice_id:uuid}/lines/{line_id:uuid}/link",
                     staff_link_carrier_line,
-                    methods=["POST"],
                 ),
-                Route(
+                _post(
                     "/staff/carrier-invoices/{invoice_id:uuid}/lines/{line_id:uuid}/take",
                     staff_take_carrier_line,
-                    methods=["POST"],
                 ),
-                Route(
-                    "/staff/carrier-differences",
-                    staff_carrier_differences,
-                    methods=["GET"],
-                ),
-                Route(
-                    "/staff/carrier-differences/small",
-                    staff_take_small_differences,
-                    methods=["POST"],
-                ),
-                Route(
+                _get("/staff/carrier-differences", staff_carrier_differences),
+                _post("/staff/carrier-differences/small", staff_take_small_differences),
+                _get(
                     "/staff/carrier-differences/{case_id:uuid}",
                     staff_carrier_difference,
-                    methods=["GET"],
                 ),
-                Route(
-                    "/staff/carrier-differences/{case_id:uuid}",
-                    staff_decide_difference,
-                    methods=["POST"],
+                _post(
+                    "/staff/carrier-differences/{case_id:uuid}", staff_decide_difference
                 ),
-                Route(
-                    "/staff/carrier-unbilled", staff_carrier_unbilled, methods=["GET"]
-                ),
+                _get("/staff/carrier-unbilled", staff_carrier_unbilled),
             ]
         )
     if fakes is not None:
@@ -1169,24 +1001,16 @@ def make_app(
 
         routes.extend(
             [
-                Route("/_fake/", sandbox_page, methods=["GET"]),
-                Route(
-                    "/_fake/sandbox/settlement", sandbox_settlement, methods=["POST"]
-                ),
-                Route("/_fake/sandbox/refund", sandbox_refund, methods=["POST"]),
-                Route("/_fake/sandbox/dispute", sandbox_dispute, methods=["POST"]),
-                Route(
-                    "/_fake/sandbox/dispute-end", sandbox_dispute_end, methods=["POST"]
-                ),
-                Route("/_fake/sandbox/transfer", sandbox_transfer, methods=["POST"]),
-                Route("/_fake/sandbox/top-up", sandbox_top_up, methods=["POST"]),
-                Route("/_fake/sandbox/settle", sandbox_settle, methods=["POST"]),
-                Route("/_fake/sandbox/bank-book", sandbox_bank_book, methods=["POST"]),
-                Route(
-                    "/_fake/sandbox/carrier-invoice",
-                    sandbox_carrier_invoice,
-                    methods=["POST"],
-                ),
+                _get("/_fake/", sandbox_page),
+                _post("/_fake/sandbox/settlement", sandbox_settlement),
+                _post("/_fake/sandbox/refund", sandbox_refund),
+                _post("/_fake/sandbox/dispute", sandbox_dispute),
+                _post("/_fake/sandbox/dispute-end", sandbox_dispute_end),
+                _post("/_fake/sandbox/transfer", sandbox_transfer),
+                _post("/_fake/sandbox/top-up", sandbox_top_up),
+                _post("/_fake/sandbox/settle", sandbox_settle),
+                _post("/_fake/sandbox/bank-book", sandbox_bank_book),
+                _post("/_fake/sandbox/carrier-invoice", sandbox_carrier_invoice),
             ]
         )
         routes.extend(fakes.app.routes)

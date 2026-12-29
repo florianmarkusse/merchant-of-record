@@ -10,9 +10,9 @@ from datetime import UTC, datetime
 import httpx2
 import postgresql_kit.connection
 
-from mor.config import Environment, Settings
+from mor.config import Environment
 from mor.web.main import make_app
-from tests.helpers import KEYS, NO_HTTP, wire
+from tests.helpers import NO_HTTP, settings_at, wire
 
 
 NOW = datetime(2026, 11, 25, 9, 0, tzinfo=UTC)
@@ -49,14 +49,7 @@ def test_our_pages_carry_the_policy_with_the_fake_psps_origin(
 def test_prod_allows_no_fake_psp(database_url: str, rng: random.Random) -> None:
     async def body() -> None:
         app = make_app(
-            Settings(
-                environment=Environment.PROD,
-                database_url=database_url,
-                self_url="http://mor",
-                fake_psp_origin="http://psp.mor",
-                storefront_origin="http://{slug}.shops.mor",
-                secret_keys=KEYS,
-            ),
+            settings_at(database_url, Environment.PROD),
             None,
             lambda: NOW,
             lambda: rng,

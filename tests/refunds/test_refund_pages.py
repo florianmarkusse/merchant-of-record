@@ -22,6 +22,7 @@ from tests.payments.support import (
     attempts_of,
     drain,
     merchant_auth,
+    order_url,
     pay_after_a_decline,
     pay_on_page,
     release,
@@ -62,12 +63,6 @@ async def _ask(
     return await setup.wired.control.post(
         REFUNDS, json=body, headers={**auth, "idempotency-key": key}
     )
-
-
-async def _order_url(setup: Setup) -> str:
-    async with await connect(setup.url) as conn:
-        token = await one_value(conn, "SELECT buyer_token FROM order_", {}, str)
-    return f"http://mor/o/{token}"
 
 
 # --- the merchant's API -----------------------------------------------------------
@@ -228,26 +223,26 @@ def test_the_buyer_reads_where_the_refund_stands_and_its_credit_note(
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
-        order_url = await _order_url(setup)
+        url = await order_url(setup)
         api = setup.wired.control
-        assert "Your refund" not in words((await api.get(order_url)).text)
+        assert "Your refund" not in words((await api.get(url)).text)
         made = await made_refund(setup, order_id, 1)
-        asked = words((await api.get(order_url)).text)
+        asked = words((await api.get(url)).text)
         assert "We are refunding" in asked and "1 × Linen shirt" in asked
         assert "View credit note" not in asked
         await drain(setup, rounds=3)
         (waiting,) = await tries_seen(setup)
         assert waiting.state == RefundState.PENDING
-        assert "We are refunding" in words((await api.get(order_url)).text)
+        assert "We are refunding" in words((await api.get(url)).text)
         await end_at_the_psp(setup, waiting, "succeeded")
         await drain(setup)
-        paid = words((await api.get(order_url)).text)
+        paid = words((await api.get(url)).text)
         assert "We refunded" in paid and "View credit note CN-2043-000001" in paid
         await end_at_the_psp(setup, waiting, "failed")
         await drain(setup)
-        assert "taking longer than usual" in words((await api.get(order_url)).text)
+        assert "taking longer than usual" in words((await api.get(url)).text)
 
-        note_url = f"{order_url}/credit-notes/CN-2043-000001"
+        note_url = f"{url}/credit-notes/CN-2043-000001"
         page = await api.get(note_url)
         assert page.status_code == 200
         assert page.headers["referrer-policy"] == "no-referrer"
@@ -267,8 +262,8 @@ def test_the_buyer_reads_where_the_refund_stands_and_its_credit_note(
         assert 'filename="CN-2043-000001.pdf"' in pdf.headers["content-disposition"]
 
         for elsewhere in (
-            f"{order_url}/credit-notes/CN-2043-000002",
-            f"{order_url}/credit-notes/CN-2043-000002.pdf",
+            f"{url}/credit-notes/CN-2043-000002",
+            f"{url}/credit-notes/CN-2043-000002.pdf",
             "http://mor/o/no-such/credit-notes/CN-2043-000001",
         ):
             missing = await api.get(elsewhere)

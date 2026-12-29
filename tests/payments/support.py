@@ -48,6 +48,7 @@ from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import drain_once, find_candidates, run_one
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.orders.store import order_by_session
 from mor.payments.attempts import Attempt, session_attempts
 from mor.payments.transitions import AttemptState
 from mor.provider_accounts import ProviderAccountKind
@@ -302,6 +303,14 @@ async def pay_on_page(setup: Setup, method: str = "card") -> httpx2.Response:
         data={"option": setup.option, "method": method},
         headers={"origin": "http://mor"},
     )
+
+
+async def order_url(setup: Setup) -> str:
+    """The buyer's page of the session's order."""
+    async with await connect(setup.url) as conn:
+        order = await order_by_session(conn, setup.session_id)
+    assert order is not None
+    return f"http://mor/o/{order.buyer_token}"
 
 
 async def drain(setup: Setup, rounds: int = 20, *, may_fail: bool = False) -> None:

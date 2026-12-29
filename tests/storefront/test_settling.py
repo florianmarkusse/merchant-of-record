@@ -11,7 +11,7 @@ from postgresql_kit.connection import transaction
 
 import mor.web.main
 from mor.catalog.store import products_of
-from mor.config import Environment, Settings
+from mor.config import Environment
 from mor.db.connect import Connection, connect
 from mor.ids import CountryCode, MerchantId, ShopDomain, StorefrontSlug
 from mor.merchants.records import KybState, Merchant
@@ -29,7 +29,7 @@ from mor.storefront.records import Storefront, StorefrontState
 from mor.storefront.store import shop_came
 from tests.flow.catalog_actions import STAFF
 from tests.flow.entering_actions import MERCHANT
-from tests.helpers import KEYS, count_rows, empty_tables
+from tests.helpers import count_rows, empty_tables, settings_at
 from tests.races import new_race, run_race, second_stops_at, second_waits
 from tests.shops.catalog import goods
 from tests.shops.pages import enter, fetch, send
@@ -188,14 +188,7 @@ def test_in_prod_the_page_says_that_no_storefront_goes_live_yet(
         merchant_id = await open_shop(shops)
         await _set_kyb(shops, merchant_id, KybState.APPROVED)
         prod = mor.web.main.make_app(
-            Settings(
-                environment=Environment.PROD,
-                database_url=shops.url,
-                self_url="http://mor",
-                fake_psp_origin="http://psp.mor",
-                storefront_origin="http://{slug}.shops.mor",
-                secret_keys=KEYS,
-            ),
+            settings_at(shops.url, Environment.PROD),
             None,
             lambda: shops.clock[0],
             lambda: shops.rng,

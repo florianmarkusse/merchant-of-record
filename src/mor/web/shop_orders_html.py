@@ -32,6 +32,7 @@ from mor.web.shop_html import (
     View,
     base_in,
     framed,
+    one_button,
 )
 from mor.web.staff_layout import grid, money_text
 
@@ -168,16 +169,10 @@ def _order_row(view: View, order: StorefrontOrder) -> Html:
         )
     cancel: Child = None
     if _may_cancel(standing):
-        cancel = form(
-            {"method": "post", "action": f"{base}/cancel"},
-            button(
-                {
-                    "type": "submit",
-                    "class": "quiet",
-                    "aria-label": f"Cancel order {number} and refund its buyer",
-                },
-                "Cancel and refund",
-            ),
+        cancel = one_button(
+            f"{base}/cancel",
+            "Cancel and refund",
+            f"Cancel order {number} and refund its buyer",
         )
     refunded = (
         standing.confirmation not in (None, ConfirmationState.CONFIRMED)
@@ -221,20 +216,11 @@ def _held_back(view: View) -> Html | None:
                     else td({"class": "num"}, str(there_are)),
                     td(
                         {},
-                        form(
-                            {
-                                "method": "post",
-                                "action": f"{base_in(view)}/orders/sell-again",
-                            },
+                        one_button(
+                            f"{base_in(view)}/orders/sell-again",
+                            "I have it: sell it again",
+                            f"I have {name}: sell it again",
                             hidden("variant", str(variant.id)),
-                            button(
-                                {
-                                    "type": "submit",
-                                    "class": "quiet",
-                                    "aria-label": f"I have {name}: sell it again",
-                                },
-                                "I have it: sell it again",
-                            ),
                         ),
                     ),
                 )

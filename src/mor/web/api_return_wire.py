@@ -23,7 +23,7 @@ from mor.returns.review import ReturnParcel, ReturnSeen
 from mor.shipments.records import BookingState, TrackingStatus
 
 
-class ReturnLineOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+class UnitsOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     line: int  # of the order's lines, 0 first
     quantity: int
 
@@ -48,7 +48,7 @@ class ReturnOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only
     reason: ReturnReason
     explanation: str  # the buyer's words; empty where a withdrawal has none
     state: ReturnState
-    lines: list[ReturnLineOut]
+    lines: list[UnitsOut]
     goes_back: bool  # by the merchant's setting; else the buyer keeps the goods
     requested_at: str
     answer_by: str | None  # while `requested`: from then on, we decide it
@@ -84,9 +84,9 @@ def _parcel_shown(parcel: ReturnParcel) -> ReturnParcelOut:
 
 
 def return_shown(seen: ReturnSeen) -> ReturnOut:
-    lines: list[ReturnLineOut] = []
+    lines: list[UnitsOut] = []
     for units in seen.units:
-        lines.append(ReturnLineOut(units.line, units.quantity))
+        lines.append(UnitsOut(units.line, units.quantity))
     answer_by: str | None = None
     if seen.state == ReturnState.REQUESTED:
         assert seen.answer_due_at is not None, seen.id  # only a claim is `requested`

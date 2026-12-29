@@ -181,11 +181,9 @@ def _page_routes() -> set[str]:
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
             continue
-        if node.func.id != "Route":
-            continue
-        for keyword in node.keywords:
-            if keyword.arg == "methods" and ast.literal_eval(keyword.value) == ["GET"]:
-                found.add(str(ast.literal_eval(node.args[0])))
+        # `_get` of the table: the helper itself has a name for its path.
+        if node.func.id == "_get":
+            found.add(str(ast.literal_eval(node.args[0])))
     assert NOT_PAGES <= found, "NOT_PAGES names a route that is gone"
     return found - NOT_PAGES
 

@@ -43,7 +43,7 @@ from mor.web.shop_html import Said
 from mor.web.shop_layout import not_found
 from mor.web.shop_orders_html import MOST_ORDERS, orders_page
 from mor.web.shop_pages import lead_to, read_entering, view_of
-from mor.web.shop_session import actor_of, visitor_of
+from mor.web.shop_session import visitor_of
 
 
 class AnswerForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -128,15 +128,16 @@ async def post_answer(
             return entering
         if order_id is None:
             return not_found()
-        actor = actor_of(entering.visitor.opened)
         match entering.sent.answer:
             case "confirm":
                 done = Said.CONFIRMED
-                ended = await confirm(conn, entering.entry, order_id, actor, now, rng)
+                ended = await confirm(
+                    conn, entering.entry, order_id, entering.actor, now, rng
+                )
             case "out_of_stock":
                 done = Said.OUT_OF_STOCK
                 ended = await say_out_of_stock(
-                    conn, entering.entry, order_id, actor, now, rng
+                    conn, entering.entry, order_id, entering.actor, now, rng
                 )
     match ended:
         case Decided():
@@ -178,7 +179,7 @@ async def post_cancel(
             or await read_order(conn, visitor.seller.id, order_id) is None
         ):
             return not_found()
-        ended = await cancel_order(conn, order_id, actor_of(visitor.opened), now, rng)
+        ended = await cancel_order(conn, order_id, entering.actor, now, rng)
     match ended:
         case OnItsWay():
             return lead_to(visitor, "orders", Said.TOO_LATE_TO_CANCEL)
@@ -208,7 +209,6 @@ async def post_sell_again(
             {"variant": variant_id, "merchant": entering.entry.merchant_id},
         )
         if known:
-            actor = actor_of(entering.visitor.opened)
-            await sell_again(conn, variant_id, actor, now)
+            await sell_again(conn, variant_id, entering.actor, now)
     said = Said.SOLD_AGAIN if known else Said.VARIANT_GONE
     return lead_to(entering.visitor, "orders", said)

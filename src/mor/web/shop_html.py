@@ -780,6 +780,16 @@ def defaults_page(view: View) -> Response:
 # --- the boxes -----------------------------------------------------------------------
 
 
+def one_button(action: str, words: str, spoken: str, *held: Child) -> Html:
+    """A form that is one quiet button. `spoken` says what it does to those who
+    do not see what it stands beside."""
+    return form(
+        {"method": "post", "action": action},
+        held,
+        button({"type": "submit", "class": "quiet", "aria-label": spoken}, words),
+    )
+
+
 def _box_rows(view: View, boxes: tuple[Box, ...]) -> list[Child]:
     rows: list[Child] = []
     for box in boxes:
@@ -792,17 +802,11 @@ def _box_rows(view: View, boxes: tuple[Box, ...]) -> list[Child]:
                 td({"class": "num"}, box.max_goods_g),
                 td(
                     {},
-                    form(
-                        {"method": "post", "action": f"{base_in(view)}/boxes/remove"},
+                    one_button(
+                        f"{base_in(view)}/boxes/remove",
+                        "Remove",
+                        f"Remove {box.name}",
                         hidden("name", box.name),
-                        button(
-                            {
-                                "type": "submit",
-                                "class": "quiet",
-                                "aria-label": f"Remove {box.name}",
-                            },
-                            "Remove",
-                        ),
                     ),
                 ),
             )

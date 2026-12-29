@@ -14,7 +14,6 @@ from postgresql_kit.connection import transaction
 from postgresql_kit.rows import has_row
 
 from mor.audit import Actor, ActorKind
-from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId
 from mor.messaging.facts import ProbeStartedV1
@@ -22,7 +21,7 @@ from mor.messaging.store import append_fact
 from mor.messaging.worker import drain_once, run_worker
 from mor.probe.flow import probe_state, start_probe
 from mor.probe.records import ProbeState
-from tests.helpers import ENV, KEYS, NO_HTTP
+from tests.helpers import ENV, KEYS, NO_HTTP, settings_at
 
 
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
@@ -111,14 +110,7 @@ def test_a_running_worker_wakes_for_a_new_probe_without_its_fallback_poll(
         worker = tasks["spawn"](
             "worker",
             run_worker(
-                Settings(
-                    environment=ENV,
-                    database_url=database_url,
-                    self_url="http://mor",
-                    fake_psp_origin="http://psp.mor",
-                    storefront_origin="http://{slug}.shops.mor",
-                    secret_keys=KEYS,
-                ),
+                settings_at(database_url),
                 timedelta(days=1),
             ),
         )

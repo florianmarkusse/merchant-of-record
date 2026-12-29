@@ -17,7 +17,6 @@ from html_builder import (
     form,
     h1,
     h2,
-    head,
     header,
     hidden,
     html,
@@ -39,7 +38,6 @@ from html_builder import (
     tbody,
     td,
     th,
-    title,
     tr,
     ul,
 )
@@ -63,7 +61,8 @@ from mor.storefront.records import MOST_OF_ONE, Cart, CartItem, Storefront
 from mor.storefront.selling import Gone, LineRefusal, NotSellable, TooFew, line_name
 from mor.storefront.showing import NoTotal, ShownCart, ShownProduct, ShownVariant
 from mor.web.brand_css import brand_css_path
-from mor.web.staff_layout import money_text, static_url
+from mor.web.buyer_layout import buyer_head, stylesheet
+from mor.web.staff_layout import money_text
 
 
 LANGUAGE = "en"  # the first part of each path; the only one so far
@@ -118,29 +117,13 @@ def _document(page_title: str, brand: ShopBrand, again: bool, *content: Child) -
     return document(
         html(
             {"lang": LANGUAGE},
-            head(
-                {},
-                meta({"charset": "utf-8"}),
-                meta(
-                    {
-                        "name": "viewport",
-                        "content": "width=device-width, initial-scale=1",
-                    }
-                ),
-                meta({"name": "robots", "content": "noindex"}),
+            buyer_head(
+                page_title,
                 # A preview's address is private, and no other site is told it. Not
                 # `no-referrer`: a form would then name no origin (buyer_html.py).
                 meta({"name": "referrer", "content": "same-origin"}),
                 refresh,
-                title({}, page_title),
-                link(
-                    {
-                        "rel": "icon",
-                        "href": static_url("checkout.svg"),
-                        "type": "image/svg+xml",
-                    }
-                ),
-                link({"rel": "stylesheet", "href": static_url("css/storefront.css")}),
+                stylesheet("css/storefront.css"),
                 own_color,
             ),
             body({}, content),

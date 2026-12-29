@@ -81,7 +81,7 @@ from mor.shipments.records import (
 )
 from mor.web.api_dispute_wire import DisputeOut, dispute_shown
 from mor.web.api_money_wire import MoneyOut, money_out
-from mor.web.api_return_wire import ReturnOut, return_shown
+from mor.web.api_return_wire import ReturnOut, UnitsOut, return_shown
 
 
 # --- what comes in -----------------------------------------------------------------
@@ -853,11 +853,6 @@ class ConfirmationOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     confirm_by: str  # refunded then, if it still waits
 
 
-class RefundLineOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    line: int  # of the order's lines, 0 first
-    quantity: int
-
-
 class RefundOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     """Money owed back to the buyer (docs/design-refunds.md §9)."""
 
@@ -867,7 +862,7 @@ class RefundOut(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only
     reason: RefundReason
     state: RefundState
     amount: MoneyOut  # what the buyer gets
-    lines: list[RefundLineOut]
+    lines: list[UnitsOut]
     credit_note_number: str | None  # once issued, moments after the request
     requested_at: str
 
@@ -953,9 +948,9 @@ def _shipment_out(
 
 
 def _refund_shown(refund: OrderRefund) -> RefundOut:
-    lines: list[RefundLineOut] = []
+    lines: list[UnitsOut] = []
     for units in refund.lines:
-        lines.append(RefundLineOut(units.line, units.quantity))
+        lines.append(UnitsOut(units.line, units.quantity))
     return RefundOut(
         id=refund_public_id(refund.id),
         object="refund",

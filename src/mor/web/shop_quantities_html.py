@@ -35,6 +35,7 @@ from mor.web.shop_html import (
     base_in,
     field,
     framed,
+    one_button,
 )
 from mor.web.staff_layout import grid
 
@@ -68,10 +69,11 @@ def _quantity_input(label: str | None) -> Html:
 def _take_back(
     view: View, counts: ShopCounts, variant_id: VariantId | None, label: str
 ) -> Html:
-    return form(
-        {"method": "post", "action": f"{base_in(view)}/quantities/remove"},
+    return one_button(
+        f"{base_in(view)}/quantities/remove",
+        "Take back",
+        label,
         _hidden(counts, variant_id),
-        button({"type": "submit", "class": "quiet", "aria-label": label}, "Take back"),
     )
 
 

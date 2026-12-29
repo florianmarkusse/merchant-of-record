@@ -16,28 +16,13 @@ from html_builder import (
     Child,
     Html,
     a,
-    address,
-    body,
     button,
-    document,
-    footer,
     form,
-    h1,
     h2,
-    head,
-    header,
-    html,
     li,
-    link,
-    main,
-    meta,
-    noscript,
     p,
-    script,
     section,
-    span,
     strong,
-    title,
     ul,
 )
 
@@ -59,11 +44,15 @@ from mor.shipments.records import (
     ShipmentMilestone,
     TrackingStatus,
 )
+from mor.web.buyer_layout import (
+    address_block,
+    buyer_page,
+    cart_section,
+    transit_text,
+    waiting_head,
+)
 from mor.web.order_return_html import ReturnsView, returns_section
-from mor.web.staff_layout import amount_text, days_text, money_text, static_url
-
-
-REFRESH_SECONDS = 2
+from mor.web.staff_layout import amount_text, money_text
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -98,26 +87,18 @@ def order_status(invoice_number: str | None) -> str:
     return "preparing" if invoice_number is None else "invoiced"
 
 
-def _days(option: StoredOption) -> str:
-    if option.transit is None:
-        return ""
-    return f", {days_text(option.transit.low, option.transit.high)}"
-
-
 def _address(ship_to: Address) -> Html:
-    shown: list[Child] = []
-    for text in (
-        ship_to.name,
-        ship_to.line1,
-        ship_to.line2,
-        ship_to.city,
-        ship_to.region,
-        ship_to.postcode,
-        ship_to.country,
-    ):
-        if text:
-            shown.append(span({}, text))
-    return address({}, shown)
+    return address_block(
+        [
+            ship_to.name,
+            ship_to.line1,
+            ship_to.line2,
+            ship_to.city,
+            ship_to.region,
+            ship_to.postcode,
+            str(ship_to.country),
+        ]
+    )
 
 
 def _where(status: TrackingStatus, merchant_name: str) -> str:
@@ -391,31 +372,6 @@ def _help(view: OrderView) -> Html:
     )
 
 
-def buyer_head(page_title: str, *extra: Child) -> Html:
-    return head(
-        {},
-        meta({"charset": "utf-8"}),
-        meta({"name": "viewport", "content": "width=device-width, initial-scale=1"}),
-        meta({"name": "robots", "content": "noindex"}),
-        link(
-            {
-                "rel": "icon",
-                "href": static_url("checkout.svg"),
-                "type": "image/svg+xml",
-            }
-        ),
-        title({}, page_title),
-        link({"rel": "stylesheet", "href": static_url("css/buyer.css")}),
-        extra,
-    )
-
-
-def buyer_footer(merchant_name: str) -> Html:
-    return footer(
-        {}, f"Sold and invoiced by {ENTITY.legal_name} on behalf of {merchant_name}."
-    )
-
-
 def _paid_heading(view: OrderView) -> str:
     asked = view.parcel.cancellation
     if asked is not None and asked.state == CancellationState.CANCELLED:
@@ -470,82 +426,64 @@ def render_cancel_page(view: CancelView) -> Html:
                 ),
             )
         ]
-    page = html(
-        {"lang": "en"},
-        buyer_head(f"Cancel your order · {view.merchant_name}"),
-        body(
-            {},
-            header({}, h1({}, view.merchant_name)),
-            main({}, shown, back),
-            buyer_footer(view.merchant_name),
-        ),
+    return buyer_page(
+        f"Cancel your order · {view.merchant_name}", view.merchant_name, shown, back
     )
-    return document(page)
 
 
 def render_order_page(view: OrderView) -> Html:
-    waiting = view.invoice_number is None
-    refresh: Child = None
-    waiting_script: Child = None
-    if waiting:
-        refresh = noscript(
-            {}, meta({"http-equiv": "refresh", "content": str(REFRESH_SECONDS)})
-        )
-        waiting_script = script({"src": static_url("js/waiting.js"), "type": "module"})
-    items: list[Child] = []
-    for line in view.lines:
-        items.append(li({}, f"{line.quantity} × {line.name}"))
+    # Until the invoice is issued, moments after payment.
+    head_extra = waiting_head() if view.invoice_number is None else None
     option = view.option
-    page = html(
-        {"lang": "en"},
-        buyer_head(f"Your order · {view.merchant_name}", refresh, waiting_script),
-        body(
-            {"data-status-url": f"/o/{view.token}/status", "data-status": view.status},
-            header({}, h1({}, view.merchant_name)),
-            main(
+    transit = transit_text(option)
+    if transit:
+        transit = f", {transit}"
+    return buyer_page(
+        f"Your order · {view.merchant_name}",
+        view.merchant_name,
+        section(
+            {"class": "paid"},
+            h2({}, _paid_heading(view)),
+            p(
                 {},
-                section(
-                    {"class": "paid"},
-                    h2({}, _paid_heading(view)),
-                    p(
-                        {},
-                        "Total paid: ",
-                        strong({}, amount_text(option.total_minor, view.currency)),
-                    ),
-                ),
-                _refunds(view),
-                section({"class": "cart"}, h2({}, "Your order"), ul({}, items)),
-                section(
-                    {"class": "delivery"},
-                    h2({}, "Delivery"),
-                    _parcel(view),
-                    p({}, f"{option.service_name}{_days(option)}, to:"),
-                    _address(view.address),
-                ),
-                returns_section(view.token, view.lines, view.returns),
-                _invoice(view),
-                section(
-                    {"class": "next"},
-                    h2({}, "What happens next"),
-                    p({}, _next(view)),
-                    p(
-                        {},
-                        a({"href": f"/o/{view.token}/cancel"}, "Cancel this order"),
-                        ", as long as the carrier does not have your parcel.",
-                    )
-                    if view.parcel.can_cancel
-                    else None,
-                ),
-                _help(view),
-                p(
-                    {},
-                    a(
-                        {"href": view.return_url, "rel": "noreferrer"},
-                        f"Back to {view.merchant_name}",
-                    ),
-                ),
+                "Total paid: ",
+                strong({}, amount_text(option.total_minor, view.currency)),
             ),
-            buyer_footer(view.merchant_name),
         ),
+        _refunds(view),
+        cart_section(view.lines),
+        section(
+            {"class": "delivery"},
+            h2({}, "Delivery"),
+            _parcel(view),
+            p({}, f"{option.service_name}{transit}, to:"),
+            _address(view.address),
+        ),
+        returns_section(view.token, view.lines, view.returns),
+        _invoice(view),
+        section(
+            {"class": "next"},
+            h2({}, "What happens next"),
+            p({}, _next(view)),
+            p(
+                {},
+                a({"href": f"/o/{view.token}/cancel"}, "Cancel this order"),
+                ", as long as the carrier does not have your parcel.",
+            )
+            if view.parcel.can_cancel
+            else None,
+        ),
+        _help(view),
+        p(
+            {},
+            a(
+                {"href": view.return_url, "rel": "noreferrer"},
+                f"Back to {view.merchant_name}",
+            ),
+        ),
+        head_extra=head_extra,
+        body_attrs={
+            "data-status-url": f"/o/{view.token}/status",
+            "data-status": view.status,
+        },
     )
-    return document(page)

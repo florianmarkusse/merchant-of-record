@@ -4,7 +4,7 @@ from the empty address form to the invoice, then the staff pages over what
 they left behind. Every merchant, buyer and address here is made up."""
 
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from urllib.parse import urlencode
@@ -115,6 +115,7 @@ from tests.payments.support import (
     drain,
     drain_all_but_invoices,
     line,
+    order_url,
     pay_after_a_decline,
     pay_on_page,
     quoted_session,
@@ -189,17 +190,21 @@ BOX = "weight=1000&length=200&width=150&height=100"
 class PageState:
     route: str  # as the route table writes it (src/mor/web/main.py)
     state: str
-    said: str  # words only this state shows, so a page in another one fails
     html: str
 
 
 def _state(route: str, state: str, said: str, answer: httpx2.Response) -> PageState:
+    """`said`: words only this state shows, so a page in another one fails."""
     assert answer.headers["content-type"].startswith("text/html"), (route, state)
     assert said in answer.text, f"{route}: not the page in the state {state!r}"
-    return PageState(route=route, state=state, said=said, html=answer.text)
+    return PageState(route=route, state=state, html=answer.text)
 
 
-async def _open(setup: Setup, route: str, state: str, said: str, url: str) -> PageState:
+async def _open(
+    setup: Setup, route: str, state: str, said: str, url: str | None = None
+) -> PageState:
+    """`url`: none where the route is its own address."""
+    url = url or route
     answer = await setup.wired.control.get(f"http://mor{url}")
     assert answer.status_code == 200, (url, answer.status_code)
     return _state(route, state, said, answer)
@@ -230,6 +235,17 @@ async def _new_session(setup: Setup, hs_code: HsCode) -> Setup:
             setup.rng,
         )
     return replace(setup, session_id=session.id, option="")
+
+
+async def _paid_order(setup: Setup, address: Mapping[str, str] = SG_ADDRESS) -> Setup:
+    """The same shop with an order of its own, paid for."""
+    asking = await _new_session(setup, HsCode("610910"))
+    assert (await _send_address(asking, dict(address))).status_code == 303
+    await drain(asking)
+    order_of = replace(asking, option="live:exp")
+    await approve_at_the_psp(order_of)
+    await drain(order_of)
+    return order_of
 
 
 async def _quoted(setup: Setup) -> Setup:
@@ -294,10 +310,7 @@ async def _order_pages(setup: Setup) -> list[PageState]:
     pages: list[PageState] = []
     await approve_at_the_psp(setup)
     await drain_all_but_invoices(setup)
-    async with await connect(setup.url) as conn:
-        order = await order_by_session(conn, setup.session_id)
-    assert order is not None
-    url = f"/o/{order.buyer_token}"
+    url = (await order_url(setup)).removeprefix("http://mor")
     pages.append(
         await _open(setup, "/o/{token}", "no invoice yet", "is being prepared", url)
     )
@@ -325,13 +338,7 @@ async def _money_pages(setup: Setup) -> list[PageState]:
     await book_at_bank(setup, bank)
     await look_again(setup)
     pages.append(
-        await _open(
-            setup,
-            "/staff/settlement",
-            "an account",
-            "Payouts not adding up",
-            "/staff/settlement",
-        )
+        await _open(setup, "/staff/settlement", "an account", "Payouts not adding up")
     )
     pages.append(
         await _open(
@@ -342,14 +349,8 @@ async def _money_pages(setup: Setup) -> list[PageState]:
             f"/staff/settlement/{setup.shop.account.id}?note=resolved",
         )
     )
-    pages.append(
-        await _open(setup, "/staff/bank", "an account", "In suspense", "/staff/bank")
-    )
-    pages.append(
-        await _open(
-            setup, "/staff/payouts", "a merchant", "Payable now", "/staff/payouts"
-        )
-    )
+    pages.append(await _open(setup, "/staff/bank", "an account", "In suspense"))
+    pages.append(await _open(setup, "/staff/payouts", "a merchant", "Payable now"))
     pages.append(
         await _open(
             setup,
@@ -387,13 +388,7 @@ async def _shop_pages(setup: Setup) -> list[PageState]:
             "Tracking number",
             "/staff/shipments?note=done",
         ),
-        await _open(
-            setup,
-            "/staff/markets/sessions",
-            "several sessions",
-            "completed",
-            "/staff/markets/sessions",
-        ),
+        await _open(setup, "/staff/markets/sessions", "several sessions", "completed"),
         await _open(
             setup,
             "/staff/markets/sessions/{session_id}",
@@ -401,9 +396,7 @@ async def _shop_pages(setup: Setup) -> list[PageState]:
             "PSP payment",
             f"/staff/markets/sessions/cs_{setup.session_id.hex}",
         ),
-        await _open(
-            setup, "/_fake/", "a PSP and a bank account", "cut a settlement", "/_fake/"
-        ),
+        await _open(setup, "/_fake/", "a PSP and a bank account", "cut a settlement"),
     ]
 
 
@@ -431,7 +424,6 @@ async def _shipment_dated_ahead(setup: Setup) -> PageState:
         "/staff/shipments",
         "events dated in the future",
         "Some events are dated in the future",
-        "/staff/shipments",
     )
 
 
@@ -533,13 +525,7 @@ async def _events_of_no_shipment(setup: Setup) -> PageState:
             setup.rng,
         )
     await drain(setup)
-    return await _open(
-        setup,
-        "/staff/shipments",
-        "events of no shipment",
-        "NOT-OURS",
-        "/staff/shipments",
-    )
+    return await _open(setup, "/staff/shipments", "events of no shipment", "NOT-OURS")
 
 
 async def _shipment_polled_no_more(setup: Setup) -> PageState:
@@ -551,7 +537,6 @@ async def _shipment_polled_no_more(setup: Setup) -> PageState:
         "/staff/shipments",
         "a parcel without news for long",
         "Poll again</button>",
-        "/staff/shipments",
     )
 
 
@@ -682,7 +667,7 @@ async def _carrier_invoices(setup: Setup) -> list[PageState]:
 async def _unbilled(setup: Setup) -> list[PageState]:
     """Nothing long delivered, then a parcel delivered and not billed yet."""
     route = "/staff/carrier-unbilled"
-    pages = [await _open(setup, route, "none", "None.", route)]
+    pages = [await _open(setup, route, "none", "None.")]
     await approve_at_the_psp(setup)
     await drain(setup)
     shipment = await shipment_of_session(setup)
@@ -710,9 +695,8 @@ async def _quote_pages(setup: Setup) -> list[PageState]:
             "/staff/carrier-invoices",
             "no carrier yet",
             "No carrier accounts yet.",
-            "/staff/carrier-invoices",
         ),
-        await _open(setup, route, "empty", "Choose a country and enter a price", route),
+        await _open(setup, route, "empty", "Choose a country and enter a price"),
         await _open(
             setup,
             route,
@@ -730,13 +714,7 @@ async def _quote_pages(setup: Setup) -> list[PageState]:
         await _open(
             setup, route, "a quote", "= Buyer pays", f"{route}?{ORDER}&{BOX}&go=1"
         ),
-        await _open(
-            setup,
-            "/staff/markets/data",
-            "one load",
-            "in force",
-            "/staff/markets/data",
-        ),
+        await _open(setup, "/staff/markets/data", "one load", "in force"),
     ]
     now = setup.clock[0]
     async with await connect(setup.url) as conn, transaction(conn):
@@ -770,13 +748,7 @@ async def _quote_pages(setup: Setup) -> list[PageState]:
     )
     await drain(asking)
     pages.append(
-        await _open(
-            setup,
-            "/staff/markets/answers",
-            "a carrier's price",
-            'id="prices"',
-            "/staff/markets/answers",
-        )
+        await _open(setup, "/staff/markets/answers", "a carrier's price", 'id="prices"')
     )
     pages.extend(await _unbilled(replace(asking, option="live:exp")))
     pages.append(await _shipment_dated_ahead(setup))
@@ -787,11 +759,7 @@ async def _quote_pages(setup: Setup) -> list[PageState]:
     pages.append(await _shipment_polled_no_more(setup))
     pages.append(
         await _open(
-            setup,
-            "/staff/markets/data",
-            "two loads",
-            "changes against the load before",
-            "/staff/markets/data",
+            setup, "/staff/markets/data", "two loads", "changes against the load before"
         )
     )
     return pages
@@ -819,7 +787,7 @@ async def _refund_pages(setup: Setup) -> list[PageState]:
             f"{url}/credit-notes/CN-{setup.clock[0].year}-000001",
         ),
         await _open(setup, route, "paid", "<th>State</th><td>succeeded</td>", address),
-        await _open(setup, "/_fake/", "a refund", "send back", "/_fake/"),
+        await _open(setup, "/_fake/", "a refund", "send back"),
     ]
     await end_at_the_psp(setup, (await tries_seen(setup))[-1], "failed")
     await drain(setup)
@@ -840,9 +808,7 @@ async def _refund_pages(setup: Setup) -> list[PageState]:
             f"{address}?note=done",
         )
     )
-    pages.append(
-        await _open(setup, "/staff/refunds", "some", "Who bears it", "/staff/refunds")
-    )
+    pages.append(await _open(setup, "/staff/refunds", "some", "Who bears it"))
     return pages
 
 
@@ -850,17 +816,8 @@ async def _dispute_pages(setup: Setup) -> list[PageState]:
     """An order of its own, disputed: to answer, answered and lost, with what its
     merchant says, then decided on."""
     route = "/staff/disputes/{dispute_id}"
-    pages = [
-        await _open(
-            setup, "/staff/disputes", "none", "No disputes yet.", "/staff/disputes"
-        )
-    ]
-    asking = await _new_session(setup, HsCode("610910"))
-    assert (await _send_address(asking, SG_ADDRESS)).status_code == 303
-    await drain(asking)
-    disputed = replace(asking, option="live:exp")
-    await approve_at_the_psp(disputed)
-    await drain(disputed)
+    pages = [await _open(setup, "/staff/disputes", "none", "No disputes yet.")]
+    disputed = await _paid_order(setup)
     paid = (await attempts_of(disputed))[-1].amount.amount_minor
     theirs = await dispute(disputed, paid)
     await drain(disputed)
@@ -876,12 +833,8 @@ async def _dispute_pages(setup: Setup) -> list[PageState]:
             setup, route, "to answer, after a note", "for good", f"{address}?note=done"
         )
     )
-    pages.append(
-        await _open(
-            setup, "/staff/disputes", "one to answer", "answer it", "/staff/disputes"
-        )
-    )
-    pages.append(await _open(setup, "/_fake/", "a dispute", "lost: ", "/_fake/"))
+    pages.append(await _open(setup, "/staff/disputes", "one to answer", "answer it"))
+    pages.append(await _open(setup, "/_fake/", "a dispute", "lost: "))
     sent = await setup.wired.control.post(
         f"http://mor{address}/evidence",
         data={"number": "1", "explanation": "It was delivered.\nThey signed."},
@@ -907,16 +860,8 @@ async def _cancelled_pages(setup: Setup) -> list[PageState]:
     and one asked for too late."""
     pages: list[PageState] = []
     for in_time in (True, False):
-        asking = await _new_session(setup, HsCode("610910"))
-        assert (await _send_address(asking, SG_ADDRESS)).status_code == 303
-        await drain(asking)
-        order_of = replace(asking, option="live:exp")
-        await approve_at_the_psp(order_of)
-        await drain(order_of)
-        async with await connect(setup.url) as conn:
-            order = await order_by_session(conn, order_of.session_id)
-        assert order is not None
-        url = f"/o/{order.buyer_token}"
+        order_of = await _paid_order(setup)
+        url = (await order_url(order_of)).removeprefix("http://mor")
         shipment = await shipment_of_session(order_of)
         staff = f"/staff/shipments/{shipment_public_id(shipment.id)}"
         if in_time:
@@ -984,7 +929,7 @@ async def _product_pages(setup: Setup) -> list[PageState]:
     """No product, then one with a suggestion that lacks a SKU, before and after it is
     classified, and one that is ready."""
     route = "/staff/products"
-    pages = [await _open(setup, route, "none", "No products yet.", route)]
+    pages = [await _open(setup, route, "none", "No products yet.")]
     now = setup.clock[0]
     async with await connect(setup.url) as conn, transaction(conn):
         product = await create_product(
@@ -1004,7 +949,7 @@ async def _product_pages(setup: Setup) -> list[PageState]:
         await set_boxes(conn, entry, (MAILER,), ACTOR, now, setup.rng)
     address = f"{route}/{product_public_id(product.id)}"
     one = f"{route}/{{product_id}}"
-    pages.append(await _open(setup, route, "one to classify", "our HS code", route))
+    pages.append(await _open(setup, route, "one to classify", "our HS code"))
     before = await _open(
         setup,
         one,
@@ -1113,7 +1058,7 @@ async def _storefront_settings_pages(
     pages = [
         await _in_admin(shops, "storefront", "not approved", waits),
         await _in_admin(shops, "share", "not live", "Your storefront is not live"),
-        await _open(setup, listed, "one waits", "waits for our approval", listed),
+        await _open(setup, listed, "one waits", "waits for our approval"),
         await _open(setup, one, "not approved", "Save and approve", address),
     ]
     async with await connect(setup.url) as conn:
@@ -1281,29 +1226,24 @@ async def _synced_shop_pages(setup: Setup) -> list[PageState]:
     for product in ("p-1", "p-2"):
         await put(shops, goods(product, "LIN-S"))
     assert (await open_app(shops)).status_code == 200
-    pages = [await _open(setup, route, "a shop connected", "Not compared yet", route)]
+    pages = [await _open(setup, route, "a shop connected", "Not compared yet")]
     await work(shops)
-    pages.append(await _open(setup, route, "a SKU twice", "SKUs given twice", route))
+    pages.append(await _open(setup, route, "a SKU twice", "SKUs given twice"))
     await set_taxes(shops, included=True)
     await compare_now(shops)
     asks = "the merchant has not said how to read them"
-    pages.append(await _open(setup, route, "prices with tax", asks, route))
+    pages.append(await _open(setup, route, "prices with tax", asks))
     pages.extend(await _admin_pages(setup, shops))
     await uninstall(shops)
     await work(shops)
-    pages.append(await _open(setup, route, "a shop gone", "removed our app", route))
+    pages.append(await _open(setup, route, "a shop gone", "removed our app"))
     return pages
 
 
 async def _undelivered_pages(setup: Setup) -> list[PageState]:
     """An order of its own, whose parcel is lost, refunded, and turns up."""
-    asking = await _new_session(setup, HsCode("610910"))
     buyer = SG_ADDRESS | {addresses.LINE1: "FOUND 1 Example Road"}
-    assert (await _send_address(asking, buyer)).status_code == 303
-    await drain(asking)
-    order_of = replace(asking, option="live:exp")
-    await approve_at_the_psp(order_of)
-    await drain(order_of)
+    order_of = await _paid_order(setup, buyer)
     async with await connect(setup.url) as conn:
         order = await order_by_session(conn, order_of.session_id)
     assert order is not None
@@ -1325,11 +1265,7 @@ async def _undelivered_pages(setup: Setup) -> list[PageState]:
     await told(3)
     pages = [
         await _open(
-            setup,
-            "/staff/shipments",
-            "a lost parcel to refund",
-            "Refund the buyer</a>",
-            "/staff/shipments",
+            setup, "/staff/shipments", "a lost parcel to refund", "Refund the buyer</a>"
         ),
         await _open(
             setup, route, "a lost parcel", "A lost parcel may still turn up", staff
@@ -1374,10 +1310,6 @@ async def _undelivered_pages(setup: Setup) -> list[PageState]:
 async def _return_pages(setup: Setup) -> list[PageState]:
     """An order of its own, delivered: a unit claimed about and refused, both withdrawn
     from, then its label and its close, after which a person may open it again."""
-    asking = await _new_session(setup, HsCode("610910"))
-    assert (await _send_address(asking, SG_ADDRESS)).status_code == 303
-    await drain(asking)
-    order_of = replace(asking, option="live:exp")
     now = setup.clock[0]
     async with await connect(setup.url) as conn, transaction(conn):
         await set_return_settings(
@@ -1388,8 +1320,7 @@ async def _return_pages(setup: Setup) -> list[PageState]:
             now,
             setup.rng,
         )
-    await approve_at_the_psp(order_of)
-    await drain(order_of)
+    order_of = await _paid_order(setup)
     async with await connect(setup.url) as conn:
         order = await order_by_session(conn, order_of.session_id)
     assert order is not None
@@ -1468,9 +1399,7 @@ async def _return_pages(setup: Setup) -> list[PageState]:
     closed = await newest()
     pages.append(await _open(setup, staff, "closed", "Open it again", closed))
     pages.append(
-        await _open(
-            setup, "/staff/returns", "some", "with the buyer, booking", "/staff/returns"
-        )
+        await _open(setup, "/staff/returns", "some", "with the buyer, booking")
     )
     return pages
 
@@ -1566,7 +1495,7 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
     pages.append(await _open(setup, route, "waits", "Approve 3,000,000 VND", url))
     listed = "to be approved"
     menu = "/staff/payouts"
-    pages.append(await _open(setup, menu, "one waits", listed, menu))
+    pages.append(await _open(setup, menu, "one waits", listed))
     same_site = {"origin": "http://mor"}
     approved = await control.post(
         f"http://mor{url}/approve", data={"destination": "1"}, headers=same_site
@@ -1599,7 +1528,7 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
         history = await payout_history(conn, payout_id)
     assert history is not None
     setup.clock[0] += timedelta(days=4)
-    pages.append(await _open(setup, menu, "one late", "Late</h2>", menu))
+    pages.append(await _open(setup, menu, "one late", "Late</h2>"))
     given_up = await control.post(
         f"http://mor{url}/give-up",
         data={"transfer": str(history.instructions[0].id)},
@@ -1607,7 +1536,7 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
     )
     assert given_up.status_code == 303, given_up.text
     pages.append(await _open(setup, route, "failed", "never sent, a person", url))
-    pages.append(await _open(setup, menu, "one failed", "sent back</h2>", menu))
+    pages.append(await _open(setup, menu, "one failed", "sent back</h2>"))
     runs_page = "/staff/payouts/{merchant_id}"
     runs = f"/staff/payouts/{merchant_public_id(merchant_id)}"
     not_there = "what did not arrive"
@@ -1633,7 +1562,7 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
     pages.append(await _open(setup, route, "at the bank", "transfer 1 left", url))
     again = "Ask the rail again"
     pages.append(await _open(setup, route, "look again", again, url))
-    pages.append(await _open(setup, menu, "a charge", "Unexplained", menu))
+    pages.append(await _open(setup, menu, "a charge", "Unexplained"))
     at_bank = f"/staff/bank/{bank.id}"
     matched = "transfer 1 of a merchant"
     pages.append(
@@ -1646,15 +1575,9 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
 
 async def page_states(setup: Setup) -> list[PageState]:
     pages = [
-        await _open(
-            setup, "/staff/refunds", "none", "No refunds yet", "/staff/refunds"
-        ),
-        await _open(
-            setup, "/staff/returns", "none", "No returns yet", "/staff/returns"
-        ),
-        await _open(
-            setup, "/staff/payouts", "none", "We owe no merchant", "/staff/payouts"
-        ),
+        await _open(setup, "/staff/refunds", "none", "No refunds yet"),
+        await _open(setup, "/staff/returns", "none", "No returns yet"),
+        await _open(setup, "/staff/payouts", "none", "We owe no merchant"),
         await _open(
             setup,
             "/staff/payouts/{merchant_id}",

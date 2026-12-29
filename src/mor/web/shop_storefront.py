@@ -38,9 +38,8 @@ from mor.storefront.settings import (
 from mor.storefront.store import storefront_of
 from mor.web.api_wire import Email
 from mor.web.shop_html import NAME_MAX, Said
-from mor.web.shop_layout import refused_form
-from mor.web.shop_pages import UNREADABLE, lead_to, read_entering, view_of
-from mor.web.shop_session import actor_of, visitor_of
+from mor.web.shop_pages import lead_to, read_entering, view_of
+from mor.web.shop_session import visitor_of
 from mor.web.shop_storefront_html import Stand, share_page, storefront_page
 
 
@@ -112,7 +111,7 @@ async def post_state(
         entering = await read_entering(conn, request, StateForm, settings, now)
         if isinstance(entering, Response):
             return entering
-        entry, actor = entering.entry, actor_of(entering.visitor.opened)
+        entry, actor = entering.entry, entering.actor
         moved: Moved | NotMoved
         match entering.sent.move:
             case "go_live":
@@ -138,9 +137,8 @@ async def post_name(
         entering = await read_entering(conn, request, NameForm, settings, now)
         if isinstance(entering, Response):
             return entering
-        actor = actor_of(entering.visitor.opened)
         name = entering.sent.name.strip()
-        named = await set_name(conn, entering.entry, name, actor, now)
+        named = await set_name(conn, entering.entry, name, entering.actor, now)
     match named:
         case NameSet():
             return lead_to(entering.visitor, "storefront", Said.SAVED)
@@ -158,9 +156,8 @@ async def post_email(
         entering = await read_entering(conn, request, EmailForm, settings, now)
         if isinstance(entering, Response):
             return entering
-        actor = actor_of(entering.visitor.opened)
         await set_support_email(
-            conn, entering.entry.merchant_id, entering.sent.email, actor, now
+            conn, entering.entry.merchant_id, entering.sent.email, entering.actor, now
         )
     return lead_to(entering.visitor, "storefront", Said.SAVED)
 
@@ -176,9 +173,5 @@ async def post_marketplace(
         if isinstance(entering, Response):
             return entering
         listed = entering.sent.listed is not None
-        moved = await list_on_marketplace(conn, entering.entry, listed=listed)
-    match moved:
-        case Moved():
-            return lead_to(entering.visitor, "storefront", Said.SAVED)
-        case NotMoved():  # impossible: a merchant with a shop has a storefront
-            return refused_form(UNREADABLE)
+        await list_on_marketplace(conn, entering.entry, listed=listed)
+    return lead_to(entering.visitor, "storefront", Said.SAVED)

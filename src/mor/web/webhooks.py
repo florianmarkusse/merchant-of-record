@@ -28,7 +28,6 @@ from mor.ids import (
     CarrierAccountId,
     PspAccountId,
     RailAccountId,
-    ShopAppId,
     ShopDeliveryId,
     ShopTopic,
 )
@@ -39,6 +38,7 @@ from mor.rails.port import RailStatusMode
 from mor.sealed import SecretKeys
 from mor.shops.apps import find_app
 from mor.shops.port import parse_shop_domain
+from mor.web.shop_session import parse_app_id
 
 
 async def psp_webhook(
@@ -150,9 +150,8 @@ async def shop_webhook(
     """A shop platform's webhook (docs/design-storefront.md §5): verify, store raw,
     200. One address for all the shops of our app there; a header names the shop. What
     one says of a shop's customer is not kept, as we hold nothing of them (§9)."""
-    try:
-        app_id = ShopAppId(uuid.UUID(request.path_params["app_id"]))
-    except ValueError:
+    app_id = parse_app_id(request)
+    if app_id is None:
         return Response(status_code=404)
     body = await request.body()
     async with (

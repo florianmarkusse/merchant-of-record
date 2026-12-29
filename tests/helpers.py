@@ -252,6 +252,18 @@ async def never_answer() -> None:
 VENDOR_TIMEOUT = timedelta(minutes=30)
 
 
+def settings_at(url: str, environment: Environment = ENV) -> Settings:
+    """Our app's settings in a test, on the database at `url`."""
+    return Settings(
+        environment=environment,
+        database_url=url,
+        self_url="http://mor",
+        fake_psp_origin="http://psp.mor",
+        storefront_origin="http://{slug}.shops.mor",
+        secret_keys=KEYS,
+    )
+
+
 @dataclass(kw_only=True)
 class Wired:
     """Our app with the fakes mounted, all in-process. `http` is how our
@@ -289,14 +301,7 @@ def wire(
     network = RefusingTransport(httpx2.ASGITransport(app=our_app), answered)
     http = httpx2.AsyncClient(transport=network)
     app = mor.web.main.make_app(
-        Settings(
-            environment=ENV,
-            database_url=database_url,
-            self_url="http://mor",
-            fake_psp_origin="http://psp.mor",
-            storefront_origin="http://{slug}.shops.mor",
-            secret_keys=KEYS,
-        ),
+        settings_at(database_url),
         mor.web.main.Fakes(fakes, outgoing),
         clock,
         make_rng,

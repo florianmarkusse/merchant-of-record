@@ -34,6 +34,7 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
+from mor.audit import Actor
 from mor.catalog.abroad import abroad
 from mor.catalog.asking import CannotPrice, NoSuchChoice, NothingToAsk, ask_abroad
 from mor.catalog.boxes import Box, boxes_in_force, set_boxes
@@ -73,6 +74,8 @@ from mor.quote.estimates import LimitReached
 from mor.quote.inputs import Asked
 from mor.quote.refusals import Refusal
 from mor.shops.store import platform_products_of
+from mor.web.abroad_html import country_names
+from mor.web.api_wire import Country
 from mor.web.forms import read_form
 from mor.web.shop_html import (
     EMPTY_BOX_GRAMS,
@@ -98,7 +101,6 @@ type Name = Annotated[
 ]
 # As the shop gave it, so longer than a name of ours.
 type ProductType = Annotated[str, Meta(pattern=r"^[^\x00]+$", max_length=1000)]
-type Country = Annotated[str, Meta(pattern="^[A-Z]{2}$")]
 type Grams = Annotated[str, Meta(pattern=f"^({GRAMS})$")]
 type Millimetres = Annotated[str, Meta(pattern=f"^({MILLIMETRES})$")]
 
@@ -238,11 +240,12 @@ def lead_to(visitor: Visitor, path: str, said: Said) -> Response:
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Entering[Form]:
     visitor: Visitor
     entry: LockedEntry
     sent: Form
+    actor: Actor
 
 
 async def read_entering[Form](
@@ -262,21 +265,14 @@ async def read_entering[Form](
     entry = await lock_entry(conn, visitor.connection_id)
     if not isinstance(entry, LockedEntry):
         return not_connected()
-    return Entering(visitor, entry, sent)
+    return Entering(
+        visitor=visitor, entry=entry, sent=sent, actor=actor_of(visitor.opened)
+    )
 
 
-async def _is_country(conn: Connection, code: str | None) -> bool:
+async def _is_country(conn: Connection, code: CountryCode | None) -> bool:
     """Whether the form offered it; leaving it empty is always offered."""
-    if code is None:
-        return True
-    market = await market_in_force(conn)
-    if market is None:
-        return False
-    return any(country.iso2 == code for country in market.countries)
-
-
-def _country(code: str | None) -> CountryCode | None:
-    return None if code is None else CountryCode(code)
+    return code is None or code in country_names(await market_in_force(conn))
 
 
 async def post_defaults(
@@ -292,9 +288,8 @@ async def post_defaults(
         sent = entering.sent
         if not await _is_country(conn, sent.origin):
             return refused_form(UNREADABLE)
-        actor = actor_of(entering.visitor.opened)
         refused = await set_shop_defaults(
-            conn, entering.entry, _country(sent.origin), sent.maker, actor, now
+            conn, entering.entry, sent.origin, sent.maker, entering.actor, now
         )
     said = Said.SAVED if refused is None else Said.MAKER_GONE
     return lead_to(entering.visitor, "defaults", said)
@@ -317,12 +312,13 @@ async def post_own(
         if not await _is_country(conn, sent.origin):
             return refused_form(UNREADABLE)
         own = OwnFacts(
-            _country(sent.origin),
+            sent.origin,
             None if sent.weight_g is None else int(sent.weight_g),
             sent.maker,
         )
-        actor = actor_of(entering.visitor.opened)
-        refused = await set_own_facts(conn, entering.entry, product_id, own, actor, now)
+        refused = await set_own_facts(
+            conn, entering.entry, product_id, own, entering.actor, now
+        )
     path = f"products/{product_public_id(product_id)}"
     match refused:
         case None:
@@ -354,7 +350,6 @@ async def post_maker(
         sent, entry = entering.sent, entering.entry
         if not await _is_country(conn, sent.country):
             return refused_form(UNREADABLE)
-        actor = actor_of(entering.visitor.opened)
         maker = MakerDetails(
             name=sent.name.strip(),
             line1=sent.line1.strip(),
@@ -362,13 +357,13 @@ async def post_maker(
             city=sent.city.strip(),
             region=_stripped(sent.region),
             postcode=_stripped(sent.postcode),
-            country=CountryCode(sent.country),
+            country=sent.country,
         )
-        maker_id = await add_maker(conn, entry, maker, actor, now, rng)
+        maker_id = await add_maker(conn, entry, maker, entering.actor, now, rng)
         if sent.as_default is not None:
             defaults = await catalog_defaults(conn, entry.merchant_id)
             refused = await set_shop_defaults(
-                conn, entry, defaults.origin_country, maker_id, actor, now
+                conn, entry, defaults.origin_country, maker_id, entering.actor, now
             )
             assert refused is None, "the maker was added above"
     return lead_to(entering.visitor, "defaults", Said.SAVED)
@@ -388,9 +383,8 @@ async def post_type_weight(
         if sent.weight_g is None:
             await remove_type_weight(conn, entry, sent.product_type)
             return lead_to(entering.visitor, "defaults", Said.REMOVED)
-        actor = actor_of(entering.visitor.opened)
         await set_type_weight(
-            conn, entry, sent.product_type, int(sent.weight_g), actor, now
+            conn, entry, sent.product_type, int(sent.weight_g), entering.actor, now
         )
     return lead_to(entering.visitor, "defaults", Said.SAVED)
 
@@ -427,7 +421,7 @@ async def post_prices(
             entering.visitor.connection_id,
             int(entering.sent.setting_number),
             answer,
-            actor_of(entering.visitor.opened),
+            entering.actor,
             now,
         )
     match answered:
@@ -475,8 +469,7 @@ async def post_box(
                     f"Not saved: {MOST_BOXES} boxes at most. Remove one first."
                 )
             boxes.append(given)
-        actor = actor_of(entering.visitor.opened)
-        await set_boxes(conn, entry, tuple(boxes), actor, now, rng)
+        await set_boxes(conn, entry, tuple(boxes), entering.actor, now, rng)
     return lead_to(entering.visitor, "boxes", Said.SAVED)
 
 
@@ -498,8 +491,7 @@ async def post_box_removal(
         for box in await boxes_in_force(conn, entering.entry.merchant_id):
             if box.name != entering.sent.name:
                 boxes.append(box)
-        actor = actor_of(entering.visitor.opened)
-        await set_boxes(conn, entering.entry, tuple(boxes), actor, now, rng)
+        await set_boxes(conn, entering.entry, tuple(boxes), entering.actor, now, rng)
     return lead_to(entering.visitor, "boxes", Said.REMOVED)
 
 
@@ -529,7 +521,7 @@ async def post_ask(
             visitor.seller,
             product_id,
             sent.variant,
-            CountryCode(sent.country),
+            sent.country,
             settings.environment,
             actor_of(visitor.opened),
             now,

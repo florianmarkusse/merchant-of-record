@@ -1,11 +1,12 @@
 """The countries we sell into."""
 
+from collections.abc import Collection
 from datetime import date
 
 from mor.checkout.addresses import ADDRESS_RULES
 from mor.checkout.records import OFFERED_CATEGORIES
 from mor.ids import CountryCode
-from mor.markets.records import MarketSet
+from mor.markets.records import Country, MarketSet
 from mor.markets.rules import Open, country_rules
 
 
@@ -19,3 +20,15 @@ def sold_into(market: MarketSet, on: date) -> tuple[CountryCode, ...]:
                 found.append(rule.country)
                 break
     return tuple(sorted(found))
+
+
+def countries_named(
+    market: MarketSet, codes: Collection[CountryCode]
+) -> tuple[Country, ...]:
+    """The market's countries among `codes`, by name."""
+    named: list[Country] = []
+    for country in market.countries:
+        if country.iso2 in codes:
+            named.append(country)
+    named.sort(key=lambda country: country.name)
+    return tuple(named)

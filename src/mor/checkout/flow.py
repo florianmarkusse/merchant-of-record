@@ -26,6 +26,7 @@ from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from postgresql_kit.rows import fetch_all, one_value
 
 from mor.audit import Actor, ActorKind
+from mor.carriers.records import Parcel
 from mor.checkout.addresses import Address
 from mor.checkout.quotes import (
     MadeQuote,
@@ -41,6 +42,7 @@ from mor.checkout.records import (
     CheckoutSession,
     LockedSession,
     SessionState,
+    SoldLine,
 )
 from mor.checkout.sessions import (
     add_address,
@@ -164,15 +166,17 @@ type SubmitResult = Attempt | NoSession | SessionOver | TooManyAddresses
 type RefreshResult = Attempt | NoSession | SessionOver | NotRefreshable
 
 
-def _quote_request(
-    session: CheckoutSession,
+def quote_request(
+    lines: tuple[SoldLine, ...],
+    parcel: Parcel,
     ship_from: CountryCode,
     country: CountryCode,
     now: datetime,
 ) -> QuoteRequest:
-    lines: list[QuoteLine] = []
-    for line in session.lines:
-        lines.append(
+    """What a checkout and an estimate alike are priced from."""
+    quoted: list[QuoteLine] = []
+    for line in lines:
+        quoted.append(
             QuoteLine(
                 category=line.category,
                 hs_code=line.customs.hs_code,
@@ -184,8 +188,8 @@ def _quote_request(
     return QuoteRequest(
         origin=ship_from,
         destination=country,
-        lines=tuple(lines),
-        parcel=session.parcel,
+        lines=tuple(quoted),
+        parcel=parcel,
         on=now.date(),
         now=now,
     )
@@ -292,7 +296,9 @@ async def _attempt(
     # append-only.
     ship_from = await ship_from_in_force(conn, session.merchant_id)
     assert ship_from is not None, f"no ship-from for {session.merchant_id}"
-    request = _quote_request(session, ship_from.country, country, now)
+    request = quote_request(
+        session.lines, session.parcel, ship_from.country, country, now
+    )
     for _ in range(MAX_BUILD_ROUNDS):
         lookups = await held_lookups(conn, market, request)
         prices = await held_prices(

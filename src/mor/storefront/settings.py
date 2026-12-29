@@ -5,8 +5,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from postgresql_kit.rows import has_row
-
 from mor.audit import Actor
 from mor.catalog.entering import LockedEntry
 from mor.config import Environment
@@ -27,7 +25,7 @@ type LiveBlocker = Literal["closed", "example", "no_emails", "not_approved"]
 
 @dataclass(frozen=True)
 class NotMoved:
-    reason: LiveBlocker | Literal["no_storefront", "not_live"]
+    reason: LiveBlocker | Literal["not_live"]
 
 
 def live_blocker(
@@ -56,8 +54,7 @@ async def go_live(
 ) -> Moved | NotMoved:
     """The merchant's own step, from preview or pause."""
     storefront = await storefront_of(conn, entry.merchant_id)
-    if storefront is None:
-        return NotMoved("no_storefront")
+    assert storefront is not None, "made as the merchant's first shop connected"
     if storefront.state == StorefrontState.LIVE:
         return Moved()
     seller = await read_merchant(conn, entry.merchant_id)
@@ -73,8 +70,7 @@ async def pause(
 ) -> Moved | NotMoved:
     """No checkout starts from now. One that is open can be paid until it expires."""
     storefront = await storefront_of(conn, entry.merchant_id)
-    if storefront is None:
-        return NotMoved("no_storefront")
+    assert storefront is not None, "made as the merchant's first shop connected"
     match storefront.state:
         case StorefrontState.PAUSED:
             return Moved()
@@ -87,15 +83,13 @@ async def pause(
 
 async def list_on_marketplace(
     conn: Connection, entry: LockedEntry, *, listed: bool
-) -> Moved | NotMoved:
+) -> None:
     """Whether what it sells may also be shown on our shared marketplace."""
-    changed = await has_row(
-        conn,
+    await conn.execute(
         "UPDATE storefront SET marketplace_listed = %(listed)s"
-        " WHERE merchant_id = %(merchant)s RETURNING id",
+        " WHERE merchant_id = %(merchant)s",
         {"listed": listed, "merchant": entry.merchant_id},
     )
-    return Moved() if changed else NotMoved("no_storefront")
 
 
 @dataclass(frozen=True)

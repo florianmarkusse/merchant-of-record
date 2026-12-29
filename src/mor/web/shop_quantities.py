@@ -30,7 +30,7 @@ from mor.ids import VariantId
 from mor.web.shop_html import Said
 from mor.web.shop_pages import lead_to, read_entering, view_of
 from mor.web.shop_quantities_html import QUANTITY, quantities_page
-from mor.web.shop_session import actor_of, visitor_of
+from mor.web.shop_session import visitor_of
 
 
 type Seen = Annotated[str, Meta(pattern="^[0-9a-f]{64}$")]
@@ -90,7 +90,7 @@ async def _say[Form: (QuantityForm, TakeBackForm)](
             sent.variant,
             quantity,
             sent.seen,
-            actor_of(entering.visitor.opened),
+            entering.actor,
             now,
             rng,
         )

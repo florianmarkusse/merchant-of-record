@@ -9,7 +9,6 @@ from typing import Any
 import httpx2
 import pytest
 from conventions_core.dates import nato_minute, rfc3339_seconds
-from postgresql_kit.rows import one_value
 
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import connect
@@ -38,6 +37,7 @@ from tests.payments.support import (
     Setup,
     drain,
     merchant_auth,
+    order_url,
     stranger_auth,
     with_setup,
     words,
@@ -64,12 +64,6 @@ SAME_SITE = {"origin": "http://mor"}
 CROSS_SITE = {"origin": "http://evil"}
 RETURNS = "SELECT count(*) FROM return_request"
 WHOLE_ONLY = replace(FAT_SALE_KEYED, partial_refunds=False)
-
-
-async def _order_url(setup: Setup) -> str:
-    async with await connect(setup.url) as conn:
-        token = await one_value(conn, "SELECT buyer_token FROM order_", {}, str)
-    return f"http://mor/o/{token}"
 
 
 async def _page(setup: Setup, url: str) -> str:
@@ -104,7 +98,7 @@ def test_a_buyer_withdraws_in_two_steps_and_sends_the_goods_back(
     database_url: str,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        url = await _order_url(setup)
+        url = await order_url(setup)
         api = setup.wired.control
         path = url.removeprefix("http://mor")
         home = (await api.get(url)).text
@@ -161,7 +155,7 @@ def test_a_buyer_withdraws_in_two_steps_and_sends_the_goods_back(
 
 def test_a_label_is_only_of_its_orders_own_open_return(database_url: str) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        url = await _order_url(setup)
+        url = await order_url(setup)
         await asked(setup, sold)
         api = setup.wired.control
         for wrong in (
@@ -187,7 +181,7 @@ def test_a_label_is_only_of_its_orders_own_open_return(database_url: str) -> Non
 def test_a_buyer_who_keeps_the_goods_reads_so(database_url: str) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         del sold
-        url = await _order_url(setup)
+        url = await order_url(setup)
         await _send(setup, f"{url}/withdraw", {"number": "1", "units-0": "2"})
         await drain(setup)
         page = await _page(setup, url)
@@ -204,7 +198,7 @@ def test_a_buyer_who_keeps_the_goods_reads_so(database_url: str) -> None:
 
 def test_a_buyer_claims_and_reads_the_answer(database_url: str) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        url = await _order_url(setup)
+        url = await order_url(setup)
         assert "Report a problem with the goods" in await _page(setup, url)
         assert "Tell us more" in await _page(setup, f"{url}/claim")
         sent = await _send(setup, f"{url}/claim", CLAIM)
@@ -243,7 +237,7 @@ def test_a_form_that_is_refused_comes_back_filled_in(
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         del sold
-        url = await _order_url(setup)
+        url = await order_url(setup)
         refused = await _send(setup, f"{url}/{way}", CLAIM | changed)
         assert refused.status_code == 409
         page = words(refused.text)
@@ -265,7 +259,7 @@ def test_what_is_no_form_of_ours_is_refused(
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         del sold
-        url = await _order_url(setup)
+        url = await order_url(setup)
         refused = await _send(setup, f"{url}/claim", CLAIM | bad)
         assert refused.status_code == 400
         assert await count_rows(setup.url, RETURNS) == 0
@@ -279,7 +273,7 @@ def test_what_is_no_form_of_ours_is_refused(
 
 def test_line_breaks_count_as_a_browser_counts_them(database_url: str) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        url = await _order_url(setup)
+        url = await order_url(setup)
         long = "a\r\n" * 999 + "ab"  # 2,000 characters in the browser
         sent = await _send(setup, f"{url}/claim", CLAIM | {"explanation": long})
         assert sent.status_code == 303, sent.text
@@ -291,7 +285,7 @@ def test_line_breaks_count_as_a_browser_counts_them(database_url: str) -> None:
 
 def test_another_form_beside_the_first_is_not_taken_for_it(database_url: str) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        url = await _order_url(setup)
+        url = await order_url(setup)
         first = await _send(setup, f"{url}/withdraw", {"number": "1", "units-0": "1"})
         assert first.status_code == 303
         beside = await _send(setup, f"{url}/claim", CLAIM)
@@ -312,7 +306,7 @@ def test_a_buyer_after_the_window_reads_so_and_may_still_claim(
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         del sold
-        url = await _order_url(setup)
+        url = await order_url(setup)
         setup.clock[0] += 60 * DAY
         page = await _page(setup, url)
         assert "The time to change your mind ended" in page
@@ -332,7 +326,7 @@ def test_a_payment_that_gives_no_parts_back_takes_everything_and_says_why(
     database_url: str,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        url = await _order_url(setup)
+        url = await order_url(setup)
         question = await setup.wired.control.get(f"{url}/withdraw")
         assert "refund only everything at once" in words(question.text)
         assert 'type="number"' not in question.text
@@ -349,7 +343,7 @@ def test_too_late_to_cancel_leads_to_the_withdrawal(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
-        url = await _order_url(setup)
+        url = await order_url(setup)
         # Before the first scan, cancelling is what is offered.
         page = await _page(setup, url)
         assert "Cancel this order" in page
@@ -360,34 +354,21 @@ def test_too_late_to_cancel_leads_to_the_withdrawal(database_url: str) -> None:
 
         setup.clock[0] += HOUR
         await scan(setup, carrier, shipment, whole=False)
+        # A page older than the scan may still send it: it is refused at once.
+        assert "/cancel" not in (await setup.wired.control.get(url)).text
         late = await setup.wired.control.post(f"{url}/cancel", headers=SAME_SITE)
         assert late.status_code == 409
+        assert "It is too late" in late.text
+        assert (
+            await count_rows(setup.url, "SELECT count(*) FROM shipment_cancellation")
+            == 0
+        )
         assert "Withdraw from contract here" in late.text
         page = await _page(setup, url)
         assert "before your parcel arrives too" in page
         assert "Report a problem" not in page  # nobody has seen the goods yet
         soon = await _send(setup, f"{url}/claim", CLAIM)
         assert "not delivered yet" in words(soon.text)
-
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
-
-
-def test_a_buyer_whose_cancelling_came_too_late_may_withdraw(database_url: str) -> None:
-    async def body(setup: Setup) -> None:
-        carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
-        shipment = await labelled_shipment(setup)
-        released = await setup.wired.control.post(
-            f"{carrier.base}/events/release",
-            json={"tracking_number": shipment.tracking_number},
-        )
-        assert released.status_code == 200
-        url = await _order_url(setup)
-        await setup.wired.control.post(f"{url}/cancel", headers=SAME_SITE)
-        await drain(setup)
-        page = await _page(setup, url)
-        assert "It was too late to cancel your order" in page
-        assert "You can still withdraw from the contract, below." in page
-        assert "Withdraw from contract here" in page
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
@@ -646,7 +627,7 @@ def test_staff_refund_a_buyer_whose_label_cannot_be_booked(database_url: str) ->
         assert failed.booking_state == BookingState.LABEL_FAILED
         assert await _waiting(setup) == [return_id]
         assert await _listed_shipments(setup) == [failed.id]
-        url = await _order_url(setup)
+        url = await order_url(setup)
         assert "takes longer than usual" in await _page(setup, url)
         address = f"{STAFF}/{return_public_id(return_id)}"
         page = await _page(setup, address)
@@ -737,7 +718,7 @@ def test_staff_see_a_return_the_carrier_lost_after_those_that_wait(
         assert seen.parcel.tracking == TrackingStatus.LOST
         assert await _waiting(setup) == [lost]
         assert "claim it from the carrier" in await _page(setup, STAFF)
-        url = await _order_url(setup)
+        url = await order_url(setup)
         assert "We refund you on" in await _page(setup, url)
 
         made = await claimed(setup, sold, number=2)

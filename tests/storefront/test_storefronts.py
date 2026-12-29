@@ -1,7 +1,6 @@
 """A merchant's storefront as its shops come and go, and as it opens it
 (docs/design-storefront.md §3, §6)."""
 
-import pytest
 from postgresql_kit.connection import transaction
 
 from mor.catalog.entering import lock_entry_by_hand
@@ -15,7 +14,6 @@ from mor.storefront.settings import (
     Moved,
     NotMoved,
     go_live,
-    list_on_marketplace,
     pause,
 )
 from tests.flow.catalog_actions import STAFF
@@ -142,19 +140,5 @@ def test_only_an_approved_merchant_goes_live_and_in_prod_none_yet(
         for _ in range(2):
             assert await _pause(shops, merchant_id) == Moved()
             assert await _state(shops, merchant_id) == StorefrontState.PAUSED
-
-    run_shops(database_url, body)
-
-
-@pytest.mark.parametrize("listed", [True, False])
-def test_a_merchant_says_whether_the_marketplace_may_show_its_goods(
-    database_url: str, listed: bool
-) -> None:
-    async def body(shops: Shops) -> None:
-        merchant_id = await open_shop(shops)
-        async with await connect(shops.url) as conn, transaction(conn):
-            entry = await lock_entry_by_hand(conn, merchant_id)
-            assert await list_on_marketplace(conn, entry, listed=listed) == Moved()
-            assert (await storefront(conn, merchant_id)).marketplace_listed == listed
 
     run_shops(database_url, body)

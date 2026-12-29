@@ -37,7 +37,7 @@ from mor.catalog.seller_catalog import (
     product_of_id,
     read_seller_catalog,
 )
-from mor.checkout.countries import sold_into
+from mor.checkout.countries import countries_named, sold_into
 from mor.checkout.records import CheckoutSession
 from mor.config import Settings
 from mor.db.connect import Connection, connect
@@ -178,12 +178,6 @@ async def _visit(
     seller = await read_merchant(conn, found.merchant_id)
     if market is None:
         return _page(message_page("Not available", "Please come back later."), 503)
-    open_to = sold_into(market, now.date())
-    countries: list[Country] = []
-    for country in market.countries:
-        if country.iso2 in open_to:
-            countries.append(country)
-    countries.sort(key=lambda country: country.name)
     return Visit(
         Shop(
             storefront=found,
@@ -194,7 +188,7 @@ async def _visit(
             selling=found.state == StorefrontState.LIVE,
         ),
         market,
-        tuple(countries),
+        countries_named(market, sold_into(market, now.date())),
     )
 
 

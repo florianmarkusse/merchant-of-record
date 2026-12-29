@@ -172,7 +172,7 @@ def _cancel_answer(view: CancelView, status: int) -> Response:
     )
 
 
-def _to_order(token: str) -> Response:
+def to_order(token: str) -> Response:
     return RedirectResponse(f"/o/{token}", status_code=303, headers=PRIVATE)
 
 
@@ -189,7 +189,7 @@ async def cancel_page(
         parcel = await _parcel(conn, order.id)
         seller = await read_merchant(conn, order.merchant_id)
     if not parcel.can_cancel:
-        return _to_order(order.buyer_token)
+        return to_order(order.buyer_token)
     return _cancel_answer(
         CancelView(
             token=order.buyer_token,
@@ -223,7 +223,7 @@ async def post_cancel(
         asked = await cancel_order(conn, order.id, BUYER, now, rng)
         match asked:
             case Cancellation():
-                return _to_order(order.buyer_token)
+                return to_order(order.buyer_token)
             case NoShipmentYet():
                 refused = (
                     "Your order was paid or confirmed a moment ago. Try again in a few"

@@ -10,7 +10,6 @@ from datetime import UTC, datetime
 
 from postgresql_kit.connection import transaction
 
-from mor.config import Settings
 from mor.db.connect import connect
 from mor.psp.port import PspAccount
 from mor.seed import (
@@ -19,7 +18,7 @@ from mor.seed import (
     seed_psp_accounts,
     set_up_fake_psp,
 )
-from tests.helpers import ENV, KEYS, Wired, count_rows, wire
+from tests.helpers import Wired, count_rows, settings_at, wire
 
 
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
@@ -34,14 +33,7 @@ async def _with_seed(
 ) -> None:
     wired = wire(url, lambda: NOW, lambda: rng)
     async with wired.http, wired.control:
-        settings = Settings(
-            environment=ENV,
-            database_url=url,
-            self_url=SELF_URL,
-            fake_psp_origin="http://psp.mor",
-            storefront_origin="http://{slug}.shops.mor",
-            secret_keys=KEYS,
-        )
+        settings = settings_at(url)
         async with await connect(url) as conn, transaction(conn):
             psps = await seed_psp_accounts(conn, settings, NOW, rng)
             assert not isinstance(psps, SeedInProd)

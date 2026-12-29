@@ -22,6 +22,7 @@ from starlette.responses import Response
 import mor.orders.confirming
 from mor.audit import Actor, ActorKind
 from mor.checkout.countries import sold_into
+from mor.checkout.flow import quote_request
 from mor.checkout.quotes import StoredQuote, read_made_quote, read_quote
 from mor.checkout.sessions import create_session, read_address, read_session
 from mor.config import Settings
@@ -33,7 +34,7 @@ from mor.disputes.review import (
     merchant_dispute,
     merchant_disputes,
 )
-from mor.ids import ActorId, ApiIdempotencyKey, CountryCode
+from mor.ids import ActorId, ApiIdempotencyKey, CountryCode, MerchantId
 from mor.invoices.store import invoice_for_order
 from mor.markets.store import market_in_force
 from mor.merchants.classifications import classifications_of
@@ -71,7 +72,7 @@ from mor.public_ids import (
     parse_return_id,
     parse_session_id,
 )
-from mor.quote.build import InputsMissing, Quote, QuoteLine, QuoteRequest
+from mor.quote.build import InputsMissing, Quote
 from mor.quote.estimates import DayLimit, LimitReached, ask_within_limit, estimate
 from mor.quote.inputs import Asked
 from mor.quote.refusals import Refusal
@@ -158,27 +159,31 @@ KEY_REUSED = ApiError(
     code="idempotency_key_reused",
     message="this Idempotency-Key was used for a different request",
 )
-NO_SUCH_ORDER = ApiError(
-    status=404,
-    type=ErrorType.NOT_FOUND,
-    code="not_found",
-    message="no such order",
-    param="id",
-)
-NO_SUCH_RETURN = ApiError(
-    status=404,
-    type=ErrorType.NOT_FOUND,
-    code="not_found",
-    message="no such return",
-    param="id",
-)
-NO_SUCH_DISPUTE = ApiError(
-    status=404,
-    type=ErrorType.NOT_FOUND,
-    code="not_found",
-    message="no such dispute",
-    param="id",
-)
+
+
+def _not_found(message: str, param: str = "id") -> ApiError:
+    return ApiError(
+        status=404,
+        type=ErrorType.NOT_FOUND,
+        code="not_found",
+        message=message,
+        param=param,
+    )
+
+
+def _invalid_field(message: str, param: str | None = None) -> ApiError:
+    return ApiError(
+        status=400,
+        type=ErrorType.INVALID_REQUEST,
+        code="invalid_field",
+        message=message,
+        param=param,
+    )
+
+
+NO_SUCH_ORDER = _not_found("no such order")
+NO_SUCH_RETURN = _not_found("no such return")
+NO_SUCH_DISPUTE = _not_found("no such dispute")
 NO_MARKET = ApiError(
     status=503,
     type=ErrorType.UNAVAILABLE,
@@ -208,6 +213,25 @@ def _idempotency_key(request: Request) -> ApiIdempotencyKey | None:
     return key
 
 
+async def _answered_before(
+    conn: Connection,
+    merchant_id: MerchantId,
+    key: ApiIdempotencyKey,
+    endpoint: str,
+    sent: msgspec.Struct,
+    now: datetime,
+) -> Response | None:
+    """The answer to a replay or a reused key; None: the key is claimed now."""
+    claim = await claim_key(conn, merchant_id, key, request_sha256(endpoint, sent), now)
+    match claim:
+        case Replay(status=status, response=stored):
+            return json_response(status, stored)
+        case KeyReused():
+            return error_response(KEY_REUSED)
+        case Claimed():
+            return None
+
+
 async def create_checkout_session(
     request: Request,
     settings: Settings,
@@ -231,20 +255,11 @@ async def create_checkout_session(
         if isinstance(decoded, ApiError):
             return error_response(decoded)
         merchant_id = auth.merchant.id
-        claim = await claim_key(
-            conn,
-            merchant_id,
-            key,
-            request_sha256("checkout_sessions", decoded),
-            now,
+        answered = await _answered_before(
+            conn, merchant_id, key, "checkout_sessions", decoded, now
         )
-        match claim:
-            case Replay(status=status, response=stored):
-                return json_response(status, stored)
-            case KeyReused():
-                return error_response(KEY_REUSED)
-            case Claimed():
-                pass
+        if answered is not None:
+            return answered
         # A refusal from here on rolls the claim back.
         market = await market_in_force(conn)
         if market is None:
@@ -271,13 +286,7 @@ async def create_checkout_session(
 async def get_checkout_session(
     request: Request, settings: Settings, open_connection: Connect
 ) -> Response:
-    not_found = ApiError(
-        status=404,
-        type=ErrorType.NOT_FOUND,
-        code="not_found",
-        message="no such checkout session",
-        param="id",
-    )
+    not_found = _not_found("no such checkout session")
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
@@ -362,13 +371,7 @@ async def get_order_label(
     """The merchant's own order's shipping label, a PDF, once booked
     (docs/design-shipments.md §6). Before that, once it is to be cancelled, or for
     another merchant's order, a 404."""
-    not_found = ApiError(
-        status=404,
-        type=ErrorType.NOT_FOUND,
-        code="not_found",
-        message="no label for this order",
-        param="id",
-    )
+    not_found = _not_found("no label for this order")
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
@@ -411,16 +414,11 @@ async def create_refund(
         if isinstance(decoded, ApiError):
             return error_response(decoded)
         merchant_id = auth.merchant.id
-        claim = await claim_key(
-            conn, merchant_id, key, request_sha256("refunds", decoded), now
+        answered = await _answered_before(
+            conn, merchant_id, key, "refunds", decoded, now
         )
-        match claim:
-            case Replay(status=status, response=stored):
-                return json_response(status, stored)
-            case KeyReused():
-                return error_response(KEY_REUSED)
-            case Claimed():
-                pass
+        if answered is not None:
+            return answered
         # A refusal from here on rolls the claim back.
         order_id = parse_order_id(str(decoded.order_id))
         own = None
@@ -428,15 +426,7 @@ async def create_refund(
             own = await read_order(conn, merchant_id, order_id)
         if own is None:
             tx.force_rollback = True
-            return error_response(
-                ApiError(
-                    status=404,
-                    type=ErrorType.NOT_FOUND,
-                    code="not_found",
-                    message="no such order",
-                    param="order_id",
-                )
-            )
+            return error_response(_not_found("no such order", param="order_id"))
         order = await lock_order(conn, own.id)
         made = await request_refund(
             conn,
@@ -488,20 +478,11 @@ async def cancel_order(
             own = await read_order(conn, merchant_id, order_id)
         if own is None:
             return error_response(NO_SUCH_ORDER)
-        claim = await claim_key(
-            conn,
-            merchant_id,
-            key,
-            request_sha256(f"orders/{own.id}/cancel", decoded),
-            now,
+        answered = await _answered_before(
+            conn, merchant_id, key, f"orders/{own.id}/cancel", decoded, now
         )
-        match claim:
-            case Replay(status=status, response=stored):
-                return json_response(status, stored)
-            case KeyReused():
-                return error_response(KEY_REUSED)
-            case Claimed():
-                pass
+        if answered is not None:
+            return answered
         # A refusal from here on rolls the claim back.
         asked = await mor.orders.confirming.cancel_order(
             conn,
@@ -525,13 +506,7 @@ async def get_refund(
     request: Request, settings: Settings, open_connection: Connect
 ) -> Response:
     """A refund of the merchant's own order; any other is a 404."""
-    not_found = ApiError(
-        status=404,
-        type=ErrorType.NOT_FOUND,
-        code="not_found",
-        message="no such refund",
-        param="id",
-    )
+    not_found = _not_found("no such refund")
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
@@ -560,14 +535,7 @@ async def list_returns(
         try:
             sent = msgspec.convert(dict(request.query_params), ReturnListIn)
         except msgspec.ValidationError as error:
-            return error_response(
-                ApiError(
-                    status=400,
-                    type=ErrorType.INVALID_REQUEST,
-                    code="invalid_field",
-                    message=str(error),
-                )
-            )
+            return error_response(_invalid_field(str(error)))
         after: ReturnSeen | None = None
         if sent.starting_after:
             after_id = parse_return_id(sent.starting_after)
@@ -575,13 +543,7 @@ async def list_returns(
                 after = await merchant_return(conn, auth.merchant.id, after_id, now)
             if after is None:
                 return error_response(
-                    ApiError(
-                        status=400,
-                        type=ErrorType.INVALID_REQUEST,
-                        code="invalid_field",
-                        message="no such return",
-                        param="starting_after",
-                    )
+                    _invalid_field("no such return", "starting_after")
                 )
         # One more than shown says whether there are more.
         found = await merchant_returns(
@@ -647,16 +609,11 @@ async def decide_return(
                 endpoint = f"returns/{own.id}/approve"
             case RejectIn():
                 endpoint = f"returns/{own.id}/reject"
-        claim = await claim_key(
-            conn, merchant_id, key, request_sha256(endpoint, decoded), now
+        answered = await _answered_before(
+            conn, merchant_id, key, endpoint, decoded, now
         )
-        match claim:
-            case Replay(status=status, response=stored):
-                return json_response(status, stored)
-            case KeyReused():
-                return error_response(KEY_REUSED)
-            case Claimed():
-                pass
+        if answered is not None:
+            return answered
         # A refusal from here on rolls the claim back.
         match decoded:
             case ApproveIn():
@@ -687,14 +644,7 @@ async def list_disputes(
         try:
             sent = msgspec.convert(dict(request.query_params), DisputeListIn)
         except msgspec.ValidationError as error:
-            return error_response(
-                ApiError(
-                    status=400,
-                    type=ErrorType.INVALID_REQUEST,
-                    code="invalid_field",
-                    message=str(error),
-                )
-            )
+            return error_response(_invalid_field(str(error)))
         after: MerchantDispute | None = None
         if sent.starting_after:
             after_id = parse_dispute_id(sent.starting_after)
@@ -702,13 +652,7 @@ async def list_disputes(
                 after = await merchant_dispute(conn, auth.merchant.id, after_id, now)
             if after is None:
                 return error_response(
-                    ApiError(
-                        status=400,
-                        type=ErrorType.INVALID_REQUEST,
-                        code="invalid_field",
-                        message="no such dispute",
-                        param="starting_after",
-                    )
+                    _invalid_field("no such dispute", "starting_after")
                 )
         # One more than shown says whether there are more.
         found = await merchant_disputes(
@@ -771,14 +715,7 @@ async def list_payouts(
         try:
             sent = msgspec.convert(dict(request.query_params), PayoutListIn)
         except msgspec.ValidationError as error:
-            return error_response(
-                ApiError(
-                    status=400,
-                    type=ErrorType.INVALID_REQUEST,
-                    code="invalid_field",
-                    message=str(error),
-                )
-            )
+            return error_response(_invalid_field(str(error)))
         after: PayoutFacts | None = None
         if sent.starting_after:
             after_id = parse_payout_id(sent.starting_after)
@@ -786,13 +723,7 @@ async def list_payouts(
                 after = await merchant_payout(conn, auth.merchant.id, after_id)
             if after is None:
                 return error_response(
-                    ApiError(
-                        status=400,
-                        type=ErrorType.INVALID_REQUEST,
-                        code="invalid_field",
-                        message="no such payout",
-                        param="starting_after",
-                    )
+                    _invalid_field("no such payout", "starting_after")
                 )
         # One more than shown says whether there are more.
         found = await merchant_payouts(conn, auth.merchant.id, after, PAYOUTS_SHOWN + 1)
@@ -826,20 +757,11 @@ async def add_dispute_statement(
             own = await merchant_dispute(conn, merchant_id, dispute_id, now)
         if own is None:
             return error_response(NO_SUCH_DISPUTE)
-        claim = await claim_key(
-            conn,
-            merchant_id,
-            key,
-            request_sha256(f"disputes/{own.seen.id}/statements", decoded),
-            now,
+        answered = await _answered_before(
+            conn, merchant_id, key, f"disputes/{own.seen.id}/statements", decoded, now
         )
-        match claim:
-            case Replay(status=status, response=stored):
-                return json_response(status, stored)
-            case KeyReused():
-                return error_response(KEY_REUSED)
-            case Claimed():
-                pass
+        if answered is not None:
+            return answered
         # A refusal from here on rolls the claim back.
         added = await add_statement(
             conn,
@@ -987,26 +909,10 @@ async def create_estimate(
         lines = sold_lines(market, classifications, decoded.lines)
         if isinstance(lines, ApiError):
             return error_response(lines)
-        quote_lines: list[QuoteLine] = []
-        for line in lines:
-            quote_lines.append(
-                QuoteLine(
-                    category=line.category,
-                    hs_code=line.customs.hs_code,
-                    origin=line.customs.origin_country,
-                    quantity=line.quantity,
-                    unit_price=line.unit_price,
-                )
-            )
-        quote_request = QuoteRequest(
-            origin=ship_from.country,
-            destination=decoded.country,
-            lines=tuple(quote_lines),
-            parcel=parcel_of(decoded.parcel),
-            on=now.date(),
-            now=now,
+        asked_for = quote_request(
+            lines, parcel_of(decoded.parcel), ship_from.country, decoded.country, now
         )
-        result = await estimate(conn, market, quote_request, settings.environment)
+        result = await estimate(conn, market, asked_for, settings.environment)
         match result:
             case Quote():
                 return json_response(200, estimate_out(result))

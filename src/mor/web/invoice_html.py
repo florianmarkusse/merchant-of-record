@@ -14,7 +14,6 @@ from conventions_core.dates import nato_date
 from html_builder import (
     Child,
     Html,
-    address,
     article,
     body,
     dd,
@@ -24,10 +23,7 @@ from html_builder import (
     dt,
     h1,
     h2,
-    head,
     html,
-    link,
-    meta,
     p,
     section,
     span,
@@ -37,14 +33,14 @@ from html_builder import (
     tfoot,
     th,
     thead,
-    title,
     tr,
 )
 
 from mor.invoices.records import CreditNote, Invoice, InvoiceLine, InvoiceSection
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.web.staff_layout import STATIC_DIR, amount_text, money_text, static_url
+from mor.web.buyer_layout import address_block, buyer_head, stylesheet
+from mor.web.staff_layout import STATIC_DIR, amount_text, money_text
 
 
 INVOICE_CSS = STATIC_DIR / "css" / "invoice.css"
@@ -69,14 +65,6 @@ def _row(line: InvoiceLine, currency: Currency) -> Html:
         td({"class": "num"}, "" if line.quantity is None else str(line.quantity)),
         td({"class": "num"}, amount_text(line.amount_minor, currency)),
     )
-
-
-def _address(lines: list[str | None]) -> Html:
-    shown: list[Child] = []
-    for text in lines:
-        if text:
-            shown.append(span({}, text))
-    return address({}, shown)
 
 
 def _lines(lines: tuple[InvoiceLine, ...], total_label: str, total: Money) -> Html:
@@ -127,7 +115,7 @@ def _parties(tax_invoice: Invoice) -> Html:
         div(
             {},
             h2({}, "Seller"),
-            _address([tax_invoice.seller_name, tax_invoice.seller_address]),
+            address_block([tax_invoice.seller_name, tax_invoice.seller_address]),
             registration,
             # "Co., Ltd." ends the sentence itself.
             p({}, f"Sold on behalf of {tax_invoice.merchant_legal_name.rstrip('.')}."),
@@ -135,7 +123,7 @@ def _parties(tax_invoice: Invoice) -> Html:
         div(
             {},
             h2({}, "Buyer"),
-            _address(
+            address_block(
                 [
                     buyer.name,
                     buyer.line1,
@@ -219,28 +207,8 @@ def credit_note_document(note: CreditNote, tax_invoice: Invoice, for_pdf: bool) 
 def _document(name: str, content: Html, for_pdf: bool) -> Html:
     """The whole document. The page links the stylesheet; the PDF is given
     it by WeasyPrint, which may fetch nothing."""
-    stylesheet: Child = None
+    linked: Child = None
     if not for_pdf:
-        stylesheet = link({"rel": "stylesheet", "href": static_url("css/invoice.css")})
-    page = html(
-        {"lang": "en"},
-        head(
-            {},
-            meta({"charset": "utf-8"}),
-            meta(
-                {"name": "viewport", "content": "width=device-width, initial-scale=1"}
-            ),
-            meta({"name": "robots", "content": "noindex"}),
-            link(
-                {
-                    "rel": "icon",
-                    "href": static_url("checkout.svg"),
-                    "type": "image/svg+xml",
-                }
-            ),
-            title({}, name),
-            stylesheet,
-        ),
-        body({}, content),
-    )
+        linked = stylesheet("css/invoice.css")
+    page = html({"lang": "en"}, buyer_head(name, linked), body({}, content))
     return document(page)

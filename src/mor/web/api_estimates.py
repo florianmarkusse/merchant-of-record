@@ -122,17 +122,9 @@ def estimate_out(quote: Quote) -> bytes:
 
 
 def refusal_error(refusal: Refusal) -> ApiError:
-    if refusal.ours:
-        return ApiError(
-            status=503,
-            type=ErrorType.UNAVAILABLE,
-            code=refusal.code,
-            message=refusal.message,
-            param=refusal.param,
-        )
     return ApiError(
-        status=422,
-        type=ErrorType.QUOTE_REFUSED,
+        status=503 if refusal.ours else 422,
+        type=ErrorType.UNAVAILABLE if refusal.ours else ErrorType.QUOTE_REFUSED,
         code=refusal.code,
         message=refusal.message,
         param=refusal.param,

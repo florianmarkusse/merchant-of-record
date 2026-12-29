@@ -11,7 +11,7 @@ from postgresql_kit.rows import one_value
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import carrier_account
 from mor.carriers.records import PriceExpiry
-from mor.config import Environment, Settings
+from mor.config import Environment
 from mor.db.connect import connect
 from mor.ids import ActorId, CarrierCode
 from mor.markets.store import load_market
@@ -38,7 +38,7 @@ from mor.seed import (
     set_up_fake_shops,
     subscribe_carrier_webhooks,
 )
-from tests.helpers import ENV, KEYS, count_rows, wire
+from tests.helpers import count_rows, settings_at, wire
 from tests.quote.fixtures import live_market
 
 
@@ -49,14 +49,7 @@ SELF_URL = "http://mor"
 
 def test_the_seed_is_refused_in_prod(database_url: str) -> None:
     async def body() -> None:
-        settings = Settings(
-            environment=Environment.PROD,
-            database_url=database_url,
-            self_url=SELF_URL,
-            fake_psp_origin="http://psp.mor",
-            storefront_origin="http://{slug}.shops.mor",
-            secret_keys=KEYS,
-        )
+        settings = settings_at(database_url, Environment.PROD)
         async with await connect(database_url) as conn:
             assert await lock_seed(conn, settings) == SeedInProd()
 
@@ -68,14 +61,7 @@ def test_each_routed_carrier_gets_one_account_at_the_fake(
     rng: random.Random,
 ) -> None:
     async def body() -> None:
-        settings = Settings(
-            environment=ENV,
-            database_url=database_url,
-            self_url=SELF_URL,
-            fake_psp_origin="http://psp.mor",
-            storefront_origin="http://{slug}.shops.mor",
-            secret_keys=KEYS,
-        )
+        settings = settings_at(database_url)
         async with await connect(database_url) as conn, transaction(conn):
             await load_market(
                 conn,
@@ -113,14 +99,7 @@ def test_the_sandbox_merchant_gets_one_key_shown_once(
     database_url: str, rng: random.Random
 ) -> None:
     async def body() -> None:
-        settings = Settings(
-            environment=ENV,
-            database_url=database_url,
-            self_url=SELF_URL,
-            fake_psp_origin="http://psp.mor",
-            storefront_origin="http://{slug}.shops.mor",
-            secret_keys=KEYS,
-        )
+        settings = settings_at(database_url)
         async with await connect(database_url) as conn, transaction(conn):
             first = await seed_merchant(conn, settings, NOW, rng)
             again = await seed_merchant(conn, settings, NOW, rng)
@@ -128,14 +107,7 @@ def test_the_sandbox_merchant_gets_one_key_shown_once(
             found = await authenticate(conn, f"Bearer {first.text}", KeyEnv.TEST)
             refused = await seed_merchant(
                 conn,
-                Settings(
-                    environment=Environment.PROD,
-                    database_url=database_url,
-                    self_url=SELF_URL,
-                    fake_psp_origin="http://psp.mor",
-                    storefront_origin="http://{slug}.shops.mor",
-                    secret_keys=KEYS,
-                ),
+                settings_at(database_url, Environment.PROD),
                 NOW,
                 rng,
             )
@@ -154,14 +126,7 @@ def test_psp_accounts_are_seeded_once_per_wiring_with_one_default_route(
 ) -> None:
     async def body() -> None:
         wired = wire(database_url, lambda: NOW, lambda: rng)
-        settings = Settings(
-            environment=ENV,
-            database_url=database_url,
-            self_url=SELF_URL,
-            fake_psp_origin="http://psp.mor",
-            storefront_origin="http://{slug}.shops.mor",
-            secret_keys=KEYS,
-        )
+        settings = settings_at(database_url)
         async with wired.http, wired.control:
             names: set[str] = set()
             for _ in range(2):
@@ -201,14 +166,7 @@ def test_a_bank_account_per_currency_is_seeded_once_with_every_psp_paying_in(
 ) -> None:
     async def body() -> None:
         wired = wire(database_url, lambda: NOW, lambda: rng)
-        settings = Settings(
-            environment=ENV,
-            database_url=database_url,
-            self_url=SELF_URL,
-            fake_psp_origin="http://psp.mor",
-            storefront_origin="http://{slug}.shops.mor",
-            secret_keys=KEYS,
-        )
+        settings = settings_at(database_url)
         async with wired.http, wired.control:
             psp_count = 0
             bank_count = 0
@@ -251,14 +209,7 @@ def test_the_psp_seed_is_refused_in_prod(database_url: str, rng: random.Random) 
         async with await connect(database_url) as conn:
             result = await seed_psp_accounts(
                 conn,
-                Settings(
-                    environment=Environment.PROD,
-                    database_url=database_url,
-                    self_url=SELF_URL,
-                    fake_psp_origin="http://psp.mor",
-                    storefront_origin="http://{slug}.shops.mor",
-                    secret_keys=KEYS,
-                ),
+                settings_at(database_url, Environment.PROD),
                 NOW,
                 rng,
             )
@@ -272,14 +223,7 @@ def test_our_app_is_seeded_once_per_way_to_get_tokens_and_opens_as_the_sandbox_s
 ) -> None:
     async def body() -> None:
         wired = wire(database_url, lambda: NOW, lambda: rng)
-        settings = Settings(
-            environment=ENV,
-            database_url=database_url,
-            self_url=SELF_URL,
-            fake_psp_origin="http://psp.mor",
-            storefront_origin="http://{slug}.shops.mor",
-            secret_keys=KEYS,
-        )
+        settings = settings_at(database_url)
         async with wired.http, wired.control:
             opened: list[str] = []
             for _ in range(2):
@@ -312,14 +256,7 @@ def test_each_payout_currency_gets_a_rail_even_one_from_before_there_were_any(
     database_url: str, rng: random.Random
 ) -> None:
     async def body() -> None:
-        settings = Settings(
-            environment=ENV,
-            database_url=database_url,
-            self_url=SELF_URL,
-            fake_psp_origin="http://psp.mor",
-            storefront_origin="http://{slug}.shops.mor",
-            secret_keys=KEYS,
-        )
+        settings = settings_at(database_url)
         old = PayoutCurrency(
             PayoutMethod.LOCAL_TRANSFER,
             minimum=Money(2_000_000, Currency.VND),

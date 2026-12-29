@@ -19,6 +19,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 from mor.audit import Actor, ActorKind
 from mor.catalog.quantities import SoldOut, supplies_of, to_take
 from mor.checkout.addresses import ADDRESS_RULES, AddressErrors, parse_address
+from mor.checkout.countries import countries_named
 from mor.checkout.flow import (
     LIVE_STATES,
     NoSession,
@@ -36,7 +37,7 @@ from mor.checkout.sessions import find_session, read_address
 from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId, CheckoutSessionId, CountryCode
-from mor.markets.records import Country, MarketSet, MarketStatus
+from mor.markets.records import MarketSet
 from mor.markets.rules import Open, country_rules
 from mor.markets.store import market_in_force
 from mor.merchants.records import KybState
@@ -51,13 +52,14 @@ from mor.payments.flow import (
     pay_another_way,
     wanted_of,
 )
+from mor.payments.transitions import AttemptState
 from mor.psp import registry
 from mor.psp.accounts import read_psp_account, route_for
 from mor.psp.port import CardFields, PaymentMethod
 from mor.public_ids import parse_session_id, session_public_id
 from mor.storefront.store import may_be_paid
 from mor.web.buyer_html import BuyerView, address_values, render_buyer_page
-from mor.web.forms import posted_form, same_origin
+from mor.web.forms import posted_form, read_form, same_origin
 from mor.web.status_wire import status_response
 
 
@@ -116,18 +118,6 @@ def countries_for(
     return frozenset(found)
 
 
-def _open_countries(
-    market: MarketSet, countries: frozenset[CountryCode]
-) -> tuple[Country, ...]:
-    """The open ones of `countries`, by name."""
-    named: list[Country] = []
-    for country in market.countries:
-        if country.iso2 in countries and country.status == MarketStatus.OPEN:
-            named.append(country)
-    named.sort(key=lambda country: country.name)
-    return tuple(named)
-
-
 async def _view(
     conn: Connection,
     settings: Settings,
@@ -167,7 +157,12 @@ async def _view(
     enough = to_take(await supplies_of(conn, list(wanted)), wanted)
     attempt = await _latest_attempt(conn, session.id)
     card_fields: CardFields | None = None
-    if attempt is not None and attempt.action is not None:
+    if (
+        session.state == SessionState.PAYING
+        and attempt is not None
+        and attempt.state == AttemptState.ACTION_REQUIRED
+        and attempt.action is not None
+    ):
         if attempt.action.fields_secret is not None:
             account = await read_psp_account(conn, attempt.psp_account_id)
             card_fields = registry.card_fields(settings, account)
@@ -175,7 +170,7 @@ async def _view(
         session=session,
         public_id=session_public_id(session.id),
         merchant_name=seller.display_name,
-        countries=_open_countries(market, countries_for(market, session, now)),
+        countries=countries_named(market, countries_for(market, session, now)),
         values=values,
         errors=errors or {},
         notice=notice,
@@ -267,10 +262,8 @@ async def post_address(
     session_id = _session_id(request)
     if session_id is None:
         return _not_found()
-    body = await request.body()
-    try:
-        values = dict(parse_qsl(body.decode("utf-8")))
-    except UnicodeDecodeError:
+    values = await read_form(request, dict[str, str])
+    if values is None:
         return Response("bad form", status_code=400)
     async with await connect(
         settings.database_url, open_connection=open_connection
@@ -306,7 +299,7 @@ async def post_address(
                 return HTMLResponse(render_buyer_page(view).markup, status_code=429)
             case Quoted() | Refused() | Waiting():
                 pass  # the page shows the quote, or what it waits for
-    return RedirectResponse(f"/c/{session_public_id(session_id)}", status_code=303)
+    return RedirectResponse(_page_url(session_id), status_code=303)
 
 
 async def post_refresh(
@@ -328,7 +321,7 @@ async def post_refresh(
         result = await refresh_quote(conn, session_id, settings.environment, now, rng)
         if isinstance(result, NoSession):
             return _not_found()
-    return RedirectResponse(f"/c/{session_public_id(session_id)}", status_code=303)
+    return RedirectResponse(_page_url(session_id), status_code=303)
 
 
 class PayForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):

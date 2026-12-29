@@ -20,28 +20,17 @@ from html_builder import (
     Child,
     Html,
     a,
-    body,
     button,
     details,
     div,
-    document,
     fieldset,
-    footer,
     form,
-    h1,
     h2,
-    head,
-    header,
     hidden,
-    html,
     input_,
     label,
     legend,
-    li,
-    link,
-    main,
     meta,
-    noscript,
     option,
     p,
     script,
@@ -55,9 +44,7 @@ from html_builder import (
     td,
     th,
     time,
-    title,
     tr,
-    ul,
 )
 
 from mor.checkout import addresses
@@ -74,14 +61,14 @@ from mor.psp.port import ActionKind, CardFields, PaymentMethod
 from mor.quote.build import Part
 from mor.quote.groups import group_of
 from mor.quote.refusals import RefusalCode
+from mor.web.buyer_layout import buyer_page, cart_section, transit_text, waiting_head
 from mor.web.qr import qr_svg
-from mor.web.staff_layout import amount_text, days_text, money_text, static_url
+from mor.web.staff_layout import amount_text, money_text, static_url
 
 
 # Wording needs legal input per country (design-merchant-surfaces §5): a
 # placeholder until then, and our name with it (src/mor/entity.py).
 OUR_NAME = ENTITY.legal_name
-REFRESH_SECONDS = 2
 
 REFUSAL_WORDS: Final = MappingProxyType[RefusalCode, str](
     {
@@ -143,8 +130,8 @@ class BuyerView:
     takes_payments: bool
     sold_out: bool  # of a line, since the checkout started
     status: str  # what the waiting script compares (`buyer.status_text`)
-    # The PSP's card form for the newest attempt's action, if it has one
-    # (docs/design-payments.md §4, card fields).
+    # The PSP's card form, while a card attempt waits on the buyer and its PSP
+    # gave a secret for it (docs/design-payments.md §4, card fields).
     card_fields: CardFields | None
 
 
@@ -178,66 +165,31 @@ def waiting(view: BuyerView) -> bool:
 
 
 def _page(view: BuyerView, *content: Child) -> Html:
-    refresh: Child = None
-    scripts: list[Child] = []
+    extra: list[Child] = [
+        # The link is a bearer token: never sent to another site. Not
+        # `no-referrer`, which makes the browser send `Origin: null` on
+        # the page's own POST and fail the same-origin check (found on
+        # the sandbox, 19-Nov-2026).
+        meta({"name": "referrer", "content": "same-origin"})
+    ]
     if waiting(view):
-        refresh = noscript(
-            {}, meta({"http-equiv": "refresh", "content": str(REFRESH_SECONDS)})
-        )
-        scripts.append(script({"src": static_url("js/waiting.js"), "type": "module"}))
-    if _shows_card_fields(view) and view.card_fields is not None:
+        extra.extend(waiting_head())
+    if view.card_fields is not None:
         # The PSP's script, then our glue that mounts its form.
-        scripts.append(script({"src": view.card_fields.script_url}))
-        scripts.append(
+        extra.append(script({"src": view.card_fields.script_url}))
+        extra.append(
             script({"src": static_url(f"js/{view.card_fields.glue}"), "type": "module"})
         )
-    page = html(
-        {"lang": "en"},
-        head(
-            {},
-            meta({"charset": "utf-8"}),
-            meta(
-                {"name": "viewport", "content": "width=device-width, initial-scale=1"}
-            ),
-            meta({"name": "robots", "content": "noindex"}),
-            # The link is a bearer token: never sent to another site. Not
-            # `no-referrer`, which makes the browser send `Origin: null` on
-            # the page's own POST and fail the same-origin check (found on
-            # the sandbox, 19-Nov-2026).
-            meta({"name": "referrer", "content": "same-origin"}),
-            link(
-                {
-                    "rel": "icon",
-                    "href": static_url("checkout.svg"),
-                    "type": "image/svg+xml",
-                }
-            ),
-            refresh,
-            title({}, f"Checkout · {view.merchant_name}"),
-            link({"rel": "stylesheet", "href": static_url("css/buyer.css")}),
-            scripts,
-        ),
-        body(
-            {
-                "data-status-url": f"/c/{view.public_id}/status",
-                "data-status": view.status,
-            },
-            header({}, h1({}, view.merchant_name)),
-            main({}, content),
-            footer(
-                {},
-                f"Sold and invoiced by {OUR_NAME} on behalf of {view.merchant_name}.",
-            ),
-        ),
+    return buyer_page(
+        f"Checkout · {view.merchant_name}",
+        view.merchant_name,
+        content,
+        head_extra=extra,
+        body_attrs={
+            "data-status-url": f"/c/{view.public_id}/status",
+            "data-status": view.status,
+        },
     )
-    return document(page)
-
-
-def _cart(session: CheckoutSession) -> Html:
-    items: list[Child] = []
-    for line in session.lines:
-        items.append(li({}, f"{line.quantity} × {line.name}"))
-    return section({"class": "cart"}, h2({}, "Your order"), ul({}, items))
 
 
 def _field(view: BuyerView, name: str, label_text: str, autocomplete: str) -> Html:
@@ -343,12 +295,6 @@ def _chosen(quote: MadeQuote, key: str) -> StoredOption:
     return quote.options[0]
 
 
-def _days(choice: StoredOption) -> str:
-    if choice.transit is None:
-        return ""
-    return days_text(choice.transit.low, choice.transit.high)
-
-
 def _quote(view: BuyerView, quote: MadeQuote) -> Html:
     currency: Currency = quote.currency
     chosen = _chosen(quote, view.option_key)
@@ -361,7 +307,7 @@ def _quote(view: BuyerView, quote: MadeQuote) -> Html:
             tr(
                 {"aria-current": "true" if choice.key == chosen.key else None},
                 td({}, name),
-                td({}, _days(choice)),
+                td({}, transit_text(choice)),
                 td({"class": "amount"}, amount_text(choice.total_minor, currency)),
             )
         )
@@ -470,23 +416,14 @@ def _another_way(view: BuyerView) -> Html:
     )
 
 
-def _paying(view: BuyerView, attempt: Attempt | None) -> Html:
+def _paying(view: BuyerView) -> Html:
+    attempt = view.attempt
     total = p(
         {},
         "Total: ",
         strong({}, money_text(attempt.amount)) if attempt is not None else None,
     )
-    if attempt is None or attempt.state in (
-        AttemptState.REQUESTED,
-        AttemptState.AUTHORISED,
-        AttemptState.CANCELLING,
-    ):
-        return section(
-            {"class": "paying"},
-            total,
-            p({"class": "waiting", "role": "status"}, "Confirming your payment…"),
-        )
-    if attempt.state == AttemptState.NEEDS_PERSON:
+    if attempt is not None and attempt.state == AttemptState.NEEDS_PERSON:
         return section(
             {"class": "paying"},
             total,
@@ -496,13 +433,17 @@ def _paying(view: BuyerView, attempt: Attempt | None) -> Html:
                 " be charged twice, and you can close this page.",
             ),
         )
-    action = attempt.action
-    if attempt.state != AttemptState.ACTION_REQUIRED or action is None:
+    if (
+        attempt is None
+        or attempt.state != AttemptState.ACTION_REQUIRED
+        or attempt.action is None
+    ):
         return section(
             {"class": "paying"},
             total,
             p({"class": "waiting", "role": "status"}, "Confirming your payment…"),
         )
+    action = attempt.action
     expiry: Child = None
     if action.expires_at is not None:
         expiry = p(
@@ -555,17 +496,6 @@ def _paying(view: BuyerView, attempt: Attempt | None) -> Html:
     )
 
 
-def _shows_card_fields(view: BuyerView) -> bool:
-    """The page shows the PSP's card form: a card attempt waits on the
-    buyer, and its PSP gave a secret for its fields."""
-    attempt = view.attempt
-    if view.session.state != SessionState.PAYING or attempt is None:
-        return False
-    if attempt.state != AttemptState.ACTION_REQUIRED or attempt.action is None:
-        return False
-    return attempt.action.fields_secret is not None
-
-
 def _paid(view: BuyerView) -> Html:
     total: Child = None
     if view.attempt is not None:
@@ -587,13 +517,13 @@ def render_buyer_page(view: BuyerView) -> Html:
     action = f"/c/{view.public_id}/address"
     state = view.session.state
     if state == SessionState.COMPLETED:
-        return _page(view, _cart(view.session), _paid(view))
+        return _page(view, cart_section(view.session.lines), _paid(view))
     if state == SessionState.PAYING:
-        return _page(view, _cart(view.session), _paying(view, view.attempt))
+        return _page(view, cart_section(view.session.lines), _paying(view))
     if state == SessionState.QUOTING:
         return _page(
             view,
-            _cart(view.session),
+            cart_section(view.session.lines),
             p(
                 {"class": "waiting", "role": "status"},
                 "Working out shipping, duties and taxes for your address…",
@@ -602,7 +532,7 @@ def render_buyer_page(view: BuyerView) -> Html:
     if state == SessionState.QUOTED and view.quote is not None:
         return _page(
             view,
-            _cart(view.session),
+            cart_section(view.session.lines),
             _quote(view, view.quote),
             details({}, summary({}, "Change the address"), _address_form(view, action)),
         )
@@ -615,7 +545,7 @@ def render_buyer_page(view: BuyerView) -> Html:
         )
     return _page(
         view,
-        _cart(view.session),
+        cart_section(view.session.lines),
         refused,
         h2({}, "Where should we send it?"),
         _address_form(view, action),

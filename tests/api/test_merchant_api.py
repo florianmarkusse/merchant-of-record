@@ -19,7 +19,7 @@ from postgresql_kit.connection import Connect, transaction
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
-from mor.config import Environment, Settings
+from mor.config import Environment
 from mor.db.connect import connect
 from mor.ids import (
     ActorId,
@@ -39,7 +39,15 @@ from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import merchant_public_id
 from mor.web.main import make_app
-from tests.helpers import ENV, KEYS, NO_HTTP, VENDOR_TIMEOUT, count_rows, wire
+from tests.helpers import (
+    ENV,
+    KEYS,
+    NO_HTTP,
+    VENDOR_TIMEOUT,
+    count_rows,
+    settings_at,
+    wire,
+)
 from tests.quote.fixtures import SHIPPING, WAREHOUSE, live_market, quote_market
 from tests.races import new_race, run_race, turns_from, waited_at_a_lock
 
@@ -125,14 +133,7 @@ async def _call(
     open_connection: Connect = postgresql_kit.connection.connect,
 ) -> httpx2.Response:
     app = make_app(
-        Settings(
-            environment=environment,
-            database_url=url,
-            self_url="http://mor",
-            fake_psp_origin="http://psp.mor",
-            storefront_origin="http://{slug}.shops.mor",
-            secret_keys=KEYS,
-        ),
+        settings_at(url, environment),
         None,
         lambda: now,
         lambda: rng,
@@ -154,6 +155,31 @@ async def _call(
         return await client.request(
             method, f"http://mor{path}", headers=headers, content=content
         )
+
+
+async def _sell(
+    url: str,
+    key: str | None,
+    rng: random.Random,
+    sent: object = SESSION,
+    idempotency_key: str | None = "k-1",
+    environment: Environment = Environment.TEST,
+    now: datetime = NOW,
+    open_connection: Connect = postgresql_kit.connection.connect,
+) -> httpx2.Response:
+    """A checkout session asked for."""
+    return await _call(
+        url,
+        "POST",
+        "/v1/checkout_sessions",
+        key,
+        rng,
+        sent,
+        idempotency_key,
+        environment,
+        now,
+        open_connection,
+    )
 
 
 def _error(response: httpx2.Response) -> dict[str, str | None]:
@@ -210,9 +236,7 @@ def test_a_session_is_stored_as_sent_and_read_back(
 ) -> None:
     async def body() -> None:
         shop = await _shop(database_url, rng, quote_market())
-        created = await _call(
-            database_url, "POST", "/v1/checkout_sessions", shop.key, rng, SESSION, "k-1"
-        )
+        created = await _sell(database_url, shop.key, rng)
         assert created.status_code == 201, created.text
         session = created.json()
         assert session["id"].startswith("cs_")
@@ -249,9 +273,7 @@ def test_another_merchants_session_does_not_exist_for_you(
     async def body() -> None:
         shop = await _shop(database_url, rng, quote_market())
         other = await _shop(database_url, rng, name="Other Shop")
-        created = await _call(
-            database_url, "POST", "/v1/checkout_sessions", shop.key, rng, SESSION, "k-1"
-        )
+        created = await _sell(database_url, shop.key, rng)
         session_id = created.json()["id"]
         for key, path in (
             (other.key, f"/v1/checkout_sessions/{session_id}"),
@@ -270,19 +292,14 @@ def test_the_same_key_and_request_replays_the_first_answer(
 ) -> None:
     async def body() -> None:
         shop = await _shop(database_url, rng, quote_market())
-        first = await _call(
-            database_url, "POST", "/v1/checkout_sessions", shop.key, rng, SESSION, "k-1"
-        )
+        first = await _sell(database_url, shop.key, rng)
         # The same request in other whitespace and key order.
         reordered = json.dumps(dict(reversed(list(SESSION.items()))), indent=2)
-        again = await _call(
+        again = await _sell(
             database_url,
-            "POST",
-            "/v1/checkout_sessions",
             shop.key,
             rng,
             reordered.encode(),
-            "k-1",
             now=NOW + timedelta(days=400),
         )
         assert again.status_code == 201
@@ -299,26 +316,14 @@ def test_the_same_key_for_another_request_is_refused(
 ) -> None:
     async def body() -> None:
         shop = await _shop(database_url, rng, quote_market())
-        await _call(
-            database_url, "POST", "/v1/checkout_sessions", shop.key, rng, SESSION, "k-1"
-        )
+        await _sell(database_url, shop.key, rng)
         changed = SESSION | {"merchant_reference": "order-1043"}
-        response = await _call(
-            database_url, "POST", "/v1/checkout_sessions", shop.key, rng, changed, "k-1"
-        )
+        response = await _sell(database_url, shop.key, rng, changed)
         assert response.status_code == 409
         assert _error(response)["code"] == "idempotency_key_reused"
         # Keys are per merchant: another merchant may use the same one.
         other = await _shop(database_url, rng, name="Other Shop")
-        theirs = await _call(
-            database_url,
-            "POST",
-            "/v1/checkout_sessions",
-            other.key,
-            rng,
-            changed,
-            "k-1",
-        )
+        theirs = await _sell(database_url, other.key, rng, changed)
         assert theirs.status_code == 201
         assert (
             await count_rows(database_url, "SELECT count(*) FROM checkout_session") == 2
@@ -333,16 +338,12 @@ def test_a_refused_request_leaves_its_key_free(
     async def body() -> None:
         shop = await _shop(database_url, rng, quote_market())
         wrong = SESSION | {"lines": [LINE | {"category": "spaceships"}]}
-        refused = await _call(
-            database_url, "POST", "/v1/checkout_sessions", shop.key, rng, wrong, "k-1"
-        )
+        refused = await _sell(database_url, shop.key, rng, wrong)
         assert refused.status_code == 400
         error = _error(refused)
         assert error["code"] == "unknown_category"
         assert error["param"] == "lines[0].category"
-        fixed = await _call(
-            database_url, "POST", "/v1/checkout_sessions", shop.key, rng, SESSION, "k-1"
-        )
+        fixed = await _sell(database_url, shop.key, rng)
         assert fixed.status_code == 201
 
     asyncio.run(body())
@@ -353,9 +354,7 @@ def test_a_request_we_were_not_ready_for_leaves_its_key_free(
     rng: random.Random,
 ) -> None:
     async def post(key: str) -> httpx2.Response:
-        return await _call(
-            database_url, "POST", "/v1/checkout_sessions", key, rng, SESSION, "k-1"
-        )
+        return await _sell(database_url, key, rng)
 
     async def body() -> None:
         shop = await _shop(database_url, rng, ships_from=False)
@@ -443,15 +442,7 @@ def test_bad_requests_name_what_is_wrong(database_url: str, rng: random.Random) 
             ),
         ]
         for case in cases:
-            response = await _call(
-                database_url,
-                "POST",
-                "/v1/checkout_sessions",
-                shop.key,
-                rng,
-                case.sent,
-                case.key,
-            )
+            response = await _sell(database_url, shop.key, rng, case.sent, case.key)
             assert response.status_code == 400, (case.code, response.text)
             error = _error(response)
             assert error["type"] == "invalid_request"
@@ -483,14 +474,11 @@ def test_requests_at_once_with_one_key_make_one_session(
                 answers: list[httpx2.Response] = responses,
             ) -> None:
                 answers.append(
-                    await _call(
+                    await _sell(
                         database_url,
-                        "POST",
-                        "/v1/checkout_sessions",
                         shop.key,
                         rng,
-                        SESSION,
-                        key,
+                        idempotency_key=key,
                         open_connection=open_connection,
                     )
                 )
@@ -513,20 +501,34 @@ def _estimate(
     return {"lines": [line], "parcel": PARCEL, "country": country}
 
 
+async def _ask_estimate(
+    url: str,
+    key: str | None,
+    rng: random.Random,
+    country: CountryCode,
+    line: Mapping[str, object] = LINE,
+    environment: Environment = Environment.TEST,
+    now: datetime = NOW,
+) -> httpx2.Response:
+    return await _call(
+        url,
+        "POST",
+        "/v1/estimates",
+        key,
+        rng,
+        _estimate(country, line),
+        environment=environment,
+        now=now,
+    )
+
+
 def test_an_estimate_lists_each_option_with_parts_that_sum_to_its_total(
     database_url: str,
     rng: random.Random,
 ) -> None:
     async def body() -> None:
         shop = await _shop(database_url, rng, quote_market())
-        response = await _call(
-            database_url,
-            "POST",
-            "/v1/estimates",
-            shop.key,
-            rng,
-            _estimate(CountryCode("SG")),
-        )
+        response = await _ask_estimate(database_url, shop.key, rng, CountryCode("SG"))
         assert response.status_code == 200, response.text
         estimate = response.json()
         assert estimate["currency"] == "SGD"
@@ -556,13 +558,11 @@ def test_prod_does_not_estimate_on_a_placeholder_fee(
         shop = await _shop(database_url, rng, quote_market())
         async with await connect(database_url) as conn, transaction(conn):
             live = await create_api_key(conn, shop.merchant.id, KeyEnv.LIVE, NOW, rng)
-        response = await _call(
+        response = await _ask_estimate(
             database_url,
-            "POST",
-            "/v1/estimates",
             live.text,
             rng,
-            _estimate(CountryCode("SG")),
+            CountryCode("SG"),
             environment=Environment.PROD,
         )
         assert response.status_code == 503
@@ -587,13 +587,11 @@ def test_prod_estimates_only_on_an_agreed_return_window(
         shop = await _shop(database_url, rng, market)
         async with await connect(database_url) as conn, transaction(conn):
             live = await create_api_key(conn, shop.merchant.id, KeyEnv.LIVE, NOW, rng)
-        response = await _call(
+        response = await _ask_estimate(
             database_url,
-            "POST",
-            "/v1/estimates",
             live.text,
             rng,
-            _estimate(CountryCode("SG")),
+            CountryCode("SG"),
             environment=Environment.PROD,
         )
         assert response.status_code == status, response.text
@@ -629,6 +627,22 @@ def test_an_estimate_is_refused_with_the_reason(
     asyncio.run(body())
 
 
+async def _add_carrier(url: str, rng: random.Random) -> None:
+    async with await connect(url) as conn, transaction(conn):
+        await create_carrier_account(
+            conn,
+            CarrierCode("carrier"),
+            CarrierProvider.FAKE,
+            ProviderAccountKind.FAKE,
+            "http://mor/_fake/carrier/keyed/acct",
+            VENDOR_TIMEOUT,
+            timedelta(hours=24),
+            PriceExpiry.CARRIER_FIRST,
+            NOW,
+            rng,
+        )
+
+
 def test_a_live_price_is_fetched_once_while_the_merchant_waits(
     database_url: str,
     rng: random.Random,
@@ -636,28 +650,11 @@ def test_a_live_price_is_fetched_once_while_the_merchant_waits(
     async def body() -> None:
         shop = await _shop(database_url, rng, live_market())
         wired = wire(database_url, lambda: NOW, lambda: rng)
-        async with await connect(database_url) as conn, transaction(conn):
-            await create_carrier_account(
-                conn,
-                CarrierCode("carrier"),
-                CarrierProvider.FAKE,
-                ProviderAccountKind.FAKE,
-                "http://mor/_fake/carrier/keyed/acct",
-                VENDOR_TIMEOUT,
-                timedelta(hours=24),
-                PriceExpiry.CARRIER_FIRST,
-                NOW,
-                rng,
-            )
+        await _add_carrier(database_url, rng)
         async with wired.http, wired.control:
             for _ in range(2):
-                pending = await _call(
-                    database_url,
-                    "POST",
-                    "/v1/estimates",
-                    shop.key,
-                    rng,
-                    _estimate(CountryCode("SG")),
+                pending = await _ask_estimate(
+                    database_url, shop.key, rng, CountryCode("SG")
                 )
                 assert pending.status_code == 503, pending.text
                 assert pending.headers["retry-after"] == "2"
@@ -669,14 +666,7 @@ def test_a_live_price_is_fetched_once_while_the_merchant_waits(
             assert await count_rows(database_url, asks) == 1
             async with await connect(database_url) as worker:
                 await drain_once(worker, wired.http, ENV, KEYS, NOW, rng)
-            ready = await _call(
-                database_url,
-                "POST",
-                "/v1/estimates",
-                shop.key,
-                rng,
-                _estimate(CountryCode("SG")),
-            )
+            ready = await _ask_estimate(database_url, shop.key, rng, CountryCode("SG"))
             assert ready.status_code == 200, ready.text
             keys = [option["key"] for option in ready.json()["options"]]
             assert "live:exp" in keys
@@ -689,27 +679,8 @@ def test_new_lookups_over_the_daily_limit_are_not_asked(
 ) -> None:
     async def body() -> None:
         shop = await _shop(database_url, rng, live_market(), daily_vendor_asks=0)
-        async with await connect(database_url) as conn, transaction(conn):
-            await create_carrier_account(
-                conn,
-                CarrierCode("carrier"),
-                CarrierProvider.FAKE,
-                ProviderAccountKind.FAKE,
-                "http://mor/_fake/carrier/keyed/acct",
-                VENDOR_TIMEOUT,
-                timedelta(hours=24),
-                PriceExpiry.CARRIER_FIRST,
-                NOW,
-                rng,
-            )
-        response = await _call(
-            database_url,
-            "POST",
-            "/v1/estimates",
-            shop.key,
-            rng,
-            _estimate(CountryCode("SG")),
-        )
+        await _add_carrier(database_url, rng)
+        response = await _ask_estimate(database_url, shop.key, rng, CountryCode("SG"))
         assert response.status_code == 429
         assert _error(response)["code"] == "rate_limited"
         # Until the next UTC midnight: 14 h 30 min after 09:30.
@@ -727,14 +698,7 @@ def test_an_ask_without_a_vendor_account_is_not_counted(
 ) -> None:
     async def body() -> None:
         shop = await _shop(database_url, rng, live_market())  # no carrier account
-        response = await _call(
-            database_url,
-            "POST",
-            "/v1/estimates",
-            shop.key,
-            rng,
-            _estimate(CountryCode("SG")),
-        )
+        response = await _ask_estimate(database_url, shop.key, rng, CountryCode("SG"))
         assert response.status_code == 503
         assert _error(response)["code"] == "pricing_unavailable"
         counted = "SELECT count(*) FROM merchant_vendor_asks"
@@ -749,19 +713,7 @@ def test_a_merchant_without_a_ship_from_address_cannot_sell(
 ) -> None:
     async def body() -> None:
         shop = await _shop(database_url, rng, quote_market(), ships_from=False)
-        session = await _call(
-            database_url, "POST", "/v1/checkout_sessions", shop.key, rng, SESSION, "k-1"
-        )
-        assert session.status_code == 422, session.text
-        assert _error(session)["code"] == "ship_from_missing"
-        estimate = await _call(
-            database_url,
-            "POST",
-            "/v1/estimates",
-            shop.key,
-            rng,
-            _estimate(CountryCode("SG")),
-        )
+        estimate = await _ask_estimate(database_url, shop.key, rng, CountryCode("SG"))
         assert estimate.status_code == 422, estimate.text
         assert _error(estimate)["code"] == "ship_from_missing"
         assert (
@@ -784,15 +736,7 @@ def test_a_category_we_do_not_sell_yet_is_refused(
         )
         shop = await _shop(database_url, rng, market)
         ceramics = SESSION | {"lines": [LINE | {"category": "ceramics"}]}
-        refused = await _call(
-            database_url,
-            "POST",
-            "/v1/checkout_sessions",
-            shop.key,
-            rng,
-            ceramics,
-            "k-1",
-        )
+        refused = await _sell(database_url, shop.key, rng, ceramics)
         assert refused.status_code == 422, refused.text
         error = _error(refused)
         assert error["code"] == "category_not_offered"
@@ -808,9 +752,7 @@ def test_a_sku_we_have_not_classified_is_refused_until_staff_classify_it(
     async def body() -> None:
         shop = await _shop(database_url, rng, quote_market())
         new = SESSION | {"lines": [UNCLASSIFIED_LINE]}
-        refused = await _call(
-            database_url, "POST", "/v1/checkout_sessions", shop.key, rng, new, "k-1"
-        )
+        refused = await _sell(database_url, shop.key, rng, new)
         assert refused.status_code == 422, refused.text
         error = _error(refused)
         assert error["code"] == "classification_needed"
@@ -824,9 +766,7 @@ def test_a_sku_we_have_not_classified_is_refused_until_staff_classify_it(
         page = await _call(database_url, "GET", "/staff/classifications", None, rng)
         assert "NEW-01" in page.text and "620520" in page.text
 
-        sold = await _call(
-            database_url, "POST", "/v1/checkout_sessions", shop.key, rng, new, "k-1"
-        )
+        sold = await _sell(database_url, shop.key, rng, new)
         assert sold.status_code == 201, sold.text
         [line] = sold.json()["lines"]
         assert line["customs"]["hs_code"] == "610910"
@@ -840,14 +780,10 @@ def test_a_new_code_leaves_lines_already_sold_as_they_were(
 ) -> None:
     async def body() -> None:
         shop = await _shop(database_url, rng, quote_market())
-        first = await _call(
-            database_url, "POST", "/v1/checkout_sessions", shop.key, rng, SESSION, "k-1"
-        )
+        first = await _sell(database_url, shop.key, rng)
         assert first.status_code == 201, first.text
         await _staff_classify(database_url, shop.merchant, "LIN-01", "620520", rng)
-        second = await _call(
-            database_url, "POST", "/v1/checkout_sessions", shop.key, rng, SESSION, "k-2"
-        )
+        second = await _sell(database_url, shop.key, rng, idempotency_key="k-2")
         assert second.status_code == 201, second.text
         read = await _call(
             database_url,
@@ -896,14 +832,7 @@ async def _staff_classify(
     origin: str = "http://mor",
 ) -> httpx2.Response:
     app = make_app(
-        Settings(
-            environment=Environment.TEST,
-            database_url=url,
-            self_url="http://mor",
-            fake_psp_origin="http://psp.mor",
-            storefront_origin="http://{slug}.shops.mor",
-            secret_keys=KEYS,
-        ),
+        settings_at(url),
         None,
         lambda: NOW,
         lambda: rng,

@@ -11,7 +11,7 @@ The link's token is the bearer secret, as on the order page (`mor.web.order_page
 """
 
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal
 
@@ -19,19 +19,13 @@ from html_builder import (
     Child,
     Html,
     a,
-    body,
     button,
-    document,
     form,
-    h1,
     h2,
-    header,
     hidden,
-    html,
     input_,
     label,
     li,
-    main,
     option,
     p,
     section,
@@ -42,7 +36,7 @@ from html_builder import (
 )
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 from mor.checkout.addresses import Address
 from mor.checkout.records import SoldLine
@@ -66,9 +60,16 @@ from mor.returns.requests import (
 )
 from mor.returns.review import one_return, return_label
 from mor.returns.store import order_returns
+from mor.web.buyer_layout import buyer_page
 from mor.web.forms import read_form, same_origin, whole_number
-from mor.web.order_html import buyer_footer, buyer_head
-from mor.web.order_pages import BUYER, PRIVATE, WITH_FORM, not_found, pdf_response
+from mor.web.order_pages import (
+    BUYER,
+    PRIVATE,
+    WITH_FORM,
+    not_found,
+    pdf_response,
+    to_order,
+)
 
 
 type Way = Literal["withdraw", "claim"]
@@ -317,21 +318,11 @@ def _render(view: _View) -> Html:
                 )
             ]
     title = _title(view.way)
-    return document(
-        html(
-            {"lang": "en"},
-            buyer_head(f"{title} · {view.merchant_name}"),
-            body(
-                {},
-                header({}, h1({}, view.merchant_name)),
-                main(
-                    {},
-                    section({"class": "returns"}, h2({}, title), shown),
-                    p({}, a({"href": f"/o/{view.token}"}, "Back to your order")),
-                ),
-                buyer_footer(view.merchant_name),
-            ),
-        )
+    return buyer_page(
+        f"{title} · {view.merchant_name}",
+        view.merchant_name,
+        section({"class": "returns"}, h2({}, title), shown),
+        p({}, a({"href": f"/o/{view.token}"}, "Back to your order")),
     )
 
 
@@ -379,14 +370,10 @@ async def _view(
     buyer = await read_address(conn, order.address_id)
     offered = await may_return(conn, order, _reason_of(way), now)
     number = await _next_number(conn, order.id)
-    shown = _first_shown(way, number, offered)
-    if sent is not None:
-        shown = _Sent(
-            number=number,
-            reason=sent.reason,
-            explanation=sent.explanation,
-            units=sent.units,
-        )
+    if sent is None:
+        shown = _first_shown(way, number, offered)
+    else:
+        shown = replace(sent, number=number)
     return _View(
         token=order.buyer_token,
         order_id=order.id,
@@ -419,9 +406,7 @@ async def return_page(
         case MayReturn():
             return HTMLResponse(_render(view).markup, headers=WITH_FORM)
         case NotReturnable():
-            return RedirectResponse(
-                f"/o/{order.buyer_token}", status_code=303, headers=PRIVATE
-            )
+            return to_order(order.buyer_token)
 
 
 async def _same_as_made(
@@ -497,9 +482,7 @@ async def post_return(
                     seller = await read_merchant(conn, order.merchant_id)
                     refused = _refusal(reason, seller.display_name)
         if refused is None:
-            return RedirectResponse(
-                f"/o/{order.buyer_token}", status_code=303, headers=PRIVATE
-            )
+            return to_order(order.buyer_token)
         view = await _view(conn, order, way, sent, refused, now)
     return HTMLResponse(_render(view).markup, status_code=409, headers=WITH_FORM)
 

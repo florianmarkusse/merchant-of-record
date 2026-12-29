@@ -110,8 +110,7 @@ input, select, textarea, button {
 }
 
 fieldset.phone { grid-template-columns: 5.5rem 1fr; }
-fieldset.phone legend { grid-column: 1 / -1; }
-fieldset.phone .error { grid-column: 1 / -1; }
+fieldset.phone legend, fieldset.phone .error { grid-column: 1 / -1; }
 
 input[aria-invalid="true"] { border-color: var(--bad); }
 
@@ -121,8 +120,6 @@ button {
   border: 0;
   cursor: pointer;
 }
-
-button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .error { color: var(--bad); font-size: var(--text-m); }
 

@@ -15,7 +15,7 @@ from postgresql_kit.connection import transaction
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
-from mor.config import Environment, Settings
+from mor.config import Environment
 from mor.db.connect import connect
 from mor.duties.lookups import create_vendor_account
 from mor.duties.port import DutyProvider
@@ -25,7 +25,7 @@ from mor.markets.store import load_market
 from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
 from mor.web.main import make_app
-from tests.helpers import ENV, KEYS, NO_HTTP, count_rows, wire
+from tests.helpers import ENV, KEYS, NO_HTTP, count_rows, settings_at, wire
 from tests.markets.fixtures import SG_GST, TH_BORDER, market_texts
 from tests.payments.support import words
 from tests.quote.fixtures import live_market, quote_market
@@ -57,14 +57,7 @@ async def _get(
     url: str, environment: Environment, path: str, rng: random.Random
 ) -> httpx2.Response:
     app = make_app(
-        Settings(
-            environment=environment,
-            database_url=url,
-            self_url="http://mor",
-            fake_psp_origin="http://psp.mor",
-            storefront_origin="http://{slug}.shops.mor",
-            secret_keys=KEYS,
-        ),
+        settings_at(url, environment),
         None,
         lambda: NOW,
         lambda: rng,

@@ -62,9 +62,9 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.db.connect import Connection, connect
-from mor.dev_vendors.bank import BANK_FAULTS
-from mor.dev_vendors.carrier_invoices import INVOICE_FAULTS, CutAnswer
-from mor.dev_vendors.psp import CUT_FAULTS
+from mor.dev_vendors.bank import BANK_FAULTS, BankFault
+from mor.dev_vendors.carrier_invoices import INVOICE_FAULTS, CutAnswer, InvoiceFault
+from mor.dev_vendors.psp import CUT_FAULTS, CutFault
 from mor.ids import (
     BankAccountId,
     CarrierAccountId,
@@ -79,10 +79,8 @@ from mor.ids import (
     RailTransferId,
 )
 from mor.money.currency import Currency
-from mor.payouts.transfers import TransferState
 from mor.psp.port import DisputeStatus, SettlementMode
-from mor.refunds.records import RefundState
-from mor.web.forms import posted_form, read_form, same_origin
+from mor.web.forms import posted_form
 from mor.web.staff_layout import amount_text, back_to, plain_words
 
 
@@ -96,8 +94,8 @@ PAYMENTS_SHOWN = 10
 
 class SettlementForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     account_id: PspAccountId
-    fault: str = ""
-    bank_fault: str = ""
+    fault: CutFault | Literal[""] = ""
+    bank_fault: BankFault | Literal[""] = ""
 
 
 class RefundForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -141,7 +139,7 @@ class BankForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 class CarrierInvoiceForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     carrier_account_id: CarrierAccountId
-    fault: str = ""
+    fault: InvoiceFault | Literal[""] = ""
 
 
 # --- what the page shows ----------------------------------------------------
@@ -154,18 +152,6 @@ class PspRow:
     settlement_mode: SettlementMode
 
 
-@dataclass(frozen=True, kw_only=True)
-class RefundRow:
-    """A refund the PSP made for us, whose end is the sandbox's to say."""
-
-    account_id: PspAccountId
-    account_name: str
-    provider_refund_id: PspRefundId
-    outcome: RefundState
-    amount_minor: int
-    currency: Currency
-
-
 @dataclass(frozen=True)
 class RailRow:
     id: RailAccountId
@@ -173,13 +159,14 @@ class RailRow:
 
 
 @dataclass(frozen=True, kw_only=True)
-class TransferRow:
-    """A payout's transfer the rail took, whose end is the sandbox's to say."""
+class SentRow:
+    """Money a vendor was asked to send, a refund at the PSP or a payout's
+    transfer at the rail, whose end is the sandbox's to say."""
 
-    account_id: RailAccountId
+    account_id: PspAccountId | RailAccountId
     account_name: str
-    provider_transfer_id: RailTransferId
-    state: TransferState
+    theirs: PspRefundId | RailTransferId  # the vendor's id of it
+    state: str  # `pending`, or done and able to come back
     amount_minor: int
     currency: Currency
 
@@ -222,9 +209,9 @@ class CarrierRow:
 @dataclass(frozen=True, kw_only=True)
 class View:
     psp_accounts: list[PspRow]
-    refunds: list[RefundRow]
+    refunds: list[SentRow]
     rails: list[RailRow]
-    transfers: list[TransferRow]
+    transfers: list[SentRow]
     payments: list[PaidRow]
     disputes: list[DisputeRow]
     bank_accounts: list[BankRow]
@@ -247,8 +234,9 @@ async def read_view(
     refunds = await fetch_all(
         conn,
         """
-        SELECT a.id AS account_id, a.name AS account_name, t.provider_refund_id,
-               t.outcome, r.amount_minor, r.currency
+        SELECT a.id AS account_id, a.name AS account_name,
+               t.provider_refund_id AS theirs,
+               t.outcome AS state, r.amount_minor, r.currency
         FROM refund_request t JOIN refund r ON r.id = t.refund_id
         JOIN payment_attempt p ON p.id = r.attempt_id
         JOIN psp_account a ON a.id = p.psp_account_id
@@ -258,7 +246,7 @@ async def read_view(
         LIMIT %(shown)s
         """,
         {"shown": REFUNDS_SHOWN},
-        RefundRow,
+        SentRow,
     )
     rails = await fetch_all(
         conn,
@@ -269,7 +257,8 @@ async def read_view(
     transfers = await fetch_all(
         conn,
         """
-        SELECT a.id AS account_id, a.name AS account_name, i.provider_transfer_id,
+        SELECT a.id AS account_id, a.name AS account_name,
+               i.provider_transfer_id AS theirs,
                i.state, i.amount_minor, i.currency
         FROM payout_instruction i JOIN rail_account a ON a.id = i.rail_account_id
         WHERE a.kind = 'fake' AND i.provider_transfer_id IS NOT NULL
@@ -278,7 +267,7 @@ async def read_view(
         LIMIT %(shown)s
         """,
         {"shown": REFUNDS_SHOWN},
-        TransferRow,
+        SentRow,
     )
     payments = await fetch_all(
         conn,
@@ -337,12 +326,17 @@ async def read_view(
     )
 
 
-def _button(action: str, label: str, fields: dict[str, str]) -> Html:
+def _button(action: str, label: str, fields: dict[str, str], *inside: Child) -> Html:
+    """A form posted to the sandbox. `inside`: what it shows and asks, between
+    what it holds and its button."""
     kept: list[Child] = []
     for name, value in fields.items():
         kept.append(hidden(name, value))
     return form(
-        {"method": "post", "action": action}, kept, button({"type": "submit"}, label)
+        {"method": "post", "action": action},
+        kept,
+        inside,
+        button({"type": "submit"}, label),
     )
 
 
@@ -360,9 +354,10 @@ def _settlement_section(view: View) -> Html | None:
         rows.append(
             li(
                 {},
-                form(
-                    {"method": "post", "action": "/_fake/sandbox/settlement"},
-                    hidden("account_id", str(account.id)),
+                _button(
+                    "/_fake/sandbox/settlement",
+                    "cut a settlement",
+                    {"account_id": str(account.id)},
                     f"{account.name} (settles by {account.settlement_mode}) ",
                     select({"name": "fault", "aria-label": "fault"}, options),
                     " ",
@@ -370,7 +365,6 @@ def _settlement_section(view: View) -> Html | None:
                         {"name": "bank_fault", "aria-label": "bank fault"}, bank_options
                     ),
                     " ",
-                    button({"type": "submit"}, "cut a settlement"),
                 ),
             )
         )
@@ -400,15 +394,15 @@ def _rail_section(view: View) -> Html | None:
         rows.append(
             li(
                 {},
-                form(
-                    {"method": "post", "action": "/_fake/sandbox/top-up"},
-                    hidden("account_id", str(account.id)),
+                _button(
+                    "/_fake/sandbox/top-up",
+                    f"put it in {account.name}",
+                    {"account_id": str(account.id)},
                     f"{account.name} ",
                     input_({"name": "amount", "aria-label": "amount"}),
                     " ",
                     select({"name": "currency", "aria-label": "currency"}, currencies),
                     " ",
-                    button({"type": "submit"}, f"put it in {account.name}"),
                 ),
                 _button(
                     "/_fake/sandbox/settle",
@@ -430,31 +424,34 @@ def _rail_section(view: View) -> Html | None:
     )
 
 
+def _sent_list(
+    sent: list[SentRow],
+    action: str,
+    id_field: str,
+    paid: str,
+    sent_back: str,
+) -> Html:
+    """A waiting one may be paid or fail, a paid one may still come back: `paid`
+    and `sent_back` are what the fake calls those."""
+    rows: list[Child] = []
+    for each in sent:
+        fields = {"account_id": str(each.account_id), id_field: str(each.theirs)}
+        name = f"{each.theirs} of {amount_text(each.amount_minor, each.currency)}"
+        ends = (("send back", sent_back),)
+        if each.state == "pending":
+            ends = (("pay", paid), ("fail", "failed"))
+        buttons: list[Child] = []
+        for words, outcome in ends:
+            buttons.append(
+                _button(action, f"{words} {name}", {**fields, "outcome": outcome})
+            )
+        rows.append(li({}, f"{each.account_name}, {each.state} ", buttons))
+    return ul({}, rows)
+
+
 def _transfer_section(view: View) -> Html | None:
     if not view.transfers:
         return None
-    rows: list[Child] = []
-    for transfer in view.transfers:
-        fields = {
-            "account_id": str(transfer.account_id),
-            "provider_transfer_id": str(transfer.provider_transfer_id),
-        }
-        amount = amount_text(transfer.amount_minor, transfer.currency)
-        name = f"{transfer.provider_transfer_id} of {amount}"
-        action = "/_fake/sandbox/transfer"
-        buttons: list[Child] = []
-        if transfer.state == TransferState.PENDING:
-            buttons.append(
-                _button(action, f"pay {name}", {**fields, "outcome": "paid"})
-            )
-            buttons.append(
-                _button(action, f"fail {name}", {**fields, "outcome": "failed"})
-            )
-        else:
-            buttons.append(
-                _button(action, f"send back {name}", {**fields, "outcome": "returned"})
-            )
-        rows.append(li({}, f"{transfer.account_name}, {transfer.state} ", buttons))
     return section(
         {},
         h2({}, "Payout transfers"),
@@ -466,35 +463,19 @@ def _transfer_section(view: View) -> Html | None:
             a({"href": "/staff/payouts"}, "the Payouts staff page"),
             ".",
         ),
-        ul({}, rows),
+        _sent_list(
+            view.transfers,
+            "/_fake/sandbox/transfer",
+            "provider_transfer_id",
+            "paid",
+            "returned",
+        ),
     )
 
 
 def _refund_section(view: View) -> Html | None:
     if not view.refunds:
         return None
-    rows: list[Child] = []
-    for refund in view.refunds:
-        fields = {
-            "account_id": str(refund.account_id),
-            "provider_refund_id": str(refund.provider_refund_id),
-        }
-        amount = amount_text(refund.amount_minor, refund.currency)
-        name = f"{refund.provider_refund_id} of {amount}"
-        action = "/_fake/sandbox/refund"
-        buttons: list[Child] = []
-        if refund.outcome == RefundState.PENDING:
-            buttons.append(
-                _button(action, f"pay {name}", {**fields, "outcome": "succeeded"})
-            )
-            buttons.append(
-                _button(action, f"fail {name}", {**fields, "outcome": "failed"})
-            )
-        else:
-            buttons.append(
-                _button(action, f"send back {name}", {**fields, "outcome": "failed"})
-            )
-        rows.append(li({}, f"{refund.account_name}, {refund.outcome} ", buttons))
     return section(
         {},
         h2({}, "PSP refunds"),
@@ -506,7 +487,13 @@ def _refund_section(view: View) -> Html | None:
             a({"href": "/staff/refunds"}, "the Refunds staff page"),
             ".",
         ),
-        ul({}, rows),
+        _sent_list(
+            view.refunds,
+            "/_fake/sandbox/refund",
+            "provider_refund_id",
+            "succeeded",
+            "failed",
+        ),
     )
 
 
@@ -614,13 +601,13 @@ def _carrier_section(view: View) -> Html | None:
         rows.append(
             li(
                 {},
-                form(
-                    {"method": "post", "action": "/_fake/sandbox/carrier-invoice"},
-                    hidden("carrier_account_id", str(account.id)),
+                _button(
+                    "/_fake/sandbox/carrier-invoice",
+                    f"bill {account.carrier}'s labels",
+                    {"carrier_account_id": str(account.id)},
                     f"{account.carrier} ",
                     select({"name": "fault", "aria-label": "invoice fault"}, options),
                     " ",
-                    button({"type": "submit"}, f"bill {account.carrier}'s labels"),
                 ),
                 ul({}, files) if files else None,
             )
@@ -689,6 +676,34 @@ async def show(
     return HTMLResponse(render(view).markup)
 
 
+async def _fake_address(
+    database_url: str,
+    open_connection: Connect,
+    account_id: PspAccountId | RailAccountId | BankAccountId | CarrierAccountId,
+) -> str | None:
+    """Where the fake behind an account of ours is; None: it is no fake's."""
+    async with await connect(database_url, open_connection=open_connection) as conn:
+        return await maybe_value(
+            conn,
+            """
+            SELECT base_url FROM psp_account
+            WHERE id = %(account)s AND kind = 'fake'
+            UNION ALL
+            SELECT base_url FROM rail_account
+            WHERE id = %(account)s AND kind = 'fake'
+            UNION ALL
+            SELECT base_url FROM bank_account
+            WHERE id = %(account)s AND kind = 'fake'
+            UNION ALL
+            SELECT base_url FROM carrier_account
+            WHERE id = %(account)s AND kind = 'fake'
+            ORDER BY base_url
+            """,
+            {"account": account_id},
+            str,
+        )
+
+
 async def _vendor_call(http: httpx2.AsyncClient, url: str, payload: object) -> str:
     try:
         response = await http.post(url, json=payload)
@@ -703,20 +718,10 @@ async def cut_settlement(
     open_connection: Connect,
     http: httpx2.AsyncClient,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    sent = await read_form(request, SettlementForm)
-    if sent is None or (sent.fault and sent.fault not in CUT_FAULTS):
-        return Response("bad form", status_code=400)
-    if sent.bank_fault and sent.bank_fault not in BANK_FAULTS:
-        return Response("bad form", status_code=400)
-    async with await connect(database_url, open_connection=open_connection) as conn:
-        base_url = await maybe_value(
-            conn,
-            "SELECT base_url FROM psp_account WHERE id = %(account)s AND kind = 'fake'",
-            {"account": sent.account_id},
-            str,
-        )
+    sent = await posted_form(request, SettlementForm)
+    if isinstance(sent, Response):
+        return sent
+    base_url = await _fake_address(database_url, open_connection, sent.account_id)
     if base_url is None:
         return back_to(PAGE, f"no fake PSP account {sent.account_id}")
     faults = [sent.fault] if sent.fault else []
@@ -740,13 +745,7 @@ async def end_refund(
     sent = await posted_form(request, RefundForm)
     if isinstance(sent, Response):
         return sent
-    async with await connect(database_url, open_connection=open_connection) as conn:
-        base_url = await maybe_value(
-            conn,
-            "SELECT base_url FROM psp_account WHERE id = %(account)s AND kind = 'fake'",
-            {"account": sent.account_id},
-            str,
-        )
+    base_url = await _fake_address(database_url, open_connection, sent.account_id)
     if base_url is None:
         return back_to(PAGE, f"no fake PSP account {sent.account_id}")
     refund = quote(sent.provider_refund_id, safe="")
@@ -767,7 +766,7 @@ async def end_transfer(
     sent = await posted_form(request, TransferForm)
     if isinstance(sent, Response):
         return sent
-    base_url = await _fake_rail(database_url, open_connection, sent.account_id)
+    base_url = await _fake_address(database_url, open_connection, sent.account_id)
     if base_url is None:
         return back_to(PAGE, f"no fake rail account {sent.account_id}")
     transfer = quote(sent.provider_transfer_id, safe="")
@@ -781,20 +780,6 @@ async def end_transfer(
     )
 
 
-async def _fake_rail(
-    database_url: str, open_connection: Connect, account_id: RailAccountId
-) -> str | None:
-    """Its address."""
-    async with await connect(database_url, open_connection=open_connection) as conn:
-        return await maybe_value(
-            conn,
-            "SELECT base_url FROM rail_account"
-            " WHERE id = %(account)s AND kind = 'fake'",
-            {"account": account_id},
-            str,
-        )
-
-
 async def top_up(
     request: Request,
     database_url: str,
@@ -804,7 +789,7 @@ async def top_up(
     sent = await posted_form(request, TopUpForm)
     if isinstance(sent, Response):
         return sent
-    base_url = await _fake_rail(database_url, open_connection, sent.account_id)
+    base_url = await _fake_address(database_url, open_connection, sent.account_id)
     if base_url is None:
         return back_to(PAGE, f"no fake rail account {sent.account_id}")
     money = {"amount": sent.amount, "currency": sent.currency.value}
@@ -820,7 +805,7 @@ async def settle_conversions(
     sent = await posted_form(request, SettleForm)
     if isinstance(sent, Response):
         return sent
-    base_url = await _fake_rail(database_url, open_connection, sent.account_id)
+    base_url = await _fake_address(database_url, open_connection, sent.account_id)
     if base_url is None:
         return back_to(PAGE, f"no fake rail account {sent.account_id}")
     return back_to(PAGE, await _vendor_call(http, f"{base_url}/conversions/settle", {}))
@@ -911,14 +896,7 @@ async def book_at_bank(
     sent = await posted_form(request, BankForm)
     if isinstance(sent, Response):
         return sent
-    async with await connect(database_url, open_connection=open_connection) as conn:
-        base_url = await maybe_value(
-            conn,
-            "SELECT base_url FROM bank_account"
-            " WHERE id = %(account)s AND kind = 'fake'",
-            {"account": sent.bank_account_id},
-            str,
-        )
+    base_url = await _fake_address(database_url, open_connection, sent.bank_account_id)
     if base_url is None:
         return back_to(PAGE, f"no fake bank account {sent.bank_account_id}")
     return back_to(PAGE, await _vendor_call(http, f"{base_url}/book", {}))
@@ -930,19 +908,12 @@ async def cut_carrier_invoice(
     open_connection: Connect,
     http: httpx2.AsyncClient,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    sent = await read_form(request, CarrierInvoiceForm)
-    if sent is None or (sent.fault and sent.fault not in INVOICE_FAULTS):
-        return Response("bad form", status_code=400)
-    async with await connect(database_url, open_connection=open_connection) as conn:
-        base_url = await maybe_value(
-            conn,
-            "SELECT base_url FROM carrier_account"
-            " WHERE id = %(account)s AND kind = 'fake'",
-            {"account": sent.carrier_account_id},
-            str,
-        )
+    sent = await posted_form(request, CarrierInvoiceForm)
+    if isinstance(sent, Response):
+        return sent
+    base_url = await _fake_address(
+        database_url, open_connection, sent.carrier_account_id
+    )
     if base_url is None:
         return back_to(PAGE, f"no fake carrier account {sent.carrier_account_id}")
     faults = [sent.fault] if sent.fault else []

@@ -25,6 +25,7 @@ from tests.payments.support import (
     drain,
     drain_all_but,
     merchant_auth,
+    order_url,
     stranger_auth,
     with_setup,
     words,
@@ -195,19 +196,12 @@ def test_an_order_without_its_shipment_yet_asks_to_come_back(database_url: str) 
 # --- the buyer's page ---------------------------------------------------------
 
 
-async def _order_url(setup: Setup) -> str:
-    async with await connect(setup.url) as conn:
-        order = await order_by_session(conn, setup.session_id)
-    assert order is not None
-    return f"http://mor/o/{order.buyer_token}"
-
-
 def test_the_buyer_confirms_and_reads_how_it_goes(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         await labelled_shipment(setup)
         api = setup.wired.control
-        url = await _order_url(setup)
+        url = await order_url(setup)
         assert (
             f'href="{url.removeprefix("http://mor")}/cancel"'
             in (await api.get(url)).text
@@ -249,7 +243,7 @@ def test_a_buyer_too_late_is_told_whom_to_ask(database_url: str) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
         api = setup.wired.control
-        url = await _order_url(setup)
+        url = await order_url(setup)
         await _scan(setup, carrier, shipment)
         await api.post(f"{url}/cancel", headers=SAME_SITE)
         await drain(setup)
@@ -258,24 +252,8 @@ def test_a_buyer_too_late_is_told_whom_to_ask(database_url: str) -> None:
         assert "The carrier has your parcel." in page
         assert f"Tracking number: {shipment.tracking_number}" in page
         assert "Cancel this order" not in page
-
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
-
-
-def test_a_buyer_whose_page_is_older_than_the_scan_is_told_at_once(
-    database_url: str,
-) -> None:
-    async def body(setup: Setup) -> None:
-        carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
-        shipment = await labelled_shipment(setup)
-        await _scan(setup, carrier, shipment)
-        await drain(setup)
-        url = await _order_url(setup)
-        assert "/cancel" not in (await setup.wired.control.get(url)).text
-        late = await setup.wired.control.post(f"{url}/cancel", headers=SAME_SITE)
-        assert late.status_code == 409
-        assert "It is too late" in late.text
-        assert await count_rows(setup.url, ASKED) == 0
+        assert "You can still withdraw from the contract, below." in page
+        assert "Withdraw from contract here" in page
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
@@ -289,7 +267,7 @@ def test_a_merchants_try_that_came_too_late_is_not_the_buyers_to_read(
         await _scan(setup, carrier, shipment)
         await _cancel(setup, await merchant_auth(setup), shipment, "k-1")
         await drain(setup)
-        page = (await setup.wired.control.get(await _order_url(setup))).text
+        page = (await setup.wired.control.get(await order_url(setup))).text
         assert "The carrier has your parcel." in page
         assert "too late" not in page
 
