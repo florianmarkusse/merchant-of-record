@@ -723,11 +723,26 @@ products, inventory and the shop's brand (`read_products`, `read_inventory`,
 place their own links (§8), and they confirm orders and download carrier labels in our
 portal (§7). The listing's review notes disclose the separate international shop plainly.
 
+**Decided: our own storefront, not a sale inside the merchant's Shopify checkout.** Global-e
+and Reach are the seller inside a merchant's own store, but the ways in are closed to us for
+now. Shopify takes no new payment apps until 01-Mar-2027, and then by invitation. A second
+entity in a store must be of the store's own organization, and each must have Shopify
+Payments, which most Southeast Asian countries lack. With our entity in place of the
+merchant's we would be the seller of its home sales too. A separate Shopify store that we own
+is neither allowed nor forbidden in what we read: ask Shopify first. Sources, the question to
+ask and when to look again: `research/shopify-merchant-of-record.md`.
+
 **Shopify API Terms 2.3.24 (AI/ML training).** Shopify prohibits using API / Merchant Data
 to train or fine-tune ML/AI models without Shopify's written consent or the specific
 merchant's consent. Before automated HS-code classification (§4) trains or fine-tunes on
 synced Shopify product text, capture explicit merchant consent (or keep training off
 Shopify-synced text).
+
+**To settle before the listing: the merchant's consent to copy its catalog.** The same item
+2.3.24 also forbids reproducing a substantial part of a shop's catalog, or taking its purchases
+through a checkout it did not authorize, without Shopify's written consent or the merchant's.
+Our storefront does both, so the merchant must agree to it in words we keep, not only by
+installing the app.
 
 **The app is free.** Our margin is in the buyer's price, so nothing goes through
 Shopify's billing.
