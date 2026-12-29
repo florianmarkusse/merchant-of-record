@@ -76,7 +76,12 @@ Step 8b is done: `settlement` shares `book_fee`, `lock_pending_lines`, `lock_pay
 `rounding_of`, `NoteResult` (with `bank/matching.py`, `note_payout` beside `resolve_exception`),
 and `AccountSummary(account, balances)`; `ledger/entry.py` has `summed`, `dates.py` has
 `start_of_day`, `money.divide`/`Divided` are gone, and redundant tests are trimmed.
-**Next is step 8c.**
+Step 8c is done: `Payout` is a flat row type with `month` and `run_number`, `converting.py` and
+`sending.py` share `FindCall` without `Sent`/`Looked` wrappers, `rails/dev_client.py` shares
+`_listed`, `schedule_poll` computes its own wait, unread fields are dropped, and
+`tests/payouts/support.py` shares `IN_VND`, `banked`, `book`, `their_transfer`, `release`, and
+`send_unasked`.
+**Next is step 8d.**
 
 ## Decisions
 
@@ -267,6 +272,8 @@ Tier: heavy — money flows.
 
 Report 03, less what step 5 took (`rails/accounts.py`). Check `payout-flow` and `payout-runs`
 on the soak budget.
+
+Done.
 
 ### 8d. Refunds, disputes and returns
 
