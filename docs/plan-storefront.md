@@ -28,8 +28,11 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 10**, Haravan. Whether trying it needs an account there, which the owner makes,
-is to be found out first from its docs.
+**Next: step 10**, Magento (Adobe Commerce / Magento 2), followed by BigCommerce (step 11),
+WooCommerce (step 12), and then Haravan (step 13). For each platform, read its docs first
+to see how an app or integration connects and authenticates (and whether trying it needs a
+sandbox or test store the owner sets up), update `design-storefront.md` §12, then build the
+read-only module.
 
 Waiting on the owner, blocking no step: sending Shopify the questions in
 `research/shopify-merchant-of-record.md` §4 and §8, and trying step 9's `refresh_token` mode
@@ -323,7 +326,38 @@ included.
 
 Done.
 
-### 10. Haravan
+### 10. Magento
+
+Tier: heavy — a new shop platform whose auth, catalog, inventory and webhook model are not
+designed yet.
+
+S §2: read Magento (Adobe Commerce / Magento 2) docs first on authentication (integration
+tokens / OAuth), products, stock (MSI / inventory), tax-included pricing, webhooks or
+polling, and how merchants open our app or portal; update S §12, then build the read-only
+module. Whatever differs from existing modes or capabilities becomes a capability value the
+fake offers and the fuzzers cover too.
+
+### 11. BigCommerce
+
+Tier: heavy — a new shop platform whose app install, signed sessions, tokens, catalog,
+inventory and webhooks are not designed yet.
+
+S §2: read BigCommerce's docs first on embedded app auth (OAuth / signed load payload),
+token lifetime, products, variants, inventory, tax-included pricing and webhooks; update S
+§12, then build the read-only module. Whatever differs becomes a capability value the fake
+offers and the fuzzers cover too.
+
+### 12. WooCommerce
+
+Tier: heavy — a self-hosted shop platform whose REST API auth, webhooks and merchant
+portal flow differ from hosted platforms.
+
+S §2: read WooCommerce's docs first on REST API auth (application auth / consumer keys),
+products, variations, stock, tax-included pricing and webhooks; update S §12, then build
+the read-only module. Whatever differs becomes a capability value the fake offers and the
+fuzzers cover too.
+
+### 13. Haravan
 
 Tier: heavy — its docs left open how an app is installed and how it exposes products,
 inventory and webhooks.
