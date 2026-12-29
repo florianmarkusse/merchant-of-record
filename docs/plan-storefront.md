@@ -378,6 +378,12 @@ Decided with the owner: one generic model instead. Every variant draws on exactl
   another then, so a change of tracking frees nothing still being paid for (S §7).
 - A payment locks the pools in the order of their ids, after the merchant's lock, shared, in place
   of products and then variants. A number the merchant set stays the variant's own.
+- Everything moves to it, with no second way left: Shopify, Magento, BigCommerce, the fake, goods made
+  by hand, the seed, the cart, the pages (which say which variants share a count) and the fuzzers.
+- **A pool says nothing of SKUs**: variants of one pool may have the same SKU or different ones.
+  `skus_given_twice` refuses a SKU only where more than one *product* carries it. Within a product it
+  is harmless: the code is set per product (`carriers_of` counts products already), and an order's
+  line names the options chosen (`line_name`). The needs, the list of such SKUs and S §4 follow.
 - News of an item's stock finds its pool, and through it the product to read.
 - The fake offers products whose variants mix shared and own pools. The catalog machine, `shop-runs`
   and `confirming-runs` cover it, each check seen to fail on a planted bug. The migration's backfill
@@ -406,16 +412,20 @@ read-only module:
   `false` (not counted: `instock` has no limit, `outofstock` and `onbackorder` are 0).
 - **"Any" variations**: an attribute a variation leaves out stands for each of the product's
   options. It becomes one variant per choice, all drawing on that variation's pool, so buyers pick a
-  size and the order names it. Its id is the variation's with the choices. A choice that several
-  variations fit goes to the one WooCommerce itself would take: read its matching first. Bound how
-  many one product may become.
-- **Their SKU**: these variants share the variation's one SKU, which `skus_given_twice` would refuse.
-  It has to count what the shop lists, not what we made of it.
+  size and the order names it. Its id is the variation's with the choices. Bound how many one
+  product may become.
+- **A choice given twice** (a "Red, M" beside a "Red, any size") is flagged, not resolved: both
+  variants are kept and neither is sold, with a new `Need` that tells the merchant and staff which to
+  mend in the shop. It is worked out from two variants of a product with the same option values, on
+  every platform, and never stored. The product's other choices go on selling.
+- **SKUs**: a variation without one of its own answers with its product's, so many share one. 12a's
+  rule allows that.
 - **Origin and HS code**: `customs_country_of_origin` and `customs_commodity_code` (from 11.3, 6 to
   14 digits; `reading.hs_code` takes 10 at most).
 - **Not for now**: a shop in a subfolder (`shop_domain` has no path), and pictures on another host.
 
-Open: whether to try it on a real WooCommerce in a throwaway Docker container (asked of the owner).
+Then try it on a real WooCommerce in a throwaway Docker container with made-up goods, removed
+afterwards (the owner agreed). It needs HTTPS there, as the module speaks nothing else.
 
 ### 13. Haravan
 
