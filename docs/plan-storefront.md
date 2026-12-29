@@ -36,13 +36,12 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 12**, WooCommerce, and then Haravan (step 13). For each platform, read its docs first to see how an app or integration
-connects and authenticates (and whether trying it needs a sandbox or test store the owner
-sets up), update `design-storefront.md` §12, then build the read-only module. Note that
-`static_credential`, `polling` and per-storefront `media_origin` CSP are already built
-for self-hosted platforms, with registering, connecting and rotating a shop's token
-(`add_static_app`, `connect_static_shop`), and `shared_stock` for a count a product's
-variants share.
+**Next: step 12a**, stock pools, then WooCommerce (12b) and Haravan (13). For each platform, read
+its docs first to see how an app or integration connects and authenticates (and whether trying it
+needs a sandbox or test store the owner sets up), update `design-storefront.md` §12, then build the
+read-only module. `static_credential`, `polling` and per-storefront `media_origin` CSP are already
+built for self-hosted platforms, with registering, connecting and rotating a shop's token
+(`add_static_app`, `connect_static_shop`).
 
 Waiting on the owner, blocking no step: a BigCommerce test store to try step 11 on (its
 docs do not list what `weight_units` may say, so look at that first); sending Shopify the questions in
@@ -362,15 +361,61 @@ offers and the fuzzers cover too.
 
 Done.
 
-### 12. WooCommerce
+### 12a. Stock pools
 
-Tier: heavy — a self-hosted shop platform whose REST API auth, webhooks and merchant
-portal flow differ from hosted platforms.
+Tier: heavy — how a payment takes goods, its locks, and a migration of the takings.
 
-S §2: read WooCommerce's docs first on REST API auth (application auth / consumer keys),
-products, variations, stock, tax-included pricing and webhooks; update S §12, then build
-the read-only module. Whatever differs becomes a capability value the fake offers and the
-fuzzers cover too.
+Today a product shares one count between all its variants (`product.shared_stock`) or none.
+Decided with the owner: one generic model instead. Every variant draws on exactly one
+`stock_pool`, and any number of variants may draw on the same one.
+
+- `stock_pool`: id, connection_id (empty for goods made by hand), `platform_item_id` (what the shop
+  counts, unique per connection), quantity (empty: not counted). `variant.stock_pool_id` replaces
+  `variant.stock`, `variant.platform_item_id` and `product.shared_stock`. The port's `ShopProduct`
+  lists its pools and each variant names one, so `shared_stock` goes there and in the fake too.
+- `stock_taking` and `stock_hold` name the pool they drew on. What counts against a pool: takings
+  from it, a deleted variant's included, and those of a variant that draws on it now but drew on
+  another then, so a change of tracking frees nothing still being paid for (S §7).
+- A payment locks the pools in the order of their ids, after the merchant's lock, shared, in place
+  of products and then variants. A number the merchant set stays the variant's own.
+- News of an item's stock finds its pool, and through it the product to read.
+- The fake offers products whose variants mix shared and own pools. The catalog machine, `shop-runs`
+  and `confirming-runs` cover it, each check seen to fail on a planted bug. The migration's backfill
+  is tried as `commands-and-tests.md` says. S §3 and §7 are rewritten.
+
+### 12b. WooCommerce
+
+Tier: heavy — a self-hosted platform, and variations that stand for several choices.
+
+Docs and the source of 11.4.2 were read on 29-Dec-2026. Write this into S §12, then build the
+read-only module:
+
+- **Connecting**: a Read key made under a shop manager's account (settings need
+  `manage_woocommerce`), as `static_credential`, with `connect-woocommerce`. HTTP Basic over HTTPS,
+  never the key in the address. `/wc-auth/v1/authorize` waits for the merchant portal.
+- **Refused** only by a 401 or 403 whose JSON `code` starts with `woocommerce_rest_`: a firewall's
+  403 must not close a storefront. A 404 `woocommerce_rest_product_invalid_id` is a product gone.
+- **Sync** by `polling`: a Read key cannot register webhooks.
+- **Settings**: `system_status?_fields=environment.language,settings` gives the language, `currency`,
+  `store_base_country` and `prices_include_tax` (already false where taxes are off). Without
+  `_fields` it calls other sites. The unit is `settings/products/woocommerce_weight_unit`.
+- **Products**: `products?orderby=id&order=asc`, pages counted by `X-WP-TotalPages`, and
+  `products/{id}/variations` for each `variable` one. `simple` and `variable` only; active when
+  published, not hidden, without a password, and not virtual. `price` is the current one.
+- **Pools**: a variation's `manage_stock` is `true` (its own count), `"parent"` (the product's) or
+  `false` (not counted: `instock` has no limit, `outofstock` and `onbackorder` are 0).
+- **"Any" variations**: an attribute a variation leaves out stands for each of the product's
+  options. It becomes one variant per choice, all drawing on that variation's pool, so buyers pick a
+  size and the order names it. Its id is the variation's with the choices. A choice that several
+  variations fit goes to the one WooCommerce itself would take: read its matching first. Bound how
+  many one product may become.
+- **Their SKU**: these variants share the variation's one SKU, which `skus_given_twice` would refuse.
+  It has to count what the shop lists, not what we made of it.
+- **Origin and HS code**: `customs_country_of_origin` and `customs_commodity_code` (from 11.3, 6 to
+  14 digits; `reading.hs_code` takes 10 at most).
+- **Not for now**: a shop in a subfolder (`shop_domain` has no path), and pictures on another host.
+
+Open: whether to try it on a real WooCommerce in a throwaway Docker container (asked of the owner).
 
 ### 13. Haravan
 
