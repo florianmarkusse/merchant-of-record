@@ -5,23 +5,27 @@ session.
 
 ## Where this stands
 
-Steps 1 to 10 are built and not deployed: `mor.catalog` and
+Steps 1 to 11 are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify` (both `signed_key` and `refresh_token` via token exchange with
 expiring offline tokens), `mor.shops.magento` (read-only REST V1 over OAuth 1.0a
 `HMAC-SHA256`, `static_credential` non-expiring per-shop credentials, `polling` hourly
 comparison, MSI stock with legacy fallback, and `media_origin` per-storefront `img-src`
-CSP; registered via `python -m mor.shops add-magento` and `connect-magento`), `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
+CSP; registered via `python -m mor.shops add-magento` and `connect-magento`),
+`mor.shops.bigcommerce` (read-only, a store-level API token per shop on the same
+`static_credential` and `polling`; registered via `add-bigcommerce` and
+`connect-bigcommerce`; tried on no real store yet), `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
 (the merchant's pages) with `mor.web.shop_storefront` (its storefront, and sharing it) and
 `mor.web.shop_quantities` (how many it sells) and `mor.web.shop_orders` (its orders),
 `mor.web.staff_merchants` (`/staff/merchants`), `mor.sealed`, the fake platform
 `mor.dev_vendors.shop` (including the `static` polling-only flavour), `mor.storefront` (addresses, slugs, store, settings, approving,
-carts, selling, showing, brands), how many it sells (`mor.catalog.quantities`),
+carts, selling, showing, brands), how many it sells (`mor.catalog.quantities`, with one count shared by a product's
+variants where its shop counts so),
 orders that wait for their merchant (`mor.orders.confirmations`, `confirming`, `review`), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
-`0030`, `0031`. Shopify's module was tried on
+`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
+`0030`, `0031`, `0032`. Shopify's module was tried on
 a development store on 27-Dec-2026, and its logo and color on 28-Dec-2026. A shop's products are read after its webhooks and compared every
 night (or hourly for polling-only platforms). Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
@@ -32,14 +36,16 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 11**, BigCommerce, followed by WooCommerce (step 12), and then Haravan
-(step 13). For each platform, read its docs first to see how an app or integration
+**Next: step 12**, WooCommerce, and then Haravan (step 13). For each platform, read its docs first to see how an app or integration
 connects and authenticates (and whether trying it needs a sandbox or test store the owner
 sets up), update `design-storefront.md` §12, then build the read-only module. Note that
 `static_credential`, `polling` and per-storefront `media_origin` CSP are already built
-for self-hosted platforms (reusable by WooCommerce in step 12).
+for self-hosted platforms, with registering, connecting and rotating a shop's token
+(`add_static_app`, `connect_static_shop`), and `shared_stock` for a count a product's
+variants share.
 
-Waiting on the owner, blocking no step: sending Shopify the questions in
+Waiting on the owner, blocking no step: a BigCommerce test store to try step 11 on (its
+docs do not list what `weight_units` may say, so look at that first); sending Shopify the questions in
 `research/shopify-merchant-of-record.md` §4 and §8, and trying step 9's `refresh_token` mode
 against a real custom-distribution app in a store outside the Partner organization
 BorderTabby (the owner makes both, as an app's distribution cannot be changed later;
@@ -353,6 +359,8 @@ S §2: read BigCommerce's docs first on embedded app auth (OAuth / signed load p
 token lifetime, products, variants, inventory, tax-included pricing and webhooks; update S
 §12, then build the read-only module. Whatever differs becomes a capability value the fake
 offers and the fuzzers cover too.
+
+Done.
 
 ### 12. WooCommerce
 
