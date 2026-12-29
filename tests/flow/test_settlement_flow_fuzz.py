@@ -118,6 +118,7 @@ from tests.helpers import (
     empty_tables,
     wire,
 )
+from tests.payments.psp_calls import psp_sends_again
 from tests.payments.support import (
     ACTOR,
     SGD_PRICE,
@@ -460,12 +461,7 @@ class SettlementFlow(RuleBasedStateMachine):
 
     @rule()
     def the_psp_sends_everything_again(self) -> None:
-        response = self.run(
-            self.control.post(
-                "http://mor/_fake/psp/acct/events/redeliver", json={"all": True}
-            )
-        )
-        assert response.status_code == 200
+        self.run(psp_sends_again(self.control, everything=True))
 
     @rule(seconds=strategies.integers(min_value=0, max_value=600))
     def clock_moves(self, seconds: int) -> None:
@@ -840,9 +836,7 @@ class SettlementFlow(RuleBasedStateMachine):
         # Faults off: a read scripted to fail and not yet tried goes.
         async with transaction(self.worker):
             await read_faults_off(self.worker)
-        await self.control.post(
-            "http://mor/_fake/psp/acct/events/redeliver", json={"all": False}
-        )
+        await psp_sends_again(self.control, everything=False)
         for _ in range(20):
             self.now += timedelta(minutes=5)
             await catch_up(self.worker, self.http, self.now, self.rng)

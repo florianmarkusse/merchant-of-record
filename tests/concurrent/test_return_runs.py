@@ -22,18 +22,14 @@ by one worker, and its drained checks. No delivery and no request raises: a doub
 only a key refuses shows as a failed one.
 """
 
-import asyncio
 import random
-from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
 import httpx2
-import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler, rounds, scheduler
-from hypothesis import Phase, example, given, settings, strategies
+from fuzz_check import parallel_run, postgresql_scheduler
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
@@ -58,12 +54,14 @@ from tests.concurrent.actions import (
 from tests.concurrent.run import (
     Run,
     answered,
+    assert_replays,
     drain,
     idle,
     move_clock,
-    new_run,
     open_ours,
     run_concurrently,
+    run_reached,
+    started,
     stream,
     until_people_left,
 )
@@ -113,7 +111,6 @@ from tests.helpers import (
     TEST_URL,
     RefusingTransport,
     carrier_faults_off,
-    empty_tables,
     wire,
 )
 from tests.payments.support import (
@@ -142,8 +139,6 @@ LEAST_ACTIONS = 8
 MOST_ACTIONS = 18
 LEAST_VISITS = 2
 MOST_VISITS = 6
-# The seeds the replay test runs twice; at least one pauses a task at a lock.
-REPLAYED = (0, 1)
 # How often a person looks for something to do before leaving it.
 LOOKS = 6
 # How many turns pass between the page and the form.
@@ -246,12 +241,6 @@ MILESTONES = (
     "a worker died at its call",
     "a task paused at a lock",
 )
-
-
-@dataclass(frozen=True)
-class ReturnRun:
-    steps: list[str]
-    reached: set[str]
 
 
 @dataclass(kw_only=True)
@@ -778,16 +767,13 @@ async def _reached(state: _Returns) -> set[str]:
     async with await connect(TEST_URL) as conn:
         reached = await returns_reached(conn)
         reached |= await _how_it_ended(conn, state)
-    if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
-        reached.add("a task paused at a lock")
+    reached |= run_reached(state.run)
     if state.opened.beside_an_answer and state.mode == CarrierTrackingMode.POLL:
         reached.add("opened again while the carrier answered")
-    if state.run.crashes:
-        reached.add("a worker died at its call")
     return (reached | state.met) & set(MILESTONES)
 
 
-async def _one_run(seed: int) -> ReturnRun:
+async def _one_run(seed: int) -> parallel_run.Ended:
     """The seed decides every step: the wiring, the scene, what each task picks, the
     turns and the ids."""
     rng = parallel_run.seeded(seed, "picks")
@@ -803,27 +789,18 @@ async def _one_run(seed: int) -> ReturnRun:
         "it is sent as it is opened again",
     ):
         mode = rng.choice(tuple(CarrierTrackingMode))
-    await empty_tables(TEST_URL)
-    clock = [RUN_START]
-    run = new_run(TEST_URL, clock, seed, people=True)
     opened = _Opened()
 
-    async def answer_on_its_way() -> None:
+    async def answer_on_its_way(run: Run) -> None:
         before = opened.times
         await answered(run)
         if opened.times > before:
             opened.beside_an_answer = True
 
-    wired = wire(
-        TEST_URL,
-        lambda: clock[0],
-        lambda: stream(run),
-        open_connection=run.open_connection,
-        open_at_fakes=run.open_at_fakes,
-        answered=answer_on_its_way,
-    )
-    ids = stream(run)
-    try:
+    async with started(seed, people=True, at_answer=answer_on_its_way) as live:
+        run = live.run
+        wired = live.wired
+        ids = stream(run)
         shop = await make_shop(
             TEST_URL,
             wired.control,
@@ -835,12 +812,12 @@ async def _one_run(seed: int) -> ReturnRun:
             ids,
         )
         quoted = await quoted_session(
-            TEST_URL, shop.merchant_id, SGD_PRICE, ids, clock[0]
+            TEST_URL, shop.merchant_id, SGD_PRICE, ids, run.clock[0]
         )
         setup = Setup(
             url=TEST_URL,
             wired=wired,
-            clock=clock,
+            clock=run.clock,
             shop=shop,
             session_id=quoted.session_id,
             option=quoted.option,
@@ -884,61 +861,25 @@ async def _one_run(seed: int) -> ReturnRun:
 
         await run_concurrently(run, wired.http, every_moment, drive, visit)
         await _drain_and_check(state, seed, guard)
-        return ReturnRun(run.schedule["core"]["steps"], await _reached(state))
-    except (
-        AssertionError,
-        psycopg.Error,
-        httpx2.HTTPError,
-        scheduler.Finding,
-    ) as error:
-        error.add_note(f"seed {seed}: {scene}")
-        error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
-        raise
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
+        return parallel_run.Ended(run.schedule["core"]["steps"], await _reached(state))
 
 
 def test_returns_run_concurrently_and_each_ends_once(
     migrated_test_database: str,
     hypothesis_profile: Profile,
 ) -> None:
-    tally: Counter[str] = Counter()
-
-    def one_round(each: rounds.Round) -> None:
-        # The seed is the only draw, and nothing shrinks: see
-        # `test_shipment_runs.py`. A failing seed goes into `@example`.
-        @rounds.seeded(each)
-        @settings(
-            max_examples=each.examples,
-            phases=[Phase.explicit, Phase.reuse, Phase.generate],
-        )
-        @example(seed=7844)  # opened again by a person whose clock is behind the poll's
-        @given(seed=strategies.integers(0, 2**32 - 1))
-        def fuzz(seed: int) -> None:
-            ended = asyncio.run(_one_run(seed))
-            reach.record(tally, ended.reached)
-
-        fuzz()
-
-    rounds.run(
+    parallel_run.run_seeds(
         "return-runs",
         MILESTONES,
-        tally,
-        one_round,
+        _one_run,
         examples=examples(hypothesis_profile, 20),
         reach_dir=reach.REACH_DIR,
+        # Opened again by a person whose clock is behind the poll's.
+        pinned=(7844,),
     )
 
 
 def test_a_return_run_replays_the_same_steps_twice(
     migrated_test_database: str,
 ) -> None:
-    """The same seed again, each run emptied before it."""
-    paused = 0
-    for seed in REPLAYED:
-        first = asyncio.run(_one_run(seed))
-        assert asyncio.run(_one_run(seed)) == first
-        if "a task paused at a lock" in first.reached:
-            paused += 1
-    assert paused > 0, "no run paused a task"
+    assert_replays(_one_run)

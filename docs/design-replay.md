@@ -91,8 +91,8 @@ step, pause, pick and deadlocks. What is particular here:
 - **Draws.** The shipment run draws its seed and nothing else. The wiring, the
   driver's actions and what each picks, the turns and the ids come from it, each
   task's ids from a stream of its own, so a switch does not change another
-  task's. A failure names the seed, `_one_run(seed)` is that run again, and an
-  `@example(seed=...)` pins it. Nothing shrinks. The probe run is short and
+  task's. A failure names the seed, `_one_run(seed)` is that run again, and
+  `pinned` of `run_seeds` keeps it. Nothing shrinks. The probe run is short and
   draws each turn, so there a failure shrinks; it draws each example by itself
   (`fuzz_check.independent`).
 - **The test cluster** reports no deadlock itself

@@ -19,16 +19,12 @@ The monitor checks the rules of confirming_checks.py and taking_checks.py, and t
 refund exceeds its payment, one snapshot at a time. Drained, every dispute ended and
 every 2 days over, each order has its shipment or its buyer the money, once."""
 
-import asyncio
 import random
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
 
-import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler, rounds, scheduler
-from hypothesis import Phase, given, settings, strategies
+from fuzz_check import parallel_run, postgresql_scheduler
 
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.shop import FLAVOURS
@@ -51,13 +47,14 @@ from tests.concurrent.actions import (
 )
 from tests.concurrent.run import (
     Run,
-    answered,
+    assert_replays,
     drain,
     idle,
     move_clock,
-    new_run,
     open_ours,
     run_concurrently,
+    run_reached,
+    started,
     stream,
     until_people_left,
     until_quiet,
@@ -103,7 +100,7 @@ from tests.flow.storefront_actions import (
     quoted_sessions,
 )
 from tests.flow.taking_checks import check_none_left_open, check_takings
-from tests.helpers import TEST_URL, empty_tables, wire
+from tests.helpers import TEST_URL
 from tests.run_clock import RUN_START, check_moments
 from tests.shops.catalog import goods, put, set_stock, with_stock
 from tests.shops.support import (
@@ -124,8 +121,6 @@ LEAST_ACTIONS = 2
 MOST_ACTIONS = 6
 LEAST_VISITS = 1
 MOST_VISITS = 4
-# The seeds the replay test runs twice; at least one pauses a task at a lock.
-REPLAYED = (0, 1)
 READING_TURNS = (0, 1, 1, 8, 30)
 STEPS = (
     ConsumerName.ORDER_CONFIRMATION_EXPIRE,
@@ -169,12 +164,6 @@ MILESTONES = (
     "no payment: sold out",
     "a task paused at a lock",
 )
-
-
-@dataclass(frozen=True)
-class ConfirmingRun:
-    steps: list[str]
-    reached: set[str]
 
 
 @dataclass(kw_only=True)
@@ -419,32 +408,22 @@ async def _reached(state: _World) -> set[str]:
     reached = set(state.met)
     async with await connect(TEST_URL) as conn:
         reached |= await confirmations_reached(conn)
-    if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
-        reached.add("a task paused at a lock")
+    reached |= run_reached(state.run)
     return reached & set(MILESTONES)
 
 
-async def _one_run(seed: int) -> ConfirmingRun:
+async def _one_run(seed: int) -> parallel_run.Ended:
     """The seed decides every step: the start, what each task picks, the turns and
     the ids."""
     rng = parallel_run.seeded(seed, "picks")
     actions = rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
-    await empty_tables(TEST_URL)
-    clock = [RUN_START]
-    run = new_run(TEST_URL, clock, seed, people=True)
-    wired = wire(
-        TEST_URL,
-        lambda: clock[0],
-        lambda: stream(run),
-        open_connection=run.open_connection,
-        open_at_fakes=run.open_at_fakes,
-        answered=lambda: answered(run),
-    )
-    try:
+    async with started(seed, people=True) as live:
+        run = live.run
+        wired = live.wired
         state = _World(
             run=run,
             shops=await register_app(
-                TEST_URL, rng.choice(FLAVOURS), wired, clock, stream(run)
+                TEST_URL, rng.choice(FLAVOURS), wired, run.clock, stream(run)
             ),
             rng=rng,
             orders=[],
@@ -467,41 +446,17 @@ async def _one_run(seed: int) -> ConfirmingRun:
 
         await run_concurrently(run, wired.http, every_moment, drive, visit)
         await _check_drained(state)
-        return ConfirmingRun(run.schedule["core"]["steps"], await _reached(state))
-    except (AssertionError, psycopg.Error, scheduler.Finding) as error:
-        error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
-        raise
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
+        return parallel_run.Ended(run.schedule["core"]["steps"], await _reached(state))
 
 
 def test_orders_that_wait_are_decided_once_whoever_comes(
     migrated_test_database: str,
     hypothesis_profile: Profile,
 ) -> None:
-    tally: Counter[str] = Counter()
-
-    def one_round(each: rounds.Round) -> None:
-        # The seed is the only draw, and nothing shrinks: see
-        # `test_shipment_runs.py`. A failing seed goes into `@example`.
-        @rounds.seeded(each)
-        @settings(
-            max_examples=each.examples,
-            phases=[Phase.explicit, Phase.reuse, Phase.generate],
-        )
-        @given(seed=strategies.integers(0, 2**32 - 1))
-        def fuzz(seed: int) -> None:
-            ended = asyncio.run(_one_run(seed))
-            reach.record(tally, ended.reached)
-
-        fuzz()
-
-    rounds.run(
+    parallel_run.run_seeds(
         "confirming-runs",
         MILESTONES,
-        tally,
-        one_round,
+        _one_run,
         examples=examples(hypothesis_profile, 15),
         reach_dir=reach.REACH_DIR,
     )
@@ -510,11 +465,4 @@ def test_orders_that_wait_are_decided_once_whoever_comes(
 def test_a_confirming_run_replays_the_same_steps_twice(
     migrated_test_database: str,
 ) -> None:
-    """The same seed again, each run emptied before it."""
-    paused = 0
-    for seed in REPLAYED:
-        first = asyncio.run(_one_run(seed))
-        assert asyncio.run(_one_run(seed)) == first
-        if "a task paused at a lock" in first.reached:
-            paused += 1
-    assert paused > 0, "no run paused a task"
+    assert_replays(_one_run)

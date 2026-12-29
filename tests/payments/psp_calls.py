@@ -1,6 +1,8 @@
 """What the tests of the fake PSP through our port share: a payment made there, and
 what happens at the PSP without us."""
 
+import httpx2
+
 from mor.ids import PspIdempotencyKey, PspPaymentId
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -63,3 +65,11 @@ async def script(setup: Setup, operation: str, fault: str) -> None:
         },
     )
     assert scripted.status_code == 204, scripted.text
+
+
+async def psp_sends_again(control: httpx2.AsyncClient, *, everything: bool) -> None:
+    """The PSP sends its events again: all, or those it could not deliver."""
+    response = await control.post(
+        "http://mor/_fake/psp/acct/events/redeliver", json={"all": everything}
+    )
+    assert response.status_code == 200, response.text

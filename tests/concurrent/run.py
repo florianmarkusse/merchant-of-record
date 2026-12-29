@@ -1,6 +1,7 @@
 """What every concurrent flow run shares (docs/design-architecture.md §10,
 layer 3; docs/design-replay.md, Parallel runs): the workers, the monitor,
-waiting for the outbox to go quiet, and which task goes next.
+waiting for the outbox to go quiet, which task goes next, and the check that a
+run replays.
 
 A run's tasks on the shared scheduler: up to eight workers, each its own
 connection running the real `drain_once`, a monitor, and the run's own driver
@@ -9,13 +10,17 @@ in an order drawn from the run's seed, so a finding replays. A web request or a
 fake runs inside the task that called it, on a connection of its own.
 """
 
+import asyncio
 import random
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 import httpx2
 import postgresql_kit.connection
+import psycopg
 from fuzz_check import parallel_run, postgresql_scheduler, scheduler, turns
 from fuzz_check.parallel_run import Role
 from messaging_kit.outcome import Failed, Ran
@@ -25,7 +30,17 @@ from postgresql_kit.rows import one_value
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.connection import FAKE_OPTIONS
 from mor.messaging.worker import drain_once
-from tests.helpers import ENV, KEYS, WorkerCrash, crash
+from tests.helpers import (
+    ENV,
+    KEYS,
+    TEST_URL,
+    Wired,
+    WorkerCrash,
+    crash,
+    empty_tables,
+    wire,
+)
+from tests.run_clock import RUN_START
 
 
 DRIVER = Role(name="driver", kind="leads", counts=(1,))
@@ -44,6 +59,9 @@ ANSWERED = "call: answered"
 LOOKS = 2000
 # How long its tasks go on or stand aside: others for long, or hardly at all.
 PACES = turns.Paces(staying=(24, 8, 3), holding=(16, 10), aside=(1000, 3000))
+# The seeds a replay test runs twice; at least one of each run's pauses a task.
+REPLAYED = (0, 1)
+PAUSED = "a task paused at a lock"
 
 
 @dataclass(kw_only=True)
@@ -116,6 +134,70 @@ async def answered(run: Run) -> None:
     read, as during any real call."""
     if not run.schedule["configuring"]:
         await postgresql_scheduler.gate(run.schedule, ANSWERED)
+
+
+@dataclass(frozen=True)
+class Live:
+    run: Run
+    wired: Wired
+
+
+@asynccontextmanager
+async def started(
+    seed: int,
+    *,
+    people: bool = False,
+    at_answer: Callable[[Run], Awaitable[None]] = answered,
+) -> AsyncGenerator[Live]:
+    """A run on emptied tables, our app and the fakes wired to its scheduler. A
+    failure inside notes the seed and the last steps. `at_answer`: what happens at a
+    vendor's answer."""
+    await empty_tables(TEST_URL)
+    run = new_run(TEST_URL, [RUN_START], seed, people=people)
+    wired = wire(
+        TEST_URL,
+        lambda: run.clock[0],
+        lambda: stream(run),
+        open_connection=run.open_connection,
+        open_at_fakes=run.open_at_fakes,
+        answered=lambda: at_answer(run),
+    )
+    async with wired.http, wired.control:
+        try:
+            yield Live(run, wired)
+        except (
+            AssertionError,
+            psycopg.Error,
+            httpx2.HTTPError,
+            # Not an `Exception`: a deadlock, say.
+            scheduler.Finding,
+        ) as error:
+            error.add_note(f"seed {seed}")
+            error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
+            raise
+
+
+def run_reached(run: Run) -> set[str]:
+    """The milestones any run can have."""
+    reached: set[str] = set()
+    if postgresql_scheduler.waited_at_a_lock(run.schedule["core"]["steps"]):
+        reached.add(PAUSED)
+    if run.crashes > 0:
+        reached.add("a worker died at its call")
+    return reached
+
+
+def assert_replays(
+    one_run: Callable[[int], Coroutine[Any, Any, parallel_run.Ended]],
+) -> None:
+    """The same seed again, each run emptied before it, takes the same steps."""
+    paused = 0
+    for seed in REPLAYED:
+        first = asyncio.run(one_run(seed))
+        assert asyncio.run(one_run(seed)) == first
+        if PAUSED in first.reached:
+            paused += 1
+    assert paused > 0, "no run paused a task"
 
 
 def move_clock(run: Run, by: timedelta) -> None:

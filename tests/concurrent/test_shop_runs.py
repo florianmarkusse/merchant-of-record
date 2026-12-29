@@ -32,16 +32,12 @@ then after a night, whatever got lost. Orders that wait for their merchant get n
 here but the end of their 2 days (`test_confirming_runs.py` has the rest).
 """
 
-import asyncio
 import random
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
 
-import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler, rounds, scheduler
-from hypothesis import Phase, given, settings, strategies
+from fuzz_check import parallel_run, postgresql_scheduler
 from postgresql_kit.connection import transaction
 
 from mor.catalog.classifying import ChangedSince, Classified
@@ -72,14 +68,15 @@ from tests.concurrent.actions import (
 from tests.concurrent.run import (
     LOOKS,
     Run,
-    answered,
+    assert_replays,
     drain,
     due_now,
     idle,
     move_clock,
-    new_run,
     open_ours,
     run_concurrently,
+    run_reached,
+    started,
     stream,
     until_people_left,
     until_quiet,
@@ -160,8 +157,6 @@ from tests.helpers import (
     RefusingTransport,
     Wired,
     WorkerCrash,
-    empty_tables,
-    wire,
 )
 from tests.run_clock import RUN_START, check_moments
 from tests.shops.catalog import (
@@ -198,8 +193,6 @@ LEAST_ACTIONS = 8
 MOST_ACTIONS = 18
 LEAST_VISITS = 5
 MOST_VISITS = 11
-# The seeds the replay test runs twice; at least one pauses a task at a lock.
-REPLAYED = (0, 1)
 # The platform's answer for a shop without our app.
 NO_APP = 409
 # How many turns pass between two changes at a shop that belong together.
@@ -291,7 +284,7 @@ MILESTONES = (
     "a code followed a SKU",
     "a product removed",
     "a token renewed",
-    "a worker crashed",
+    "a worker died at its call",
     "told and read, so the same",
     "never lost its access",
     "a shop with products deleted",
@@ -307,12 +300,6 @@ MILESTONES = (
     *STOREFRONT_MILESTONES,
     "a cart ended",
 )
-
-
-@dataclass(frozen=True)
-class ShopRun:
-    steps: list[str]
-    reached: set[str]
 
 
 @dataclass(kw_only=True)
@@ -910,14 +897,11 @@ async def _reached(state: _World) -> set[str]:
         reached |= await catalog_reached(conn)
         reached |= await storefronts_reached(conn)
         reached |= await takings_reached(conn)
-    if state.run.crashes > 0:
-        reached.add("a worker crashed")
-    if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
-        reached.add("a task paused at a lock")
+    reached |= run_reached(state.run)
     return reached & set(MILESTONES)
 
 
-async def _one_run(seed: int) -> ShopRun:
+async def _one_run(seed: int) -> parallel_run.Ended:
     """The seed decides every step: the start, what each task picks, the turns and
     the ids."""
     rng = parallel_run.seeded(seed, "picks")
@@ -929,22 +913,13 @@ async def _one_run(seed: int) -> ShopRun:
         * rng.randint(0, MOST_TAX_CHANGES)
     )
     rng.shuffle(actions)
-    await empty_tables(TEST_URL)
-    clock = [RUN_START]
-    run = new_run(TEST_URL, clock, seed, people=True)
-    wired = wire(
-        TEST_URL,
-        lambda: clock[0],
-        lambda: stream(run),
-        open_connection=run.open_connection,
-        open_at_fakes=run.open_at_fakes,
-        answered=lambda: answered(run),
-    )
-    try:
+    async with started(seed, people=True) as live:
+        run = live.run
+        wired = live.wired
         state = _World(
             run=run,
             shops=await register_app(
-                TEST_URL, rng.choice(FLAVOURS), wired, clock, stream(run)
+                TEST_URL, rng.choice(FLAVOURS), wired, run.clock, stream(run)
             ),
             network=wired.network,
             rng=rng,
@@ -982,52 +957,21 @@ async def _one_run(seed: int) -> ShopRun:
 
         await run_concurrently(run, wired.http, every_moment, drive, visit)
         await _check_drained(state, wired)
-        return ShopRun(run.schedule["core"]["steps"], await _reached(state))
-    except (AssertionError, psycopg.Error, scheduler.Finding) as error:
-        error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
-        raise
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
+        return parallel_run.Ended(run.schedule["core"]["steps"], await _reached(state))
 
 
 def test_shops_connect_and_are_synced_concurrently_and_end_as_they_are(
     migrated_test_database: str,
     hypothesis_profile: Profile,
 ) -> None:
-    tally: Counter[str] = Counter()
-
-    def one_round(each: rounds.Round) -> None:
-        # The seed is the only draw, and nothing shrinks: see
-        # `test_shipment_runs.py`. A failing seed goes into `@example`.
-        @rounds.seeded(each)
-        @settings(
-            max_examples=each.examples,
-            phases=[Phase.explicit, Phase.reuse, Phase.generate],
-        )
-        @given(seed=strategies.integers(0, 2**32 - 1))
-        def fuzz(seed: int) -> None:
-            ended = asyncio.run(_one_run(seed))
-            reach.record(tally, ended.reached)
-
-        fuzz()
-
-    rounds.run(
+    parallel_run.run_seeds(
         "shop-runs",
         MILESTONES,
-        tally,
-        one_round,
+        _one_run,
         examples=examples(hypothesis_profile, 15),
         reach_dir=reach.REACH_DIR,
     )
 
 
 def test_a_shop_run_replays_the_same_steps_twice(migrated_test_database: str) -> None:
-    """The same seed again, each run emptied before it."""
-    paused = 0
-    for seed in REPLAYED:
-        first = asyncio.run(_one_run(seed))
-        assert asyncio.run(_one_run(seed)) == first
-        if "a task paused at a lock" in first.reached:
-            paused += 1
-    assert paused > 0, "no run paused a task"
+    assert_replays(_one_run)

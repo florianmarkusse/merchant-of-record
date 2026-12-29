@@ -29,17 +29,13 @@ one last clean cut, the bank's last day, both read; drained. Then the serial
 fuzzer's drained checks, no delivery raised and no advisory lock held.
 """
 
-import asyncio
 import random
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
 import httpx2
-import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler, rounds, scheduler
-from hypothesis import Phase, given, settings, strategies
+from fuzz_check import parallel_run, postgresql_scheduler
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import has_row, one_value
 
@@ -72,12 +68,14 @@ from tests.concurrent.actions import (
 from tests.concurrent.run import (
     Run,
     answered,
+    assert_replays,
     drain,
     idle,
     move_clock,
-    new_run,
     open_ours,
     run_concurrently,
+    run_reached,
+    started,
     stream,
     until_quiet,
 )
@@ -102,9 +100,8 @@ from tests.helpers import (
     TEST_URL,
     VENDOR_TIMEOUT,
     RefusingTransport,
-    empty_tables,
-    wire,
 )
+from tests.payments.psp_calls import psp_sends_again
 from tests.payments.support import (
     ACTOR,
     SGD_PRICE,
@@ -122,8 +119,6 @@ LEAST_PAID = 2
 # How many actions one run takes, at least and at most.
 LEAST_ACTIONS = 20
 MOST_ACTIONS = 40
-# The seeds the replay test runs twice.
-REPLAYED = (0, 1)
 BANK = "bank-sgd"
 # How often a person looks for a credit to link before giving up.
 PAGE_LOOKS = 30
@@ -195,12 +190,6 @@ MILESTONES = (
 )
 
 
-@dataclass(frozen=True)
-class SettlementRun:
-    steps: list[str]
-    reached: set[str]
-
-
 @dataclass(kw_only=True)
 class _Settlement:
     """One run: what its tasks share, its accounts and its sessions."""
@@ -251,13 +240,6 @@ async def _cut_with_faults(state: _Settlement) -> None:
 
 async def _book_at_bank(state: _Settlement) -> None:
     response = await state.control.post(f"http://mor/_fake/bank/{BANK}/book")
-    assert response.status_code == 200, response.text
-
-
-async def _send_everything_again(state: _Settlement, *, everything: bool) -> None:
-    response = await state.control.post(
-        "http://mor/_fake/psp/acct/events/redeliver", json={"all": everything}
-    )
     assert response.status_code == 200, response.text
 
 
@@ -363,7 +345,7 @@ async def _act(state: _Settlement, action: str) -> None:
         case "the psp cuts a settlement":
             await _cut_with_faults(state)
         case "the psp sends everything again":
-            await _send_everything_again(state, everything=True)
+            await psp_sends_again(state.control, everything=True)
         case "the bank books its day":
             await _book_at_bank(state)
         case "a person links a credit":
@@ -487,7 +469,7 @@ async def _drive(state: _Settlement, actions: Sequence[str]) -> None:
         await read_faults_off(conn)
     state.network.refuse_next = 0
     state.network.crash_next = None
-    await _send_everything_again(state, everything=False)
+    await psp_sends_again(state.control, everything=False)
     await all_paid(run, state.control, state.sessions)
     await drain(run, 10)
     # One last cut with no faults, so every run settles what it took, and the
@@ -523,32 +505,20 @@ async def _reached(state: _Settlement) -> set[str]:
     reached = set(state.met)
     async with await connect(TEST_URL) as conn:
         reached |= await settlement_reached(conn)
-    if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
-        reached.add("a task paused at a lock")
-    if state.run.crashes:
-        reached.add("a worker died at its call")
+    reached |= run_reached(state.run)
     return reached & set(MILESTONES)
 
 
-async def _one_run(seed: int) -> SettlementRun:
+async def _one_run(seed: int) -> parallel_run.Ended:
     """The seed decides every step: the wiring, the driver's actions and what
     each picks, the turns and the ids."""
     rng = parallel_run.seeded(seed, "picks")
     actions = rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
-    await empty_tables(TEST_URL)
-    clock = [RUN_START]
-    run = new_run(TEST_URL, clock, seed)
-    wired = wire(
-        TEST_URL,
-        lambda: clock[0],
-        lambda: stream(run),
-        open_connection=run.open_connection,
-        open_at_fakes=run.open_at_fakes,
-        answered=lambda: answered(run),
-    )
-    ids = stream(run)
-    guard = rng.choice((DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE))
-    try:
+    async with started(seed) as live:
+        run = live.run
+        wired = live.wired
+        ids = stream(run)
+        guard = rng.choice((DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE))
         shop = await make_shop(
             TEST_URL,
             wired.control,
@@ -570,18 +540,18 @@ async def _one_run(seed: int) -> SettlementRun:
                 f"http://mor/_fake/bank/{BANK}",
                 "FAKE-SGD-0001",
                 Currency.SGD,
-                clock[0],
+                run.clock[0],
                 ids,
                 VENDOR_TIMEOUT,
                 interval,
             )
-            await set_payout_destination(conn, shop.account.id, bank, clock[0])
+            await set_payout_destination(conn, shop.account.id, bank, run.clock[0])
         await _open_bank(wired.control, shop.account.name)
         sessions: list[QuotedSession] = []
         for _ in range(SESSIONS):
             sessions.append(
                 await quoted_session(
-                    TEST_URL, shop.merchant_id, SGD_PRICE, ids, clock[0]
+                    TEST_URL, shop.merchant_id, SGD_PRICE, ids, run.clock[0]
                 )
             )
         state = _Settlement(
@@ -607,53 +577,25 @@ async def _one_run(seed: int) -> SettlementRun:
 
         await run_concurrently(run, wired.http, every_moment, drive)
         await _check_drained(state)
-        return SettlementRun(run.schedule["core"]["steps"], await _reached(state))
-    except (AssertionError, psycopg.Error, scheduler.Finding) as error:
-        error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
-        raise
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
+        return parallel_run.Ended(run.schedule["core"]["steps"], await _reached(state))
 
 
 def test_settlement_and_the_bank_run_concurrently_with_each_line_booked_once(
     migrated_test_database: str,
     hypothesis_profile: Profile,
 ) -> None:
-    tally: Counter[str] = Counter()
-
-    def one_round(each: rounds.Round) -> None:
-        # The seed is the only draw, and nothing shrinks: see test_shipment_runs.py.
-        @rounds.seeded(each)
-        @settings(
-            max_examples=each.examples,
-            phases=[Phase.explicit, Phase.reuse, Phase.generate],
-        )
-        @given(seed=strategies.integers(0, 2**32 - 1))
-        def fuzz(seed: int) -> None:
-            ended = asyncio.run(_one_run(seed))
-            reach.record(tally, ended.reached)
-
-        fuzz()
-
-    rounds.run(
+    parallel_run.run_seeds(
         "settlement-runs",
         MILESTONES,
-        tally,
-        one_round,
+        _one_run,
         examples=examples(hypothesis_profile, 20),
         reach_dir=reach.REACH_DIR,
+        # The PSP releases a payment a worker cancelled just before.
+        pinned=(96,),
     )
 
 
 def test_a_settlement_run_replays_the_same_steps_twice(
     migrated_test_database: str,
 ) -> None:
-    """The same seed again, each run emptied before it."""
-    paused = 0
-    for seed in REPLAYED:
-        first = asyncio.run(_one_run(seed))
-        assert asyncio.run(_one_run(seed)) == first
-        if "a task paused at a lock" in first.reached:
-            paused += 1
-    assert paused > 0, "no run paused a task"
+    assert_replays(_one_run)

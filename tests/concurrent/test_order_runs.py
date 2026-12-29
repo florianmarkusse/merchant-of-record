@@ -24,17 +24,13 @@ one order and one invoice, numbered 1…n, or its attempt with a person), no
 delivery raised or left due and no advisory lock held.
 """
 
-import asyncio
 import random
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
 import httpx2
-import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler, rounds, scheduler
-from hypothesis import Phase, given, settings, strategies
+from fuzz_check import parallel_run, postgresql_scheduler
 from postgresql_kit.rows import fetch_all, one_value
 
 from mor.checkout.records import SESSION_LIFETIME
@@ -56,13 +52,14 @@ from tests.concurrent.actions import (
 )
 from tests.concurrent.run import (
     Run,
-    answered,
+    assert_replays,
     drain,
     idle,
     move_clock,
-    new_run,
     open_ours,
     run_concurrently,
+    run_reached,
+    started,
     stream,
 )
 from tests.flow import reach
@@ -72,7 +69,8 @@ from tests.flow.payment_checks import (
     check_every_action,
     check_every_moment,
 )
-from tests.helpers import TEST_URL, RefusingTransport, empty_tables, wire
+from tests.helpers import TEST_URL, RefusingTransport
+from tests.payments.psp_calls import psp_sends_again
 from tests.payments.support import SGD_PRICE, Wiring, make_shop, quoted_session
 from tests.run_clock import RUN_START, check_moments
 
@@ -82,8 +80,6 @@ MOST_SESSIONS = 10
 # How many actions one run takes, at least and at most.
 LEAST_ACTIONS = 15
 MOST_ACTIONS = 30
-# The seeds the replay test runs twice.
-REPLAYED = (0, 1)
 # So many invoices due at one moment are several.
 SEVERAL = 3
 PUSHES = ("once", "once", "twice")
@@ -162,12 +158,6 @@ MILESTONES = (
 )
 
 
-@dataclass(frozen=True)
-class OrderRun:
-    steps: list[str]
-    reached: set[str]
-
-
 @dataclass(kw_only=True)
 class _Orders:
     """One run: what its tasks share, its account's guard and its sessions."""
@@ -182,13 +172,6 @@ class _Orders:
 
 
 # --- the driver's actions -------------------------------------------------------
-
-
-async def _send_again(state: _Orders, *, everything: bool) -> None:
-    response = await state.control.post(
-        "http://mor/_fake/psp/acct/events/redeliver", json={"all": everything}
-    )
-    assert response.status_code == 200, response.text
 
 
 async def _a_buyer_opens_the_checkout_page(state: _Orders) -> None:
@@ -239,7 +222,7 @@ async def _act(state: _Orders, action: str) -> None:
             again = await a_fact_is_met_again(run, rng, STEPS)
             state.met.add(f"met again: {again}")
         case "the psp sends everything again":
-            await _send_again(state, everything=True)
+            await psp_sends_again(state.control, everything=True)
         case "a connection refused":
             state.network.refuse_next = min(state.network.refuse_next + 1, 2)
         case "a worker dies at its call":
@@ -329,7 +312,7 @@ async def _drive(state: _Orders, actions: Sequence[str]) -> None:
     state.network.refuse_next = 0
     state.network.crash_next = None
     # Webhooks the PSP could not deliver are sent again, as it would.
-    await _send_again(state, everything=False)
+    await psp_sends_again(state.control, everything=False)
     await drain(run, 20)
 
 
@@ -366,10 +349,7 @@ async def _reached(state: _Orders) -> set[str]:
     # `lock_order`: a step shows the start of its statement only.
     if _waited_for(state.run, ": SELECT id, session_id, attempt_id"):
         reached.add("a step waited for the order")
-    if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
-        reached.add("a task paused at a lock")
-    if state.run.crashes:
-        reached.add("a worker died at its call")
+    reached |= run_reached(state.run)
     return reached & set(MILESTONES)
 
 
@@ -382,35 +362,26 @@ def _drawn_actions(rng: random.Random) -> list[str]:
     return actions
 
 
-async def _one_run(seed: int) -> OrderRun:
+async def _one_run(seed: int) -> parallel_run.Ended:
     """The seed decides every step: the wiring, the driver's actions and what
     each picks, the turns and the ids."""
     rng = parallel_run.seeded(seed, "picks")
     actions = _drawn_actions(rng)
-    await empty_tables(TEST_URL)
-    clock = [RUN_START]
-    run = new_run(TEST_URL, clock, seed)
-    wired = wire(
-        TEST_URL,
-        lambda: clock[0],
-        lambda: stream(run),
-        open_connection=run.open_connection,
-        open_at_fakes=run.open_at_fakes,
-        answered=lambda: answered(run),
-    )
-    ids = stream(run)
-    focus_needs_person = rng.randrange(5) == 0
-    guard = (
-        DuplicateGuard.NONE
-        if focus_needs_person
-        else rng.choice((DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE))
-    )
-    capture_mode = (
-        CaptureMode.AUTHORISE_CAPTURE
-        if focus_needs_person
-        else rng.choice(tuple(CaptureMode))
-    )
-    try:
+    async with started(seed) as live:
+        run = live.run
+        wired = live.wired
+        ids = stream(run)
+        focus_needs_person = rng.randrange(5) == 0
+        guard = (
+            DuplicateGuard.NONE
+            if focus_needs_person
+            else rng.choice((DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE))
+        )
+        capture_mode = (
+            CaptureMode.AUTHORISE_CAPTURE
+            if focus_needs_person
+            else rng.choice(tuple(CaptureMode))
+        )
         shop = await make_shop(
             TEST_URL,
             wired.control,
@@ -432,7 +403,7 @@ async def _one_run(seed: int) -> OrderRun:
         )
         for _ in range(rng.randint(LEAST_SESSIONS, MOST_SESSIONS)):
             quoted = await quoted_session(
-                TEST_URL, shop.merchant_id, SGD_PRICE, ids, clock[0]
+                TEST_URL, shop.merchant_id, SGD_PRICE, ids, run.clock[0]
             )
             await press_pay(run, quoted)
             state.sessions.append(quoted.session_id)
@@ -448,40 +419,17 @@ async def _one_run(seed: int) -> OrderRun:
 
         await run_concurrently(run, wired.http, every_moment, drive)
         await _check_drained(state)
-        return OrderRun(run.schedule["core"]["steps"], await _reached(state))
-    except (AssertionError, psycopg.Error, scheduler.Finding) as error:
-        error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
-        raise
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
+        return parallel_run.Ended(run.schedule["core"]["steps"], await _reached(state))
 
 
 def test_orders_run_concurrently_with_one_invoice_each_and_no_gap(
     migrated_test_database: str,
     hypothesis_profile: Profile,
 ) -> None:
-    tally: Counter[str] = Counter()
-
-    def one_round(each: rounds.Round) -> None:
-        # The seed is the only draw, and nothing shrinks: see test_shipment_runs.py.
-        @rounds.seeded(each)
-        @settings(
-            max_examples=each.examples,
-            phases=[Phase.explicit, Phase.reuse, Phase.generate],
-        )
-        @given(seed=strategies.integers(0, 2**32 - 1))
-        def fuzz(seed: int) -> None:
-            ended = asyncio.run(_one_run(seed))
-            reach.record(tally, ended.reached)
-
-        fuzz()
-
-    rounds.run(
+    parallel_run.run_seeds(
         "order-runs",
         MILESTONES,
-        tally,
-        one_round,
+        _one_run,
         examples=examples(hypothesis_profile, 20),
         reach_dir=reach.REACH_DIR,
     )
@@ -490,11 +438,4 @@ def test_orders_run_concurrently_with_one_invoice_each_and_no_gap(
 def test_an_order_run_replays_the_same_steps_twice(
     migrated_test_database: str,
 ) -> None:
-    """The same seed again, each run emptied before it."""
-    paused = 0
-    for seed in REPLAYED:
-        first = asyncio.run(_one_run(seed))
-        assert asyncio.run(_one_run(seed)) == first
-        if "a task paused at a lock" in first.reached:
-            paused += 1
-    assert paused > 0, "no run paused a task"
+    assert_replays(_one_run)

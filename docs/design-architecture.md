@@ -905,7 +905,7 @@ connections against the same rows. Two parts:
   on a seed of its own, or on the laptop on demand
   (`--hypothesis-seed=<seed>` for another than the fixed one). A failure
   prints its blob, which replays it. A found failure is then pinned as an
-  `@example` in the test and committed.
+  `@example` in the test, a concurrent run's seed in `pinned`, and committed.
 - Plain Hypothesis (MPL-2.0) is the fuzzer (HypoFuzz allows non-commercial use only, and "any use within a
   commercial organization, including internal tooling or testing" needs a
   paid licence). Hypothesis is random rather than coverage-guided, so it

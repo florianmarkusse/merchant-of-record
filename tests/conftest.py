@@ -50,10 +50,10 @@ def thread_audit_allowed() -> frozenset[str]:
 # Hypothesis profiles (design-architecture.md §10). "dev" is the small budget
 # inside every `uv run pytest`, on the fixed seed of pyproject.toml. "soak"
 # is the long run: `HYPOTHESIS_PROFILE=soak uv run pytest`. A failure it finds
-# is pinned as an @example in the test. All print a failure's
-# @reproduce_failure blob, which replays just that example on that commit,
-# whatever the seed. Nothing is timed (fuzzing.md): a busy machine is not a
-# failure, and the soak's hang guard catches a real hang.
+# is pinned as an @example in the test (a concurrent run's seed: `pinned`). All
+# print a failure's @reproduce_failure blob, which replays just that example on
+# that commit, whatever the seed. Nothing is timed (fuzzing.md): a busy machine
+# is not a failure, and the soak's hang guard catches a real hang.
 UNTIMED = [HealthCheck.too_slow]
 settings.register_profile(
     "dev",

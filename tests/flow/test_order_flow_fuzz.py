@@ -62,6 +62,7 @@ from tests.flow.payment_checks import (
 )
 from tests.flow.run_rng import run_rngs
 from tests.helpers import ENV, KEYS, TEST_URL, crash_around_a_call, empty_tables, wire
+from tests.payments.psp_calls import psp_sends_again
 from tests.payments.support import (
     ACTOR,
     SGD_PRICE,
@@ -256,12 +257,7 @@ class OrderFlow(RuleBasedStateMachine):
     def the_psp_sends_everything_again(self) -> None:
         if self.run(self._orders()) > 0:
             self.met.add("events sent again after an order")
-        response = self.run(
-            self.control.post(
-                "http://mor/_fake/psp/acct/events/redeliver", json={"all": True}
-            )
-        )
-        assert response.status_code == 200
+        self.run(psp_sends_again(self.control, everything=True))
 
     @rule(seconds=strategies.integers(min_value=0, max_value=600))
     def clock_moves(self, seconds: int) -> None:
@@ -317,9 +313,7 @@ class OrderFlow(RuleBasedStateMachine):
         return reached | (self.met & set(MILESTONES))
 
     async def _drain_and_check(self) -> None:
-        await self.control.post(
-            "http://mor/_fake/psp/acct/events/redeliver", json={"all": False}
-        )
+        await psp_sends_again(self.control, everything=False)
         for _ in range(20):
             self.now += timedelta(minutes=5)
             await catch_up(self.worker, self.http, self.now, self.rng)

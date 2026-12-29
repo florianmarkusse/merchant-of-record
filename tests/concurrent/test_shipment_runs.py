@@ -39,18 +39,14 @@ no delivery raised (a deadlock, a serialization failure or an unexpected
 unique violation raises) and no advisory lock held.
 """
 
-import asyncio
 import random
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Literal
 
 import httpx2
-import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler, rounds, scheduler
-from hypothesis import Phase, example, given, settings, strategies
+from fuzz_check import parallel_run, postgresql_scheduler
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
 
@@ -99,12 +95,13 @@ from tests.concurrent.actions import (
 )
 from tests.concurrent.run import (
     Run,
-    answered,
+    assert_replays,
     drain,
     move_clock,
-    new_run,
     open_ours,
     run_concurrently,
+    run_reached,
+    started,
     stream,
     until_quiet,
 )
@@ -185,8 +182,6 @@ from tests.helpers import (
     VENDOR_TIMEOUT,
     RefusingTransport,
     carrier_faults_off,
-    empty_tables,
-    wire,
 )
 from tests.payments.support import (
     ACTOR,
@@ -205,8 +200,6 @@ SESSIONS = 4
 # How many of them one run takes, at least and at most.
 LEAST_ACTIONS = 20
 MOST_ACTIONS = 40
-# The seeds the replay test runs twice; 1 pauses a task at a lock.
-REPLAYED = (0, 1)
 # How often the driver looks for a label that is not ours before it gives up.
 LABEL_LOOKS = 30
 WEBHOOK_SECRET = "whsec-carrier-concurrent"
@@ -372,12 +365,6 @@ MILESTONES = (
     "a booking open as its order was cancelled",
     "a task paused at a lock",
 )
-
-
-@dataclass(frozen=True)
-class ShipmentRun:
-    steps: list[str]
-    reached: set[str]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1107,33 +1094,21 @@ async def _reached(state: _Shipments) -> set[str]:
         reached |= await tracking_reached(conn, state.accounts[0].mode)
         reached |= await cancels_reached(conn)
         reached |= await turned_up(conn)
-    if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
-        reached.add("a task paused at a lock")
-    if state.run.crashes:
-        reached.add("a worker died at its call")
+    reached |= run_reached(state.run)
     return (reached | state.met) & set(MILESTONES)
 
 
-async def _one_run(seed: int) -> ShipmentRun:
+async def _one_run(seed: int) -> parallel_run.Ended:
     """The seed decides every step: the wiring, the driver's actions and what
     each picks, the turns and the ids."""
     rng = parallel_run.seeded(seed, "picks")
     focus = rng.choice(FOCUSES)
     actions = rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
     cancels = True if focus == "cancel_refund" else rng.randrange(2) == 0
-    await empty_tables(TEST_URL)
-    clock = [RUN_START]
-    run = new_run(TEST_URL, clock, seed)
-    wired = wire(
-        TEST_URL,
-        lambda: clock[0],
-        lambda: stream(run),
-        open_connection=run.open_connection,
-        open_at_fakes=run.open_at_fakes,
-        answered=lambda: answered(run),
-    )
-    ids = stream(run)
-    try:
+    async with started(seed) as live:
+        run = live.run
+        wired = live.wired
+        ids = stream(run)
         shop = await make_shop(
             TEST_URL,
             wired.control,
@@ -1167,7 +1142,7 @@ async def _one_run(seed: int) -> ShipmentRun:
                 shop.merchant_id,
                 SGD_PRICE,
                 ids,
-                clock[0],
+                run.clock[0],
                 buyer=SG_ADDRESS | {addresses.LINE1: line1},
                 service=service,
             )
@@ -1206,57 +1181,25 @@ async def _one_run(seed: int) -> ShipmentRun:
 
         await run_concurrently(run, wired.http, every_moment, drive)
         await _check_drained(state)
-        return ShipmentRun(run.schedule["core"]["steps"], await _reached(state))
-    except (AssertionError, psycopg.Error, scheduler.Finding) as error:
-        error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
-        raise
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
+        return parallel_run.Ended(run.schedule["core"]["steps"], await _reached(state))
 
 
 def test_shipments_run_concurrently_with_every_label_and_event_once(
     migrated_test_database: str,
     hypothesis_profile: Profile,
 ) -> None:
-    tally: Counter[str] = Counter()
-
-    def one_round(each: rounds.Round) -> None:
-        # The seed is the only draw: Hypothesis makes many examples by copying
-        # parts of earlier ones, and a run with an earlier one's seed and other
-        # actions is much like it. A smaller seed is no simpler run, so nothing
-        # shrinks; a failing seed goes into `@example`.
-        @rounds.seeded(each)
-        @settings(
-            max_examples=each.examples,
-            phases=[Phase.explicit, Phase.reuse, Phase.generate],
-        )
-        @example(seed=176226)  # a silent parcel turns up as its last poll stops it
-        @given(seed=strategies.integers(0, 2**32 - 1))
-        def fuzz(seed: int) -> None:
-            ended = asyncio.run(_one_run(seed))
-            reach.record(tally, ended.reached)
-
-        fuzz()
-
-    rounds.run(
+    parallel_run.run_seeds(
         "shipment-runs",
         MILESTONES,
-        tally,
-        one_round,
+        _one_run,
         examples=examples(hypothesis_profile, 20),
         reach_dir=reach.REACH_DIR,
+        # A silent parcel turns up as its last poll stops it.
+        pinned=(176226,),
     )
 
 
 def test_a_shipment_run_replays_the_same_steps_twice(
     migrated_test_database: str,
 ) -> None:
-    """The same seed again, each run emptied before it."""
-    paused = 0
-    for seed in REPLAYED:
-        first = asyncio.run(_one_run(seed))
-        assert asyncio.run(_one_run(seed)) == first
-        if "a task paused at a lock" in first.reached:
-            paused += 1
-    assert paused > 0, "no run paused a task"
+    assert_replays(_one_run)

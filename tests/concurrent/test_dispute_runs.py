@@ -23,18 +23,14 @@ its drained checks. No delivery and no request raises: a double that only a key 
 shows as a failed one.
 """
 
-import asyncio
 import random
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Literal
 
 import httpx2
-import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler, rounds, scheduler
-from hypothesis import Phase, given, settings, strategies
+from fuzz_check import parallel_run, postgresql_scheduler
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all
 
@@ -58,13 +54,14 @@ from tests.concurrent.actions import (
 )
 from tests.concurrent.run import (
     Run,
-    answered,
+    assert_replays,
     drain,
     idle,
     move_clock,
-    new_run,
     open_ours,
     run_concurrently,
+    run_reached,
+    started,
     stream,
     until_people_left,
 )
@@ -117,7 +114,7 @@ from tests.flow.refund_actions import (
 )
 from tests.flow.refund_checks import check_refunds, check_refunds_drained
 from tests.flow.settlement_checks import lines_waiting
-from tests.helpers import TEST_URL, empty_tables, wire
+from tests.helpers import TEST_URL, wire
 from tests.payments.support import (
     ACTOR,
     SGD_PRICE,
@@ -136,8 +133,6 @@ MOST_ACTIONS = 22
 LEAST_VISITS = 3
 MOST_VISITS = 7
 CUSHION = Money(30_000, Currency.SGD)
-# The seeds the replay test runs twice; at least one pauses a task at a lock.
-REPLAYED = (0, 1)
 # How often a person looks for something to do before leaving it.
 LOOKS = 6
 # How many turns pass between the page and the form.
@@ -230,12 +225,6 @@ MILESTONES = (
     "a worker died at its call",
     "a task paused at a lock",
 )
-
-
-@dataclass(frozen=True)
-class DisputeRun:
-    steps: list[str]
-    reached: set[str]
 
 
 @dataclass(kw_only=True)
@@ -722,33 +711,21 @@ async def _drain_and_check(state: _Disputes, seed: int) -> None:
 async def _reached(state: _Disputes) -> set[str]:
     async with await connect(TEST_URL) as conn:
         reached = await disputes_reached(conn)
-    if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
-        reached.add("a task paused at a lock")
-    if state.run.crashes:
-        reached.add("a worker died at its call")
+    reached |= run_reached(state.run)
     return (reached | state.met) & set(MILESTONES)
 
 
-async def _one_run(seed: int) -> DisputeRun:
+async def _one_run(seed: int) -> parallel_run.Ended:
     """The seed decides every step: the wiring, the scene, what each task picks, the
     turns and the ids."""
     rng = parallel_run.seeded(seed, "picks")
     actions = rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
     scene = rng.choice(SCENES)
     guard = rng.choice((DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE))
-    await empty_tables(TEST_URL)
-    clock = [RUN_START]
-    run = new_run(TEST_URL, clock, seed, people=True)
-    wired = wire(
-        TEST_URL,
-        lambda: clock[0],
-        lambda: stream(run),
-        open_connection=run.open_connection,
-        open_at_fakes=run.open_at_fakes,
-        answered=lambda: answered(run),
-    )
-    ids = stream(run)
-    try:
+    async with started(seed, people=True) as live:
+        run = live.run
+        wired = live.wired
+        ids = stream(run)
         shop = await make_shop(
             TEST_URL,
             wired.control,
@@ -763,12 +740,12 @@ async def _one_run(seed: int) -> DisputeRun:
             ids,
         )
         quoted = await quoted_session(
-            TEST_URL, shop.merchant_id, SGD_PRICE, ids, clock[0]
+            TEST_URL, shop.merchant_id, SGD_PRICE, ids, run.clock[0]
         )
         setup = Setup(
             url=TEST_URL,
             wired=wired,
-            clock=clock,
+            clock=run.clock,
             shop=shop,
             session_id=quoted.session_id,
             option=quoted.option,
@@ -782,7 +759,7 @@ async def _one_run(seed: int) -> DisputeRun:
                 http=wired.http,
                 control=wired.control,
                 network=wired.network,
-                clock=clock,
+                clock=run.clock,
                 rng=ids,
                 shop=shop,
                 keyed=guard == DuplicateGuard.VENDOR_CONSTRAINT,
@@ -818,47 +795,17 @@ async def _one_run(seed: int) -> DisputeRun:
 
         await run_concurrently(run, wired.http, every_moment, drive, visit)
         await _drain_and_check(state, seed)
-        return DisputeRun(run.schedule["core"]["steps"], await _reached(state))
-    except (
-        AssertionError,
-        psycopg.Error,
-        httpx2.HTTPError,
-        scheduler.Finding,
-    ) as error:
-        error.add_note(f"seed {seed}: {scene}")
-        error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
-        raise
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
+        return parallel_run.Ended(run.schedule["core"]["steps"], await _reached(state))
 
 
 def test_disputes_run_concurrently_and_each_is_booked_and_borne_once(
     migrated_test_database: str,
     hypothesis_profile: Profile,
 ) -> None:
-    tally: Counter[str] = Counter()
-
-    def one_round(each: rounds.Round) -> None:
-        # The seed is the only draw, and nothing shrinks: see
-        # `test_shipment_runs.py`. A failing seed goes into `@example`.
-        @rounds.seeded(each)
-        @settings(
-            max_examples=each.examples,
-            phases=[Phase.explicit, Phase.reuse, Phase.generate],
-        )
-        @given(seed=strategies.integers(0, 2**32 - 1))
-        def fuzz(seed: int) -> None:
-            ended = asyncio.run(_one_run(seed))
-            reach.record(tally, ended.reached)
-
-        fuzz()
-
-    rounds.run(
+    parallel_run.run_seeds(
         "dispute-runs",
         MILESTONES,
-        tally,
-        one_round,
+        _one_run,
         examples=examples(hypothesis_profile, 20),
         reach_dir=reach.REACH_DIR,
     )
@@ -867,11 +814,4 @@ def test_disputes_run_concurrently_and_each_is_booked_and_borne_once(
 def test_a_dispute_run_replays_the_same_steps_twice(
     migrated_test_database: str,
 ) -> None:
-    """The same seed again, each run emptied before it."""
-    paused = 0
-    for seed in REPLAYED:
-        first = asyncio.run(_one_run(seed))
-        assert asyncio.run(_one_run(seed)) == first
-        if "a task paused at a lock" in first.reached:
-            paused += 1
-    assert paused > 0, "no run paused a task"
+    assert_replays(_one_run)

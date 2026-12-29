@@ -27,17 +27,13 @@ ours is explained. No delivery and no request raises: a double match that a key
 refuses shows as a failed one.
 """
 
-import asyncio
 import random
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
 import httpx2
-import psycopg
-from fuzz_check import parallel_run, postgresql_scheduler, rounds, scheduler
-from hypothesis import Phase, given, settings, strategies
+from fuzz_check import parallel_run, postgresql_scheduler
 
 from mor.carrier_invoices.records import VarianceBearer
 from mor.db.connect import Connection, connect
@@ -59,13 +55,14 @@ from tests.concurrent.actions import (
 )
 from tests.concurrent.run import (
     Run,
-    answered,
+    assert_replays,
     drain,
     idle,
     move_clock,
-    new_run,
     open_ours,
     run_concurrently,
+    run_reached,
+    started,
     stream,
     until_people_left,
 )
@@ -97,7 +94,7 @@ from tests.flow.carrier_invoice_checks import (
     invoices_reached,
 )
 from tests.flow.payment_checks import check_drained, check_every_action
-from tests.helpers import ENV, KEYS, TEST_URL, empty_tables, wire
+from tests.helpers import ENV, KEYS, TEST_URL
 from tests.payments.support import Wiring, make_shop, quoted_session
 from tests.run_clock import RUN_START, check_moments
 
@@ -107,8 +104,6 @@ LEAST_ACTIONS = 6
 MOST_ACTIONS = 14
 LEAST_VISITS = 6
 MOST_VISITS = 14
-# The seeds the replay test runs twice; at least one pauses a task at a lock.
-REPLAYED = (0, 1)
 # How often a person looks for something to do before leaving it.
 LOOKS = 6
 # How many turns pass between the page and the form.
@@ -157,12 +152,6 @@ MILESTONES = (
     "a line explained meanwhile",
     "a task paused at a lock",
 )
-
-
-@dataclass(frozen=True)
-class InvoiceRun:
-    steps: list[str]
-    reached: set[str]
 
 
 @dataclass(kw_only=True)
@@ -396,29 +385,19 @@ async def _check_drained(state: _Bills) -> None:
 async def _reached(state: _Bills) -> set[str]:
     async with await connect(TEST_URL) as conn:
         reached = await invoices_reached(conn)
-    if postgresql_scheduler.waited_at_a_lock(state.run.schedule["core"]["steps"]):
-        reached.add("a task paused at a lock")
+    reached |= run_reached(state.run)
     return (reached | state.met) & set(MILESTONES)
 
 
-async def _one_run(seed: int) -> InvoiceRun:
+async def _one_run(seed: int) -> parallel_run.Ended:
     """The seed decides every step: the start, what each task picks, the turns and
     the ids."""
     rng = parallel_run.seeded(seed, "picks")
     actions = rng.choices(ACTIONS, k=rng.randint(LEAST_ACTIONS, MOST_ACTIONS))
-    await empty_tables(TEST_URL)
-    clock = [RUN_START]
-    run = new_run(TEST_URL, clock, seed, people=True)
-    wired = wire(
-        TEST_URL,
-        lambda: clock[0],
-        lambda: stream(run),
-        open_connection=run.open_connection,
-        open_at_fakes=run.open_at_fakes,
-        answered=lambda: answered(run),
-    )
-    ids = stream(run)
-    try:
+    async with started(seed, people=True) as live:
+        run = live.run
+        wired = live.wired
+        ids = stream(run)
         shop = await make_shop(
             TEST_URL,
             wired.control,
@@ -434,7 +413,7 @@ async def _one_run(seed: int) -> InvoiceRun:
             run=run,
             control=wired.control,
             rng=rng,
-            account_id=await make_billing_account(TEST_URL, guard, clock[0], ids),
+            account_id=await make_billing_account(TEST_URL, guard, run.clock[0], ids),
             base=account_base(guard),
             cancels=rng.randrange(2) == 0,
             bills=[],
@@ -444,11 +423,11 @@ async def _one_run(seed: int) -> InvoiceRun:
         )
         for _ in range(ORDERS):
             quoted = await quoted_session(
-                TEST_URL, shop.merchant_id, rng.choice(PRICES), ids, clock[0]
+                TEST_URL, shop.merchant_id, rng.choice(PRICES), ids, run.clock[0]
             )
             await press_pay(run, quoted)
         async with await open_ours(run) as conn:
-            await drain_once(conn, wired.http, ENV, KEYS, clock[0], ids)
+            await drain_once(conn, wired.http, ENV, KEYS, run.clock[0], ids)
             waiting = await waiting_payments(conn)
         assert len(waiting) == ORDERS
         for payment_id in waiting:
@@ -467,41 +446,17 @@ async def _one_run(seed: int) -> InvoiceRun:
 
         await run_concurrently(run, wired.http, every_moment, drive, visit)
         await _check_drained(state)
-        return InvoiceRun(run.schedule["core"]["steps"], await _reached(state))
-    except (AssertionError, psycopg.Error, scheduler.Finding) as error:
-        error.add_note(parallel_run.last_steps(run.schedule["core"]["steps"]))
-        raise
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
+        return parallel_run.Ended(run.schedule["core"]["steps"], await _reached(state))
 
 
 def test_bills_are_matched_and_decided_concurrently_and_each_once(
     migrated_test_database: str,
     hypothesis_profile: Profile,
 ) -> None:
-    tally: Counter[str] = Counter()
-
-    def one_round(each: rounds.Round) -> None:
-        # The seed is the only draw, and nothing shrinks: see
-        # `test_shipment_runs.py`. A failing seed goes into `@example`.
-        @rounds.seeded(each)
-        @settings(
-            max_examples=each.examples,
-            phases=[Phase.explicit, Phase.reuse, Phase.generate],
-        )
-        @given(seed=strategies.integers(0, 2**32 - 1))
-        def fuzz(seed: int) -> None:
-            ended = asyncio.run(_one_run(seed))
-            reach.record(tally, ended.reached)
-
-        fuzz()
-
-    rounds.run(
+    parallel_run.run_seeds(
         "carrier-invoice-runs",
         MILESTONES,
-        tally,
-        one_round,
+        _one_run,
         examples=examples(hypothesis_profile, 20),
         reach_dir=reach.REACH_DIR,
     )
@@ -510,11 +465,4 @@ def test_bills_are_matched_and_decided_concurrently_and_each_once(
 def test_a_carrier_invoice_run_replays_the_same_steps_twice(
     migrated_test_database: str,
 ) -> None:
-    """The same seed again, each run emptied before it."""
-    paused = 0
-    for seed in REPLAYED:
-        first = asyncio.run(_one_run(seed))
-        assert asyncio.run(_one_run(seed)) == first
-        if "a task paused at a lock" in first.reached:
-            paused += 1
-    assert paused > 0, "no run paused a task"
+    assert_replays(_one_run)

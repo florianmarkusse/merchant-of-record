@@ -67,24 +67,34 @@ async def waiting_payments(conn: Connection) -> list[PspPaymentId]:
     return [waiting.id for waiting in payments]
 
 
-async def release_payment(
+async def _ask_release(
     control: httpx2.AsyncClient, payment_id: PspPaymentId, push: str
-) -> None:
-    response = await control.post(
+) -> httpx2.Response:
+    return await control.post(
         f"http://mor/_fake/psp/acct/payments/{payment_id}/release",
         json={"outcome": "paid", "push": push},
     )
+
+
+async def release_payment(
+    control: httpx2.AsyncClient, payment_id: PspPaymentId, push: str
+) -> None:
+    response = await _ask_release(control, payment_id, push)
     assert response.status_code == 200, response.text
 
 
 async def the_psp_releases_a_payment(
     run: Run, control: httpx2.AsyncClient, rng: random.Random
 ) -> None:
+    """Refused if a worker cancelled the payment since we looked."""
     async with await open_ours(run) as conn:
         waiting = await waiting_payments(conn)
     if waiting:
         push = rng.choice(("once", "once", "twice"))
-        await release_payment(control, rng.choice(waiting), push)
+        response = await _ask_release(control, rng.choice(waiting), push)
+        if response.status_code != 200:
+            assert response.status_code == 409, response.text
+            assert response.json()["error"] == "not_waiting", response.text
 
 
 @dataclass(frozen=True)
