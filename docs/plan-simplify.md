@@ -72,7 +72,11 @@ Step 8 was split by report (8a to 8d) so each session stays focused and runs its
 fuzzers. Step 8a is done: `Invoice` and `CreditNote` are flat row types with separate line
 readers (`invoice_lines_of`, `credit_note_lines_of`), `payments` and `psp/dev_client.py`
 dropped their repeated shapes, and `tests/payments/psp_calls.py` holds `ask_refund`.
-**Next is step 8b.**
+Step 8b is done: `settlement` shares `book_fee`, `lock_pending_lines`, `lock_payout_of`,
+`rounding_of`, `NoteResult` (with `bank/matching.py`, `note_payout` beside `resolve_exception`),
+and `AccountSummary(account, balances)`; `ledger/entry.py` has `summed`, `dates.py` has
+`start_of_day`, `money.divide`/`Divided` are gone, and redundant tests are trimmed.
+**Next is step 8c.**
 
 ## Decisions
 
@@ -254,6 +258,8 @@ Tier: heavy — money flows.
 
 Report 02, less what step 5 took (`post`, `negated`, `bank/accounts.py`). Check
 `settlement-flow` and `settlement-runs` on the soak budget.
+
+Done.
 
 ### 8c. Payouts and rails
 
