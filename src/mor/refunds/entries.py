@@ -29,6 +29,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
+from typing import Literal
 
 from mor.audit import Actor
 from mor.checkout.records import SoldLine
@@ -252,51 +253,33 @@ def second_capture_entry(
     )
 
 
-def paid_entry(
+def try_entry(
     refund_id: RefundId,
     number: int,
     psp_account_id: PspAccountId,
     amount: Money,
-    paid_at: datetime,
+    moved: Literal["paid", "returned"],
+    moved_at: datetime,
     actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> JournalEntry:
-    """Try `number` paid the buyer."""
+    """A payment clears the debt. Money returned by the PSP restores it."""
+    payable = RefundPayable(psp_account_id)
+    clearing = PspClearing(psp_account_id)
+    match moved:
+        case "paid":
+            description = "paid"
+            lines = [debit(payable, amount), credit(clearing, amount)]
+        case "returned":
+            description = "came back"
+            lines = [debit(clearing, amount), credit(payable, amount)]
     return build_entry(
-        JournalKey(f"refund-paid:{refund_id}:{number}"),
-        f"try {number} of refund {refund_id} paid",
-        paid_at,
+        JournalKey(f"refund-{moved}:{refund_id}:{number}"),
+        f"try {number} of refund {refund_id} {description}",
+        moved_at,
         actor,
-        [
-            debit(RefundPayable(psp_account_id), amount),
-            credit(PspClearing(psp_account_id), amount),
-        ],
-        now,
-        rng,
-    )
-
-
-def returned_entry(
-    refund_id: RefundId,
-    number: int,
-    psp_account_id: PspAccountId,
-    amount: Money,
-    returned_at: datetime,
-    actor: Actor,
-    now: datetime,
-    rng: random.Random,
-) -> JournalEntry:
-    """What try `number` paid came back: the buyer is owed it again."""
-    return build_entry(
-        JournalKey(f"refund-returned:{refund_id}:{number}"),
-        f"try {number} of refund {refund_id} came back",
-        returned_at,
-        actor,
-        [
-            debit(PspClearing(psp_account_id), amount),
-            credit(RefundPayable(psp_account_id), amount),
-        ],
+        lines,
         now,
         rng,
     )

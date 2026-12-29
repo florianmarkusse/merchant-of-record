@@ -23,7 +23,7 @@ from typing import Literal
 
 from mor.audit import Actor, ActorKind
 from mor.checkout.addresses import Address
-from mor.checkout.sessions import read_address, session_by_id
+from mor.checkout.sessions import read_address
 from mor.config import Environment
 from mor.db.connect import Connection
 from mor.disputes.store import RefundBlocker
@@ -123,7 +123,6 @@ class AskedBefore:
 type NotReturnableReason = Literal[
     "number_ahead",  # not the number the order's next return would get
     "no_units",
-    "unknown_line",
     "more_than_left",  # refunded, or in another open return
     "whole_only",  # the PSP gives no parts back
     "not_sent",  # it can still be cancelled, or was
@@ -156,14 +155,12 @@ async def _units_free(conn: Connection, order: Order) -> dict[int, int]:
 
 
 async def _units_refused(
-    conn: Connection, order: LockedOrder, asked: dict[int, int], line_count: int
+    conn: Connection, order: LockedOrder, asked: dict[int, int]
 ) -> NotReturnableReason | None:
     if not asked:
         return "no_units"
     free = await _units_free(conn, order)
     for line, quantity in asked.items():
-        if not 0 <= line < line_count:
-            return "unknown_line"
         if quantity > free.get(line, 0):
             return "more_than_left"
     if not await gives_parts_back(conn, order.id):
@@ -260,8 +257,7 @@ async def ask_return(
         if wanted.quantity < 1:
             return NotReturnable("no_units")
     asked = _by_line(units)
-    session = await session_by_id(conn, order.session_id)
-    refused = await _units_refused(conn, order, asked, len(session.lines))
+    refused = await _units_refused(conn, order, asked)
     if refused is not None:
         return NotReturnable(refused)
     outbound = await order_shipment(conn, order.id)

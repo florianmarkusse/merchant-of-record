@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
 
-from mor.db.connect import connect
+from mor.db.connect import Connection, connect
 from mor.ids import OrderId, PspRefundId, RefundId
 from mor.money.currency import Currency
 from mor.orders.store import lock_order
@@ -24,6 +24,7 @@ from mor.refunds.requests import (
     try_again,
 )
 from tests.helpers import count_rows
+from tests.payments.psp_calls import tell
 from tests.payments.support import ACTOR, Setup, approve_at_the_psp, drain
 
 
@@ -48,16 +49,27 @@ async def ask(
     line: int = 0,
 ) -> RefundMade | NotRefundable:
     async with await connect(setup.url) as conn, transaction(conn):
-        order = await lock_order(conn, order_id)
-        return await request_refund(
-            conn,
-            order,
-            reason,
-            [RefundUnits(line, quantity)],
-            ACTOR,
-            setup.clock[0],
-            setup.rng,
-        )
+        return await ask_on(conn, setup, order_id, quantity, reason, line)
+
+
+async def ask_on(
+    conn: Connection,
+    setup: Setup,
+    order_id: OrderId,
+    quantity: int,
+    reason: OrderRefundReason = RefundReason.WITHDRAWAL,
+    line: int = 0,
+) -> RefundMade | NotRefundable:
+    order = await lock_order(conn, order_id)
+    return await request_refund(
+        conn,
+        order,
+        reason,
+        [RefundUnits(line, quantity)],
+        ACTOR,
+        setup.clock[0],
+        setup.rng,
+    )
 
 
 async def made_refund(
@@ -123,8 +135,6 @@ async def refunds_at_the_psp(setup: Setup) -> int:
 
 async def end_at_the_psp(setup: Setup, tried: Try, outcome: str) -> None:
     """The PSP ends the try's refund, or its money comes back."""
-    told = await setup.wired.control.post(
-        f"{setup.shop.account.base_url}/refunds/{tried.provider_refund_id}/release",
-        json={"outcome": outcome},
+    await tell(
+        setup, f"refunds/{tried.provider_refund_id}/release", {"outcome": outcome}
     )
-    assert told.status_code == 200, told.text

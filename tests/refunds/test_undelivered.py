@@ -24,7 +24,6 @@ from mor.refunds.undelivered import (
 )
 from mor.shipments.cancelling import ask_cancel
 from mor.shipments.corrections import (
-    Corrected,
     Outcome,
     correct,
     preview_correction,
@@ -32,6 +31,7 @@ from mor.shipments.corrections import (
 )
 from mor.shipments.records import State, TrackingStatus
 from mor.shipments.store import ShipmentSummary, recent_shipments
+from tests.flow.correction_actions import correct_as_shown
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
@@ -107,22 +107,8 @@ async def _state(setup: Setup, kind: ShipmentEventKind) -> None:
     """A person states what the carrier told them."""
     shipment = await shipment_of_session(setup)
     change = State(kind, setup.clock[0])
-    async with await connect(setup.url) as conn, transaction(conn):
-        outcome = await preview_correction(
-            conn, shipment, change, ACTOR, setup.clock[0]
-        )
-        assert isinstance(outcome, Outcome), outcome
-        corrected = await correct(
-            conn,
-            shipment.id,
-            change,
-            "the carrier called",
-            shown_as(outcome),
-            ACTOR,
-            setup.clock[0],
-            setup.rng,
-        )
-        assert isinstance(corrected, Corrected), corrected
+    async with await connect(setup.url) as conn:
+        await correct_as_shown(conn, shipment.id, change, setup.clock[0], setup.rng)
 
 
 @pytest.mark.parametrize(

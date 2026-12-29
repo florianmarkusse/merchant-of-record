@@ -221,7 +221,6 @@ async def refusals(
             before += 1
     if asked.number != before + 1:
         found.add("number_ahead")
-    sold = books.sold[asked.order_id]
     free = units_free(books, asked.order_id)
     wanted: dict[int, int] = {}
     for part in asked.units:
@@ -231,9 +230,7 @@ async def refusals(
     if not wanted:
         found.add("no_units")
     for line_no, quantity in wanted.items():
-        if line_no not in sold:
-            found.add("unknown_line")
-        elif quantity > free[line_no]:
+        if quantity > free.get(line_no, 0):
             found.add("more_than_left")
     left: dict[int, int] = {}
     for line_no, quantity in books.left[asked.order_id].items():

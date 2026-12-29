@@ -15,11 +15,10 @@ from postgresql_kit.rows import fetch_all, fetch_one, one_row, one_value
 from mor.audit import Actor
 from mor.db.connect import Connection
 from mor.disputes.entries import MerchantLoss, decision_entry, loss_entry
-from mor.disputes.records import DisputeBearer, is_lost, is_open
+from mor.disputes.records import DisputeBearer, DisputeCause, is_lost, is_open
 from mor.ids import (
+    ActorId,
     DisputeId,
-    MerchantId,
-    OrderId,
     PaymentAttemptId,
     PspAccountId,
     PspDisputeId,
@@ -30,6 +29,7 @@ from mor.ledger.store import record_entry
 from mor.messaging.facts import DisputeEventReceivedV1
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.orders.store import order_by_attempt
 from mor.payments.attempts import Attempt
 from mor.psp.port import DisputeEventKind, DisputeReason, DisputeStatus
 
@@ -147,6 +147,8 @@ class DisputeNews:
     reason: DisputeReason
     vendor_reason: str
     respond_by: datetime
+    occurred_at: datetime
+    recorded_at: datetime
 
 
 async def events_of(conn: Connection, dispute_id: DisputeId) -> list[DisputeNews]:
@@ -155,7 +157,8 @@ async def events_of(conn: Connection, dispute_id: DisputeId) -> list[DisputeNews
     return await fetch_all(
         conn,
         """
-        SELECT vendor_event_id, kind, amount_minor, reason, vendor_reason, respond_by
+        SELECT vendor_event_id, kind, amount_minor, reason, vendor_reason, respond_by,
+               occurred_at, recorded_at
         FROM dispute_event WHERE dispute_id = %(dispute)s
         ORDER BY occurred_at, vendor_event_id
         """,
@@ -195,11 +198,21 @@ class DisputeDecision:
     number: int
     loss: int
     bearer: DisputeBearer
+    cause: DisputeCause
+    note: str
     lost_minor: int
     fee_minor: int | None
     conversion_fee_minor: int | None
     merchant_amount_minor: int | None
     merchant_currency: Currency | None
+    actor_id: ActorId
+    decided_at: datetime
+
+
+DECISION_COLUMNS = """
+number, loss, bearer, cause, note, lost_minor, fee_minor, conversion_fee_minor,
+merchant_amount_minor, merchant_currency, actor_id, decided_at
+"""
 
 
 async def newest_decision(
@@ -207,9 +220,8 @@ async def newest_decision(
 ) -> DisputeDecision | None:
     return await fetch_one(
         conn,
-        """
-        SELECT number, loss, bearer, lost_minor, fee_minor, conversion_fee_minor,
-               merchant_amount_minor, merchant_currency
+        f"""
+        SELECT {DECISION_COLUMNS}
         FROM dispute_decision WHERE dispute_id = %(dispute)s
         ORDER BY number DESC LIMIT 1
         """,
@@ -239,22 +251,6 @@ def booked_loss(decision: DisputeDecision, currency: Currency) -> MerchantLoss |
             )
 
 
-@dataclass(frozen=True)
-class DisputedOrder:
-    id: OrderId
-    merchant_id: MerchantId
-
-
-async def disputed_order(conn: Connection, dispute: Dispute) -> DisputedOrder:
-    """Its payment's order, which a decision against the merchant needs."""
-    return await one_row(
-        conn,
-        "SELECT id, merchant_id FROM order_ WHERE attempt_id = %(attempt)s",
-        {"attempt": dispute.attempt_id},
-        DisputedOrder,
-    )
-
-
 async def undo_decision(
     conn: Connection,
     dispute: LockedDispute,
@@ -270,7 +266,8 @@ async def undo_decision(
     borne = booked_loss(decision, dispute.currency)
     if borne is None:
         return
-    order = await disputed_order(conn, dispute)
+    order = await order_by_attempt(conn, dispute.attempt_id)
+    assert order is not None, dispute.id  # a merchant loss requires an order
     await record_entry(
         conn,
         decision_entry(

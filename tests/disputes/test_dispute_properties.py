@@ -178,6 +178,8 @@ def _moved(number: int, kind: DisputeEventKind, amount_minor: int) -> DisputeNew
         reason=DisputeReason.FRAUD,
         vendor_reason="fraudulent",
         respond_by=NOW + timedelta(days=7),
+        occurred_at=NOW,
+        recorded_at=NOW,
     )
 
 

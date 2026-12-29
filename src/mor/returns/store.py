@@ -17,7 +17,6 @@ from mor.ids import (
     ReturnRequestId,
     new_uuid7,
 )
-from mor.refunds.records import RefundReason
 from mor.returns.records import (
     LockedReturn,
     ReturnReason,
@@ -25,59 +24,6 @@ from mor.returns.records import (
     ReturnState,
     ReturnUnits,
 )
-
-
-@dataclass(frozen=True, kw_only=True)
-class _ReturnRow:
-    id: ReturnRequestId
-    order_id: OrderId
-    number: int
-    reason: RefundReason
-    explanation: str
-    state: ReturnState
-    market_load_id: MarketLoadId
-    choice_id: MerchantReturnChoiceId | None
-    goes_back: bool
-    answer_due_at: datetime | None
-    closes_at: datetime | None
-    requested_at: datetime
-    rejected_because: str | None
-
-
-def return_reason(reason: RefundReason) -> ReturnReason:
-    match reason:
-        case (
-            RefundReason.WITHDRAWAL
-            | RefundReason.DEFECTIVE
-            | RefundReason.NOT_AS_DESCRIBED
-        ):
-            return reason
-        case (
-            RefundReason.CANCELLED
-            | RefundReason.OUT_OF_STOCK
-            | RefundReason.LOST
-            | RefundReason.UNDELIVERABLE
-            | RefundReason.SECOND_CAPTURE
-        ):
-            raise AssertionError(f"`return_request_reason` refuses {reason}")
-
-
-def _return(row: _ReturnRow) -> ReturnRequest:
-    return ReturnRequest(
-        id=row.id,
-        order_id=row.order_id,
-        number=row.number,
-        reason=return_reason(row.reason),
-        explanation=row.explanation,
-        state=row.state,
-        market_load_id=row.market_load_id,
-        choice_id=row.choice_id,
-        goes_back=row.goes_back,
-        answer_due_at=row.answer_due_at,
-        closes_at=row.closes_at,
-        requested_at=row.requested_at,
-        rejected_because=row.rejected_because,
-    )
 
 
 _RETURN_COLUMNS = """
@@ -98,26 +44,22 @@ async def lock_return(conn: Connection, return_id: ReturnRequestId) -> LockedRet
         FROM return_request WHERE id = %(return_id)s FOR NO KEY UPDATE
         """,
         {"return_id": return_id},
-        _ReturnRow,
+        ReturnRequest,
     )
-    return LockedReturn(_return(row))
+    return LockedReturn(row)
 
 
 async def order_returns(conn: Connection, order_id: OrderId) -> list[ReturnRequest]:
     """In their numbers' order."""
-    rows = await fetch_all(
+    return await fetch_all(
         conn,
         f"""
         SELECT {_RETURN_COLUMNS}
         FROM return_request WHERE order_id = %(order_id)s ORDER BY number
         """,
         {"order_id": order_id},
-        _ReturnRow,
+        ReturnRequest,
     )
-    returns: list[ReturnRequest] = []
-    for row in rows:
-        returns.append(_return(row))
-    return returns
 
 
 async def order_of_return(conn: Connection, return_id: ReturnRequestId) -> OrderId:
@@ -125,7 +67,7 @@ async def order_of_return(conn: Connection, return_id: ReturnRequestId) -> Order
         conn,
         f"SELECT {_RETURN_COLUMNS} FROM return_request WHERE id = %(return_id)s",
         {"return_id": return_id},
-        _ReturnRow,
+        ReturnRequest,
     )
     return row.order_id
 
@@ -200,32 +142,17 @@ async def insert_return(
     return return_id
 
 
-@dataclass(frozen=True)
-class _LineUnits:
-    line_no: int
-    quantity: int
-
-
-def _units(rows: Sequence[_LineUnits]) -> list[ReturnUnits]:
-    units: list[ReturnUnits] = []
-    for row in rows:
-        units.append(ReturnUnits(row.line_no, row.quantity))
-    return units
-
-
 async def return_units(
     conn: Connection, return_id: ReturnRequestId
 ) -> list[ReturnUnits]:
-    return _units(
-        await fetch_all(
-            conn,
-            """
-            SELECT line_no, quantity FROM return_line
-            WHERE return_id = %(return_id)s ORDER BY line_no
-            """,
-            {"return_id": return_id},
-            _LineUnits,
-        )
+    return await fetch_all(
+        conn,
+        """
+        SELECT line_no AS line, quantity FROM return_line
+        WHERE return_id = %(return_id)s ORDER BY line_no
+        """,
+        {"return_id": return_id},
+        ReturnUnits,
     )
 
 
@@ -234,19 +161,17 @@ async def units_in_open_returns(
 ) -> list[ReturnUnits]:
     """Those asked back and neither refunded for it, refused nor closed. Under the
     order's lock, which every step that adds one takes."""
-    return _units(
-        await fetch_all(
-            conn,
-            """
-            SELECT l.line_no, sum(l.quantity)::int AS quantity
-            FROM return_line l JOIN return_request r ON r.id = l.return_id
-            WHERE r.order_id = %(order_id)s AND r.state IN ('requested', 'approved')
-              AND NOT EXISTS (SELECT 1 FROM refund f WHERE f.return_id = r.id)
-            GROUP BY l.line_no ORDER BY l.line_no
-            """,
-            {"order_id": order_id},
-            _LineUnits,
-        )
+    return await fetch_all(
+        conn,
+        """
+        SELECT l.line_no AS line, sum(l.quantity)::int AS quantity
+        FROM return_line l JOIN return_request r ON r.id = l.return_id
+        WHERE r.order_id = %(order_id)s AND r.state IN ('requested', 'approved')
+          AND NOT EXISTS (SELECT 1 FROM refund f WHERE f.return_id = r.id)
+        GROUP BY l.line_no ORDER BY l.line_no
+        """,
+        {"order_id": order_id},
+        ReturnUnits,
     )
 
 

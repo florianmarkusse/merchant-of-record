@@ -7,13 +7,14 @@ import random
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import NewType
+from typing import Literal, NewType
 
 from postgresql_kit.rows import fetch_all, maybe_value, one_row
 
 from mor.audit import Actor
 from mor.db.connect import Connection
 from mor.ids import (
+    ActorId,
     OrderId,
     PaymentAttemptId,
     PspAccountId,
@@ -40,10 +41,8 @@ from mor.money.currency import Currency
 from mor.psp.accounts import read_psp_account
 from mor.psp.port import PspAccount, RefundStatus, StatusMode
 from mor.refunds.amounts import RefundPart, Share
-from mor.refunds.entries import paid_entry, returned_entry
+from mor.refunds.entries import try_entry
 from mor.refunds.records import (
-    RefundBearer,
-    RefundReason,
     RefundState,
     StaleNews,
     after_status,
@@ -55,10 +54,6 @@ from mor.refunds.records import (
 class Refund:
     id: RefundId
     attempt_id: PaymentAttemptId
-    order_id: OrderId | None
-    number: int
-    reason: RefundReason
-    bearer: RefundBearer | None
     amount: Money
     state: RefundState
 
@@ -71,26 +66,9 @@ LockedRefund = NewType("LockedRefund", Refund)
 class _RefundRow:
     id: RefundId
     attempt_id: PaymentAttemptId
-    order_id: OrderId | None
-    number: int
-    reason: RefundReason
-    bearer: RefundBearer | None
     amount_minor: int
     currency: Currency
     state: RefundState
-
-
-def _refund(row: _RefundRow) -> Refund:
-    return Refund(
-        id=row.id,
-        attempt_id=row.attempt_id,
-        order_id=row.order_id,
-        number=row.number,
-        reason=row.reason,
-        bearer=row.bearer,
-        amount=Money(row.amount_minor, row.currency),
-        state=row.state,
-    )
 
 
 async def lock_refund(conn: Connection, refund_id: RefundId) -> LockedRefund:
@@ -98,14 +76,20 @@ async def lock_refund(conn: Connection, refund_id: RefundId) -> LockedRefund:
     row = await one_row(
         conn,
         """
-        SELECT id, attempt_id, order_id, number, reason, bearer, amount_minor,
-               currency, state
+        SELECT id, attempt_id, amount_minor, currency, state
         FROM refund WHERE id = %(refund)s FOR UPDATE
         """,
         {"refund": refund_id},
         _RefundRow,
     )
-    return LockedRefund(_refund(row))
+    return LockedRefund(
+        Refund(
+            id=row.id,
+            attempt_id=row.attempt_id,
+            amount=Money(row.amount_minor, row.currency),
+            state=row.state,
+        )
+    )
 
 
 async def refund_of_account(
@@ -209,6 +193,9 @@ class RefundTry:
     state: VendorRequestState
     outcome: RefundState
     provider_refund_id: PspRefundId | None
+    detail: str | None
+    actor_id: ActorId
+    created_at: datetime
 
 
 async def tries_of(conn: Connection, refund_id: RefundId) -> list[RefundTry]:
@@ -216,7 +203,8 @@ async def tries_of(conn: Connection, refund_id: RefundId) -> list[RefundTry]:
     return await fetch_all(
         conn,
         """
-        SELECT id, number, idempotency_key, state, outcome, provider_refund_id
+        SELECT id, number, idempotency_key, state, outcome, provider_refund_id,
+               detail, actor_id, created_at
         FROM refund_request WHERE refund_id = %(refund)s ORDER BY number
         """,
         {"refund": refund_id},
@@ -285,28 +273,20 @@ async def settle_try(
         " WHERE id = %(id)s",
         {"outcome": outcome, "detail": detail, "id": tried.id},
     )
+    movement: Literal["paid", "returned"] | None = None
     if outcome == RefundState.SUCCEEDED:
-        await record_entry(
-            conn,
-            paid_entry(
-                refund.id,
-                tried.number,
-                account.id,
-                refund.amount,
-                moved_at,
-                actor,
-                now,
-                rng,
-            ),
-        )
+        movement = "paid"
     elif tried.outcome == RefundState.SUCCEEDED:
+        movement = "returned"
+    if movement is not None:
         await record_entry(
             conn,
-            returned_entry(
+            try_entry(
                 refund.id,
                 tried.number,
                 account.id,
                 refund.amount,
+                movement,
                 moved_at,
                 actor,
                 now,

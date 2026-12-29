@@ -6,7 +6,7 @@ with all that happened to it. Nothing here writes.
 from dataclasses import dataclass
 from datetime import datetime
 
-from postgresql_kit.rows import fetch_all, maybe_value
+from postgresql_kit.rows import fetch_all, fetch_one
 
 from mor.checkout.records import SoldLine
 from mor.checkout.sessions import session_by_id
@@ -22,14 +22,13 @@ from mor.ids import (
     PspRefundId,
     RefundId,
 )
-from mor.messaging.guard import VendorRequestState
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.psp.port import RefundEventKind
 from mor.refunds.amounts import RefundPart
 from mor.refunds.records import RefundBearer, RefundReason, RefundState
 from mor.refunds.requests import RefundUnits
-from mor.refunds.store import parts_of
+from mor.refunds.store import RefundTry, parts_of, tries_of
 
 
 # --- an order's -------------------------------------------------------------------
@@ -104,7 +103,7 @@ async def merchant_refund(
     conn: Connection, merchant_id: MerchantId, refund_id: RefundId
 ) -> OrderRefund | None:
     """Of the merchant's own order. A second capture's is no merchant's."""
-    rows = await fetch_all(
+    row = await fetch_one(
         conn,
         """
         SELECT r.id, r.order_id, r.reason, r.state, r.amount_minor, r.currency,
@@ -116,7 +115,7 @@ async def merchant_refund(
         {"refund": refund_id, "merchant": merchant_id},
         _OrderRefundRow,
     )
-    return await _order_refund(conn, rows[0]) if rows else None
+    return None if row is None else await _order_refund(conn, row)
 
 
 # --- every one, for staff -----------------------------------------------------------
@@ -189,17 +188,7 @@ class RefundFacts:
     actor_id: ActorId
     requested_at: datetime
     updated_at: datetime
-
-
-@dataclass(frozen=True, kw_only=True)
-class TryMade:
-    number: int
-    state: VendorRequestState
-    outcome: RefundState
-    provider_refund_id: PspRefundId | None
-    detail: str | None
-    actor_id: ActorId
-    created_at: datetime
+    credit_note_number: str | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -219,43 +208,35 @@ class RefundHistory:
     facts: RefundFacts
     sold: tuple[SoldLine, ...]  # what `parts` number
     parts: tuple[RefundPart, ...]
-    tries: tuple[TryMade, ...]  # oldest first
+    tries: tuple[RefundTry, ...]  # oldest first
     events: tuple[EventHeard, ...]  # as we stored them
-    credit_note_number: str | None
 
 
 async def refund_history(conn: Connection, refund_id: RefundId) -> RefundHistory | None:
-    found = await fetch_all(
+    facts = await fetch_one(
         conn,
         """
         SELECT r.id, r.order_id, a.session_id, m.display_name AS merchant_name,
                a.psp_account_id, p.name AS psp_account_name, a.provider_payment_id,
                r.reason, r.bearer, r.amount_minor, r.currency, r.state,
                r.passed_on_minor, r.merchant_amount_minor, r.merchant_currency,
-               r.actor_id, r.requested_at, r.updated_at
+               r.actor_id, r.requested_at, r.updated_at,
+               n.number_text AS credit_note_number
         FROM refund r
         JOIN payment_attempt a ON a.id = r.attempt_id
         JOIN psp_account p ON p.id = a.psp_account_id
         JOIN checkout_session s ON s.id = a.session_id
         JOIN merchant m ON m.id = s.merchant_id
+        LEFT JOIN credit_note n ON n.refund_id = r.id
         WHERE r.id = %(refund)s
         """,
         {"refund": refund_id},
         RefundFacts,
     )
-    if not found:
+    if facts is None:
         return None
-    facts = found[0]
     session = await session_by_id(conn, facts.session_id)
-    tries = await fetch_all(
-        conn,
-        """
-        SELECT number, state, outcome, provider_refund_id, detail, actor_id, created_at
-        FROM refund_request WHERE refund_id = %(refund)s ORDER BY number
-        """,
-        {"refund": refund_id},
-        TryMade,
-    )
+    tries = await tries_of(conn, refund_id)
     events = await fetch_all(
         conn,
         """
@@ -267,17 +248,10 @@ async def refund_history(conn: Connection, refund_id: RefundId) -> RefundHistory
         {"refund": refund_id},
         EventHeard,
     )
-    number = await maybe_value(
-        conn,
-        "SELECT number_text FROM credit_note WHERE refund_id = %(refund)s",
-        {"refund": refund_id},
-        str,
-    )
     return RefundHistory(
         facts=facts,
         sold=session.lines,
         parts=await parts_of(conn, refund_id),
         tries=tuple(tries),
         events=tuple(events),
-        credit_note_number=number,
     )

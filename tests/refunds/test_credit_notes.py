@@ -10,11 +10,10 @@ from mor.db.connect import Connection, connect
 from mor.invoices.credit_notes import issue_credit_notes
 from mor.invoices.store import issue_invoice
 from mor.orders.store import lock_order
-from mor.refunds.records import RefundReason, RefundState
-from mor.refunds.requests import RefundUnits, TriedAgain, request_refund
+from mor.refunds.records import RefundState
+from mor.refunds.requests import TriedAgain
 from tests.helpers import count_rows
 from tests.payments.support import (
-    ACTOR,
     FAT_SALE_KEYED,
     Setup,
     approve_at_the_psp,
@@ -29,6 +28,7 @@ from tests.payments.support import (
 from tests.races import second_waits
 from tests.refunds.support import (
     again,
+    ask_on,
     end_at_the_psp,
     made_refund,
     only_order,
@@ -164,16 +164,7 @@ def test_an_invoice_and_a_refund_at_once_still_leave_one_note(
             await issue_invoice(conn, order, setup.clock[0], setup.rng)
 
         async def refund(conn: Connection) -> None:
-            order = await lock_order(conn, order_id)
-            await request_refund(
-                conn,
-                order,
-                RefundReason.WITHDRAWAL,
-                [RefundUnits(0, 2)],
-                ACTOR,
-                setup.clock[0],
-                setup.rng,
-            )
+            await ask_on(conn, setup, order_id, 2)
 
         async def note(conn: Connection) -> None:
             order = await lock_order(conn, order_id)

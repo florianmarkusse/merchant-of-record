@@ -211,6 +211,9 @@ def _try(outcome: RefundState, theirs: PspRefundId | None) -> RefundTry:
         state=VendorRequestState.SENT,
         outcome=outcome,
         provider_refund_id=theirs,
+        detail=None,
+        actor_id=ACTOR.id,
+        created_at=NOW,
     )
 
 
@@ -238,27 +241,15 @@ def test_a_settled_line_is_booked_once_its_try_stands_as_it_says(
 
 def test_a_unit_gives_back_its_line_s_share_of_the_conversion_fee() -> None:
     shares = OrderShares((Share(goods=1000, fees=41, conversion_fee=15),), Share())
-    # Half of 15 and of 41, half to even; the second unit takes what is left.
-    assert _halves(shares) == _Halves(
-        Share(goods=500, fees=20, conversion_fee=8),
-        Share(goods=500, fees=21, conversion_fee=7),
-    )
-
-
-@dataclass(frozen=True)
-class _Halves:
-    first: Share
-    second: Share
-
-
-def _halves(shares: OrderShares) -> _Halves:
     whole = shares.lines[0]
     # Two units. Pure: no row stands behind the classification.
     sold = (line(Money(500, Currency.SGD), SkuClassificationId(uuid.UUID(int=1))),)
     first = sum_of(refund_parts(shares, sold, [RefundedLine(0, Share())], [1]))
     second = sum_of(refund_parts(shares, sold, [RefundedLine(1, first)], [1]))
     assert plus(first, second) == whole
-    return _Halves(first, second)
+    # Half of 15 and of 41, half to even. The second unit takes what is left.
+    assert first == Share(goods=500, fees=20, conversion_fee=8)
+    assert second == Share(goods=500, fees=21, conversion_fee=7)
 
 
 def _add(sums: dict[Account, dict[Currency, int]], entry: JournalEntry) -> None:

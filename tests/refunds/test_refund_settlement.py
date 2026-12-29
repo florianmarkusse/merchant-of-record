@@ -22,6 +22,7 @@ from mor.refunds.records import RefundState
 from mor.refunds.requests import RefundMade, TriedAgain
 from mor.settlement.fetch import start_settlement_reading
 from tests.helpers import run_only
+from tests.payments.psp_calls import tell
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
@@ -283,12 +284,11 @@ def test_a_refund_made_on_the_psp_s_dashboard_is_a_person_s(database_url: str) -
         await paid_order(setup)
         await _start_reading(setup)
         (attempt,) = await attempts_of(setup)
-        told = await setup.wired.control.post(
-            f"{setup.shop.account.base_url}/payments/{attempt.provider_payment_id}"
-            "/dashboard-refund",
-            json={"amount_minor": 100},
+        await tell(
+            setup,
+            f"payments/{attempt.provider_payment_id}/dashboard-refund",
+            {"amount_minor": 100},
         )
-        assert told.status_code == 201, told.text
         assert await _cut(setup) == 1
         await _read(setup)
         unknown = _Line("refund", "exception", "unknown_reference")

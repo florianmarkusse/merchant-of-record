@@ -264,7 +264,6 @@ MILESTONES = (
     "refused: not_explained",
     "refused: not_with_buyer",
     "refused: no_units",
-    "refused: unknown_line",
     "refused: whole_only",
     "refused: window_closed",
     "a form sent twice",

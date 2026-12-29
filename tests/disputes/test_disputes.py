@@ -17,17 +17,14 @@ from mor.disputes.records import DisputeBearer, DisputeCause
 from mor.ids import PspEventId, PspPaymentId
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.orders.store import lock_order
 from mor.payments.attempts import lock_attempt
 from mor.psp.port import DisputeStatus, SettlementMode, StatusMode
-from mor.refunds.records import RefundReason, RefundState
+from mor.refunds.records import RefundState
 from mor.refunds.requests import (
     DisputeOpen,
     NotRefundable,
     RefundMade,
-    RefundUnits,
     TriedAgain,
-    request_refund,
 )
 from mor.shipments.cancelling import ask_cancel
 from tests.disputes.support import (
@@ -57,6 +54,7 @@ from tests.races import second_waits
 from tests.refunds.support import (
     again,
     ask,
+    ask_on,
     balance_of,
     end_at_the_psp,
     made_refund,
@@ -486,18 +484,7 @@ def test_a_refund_beside_a_dispute_s_opening_waits_and_is_refused(
             await apply_event(conn, attempt, said, setup.clock[0], setup.rng)
 
         async def refunds(conn: Connection) -> None:
-            order = await lock_order(conn, order_id)
-            answers.append(
-                await request_refund(
-                    conn,
-                    order,
-                    RefundReason.WITHDRAWAL,
-                    [RefundUnits(0, 1)],
-                    ACTOR,
-                    setup.clock[0],
-                    setup.rng,
-                )
-            )
+            answers.append(await ask_on(conn, setup, order_id, 1))
 
         await second_waits(setup.url, opens, refunds)
         assert answers == [NotRefundable("disputed")]

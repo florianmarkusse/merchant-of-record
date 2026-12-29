@@ -176,7 +176,7 @@ def _facts(history: RefundHistory) -> Html:
         fact("Merchant", facts.merchant_name),
         fact("PSP account", facts.psp_account_name),
         fact("PSP's payment", str(facts.provider_payment_id or "unknown")),
-        fact("Credit note", history.credit_note_number or "none"),
+        fact("Credit note", facts.credit_note_number or "none"),
         fact("Requested", f"{nato_minute(facts.requested_at)} by {facts.actor_id}"),
         fact("Changed", nato_minute(facts.updated_at)),
     ]

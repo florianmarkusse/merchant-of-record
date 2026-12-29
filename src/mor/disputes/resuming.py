@@ -3,15 +3,13 @@ nothing of its payment is refunded, so a cancelled order and an approved return 
 Once it ends, what they still owe their buyer is asked again."""
 
 import random
-import uuid
 from datetime import datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
-from postgresql_kit.rows import maybe_value
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import Connection
-from mor.ids import ActorId, OrderId, PaymentAttemptId
+from mor.ids import ActorId
 from mor.orders.confirmations import read_confirmation, will_not_be_sent
 from mor.orders.store import LockedOrder
 from mor.refunds.requests import refund_cancelled, refund_unsent
@@ -22,20 +20,6 @@ from mor.shipments.store import order_shipment
 
 
 RESUMER = Actor(ActorKind.SYSTEM, ActorId("dispute_refunds_resume"))
-
-
-async def disputed_order(
-    conn: Connection, attempt_id: PaymentAttemptId
-) -> OrderId | None:
-    """The order of the disputed payment; none for a second capture, whose one refund
-    a person tries again."""
-    found = await maybe_value(
-        conn,
-        "SELECT id FROM order_ WHERE attempt_id = %(attempt)s",
-        {"attempt": attempt_id},
-        uuid.UUID,
-    )
-    return None if found is None else OrderId(found)
 
 
 async def resume_refunds(

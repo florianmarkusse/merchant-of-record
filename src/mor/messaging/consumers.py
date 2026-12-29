@@ -170,7 +170,7 @@ from mor.messaging.routing import (
     EffectConsumer,
     LocalConsumer,
 )
-from mor.orders.store import lock_order
+from mor.orders.store import lock_order, order_by_attempt
 from mor.payments.attempts import lock_attempt
 from mor.payouts.settings import lock_payee
 from mor.payouts.store import lock_payout
@@ -731,12 +731,10 @@ async def run_local(
             return await mor.disputes.inbound.apply_event(conn, attempt, said, now, rng)
         case ConsumerName.DISPUTE_REFUNDS_RESUME:
             over = expect(fact, DisputeEndedV1)
-            disputed_id = await mor.disputes.resuming.disputed_order(
-                conn, over.payment_attempt_id
-            )
-            if disputed_id is None:
+            original = await order_by_attempt(conn, over.payment_attempt_id)
+            if original is None:
                 return Stale()  # a second capture has no order
-            disputed = await lock_order(conn, disputed_id)
+            disputed = await lock_order(conn, original.id)
             return await mor.disputes.resuming.resume_refunds(conn, disputed, now, rng)
         case ConsumerName.CREDIT_NOTE_ISSUE:
             if not isinstance(fact, RefundRequestedV1 | InvoiceIssuedV1):

@@ -1,12 +1,12 @@
 """A buyer's return from being asked to its refund (docs/design-refunds.md §8)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 
 import pytest
 from messaging_kit.outcome import Applied, Done, Ran
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import one_value
 
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection, connect
@@ -37,13 +37,6 @@ from mor.returns.requests import (
 from mor.returns.review import recent_returns
 from mor.returns.store import lock_return
 from mor.shipments.cancelling import IsAReturn, ask_cancel, cancel_offered
-from mor.shipments.corrections import (
-    Corrected,
-    Outcome,
-    correct,
-    preview_correction,
-    shown_as,
-)
 from mor.shipments.flow import BookingRetried, NotRetryable, book_again
 from mor.shipments.polling import (
     FetchCall,
@@ -66,7 +59,6 @@ from tests.payments.support import (
     FAT_SALE_KEYED,
     SG_ADDRESS,
     Setup,
-    Wiring,
     drain,
     drain_all_but,
 )
@@ -96,11 +88,6 @@ from tests.returns.support import (
     with_sold,
 )
 from tests.shipments.support import shipment_of_session
-
-
-@dataclass(frozen=True)
-class _Declared:
-    number: str | None
 
 
 def _back(return_id: ReturnRequestId, units: int = 1) -> PaidBack:
@@ -137,7 +124,7 @@ def test_goods_sent_back_are_refunded_once_they_arrive(database_url: str) -> Non
         assert parcel.booking_state == BookingState.LABELLED
         assert parcel.parcel == outbound.parcel
         async with await connect(setup.url) as conn:
-            told = await fetch_all(
+            told = await one_value(
                 conn,
                 """
                 SELECT original_export_declaration_no AS number
@@ -145,7 +132,7 @@ def test_goods_sent_back_are_refunded_once_they_arrive(database_url: str) -> Non
                 WHERE tracking_number = %(tracking)s ORDER BY tracking_number
                 """,
                 {"tracking": parcel.tracking_number},
-                _Declared,
+                str,
             )
             sent = await one_value(
                 conn,
@@ -155,7 +142,7 @@ def test_goods_sent_back_are_refunded_once_they_arrive(database_url: str) -> Non
                 int,
             )
         assert outbound.export_declaration_no is not None
-        assert told == [_Declared(str(outbound.export_declaration_no))]
+        assert told == str(outbound.export_declaration_no)
         assert sent == 1  # of the two sold
 
         await scan(setup, sold.carrier, parcel, whole=False)
@@ -310,24 +297,10 @@ def test_a_return_whose_scan_was_a_mistake_closes_after_its_last_day(
         assert (await read_return(setup, return_id)).state == ReturnState.APPROVED
         scanned = await sent_parcel(setup, return_id)
         assert scanned.tracking_status != TrackingStatus.NONE
-        async with await connect(setup.url) as conn, transaction(conn):
+        async with await connect(setup.url) as conn:
             (scan_seen,) = await shipment_events(conn, parcel.id)
             change = Disregard(CarrierTarget(scan_seen.carrier_event_id))
-            shown = await preview_correction(
-                conn, scanned, change, STAFF, setup.clock[0]
-            )
-            assert isinstance(shown, Outcome), shown
-            done = await correct(
-                conn,
-                parcel.id,
-                change,
-                "another parcel's",
-                shown_as(shown),
-                STAFF,
-                setup.clock[0],
-                setup.rng,
-            )
-            assert isinstance(done, Corrected), done
+            await correct_as_shown(conn, parcel.id, change, setup.clock[0], setup.rng)
         await drain(setup)
         assert (await read_return(setup, return_id)).state == ReturnState.CLOSED
         assert await paid_back(setup) == []
@@ -459,7 +432,7 @@ def test_a_form_sent_twice_makes_one_return(database_url: str) -> None:
 def test_a_unit_is_in_one_open_return(database_url: str) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
         assert await ask(setup, sold, quantity=0) == NotReturnable("no_units")
-        assert await ask(setup, sold, line=1) == NotReturnable("unknown_line")
+        assert await ask(setup, sold, line=1) == NotReturnable("more_than_left")
         assert await ask(setup, sold, quantity=3) == NotReturnable("more_than_left")
         await asked(setup, sold)
         refused = await ask(setup, sold, number=2, quantity=2)
@@ -531,12 +504,7 @@ def test_an_account_that_gives_no_parts_back_takes_all_that_is_left(
         return_id = await asked(setup, sold, quantity=2)
         assert await paid_back(setup) == [_back(return_id, 2)]
 
-    whole = Wiring(
-        status_mode=FAT_SALE_KEYED.status_mode,
-        capture_mode=FAT_SALE_KEYED.capture_mode,
-        guard=FAT_SALE_KEYED.guard,
-        partial_refunds=False,
-    )
+    whole = replace(FAT_SALE_KEYED, partial_refunds=False)
     with_sold(database_url, KeepIt(), body, wiring=whole)
 
 

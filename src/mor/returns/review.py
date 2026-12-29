@@ -24,9 +24,7 @@ from mor.ids import (
     ShipmentId,
     TrackingNumber,
 )
-from mor.refunds.records import RefundReason
 from mor.returns.records import ReturnReason, ReturnState, ReturnUnits
-from mor.returns.store import return_reason
 from mor.shipments.records import BookingState, DocumentKind, TrackingStatus
 from mor.shipments.store import Document
 
@@ -75,7 +73,7 @@ class _SeenRow:
     session_id: CheckoutSessionId
     merchant_name: str
     number: int
-    reason: RefundReason
+    reason: ReturnReason
     explanation: str
     state: ReturnState
     goes_back: bool
@@ -184,7 +182,7 @@ async def _with_units(conn: Connection, rows: Sequence[_SeenRow]) -> list[Return
                 session_id=row.session_id,
                 merchant_name=row.merchant_name,
                 number=row.number,
-                reason=return_reason(row.reason),
+                reason=row.reason,
                 explanation=row.explanation,
                 state=row.state,
                 goes_back=row.goes_back,

@@ -16,7 +16,6 @@ from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.orders.store import lock_order
 from mor.payments.attempts import read_attempt
 from mor.payments.transitions import AttemptState
 from mor.psp.port import CaptureMode, RefundEventKind, StatusMode
@@ -26,15 +25,12 @@ from mor.refunds.requests import (
     NotRefundable,
     NotStuck,
     RefundMade,
-    RefundUnits,
     TriedAgain,
-    request_refund,
 )
 from mor.refunds.store import lock_refund
 from tests.helpers import count_rows
-from tests.payments.psp_calls import script
+from tests.payments.psp_calls import script, tell
 from tests.payments.support import (
-    ACTOR,
     FAT_SALE_KEYED,
     Setup,
     Wiring,
@@ -52,6 +48,7 @@ from tests.races import second_waits
 from tests.refunds.support import (
     again,
     ask,
+    ask_on,
     balance_of,
     end_at_the_psp,
     made_refund,
@@ -168,10 +165,7 @@ def test_the_same_news_twice_books_once(database_url: str) -> None:
         await drain(setup)
         entries = "SELECT count(*) FROM journal_entry"
         before = await count_rows(setup.url, entries)
-        resent = await setup.wired.control.post(
-            f"{setup.shop.account.base_url}/events/redeliver", json={"all": True}
-        )
-        assert resent.status_code == 200, resent.text
+        await tell(setup, "events/redeliver", {"all": True})
         await drain(setup)
         assert await count_rows(setup.url, entries) == before
         assert await count_rows(setup.url, "SELECT count(*) FROM refund_event") == 1
@@ -292,12 +286,11 @@ def test_a_refund_the_psp_refuses_fails_and_is_still_owed(database_url: str) -> 
         order_id = await paid_order(setup)
         (attempt,) = await attempts_of(setup)
         # Somebody refunded it on the PSP's own dashboard first.
-        told = await setup.wired.control.post(
-            f"{setup.shop.account.base_url}/payments/{attempt.provider_payment_id}"
-            "/dashboard-refund",
-            json={"amount_minor": attempt.amount.amount_minor},
+        await tell(
+            setup,
+            f"payments/{attempt.provider_payment_id}/dashboard-refund",
+            {"amount_minor": attempt.amount.amount_minor},
         )
-        assert told.status_code in (200, 201), told.text
         made = await made_refund(setup, order_id, 2)
         await drain(setup)
         (refused,) = await tries_seen(setup)
@@ -435,21 +428,6 @@ def test_what_cannot_be_refunded_is_refused_before_anything_is_written(
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
 
-def test_an_account_that_gives_no_parts_back_says_so_before_the_psp_does(
-    database_url: str,
-) -> None:
-    async def body(setup: Setup) -> None:
-        order_id = await paid_order(setup)
-        assert await ask(setup, order_id, 1) == NotRefundable("whole_only")
-        await made_refund(setup, order_id, 2)
-        await drain(setup)
-        (tried,) = await tries_seen(setup)
-        assert tried.state == RefundState.SUCCEEDED
-
-    whole_only = replace(FAT_SALE_KEYED, partial_refunds=False)
-    asyncio.run(with_setup(database_url, whole_only, body))
-
-
 def test_a_withdrawal_is_the_merchant_s_in_its_own_currency(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
@@ -517,18 +495,7 @@ def test_two_refunds_at_once_never_give_a_unit_back_twice(database_url: str) -> 
         answers: list[RefundMade | NotRefundable] = []
 
         async def ask_all(conn: Connection) -> None:
-            order = await lock_order(conn, order_id)
-            answers.append(
-                await request_refund(
-                    conn,
-                    order,
-                    RefundReason.WITHDRAWAL,
-                    [RefundUnits(0, 2)],
-                    ACTOR,
-                    setup.clock[0],
-                    setup.rng,
-                )
-            )
+            answers.append(await ask_on(conn, setup, order_id, 2))
 
         await second_waits(setup.url, ask_all, ask_all)
         assert isinstance(answers[0], RefundMade), answers

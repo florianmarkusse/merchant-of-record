@@ -156,14 +156,6 @@ def test_an_accepted_dispute_is_heard_of_in_every_wiring(
     database_url: str, mode: StatusMode
 ) -> None:
     async def body(setup: Setup) -> None:
-        theirs = await _disputed(setup)
-        assert await _decide(setup, theirs, 1, None) == AnswerDecided(1)
-        await drain(setup)
-        # Also where only a poll a day later would have told us.
-        assert await _state(setup, theirs) == DisputeStatus.ACCEPTED
-        assert await _decide(setup, theirs, 2) == AnswerNotDecided("over")
-
-    async def polled(setup: Setup) -> None:
         await paid_order(setup)
         await drain(setup)
         paid = (await attempts_of(setup))[-1].amount.amount_minor
@@ -172,15 +164,16 @@ def test_an_accepted_dispute_is_heard_of_in_every_wiring(
                 conn, setup.shop.account.id, ACTOR, setup.clock[0], setup.rng
             )
         theirs = await dispute(setup, paid)
-        setup.clock[0] += setup.shop.account.settlement_interval
+        if mode == StatusMode.POLL:
+            setup.clock[0] += setup.shop.account.settlement_interval
         await drain(setup)
         assert await _decide(setup, theirs, 1, None) == AnswerDecided(1)
         await drain(setup)
         assert await _state(setup, theirs) == DisputeStatus.ACCEPTED
+        assert await _decide(setup, theirs, 2) == AnswerNotDecided("over")
 
-    run = polled if mode == StatusMode.POLL else body
     asyncio.run(
-        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), run)
+        with_setup(database_url, replace(FAT_SALE_KEYED, status_mode=mode), body)
     )
 
 

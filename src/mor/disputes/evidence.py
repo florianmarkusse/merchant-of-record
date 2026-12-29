@@ -3,20 +3,17 @@
 and what was refunded already. A person reads it, changes it and sends it.
 """
 
-import uuid
 from datetime import datetime
 
 from conventions_core.dates import nato_minute
-from postgresql_kit.rows import maybe_value
 
 from mor.checkout.addresses import Address
 from mor.checkout.sessions import read_address
 from mor.db.connect import Connection
-from mor.disputes.resuming import disputed_order
 from mor.disputes.store import Dispute
-from mor.ids import CheckoutAddressId
 from mor.invoices.store import invoice_for_order
 from mor.money.amount import format_major
+from mor.orders.store import order_by_attempt
 from mor.psp.port import DisputeEvidence
 from mor.refunds.records import RefundState
 from mor.refunds.review import OrderRefund, refunds_of_order
@@ -83,8 +80,8 @@ def _delivered_at(
 
 async def draft_evidence(conn: Connection, dispute: Dispute) -> DisputeEvidence:
     """Empty for a second capture, which made no order."""
-    order_id = await disputed_order(conn, dispute.attempt_id)
-    if order_id is None:
+    order = await order_by_attempt(conn, dispute.attempt_id)
+    if order is None:
         return DisputeEvidence(
             explanation="",
             invoice_number=None,
@@ -94,23 +91,16 @@ async def draft_evidence(conn: Connection, dispute: Dispute) -> DisputeEvidence:
             delivery_address=None,
         )
     said: list[str] = []
-    issued = await invoice_for_order(conn, order_id)
-    address_id = await maybe_value(
-        conn,
-        "SELECT address_id FROM order_ WHERE id = %(order)s",
-        {"order": order_id},
-        uuid.UUID,
-    )
-    assert address_id is not None, order_id  # the column is never null
-    address = await read_address(conn, CheckoutAddressId(address_id))
-    shipment = await order_shipment(conn, order_id)
+    issued = await invoice_for_order(conn, order.id)
+    address = await read_address(conn, order.address_id)
+    shipment = await order_shipment(conn, order.id)
     reached: list[ReachedMilestone] = []
     if shipment is not None:
         reached = await reached_milestones(conn, shipment.id)
     if reached:
         said.append("What the carrier reported of the parcel:")
         said.extend(_way(reached))
-    said.extend(_refunded(await refunds_of_order(conn, order_id)))
+    said.extend(_refunded(await refunds_of_order(conn, order.id)))
     sent = shipment is not None and shipment.tracking_number is not None
     return DisputeEvidence(
         explanation="\n".join(said),

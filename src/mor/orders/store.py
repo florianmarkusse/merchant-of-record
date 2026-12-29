@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import NewType
 
-from postgresql_kit.rows import one_row
+from postgresql_kit.rows import fetch_one, one_row
 from psycopg.rows import class_row
 
 from mor.db.connect import Connection
@@ -70,6 +70,18 @@ async def order_by_session(
             {"session_id": session_id},
         )
         return await cur.fetchone()
+
+
+async def order_by_attempt(
+    conn: Connection, attempt_id: PaymentAttemptId
+) -> Order | None:
+    """A second capture has no order."""
+    return await fetch_one(
+        conn,
+        f"SELECT {_ORDER_COLUMNS} FROM order_ WHERE attempt_id = %(attempt)s",
+        {"attempt": attempt_id},
+        Order,
+    )
 
 
 async def read_order(

@@ -16,21 +16,20 @@ from mor.disputes.answers import (
     statements_of,
 )
 from mor.disputes.records import DisputeAnswerOutcome, DisputeBearer, DisputeCause
+from mor.disputes.store import DECISION_COLUMNS, DisputeDecision, DisputeNews, events_of
 from mor.ids import (
-    ActorId,
     DisputeId,
     MerchantId,
     OrderId,
     PaymentAttemptId,
     PspAccountId,
     PspDisputeId,
-    PspEventId,
     PspLineId,
     PspPaymentId,
     ReturnRequestId,
 )
 from mor.money.currency import Currency
-from mor.psp.port import DisputeEventKind, DisputeReason, DisputeStatus, LineType
+from mor.psp.port import DisputeReason, DisputeStatus, LineType
 from mor.returns.requests import REFUND_AFTER
 from mor.settlement.records import LineState
 
@@ -227,33 +226,6 @@ async def merchant_disputes(
 
 
 @dataclass(frozen=True, kw_only=True)
-class DisputeEventHeard:
-    vendor_event_id: PspEventId
-    kind: DisputeEventKind
-    amount_minor: int
-    vendor_reason: str
-    respond_by: datetime
-    occurred_at: datetime
-    recorded_at: datetime
-
-
-@dataclass(frozen=True, kw_only=True)
-class DecisionMade:
-    number: int
-    loss: int
-    bearer: DisputeBearer
-    cause: DisputeCause
-    note: str
-    lost_minor: int
-    fee_minor: int | None
-    conversion_fee_minor: int | None
-    merchant_amount_minor: int | None
-    merchant_currency: Currency | None
-    actor_id: ActorId
-    decided_at: datetime
-
-
-@dataclass(frozen=True, kw_only=True)
 class DisputeLineSeen:
     id: PspLineId
     account_name: str
@@ -270,11 +242,19 @@ class DisputeLineSeen:
 @dataclass(frozen=True, kw_only=True)
 class DisputeHistory:
     seen: DisputeSeen
-    events: tuple[DisputeEventHeard, ...]
+    events: tuple[DisputeNews, ...]
     answers: tuple[DisputeAnswer, ...]
     statements: tuple[DisputeStatement, ...]
-    decisions: tuple[DecisionMade, ...]
+    decisions: tuple[DisputeDecision, ...]
     settled: tuple[DisputeLineSeen, ...]
+
+
+_SETTLEMENT_LINES = """
+SELECT l.vendor_line_id AS id, a.name AS account_name, l.account_id,
+       l.provider_dispute_id, l.type, l.gross_minor, l.fee_minor, l.currency,
+       l.settled_at, l.state
+FROM settlement_line l JOIN psp_account a ON a.id = l.account_id
+"""
 
 
 async def dispute_history(
@@ -284,35 +264,20 @@ async def dispute_history(
     seen = await one_dispute(conn, dispute_id, now)
     if seen is None:
         return None
-    events = await fetch_all(
-        conn,
-        """
-        SELECT vendor_event_id, kind, amount_minor, vendor_reason, respond_by,
-               occurred_at, recorded_at
-        FROM dispute_event WHERE dispute_id = %(dispute)s
-        ORDER BY occurred_at, vendor_event_id
-        """,
-        {"dispute": dispute_id},
-        DisputeEventHeard,
-    )
+    events = await events_of(conn, dispute_id)
     decisions = await fetch_all(
         conn,
-        """
-        SELECT number, loss, bearer, cause, note, lost_minor, fee_minor,
-               conversion_fee_minor, merchant_amount_minor, merchant_currency, actor_id,
-               decided_at
+        f"""
+        SELECT {DECISION_COLUMNS}
         FROM dispute_decision WHERE dispute_id = %(dispute)s ORDER BY number
         """,
         {"dispute": dispute_id},
-        DecisionMade,
+        DisputeDecision,
     )
     settled = await fetch_all(
         conn,
-        """
-        SELECT l.vendor_line_id AS id, a.name AS account_name, l.account_id,
-               l.provider_dispute_id, l.type, l.gross_minor, l.fee_minor, l.currency,
-               l.settled_at, l.state
-        FROM settlement_line l JOIN psp_account a ON a.id = l.account_id
+        f"""
+        {_SETTLEMENT_LINES}
         WHERE l.account_id = %(account)s AND l.provider_dispute_id = %(theirs)s
         ORDER BY l.settled_at, l.id, a.id
         """,
@@ -337,11 +302,8 @@ async def waiting_lines(conn: Connection) -> list[DisputeLineSeen]:
     Oldest first."""
     return await fetch_all(
         conn,
-        """
-        SELECT l.vendor_line_id AS id, a.name AS account_name, l.account_id,
-               l.provider_dispute_id, l.type, l.gross_minor, l.fee_minor, l.currency,
-               l.settled_at, l.state
-        FROM settlement_line l JOIN psp_account a ON a.id = l.account_id
+        f"""
+        {_SETTLEMENT_LINES}
         WHERE l.type IN ('dispute', 'dispute_returned') AND l.state = 'waiting'
         ORDER BY l.settled_at, l.id, a.id
         """,

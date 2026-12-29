@@ -164,7 +164,7 @@ def _refusal(reason: NotReturnableReason, merchant_name: str) -> str:
             return "This form is out of date. Check it and send it again."
         case "no_units":
             return "Choose at least one item."
-        case "unknown_line" | "more_than_left":
+        case "more_than_left":
             return (
                 "Some of these items are refunded or in another return already."
                 " Choose from what is left."
