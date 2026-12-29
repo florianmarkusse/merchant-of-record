@@ -410,6 +410,33 @@ read-only module:
 Then try it on a real WooCommerce in a throwaway Docker container with made-up goods, removed
 afterwards (the owner agreed). It needs HTTPS there, as the module speaks nothing else.
 
+### 12c. One Magento product in several listings
+
+Tier: heavy — it changes which SKUs may be sold, on every platform.
+
+Found by reading the code, not reproduced yet. `mor.shops.magento` names a variant by the simple
+product's `entity_id`, both where it is listed alone and as an option of a configurable. We hold a
+variant's id once per shop (`variant_platform_key`), so the second listing fails to be written and
+never syncs. The same goes for a simple product that is an option of two configurables. To be
+mended before a real Magento shop connects.
+
+Decided with the owner: **both listings may be sold.** A SKU on several products is fine where every
+variant that carries it draws on the same stock pool, as it is then one physical good. Its HS code
+holds only where all those products were classified with the same code; until then it has none, and
+staff see why.
+
+- Check in Magento's docs that a child can be visible alone and belong to several configurables.
+- Tests that fail first: alone and in a configurable, and in two configurables, read in either order.
+- An option's variant is named by its parent's and its own id. Its pool stays the child's
+  `entity_id`, so all its listings share one count.
+- The SKU rule changes in `skus_given_twice`, `carriers_of` and `follow_the_products`, and in the
+  texts of the staff's and the merchant's page.
+- The fake offers a pool that two products share, which its `shop_fake_pool` cannot hold now. The
+  catalog machine and `shop-runs` cover it: nothing is oversold across products, and news of the
+  stock reads both. Each new check is seen to fail on a planted bug.
+- No migration of ours is expected, as a pool may span products already; the fake's needs one.
+- S §4, §7 and §12 follow.
+
 ### 13. Haravan
 
 Tier: heavy — its docs left open how an app is installed and how it exposes products,
