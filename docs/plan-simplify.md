@@ -60,7 +60,7 @@ compared across the domains, and what they can share is in steps 4b, 4c and 5. N
 deployed. Step 4b is done: the kits read a
 one-column list with `all_values` (162f7b0). Step 4c is done: the one-field records that only
 list reads used are gone, and `_Number` (`return_actions.py`) stays, as a single read uses it
-too. **Next is step 5.**
+too. Step 5 is done: a later step uses its helpers, and adds no copy of one. **Next is step 6.**
 
 ## Decisions
 
@@ -193,55 +193,19 @@ Done.
 
 Tier: heavy — money flows and duplicate guards.
 
-The first four were written in a copy of the tree, where `src` passed pyright, and their lines
-counted there; the others are estimates. Everything after this builds on it.
+- `may_send` (`messaging/guard.py`), `answer_to` (`mor/vendor_calls.py`), `post`
+  (`ledger/entry.py`), `negated` (`money/amount.py`), `currency_of` (`money/currency.py`) and
+  `quoted_rate` (`markets/store.py`) replace the copies in the domains.
+- Accounts are read with intervals straight into the public record. The PSP's keeps its row,
+  as `methods` is a tuple there, and the shop's for its sealed fields.
+- `read_…` raises for an id of ours, `find_…` beside it returns None for one from outside, and
+  `lock_merchant` raises.
+- A call that never left puts its request back to what it was before that call, everywhere.
 
-- **`may_send(state, guard) -> bool`** in `messaging/guard.py`, for the match in seven places
-  (01): 80 lines less. False means look it up, or for a dispute's answer ask a person. It
-  sends on `COMPENSABLE`, where six sites raise now; CHECKs refuse that value on their
-  accounts, so only `book_guard` has it. The assertion for a request that was answered loses
-  the row's id.
-- **`answer_to(http, timeout, request)`** in a new `mor/vendor_calls.py`, moved from
-  `shops/calling.py`: 33 less. It has the ten copies of connect, timeout and 5xx in
-  the bank, carrier (five), duty, PSP, rail and shop clients. It knows only the account's
-  timeout; the caller builds the request with `http.build_request`. The PSP client's own seven
-  5xx checks go; its three event fetches already gave `OutcomeUnknown` for any status but 200.
-- **`post(lines, account, amount)`** in `ledger/entry.py` and **`negated(amount)`** in
-  `money/amount.py` (02): 16 less by replacing alone, about 40 with `invoice_entry`,
-  `reversal_entry`, `released_entry` and the bank's `_post` rewritten by hand. The order of an
-  entry's lines stays.
-- **Accounts read with intervals** (02, 03): `timeout_ms * interval '1 millisecond' AS timeout`
-  straight into the public record. Rails, carriers and bank: 102 less; the duty vendor's about
-  20. The PSP's keeps its row, as `methods` is a tuple there, and is made with `RETURNING` (01, 4);
-  the shop's keeps it for its sealed fields.
-- **Reads that raise.** Nearly every caller asserts on the next line that these found their
-  row, about 100 times in `src` and 36 in tests: `read_merchant`, `read_address`,
-  `read_psp_account`, `session_by_id`, `lock_order`, `read_carrier_account`, `read_app`,
-  `read_shipment`, `read_rail_account`, `read_attempt`, `read_bank_account`. They raise. Where
-  an id from outside may name nothing (a webhook, a page, a CLI), a `find_…` beside it returns
-  None: merchant, session, shipment, app, and the PSP, rail and carrier accounts. About 100
-  less in all, with the wrappers that only assert (`_account` in `payments/flow.py`,
-  `_rail_account` in `payouts/sending.py`, one in `disputes/polling.py`). `lock_merchant`
-  raises too, but `storefront/approving.py` and `merchants/store.py` answer its False, so they
-  look for the merchant first. Not `read_confirmation`, `latest_request`, `lock_dispute`,
-  `lock_payee` and `carrier_account`: None is an answer there.
-- **`quoted_rate(conn, load_id, base, quote) -> Fraction`** beside `read_fx_rates`: a rate the
-  quote was made with is there, or it is a bug. Five times in `refunds/requests.py`,
-  `disputes/decisions.py` and `carrier_invoices/decisions.py`, about 12 less.
-- **`currency_of(code) -> Currency | None`** in `money/currency.py` (04), for the loops in the
-  quote, the carrier, rail and PSP clients, `api_wire.py` and `markets/source.py`: about 12 less.
+Left as it was: `invoice_entry` (`carrier_invoices/entries.py`) keeps its own loop. A line's number
+is part of what `record_entry` compares, and `post` would swap a credit note's lines.
 
-With `may_send`, one rule for a call that never left (`Unavailable`): the request goes back to
-what it was before that call, not to `not_sent`, as an earlier send without an answer may have
-done the work. Refunds and payout transfers do so (`before` on their `CreateCall`, tested by
-`test_a_lost_try_is_still_a_lost_one…` and `test_a_transfer_that_may_have_left…`). Payments,
-disputes, conversions and shipments still write `not_sent`; nothing reads it wrongly there, so
-this is for consistency and changes no result. Two things to keep in mind:
-
-- The `UPDATE` stays one per table: a shared one would be SQL built at runtime.
-- `_nothing_was_booked` (`shipments/cancelling.py`) asks for `sends <= 1` because of the old
-  reset. Once shipments follow the rule, `not_sent` alone says it, and the count can go. That
-  also cancels at once after two calls that never left, so it needs a test.
+Done.
 
 ### 6. Staff pages
 

@@ -44,6 +44,8 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 - A test runs deliveries through `tests/helpers.py`: `deliver` for one, `due_of`
   to pick, `run_only` and `run_all_but` until nothing of them is due. A delivery
   that fails, fails the test.
+- A `read_…` for an id of ours raises when it names nothing. For an id from outside
+  (a page, a webhook, a CLI) a `find_…` beside it returns None.
 - Every query of `src/mor`, of the tests a fuzzer runs, of the migrations
   and of the migrated test database's functions and views (the
   `test_support` ones too) is proven to give its rows in one order, or
