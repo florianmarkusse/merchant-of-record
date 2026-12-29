@@ -41,6 +41,7 @@ class Need(StrEnum):
     ORIGIN = "origin"
     SKU = "sku"
     UNIQUE_SKU = "unique_sku"
+    UNIQUE_CHOICE = "unique_choice"  # another variant of its product is the same one
     CLASSIFICATION = "classification"
     MAKER = "maker"
     PRICE_READING = "price_reading"  # the shop's prices include tax, or may
@@ -63,6 +64,7 @@ class SellerFacts:
     left: Set[ShopConnectionId]  # the shops that removed our app
     supplies: Mapping[VariantId, Supply]  # what there is of each for our buyers
     shared: Set[MerchantSku]  # on more than one product (`skus_given_twice`)
+    alike: Set[VariantId]  # as another of their product (`variants_alike`)
 
 
 @dataclass(frozen=True)
@@ -155,6 +157,23 @@ def skus_given_twice(
     return twice
 
 
+def variants_alike(products: list[Product]) -> frozenset[VariantId]:
+    """Those with the same option values as another variant of their product. A buyer
+    could not tell them apart, nor we which of them it means, as they may differ in
+    price and stock. Only the merchant can mend it, in its shop."""
+    alike: set[VariantId] = set()
+    for product in products:
+        first: dict[tuple[str, ...], VariantId] = {}
+        for variant in product.variants:
+            values = variant.details.option_values
+            if values in first:
+                alike.add(first[values])
+                alike.add(variant.id)
+            else:
+                first[values] = variant.id
+    return frozenset(alike)
+
+
 def needs_of(
     seller: SellerFacts,
     product: Product,
@@ -193,6 +212,8 @@ def needs_of(
         needs.append(Need.SKU)
     elif variant.merchant_sku in seller.shared:
         needs.append(Need.UNIQUE_SKU)
+    if sold.id in seller.alike:
+        needs.append(Need.UNIQUE_CHOICE)
     if not has_code:
         needs.append(Need.CLASSIFICATION)
     if facts.maker_id is None:

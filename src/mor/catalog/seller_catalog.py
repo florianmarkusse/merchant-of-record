@@ -7,7 +7,12 @@ from mor.catalog.boxes import boxes_in_force
 from mor.catalog.categories import CategoryChoice, choices_in_force
 from mor.catalog.classifying import ProductClassification, product_codes_in_force
 from mor.catalog.defaults import Maker, catalog_defaults, makers_of
-from mor.catalog.needs import Carrier, SellerFacts, skus_given_twice
+from mor.catalog.needs import (
+    Carrier,
+    SellerFacts,
+    skus_given_twice,
+    variants_alike,
+)
 from mor.catalog.quantities import supplies_of
 from mor.catalog.records import Product
 from mor.catalog.shop_prices import shop_prices_of
@@ -85,6 +90,7 @@ async def read_seller_catalog(
             left=left,
             supplies=await supplies_of(conn, variant_ids),
             shared=given_twice.keys(),
+            alike=variants_alike(products),
         ),
         products=products,
         given_twice=given_twice,

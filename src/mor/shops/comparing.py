@@ -77,7 +77,7 @@ COMPARER = Actor(ActorKind.SYSTEM, ActorId("catalog_page_read"))
 STARTER = Actor(ActorKind.SYSTEM, ActorId("catalog_run_start"))
 # One in the morning in Hanoi and Bangkok, two in Singapore and Manila.
 NIGHT = time(18, 0, tzinfo=UTC)
-# Webhook-less platforms (Magento, …) poll hourly so stock stays fresh.
+# Platforms without webhooks (Magento, WooCommerce, …) poll hourly so stock stays fresh.
 POLL_INTERVAL = timedelta(hours=1)
 
 

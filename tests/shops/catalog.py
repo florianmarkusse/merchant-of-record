@@ -23,6 +23,7 @@ class Size:
     )
     price_minor: int = 890_000
     hs_code: str | None = "6204.49"
+    called: str | None = None  # its size, where another variant may have the same
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -58,6 +59,12 @@ def item_of(product: Goods, each: Size) -> ShopItemId:
     return ShopItemId(f"pool-{product.platform_product_id}-{each.pool}")
 
 
+def name_of(each: Size) -> str:
+    if each.called is not None:
+        return each.called
+    return each.platform_variant_id.rpartition("-")[2]
+
+
 def with_stock(product: Goods, stock: int | None) -> Goods:
     """Its first variant's, and that of those that share its pool."""
     first = product.sizes[0]
@@ -87,7 +94,7 @@ async def put(
         variants.append(
             {
                 "variant": each.platform_variant_id,
-                "option_values": [each.platform_variant_id.rpartition("-")[2]],
+                "option_values": [name_of(each)],
                 "sku": each.sku,
                 "price_minor": each.price_minor,
                 "currency": "VND",

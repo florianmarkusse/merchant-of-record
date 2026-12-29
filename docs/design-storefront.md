@@ -167,7 +167,8 @@ merchant sees which of these is missing:
 2. the category is one we offer (apparel only today);
 3. weight and country of origin are known, and one of the merchant's boxes takes it;
 4. **we have classified it** (`design-shipments.md` §4);
-5. it has a `merchant_sku`, which none of the merchant's other products carries;
+5. it has a `merchant_sku`, which none of the merchant's other products carries, and option
+   values that no other variant of its product has;
 6. the maker's name and address are known (merchant contract, term 33);
 7. its merchant said how to read its price, where the shop's prices include tax (below);
 8. its shop still has our app, and it is active there and in stock (§7: what is left
@@ -189,6 +190,12 @@ merchant sees which of these is missing:
   the variant lacks. Twice means by more than one of the merchant's products, inactive ones
   too. Variants of one product may share a SKU: the code is set per product, and an
   order's line names the options chosen.
+- **A choice given twice is stored too, and neither variant is sold.** Two variants of a
+  product may have the same option values, on any platform, as where one stands for any
+  size and another for "M" (WooCommerce, §12). A buyer could not tell them apart, and
+  they may differ in price and stock, so we do not choose. It is worked out from the
+  catalog, never stored, and shown at each such variant. The product's other choices
+  sell on.
 - **A SKU given twice is told to both sides**, as only the merchant can mend it, in its
   shop. The staff page and the merchant's app list each such SKU with every product and
   variant that carries it. The list is worked out from the catalog, never stored, so it
@@ -860,8 +867,44 @@ may have the product's id. Under variant tracking each has its own, and untracke
 is not counted. Skip disabled variants and keep hidden products,
 digital goods and preorders off the storefront.
 
-**To read in the docs when the part starts:** how WooCommerce and Haravan
-install an app and expose products, inventory and webhooks.
+**Decided for WooCommerce** ([docs](https://woocommerce.github.io/woocommerce-rest-api-docs/)
+and the source of 11.4.2 read 29-Dec-2026, tried on a real one with made-up goods on
+30-Dec-2026). It is self-hosted, so it shares Magento's and BigCommerce's steps:
+`static_credential`, hourly `polling`, staff who register and connect (`add-woocommerce`,
+`connect-woocommerce`), and no page in the shop's admin.
+
+- **The key** is a Read key made under a shop manager's account (WooCommerce → Settings →
+  Advanced → REST API), as only that role may read the settings. It goes as HTTP Basic over
+  HTTPS and never in the address, where logs would keep it. A server that drops the
+  `Authorization` header refuses a good key with `woocommerce_rest_cannot_view`.
+  `/wc-auth/v1/authorize` lets a merchant approve us by itself: for the merchant portal.
+- **Refused** is only a 401 or 403 whose `code` starts with `woocommerce_rest_`. A
+  firewall's own 403 is an answer we cannot read, tried again, so it closes no storefront.
+  A product is gone only by `woocommerce_rest_product_invalid_id`.
+- **A Read key cannot register webhooks**, hence the polling.
+- **Settings** come from `system_status`, asked for by field, since the whole of it makes
+  the shop call other sites: language, currency, country, and whether prices include tax,
+  which is already "no" where taxes are off. The weight unit is a setting of its own.
+- **Products**: `simple` and `variable` ones. Sets of others and what another site sells are
+  left out. One is active when it is published, not hidden, without a password and not
+  virtual. What has no price is no variant, as the shop does not sell it either.
+- **Pools**: a variation counts its own stock, its product's (`manage_stock` is
+  `"parent"`), or none. Ids are unique in a whole shop, so the one that counts names the
+  pool. Its `stock_status` goes before its count: out of stock and on backorder are 0.
+- **"Any" variations.** An attribute that a variation leaves out stands for each of the
+  product's options. It becomes one variant per choice, all on that variation's pool and
+  under its id with the choices (`19&Size=M`), so the buyer picks a size and the order
+  names it. One that names an option its product has no more is left out, as in the shop. A
+  product of over 1,000 choices is not read.
+- **What two calls say of an attribute differs**: its `slug`, and `&amp;` in the name of a
+  term. So it is matched by its number, or its name where it is the product's own.
+- **SKU, weight, origin and HS code** of a variation are its product's where it has none.
+  The HS code there has 6 to 14 digits, of which we keep 10 as a hint.
+- **Not for now**: a shop in a subfolder (`shop_domain` has no path), pictures on another
+  host than the shop's, which are left out, and a language of three letters.
+
+**To read in the docs when the part starts:** how Haravan
+installs an app and exposes products, inventory and webhooks.
 
 **Compliance, not answered:** showing prices before tax to buyers in countries that
 require the full price; the information a seller must show before a sale; what we owe as

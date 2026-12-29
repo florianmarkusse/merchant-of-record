@@ -9,7 +9,7 @@ import httpx2
 from mor.config import Environment
 from mor.ids import ShopDomain, ShopProductId, ShopTopic
 from mor.provider_accounts import require_allowed
-from mor.shops import bigcommerce, dev_client, magento, shopify
+from mor.shops import bigcommerce, dev_client, magento, shopify, woocommerce
 from mor.shops.port import (
     AccessGranted,
     AccessRequest,
@@ -47,7 +47,7 @@ async def ask_access(
             return await dev_client.ask_access(http, app, shop_domain, request)
         case ShopPlatform.SHOPIFY:
             return await shopify.ask_access(http, app, shop_domain, request)
-        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO:
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
             if not isinstance(request, StaticProbeRequest):
                 raise AssertionError(request)
             profile = await read_shop(
@@ -79,6 +79,8 @@ async def read_shop(
             return await magento.read_shop(
                 http, app, shop_domain, access_token, now, rng
             )
+        case ShopPlatform.WOOCOMMERCE:
+            return await woocommerce.read_shop(http, app, shop_domain, access_token)
 
 
 async def read_brand(
@@ -96,7 +98,7 @@ async def read_brand(
             return await dev_client.read_brand(http, app, shop_domain, access_token)
         case ShopPlatform.SHOPIFY:
             return await shopify.read_brand(http, app, shop_domain, access_token)
-        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO:
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
             return ShopBrand(logo_url=None, brand_color=None)
 
 
@@ -128,6 +130,10 @@ async def read_product(
             return await magento.read_product(
                 http, app, shop_domain, access_token, platform_product_id, now, rng
             )
+        case ShopPlatform.WOOCOMMERCE:
+            return await woocommerce.read_product(
+                http, app, shop_domain, access_token, platform_product_id
+            )
 
 
 async def read_page(
@@ -157,6 +163,10 @@ async def read_page(
             return await magento.read_page(
                 http, app, shop_domain, access_token, page, now, rng
             )
+        case ShopPlatform.WOOCOMMERCE:
+            return await woocommerce.read_page(
+                http, app, shop_domain, access_token, page
+            )
 
 
 def image_origins() -> tuple[str, ...]:
@@ -176,7 +186,7 @@ def read_session(
             return dev_client.read_session(app, session_token, now)
         case ShopPlatform.SHOPIFY:
             return shopify.read_session(app, session_token, now)
-        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO:
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
             return SessionRefused("no embedded sessions")
 
 
@@ -188,7 +198,7 @@ def admin_frame(app: ShopApp, shop: str) -> AdminFrame | None:
             return dev_client.admin_frame(app, shop)
         case ShopPlatform.SHOPIFY:
             return shopify.admin_frame(shop)
-        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO:
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
             return None
 
 
@@ -198,7 +208,7 @@ def retry_header(app: ShopApp) -> RetryHeader:
             return dev_client.RETRY
         case ShopPlatform.SHOPIFY:
             return shopify.RETRY
-        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO:
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
             return RetryHeader("X-Unused-Retry", "1")
 
 
@@ -215,6 +225,8 @@ def product_address(
             return f"https://store-{shop_domain}.mybigcommerce.com/manage/products/{platform_product_id}/edit"
         case ShopPlatform.MAGENTO:
             return magento.product_address(shop_domain, platform_product_id)
+        case ShopPlatform.WOOCOMMERCE:
+            return woocommerce.product_address(shop_domain, platform_product_id)
 
 
 def sign_request(
@@ -225,7 +237,7 @@ def sign_request(
             return dev_client.sign_request(app, shop_domain, now, rng)
         case ShopPlatform.SHOPIFY:
             return shopify.sign_request(app, shop_domain, now, rng)
-        case ShopPlatform.MAGENTO | ShopPlatform.BIGCOMMERCE:
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
             raise AssertionError(app.platform)
 
 
@@ -235,7 +247,7 @@ def webhook_headers(app: ShopApp) -> WebhookHeaders:
             return dev_client.HEADERS
         case ShopPlatform.SHOPIFY:
             return shopify.HEADERS
-        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO:
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
             return WebhookHeaders(
                 signature_header="X-Unused-Signature",
                 shop_header="X-Unused-Shop",
@@ -250,7 +262,7 @@ def verify_webhook(app: ShopApp, body: bytes, signature: str | None) -> bool:
             return dev_client.verify_webhook(app, body, signature)
         case ShopPlatform.SHOPIFY:
             return shopify.verify_webhook(app, body, signature)
-        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO:
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
             return False
 
 
@@ -261,7 +273,7 @@ def is_about_customers(app: ShopApp, topic: ShopTopic) -> bool:
             return topic in dev_client.CUSTOMER_TOPICS
         case ShopPlatform.SHOPIFY:
             return topic in shopify.CUSTOMER_TOPICS
-        case ShopPlatform.MAGENTO | ShopPlatform.BIGCOMMERCE:
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
             return False
 
 
@@ -274,5 +286,5 @@ def read_notice(
             return dev_client.read_notice(topic, body)
         case ShopPlatform.SHOPIFY:
             return shopify.read_notice(topic, body)
-        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO:
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
             return OtherNotice()

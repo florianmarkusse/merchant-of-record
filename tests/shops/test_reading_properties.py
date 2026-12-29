@@ -11,6 +11,8 @@ from hypothesis import given, strategies
 
 from mor.catalog.descriptions import text_of_html
 from mor.ids import ShopItemId, ShopProductId, ShopTopic
+from mor.money.amount import Money
+from mor.money.currency import Currency
 from mor.shops import reading
 from mor.shops.dev_client import product_of, read_notice
 from mor.shops.port import (
@@ -198,6 +200,17 @@ def test_a_webhook_names_a_product_or_an_item() -> None:
 @given(header=strategies.one_of(strategies.none(), strategies.text(max_size=6)))
 def test_we_wait_as_the_platform_asks_within_reason(header: str | None) -> None:
     assert reading.SOONEST <= reading.retry_after(header) <= reading.LATEST
+
+
+@given(
+    minor=strategies.integers(min_value=0, max_value=10**12),
+    zeros=strategies.integers(min_value=0, max_value=6),
+)
+def test_zeros_at_the_end_of_a_price_say_nothing(minor: int, zeros: int) -> None:
+    dong = f"{minor}.{'0' * zeros}" if zeros else str(minor)
+    assert reading.price_of(dong, Currency.VND) == Money(minor, Currency.VND)
+    dollars = f"{minor // 100}.{minor % 100:02}{'0' * zeros}"
+    assert reading.price_of(dollars, Currency.SGD) == Money(minor, Currency.SGD)
 
 
 def test_waits_and_codes_are_read_as_written() -> None:

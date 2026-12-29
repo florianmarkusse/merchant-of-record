@@ -6,6 +6,8 @@
     uv run python -m mor.shops connect-bigcommerce "app name" <merchant id> <store hash>
     uv run python -m mor.shops add-magento "app name"
     uv run python -m mor.shops connect-magento "app name" <merchant id> <shop domain>
+    uv run python -m mor.shops add-woocommerce "app name"
+    uv run python -m mor.shops connect-woocommerce "app name" <merchant id> <domain>
     uv run python -m mor.shops show "app name"
 
 `add-shopify` reads the app's client secret from `SHOPIFY_CLIENT_SECRET`, and makes our
@@ -15,10 +17,12 @@ the default); `signed_key` is for stores in our own organization or a public app
 `add-magento` registers the Magento platform app (`static_credential`, `polling`), and
 `connect-magento` reads `MAGENTO_CONSUMER_KEY`, `MAGENTO_CONSUMER_SECRET`,
 `MAGENTO_ACCESS_TOKEN` and `MAGENTO_ACCESS_TOKEN_SECRET`, verifies them against the
-store, and connects (or reconnects) the shop. Each command prints what the platform has
-to be told: our addresses there, the addresses we call from (`EGRESS_IPS`), and the
-public key if any. In `test` the app is a sandbox one, in `prod` a live one; `dev` has
-fakes only.
+store, and connects (or reconnects) the shop. `add-woocommerce` and
+`connect-woocommerce` do the same with a Read key that a shop manager made, in
+`WOOCOMMERCE_CONSUMER_KEY` and `WOOCOMMERCE_CONSUMER_SECRET`. Each command prints what
+the platform has to be told: our addresses there, the addresses we call from
+(`EGRESS_IPS`), and the public key if any. In `test` the app is a sandbox one, in `prod`
+a live one; `dev` has fakes only.
 """
 
 import argparse
@@ -27,7 +31,7 @@ import os
 import random
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import httpx2
@@ -49,7 +53,7 @@ from mor.ids import (
 from mor.merchants.store import find_merchant
 from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import parse_merchant_id
-from mor.shops import magento, registry, shopify
+from mor.shops import magento, registry, shopify, woocommerce
 from mor.shops.apps import NewApp, app_named, create_app, lock_app, read_app
 from mor.shops.port import (
     AccessGranted,
@@ -89,6 +93,8 @@ MAGENTO_ENV_NAMES = (
     "MAGENTO_ACCESS_TOKEN",
     "MAGENTO_ACCESS_TOKEN_SECRET",
 )
+BIGCOMMERCE_ENV_NAMES = ("BIGCOMMERCE_ACCESS_TOKEN",)
+WOOCOMMERCE_ENV_NAMES = ("WOOCOMMERCE_CONSUMER_KEY", "WOOCOMMERCE_CONSUMER_SECRET")
 CLI_ACTOR = Actor(ActorKind.STAFF, ActorId("shops_cli"))
 FIRST_KEY = ShopSigningKeyId("mor-1")
 TIMEOUT = timedelta(seconds=10)
@@ -206,6 +212,32 @@ async def add_static_app(
     return await read_app(conn, settings.secret_keys, app_id)
 
 
+# What a shop's credentials are, by its platform: BigCommerce's is one token.
+type StaticCredentials = (
+    magento.MagentoCredentials | woocommerce.WooCommerceCredentials | str
+)
+
+
+@dataclass(frozen=True)
+class _Sealable:
+    platform: ShopPlatform
+    text: str = field(repr=False)
+
+
+def _sealable(credentials: StaticCredentials) -> _Sealable:
+    match credentials:
+        case magento.MagentoCredentials():
+            return _Sealable(
+                ShopPlatform.MAGENTO, magento.encode_credentials(credentials)
+            )
+        case woocommerce.WooCommerceCredentials():
+            return _Sealable(
+                ShopPlatform.WOOCOMMERCE, woocommerce.encode_credentials(credentials)
+            )
+        case str():
+            return _Sealable(ShopPlatform.BIGCOMMERCE, credentials)
+
+
 async def connect_static_shop(
     conn: Connection,
     http: httpx2.AsyncClient,
@@ -213,20 +245,16 @@ async def connect_static_shop(
     app: ShopApp,
     merchant_id: MerchantId,
     shop_domain: ShopDomain,
-    credentials: magento.MagentoCredentials | str,
+    credentials: StaticCredentials,
     now: datetime,
     rng: random.Random,
 ) -> StaticConnected | WrongPlatform | AccessRefused | RedactedMeanwhile | CallFailure:
     """Verify credentials against the store and connect (or
     reconnect) it under the shop's advisory locks. Commits its own transaction."""
-    if isinstance(credentials, magento.MagentoCredentials):
-        if app.platform != ShopPlatform.MAGENTO:
-            return WrongPlatform()
-        encoded = magento.encode_credentials(credentials)
-    else:
-        if app.platform != ShopPlatform.BIGCOMMERCE:
-            return WrongPlatform()
-        encoded = credentials
+    sealable = _sealable(credentials)
+    if app.platform != sealable.platform:
+        return WrongPlatform()
+    encoded = sealable.text
     granted = AccessGranted(token=encoded, lasts=None, refresh_token=None)
     async with advisory_lock(conn, opening_lock(app.id, shop_domain)):
         standing = await connection_of_shop(conn, app.id, shop_domain)
@@ -309,11 +337,15 @@ async def _connect_static_cli(
     rng: random.Random,
 ) -> int:
     values: list[str] = []
-    names = (
-        MAGENTO_ENV_NAMES
-        if args.command == "connect-magento"
-        else ("BIGCOMMERCE_ACCESS_TOKEN",)
-    )
+    match args.command:
+        case "connect-magento":
+            names = MAGENTO_ENV_NAMES
+        case "connect-bigcommerce":
+            names = BIGCOMMERCE_ENV_NAMES
+        case "connect-woocommerce":
+            names = WOOCOMMERCE_ENV_NAMES
+        case _:
+            raise AssertionError(args.command)
     for var in names:
         val = env.get(var, "")
         if val == "":
@@ -328,13 +360,17 @@ async def _connect_static_cli(
     if shop_domain is None:
         print(f"invalid shop domain {args.shop_domain}", file=sys.stderr)
         return 1
-    creds: magento.MagentoCredentials | str = values[0]
+    creds: StaticCredentials = values[0]
     if args.command == "connect-magento":
         creds = magento.MagentoCredentials(
             consumer_key=values[0],
             consumer_secret=values[1],
             access_token=values[2],
             access_token_secret=values[3],
+        )
+    elif args.command == "connect-woocommerce":
+        creds = woocommerce.WooCommerceCredentials(
+            consumer_key=values[0], consumer_secret=values[1]
         )
     async with (
         await connect(settings.database_url) as conn,
@@ -381,7 +417,11 @@ async def _main(argv: list[str], env: Mapping[str, str]) -> int:
         default=TokenMode.REFRESH_TOKEN.value,
         help="how it gets tokens (default: refresh_token, for a custom app)",
     )
-    for platform in (ShopPlatform.MAGENTO, ShopPlatform.BIGCOMMERCE):
+    for platform in (
+        ShopPlatform.MAGENTO,
+        ShopPlatform.BIGCOMMERCE,
+        ShopPlatform.WOOCOMMERCE,
+    ):
         add = commands.add_parser(
             f"add-{platform}", help=f"register our {platform} app"
         )
@@ -403,7 +443,11 @@ async def _main(argv: list[str], env: Mapping[str, str]) -> int:
     settings = load_settings(env)
     now = datetime.now(UTC)
     rng = random.SystemRandom()
-    if args.command in ("connect-magento", "connect-bigcommerce"):
+    if args.command in (
+        "connect-magento",
+        "connect-bigcommerce",
+        "connect-woocommerce",
+    ):
         return await _connect_static_cli(args, env, settings, now, rng)
     async with await connect(settings.database_url) as conn, transaction(conn):
         match args.command:
@@ -431,7 +475,7 @@ async def _main(argv: list[str], env: Mapping[str, str]) -> int:
                         return 1
                     case ShopApp():
                         print(told_to_platform(added, settings.egress_ips))
-            case "add-magento" | "add-bigcommerce":
+            case "add-magento" | "add-bigcommerce" | "add-woocommerce":
                 chosen = ShopPlatform(args.command.removeprefix("add-"))
                 added = await add_static_app(
                     conn, settings, chosen, args.name, now, rng

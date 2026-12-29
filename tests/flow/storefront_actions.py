@@ -423,6 +423,11 @@ async def _unsellable_lines(conn: Connection, session: CheckoutSession) -> int:
               WHERE q.merchant_id = p.merchant_id AND o.merchant_sku = v.merchant_sku
                 AND q.id <> p.id AND q.state <> 'removed'
             )
+            AND NOT EXISTS (
+              SELECT 1 FROM variant o
+              WHERE o.product_id = p.id AND o.option_values = v.option_values
+                AND o.id <> v.id
+            )
         )
         """,
         {"session": session.id, "merchant": session.merchant_id},

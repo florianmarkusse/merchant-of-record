@@ -389,6 +389,16 @@ async def catalog_reached(conn: Connection) -> set[str]:
     if await _some(
         conn,
         """
+        SELECT count(*) FROM (
+          SELECT v.product_id FROM variant v
+          GROUP BY v.product_id, v.option_values HAVING count(*) > 1
+        ) AS twice
+        """,
+    ):
+        reached.add("a choice given twice")
+    if await _some(
+        conn,
+        """
         SELECT count(*) FROM shop_price_answer a
         JOIN shop_connection c ON c.id = a.connection_id
         WHERE a.tax_setting_number < c.tax_setting_number

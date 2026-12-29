@@ -371,6 +371,8 @@ def _need_text(need: Need) -> str:
             return "a SKU, in your shop"
         case Need.UNIQUE_SKU:
             return "a SKU no other product has, in your shop"
+        case Need.UNIQUE_CHOICE:
+            return "options no other variant of it has, in your shop"
         case Need.CLASSIFICATION:
             return "our customs code"
         case Need.MAKER:
@@ -402,6 +404,7 @@ def _is_ours(need: Need) -> bool:
             | Need.ORIGIN
             | Need.SKU
             | Need.UNIQUE_SKU
+            | Need.UNIQUE_CHOICE
             | Need.MAKER
             | Need.PRICE_READING
             | Need.INSTALLED

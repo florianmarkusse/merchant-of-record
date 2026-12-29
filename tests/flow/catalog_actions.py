@@ -4,7 +4,7 @@ concurrent runs of the sync (docs/design-storefront.md §10)."""
 import random
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from postgresql_kit.connection import transaction
@@ -35,7 +35,7 @@ from mor.ids import (
     ShopVariantId,
 )
 from mor.shops.port import ShopBrand
-from tests.shops.catalog import Goods, Size
+from tests.shops.catalog import Goods, Size, name_of
 
 
 STAFF = Actor(ActorKind.STAFF, ActorId("test"))
@@ -75,13 +75,18 @@ def new_goods(platform_product_id: ShopProductId, picks: random.Random) -> Goods
                 hs_code=picks.choice(OWN_CODES),
             )
         )
-    return Goods(
+    drawn = Goods(
         platform_product_id=platform_product_id,
         title=picks.choice(("Linen shirt", "Shirt")),
         description=picks.choice(("<p>Woven.</p>", "", "<ul><li>Wash cold</li></ul>")),
         active=picks.random() < 0.8,
         sizes=tuple(sizes),
     )
+    if len(sizes) < 2 or picks.random() >= 0.15:
+        return drawn
+    # Two of its variants are the same choice, each with its own price and stock.
+    sizes[1] = replace(sizes[1], called=name_of(sizes[0]))
+    return replace(drawn, sizes=tuple(sizes))
 
 
 @dataclass(frozen=True)

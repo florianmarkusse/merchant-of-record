@@ -110,6 +110,7 @@ SELLER = SellerFacts(
     left=frozenset(),
     supplies={},
     shared=frozenset(),
+    alike=frozenset(),
 )
 
 

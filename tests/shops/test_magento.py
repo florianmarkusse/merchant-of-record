@@ -36,6 +36,7 @@ from mor.provider_accounts import ProviderAccountKind
 from mor.shops import magento, registry
 from mor.shops.__main__ import (
     StaticConnected,
+    StaticCredentials,
     add_static_app,
     connect_static_shop,
     told_to_platform,
@@ -63,6 +64,7 @@ from mor.shops.records import (
     TokenMode,
 )
 from mor.shops.store import lock_connection, media_origins_of
+from mor.shops.woocommerce import WooCommerceCredentials
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 from tests.helpers import KEYS
 from tests.shops.support import (
@@ -76,6 +78,7 @@ from tests.shops.support import (
     work,
     work_after,
 )
+from tests.shops.test_woocommerce import system_status
 
 
 NOW = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
@@ -527,7 +530,10 @@ def test_read_page_skips_hidden_children_and_paginates() -> None:
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("platform", [ShopPlatform.MAGENTO, ShopPlatform.BIGCOMMERCE])
+@pytest.mark.parametrize(
+    "platform",
+    [ShopPlatform.MAGENTO, ShopPlatform.BIGCOMMERCE, ShopPlatform.WOOCOMMERCE],
+)
 def test_add_and_connect_static_shop_cli_functions(
     database_url: str, platform: ShopPlatform
 ) -> None:
@@ -574,6 +580,10 @@ def test_add_and_connect_static_shop_cli_functions(
             def answer(request: httpx2.Request) -> httpx2.Response:
                 if platform == ShopPlatform.MAGENTO:
                     return _json_response(_store_configs())
+                if request.url.path.endswith("/system_status"):
+                    return _json_response(system_status())
+                if request.url.path.endswith("/woocommerce_weight_unit"):
+                    return _json_response({"value": "kg"})
                 if request.url.path.endswith("/store"):
                     return _json_response(
                         {
@@ -586,8 +596,16 @@ def test_add_and_connect_static_shop_cli_functions(
                     )
                 return _json_response({"data": {"tax_entered_with_prices": False}})
 
-            domain = SHOP if platform == ShopPlatform.MAGENTO else ShopDomain("abc123")
-            credential = CREDS if platform == ShopPlatform.MAGENTO else "test-token"
+            domain, expected = SHOP, ("https://media.example.com",)
+            credential: StaticCredentials = CREDS
+            if platform == ShopPlatform.BIGCOMMERCE:
+                domain, expected = ShopDomain("abc123"), ()
+                credential = "test-token"
+            if platform == ShopPlatform.WOOCOMMERCE:
+                expected = (f"https://{SHOP}",)
+                credential = WooCommerceCredentials(
+                    consumer_key="ck_made-up", consumer_secret="cs_made-up"
+                )
             async with _client(answer) as http:
                 outcome = await connect_static_shop(
                     conn, http, settings, app, seller.id, domain, credential, NOW, rng
@@ -599,11 +617,6 @@ def test_add_and_connect_static_shop_cli_functions(
                     assert locked.access is not None
                     assert locked.access.ends_at is None
                     assert locked.access.refresh_token is None
-                    expected = (
-                        ("https://media.example.com",)
-                        if platform == ShopPlatform.MAGENTO
-                        else ()
-                    )
                     assert await media_origins_of(conn, seller.id) == expected
 
     asyncio.run(run())

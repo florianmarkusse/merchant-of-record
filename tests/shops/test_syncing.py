@@ -30,12 +30,14 @@ from tests.shops.catalog import (
     delete,
     goods,
     is_synced,
+    name_of,
     put,
     set_stock,
     sharing,
     size,
     with_stock,
 )
+from tests.shops.pages import fetch
 from tests.shops.support import (
     NOW,
     Shops,
@@ -387,6 +389,26 @@ def test_a_person_sees_skus_given_twice_and_asks_for_a_comparison(
             )
         page = await shops.wired.control.get(f"http://mor/staff/products/prd_{gone}")
         assert page.status_code == 404
+
+    _run(database_url, body)
+
+
+def test_a_person_sees_that_two_variants_of_a_product_are_the_same_choice(
+    database_url: str,
+) -> None:
+    async def body(shops: Shops) -> None:
+        first, second, third = goods("p-1", "LIN-S", "LIN-M", "LIN-L").sizes
+        alike = replace(second, called=name_of(first))
+        await _connect(shops, replace(SHIRT, sizes=(first, alike, third)))
+        assert await is_synced(shops)  # both are kept
+        page = await shops.wired.control.get("http://mor/staff/products")
+        assert "options no other variant of it has" in page.text
+        merchants = await fetch(shops, "products")
+        assert "options no other variant of it has, in your shop" in merchants.text
+        await put(shops, replace(SHIRT, sizes=(first, second, third)))
+        await work(shops)
+        page = await shops.wired.control.get("http://mor/staff/products")
+        assert "options no other variant of it has" not in page.text
 
     _run(database_url, body)
 

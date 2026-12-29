@@ -138,9 +138,13 @@ def weight_grams(raw_weight: object, unit_grams: Fraction) -> int | None:
 
 
 def price_of(raw_price: object, currency: Currency) -> Money | UndecodableBody:
+    """Zeros at the end say nothing: `890000.00` is a price in VND too."""
     if isinstance(raw_price, bool) or not isinstance(raw_price, (int, float, str)):
         return UndecodableBody(f"price {raw_price!r}")
-    parsed = parse_major(str(raw_price), currency)
+    written = str(raw_price)
+    if "." in written:
+        written = written.rstrip("0").removesuffix(".")
+    parsed = parse_major(written, currency)
     if isinstance(parsed, InvalidAmount):
         return UndecodableBody(f"price {raw_price!r}")
     return parsed

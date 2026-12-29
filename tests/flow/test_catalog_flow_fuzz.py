@@ -315,6 +315,7 @@ MILESTONES = (
     "a code withdrawn",
     "a code followed a SKU",
     "a SKU given twice",
+    "a choice given twice",
     "classified",
     "changed since it was shown",
     "changed during a read",
@@ -1505,7 +1506,7 @@ class CatalogFlow(RuleBasedStateMachine):
         )
         await put(self.world, changed, "once", shop)
         self._changed(shop)
-        await self._catch_up()
+        await self._read_the_change(shop)
         assert await is_held_back(self.worker, variant_id), "sold on, uncorrected"
         self.met.add("held back though its product changed")
 
@@ -1545,7 +1546,7 @@ class CatalogFlow(RuleBasedStateMachine):
         )
         await put(self.world, rest, "once", shop)
         self._changed(shop)
-        await self._catch_up()
+        await self._read_the_change(shop)
         still_counts = await has_row(
             self.worker,
             """
@@ -1572,7 +1573,7 @@ class CatalogFlow(RuleBasedStateMachine):
         )
         await put(self.world, counted, "once", shop)
         self._changed(shop)
-        await self._catch_up()
+        await self._read_the_change(shop)
         moved = await has_row(
             self.worker,
             """
@@ -1629,7 +1630,7 @@ class CatalogFlow(RuleBasedStateMachine):
         )
         await put(self.world, one, "once", shop)
         self._changed(shop)
-        await self._catch_up()
+        await self._read_the_change(shop)
         await self._classify_the_shops(shop, PRODUCTS[0], CODES[0])
         await self._move_storefront(shop, "go live")
         product_id = await product_in(self.worker, shop, PRODUCTS[0])
@@ -1652,7 +1653,7 @@ class CatalogFlow(RuleBasedStateMachine):
                     left = await stock_for(self.worker, variant_id, 1)
                     platform = ShopVariantId(f"{PRODUCTS[0]}-0")
                     await set_stock(self.world, platform, left, "once", shop)
-                    await self._catch_up()
+                    await self._read_the_change(shop)
             now, rng = self.clock[0], self.rng
             await set_number(self.worker, connection.id, None, whole_shops, now, rng)
             await set_number(self.worker, connection.id, variant_id, own, now, rng)
@@ -1697,6 +1698,9 @@ class CatalogFlow(RuleBasedStateMachine):
     async def _compare_with(self, shop: ShopDomain, *, taxed: bool) -> None:
         """The shop's setting is so, and read."""
         await set_taxes(self.world, included=taxed, shop=shop)
+        await self._compare(shop)
+
+    async def _compare(self, shop: ShopDomain) -> None:
         for connection in await connections(self.worker):
             if connection.shop_domain == shop:
                 async with transaction(self.worker):
@@ -1704,6 +1708,15 @@ class CatalogFlow(RuleBasedStateMachine):
                         self.worker, connection.id, STAFF, self.clock[0], self.rng
                     )
         await self._catch_up()
+
+    async def _read_the_change(self, shop: ShopDomain) -> None:
+        """A shop that is polled tells of none: a scene that goes on from the change
+        would go on from what we held before."""
+        match self.world.app.sync_mode:
+            case SyncMode.WEBHOOKS:
+                await self._catch_up()
+            case SyncMode.POLLING:
+                await self._compare(shop)
 
     def _changed(self, shop: ShopDomain) -> None:
         if not self.shops[shop].installed:
@@ -1819,7 +1832,7 @@ class CatalogFlow(RuleBasedStateMachine):
         )
         await put(self.world, one, "once", shop)
         self._changed(shop)
-        await self._catch_up()
+        await self._read_the_change(shop)
 
     async def _classify_the_shops(
         self, shop: ShopDomain, product: ShopProductId, code: HsCode

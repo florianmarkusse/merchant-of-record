@@ -24,6 +24,7 @@ class ShopPlatform(StrEnum):
     SHOPIFY = "shopify"
     MAGENTO = "magento"
     BIGCOMMERCE = "bigcommerce"
+    WOOCOMMERCE = "woocommerce"
 
 
 class TokenMode(StrEnum):

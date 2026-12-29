@@ -15,6 +15,7 @@ from mor.catalog.needs import (
     customs_facts,
     needs_of,
     skus_given_twice,
+    variants_alike,
 )
 from mor.catalog.quantities import Supply
 from mor.catalog.records import (
@@ -71,6 +72,7 @@ SELLER = SellerFacts(
     left=frozenset(),
     supplies={},
     shared=frozenset(),
+    alike=frozenset(),
 )
 SIZE_S = dress_size("S")
 
@@ -282,6 +284,21 @@ def test_a_sku_is_given_twice_where_two_products_carry_it_and_not_within_one(
         first,
         second,
     ]
+
+
+def test_two_variants_of_a_product_with_the_same_options_are_alike(
+    rng: random.Random,
+) -> None:
+    small, medium = SIZE_S, dress_size("M")
+    dearer = replace(small, merchant_sku=None, price=medium.price)
+    products = [_product(rng, small, medium, dearer), _product(rng, small)]
+    first, _, last = products[0].variants
+    alike = variants_alike(products)
+    assert alike == {first.id, last.id}
+    seller = replace(SELLER, alike=alike)
+    for variant in products[0].variants:
+        needs = needs_of(seller, products[0], variant, None)
+        assert (Need.UNIQUE_CHOICE in needs) == (variant.id in alike)
 
 
 def test_the_title_is_the_english_one_else_the_first_language() -> None:
