@@ -23,6 +23,7 @@ class ShopPlatform(StrEnum):
     FAKE = "fake"
     SHOPIFY = "shopify"
     MAGENTO = "magento"
+    BIGCOMMERCE = "bigcommerce"
 
 
 class TokenMode(StrEnum):

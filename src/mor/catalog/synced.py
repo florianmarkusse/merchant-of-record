@@ -13,7 +13,7 @@ from postgresql_kit.rows import fetch_all, fetch_one, has_row, one_value
 from mor.audit import Actor
 from mor.catalog.classifying import carriers_of, follow_the_products
 from mor.catalog.descriptions import text_of_html
-from mor.catalog.quantities import sell_again
+from mor.catalog.quantities import release_pool, sell_again
 from mor.catalog.records import (
     Product,
     ProductDetails,
@@ -62,14 +62,16 @@ class _VariantRow:
     platform_variant_id: ShopVariantId
     merchant_sku: MerchantSku | None
     stock: int | None
+    shared_stock: int | None
 
 
 async def _held_variants(conn: Connection, product_id: ProductId) -> list[_VariantRow]:
     return await fetch_all(
         conn,
         """
-        SELECT id, platform_variant_id, merchant_sku, stock FROM variant
-        WHERE product_id = %(product)s ORDER BY id
+        SELECT v.id, v.platform_variant_id, v.merchant_sku, v.stock, p.shared_stock
+        FROM variant v JOIN product p ON p.id = v.product_id
+        WHERE v.product_id = %(product)s ORDER BY v.id
         """,
         {"product": product_id},
         _VariantRow,
@@ -109,12 +111,14 @@ async def write_product(
         await conn.execute(
             """
             UPDATE product
-            SET state = %(state)s, product_type = %(product_type)s,
+            SET state = %(state)s, shared_stock = %(shared)s,
+                product_type = %(product_type)s,
                 option_names = %(option_names)s, image_urls = %(image_urls)s
             WHERE id = %(product)s
             """,
             {
                 "state": state,
+                "shared": read.shared_stock,
                 "product_type": read.product_type,
                 "option_names": list(read.option_names),
                 "image_urls": list(read.image_urls),
@@ -126,10 +130,11 @@ async def write_product(
         await conn.execute(
             """
             INSERT INTO product
-              (id, merchant_id, connection_id, state, product_type, option_names,
-               image_urls, created_at, actor_kind, actor_id)
+              (id, merchant_id, connection_id, state, shared_stock, product_type,
+               option_names, image_urls, created_at, actor_kind, actor_id)
             VALUES
-              (%(id)s, %(merchant)s, %(connection)s, %(state)s, %(product_type)s,
+              (%(id)s, %(merchant)s, %(connection)s, %(state)s, %(shared)s,
+               %(product_type)s,
                %(option_names)s, %(image_urls)s, %(now)s, %(actor_kind)s, %(actor_id)s)
             """,
             {
@@ -137,6 +142,7 @@ async def write_product(
                 "merchant": merchant_id,
                 "connection": connection_id,
                 "state": state,
+                "shared": read.shared_stock,
                 "product_type": read.product_type,
                 "option_names": list(read.option_names),
                 "image_urls": list(read.image_urls),
@@ -145,6 +151,10 @@ async def write_product(
                 "actor_id": actor.id,
             },
         )
+    if (held and held[0].shared_stock != read.shared_stock) or (
+        not held and read.shared_stock is not None
+    ):
+        await release_pool(conn, product_id, actor, now)
     text = ProductText(read.language, read.title, text_of_html(read.description_html))
     await insert_text(conn, product_id, text)
     ids: dict[ShopVariantId, VariantId] = {}
@@ -176,7 +186,7 @@ async def write_product(
                 conn, variant_id, variant.platform_item_id, position, variant.details
             )
         # Of one it brings back, too, the shop says anew what there is.
-        if (
+        if read.shared_stock is None and (
             variant_id not in stock_before
             or stock_before[variant_id] != variant.details.stock
         ):
@@ -211,6 +221,7 @@ async def write_product(
             option_names=read.option_names,
             image_urls=read.image_urls,
         ),
+        shared_stock=read.shared_stock,
         variants=tuple(variants),
     )
     await suggest_merchant_code(conn, product, now, rng)

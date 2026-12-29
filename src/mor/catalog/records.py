@@ -95,6 +95,7 @@ class Product:
     merchant_id: MerchantId
     connection_id: ShopConnectionId | None  # None: made by hand
     details: ProductDetails
+    shared_stock: int | None  # one count for all its variants; None: each has its own
     variants: tuple[Variant, ...]  # in the shop's order
 
 

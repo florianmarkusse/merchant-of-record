@@ -5,6 +5,7 @@ import asyncio
 import re
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import timedelta
 from fractions import Fraction
 
@@ -18,7 +19,7 @@ from mor.catalog.defaults import catalog_defaults, makers_of
 from mor.catalog.shop_prices import AsListed, TaxTakenOut, shop_prices_of
 from mor.catalog.store import products_of
 from mor.db.connect import connect
-from mor.ids import CountryCode, ShopDomain, ShopProductId
+from mor.ids import CountryCode, ProductId, ShopDomain, ShopProductId
 from mor.markets.store import load_market
 from mor.public_ids import product_public_id
 from mor.shops import registry, shopify
@@ -499,6 +500,28 @@ def test_a_sku_given_twice_leads_to_each_product_in_the_shop(
             there = await shops.wired.control.get(link)
             assert there.status_code == 200
             assert "Linen shirt" in there.text
+
+    _run(database_url, body)
+
+
+def test_a_product_page_shows_the_stock_its_variants_share(database_url: str) -> None:
+    async def body(shops: Shops) -> None:
+        await put(shops, replace(goods("p-3", "MUG-A", "MUG-B"), shared_stock=7))
+        await work(shops)
+        async with await connect(shops.url) as conn:
+            product_id = ProductId(
+                await one_value(
+                    conn,
+                    "SELECT id FROM product WHERE shared_stock = 7",
+                    {},
+                    uuid.UUID,
+                )
+            )
+        path = f"products/{product_public_id(product_id)}"
+        ours = await shops.wired.control.get(f"http://mor/staff/{path}")
+        for page in (await fetch(shops, path), ours):
+            assert page.status_code == 200
+            assert page.text.count("7, shared by all variants") == 2
 
     _run(database_url, body)
 

@@ -45,12 +45,23 @@ async def left_now(conn: Connection, variant_id: VariantId) -> int | None:
     number = await _number_of(conn, shop, variant_id)
     if number is None:
         number = await _number_of(conn, shop, None)
+    pool = (
+        await maybe_value(
+            conn,
+            """SELECT p.id FROM product p JOIN variant v ON p.id = v.product_id
+        WHERE v.id = %(variant)s AND p.shared_stock IS NOT NULL""",
+            {"variant": variant_id},
+            uuid.UUID,
+        )
+        if number is None
+        else None
+    )
     taken = await one_value(
         conn,
         """
         SELECT coalesce(sum(t.quantity), 0)::int FROM stock_taking t
         JOIN payment_attempt a ON a.id = t.attempt_id
-        WHERE t.variant_id = %(variant)s
+        WHERE (t.variant_id = %(variant)s OR t.product_id = %(pool)s)
           AND t.quantity_id IS NOT DISTINCT FROM %(number)s::uuid
           AND a.state IN ('requested', 'action_required', 'authorised', 'cancelling',
                           'captured', 'needs_person')
@@ -60,7 +71,7 @@ async def left_now(conn: Connection, variant_id: VariantId) -> int | None:
             WHERE o.attempt_id = t.attempt_id AND c.decided_at IS NOT NULL
           ))
         """,
-        {"variant": variant_id, "number": number},
+        {"variant": variant_id, "number": number, "pool": pool},
         int,
     )
     if number is not None:
@@ -74,11 +85,22 @@ async def left_now(conn: Connection, variant_id: VariantId) -> int | None:
     held_back = await has_row(
         conn,
         "SELECT 1 FROM stock_hold"
-        " WHERE variant_id = %(variant)s AND released_at IS NULL",
-        {"variant": variant_id},
+        " WHERE (variant_id = %(variant)s OR product_id = %(pool)s)"
+        " AND released_at IS NULL",
+        {"variant": variant_id, "pool": pool},
     )
     if held_back:
         return 0
+    if pool is not None:
+        return (
+            await one_value(
+                conn,
+                "SELECT shared_stock FROM product WHERE id = %(pool)s",
+                {"pool": pool},
+                int,
+            )
+            - taken
+        )
     counted = await has_row(
         conn,
         "SELECT 1 FROM variant WHERE id = %(variant)s AND stock IS NOT NULL",

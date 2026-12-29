@@ -201,7 +201,7 @@ async def connect_static(
     open_connection: Connect | None = None,
 ) -> int:
     """Connect or reconnect a `static_credential` shop, mirroring
-    `connect_magento_shop`."""
+    `connect_static_shop`."""
     granted = AccessGranted(token=token, lasts=None, refresh_token=None)
     app = shops.app
     now = shops.clock[0]

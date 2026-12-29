@@ -77,7 +77,10 @@ def test_the_policy_lets_the_cart_lead_to_checkout_and_shows_the_shops_pictures(
             answer = await visitor.get("/en/sg")
         policy = answer.headers["content-security-policy"]
         assert "form-action 'self' http://mor;" in policy
-        assert "img-src 'self' https://cdn.shopify.com;" in policy
+        assert (
+            "img-src 'self' https://cdn.shopify.com https://*.bigcommerce.com;"
+            in policy
+        )
         assert "frame-ancestors 'none'" in policy
         assert '<meta name="robots" content="noindex"' in answer.text
 

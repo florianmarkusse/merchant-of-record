@@ -76,6 +76,7 @@ def new_goods(platform_product_id: ShopProductId, picks: random.Random) -> Goods
         description=picks.choice(("<p>Woven.</p>", "", "<ul><li>Wash cold</li></ul>")),
         active=picks.random() < 0.8,
         sizes=tuple(sizes),
+        shared_stock=picks.choice((None, None, 0, 1, 5)) if len(sizes) > 1 else None,
     )
 
 

@@ -639,7 +639,11 @@ class CatalogFlow(RuleBasedStateMachine):
             await self._catch_up()
             await put(
                 self.world,
-                replace(new_goods(product, picks), sizes=(size(product, "0", None),)),
+                replace(
+                    new_goods(product, picks),
+                    shared_stock=None,
+                    sizes=(size(product, "0", None),),
+                ),
                 "once",
                 shop,
             )
@@ -1456,7 +1460,10 @@ class CatalogFlow(RuleBasedStateMachine):
             size(PRODUCTS[0], "0", MerchantSku(f"ABROAD-{shop}")), stock=stock
         )
         changed = replace(
-            new_goods(PRODUCTS[0], picks), title="Sold as before", sizes=(same,)
+            new_goods(PRODUCTS[0], picks),
+            title="Sold as before",
+            shared_stock=None,
+            sizes=(same,),
         )
         await put(self.world, changed, "once", shop)
         self._changed(shop)
@@ -1502,6 +1509,7 @@ class CatalogFlow(RuleBasedStateMachine):
         sku = MerchantSku(f"ABROAD-{shop}")
         one = replace(
             new_goods(PRODUCTS[0], random.Random(0)),
+            shared_stock=None,
             active=True,
             sizes=(size(PRODUCTS[0], "0", sku),),
         )
@@ -1692,7 +1700,11 @@ class CatalogFlow(RuleBasedStateMachine):
         sku: MerchantSku | None,
         picks: random.Random,
     ) -> None:
-        one = replace(new_goods(product, picks), sizes=(size(product, "0", sku),))
+        one = replace(
+            new_goods(product, picks),
+            shared_stock=None,
+            sizes=(size(product, "0", sku),),
+        )
         await put(self.world, one, "once", shop)
         self._changed(shop)
         await self._catch_up()

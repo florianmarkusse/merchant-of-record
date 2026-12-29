@@ -5,11 +5,15 @@ becomes None: the variant then lacks it, and the merchant sees that. Pure."""
 import math
 import re
 from datetime import timedelta
+from fractions import Fraction
 from typing import TypeIs
 
 from conventions_core import json_utils
 
 from mor.ids import BrandColor, CountryCode, HsCode, MerchantSku
+from mor.money.amount import InvalidAmount, Money, parse_major
+from mor.money.currency import Currency
+from mor.vendor_failures import UndecodableBody
 
 
 # No character of these belongs in a name, and PostgreSQL stores no NUL.
@@ -119,3 +123,24 @@ def wait_of(seconds: float) -> timedelta:
     return timedelta(
         seconds=math.ceil(min(max(seconds, SOONEST.total_seconds()), most))
     )
+
+
+def weight_grams(raw_weight: object, unit_grams: Fraction) -> int | None:
+    if raw_weight is None or isinstance(raw_weight, bool):
+        return None
+    try:
+        weight = Fraction(str(raw_weight))
+    except ValueError:
+        return None
+    if weight <= 0:
+        return None
+    return max(1, math.ceil(weight * unit_grams))
+
+
+def price_of(raw_price: object, currency: Currency) -> Money | UndecodableBody:
+    if isinstance(raw_price, bool) or not isinstance(raw_price, (int, float, str)):
+        return UndecodableBody(f"price {raw_price!r}")
+    parsed = parse_major(str(raw_price), currency)
+    if isinstance(parsed, InvalidAmount):
+        return UndecodableBody(f"price {raw_price!r}")
+    return parsed

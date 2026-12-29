@@ -1,6 +1,6 @@
 """Orders that wait for their merchant (docs/design-storefront.md §7)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 
 import pytest
@@ -35,7 +35,7 @@ from tests.flow.entering_actions import MERCHANT
 from tests.flow.storefront_actions import set_number
 from tests.flow.taking_checks import check_takings, left_now
 from tests.races import second_waits
-from tests.shops.catalog import goods, set_stock, with_stock
+from tests.shops.catalog import goods, put, set_stock, with_stock
 from tests.shops.pages import enter, fetch, send
 from tests.shops.support import Shops, the_connection, work, work_after
 from tests.storefront.support import (
@@ -454,5 +454,24 @@ def test_a_cancelled_order_tells_who_asked(database_url: str) -> None:
             ended_at=now,
         )
         assert again == asked
+
+    run_shops(database_url, body)
+
+
+def test_shared_stock_hold_lasts_until_the_pool_changes(database_url: str) -> None:
+    async def body(shops: Shops) -> None:
+        shirt = replace(SHIRT, shared_stock=3)
+        merchant_id = await live_shop(shops, shirt)
+        order_id = await buy(shops, merchant_id, {S: 1})
+        assert await _left(shops, M) == 2
+        await _answer(shops, order_id, "out_of_stock")
+        await work(shops)
+        assert await _left(shops, M) == 0
+        await put(shops, replace(shirt, title="New title"))
+        await work(shops)
+        assert await _left(shops, M) == 0
+        await put(shops, replace(shirt, shared_stock=4))
+        await work(shops)
+        assert await _left(shops, M) == 4
 
     run_shops(database_url, body)

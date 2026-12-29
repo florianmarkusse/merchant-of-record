@@ -19,7 +19,6 @@ and let the merchant confirm once how to read its prices (§4)."""
 import base64
 import hashlib
 import hmac
-import math
 import random
 import re
 from collections.abc import Mapping, Sequence
@@ -40,43 +39,26 @@ from mor.ids import (
     ShopDomain,
     ShopItemId,
     ShopProductId,
-    ShopTopic,
     ShopVariantId,
 )
-from mor.money.amount import InvalidAmount, Money, parse_major
 from mor.money.currency import Currency
 from mor.shops import reading
 from mor.shops.calling import given_twice
 from mor.shops.port import (
-    AccessGranted,
     AccessRefused,
-    AccessRequest,
-    AccessResult,
-    AdminFrame,
-    BrandResult,
     CatalogPage,
     ListedProduct,
-    OtherNotice,
     PageResult,
     ProductGone,
     ProductResult,
     ProfileResult,
     RateLimited,
-    RefreshRequest,
-    RetryHeader,
-    SessionRefused,
-    SessionRequest,
-    ShopBrand,
-    ShopNotice,
     ShopProduct,
     ShopProfile,
     ShopVariant,
-    SignedRequest,
-    StaticProbeRequest,
-    WebhookHeaders,
     parse_media_origin,
 )
-from mor.shops.records import OpenedShop, ShopApp
+from mor.shops.records import ShopApp
 from mor.vendor_calls import answer_to
 from mor.vendor_failures import (
     CallFailure,
@@ -86,13 +68,6 @@ from mor.vendor_failures import (
 )
 
 
-HEADERS = WebhookHeaders(
-    signature_header="X-Magento-Unused-Signature",
-    shop_header="X-Magento-Unused-Shop",
-    topic_header="X-Magento-Unused-Topic",
-    delivery_header=None,
-)
-RETRY = RetryHeader("X-Magento-Retry", "1")
 PAGE_SIZE = 50
 DEFAULT_RETRY_AFTER = timedelta(seconds=60)
 _COUNTRY = re.compile(r"[A-Z]{2}")
@@ -190,27 +165,9 @@ def oauth_header(
 # --- pure helpers --------------------------------------------------------------------
 
 
-def read_session(
-    app: ShopApp, session_token: str, now: datetime
-) -> OpenedShop | SessionRefused:
-    return SessionRefused("magento has no embedded sessions")
-
-
-def admin_frame(shop: str) -> AdminFrame | None:
-    return None
-
-
 def product_address(shop_domain: ShopDomain, platform_product_id: ShopProductId) -> str:
     product = quote(str(platform_product_id), safe="")
     return f"https://{shop_domain}/admin/catalog/product/edit/id/{product}/"
-
-
-def verify_webhook(app: ShopApp, body: bytes, signature: str | None) -> bool:
-    return False
-
-
-def read_notice(topic: ShopTopic, body: bytes | None) -> ShopNotice:
-    return OtherNotice()
 
 
 # --- HTTP calls ----------------------------------------------------------------------
@@ -424,27 +381,6 @@ def _custom_attrs(raw: Mapping[str, object]) -> dict[str, object]:
     return attrs
 
 
-def _weight_grams(raw_weight: object, unit_grams: Fraction) -> int | None:
-    if raw_weight is None or isinstance(raw_weight, bool):
-        return None
-    try:
-        weight = Fraction(str(raw_weight))
-    except ValueError:
-        return None
-    if weight <= 0:
-        return None
-    return max(1, math.ceil(weight * unit_grams))
-
-
-def _price_of(raw_price: object, currency: Currency) -> Money | UndecodableBody:
-    if isinstance(raw_price, bool) or not isinstance(raw_price, (int, float, str)):
-        return UndecodableBody(f"price {raw_price!r}")
-    parsed = parse_major(str(raw_price), currency)
-    if isinstance(parsed, InvalidAmount):
-        return UndecodableBody(f"price {raw_price!r}")
-    return parsed
-
-
 def _origin_of(attrs: Mapping[str, object]) -> CountryCode | None:
     raw = attrs.get("country_of_manufacture")
     if isinstance(raw, str) and _COUNTRY.fullmatch(raw) is not None:
@@ -635,7 +571,7 @@ async def _build_simple_variant(
     entity_id = _entity_id(raw)
     if entity_id is None:
         return UndecodableBody("variant without positive integer id")
-    price = _price_of(raw.get("price"), config.currency)
+    price = reading.price_of(raw.get("price"), config.currency)
     if isinstance(price, UndecodableBody):
         return price
     attrs = _custom_attrs(raw)
@@ -646,7 +582,7 @@ async def _build_simple_variant(
     )
     if isinstance(stock, _STOP):
         return stock
-    weight_g = _weight_grams(raw.get("weight"), config.weight_unit_grams)
+    weight_g = reading.weight_grams(raw.get("weight"), config.weight_unit_grams)
     origin = _origin_of(attrs)
     return ShopVariant(
         platform_variant_id=ShopVariantId(str(entity_id)),
@@ -688,7 +624,7 @@ async def _build_product(
     visibility = raw.get("visibility")
     active = status == _STATUS_ENABLED and visibility != _NOT_VISIBLE_INDIVIDUALLY
     images = _images_of(raw, config.media_base)
-    parent_weight_g = _weight_grams(raw.get("weight"), config.weight_unit_grams)
+    parent_weight_g = reading.weight_grams(raw.get("weight"), config.weight_unit_grams)
     parent_origin = _origin_of(attrs)
     type_id = raw.get("type_id")
     if type_id == "simple":
@@ -814,33 +750,6 @@ def _is_standalone_catalog_product(raw: Mapping[str, object]) -> bool:
 # --- port entry points ---------------------------------------------------------------
 
 
-async def ask_access(
-    http: httpx2.AsyncClient,
-    app: ShopApp,
-    shop_domain: ShopDomain,
-    request: AccessRequest,
-    now: datetime,
-    rng: random.Random,
-) -> AccessResult:
-    match request:
-        case StaticProbeRequest(token=token):
-            creds = decode_credentials(token)
-            if creds is None:
-                return AccessRefused("malformed credentials")
-            config = await _read_store_config(http, app, shop_domain, creds, now, rng)
-            match config:
-                case _StoreConfig():
-                    return AccessGranted(token=token, lasts=None, refresh_token=None)
-                case AccessRefused():
-                    return config
-                case RateLimited():
-                    return Unavailable("rate_limited")
-                case Unavailable() | OutcomeUnknown() | UndecodableBody():
-                    return config
-        case SignedRequest() | RefreshRequest() | SessionRequest():
-            raise AssertionError(request)
-
-
 async def read_shop(
     http: httpx2.AsyncClient,
     app: ShopApp,
@@ -867,17 +776,6 @@ async def read_shop(
             return Unavailable("rate_limited")
         case Unavailable() | OutcomeUnknown() | UndecodableBody():
             return config
-
-
-async def read_brand(
-    http: httpx2.AsyncClient,
-    app: ShopApp,
-    shop_domain: ShopDomain,
-    access_token: str,
-    now: datetime,
-    rng: random.Random,
-) -> BrandResult:
-    return ShopBrand(logo_url=None, brand_color=None)
 
 
 async def read_product(

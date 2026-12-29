@@ -112,6 +112,7 @@ def _line(details: VariantDetails, quantity: int) -> CartLine:
         id=ProductId(new_uuid7(NOW, _ids)),
         merchant_id=MerchantId(new_uuid7(NOW, _ids)),
         connection_id=None,
+        shared_stock=None,
         details=LINEN_DRESS,
         variants=(variant,),
     )

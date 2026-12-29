@@ -211,8 +211,8 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
             "CLI that registers our app at a platform: one row under a unique name,"
             " which sends no fact"
         ),
-        "shops/__main__.py::connect_magento_shop": (
-            "staff CLI connecting or reconnecting a static-credential Magento shop"
+        "shops/__main__.py::connect_static_shop": (
+            "staff CLI connecting or reconnecting a static-credential shop"
             " through connect_shop and store_access, which the catalog and shop"
             " fuzzers run on the static flavour"
         ),

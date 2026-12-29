@@ -125,6 +125,13 @@ def days_text(low: int, high: int) -> str:
     return "1 day" if low == 1 else f"{low} days"
 
 
+def stock_text(own: int | None, shared: int | None) -> str:
+    """What a shop counts of a variant: its own, or one count for all its product's."""
+    if shared is not None:
+        return f"{shared}, shared by all variants"
+    return "not counted" if own is None else str(own)
+
+
 def money_text(money: Money) -> str:
     """An amount for people: digits grouped by thousands, then the currency
     ("7,430.02 THB")."""

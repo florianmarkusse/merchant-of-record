@@ -78,6 +78,7 @@ def _of(details: ProductDetails, shop: ShopConnectionId | None = None) -> Produc
         id=ProductId(new_uuid7(NOW, random.Random(3))),
         merchant_id=MerchantId(new_uuid7(NOW, random.Random(4))),
         connection_id=shop,
+        shared_stock=None,
         details=details,
         variants=(),
     )
@@ -92,6 +93,8 @@ def _needs(
     """With as many for our buyers as the shop has."""
     variant = Variant(VariantId(new_uuid7(NOW, random.Random(6))), details)
     supply = Supply(
+        product_id=product.id,
+        shared=False,
         variant_id=variant.id,
         quantity_id=None,
         is_own=False,
@@ -250,6 +253,7 @@ def _product(rng: random.Random, *variants: VariantDetails) -> Product:
         id=ProductId(new_uuid7(NOW, rng)),
         merchant_id=MerchantId(new_uuid7(NOW, rng)),
         connection_id=None,
+        shared_stock=None,
         details=LINEN_DRESS,
         variants=tuple(stored),
     )

@@ -90,7 +90,7 @@ shop_stock_unmatched
                     news of the stock of an item no variant we know has
 product             id (its shop_product's, if a shop has it), merchant_id,
                     connection_id (empty for one made by hand), state (active, inactive,
-                    removed), product_type, material, options, images, and its own
+                    removed), shared_stock, product_type, material, options, images, and its own
                     origin_country, weight_g and maker_id, with who changed those last
                     and when
 product_text        product_id, language, title, description
@@ -127,12 +127,12 @@ shop_variant        id, connection_id, platform_variant_id: the id a variant has
 storefront_quantity id, connection_id, variant_id (empty: each variant without a number of
                     its own), number, quantity (empty: none from now), who and when;
                     append-only, the newest in force (§7)
-stock_taking        attempt_id, variant_id, number, quantity, and what it was taken from:
+stock_taking        attempt_id, variant_id, product_id, number, quantity, and what it was taken from:
                     quantity_id (empty: the shop's stock) and how many there were;
                     append-only
 order_confirmation  order_id UNIQUE, state, expires_at (2 days from payment), who decided
                     and when; no row for an order that waits for nobody
-stock_hold          order_id, variant_id, held_at, who released it and when: what the
+stock_hold          order_id, variant_id, product_id, held_at, who released it and when: what the
                     merchant said it does not have (§7)
 ```
 
@@ -416,7 +416,16 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
   shop's stock while the order waits, as the shop's own count falls only once the merchant
   deducts it there. So two of our buyers never pay for the same last one
   (`mor.catalog.quantities`).
-  - **The lock**: paying holds the merchant's lock shared, then takes its variants' row
+  - **Stock pools.** A product with a shared count has one pool for all its variants.
+    Otherwise each variant has its own. The cart and payment add up all lines drawing
+    on a pool. A merchant allocation stays separate per variant, even when set shop-wide.
+    A taking keeps its product id so deleting a sibling cannot restore stock still
+    being paid for. When tracking changes, active shop takings count together under
+    product tracking and against their original variants under individual tracking.
+    An out-of-stock hold blocks the pool until its count changes or the merchant
+    releases it. Product pools never span different products.
+  - **The lock**: paying holds the merchant's lock shared, then takes shared products'
+    row locks in id order, then its variants' row
     locks in the order of their ids. Whoever writes a variant or a number, and a shop
     that leaves, holds the merchant's lock alone, so none of them crosses a payment. A
     line with too few left, or whose variant or shop is gone, refuses the payment
@@ -819,7 +828,29 @@ contract, per merchant country.
   maintaining a PHP extension for now; an optional extension (e.g. for real-time webhooks
   or storefront links) can be added later.
 
-**To read in the docs when the part starts:** how BigCommerce, WooCommerce and Haravan
+**Decided for BigCommerce** (docs read 29-Dec-2026). Staff register the app and
+connect each shop by store hash and a sealed [store-level API token](https://docs.bigcommerce.com/developer/docs/overview/api-fundamentals/api-accounts).
+Give Products and Information & Settings read-only access. Magento and BigCommerce
+share the registration, connection and rotation steps, the non-expiring credential
+probe and hourly comparison (§2, §5). Each adapter knows how to authenticate its
+own reads. BigCommerce uses `X-Auth-Token` at `https://api.bigcommerce.com/stores/{hash}`.
+As for Magento, merchant access awaits the standalone portal. An embedded app would
+need [OAuth installation](https://docs.bigcommerce.com/developer/docs/integrations/apps/guide/auth)
+and [signed load and uninstall callbacks](https://docs.bigcommerce.com/developer/docs/integrations/apps/guide/handling-callbacks).
+We register no [webhooks](https://docs.bigcommerce.com/developer/docs/integrations/webhooks/event-reference/events).
+
+[Store information](https://docs.bigcommerce.com/developer/api-reference/rest/admin/management/store-information/v2/get-store-information)
+gives the currency and weight unit. Read `tax_entered_with_prices` from
+[tax settings](https://docs.bigcommerce.com/developer/api-reference/rest/admin/management/tax/tax-settings/get-tax-settings)
+for the merchant's decision in §4. Read physical [catalog products](https://docs.bigcommerce.com/developer/api-reference/rest/admin/catalog/products/get-products)
+with their variants and images. Use the store currency and calculated variant price,
+falling back to the variant or product price. The Catalog API gives default-location
+inventory. With [product tracking](https://docs.bigcommerce.com/developer/api-reference/rest/admin/catalog/products/update-products)
+the product count is shared (§7). Variant tracking uses each count separately and
+untracked stock has no limit. Skip disabled variants and keep hidden products,
+digital goods and preorders off the storefront.
+
+**To read in the docs when the part starts:** how WooCommerce and Haravan
 install an app and expose products, inventory and webhooks.
 
 **Compliance, not answered:** showing prices before tax to buyers in countries that

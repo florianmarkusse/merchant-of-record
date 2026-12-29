@@ -51,7 +51,7 @@ from mor.shops.records import CatalogRunState
 from mor.web.abroad_html import country_names, render_abroad
 from mor.web.shop_layout import base_of, shop_page
 from mor.web.shop_session import Visitor
-from mor.web.staff_layout import grid, money_text
+from mor.web.staff_layout import grid, money_text, stock_text
 
 
 GRAMS = "[1-9][0-9]{0,5}"
@@ -547,7 +547,7 @@ def _variant_rows(view: View, product: Product) -> list[Child]:
                 td({"class": "num"}, "" if price is None else money_text(price)),
                 td(
                     {"class": "num"},
-                    "not counted" if details.stock is None else str(details.stock),
+                    stock_text(details.stock, product.shared_stock),
                 ),
                 td({"class": "num"}, "" if facts.weight_g is None else facts.weight_g),
                 td({}, origin),

@@ -59,9 +59,11 @@ CAN, SOLD_OUT = "a checkout can be paid", "no payment: sold out"
 
 
 async def _checkout(
-    shops: Shops, merchant_id: MerchantId, quantity: int = 1
+    shops: Shops, merchant_id: MerchantId, quantity: int = 1, sku: MerchantSku = S
 ) -> CheckoutSessionId:
-    started = await check_out(shops, await cart_with(shops, merchant_id, {S: quantity}))
+    started = await check_out(
+        shops, await cart_with(shops, merchant_id, {sku: quantity})
+    )
     assert isinstance(started, CheckoutSession), started
     await quote(shops, started.id)
     return started.id
@@ -108,16 +110,17 @@ async def _psp_says(shops: Shops, outcome: str) -> None:
     await work(shops)
 
 
-@pytest.mark.parametrize("by", ["stock", "a number"])
+@pytest.mark.parametrize("by", ["stock", "a number", "pool"])
 def test_of_two_buyers_who_pay_at_once_for_the_last_one_the_second_is_refused(
     database_url: str, by: str
 ) -> None:
     async def body(shops: Shops) -> None:
-        merchant_id = await live_shop(shops, with_stock(SHIRT, 1))
+        shirt = replace(SHIRT, shared_stock=1) if by == "pool" else with_stock(SHIRT, 1)
+        merchant_id = await live_shop(shops, shirt)
         if by == "a number":
             await _say(shops, S, 1)
         first = await _checkout(shops, merchant_id)
-        second = await _checkout(shops, merchant_id)
+        second = await _checkout(shops, merchant_id, sku=M if by == "pool" else S)
         ended: list[object] = []
 
         async def pays(conn: Connection, session_id: CheckoutSessionId) -> None:
@@ -380,5 +383,23 @@ def test_a_deleted_shops_numbers_go_and_what_was_sold_of_them_stays(
             # Its payment runs to its end all the same.
             await answer_payments(conn, shops.wired.control, shops.rng)
         await work(shops)
+
+    run_shops(database_url, body)
+
+
+def test_mixed_cart_draws_from_one_pool_except_for_reserved_units(
+    database_url: str,
+) -> None:
+    async def body(shops: Shops) -> None:
+        merchant_id = await live_shop(shops, replace(SHIRT, shared_stock=2))
+        cart = await cart_with(shops, merchant_id, {S: 2, M: 1})
+        assert isinstance(await check_out(shops, cart), LinesRefused)
+        await _say(shops, S, 2)
+        started = await check_out(shops, cart)
+        assert isinstance(started, CheckoutSession)
+        await quote(shops, started.id)
+        assert await _pay(shops, started.id) == CAN
+        assert await _left(shops, M) == 1
+        assert await _left(shops, S) == 0
 
     run_shops(database_url, body)

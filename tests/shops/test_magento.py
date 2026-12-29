@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 import httpx2
+import pytest
 from postgresql_kit.connection import transaction
 
 from mor.config import Environment, Settings
@@ -32,11 +33,11 @@ from mor.merchants.store import create_merchant
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
-from mor.shops import magento
+from mor.shops import magento, registry
 from mor.shops.__main__ import (
-    MagentoConnected,
-    add_magento_app,
-    connect_magento_shop,
+    StaticConnected,
+    add_static_app,
+    connect_static_shop,
     told_to_platform,
 )
 from mor.shops.comparing import POLL_INTERVAL
@@ -218,10 +219,12 @@ def test_credentials_round_trip_and_rejects_bad_input() -> None:
 
 
 def test_pure_helpers() -> None:
-    assert magento.admin_frame(str(SHOP)) is None
-    assert isinstance(magento.read_session(APP, "tok", NOW), SessionRefused)
-    assert magento.verify_webhook(APP, b"{}", "sig") is False
-    assert isinstance(magento.read_notice(ShopTopic("any"), b"{}"), OtherNotice)
+    assert registry.admin_frame(APP, str(SHOP)) is None
+    assert isinstance(registry.read_session(APP, "tok", NOW), SessionRefused)
+    assert registry.verify_webhook(APP, b"{}", "sig") is False
+    assert isinstance(
+        registry.read_notice(APP.platform, ShopTopic("any"), b"{}"), OtherNotice
+    )
     assert (
         magento.product_address(SHOP, ShopProductId("42"))
         == "https://store.example.com/admin/catalog/product/edit/id/42/"
@@ -236,8 +239,14 @@ def test_probe_and_read_shop() -> None:
             return _json_response(_store_configs())
 
         async with _client(ok) as http:
-            probed = await magento.ask_access(
-                http, APP, SHOP, StaticProbeRequest(ENCODED), NOW, random.Random(1)
+            probed = await registry.ask_access(
+                http,
+                Environment.TEST,
+                APP,
+                SHOP,
+                StaticProbeRequest(ENCODED),
+                NOW,
+                random.Random(1),
             )
             assert probed == AccessGranted(
                 token=ENCODED, lasts=None, refresh_token=None
@@ -251,34 +260,58 @@ def test_probe_and_read_shop() -> None:
                 prices_include_tax=True,
                 media_origin="https://media.example.com",
             )
-            brand = await magento.read_brand(
-                http, APP, SHOP, ENCODED, NOW, random.Random(3)
+            brand = await registry.read_brand(
+                http, Environment.TEST, APP, SHOP, ENCODED, NOW, random.Random(3)
             )
             assert brand == ShopBrand(logo_url=None, brand_color=None)
 
         async with _client(lambda _r: httpx2.Response(401)) as http:
-            refused = await magento.ask_access(
-                http, APP, SHOP, StaticProbeRequest(ENCODED), NOW, random.Random(1)
+            refused = await registry.ask_access(
+                http,
+                Environment.TEST,
+                APP,
+                SHOP,
+                StaticProbeRequest(ENCODED),
+                NOW,
+                random.Random(1),
             )
             assert isinstance(refused, AccessRefused)
 
         async with _client(
             lambda _r: httpx2.Response(429, headers={"Retry-After": "12"})
         ) as http:
-            limited = await magento.ask_access(
-                http, APP, SHOP, StaticProbeRequest(ENCODED), NOW, random.Random(1)
+            limited = await registry.ask_access(
+                http,
+                Environment.TEST,
+                APP,
+                SHOP,
+                StaticProbeRequest(ENCODED),
+                NOW,
+                random.Random(1),
             )
             assert isinstance(limited, Unavailable)
 
         async with _client(lambda _r: httpx2.Response(500)) as http:
-            failed = await magento.ask_access(
-                http, APP, SHOP, StaticProbeRequest(ENCODED), NOW, random.Random(1)
+            failed = await registry.ask_access(
+                http,
+                Environment.TEST,
+                APP,
+                SHOP,
+                StaticProbeRequest(ENCODED),
+                NOW,
+                random.Random(1),
             )
             assert isinstance(failed, OutcomeUnknown)
 
         async with _client(lambda _r: httpx2.Response(400)) as http:
-            bad = await magento.ask_access(
-                http, APP, SHOP, StaticProbeRequest(ENCODED), NOW, random.Random(1)
+            bad = await registry.ask_access(
+                http,
+                Environment.TEST,
+                APP,
+                SHOP,
+                StaticProbeRequest(ENCODED),
+                NOW,
+                random.Random(1),
             )
             assert isinstance(bad, UndecodableBody)
 
@@ -490,7 +523,10 @@ def test_read_page_skips_hidden_children_and_paginates() -> None:
     asyncio.run(run())
 
 
-def test_add_and_connect_magento_shop_cli_functions(database_url: str) -> None:
+@pytest.mark.parametrize("platform", [ShopPlatform.MAGENTO, ShopPlatform.BIGCOMMERCE])
+def test_add_and_connect_static_shop_cli_functions(
+    database_url: str, platform: ShopPlatform
+) -> None:
     async def run() -> None:
         settings = Settings(
             environment=Environment.TEST,
@@ -504,9 +540,11 @@ def test_add_and_connect_magento_shop_cli_functions(database_url: str) -> None:
         rng = random.Random(7)
         async with await connect(database_url) as conn:
             async with transaction(conn):
-                app = await add_magento_app(conn, settings, "magento-test", NOW, rng)
+                app = await add_static_app(
+                    conn, settings, platform, "static-test", NOW, rng
+                )
                 assert isinstance(app, ShopApp)
-                assert app.platform == ShopPlatform.MAGENTO
+                assert app.platform == platform
                 assert app.token_mode == TokenMode.STATIC_CREDENTIAL
                 assert app.sync_mode == SyncMode.POLLING
                 assert app.client_id is None
@@ -528,20 +566,41 @@ def test_add_and_connect_magento_shop_cli_functions(database_url: str) -> None:
                     NOW,
                     rng,
                 )
-            async with _client(lambda _r: _json_response(_store_configs())) as http:
-                outcome = await connect_magento_shop(
-                    conn, http, settings, app, seller.id, SHOP, CREDS, NOW, rng
+
+            def answer(request: httpx2.Request) -> httpx2.Response:
+                if platform == ShopPlatform.MAGENTO:
+                    return _json_response(_store_configs())
+                if request.url.path.endswith("/store"):
+                    return _json_response(
+                        {
+                            "name": "Print shop",
+                            "country_code": "SG",
+                            "language": "en",
+                            "currency": "SGD",
+                            "weight_units": "Grams",
+                        }
+                    )
+                return _json_response({"data": {"tax_entered_with_prices": False}})
+
+            domain = SHOP if platform == ShopPlatform.MAGENTO else ShopDomain("abc123")
+            credential = CREDS if platform == ShopPlatform.MAGENTO else "test-token"
+            async with _client(answer) as http:
+                outcome = await connect_static_shop(
+                    conn, http, settings, app, seller.id, domain, credential, NOW, rng
                 )
-                assert isinstance(outcome, MagentoConnected), outcome
+                assert isinstance(outcome, StaticConnected), outcome
                 async with transaction(conn):
                     locked = await lock_connection(conn, KEYS, outcome.connection_id)
                     assert locked.state == ConnectionState.CONNECTED
                     assert locked.access is not None
                     assert locked.access.ends_at is None
                     assert locked.access.refresh_token is None
-                    assert await media_origins_of(conn, seller.id) == (
-                        "https://media.example.com",
+                    expected = (
+                        ("https://media.example.com",)
+                        if platform == ShopPlatform.MAGENTO
+                        else ()
                     )
+                    assert await media_origins_of(conn, seller.id) == expected
 
     asyncio.run(run())
 

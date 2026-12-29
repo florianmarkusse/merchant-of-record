@@ -151,6 +151,7 @@ class ShopProduct:
     option_names: tuple[str, ...]
     image_urls: tuple[str, ...]  # https only
     variants: tuple[ShopVariant, ...]  # in the shop's order, each id once
+    shared_stock: int | None = None
 
 
 @dataclass(frozen=True)

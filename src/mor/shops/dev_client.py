@@ -403,7 +403,11 @@ def product_of(answer: Mapping[str, object]) -> ShopProduct | UndecodableBody:
     twice = given_twice(variants)
     if twice is not None:
         return twice
+    shared = answer.get("shared_stock")
+    if shared is not None and (not reading.is_count(shared) or shared < 0):
+        return UndecodableBody("invalid product stock")
     return ShopProduct(
+        shared_stock=shared,
         platform_product_id=ShopProductId(platform_product_id),
         active=active,
         language=LanguageCode(language),

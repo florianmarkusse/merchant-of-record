@@ -16,7 +16,7 @@ from mor.catalog.needs import (
     merchant_price,
     needs_of,
 )
-from mor.catalog.quantities import left_of
+from mor.catalog.quantities import available_for_line
 from mor.catalog.records import Product, Variant, main_text
 from mor.catalog.seller_catalog import (
     SellerCatalog,
@@ -33,7 +33,7 @@ from mor.checkout.records import (
 )
 from mor.checkout.sessions import create_session
 from mor.db.connect import Connection
-from mor.ids import ActorId, VariantId
+from mor.ids import ActorId, ProductId, VariantId
 from mor.markets.store import market_in_force
 from mor.merchants.store import read_merchant, share_merchant
 from mor.storefront.carts import name_session
@@ -163,6 +163,7 @@ def goods_of(catalog: SellerCatalog, cart: Cart) -> Goods | EmptyCart | LinesRef
     offers = offers_of(catalog)
     refused: list[LineRefusal] = []
     lines: list[SoldLine] = []
+    used: dict[ProductId, int] = {}
     goods_g = 0
     for item in cart.items:
         offer = offers.get(item.variant_id)
@@ -174,7 +175,9 @@ def goods_of(catalog: SellerCatalog, cart: Cart) -> Goods | EmptyCart | LinesRef
         if needs:
             refused.append(NotSellable(item.variant_id, needs))
             continue
-        left = left_of(catalog.facts.supplies[item.variant_id])
+        left = available_for_line(
+            catalog.facts.supplies[item.variant_id], item.quantity, used
+        )
         if left is not None and left < item.quantity:
             refused.append(TooFew(item.variant_id, left))
             continue

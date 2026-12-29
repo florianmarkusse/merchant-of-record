@@ -120,7 +120,7 @@ from mor.shops.comparing import (
 from mor.shops.records import CatalogRunState, ConnectionState
 from mor.web.abroad_html import country_names, render_abroad
 from mor.web.forms import posted_form
-from mor.web.staff_layout import back_to, fact, grid, money_text, staff_page
+from mor.web.staff_layout import back_to, fact, grid, money_text, staff_page, stock_text
 
 
 PAGE = "/staff/products"
@@ -179,10 +179,6 @@ def _need_text(need: Need) -> str:
             return "to be active in the shop"
         case Need.STOCK:
             return "stock"
-
-
-def _stock_text(stock: int | None) -> str:
-    return "not counted" if stock is None else str(stock)
 
 
 def _needs_text(needs: tuple[Need, ...]) -> str:
@@ -758,7 +754,7 @@ def _variant_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
                 td({}, details.merchant_sku or ""),
                 td({"class": "num"}, money_text(details.price)),
                 td({"class": "num"}, "" if price is None else money_text(price)),
-                td({"class": "num"}, _stock_text(details.stock)),
+                td({"class": "num"}, stock_text(details.stock, product.shared_stock)),
                 td({"class": "num"}, "" if facts.weight_g is None else facts.weight_g),
                 td({}, facts.origin_country or ""),
                 td({}, maker),

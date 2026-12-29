@@ -106,6 +106,7 @@ async def create_product(
         merchant_id=merchant_id,
         connection_id=None,
         details=details,
+        shared_stock=None,
         variants=tuple(stored),
     )
 
@@ -163,6 +164,7 @@ class _ProductRow:
     id: ProductId
     connection_id: ShopConnectionId | None
     state: ProductState
+    shared_stock: int | None
     product_type: str | None
     material: str | None
     origin_country: CountryCode | None
@@ -201,8 +203,8 @@ async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product
     products = await fetch_all(
         conn,
         """
-        SELECT id, connection_id, state, product_type, material, origin_country,
-               weight_g, maker_id, option_names, image_urls
+        SELECT id, connection_id, state, shared_stock, product_type, material,
+               origin_country, weight_g, maker_id, option_names, image_urls
         FROM product WHERE merchant_id = %(merchant)s AND state <> 'removed'
         ORDER BY created_at DESC, id
         """,
@@ -262,6 +264,7 @@ async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product
                 id=product.id,
                 merchant_id=merchant_id,
                 connection_id=product.connection_id,
+                shared_stock=product.shared_stock,
                 details=ProductDetails(
                     state=product.state,
                     texts=tuple(texts[product.id]),

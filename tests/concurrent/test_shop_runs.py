@@ -32,6 +32,7 @@ then after a night, whatever got lost. Orders that wait for their merchant get n
 here but the end of their 2 days (`test_confirming_runs.py` has the rest).
 """
 
+import asyncio
 import random
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -351,7 +352,9 @@ async def _change(state: _World, shop: ShopDomain, times: int) -> None:
 def _one_size(
     product: ShopProductId, sku: MerchantSku | None, rng: random.Random
 ) -> Goods:
-    return replace(new_goods(product, rng), sizes=(size(product, "0", sku),))
+    return replace(
+        new_goods(product, rng), shared_stock=None, sizes=(size(product, "0", sku),)
+    )
 
 
 async def _move_a_sku(state: _World, shop: ShopDomain) -> None:
@@ -779,15 +782,30 @@ async def _visit(state: _World, rng: random.Random) -> None:
 # --- the run -------------------------------------------------------------------------
 
 
+async def _read_setup_goods(state: _World, conn: Connection) -> None:
+    """The setup changes products after the initial comparison may have finished.
+    Polling shops have no webhook to trigger another read."""
+    if state.shops.app.sync_mode == SyncMode.POLLING:
+        for connection in await connections(conn):
+            async with transaction(conn):
+                await ask_for_run(
+                    conn, connection.id, STAFF, state.run.clock[0], stream(state.run)
+                )
+    await run_all_but(state.run, conn, state.shops.wired.http, ())
+
+
 async def _start_selling(state: _World, merchant_id: MerchantId) -> None:
     """Of each of the two shops one product that sells abroad, a checkout that can be
     paid and carts to check out."""
     rng = state.rng
     for shop in SHOPS[:2]:
         abroad = _one_size(ShopProductId("abroad"), MerchantSku(f"ABROAD-{shop}"), rng)
+        if shop == SHOPS[1] and rng.randrange(2) == 0:
+            other = size("abroad", "1", "SECOND-PRINT")
+            abroad = replace(abroad, shared_stock=1, sizes=(*abroad.sizes, other))
         await put(state.shops, abroad, "once", shop)
     async with await open_ours(state.run) as conn:
-        await run_all_but(state.run, conn, state.shops.wired.http, ())
+        await _read_setup_goods(state, conn)
         now, ids = state.run.clock[0], stream(state.run)
         for product_id in await known_products(conn):
             shown = await shown_now(conn, product_id)
@@ -827,7 +845,7 @@ async def _leave_one(state: _World, conn: Connection, merchant_id: MerchantId) -
                 await set_number(conn, connection.id, variant_id, 1, now, ids)
     else:
         await set_stock(state.shops, ShopVariantId(f"{platform}-0"), 1, "once", shop)
-        await run_all_but(state.run, conn, state.shops.wired.http, ())
+        await _read_setup_goods(state, conn)
     before = set(await quoted_sessions(conn))
     for _ in range(2):
         cart_id = await cart_of_one(conn, merchant_id, variant_id, now, ids)
@@ -990,3 +1008,9 @@ def test_shops_connect_and_are_synced_concurrently_and_end_as_they_are(
 
 def test_a_shop_run_replays_the_same_steps_twice(migrated_test_database: str) -> None:
     assert_replays(_one_run)
+
+
+def test_polling_shop_can_add_goods_after_the_first_comparison(
+    migrated_test_database: str,
+) -> None:
+    asyncio.run(_one_run(387802))

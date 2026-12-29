@@ -2,6 +2,8 @@
 (docs/design-storefront.md §9, §12). The fakes' apps come from the seed.
 
     uv run python -m mor.shops add-shopify "app name" <client id> [--mode ...]
+    uv run python -m mor.shops add-bigcommerce "app name"
+    uv run python -m mor.shops connect-bigcommerce "app name" <merchant id> <store hash>
     uv run python -m mor.shops add-magento "app name"
     uv run python -m mor.shops connect-magento "app name" <merchant id> <shop domain>
     uv run python -m mor.shops show "app name"
@@ -103,13 +105,13 @@ class NoRealApps:
 
 
 @dataclass(frozen=True)
-class MagentoConnected:
+class StaticConnected:
     connection_id: ShopConnectionId
 
 
 @dataclass(frozen=True)
 class WrongPlatform:
-    """The named app is not a Magento app."""
+    """The named app is for a different platform."""
 
 
 @dataclass(frozen=True)
@@ -171,14 +173,15 @@ async def add_shopify_app(
     return await read_app(conn, settings.secret_keys, app_id)
 
 
-async def add_magento_app(
+async def add_static_app(
     conn: Connection,
     settings: Settings,
+    platform: ShopPlatform,
     name: str,
     now: datetime,
     rng: random.Random,
 ) -> ShopApp | NameTaken | NoRealApps:
-    """Register the Magento platform app (`static_credential`, `polling`). Never
+    """Register a polling app (`static_credential`, `polling`). Never
     commits."""
     kind = _kind(settings.environment)
     if isinstance(kind, NoRealApps):
@@ -189,7 +192,7 @@ async def add_magento_app(
         conn,
         settings.secret_keys,
         NewApp(
-            platform=ShopPlatform.MAGENTO,
+            platform=platform,
             kind=kind,
             name=name,
             base_url="",
@@ -203,22 +206,27 @@ async def add_magento_app(
     return await read_app(conn, settings.secret_keys, app_id)
 
 
-async def connect_magento_shop(
+async def connect_static_shop(
     conn: Connection,
     http: httpx2.AsyncClient,
     settings: Settings,
     app: ShopApp,
     merchant_id: MerchantId,
     shop_domain: ShopDomain,
-    credentials: magento.MagentoCredentials,
+    credentials: magento.MagentoCredentials | str,
     now: datetime,
     rng: random.Random,
-) -> MagentoConnected | WrongPlatform | AccessRefused | RedactedMeanwhile | CallFailure:
-    """Verify Magento OAuth 1.0a credentials against the store and connect (or
+) -> StaticConnected | WrongPlatform | AccessRefused | RedactedMeanwhile | CallFailure:
+    """Verify credentials against the store and connect (or
     reconnect) it under the shop's advisory locks. Commits its own transaction."""
-    if app.platform != ShopPlatform.MAGENTO:
-        return WrongPlatform()
-    encoded = magento.encode_credentials(credentials)
+    if isinstance(credentials, magento.MagentoCredentials):
+        if app.platform != ShopPlatform.MAGENTO:
+            return WrongPlatform()
+        encoded = magento.encode_credentials(credentials)
+    else:
+        if app.platform != ShopPlatform.BIGCOMMERCE:
+            return WrongPlatform()
+        encoded = credentials
     granted = AccessGranted(token=encoded, lasts=None, refresh_token=None)
     async with advisory_lock(conn, opening_lock(app.id, shop_domain)):
         standing = await connection_of_shop(conn, app.id, shop_domain)
@@ -246,7 +254,7 @@ async def connect_magento_shop(
                     rng,
                     media_origin=profile.media_origin,
                 )
-            return MagentoConnected(connection_id)
+            return StaticConnected(connection_id)
         async with advisory_lock(conn, connection_lock(standing.id)):
             redactions = await redactions_asked(conn, app.id, shop_domain)
             profile = await registry.read_shop(
@@ -269,7 +277,7 @@ async def connect_magento_shop(
                     rng,
                 )
                 await record_media_origin(conn, standing.id, profile.media_origin)
-            return MagentoConnected(standing.id)
+            return StaticConnected(standing.id)
 
 
 def told_to_platform(app: ShopApp, egress_ips: tuple[str, ...] = ()) -> str:
@@ -293,7 +301,7 @@ def told_to_platform(app: ShopApp, egress_ips: tuple[str, ...] = ()) -> str:
     return "\n".join(lines)
 
 
-async def _connect_magento_cli(
+async def _connect_static_cli(
     args: argparse.Namespace,
     env: Mapping[str, str],
     settings: Settings,
@@ -301,7 +309,12 @@ async def _connect_magento_cli(
     rng: random.Random,
 ) -> int:
     values: list[str] = []
-    for var in MAGENTO_ENV_NAMES:
+    names = (
+        MAGENTO_ENV_NAMES
+        if args.command == "connect-magento"
+        else ("BIGCOMMERCE_ACCESS_TOKEN",)
+    )
+    for var in names:
         val = env.get(var, "")
         if val == "":
             print(f"{var} is not set", file=sys.stderr)
@@ -315,12 +328,14 @@ async def _connect_magento_cli(
     if shop_domain is None:
         print(f"invalid shop domain {args.shop_domain}", file=sys.stderr)
         return 1
-    creds = magento.MagentoCredentials(
-        consumer_key=values[0],
-        consumer_secret=values[1],
-        access_token=values[2],
-        access_token_secret=values[3],
-    )
+    creds: magento.MagentoCredentials | str = values[0]
+    if args.command == "connect-magento":
+        creds = magento.MagentoCredentials(
+            consumer_key=values[0],
+            consumer_secret=values[1],
+            access_token=values[2],
+            access_token_secret=values[3],
+        )
     async with (
         await connect(settings.database_url) as conn,
         httpx2.AsyncClient() as http,
@@ -333,15 +348,15 @@ async def _connect_magento_cli(
         if await find_merchant(conn, merchant_id) is None:
             print(f"no merchant {args.merchant_id}", file=sys.stderr)
             return 1
-        outcome = await connect_magento_shop(
+        outcome = await connect_static_shop(
             conn, http, settings, app, merchant_id, shop_domain, creds, now, rng
         )
         match outcome:
-            case MagentoConnected(connection_id=connection_id):
+            case StaticConnected(connection_id=connection_id):
                 print(f"connected {shop_domain} ({connection_id})")
                 return 0
             case WrongPlatform():
-                print(f"{args.app_name} is not a Magento app", file=sys.stderr)
+                print(f"{args.app_name} is for a different platform", file=sys.stderr)
                 return 1
             case RedactedMeanwhile():
                 print("shop requested deletion; try again", file=sys.stderr)
@@ -366,22 +381,30 @@ async def _main(argv: list[str], env: Mapping[str, str]) -> int:
         default=TokenMode.REFRESH_TOKEN.value,
         help="how it gets tokens (default: refresh_token, for a custom app)",
     )
-    add_mag = commands.add_parser("add-magento", help="register our Magento app")
-    add_mag.add_argument("name", help="our own name for it, in shop_app")
-    conn_mag = commands.add_parser(
-        "connect-magento", help="connect a merchant's Magento store"
-    )
-    conn_mag.add_argument("app_name", help="Magento app name in shop_app")
-    conn_mag.add_argument("merchant_id", help="merchant public id (mer_...)")
-    conn_mag.add_argument("shop_domain", help="store hostname (e.g. shop.example.com)")
+    for platform in (ShopPlatform.MAGENTO, ShopPlatform.BIGCOMMERCE):
+        add = commands.add_parser(
+            f"add-{platform}", help=f"register our {platform} app"
+        )
+        add.add_argument("name")
+        link = commands.add_parser(
+            f"connect-{platform}", help=f"connect a {platform} store"
+        )
+        link.add_argument("app_name")
+        link.add_argument("merchant_id")
+        link.add_argument(
+            "shop_domain",
+            help="store hash"
+            if platform == ShopPlatform.BIGCOMMERCE
+            else "store hostname",
+        )
     show = commands.add_parser("show", help="what the platform has to be told")
     show.add_argument("name")
     args = parser.parse_args(argv)
     settings = load_settings(env)
     now = datetime.now(UTC)
     rng = random.SystemRandom()
-    if args.command == "connect-magento":
-        return await _connect_magento_cli(args, env, settings, now, rng)
+    if args.command in ("connect-magento", "connect-bigcommerce"):
+        return await _connect_static_cli(args, env, settings, now, rng)
     async with await connect(settings.database_url) as conn, transaction(conn):
         match args.command:
             case "add-shopify":
@@ -408,8 +431,11 @@ async def _main(argv: list[str], env: Mapping[str, str]) -> int:
                         return 1
                     case ShopApp():
                         print(told_to_platform(added, settings.egress_ips))
-            case "add-magento":
-                added = await add_magento_app(conn, settings, args.name, now, rng)
+            case "add-magento" | "add-bigcommerce":
+                chosen = ShopPlatform(args.command.removeprefix("add-"))
+                added = await add_static_app(
+                    conn, settings, chosen, args.name, now, rng
+                )
                 match added:
                     case NameTaken():
                         print(f"there is an app {args.name} already", file=sys.stderr)

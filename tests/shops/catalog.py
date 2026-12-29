@@ -29,6 +29,7 @@ class Goods:
     platform_product_id: ShopProductId
     title: str = "Linen shirt"
     description: str = "<p>Woven, <b>soft</b>.</p>"
+    shared_stock: int | None = None
     active: bool = True
     sizes: tuple[Size, ...] = field(default=())
 
@@ -87,6 +88,7 @@ async def put(
             "description": product.description,
             "product_type": "Shirts",
             "active": product.active,
+            "shared_stock": product.shared_stock,
             "option_names": ["Size"],
             "image_urls": ["https://shop.example/1.jpg", "http://shop.example/2.jpg"],
             "variants": variants,
@@ -127,6 +129,7 @@ class OnSale:
     """A variant with its product, or a product without any: what a buyer is shown."""
 
     platform_product_id: ShopProductId
+    shared_stock: int | None
     active: bool
     title: str
     description: str
@@ -147,7 +150,8 @@ async def in_the_shop(conn: Connection, shop: ShopDomain) -> list[OnSale]:
     found = await fetch_all(
         conn,
         """
-        SELECT p.product AS platform_product_id, p.active, p.title, p.description,
+        SELECT p.product AS platform_product_id, p.active, p.shared_stock, p.title,
+               p.description,
                p.option_names, v.variant AS platform_variant_id,
                v.item AS platform_item_id, v.position,
                v.option_values, v.sku, v.price_minor, v.currency::text AS currency,
@@ -170,7 +174,8 @@ async def as_we_hold(conn: Connection, shop: ShopDomain) -> list[OnSale]:
     return await fetch_all(
         conn,
         """
-        SELECT s.platform_product_id, p.state = 'active' AS active, t.title,
+        SELECT s.platform_product_id, p.state = 'active' AS active, p.shared_stock,
+               t.title,
                t.description, p.option_names, v.platform_variant_id,
                v.platform_item_id, v.position,
                v.option_values, v.merchant_sku AS sku, v.price_minor,

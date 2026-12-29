@@ -178,6 +178,7 @@ class ProductBody(
     active: bool
     variants: list[Variant]
     locale: str = "en"
+    shared_stock: int | None = None
     option_names: list[str] = []
     image_urls: list[str] = []
     push: PushHow = "once"
@@ -246,6 +247,7 @@ class Product(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=T
     product_type: str
     active: bool
     locale: str
+    shared_stock: int | None = None
     option_names: list[str]
     image_urls: list[str]
     variants: list[Variant]
@@ -852,15 +854,15 @@ async def handle_put_product(
                 """
                 INSERT INTO shop_fake_product AS p
                   (flavour, app, shop, product, version, title, description,
-                   product_type, active, locale, option_names, image_urls)
+                   product_type, active, locale, shared_stock, option_names, image_urls)
                 VALUES (%(flavour)s, %(app)s, %(shop)s, %(product)s, 1, %(title)s,
                     %(description)s, %(product_type)s, %(active)s, %(locale)s,
-                    %(option_names)s, %(image_urls)s)
+                    %(shared_stock)s, %(option_names)s, %(image_urls)s)
                 ON CONFLICT (flavour, app, shop, product) DO UPDATE
                 SET version = p.version + 1, title = EXCLUDED.title,
                     description = EXCLUDED.description,
                     product_type = EXCLUDED.product_type, active = EXCLUDED.active,
-                    locale = EXCLUDED.locale,
+                    locale = EXCLUDED.locale, shared_stock = EXCLUDED.shared_stock,
                     option_names = EXCLUDED.option_names,
                     image_urls = EXCLUDED.image_urls
                 RETURNING version
@@ -875,6 +877,7 @@ async def handle_put_product(
                     "product_type": asked.product_type,
                     "active": asked.active,
                     "locale": asked.locale,
+                    "shared_stock": asked.shared_stock,
                     "option_names": asked.option_names,
                     "image_urls": asked.image_urls,
                 },
@@ -1409,6 +1412,7 @@ class _ProductRow:
     product_type: str
     active: bool
     locale: str
+    shared_stock: int | None = None
     option_names: list[str]
     image_urls: list[str]
 
@@ -1433,7 +1437,7 @@ async def _products(conn: FakeConnection, at: _At) -> list[Product]:
         conn,
         """
         SELECT product, version, title, description, product_type, active, locale,
-               option_names, image_urls
+               shared_stock, option_names, image_urls
         FROM shop_fake_product
         WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
         ORDER BY product
@@ -1480,6 +1484,7 @@ async def _products(conn: FakeConnection, at: _At) -> list[Product]:
                 product_type=row.product_type,
                 active=row.active,
                 locale=row.locale,
+                shared_stock=row.shared_stock,
                 option_names=row.option_names,
                 image_urls=row.image_urls,
                 variants=variants.get(row.product, []),
