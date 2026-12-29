@@ -87,17 +87,20 @@ shop_product        id, connection_id, platform_product_id, a digest of what was
                     last (empty: the shop has none such), the run that saw it last
                     UNIQUE (connection_id, platform_product_id)
 shop_stock_unmatched
-                    news of the stock of an item no variant we know has
+                    news of the stock of an item no variant we know is counted by
 product             id (its shop_product's, if a shop has it), merchant_id,
                     connection_id (empty for one made by hand), state (active, inactive,
-                    removed), shared_stock, product_type, material, options, images, and its own
+                    removed), product_type, material, options, images, and its own
                     origin_country, weight_g and maker_id, with who changed those last
                     and when
 product_text        product_id, language, title, description
 variant             id, product_id, platform_variant_id, position, option values,
                     merchant_sku, price_minor, currency, weight_g, origin_country,
-                    merchant_hs_code, platform_item_id (what its stock is counted of),
-                    stock (empty: the shop does not count it)
+                    merchant_hs_code, stock_pool_id
+stock_pool          id, connection_id (empty for goods made by hand), platform_item_id
+                    (what the shop counts), quantity (empty: the shop does not count it);
+                    each variant draws on one, and several may on the same (§7)
+                    UNIQUE (connection_id, platform_item_id)
 maker               id, merchant_id, name, address; a correction is a new row
 catalog_defaults    merchant_id, origin_country, maker_id
 product_type_weight merchant_id, product_type, weight_g
@@ -127,13 +130,12 @@ shop_variant        id, connection_id, platform_variant_id: the id a variant has
 storefront_quantity id, connection_id, variant_id (empty: each variant without a number of
                     its own), number, quantity (empty: none from now), who and when;
                     append-only, the newest in force (§7)
-stock_taking        attempt_id, variant_id, product_id, number, quantity, and what it was taken from:
-                    quantity_id (empty: the shop's stock) and how many there were;
-                    append-only
+stock_taking        attempt_id, variant_id, number, quantity, and what it was taken from,
+                    quantity_id or stock_pool_id, and how many there were; append-only
 order_confirmation  order_id UNIQUE, state, expires_at (2 days from payment), who decided
                     and when; no row for an order that waits for nobody
-stock_hold          order_id, variant_id, product_id, held_at, who released it and when: what the
-                    merchant said it does not have (§7)
+stock_hold          order_id, variant_id, stock_pool_id, held_at, who released it and when:
+                    what the merchant said it does not have (§7)
 ```
 
 - **`Product` is the one `design-merchant-surfaces.md` §3 names**, so payment links use
@@ -165,7 +167,7 @@ merchant sees which of these is missing:
 2. the category is one we offer (apparel only today);
 3. weight and country of origin are known, and one of the merchant's boxes takes it;
 4. **we have classified it** (`design-shipments.md` §4);
-5. it has a `merchant_sku`, unique in the shop;
+5. it has a `merchant_sku`, which none of the merchant's other products carries;
 6. the maker's name and address are known (merchant contract, term 33);
 7. its merchant said how to read its price, where the shop's prices include tax (below);
 8. its shop still has our app, and it is active there and in stock (§7: what is left
@@ -184,7 +186,9 @@ merchant sees which of these is missing:
   the code changes. A code that settles no category (keycaps, lacquerware and wood have no
   prefixes) needs that choice. API lines go on naming their own.
 - **A SKU left out or given twice is stored**, since a shop allows both, and is a thing
-  the variant lacks. Twice counts over all the merchant's products, inactive ones too.
+  the variant lacks. Twice means by more than one of the merchant's products, inactive ones
+  too. Variants of one product may share a SKU: the code is set per product, and an
+  order's line names the options chosen.
 - **A SKU given twice is told to both sides**, as only the merchant can mend it, in its
   shop. The staff page and the merchant's app list each such SKU with every product and
   variant that carries it. The list is worked out from the catalog, never stored, so it
@@ -261,8 +265,9 @@ merchant sees which of these is missing:
 - **A change of stock alone** brings `inventory_levels/update` and, about 6 seconds
   later, `products/update` too (seen on a store, 27-Dec-2026). We take both: the first is
   sooner, and nothing says that the second always comes.
-- **A stock webhook names only an item**, what a variant's stock is counted of, and not
-  the variant (Shopify's `inventory_levels/update`). So a variant keeps its item's id.
+- **A stock webhook names only an item**, what the shop counts, and not
+  the variant (Shopify's `inventory_levels/update`). So a stock pool keeps its item's id,
+  and the news finds the products to read through the variants that draw on it.
   An item we do not know may be in a product that is being read at that moment, from
   before its stock changed. So the news is kept, and the match runs from both sides
   (`design-messaging.md` §7). Whether stock is counted at all is news of it too.
@@ -416,17 +421,20 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
   shop's stock while the order waits, as the shop's own count falls only once the merchant
   deducts it there. So two of our buyers never pay for the same last one
   (`mor.catalog.quantities`).
-  - **Stock pools.** A product with a shared count has one pool for all its variants.
-    Otherwise each variant has its own. The cart and payment add up all lines drawing
-    on a pool. A merchant allocation stays separate per variant, even when set shop-wide.
-    A taking keeps its product id so deleting a sibling cannot restore stock still
-    being paid for. When tracking changes, active shop takings count together under
-    product tracking and against their original variants under individual tracking.
-    An out-of-stock hold blocks the pool until its count changes or the merchant
-    releases it. Product pools never span different products.
-  - **The lock**: paying holds the merchant's lock shared, then takes shared products'
-    row locks in id order, then its variants' row
-    locks in the order of their ids. Whoever writes a variant or a number, and a shop
+  - **A stock pool is one count of the shop's.** Every variant draws on exactly one, and
+    any number may draw on the same: one count for a whole product, one per variant, or
+    some of its variants on a shared one beside others with their own. The cart and the
+    payment add up the lines that draw on one pool. A number the merchant sets stays
+    each variant's own, also one set for the whole shop. The pages say which variants
+    share a count. A pool says nothing of SKUs.
+  - **Against a pool counts** what was taken from it, by a variant that is gone since too,
+    and what a variant that draws on it now took while it drew on another. So neither
+    deleting a variant nor counting otherwise frees what is still being paid for. Until
+    those payments end, one of them may count against both pools, which sells too few
+    and never too many. A pool nothing draws on any more stays, and goes with its shop.
+  - **The lock**: paying holds the merchant's lock shared, then takes the row locks of
+    the pools its variants draw on, in the order of their ids, also for a variant with a
+    number. Whoever writes a variant or a number, and a shop
     that leaves, holds the merchant's lock alone, so none of them crosses a payment. A
     line with too few left, or whose variant or shop is gone, refuses the payment
     (`sold_out`), and the page leads back to the cart.
@@ -481,11 +489,12 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
   reported to ignore one made by a script (`shopify-app-bridge` issue 191, open since
   2023).
 - **What it does not have is not sold on** (`stock_hold`). Its shop's stock said that it was
-  there, so the next buyer would pay for the same missing one. Each variant the order took
-  from the stock is held back until its shop's stock of it changes, the shop brings the
-  variant back, or the merchant says on the Orders page that it has it after all. A number
-  the merchant sets sells whatever is held. The answer is for the whole order, so all its
-  variants without a number are held. The Orders page asks the merchant to correct its
+  there, so the next buyer would pay for the same missing one. The pool of each variant the
+  order took from the stock is held back, and with it every variant that draws on it,
+  until the shop's count of it changes, a variant draws on it again after none did, or
+  the merchant says on the Orders page that it has it after all. A number
+  the merchant sets sells whatever is held. The answer is for the whole order, so the
+  pools of all its variants without a number are held. The Orders page asks the merchant to correct its
   stock, and staff see on the merchant's page how many are held, to follow up. The email
   about it comes with the notify slice.
 - **2-day safety net.** `order_confirmation_due` fires 2 days after payment. Time only
@@ -690,7 +699,7 @@ The fuzzers' invariants, after draining with faults off:
 - our catalog equals the shop's;
 - we never sold more of a variant than the merchant set, or than its shop had for us: as
   each payment took its goods, there was enough beside those that still count, by the same
-  number or by stock;
+  number or from the same stock pool;
 - a payment is refused as sold out only when something is, and a merchant's number only
   when what it was shown changed;
 - no payment waits for its buyer past its time;
@@ -700,7 +709,7 @@ The fuzzers' invariants, after draining with faults off:
 - a late confirmation after timeout or buyer cancellation never books a label;
 - an order is decided once and for good, and whoever comes later is told how;
 - an order that is not sent is refunded once, whole, unless a dispute has its money;
-- what the merchant said it does not have is held back until its shop's stock changes or
+- what the merchant said it does not have is held back until its shop's count changes or
   it says that it has it, and is not sold meanwhile without a number;
 - nothing unsellable was ever in a session;
 - after an uninstall, no payment starts;
@@ -813,7 +822,7 @@ contract, per merchant country.
   products (`visibility != 1`), keyed by `entity_id`. Uses MSI salable quantity
   (`/V1/inventory/stock-resolver/website/{code}` and
   `/V1/inventory/get-product-salable-quantity/{sku}/{stockId}`) with fallback to legacy
-  `extension_attributes.stock_item` (`manage_stock = false` → `stock = None`;
+  `extension_attributes.stock_item` (`manage_stock = false` → not counted;
   `is_in_stock = false` → `0`). Because `/V1/store/storeConfigs` does not expose
   `tax/calculation/price_includes_tax`, Magento reports `prices_include_tax = True` so
   the merchant confirms once (`as_listed` vs `tax_taken_out`) without installing a
@@ -846,8 +855,9 @@ for the merchant's decision in §4. Read physical [catalog products](https://doc
 with their variants and images. Use the store currency and calculated variant price,
 falling back to the variant or product price. The Catalog API gives default-location
 inventory. With [product tracking](https://docs.bigcommerce.com/developer/api-reference/rest/admin/catalog/products/update-products)
-the product count is shared (§7). Variant tracking uses each count separately and
-untracked stock has no limit. Skip disabled variants and keep hidden products,
+all variants draw on one pool (§7), whose item we name `product-<id>`, as a variant
+may have the product's id. Under variant tracking each has its own, and untracked stock
+is not counted. Skip disabled variants and keep hidden products,
 digital goods and preorders off the storefront.
 
 **To read in the docs when the part starts:** how WooCommerce and Haravan

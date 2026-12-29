@@ -166,7 +166,7 @@ def _need_text(need: Need) -> str:
         case Need.SKU:
             return "a SKU"
         case Need.UNIQUE_SKU:
-            return "a SKU no other variant has"
+            return "a SKU no other product has"
         case Need.CLASSIFICATION:
             return "our HS code"
         case Need.MAKER:
@@ -296,7 +296,7 @@ def _given_twice(given_twice: dict[MerchantSku, tuple[Carrier, ...]]) -> Child:
     return div(
         {},
         h3({}, "SKUs given twice"),
-        p({}, "Not sold until the merchant gives each its own, in its shop."),
+        p({}, "Not sold until the merchant gives each product its own, in its shop."),
         ul({}, items),
     )
 
@@ -754,7 +754,7 @@ def _variant_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
                 td({}, details.merchant_sku or ""),
                 td({"class": "num"}, money_text(details.price)),
                 td({"class": "num"}, "" if price is None else money_text(price)),
-                td({"class": "num"}, stock_text(details.stock, product.shared_stock)),
+                td({"class": "num"}, stock_text(product, variant)),
                 td({"class": "num"}, "" if facts.weight_g is None else facts.weight_g),
                 td({}, facts.origin_country or ""),
                 td({}, maker),

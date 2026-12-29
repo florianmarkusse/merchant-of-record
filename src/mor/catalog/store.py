@@ -10,10 +10,12 @@ from postgresql_kit.rows import fetch_all, has_row, maybe_value
 
 from mor.audit import Actor
 from mor.catalog.records import (
+    HandmadeVariant,
     Product,
     ProductDetails,
     ProductState,
     ProductText,
+    StockPool,
     Variant,
     VariantDetails,
 )
@@ -27,6 +29,7 @@ from mor.ids import (
     MerchantSku,
     ProductId,
     ShopConnectionId,
+    StockPoolId,
     VariantId,
     new_uuid7,
 )
@@ -38,7 +41,7 @@ async def create_product(
     conn: Connection,
     merchant_id: MerchantId,
     details: ProductDetails,
-    variants: tuple[VariantDetails, ...],
+    variants: tuple[HandmadeVariant, ...],
     actor: Actor,
     now: datetime,
     rng: random.Random,
@@ -73,18 +76,26 @@ async def create_product(
     )
     for text in details.texts:
         await insert_text(conn, product_id, text)
+    pools: list[StockPool] = []
     stored: list[Variant] = []
-    for position, variant in enumerate(variants):
+    for position, handmade in enumerate(variants):
+        variant = handmade.details
+        pool = StockPool(StockPoolId(new_uuid7(now, rng)), handmade.stock)
+        await conn.execute(
+            "INSERT INTO stock_pool (id, quantity) VALUES (%(id)s, %(quantity)s)",
+            {"id": pool.id, "quantity": pool.quantity},
+        )
+        pools.append(pool)
         variant_id = VariantId(new_uuid7(now, rng))
         await conn.execute(
             """
             INSERT INTO variant
               (id, product_id, position, option_values, merchant_sku, price_minor,
-               currency, weight_g, origin_country, merchant_hs_code, stock)
+               currency, weight_g, origin_country, merchant_hs_code, stock_pool_id)
             VALUES
               (%(id)s, %(product)s, %(position)s, %(option_values)s, %(sku)s,
                %(price_minor)s, %(currency)s, %(weight_g)s, %(origin)s,
-               %(merchant_hs_code)s, %(stock)s)
+               %(merchant_hs_code)s, %(pool)s)
             """,
             {
                 "id": variant_id,
@@ -97,16 +108,16 @@ async def create_product(
                 "weight_g": variant.weight_g,
                 "origin": variant.origin_country,
                 "merchant_hs_code": variant.merchant_hs_code,
-                "stock": variant.stock,
+                "pool": pool.id,
             },
         )
-        stored.append(Variant(variant_id, variant))
+        stored.append(Variant(variant_id, pool.id, variant))
     return Product(
         id=product_id,
         merchant_id=merchant_id,
         connection_id=None,
         details=details,
-        shared_stock=None,
+        pools=tuple(pools),
         variants=tuple(stored),
     )
 
@@ -164,7 +175,6 @@ class _ProductRow:
     id: ProductId
     connection_id: ShopConnectionId | None
     state: ProductState
-    shared_stock: int | None
     product_type: str | None
     material: str | None
     origin_country: CountryCode | None
@@ -193,7 +203,8 @@ class _VariantRow:
     weight_g: int | None
     origin_country: CountryCode | None
     merchant_hs_code: HsCode | None
-    stock: int | None
+    stock_pool_id: StockPoolId
+    stock: int | None  # the pool's
 
 
 async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product]:
@@ -203,8 +214,8 @@ async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product
     products = await fetch_all(
         conn,
         """
-        SELECT id, connection_id, state, shared_stock, product_type, material,
-               origin_country, weight_g, maker_id, option_names, image_urls
+        SELECT id, connection_id, state, product_type, material, origin_country,
+               weight_g, maker_id, option_names, image_urls
         FROM product WHERE merchant_id = %(merchant)s AND state <> 'removed'
         ORDER BY created_at DESC, id
         """,
@@ -226,8 +237,10 @@ async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product
         conn,
         """
         SELECT v.id, v.product_id, v.option_values, v.merchant_sku, v.price_minor,
-               v.currency, v.weight_g, v.origin_country, v.merchant_hs_code, v.stock
+               v.currency, v.weight_g, v.origin_country, v.merchant_hs_code,
+               v.stock_pool_id, s.quantity AS stock
         FROM variant v JOIN product p ON p.id = v.product_id
+        JOIN stock_pool s ON s.id = v.stock_pool_id
         WHERE p.merchant_id = %(merchant)s
         ORDER BY v.product_id, v.position, v.id
         """,
@@ -240,10 +253,16 @@ async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product
             ProductText(text.language, text.title, text.description)
         )
     variants: dict[ProductId, list[Variant]] = {}
+    pools: dict[ProductId, list[StockPool]] = {}
     for variant in variant_rows:
+        pool = StockPool(variant.stock_pool_id, variant.stock)
+        known = pools.setdefault(variant.product_id, [])
+        if pool not in known:
+            known.append(pool)
         variants.setdefault(variant.product_id, []).append(
             Variant(
                 variant.id,
+                variant.stock_pool_id,
                 VariantDetails(
                     option_values=tuple(variant.option_values),
                     merchant_sku=variant.merchant_sku,
@@ -251,7 +270,6 @@ async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product
                     weight_g=variant.weight_g,
                     origin_country=variant.origin_country,
                     merchant_hs_code=variant.merchant_hs_code,
-                    stock=variant.stock,
                 ),
             )
         )
@@ -264,7 +282,7 @@ async def products_of(conn: Connection, merchant_id: MerchantId) -> list[Product
                 id=product.id,
                 merchant_id=merchant_id,
                 connection_id=product.connection_id,
-                shared_stock=product.shared_stock,
+                pools=tuple(pools.get(product.id, [])),
                 details=ProductDetails(
                     state=product.state,
                     texts=tuple(texts[product.id]),

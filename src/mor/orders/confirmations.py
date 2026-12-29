@@ -37,7 +37,7 @@ async def sells_from_stock(conn: Connection, attempt_id: PaymentAttemptId) -> bo
     return await has_row(
         conn,
         "SELECT 1 FROM stock_taking"
-        " WHERE attempt_id = %(attempt)s AND quantity_id IS NULL",
+        " WHERE attempt_id = %(attempt)s AND stock_pool_id IS NOT NULL",
         {"attempt": attempt_id},
     )
 

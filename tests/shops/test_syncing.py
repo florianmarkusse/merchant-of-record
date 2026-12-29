@@ -32,6 +32,7 @@ from tests.shops.catalog import (
     is_synced,
     put,
     set_stock,
+    sharing,
     size,
     with_stock,
 )
@@ -142,7 +143,7 @@ def test_a_change_a_deletion_and_new_stock_are_read_after_their_webhooks(
 def test_stock_that_the_shop_counts_no_more_is_told_of_too(database_url: str) -> None:
     async def body(shops: Shops) -> None:
         await _connect(shops, SHIRT)
-        uncounted = "SELECT count(*) FROM variant WHERE stock IS NULL"
+        uncounted = "SELECT count(*) FROM stock_pool WHERE quantity IS NULL"
         for stock, how_many in ((None, 1), (4, 0)):
             await set_stock(shops, ShopVariantId("p-1-0"), stock)
             await work(shops)
@@ -274,6 +275,25 @@ def test_news_of_the_stock_of_an_unknown_item_waits_for_its_variant(
         await work(shops)
         # Once for its own webhook, and once for the news that was kept.
         assert await count_rows(shops.url, READS) == 2
+        assert await is_synced(shops)
+
+    _run(database_url, body)
+
+
+def test_news_of_a_pool_that_the_variants_we_hold_draw_on_only_later_waits_for_it(
+    database_url: str,
+) -> None:
+    async def body(shops: Shops) -> None:
+        await _connect(shops, SHIRT)
+        before = await count_rows(shops.url, READS)
+        await put(shops, sharing(SHIRT, 4), "held")
+        await set_stock(shops, ShopVariantId("p-1-0"), 2)
+        await work(shops)
+        kept = "SELECT count(*) FROM shop_stock_unmatched"
+        assert await count_rows(shops.url, kept) == 1
+        await release_webhooks(shops)
+        await work(shops)
+        assert await count_rows(shops.url, READS) == before + 2
         assert await is_synced(shops)
 
     _run(database_url, body)

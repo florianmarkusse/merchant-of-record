@@ -20,7 +20,8 @@ once, classify a product some turns after they read its page, ask for a comparis
 enter what a merchant does, some turns after they are shown the form, let its storefront
 go live or pause, and buy there: a cart, a checkout from it, the pay step, and what they
 do at the PSP. Where the shops do not leave, there is one of the goods that sell abroad
-for two buyers with a checkout each, by the merchant's number or by stock. As staff
+for two buyers with a checkout each, by the merchant's number or by stock, which two
+variants may share. As staff
 they give it another address, some turns after they opened its page.
 
 The monitor checks every connection's history, the rules of catalog_checks.py and that
@@ -134,13 +135,13 @@ from tests.flow.storefront_actions import (
     fill_a_cart,
     merchants_selling,
     move_storefront,
-    only_variant,
     open_address_form,
     open_for_business,
     pay_for,
     quoted_sessions,
     send_address_form,
     set_number,
+    variants_of,
 )
 from tests.flow.storefront_checks import (
     check_carts_end,
@@ -167,6 +168,7 @@ from tests.shops.catalog import (
     delete,
     put,
     set_stock,
+    sharing,
     size,
 )
 from tests.shops.support import (
@@ -352,9 +354,7 @@ async def _change(state: _World, shop: ShopDomain, times: int) -> None:
 def _one_size(
     product: ShopProductId, sku: MerchantSku | None, rng: random.Random
 ) -> Goods:
-    return replace(
-        new_goods(product, rng), shared_stock=None, sizes=(size(product, "0", sku),)
-    )
+    return replace(new_goods(product, rng), sizes=(size(product, "0", sku),))
 
 
 async def _move_a_sku(state: _World, shop: ShopDomain) -> None:
@@ -800,9 +800,9 @@ async def _start_selling(state: _World, merchant_id: MerchantId) -> None:
     rng = state.rng
     for shop in SHOPS[:2]:
         abroad = _one_size(ShopProductId("abroad"), MerchantSku(f"ABROAD-{shop}"), rng)
-        if shop == SHOPS[1] and rng.randrange(2) == 0:
-            other = size("abroad", "1", "SECOND-PRINT")
-            abroad = replace(abroad, shared_stock=1, sizes=(*abroad.sizes, other))
+        if rng.randrange(2) == 0:
+            other = size("abroad", "1", f"SECOND-PRINT-{shop}")
+            abroad = sharing(replace(abroad, sizes=(*abroad.sizes, other)), 1)
         await put(state.shops, abroad, "once", shop)
     async with await open_ours(state.run) as conn:
         await _read_setup_goods(state, conn)
@@ -832,22 +832,23 @@ async def _start_selling(state: _World, merchant_id: MerchantId) -> None:
 
 
 async def _leave_one(state: _World, conn: Connection, merchant_id: MerchantId) -> None:
-    """One of the first shop's goods is left, and two buyers have a checkout for it."""
+    """One of the first shop's goods is left, and two buyers have a checkout for it, or
+    each for another variant that draws on its pool."""
     now, ids = state.run.clock[0], stream(state.run)
     shop, platform = SHOPS[0], ShopProductId("abroad")
     product_id = await product_in(conn, shop, platform)
     assert product_id is not None, "read just now"
-    variant_id = await only_variant(conn, product_id)
-    assert variant_id is not None, "its one size"
-    if state.rng.randrange(2) == 0:
+    wanted = await variants_of(conn, product_id)
+    assert wanted, "read just now"
+    if len(wanted) == 1 and state.rng.randrange(2) == 0:
         for connection in await connections(conn):
             if connection.shop_domain == shop:
-                await set_number(conn, connection.id, variant_id, 1, now, ids)
+                await set_number(conn, connection.id, wanted[0], 1, now, ids)
     else:
         await set_stock(state.shops, ShopVariantId(f"{platform}-0"), 1, "once", shop)
         await _read_setup_goods(state, conn)
     before = set(await quoted_sessions(conn))
-    for _ in range(2):
+    for variant_id in (wanted[0], wanted[-1]):
         cart_id = await cart_of_one(conn, merchant_id, variant_id, now, ids)
         await check_out(conn, cart_id, now, ids)
     for session_id in await quoted_sessions(conn):

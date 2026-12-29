@@ -23,6 +23,7 @@ from mor.catalog.records import (
     ProductDetails,
     ProductState,
     ProductText,
+    StockPool,
     Variant,
     VariantDetails,
     main_text,
@@ -38,6 +39,7 @@ from mor.ids import (
     MerchantSku,
     ProductId,
     ShopConnectionId,
+    StockPoolId,
     VariantId,
     new_uuid7,
 )
@@ -78,7 +80,7 @@ def _of(details: ProductDetails, shop: ShopConnectionId | None = None) -> Produc
         id=ProductId(new_uuid7(NOW, random.Random(3))),
         merchant_id=MerchantId(new_uuid7(NOW, random.Random(4))),
         connection_id=shop,
-        shared_stock=None,
+        pools=(),
         details=details,
         variants=(),
     )
@@ -89,16 +91,17 @@ def _needs(
     product: Product,
     details: VariantDetails,
     chosen: GoodsCategory | None,
+    stock: int | None = 3,
 ) -> tuple[Need, ...]:
     """With as many for our buyers as the shop has."""
-    variant = Variant(VariantId(new_uuid7(NOW, random.Random(6))), details)
+    pool_id = StockPoolId(new_uuid7(NOW, random.Random(7)))
+    variant = Variant(VariantId(new_uuid7(NOW, random.Random(6))), pool_id, details)
     supply = Supply(
-        product_id=product.id,
-        shared=False,
         variant_id=variant.id,
+        stock_pool_id=pool_id,
         quantity_id=None,
         is_own=False,
-        there_are=details.stock,
+        there_are=stock,
         taken=0,
         being_paid=0,
         held_back=False,
@@ -169,8 +172,6 @@ def test_a_variant_with_everything_needs_nothing() -> None:
             SIZE_S,
             Need.ACTIVE,
         ),
-        (SELLER, LINEN_DRESS, replace(SIZE_S, stock=0), Need.STOCK),
-        (SELLER, LINEN_DRESS, replace(SIZE_S, stock=-1), Need.STOCK),
     ],
 )
 def test_each_thing_missing_is_the_one_need(
@@ -198,7 +199,10 @@ def test_a_price_that_may_include_tax_needs_the_merchants_answer(
 
 
 def test_stock_the_shop_does_not_count_is_in_stock() -> None:
-    assert _needs(SELLER, _of(LINEN_DRESS), replace(SIZE_S, stock=None), None) == ()
+    assert _needs(SELLER, _of(LINEN_DRESS), SIZE_S, None, stock=None) == ()
+    for none_left in (0, -1):
+        needs = _needs(SELLER, _of(LINEN_DRESS), SIZE_S, None, stock=none_left)
+        assert needs == (Need.STOCK,)
 
 
 def test_without_a_sku_there_is_no_code_either() -> None:
@@ -247,19 +251,24 @@ def test_a_variants_own_value_goes_before_its_products_and_that_before_the_shops
 
 def _product(rng: random.Random, *variants: VariantDetails) -> Product:
     stored: list[Variant] = []
+    pools: list[StockPool] = []
     for variant in variants:
-        stored.append(Variant(VariantId(new_uuid7(NOW, rng)), variant))
+        pool = StockPool(StockPoolId(new_uuid7(NOW, rng)), 3)
+        pools.append(pool)
+        stored.append(Variant(VariantId(new_uuid7(NOW, rng)), pool.id, variant))
     return Product(
         id=ProductId(new_uuid7(NOW, rng)),
         merchant_id=MerchantId(new_uuid7(NOW, rng)),
         connection_id=None,
-        shared_stock=None,
+        pools=tuple(pools),
         details=LINEN_DRESS,
         variants=tuple(stored),
     )
 
 
-def test_a_sku_is_shared_within_a_product_and_between_two(rng: random.Random) -> None:
+def test_a_sku_is_given_twice_where_two_products_carry_it_and_not_within_one(
+    rng: random.Random,
+) -> None:
     no_sku = replace(SIZE_S, merchant_sku=None)
     small, medium, large = SIZE_S, dress_size("M"), dress_size("L")
     products = [
@@ -267,12 +276,8 @@ def test_a_sku_is_shared_within_a_product_and_between_two(rng: random.Random) ->
         _product(rng, medium, large),
     ]
     twice = skus_given_twice(products)
-    assert list(twice) == ["DRESS-M", "DRESS-S"]
+    assert list(twice) == ["DRESS-M"]
     first, second = products
-    assert [carrier.product for carrier in twice[MerchantSku("DRESS-S")]] == [
-        first,
-        first,
-    ]
     assert [carrier.product for carrier in twice[MerchantSku("DRESS-M")]] == [
         first,
         second,

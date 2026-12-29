@@ -33,7 +33,7 @@ from mor.checkout.records import (
 )
 from mor.checkout.sessions import create_session
 from mor.db.connect import Connection
-from mor.ids import ActorId, ProductId, VariantId
+from mor.ids import ActorId, StockPoolId, VariantId
 from mor.markets.store import market_in_force
 from mor.merchants.store import read_merchant, share_merchant
 from mor.storefront.carts import name_session
@@ -163,7 +163,7 @@ def goods_of(catalog: SellerCatalog, cart: Cart) -> Goods | EmptyCart | LinesRef
     offers = offers_of(catalog)
     refused: list[LineRefusal] = []
     lines: list[SoldLine] = []
-    used: dict[ProductId, int] = {}
+    used: dict[StockPoolId, int] = {}
     goods_g = 0
     for item in cart.items:
         offer = offers.get(item.variant_id)

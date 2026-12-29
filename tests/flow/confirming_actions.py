@@ -243,14 +243,14 @@ class HeldVariant:
 
 
 async def held_variants(conn: Connection) -> list[HeldVariant]:
-    """Those its shop still has."""
+    """Those its shop still has, whose pool is held back."""
     return await fetch_all(
         conn,
         """
         SELECT v.id, p.merchant_id
         FROM variant v JOIN product p ON p.id = v.product_id
         WHERE EXISTS (SELECT 1 FROM stock_hold h
-                      WHERE h.variant_id = v.id AND h.released_at IS NULL)
+                      WHERE h.stock_pool_id = v.stock_pool_id AND h.released_at IS NULL)
         ORDER BY v.id, p.id
         """,
         {},
@@ -261,8 +261,8 @@ async def held_variants(conn: Connection) -> list[HeldVariant]:
 async def is_held_back(conn: Connection, variant_id: VariantId) -> bool:
     return await has_row(
         conn,
-        "SELECT 1 FROM stock_hold"
-        " WHERE variant_id = %(variant)s AND released_at IS NULL",
+        "SELECT 1 FROM stock_hold h JOIN variant v ON v.stock_pool_id = h.stock_pool_id"
+        " WHERE v.id = %(variant)s AND h.released_at IS NULL",
         {"variant": variant_id},
     )
 

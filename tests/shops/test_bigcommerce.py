@@ -10,7 +10,7 @@ import httpx2
 import pytest
 
 from mor.config import Environment
-from mor.ids import ShopAppId, ShopDomain, ShopProductId
+from mor.ids import ShopAppId, ShopDomain, ShopItemId, ShopProductId
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
@@ -21,6 +21,7 @@ from mor.shops.port import (
     CatalogPage,
     ProductGone,
     RateLimited,
+    ShopPool,
     ShopProduct,
     StaticProbeRequest,
 )
@@ -145,12 +146,24 @@ def test_store_and_catalog_use_entered_tax_and_tracking_mode(tracking: str) -> N
                 and item.active
                 and item == page.products[0].product
             )
-            assert item.shared_stock == (5 if tracking == "product" else None)
+            match tracking:
+                case "product":  # whose id a variant of another may have
+                    pools = (ShopPool(ShopItemId("product-7"), 5),)
+                case "variant":
+                    pools = (
+                        ShopPool(ShopItemId("1"), 1),
+                        ShopPool(ShopItemId("2"), 2),
+                    )
+                case _:
+                    pools = (
+                        ShopPool(ShopItemId("1"), None),
+                        ShopPool(ShopItemId("2"), None),
+                    )
+            assert item.pools == pools
+            drawn_on = [variant.platform_item_id for variant in item.variants]
+            assert drawn_on == [pools[0].platform_item_id, pools[-1].platform_item_id]
             assert item.option_names == ("Print",)
             assert item.image_urls == ("https://cdn11.bigcommerce.com/a.jpg",)
-            assert [v.details.stock for v in item.variants] == (
-                [1, 2] if tracking == "variant" else [None, None]
-            )
             assert item.variants[0].details.weight_g == 210
             assert item.variants[0].details.price == Money(1234, Currency.SGD)
             assert isinstance(

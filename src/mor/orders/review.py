@@ -142,7 +142,7 @@ class ConfirmationCounts:
     confirmed: int
     out_of_stock: int
     timed_out: int
-    held_back: int  # variants not sold until their shop's stock changes
+    held_back: int  # variants whose pool is not sold from until its count changes
 
 
 async def confirmation_counts(
@@ -155,11 +155,12 @@ async def confirmation_counts(
                count(*) FILTER (WHERE c.state = 'confirmed') AS confirmed,
                count(*) FILTER (WHERE c.state = 'out_of_stock') AS out_of_stock,
                count(*) FILTER (WHERE c.state = 'timed_out') AS timed_out,
-               (SELECT count(DISTINCT h.variant_id)
-                FROM stock_hold h
-                JOIN variant v ON v.id = h.variant_id
-                JOIN product p ON p.id = v.product_id
-                WHERE p.merchant_id = %(merchant)s AND h.released_at IS NULL)
+               (SELECT count(*)
+                FROM variant v JOIN product p ON p.id = v.product_id
+                WHERE p.merchant_id = %(merchant)s AND EXISTS (
+                  SELECT 1 FROM stock_hold h
+                  WHERE h.stock_pool_id = v.stock_pool_id AND h.released_at IS NULL
+                ))
                  AS held_back
         FROM order_confirmation c JOIN order_ o ON o.id = c.order_id
         WHERE o.merchant_id = %(merchant)s

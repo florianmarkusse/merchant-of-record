@@ -4,7 +4,8 @@ serial catalog-flow cannot show, such as an answer that a cancel crosses, or a p
 that takes what is just being held back. A run of its own, as in shop-runs hardly any
 order is decided by two at once.
 
-A run starts with one live shop that has a few of one variant, by stock, and two or
+A run starts with one live shop that has a few of one variant, by stock, or of two that
+share one count, and two or
 three buyers' paid orders of it. A checkout for what is left is quoted. Something of
 every order is due as the tasks start: the end of its 2 days, the fact that makes its
 label, its bank's dispute, that dispute's end after it was refused, or nothing. Up to
@@ -12,7 +13,8 @@ eight workers, a monitor, the driver and two people start on that at once.
 
 The people come for the same order first: the merchant has it or not, or it or the buyer
 cancels, some turns later once more; they sell a held variant again, and buy what is
-left. The driver is the shop, whose stock changes or whose product alone does, the
+left. The driver is the shop, whose stock changes, or whose product alone does, or which
+counts its variants apart or together from then on, the
 buyers' banks, the clock, a step that crashes, and a fact met twice.
 
 The monitor checks the rules of confirming_checks.py and taking_checks.py, and that no
@@ -93,15 +95,15 @@ from tests.flow.storefront_actions import (
     cart_of_one,
     check_out,
     move_storefront,
-    only_variant,
     open_for_business,
     pay_for,
     quoted_sessions,
+    variants_of,
 )
 from tests.flow.taking_checks import check_none_left_open, check_takings
 from tests.helpers import TEST_URL
 from tests.run_clock import RUN_START, check_moments
-from tests.shops.catalog import goods, put, set_stock, with_stock
+from tests.shops.catalog import Goods, goods, put, set_stock, sharing, with_stock
 from tests.shops.support import (
     EMBEDDED_FLAVOURS,
     SHOP,
@@ -115,6 +117,7 @@ from tests.shops.support import (
 
 
 SHIRT = goods("p-1", MerchantSku("LIN-S"))
+SHIRTS = goods("p-1", MerchantSku("LIN-S"), MerchantSku("LIN-M"))
 SHIRT_S = SHIRT.sizes[0].platform_variant_id
 CODE = HsCode("620449")
 LEAST_ACTIONS = 2
@@ -142,6 +145,7 @@ DUE = (
 ACTIONS = (
     "its stock changes",
     "its product changes",
+    "its stock is counted otherwise",
     "a bank moves",
     "a bank moves",
     "an order's time is up",
@@ -173,6 +177,7 @@ class _World:
     run: Run
     shops: Shops
     rng: random.Random  # the driver's picks
+    shirt: Goods  # how the shop counts it
     orders: list[OrderId]  # of the start
     left: CheckoutSessionId | None  # a checkout for what is left
     met: set[str]
@@ -187,8 +192,13 @@ async def _act(state: _World, action: str) -> None:
         case "its stock changes":
             await set_stock(state.shops, SHIRT_S, rng.randint(0, 4))
         case "its product changes":
-            renamed = replace(SHIRT, title=f"Linen shirt {rng.randrange(1000)}")
+            renamed = replace(state.shirt, title=f"Linen shirt {rng.randrange(1000)}")
             await put(state.shops, with_stock(renamed, rng.randint(1, 3)))
+        case "its stock is counted otherwise":
+            if len(state.shirt.sizes) > 1:
+                together = state.shirt.sizes[0].pool is not None
+                state.shirt = SHIRTS if together else sharing(SHIRTS, 1)
+            await put(state.shops, with_stock(state.shirt, rng.randint(1, 3)))
         case "a bank moves":
             async with await open_ours(state.run) as conn:
                 theirs = await disputes_open(conn)
@@ -278,7 +288,7 @@ async def _buys(state: _World, rng: random.Random) -> None:
         session_id, state.left = state.left, None
         if session_id is None:
             seller = (await connections(conn))[0].merchant_id
-            variant_id = await _the_variant(conn)
+            variant_id = await _a_variant(conn, rng)
             session_id = await _checked_out(state, conn, seller, variant_id)
         if session_id is None:
             return
@@ -315,12 +325,10 @@ async def _visit(state: _World, rng: random.Random) -> None:
 # --- the run -------------------------------------------------------------------------
 
 
-async def _the_variant(conn: Connection) -> VariantId:
-    """The shop has one product, of one size, which it never takes away."""
+async def _a_variant(conn: Connection, rng: random.Random) -> VariantId:
+    """Of the shop's one product, which never loses one."""
     (product_id,) = await known_products(conn)
-    variant_id = await only_variant(conn, product_id)
-    assert variant_id is not None, "its one size"
-    return variant_id
+    return rng.choice(await variants_of(conn, product_id))
 
 
 async def _checked_out(
@@ -345,7 +353,8 @@ async def _start(state: _World) -> None:
     await link(shops, merchant_id, SHOP)
     await install(shops)
     orders = rng.choice((2, 2, 3))
-    await put(shops, with_stock(SHIRT, orders + 1))
+    state.shirt = rng.choice((SHIRT, sharing(SHIRTS, 1), sharing(SHIRTS, 1)))
+    await put(shops, with_stock(state.shirt, orders + 1))
     opened = await open_app(shops)
     assert opened.status_code == 200, opened.text
     due = rng.choice(DUE)
@@ -361,8 +370,8 @@ async def _start(state: _World) -> None:
             await classify(conn, product_id, CODE, shown, now, ids)
         shop = (await connections(conn))[0].id
         await move_storefront(conn, shop, "go live", now)
-        variant_id = await _the_variant(conn)
         for _ in range(orders):
+            variant_id = await _a_variant(conn, rng)
             session_id = await _checked_out(state, conn, merchant_id, variant_id)
             assert session_id is not None, "there is enough"
             paid = await pay_for(conn, session_id, now, ids)
@@ -391,6 +400,7 @@ async def _start(state: _World) -> None:
         if due == ConsumerName.ORDER_CONFIRMATION_EXPIRE:
             move_clock(run, TIME_TO_CONFIRM)
             await run_all_but(run, conn, http, withheld)
+        variant_id = await _a_variant(conn, rng)
         state.left = await _checked_out(state, conn, merchant_id, variant_id)
 
 
@@ -426,6 +436,7 @@ async def _one_run(seed: int) -> parallel_run.Ended:
                 TEST_URL, rng.choice(EMBEDDED_FLAVOURS), wired, run.clock, stream(run)
             ),
             rng=rng,
+            shirt=SHIRT,
             orders=[],
             left=None,
             met=set(),

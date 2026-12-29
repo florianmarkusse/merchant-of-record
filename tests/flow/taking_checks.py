@@ -5,10 +5,10 @@ question at a time, and not by the code under test."""
 import uuid
 from datetime import datetime
 
-from postgresql_kit.rows import has_row, maybe_value, one_value
+from postgresql_kit.rows import all_values, has_row, maybe_value, one_value
 
 from mor.db.connect import Connection
-from mor.ids import ShopConnectionId, StorefrontQuantityId, VariantId
+from mor.ids import ShopConnectionId, StockPoolId, StorefrontQuantityId, VariantId
 from mor.payments.attempts import TIME_TO_PAY
 
 
@@ -45,35 +45,6 @@ async def left_now(conn: Connection, variant_id: VariantId) -> int | None:
     number = await _number_of(conn, shop, variant_id)
     if number is None:
         number = await _number_of(conn, shop, None)
-    pool = (
-        await maybe_value(
-            conn,
-            """SELECT p.id FROM product p JOIN variant v ON p.id = v.product_id
-        WHERE v.id = %(variant)s AND p.shared_stock IS NOT NULL""",
-            {"variant": variant_id},
-            uuid.UUID,
-        )
-        if number is None
-        else None
-    )
-    taken = await one_value(
-        conn,
-        """
-        SELECT coalesce(sum(t.quantity), 0)::int FROM stock_taking t
-        JOIN payment_attempt a ON a.id = t.attempt_id
-        WHERE (t.variant_id = %(variant)s OR t.product_id = %(pool)s)
-          AND t.quantity_id IS NOT DISTINCT FROM %(number)s::uuid
-          AND a.state IN ('requested', 'action_required', 'authorised', 'cancelling',
-                          'captured', 'needs_person')
-          AND (t.quantity_id IS NOT NULL OR NOT EXISTS (
-            SELECT 1 FROM order_ o
-            JOIN order_confirmation c ON c.order_id = o.id
-            WHERE o.attempt_id = t.attempt_id AND c.decided_at IS NOT NULL
-          ))
-        """,
-        {"variant": variant_id, "number": number, "pool": pool},
-        int,
-    )
     if number is not None:
         there_are = await one_value(
             conn,
@@ -81,40 +52,82 @@ async def left_now(conn: Connection, variant_id: VariantId) -> int | None:
             {"number": number},
             int,
         )
-        return there_are - taken
+        return there_are - await _taken_of_number(conn, number, variant_id)
+    pool = StockPoolId(
+        await one_value(
+            conn,
+            "SELECT stock_pool_id FROM variant WHERE id = %(variant)s",
+            {"variant": variant_id},
+            uuid.UUID,
+        )
+    )
     held_back = await has_row(
         conn,
         "SELECT 1 FROM stock_hold"
-        " WHERE (variant_id = %(variant)s OR product_id = %(pool)s)"
-        " AND released_at IS NULL",
-        {"variant": variant_id, "pool": pool},
+        " WHERE stock_pool_id = %(pool)s AND released_at IS NULL",
+        {"pool": pool},
     )
     if held_back:
         return 0
-    if pool is not None:
-        return (
-            await one_value(
-                conn,
-                "SELECT shared_stock FROM product WHERE id = %(pool)s",
-                {"pool": pool},
-                int,
-            )
-            - taken
-        )
     counted = await has_row(
         conn,
-        "SELECT 1 FROM variant WHERE id = %(variant)s AND stock IS NOT NULL",
-        {"variant": variant_id},
+        "SELECT 1 FROM stock_pool WHERE id = %(pool)s AND quantity IS NOT NULL",
+        {"pool": pool},
     )
     if not counted:
         return None
-    stock = await one_value(
+    quantity = await one_value(
         conn,
-        "SELECT stock FROM variant WHERE id = %(variant)s",
-        {"variant": variant_id},
+        "SELECT quantity FROM stock_pool WHERE id = %(pool)s",
+        {"pool": pool},
         int,
     )
-    return stock - taken
+    return quantity - await taken_of_pool(conn, pool)
+
+
+async def _taken_of_number(
+    conn: Connection, number: StorefrontQuantityId, variant_id: VariantId
+) -> int:
+    return await one_value(
+        conn,
+        """
+        SELECT coalesce(sum(t.quantity), 0)::int FROM stock_taking t
+        JOIN payment_attempt a ON a.id = t.attempt_id
+        WHERE t.quantity_id = %(number)s AND t.variant_id = %(variant)s
+          AND a.state NOT IN ('declined', 'expired', 'cancelled', 'captured_again')
+        """,
+        {"number": number, "variant": variant_id},
+        int,
+    )
+
+
+async def taken_of_pool(conn: Connection, pool: StockPoolId) -> int:
+    """What still counts of what was taken from it, or from any pool by a variant that
+    draws on it now."""
+    drawing = await all_values(
+        conn,
+        "SELECT id FROM variant WHERE stock_pool_id = %(pool)s ORDER BY id",
+        {"pool": pool},
+        uuid.UUID,
+    )
+    return await one_value(
+        conn,
+        """
+        SELECT coalesce(sum(t.quantity), 0)::int FROM stock_taking t
+        JOIN payment_attempt a ON a.id = t.attempt_id
+        WHERE t.quantity_id IS NULL
+          AND (t.stock_pool_id = %(pool)s OR t.variant_id = ANY(%(drawing)s))
+          AND a.state IN ('requested', 'action_required', 'authorised', 'cancelling',
+                          'captured', 'needs_person')
+          AND NOT EXISTS (
+            SELECT 1 FROM order_ o
+            JOIN order_confirmation c ON c.order_id = o.id
+            WHERE o.attempt_id = t.attempt_id AND c.decided_at IS NOT NULL
+          )
+        """,
+        {"pool": pool, "drawing": list(drawing)},
+        int,
+    )
 
 
 async def check_takings(conn: Connection) -> None:
@@ -131,8 +144,9 @@ async def check_takings(conn: Connection) -> None:
           AND k.there_were < (
             SELECT sum(t.quantity) FROM stock_taking t
             JOIN payment_attempt a ON a.id = t.attempt_id
-            WHERE t.variant_id = k.variant_id AND t.number <= k.number
-              AND t.quantity_id IS NOT DISTINCT FROM k.quantity_id
+            WHERE t.number <= k.number
+              AND (t.stock_pool_id = k.stock_pool_id
+                OR (t.quantity_id = k.quantity_id AND t.variant_id = k.variant_id))
               AND a.state NOT IN ('declined', 'expired', 'cancelled', 'captured_again')
               -- One decided may have been so before this one: its goods are off the
               -- shop's stock by then, or were never there.
@@ -203,13 +217,23 @@ async def takings_reached(conn: Connection) -> set[str]:
         SELECT 1 FROM stock_taking k
         WHERE k.there_were < (
             SELECT sum(t.quantity) FROM stock_taking t
-            WHERE t.variant_id = k.variant_id AND t.number <= k.number
-              AND t.quantity_id IS NOT DISTINCT FROM k.quantity_id
+            WHERE t.number <= k.number
+              AND (t.stock_pool_id = k.stock_pool_id
+                OR (t.quantity_id = k.quantity_id AND t.variant_id = k.variant_id))
           )
         """,
         {},
     ):
         reached.add("sold what a payment gave back")
+    if await has_row(
+        conn,
+        """
+        SELECT 1 FROM stock_taking k JOIN stock_taking t
+          ON t.stock_pool_id = k.stock_pool_id AND t.variant_id > k.variant_id
+        """,
+        {},
+    ):
+        reached.add("two variants sold from one pool")
     if await has_row(
         conn,
         """

@@ -1,12 +1,13 @@
 """How many a storefront sells, and what a payment takes of it
 (docs/design-storefront.md §7)."""
 
+import uuid
 from dataclasses import replace
 from datetime import timedelta
 
 import pytest
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import all_values, one_value
 
 from mor.catalog.entering import lock_entry_by_hand
 from mor.catalog.needs import Need
@@ -27,13 +28,14 @@ from tests.flow.entering_actions import MERCHANT
 from tests.flow.storefront_actions import (
     CART_URL,
     answer_payments,
+    cart_of_one,
     first_option,
     pay_for,
     set_number,
 )
 from tests.flow.taking_checks import check_takings, left_now
 from tests.races import second_waits
-from tests.shops.catalog import delete, goods, put, set_stock, with_stock
+from tests.shops.catalog import delete, goods, put, set_stock, sharing, with_stock
 from tests.shops.support import (
     Shops,
     ask_redaction,
@@ -115,7 +117,7 @@ def test_of_two_buyers_who_pay_at_once_for_the_last_one_the_second_is_refused(
     database_url: str, by: str
 ) -> None:
     async def body(shops: Shops) -> None:
-        shirt = replace(SHIRT, shared_stock=1) if by == "pool" else with_stock(SHIRT, 1)
+        shirt = sharing(SHIRT, 1) if by == "pool" else with_stock(SHIRT, 1)
         merchant_id = await live_shop(shops, shirt)
         if by == "a number":
             await _say(shops, S, 1)
@@ -391,7 +393,7 @@ def test_mixed_cart_draws_from_one_pool_except_for_reserved_units(
     database_url: str,
 ) -> None:
     async def body(shops: Shops) -> None:
-        merchant_id = await live_shop(shops, replace(SHIRT, shared_stock=2))
+        merchant_id = await live_shop(shops, sharing(SHIRT, 2))
         cart = await cart_with(shops, merchant_id, {S: 2, M: 1})
         assert isinstance(await check_out(shops, cart), LinesRefused)
         await _say(shops, S, 2)
@@ -401,5 +403,78 @@ def test_mixed_cart_draws_from_one_pool_except_for_reserved_units(
         assert await _pay(shops, started.id) == CAN
         assert await _left(shops, M) == 1
         assert await _left(shops, S) == 0
+
+    run_shops(database_url, body)
+
+
+def test_a_variant_that_is_gone_goes_on_counting_against_the_pool_it_drew_on(
+    database_url: str,
+) -> None:
+    async def body(shops: Shops) -> None:
+        shirt = sharing(SHIRT, 2)
+        merchant_id = await live_shop(shops, shirt)
+        assert await _pay(shops, await _checkout(shops, merchant_id)) == CAN
+        await put(shops, replace(shirt, sizes=shirt.sizes[1:]))
+        await work(shops)
+        assert await _left(shops, M) == 1
+        assert await _pay(shops, await _checkout(shops, merchant_id, sku=M)) == CAN
+        assert await _left(shops, M) == 0
+
+    run_shops(database_url, body)
+
+
+def test_a_shop_that_counts_otherwise_frees_nothing_still_being_paid_for(
+    database_url: str,
+) -> None:
+    async def body(shops: Shops) -> None:
+        alone = with_stock(SHIRT, 1)
+        merchant_id = await live_shop(shops, alone)
+        waiting = await _checkout(shops, merchant_id)
+        assert await _pay(shops, await _checkout(shops, merchant_id)) == CAN
+        for counted in (sharing(SHIRT, 1), alone):
+            await put(shops, counted)
+            await work(shops)
+            assert await _left(shops, S) == 0
+            assert await _pay(shops, waiting) == SOLD_OUT
+
+    run_shops(database_url, body)
+
+
+def test_a_variant_that_leaves_a_pool_leaves_what_it_took_to_the_others(
+    database_url: str,
+) -> None:
+    async def body(shops: Shops) -> None:
+        shirt = sharing(SHIRT, 3)
+        merchant_id = await live_shop(shops, shirt)
+        assert await _pay(shops, await _checkout(shops, merchant_id)) == CAN
+        alone = replace(shirt.sizes[0], pool=None, stock=5)
+        await put(shops, replace(shirt, sizes=(alone, *shirt.sizes[1:])))
+        await work(shops)
+        assert await _left(shops, S) == 4
+        assert await _left(shops, M) == 2
+
+    run_shops(database_url, body)
+
+
+def test_variants_of_one_product_with_one_sku_are_each_sold(database_url: str) -> None:
+    async def body(shops: Shops) -> None:
+        small, medium = SHIRT.sizes[0], replace(SHIRT.sizes[1], sku=S)
+        merchant_id = await live_shop(shops, replace(SHIRT, sizes=(small, medium)))
+        now, rng = shops.clock[0], shops.rng
+        names: list[str] = []
+        async with await connect(shops.url) as conn:
+            for variant_id in await all_values(
+                conn,
+                "SELECT id FROM variant ORDER BY position, id",
+                {},
+                uuid.UUID,
+            ):
+                cart_id = await cart_of_one(
+                    conn, merchant_id, VariantId(variant_id), now, rng
+                )
+                started = await check_out(shops, cart_id)
+                assert isinstance(started, CheckoutSession), started
+                names.extend(line.name for line in started.lines)
+        assert names == ["Linen shirt (0)", "Linen shirt (1)"]
 
     run_shops(database_url, body)

@@ -33,6 +33,7 @@ class _Left:
     answers: int
     bodies: int
     numbers: int
+    pools: int
     variants: int
 
 
@@ -63,6 +64,8 @@ async def check_forgotten(conn: Connection) -> None:
            WHERE a.connection_id = c.id) AS answers,
           (SELECT count(*) FROM storefront_quantity q
            WHERE q.connection_id = c.id) AS numbers,
+          (SELECT count(*) FROM stock_pool k
+           WHERE k.connection_id = c.id) AS pools,
           (SELECT count(*) FROM shop_variant s
            WHERE s.connection_id = c.id) AS variants,
           (SELECT count(*) FROM shop_inbox i
@@ -80,7 +83,7 @@ async def check_forgotten(conn: Connection) -> None:
     for shop in left:
         found = (shop.products, shop.named, shop.news, shop.answers, shop.bodies)
         assert found == (0, 0, 0, 0, 0), shop
-        assert (shop.numbers, shop.variants) == (0, 0), shop
+        assert (shop.numbers, shop.pools, shop.variants) == (0, 0, 0), shop
     unconnected = await one_value(
         conn,
         """

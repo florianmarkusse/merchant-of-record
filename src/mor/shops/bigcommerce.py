@@ -11,7 +11,7 @@ from mor.catalog.records import VariantDetails
 from mor.ids import LanguageCode, ShopDomain, ShopItemId, ShopProductId, ShopVariantId
 from mor.money.currency import Currency
 from mor.shops import reading
-from mor.shops.calling import given_twice, object_of
+from mor.shops.calling import ill_matched, object_of
 from mor.shops.port import (
     AccessRefused,
     CatalogPage,
@@ -21,6 +21,7 @@ from mor.shops.port import (
     ProductResult,
     ProfileResult,
     RateLimited,
+    ShopPool,
     ShopProduct,
     ShopProfile,
     ShopVariant,
@@ -152,6 +153,12 @@ def _identifier(value: object) -> str | None:
     return None
 
 
+def _products_item(product_key: str) -> ShopItemId:
+    """A count that all variants of a product share. A variant with a count of its own
+    is that item, under an id that a product may have too."""
+    return ShopItemId(f"product-{product_key}")
+
+
 def _product(raw: dict[str, object], config: _Config) -> ShopProduct | UndecodableBody:
     key = _identifier(raw.get("id"))
     title = reading.text(raw.get("name"))
@@ -169,12 +176,12 @@ def _product(raw: dict[str, object], config: _Config) -> ShopProduct | Undecodab
         return UndecodableBody("catalog product")
     if tracking not in ("none", "product", "variant"):
         return UndecodableBody("inventory tracking")
-    shared = None
+    pools: list[ShopPool] = []
     if tracking == "product":
         count = raw.get("inventory_level")
         if not reading.is_count(count):
             return UndecodableBody("product inventory")
-        shared = max(0, count)
+        pools.append(ShopPool(_products_item(key), max(0, count)))
     urls: list[str] = []
     for image in images:
         url = reading.picture(json_utils.object_or_empty(image).get("url_standard"))
@@ -205,12 +212,17 @@ def _product(raw: dict[str, object], config: _Config) -> ShopProduct | Undecodab
         if variants and names != axes:
             return UndecodableBody("inconsistent product options")
         names = axes
-        stock = None
-        if tracking == "variant":
-            level = row.get("inventory_level")
-            if not reading.is_count(level):
-                return UndecodableBody("variant inventory")
-            stock = max(0, level)
+        platform_item_id = ShopItemId(variant_key)
+        match tracking:
+            case "product":
+                platform_item_id = _products_item(key)
+            case "variant":
+                level = row.get("inventory_level")
+                if not reading.is_count(level):
+                    return UndecodableBody("variant inventory")
+                pools.append(ShopPool(platform_item_id, max(0, level)))
+            case "none":
+                pools.append(ShopPool(platform_item_id, None))
         price_value = row.get("calculated_price")
         if price_value is None:
             price_value = row.get("price")
@@ -223,7 +235,7 @@ def _product(raw: dict[str, object], config: _Config) -> ShopProduct | Undecodab
         variants.append(
             ShopVariant(
                 ShopVariantId(variant_key),
-                ShopItemId(variant_key),
+                platform_item_id,
                 VariantDetails(
                     option_values=tuple(labels),
                     merchant_sku=reading.sku(row.get("sku")),
@@ -233,13 +245,12 @@ def _product(raw: dict[str, object], config: _Config) -> ShopProduct | Undecodab
                     ),
                     origin_country=None,
                     merchant_hs_code=None,
-                    stock=stock,
                 ),
             )
         )
-    twice = given_twice(variants)
-    if twice is not None:
-        return twice
+    wrong = ill_matched(variants, pools)
+    if wrong is not None:
+        return wrong
     return ShopProduct(
         platform_product_id=ShopProductId(key),
         active=raw.get("is_visible") is True
@@ -252,7 +263,7 @@ def _product(raw: dict[str, object], config: _Config) -> ShopProduct | Undecodab
         option_names=tuple(names),
         image_urls=tuple(urls),
         variants=tuple(variants),
-        shared_stock=shared,
+        pools=tuple(pools),
     )
 
 

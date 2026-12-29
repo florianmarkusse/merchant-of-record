@@ -126,10 +126,10 @@ VARIANT: dict[str, object] = {
     "currency": "VND",
     "weight_g": 210,
     "item": "i-1",
-    "stock": 5,
     "origin_country": "VN",
     "hs_code": "6204.49",
 }
+POOL: dict[str, object] = {"item": "i-1", "stock": 5}
 PRODUCT: dict[str, object] = {
     "product": "p-1",
     "title": "Linen shirt",
@@ -149,15 +149,20 @@ PRODUCT: dict[str, object] = {
     of_variant=strategies.dictionaries(
         strategies.sampled_from(sorted(VARIANT)), JSON, max_size=3
     ),
+    of_pool=strategies.dictionaries(
+        strategies.sampled_from(sorted(POOL)), JSON, max_size=1
+    ),
 )
 def test_a_product_with_any_values_is_read_or_undecodable(
-    of_product: dict[str, object], of_variant: dict[str, object]
+    of_product: dict[str, object],
+    of_variant: dict[str, object],
+    of_pool: dict[str, object],
 ) -> None:
-    variants: list[object] = [VARIANT | of_variant]
-    read = product_of(PRODUCT | {"variants": variants} | of_product)
+    listed = {"variants": [VARIANT | of_variant], "pools": [POOL | of_pool]}
+    read = product_of(PRODUCT | listed | of_product)
     match read:
         case UndecodableBody():
-            assert of_product or of_variant, read
+            assert of_product or of_variant or of_pool, read
         case ShopProduct():
             assert read.title.strip() != ""
             for url in read.image_urls:
@@ -166,7 +171,8 @@ def test_a_product_with_any_values_is_read_or_undecodable(
                 details = variant.details
                 assert details.price.amount_minor >= 0
                 assert details.weight_g is None or details.weight_g > 0
-                assert details.stock is None or abs(details.stock) < 2**31
+            for pool in read.pools:
+                assert pool.quantity is None or abs(pool.quantity) < 2**31
 
 
 @given(body=strategies.one_of(strategies.binary(max_size=60), JSON.map(json.dumps)))

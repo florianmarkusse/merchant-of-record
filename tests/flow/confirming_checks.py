@@ -8,7 +8,7 @@ from postgresql_kit.rows import fetch_all, one_value
 
 from mor.audit import ActorKind
 from mor.db.connect import Connection
-from mor.ids import OrderId, VariantId
+from mor.ids import OrderId, StockPoolId, VariantId
 from mor.orders.confirmations import TIME_TO_CONFIRM
 from mor.orders.records import ConfirmationState
 
@@ -119,7 +119,8 @@ def _check_standing(order: _Standing) -> None:
 class _HeldRow:
     order_id: OrderId
     variant_id: VariantId
-    stock: int | None
+    stock_pool_id: StockPoolId
+    quantity: int | None
 
 
 @dataclass(frozen=True)
@@ -142,7 +143,7 @@ def nothing_seen() -> Seen:
 
 async def check_confirmations(conn: Connection, seen: Seen) -> None:
     """In any snapshot. An order is decided once and for good, and what is held back is
-    so only while its shop's stock is as it was."""
+    so only while the count of its pool is as it was."""
     for order in await _standings(conn):
         _check_standing(order)
         before = seen.decided.get(order.order_id)
@@ -156,10 +157,10 @@ async def check_confirmations(conn: Connection, seen: Seen) -> None:
     for held in await fetch_all(
         conn,
         """
-        SELECT h.order_id, h.variant_id, v.stock
-        FROM stock_hold h JOIN variant v ON v.id = h.variant_id
+        SELECT h.order_id, h.variant_id, s.id AS stock_pool_id, s.quantity
+        FROM stock_hold h JOIN stock_pool s ON s.id = h.stock_pool_id
         WHERE h.released_at IS NULL
-        ORDER BY h.order_id, h.variant_id, v.id
+        ORDER BY h.order_id, h.variant_id, s.id
         """,
         {},
         _HeldRow,

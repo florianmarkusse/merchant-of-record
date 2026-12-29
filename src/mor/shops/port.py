@@ -134,8 +134,16 @@ type ProfileResult = ShopProfile | AccessRefused | CallFailure
 @dataclass(frozen=True)
 class ShopVariant:
     platform_variant_id: ShopVariantId
-    platform_item_id: ShopItemId  # the variant's own; what news of its stock names
+    platform_item_id: ShopItemId  # of its product's pools, the one it draws on
     details: VariantDetails
+
+
+@dataclass(frozen=True)
+class ShopPool:
+    """What the shop counts, for one variant or several."""
+
+    platform_item_id: ShopItemId  # what news of its stock names
+    quantity: int | None  # below zero once oversold; None: the shop does not count it
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -151,7 +159,7 @@ class ShopProduct:
     option_names: tuple[str, ...]
     image_urls: tuple[str, ...]  # https only
     variants: tuple[ShopVariant, ...]  # in the shop's order, each id once
-    shared_stock: int | None = None
+    pools: tuple[ShopPool, ...]  # each item once, and all that the variants name
 
 
 @dataclass(frozen=True)

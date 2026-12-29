@@ -370,7 +370,7 @@ def _need_text(need: Need) -> str:
         case Need.SKU:
             return "a SKU, in your shop"
         case Need.UNIQUE_SKU:
-            return "a SKU no other has, in your shop"
+            return "a SKU no other product has, in your shop"
         case Need.CLASSIFICATION:
             return "our customs code"
         case Need.MAKER:
@@ -449,8 +449,8 @@ def _given_twice(view: View) -> Child:
         h2({}, "SKUs given twice"),
         p(
             {},
-            "We cannot tell these apart, so they are not sold abroad. Give each its own"
-            " SKU in your shop.",
+            "More than one product has each of these, and we cannot tell them apart, so"
+            " they are not sold abroad. Give each product its own SKUs in your shop.",
         ),
         ul({}, items),
     )
@@ -547,7 +547,7 @@ def _variant_rows(view: View, product: Product) -> list[Child]:
                 td({"class": "num"}, "" if price is None else money_text(price)),
                 td(
                     {"class": "num"},
-                    stock_text(details.stock, product.shared_stock),
+                    stock_text(product, variant),
                 ),
                 td({"class": "num"}, "" if facts.weight_g is None else facts.weight_g),
                 td({}, origin),

@@ -41,11 +41,13 @@ What the merchant and its shop do, called by the seed, the tests and a person:
                                 hours after an uninstall; 409 while it is installed
     POST S/customers            {"about", "email", "phone", "push"?}: a webhook that
                                 names a customer; 409 when it is not installed
-    POST S/products             {"product", ..., "variants", "push"?}: a new product, or
-                                the next version of one
+    POST S/products             {"product", ..., "pools", "variants", "push"?}: a new
+                                product, or the next version of one. A pool is what it
+                                counts, {"item", "stock"}, null where it counts none;
+                                each variant names its pool's item, alone or with others
     POST S/products/{product}/delete  {"push"?}
-    POST S/stock                {"variant", "stock", "push"?}: no new version;
-                                null: the shop counts it no more
+    POST S/stock                {"variant", "stock", "push"?}: of the pool it draws on,
+                                and no new version; null: the shop counts it no more
                                 these three also while our app is not installed, which
                                 sends us nothing
     POST S/taxes                {"included"}: whether its prices include tax, which no
@@ -155,6 +157,11 @@ class CustomerBody(
     push: PushHow = "once"
 
 
+class Pool(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    item: str
+    stock: int | None
+
+
 class Variant(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
     variant: str
     option_values: list[str]
@@ -162,8 +169,7 @@ class Variant(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=T
     price_minor: int
     currency: str
     weight_g: int | None
-    item: str
-    stock: int | None
+    item: str  # its pool's
     origin_country: str | None = None
     hs_code: str | None = None
 
@@ -176,9 +182,9 @@ class ProductBody(
     description: str
     product_type: str
     active: bool
+    pools: list[Pool]
     variants: list[Variant]
     locale: str = "en"
-    shared_stock: int | None = None
     option_names: list[str] = []
     image_urls: list[str] = []
     push: PushHow = "once"
@@ -247,9 +253,9 @@ class Product(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=T
     product_type: str
     active: bool
     locale: str
-    shared_stock: int | None = None
     option_names: list[str]
     image_urls: list[str]
+    pools: list[Pool]
     variants: list[Variant]
 
 
@@ -843,6 +849,9 @@ async def handle_put_product(
         asked = msgspec.json.decode(await request.body(), type=ProductBody)
     except msgspec.DecodeError:
         return _error(400, "invalid_body")
+    items = {pool.item for pool in asked.pools}
+    if any(variant.item not in items for variant in asked.variants):
+        return _error(400, "unknown_item")
     async with await open_connection(database_url) as conn:
         async with transaction(conn):
             app = await _read_app(conn, at.flavour, at.app)
@@ -854,15 +863,15 @@ async def handle_put_product(
                 """
                 INSERT INTO shop_fake_product AS p
                   (flavour, app, shop, product, version, title, description,
-                   product_type, active, locale, shared_stock, option_names, image_urls)
+                   product_type, active, locale, option_names, image_urls)
                 VALUES (%(flavour)s, %(app)s, %(shop)s, %(product)s, 1, %(title)s,
                     %(description)s, %(product_type)s, %(active)s, %(locale)s,
-                    %(shared_stock)s, %(option_names)s, %(image_urls)s)
+                    %(option_names)s, %(image_urls)s)
                 ON CONFLICT (flavour, app, shop, product) DO UPDATE
                 SET version = p.version + 1, title = EXCLUDED.title,
                     description = EXCLUDED.description,
                     product_type = EXCLUDED.product_type, active = EXCLUDED.active,
-                    locale = EXCLUDED.locale, shared_stock = EXCLUDED.shared_stock,
+                    locale = EXCLUDED.locale,
                     option_names = EXCLUDED.option_names,
                     image_urls = EXCLUDED.image_urls
                 RETURNING version
@@ -877,7 +886,6 @@ async def handle_put_product(
                     "product_type": asked.product_type,
                     "active": asked.active,
                     "locale": asked.locale,
-                    "shared_stock": asked.shared_stock,
                     "option_names": asked.option_names,
                     "image_urls": asked.image_urls,
                 },
@@ -941,6 +949,13 @@ async def handle_delete_product(
 
 
 async def _remove_variants(conn: FakeConnection, at: _At, product: str) -> None:
+    """And the pools they drew on."""
+    named = {
+        "flavour": at.flavour,
+        "app": at.app,
+        "shop": at.shop,
+        "product": product,
+    }
     await conn.execute(
         """
         WITH old AS (
@@ -953,25 +968,49 @@ async def _remove_variants(conn: FakeConnection, at: _At, product: str) -> None:
         WHERE v.flavour = old.flavour AND v.app = old.app AND v.shop = old.shop
           AND v.variant = old.variant
         """,
-        {
-            "flavour": at.flavour,
-            "app": at.app,
-            "shop": at.shop,
-            "product": product,
-        },
+        named,
+    )
+    await conn.execute(
+        """
+        WITH old AS (
+          SELECT flavour, app, shop, item FROM shop_fake_pool
+          WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+            AND product = %(product)s
+          ORDER BY flavour, app, shop, item FOR UPDATE
+        )
+        DELETE FROM shop_fake_pool p USING old
+        WHERE p.flavour = old.flavour AND p.app = old.app AND p.shop = old.shop
+          AND p.item = old.item
+        """,
+        named,
     )
 
 
 async def _add_variants(conn: FakeConnection, at: _At, asked: ProductBody) -> None:
+    for pool in asked.pools:
+        await conn.execute(
+            """
+            INSERT INTO shop_fake_pool (flavour, app, shop, product, item, stock)
+            VALUES (%(flavour)s, %(app)s, %(shop)s, %(product)s, %(item)s, %(stock)s)
+            """,
+            {
+                "flavour": at.flavour,
+                "app": at.app,
+                "shop": at.shop,
+                "product": asked.product,
+                "item": pool.item,
+                "stock": pool.stock,
+            },
+        )
     for position, variant in enumerate(asked.variants):
         await conn.execute(
             """
             INSERT INTO shop_fake_variant
               (flavour, app, shop, product, variant, position, option_values, sku,
-               price_minor, currency, weight_g, item, stock, origin_country, hs_code)
+               price_minor, currency, weight_g, item, origin_country, hs_code)
             VALUES (%(flavour)s, %(app)s, %(shop)s, %(product)s, %(variant)s,
                 %(position)s, %(option_values)s, %(sku)s, %(price_minor)s,
-                %(currency)s, %(weight_g)s, %(item)s, %(stock)s, %(origin_country)s,
+                %(currency)s, %(weight_g)s, %(item)s, %(origin_country)s,
                 %(hs_code)s)
             """,
             {
@@ -987,7 +1026,6 @@ async def _add_variants(conn: FakeConnection, at: _At, asked: ProductBody) -> No
                 "currency": variant.currency,
                 "weight_g": variant.weight_g,
                 "item": variant.item,
-                "stock": variant.stock,
                 "origin_country": variant.origin_country,
                 "hs_code": variant.hs_code,
             },
@@ -1016,9 +1054,13 @@ async def handle_stock(
             item = await maybe_value(
                 conn,
                 """
-                UPDATE shop_fake_variant SET stock = %(stock)s
+                UPDATE shop_fake_pool SET stock = %(stock)s
                 WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
-                  AND variant = %(variant)s
+                  AND item = (
+                    SELECT item FROM shop_fake_variant
+                    WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+                      AND variant = %(variant)s
+                  )
                 RETURNING item
                 """,
                 {
@@ -1412,7 +1454,6 @@ class _ProductRow:
     product_type: str
     active: bool
     locale: str
-    shared_stock: int | None = None
     option_names: list[str]
     image_urls: list[str]
 
@@ -1427,7 +1468,7 @@ class _VariantRow:
     currency: str
     weight_g: int | None
     item: str
-    stock: int | None
+    stock: int | None  # its pool's
     origin_country: str | None
     hs_code: str | None
 
@@ -1437,7 +1478,7 @@ async def _products(conn: FakeConnection, at: _At) -> list[Product]:
         conn,
         """
         SELECT product, version, title, description, product_type, active, locale,
-               shared_stock, option_names, image_urls
+               option_names, image_urls
         FROM shop_fake_product
         WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
         ORDER BY product
@@ -1448,17 +1489,23 @@ async def _products(conn: FakeConnection, at: _At) -> list[Product]:
     variant_rows = await fetch_all(
         conn,
         """
-        SELECT product, variant, option_values, sku, price_minor, currency, weight_g,
-               item, stock, origin_country, hs_code
-        FROM shop_fake_variant
-        WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
-        ORDER BY position, variant
+        SELECT v.product, v.variant, v.option_values, v.sku, v.price_minor, v.currency,
+               v.weight_g, v.item, p.stock, v.origin_country, v.hs_code
+        FROM shop_fake_variant v JOIN shop_fake_pool p
+          ON p.flavour = v.flavour AND p.app = v.app AND p.shop = v.shop
+          AND p.item = v.item
+        WHERE v.flavour = %(flavour)s AND v.app = %(app)s AND v.shop = %(shop)s
+        ORDER BY v.position, v.variant
         """,
         {"flavour": at.flavour, "app": at.app, "shop": at.shop},
         _VariantRow,
     )
+    pools: dict[str, list[Pool]] = {}
     variants: dict[str, list[Variant]] = {}
     for row in variant_rows:
+        pool, known = Pool(row.item, row.stock), pools.setdefault(row.product, [])
+        if pool not in known:
+            known.append(pool)
         variants.setdefault(row.product, []).append(
             Variant(
                 variant=row.variant,
@@ -1468,7 +1515,6 @@ async def _products(conn: FakeConnection, at: _At) -> list[Product]:
                 currency=row.currency,
                 weight_g=row.weight_g,
                 item=row.item,
-                stock=row.stock,
                 origin_country=row.origin_country,
                 hs_code=row.hs_code,
             )
@@ -1484,9 +1530,9 @@ async def _products(conn: FakeConnection, at: _At) -> list[Product]:
                 product_type=row.product_type,
                 active=row.active,
                 locale=row.locale,
-                shared_stock=row.shared_stock,
                 option_names=row.option_names,
                 image_urls=row.image_urls,
+                pools=pools.get(row.product, []),
                 variants=variants.get(row.product, []),
             )
         )

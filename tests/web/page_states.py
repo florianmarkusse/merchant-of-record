@@ -23,6 +23,7 @@ from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpi
 from mor.catalog.boxes import set_boxes
 from mor.catalog.entering import lock_entry_by_hand
 from mor.catalog.quantities import shown_quantity
+from mor.catalog.records import HandmadeVariant
 from mor.catalog.shop_prices import shop_prices_of
 from mor.catalog.store import create_product, products_of
 from mor.catalog.suggestions import suggest_merchant_code
@@ -937,8 +938,8 @@ async def _product_pages(setup: Setup) -> list[PageState]:
             setup.shop.merchant_id,
             replace(LINEN_DRESS, image_urls=("https://shop.example/1.jpg",)),
             (
-                replace(dress_size("S"), stock=None),
-                replace(dress_size("M"), merchant_sku=None),
+                HandmadeVariant(dress_size("S"), stock=None),
+                HandmadeVariant(replace(dress_size("M"), merchant_sku=None), stock=3),
             ),
             ACTOR,
             now,
@@ -995,7 +996,7 @@ async def _admin_pages(setup: Setup, shops: Shops) -> list[PageState]:
     shell = f"/shops/{shops.app.id}?shop={SHOP}"
     pages = [await _open(setup, ADMIN, "opening", "Opening…", shell)]
     pages.append(
-        await _in_admin(shops, "products", "a SKU twice", "We cannot tell these apart")
+        await _in_admin(shops, "products", "a SKU twice", "we cannot tell them apart")
     )
     pages.append(await _in_admin(shops, "boxes", "none", "You gave no boxes yet"))
     pages.append(await _in_admin(shops, "defaults", "none", "You gave no maker yet"))

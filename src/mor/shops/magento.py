@@ -43,7 +43,7 @@ from mor.ids import (
 )
 from mor.money.currency import Currency
 from mor.shops import reading
-from mor.shops.calling import given_twice
+from mor.shops.calling import ill_matched
 from mor.shops.port import (
     AccessRefused,
     CatalogPage,
@@ -53,6 +53,7 @@ from mor.shops.port import (
     ProductResult,
     ProfileResult,
     RateLimited,
+    ShopPool,
     ShopProduct,
     ShopProfile,
     ShopVariant,
@@ -554,6 +555,14 @@ def _configurable_options(raw: Mapping[str, object]) -> list[_ConfigurableOption
     return options
 
 
+@dataclass(frozen=True)
+class _Counted:
+    """A simple product as a variant, with the count that is its own."""
+
+    variant: ShopVariant
+    pool: ShopPool
+
+
 async def _build_simple_variant(
     http: httpx2.AsyncClient,
     app: ShopApp,
@@ -567,7 +576,7 @@ async def _build_simple_variant(
     fallback_origin: CountryCode | None,
     now: datetime,
     rng: random.Random,
-) -> ShopVariant | AccessRefused | RateLimited | CallFailure:
+) -> _Counted | AccessRefused | RateLimited | CallFailure:
     entity_id = _entity_id(raw)
     if entity_id is None:
         return UndecodableBody("variant without positive integer id")
@@ -584,9 +593,10 @@ async def _build_simple_variant(
         return stock
     weight_g = reading.weight_grams(raw.get("weight"), config.weight_unit_grams)
     origin = _origin_of(attrs)
-    return ShopVariant(
+    platform_item_id = ShopItemId(str(entity_id))
+    variant = ShopVariant(
         platform_variant_id=ShopVariantId(str(entity_id)),
-        platform_item_id=ShopItemId(str(entity_id)),
+        platform_item_id=platform_item_id,
         details=VariantDetails(
             option_values=option_values,
             merchant_sku=reading.sku(sku_raw),
@@ -594,9 +604,9 @@ async def _build_simple_variant(
             weight_g=fallback_weight_g if weight_g is None else weight_g,
             origin_country=fallback_origin if origin is None else origin,
             merchant_hs_code=None,
-            stock=stock,
         ),
     )
+    return _Counted(variant, ShopPool(platform_item_id, stock))
 
 
 async def _build_product(
@@ -628,7 +638,7 @@ async def _build_product(
     parent_origin = _origin_of(attrs)
     type_id = raw.get("type_id")
     if type_id == "simple":
-        variant = await _build_simple_variant(
+        counted = await _build_simple_variant(
             http,
             app,
             shop_domain,
@@ -642,8 +652,8 @@ async def _build_product(
             now,
             rng,
         )
-        if not isinstance(variant, ShopVariant):
-            return variant
+        if not isinstance(counted, _Counted):
+            return counted
         return ShopProduct(
             platform_product_id=ShopProductId(str(entity_id)),
             active=active,
@@ -653,7 +663,8 @@ async def _build_product(
             product_type=None,
             option_names=(),
             image_urls=images,
-            variants=(variant,),
+            variants=(counted.variant,),
+            pools=(counted.pool,),
         )
     if type_id != "configurable":
         return UndecodableBody(f"unsupported product type_id {type_id!r}")
@@ -694,6 +705,7 @@ async def _build_product(
     ):
         return UndecodableBody(f"children of {parent_sku!r} not a list")
     variants: list[ShopVariant] = []
+    pools: list[ShopPool] = []
     for child in children_raw.value:
         if not json_utils.is_object(child):
             return UndecodableBody("configurable child is not an object")
@@ -703,7 +715,7 @@ async def _build_product(
             raw_val = child_attrs.get(info.code)
             val_key = str(raw_val) if raw_val is not None else ""
             values.append(info.labels.get(val_key, val_key))
-        variant = await _build_simple_variant(
+        counted = await _build_simple_variant(
             http,
             app,
             shop_domain,
@@ -717,12 +729,13 @@ async def _build_product(
             now,
             rng,
         )
-        if not isinstance(variant, ShopVariant):
-            return variant
-        variants.append(variant)
-    duplicate = given_twice(variants)
-    if duplicate is not None:
-        return UndecodableBody(f"variant {duplicate} given twice")
+        if not isinstance(counted, _Counted):
+            return counted
+        variants.append(counted.variant)
+        pools.append(counted.pool)
+    wrong = ill_matched(variants, pools)
+    if wrong is not None:
+        return wrong
     return ShopProduct(
         platform_product_id=ShopProductId(str(entity_id)),
         active=active,
@@ -733,6 +746,7 @@ async def _build_product(
         option_names=option_names,
         image_urls=images,
         variants=tuple(variants),
+        pools=tuple(pools),
     )
 
 

@@ -35,6 +35,7 @@ from html_builder import (
 )
 from starlette.responses import RedirectResponse, Response
 
+from mor.catalog.records import Product, Variant
 from mor.money.amount import Money, format_major
 from mor.money.currency import Currency
 
@@ -125,11 +126,26 @@ def days_text(low: int, high: int) -> str:
     return "1 day" if low == 1 else f"{low} days"
 
 
-def stock_text(own: int | None, shared: int | None) -> str:
-    """What a shop counts of a variant: its own, or one count for all its product's."""
-    if shared is not None:
-        return f"{shared}, shared by all variants"
-    return "not counted" if own is None else str(own)
+def sharing_text(product: Product, variant: Variant) -> str:
+    """Which others of the product draw on the variant's stock pool; empty: none."""
+    others: list[str] = []
+    for other in product.variants:
+        if other.id != variant.id and other.stock_pool_id == variant.stock_pool_id:
+            others.append(" / ".join(other.details.option_values) or "another variant")
+    if not others:
+        return ""
+    if len(others) == len(product.variants) - 1:
+        return "shared by all variants"
+    return f"shared with {', '.join(others)}"
+
+
+def stock_text(product: Product, variant: Variant) -> str:
+    """How many there are in the pool the variant draws on, and with which others."""
+    for pool in product.pools:
+        if pool.id == variant.stock_pool_id and pool.quantity is not None:
+            sharing = sharing_text(product, variant)
+            return f"{pool.quantity}, {sharing}" if sharing else str(pool.quantity)
+    return "not counted"
 
 
 def money_text(money: Money) -> str:

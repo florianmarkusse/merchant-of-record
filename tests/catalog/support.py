@@ -5,6 +5,7 @@ import re
 from mor.catalog.boxes import Box
 from mor.catalog.records import (
     ENGLISH,
+    HandmadeVariant,
     ProductDetails,
     ProductState,
     ProductText,
@@ -44,8 +45,12 @@ def dress_size(size: str) -> VariantDetails:
         weight_g=None,
         origin_country=None,
         merchant_hs_code=HsCode("620449"),
-        stock=3,
     )
+
+
+def handmade(*variants: VariantDetails) -> tuple[HandmadeVariant, ...]:
+    """Three of each."""
+    return tuple(HandmadeVariant(each, stock=3) for each in variants)
 
 
 def shown_on(page: str) -> str:

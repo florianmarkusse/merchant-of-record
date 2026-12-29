@@ -37,7 +37,7 @@ from mor.web.shop_html import (
     framed,
     one_button,
 )
-from mor.web.staff_layout import grid
+from mor.web.staff_layout import grid, sharing_text
 
 
 QUANTITY = "0|[1-9][0-9]{0,5}"
@@ -98,11 +98,13 @@ def _shop_number(view: View, counts: ShopCounts) -> Html:
     )
 
 
-def _source_text(supply: Supply) -> str:
+def _source_text(product: Product, variant: Variant, supply: Supply) -> str:
     if supply.quantity_id is None:
         if supply.there_are is None:
             return "your shop's stock, which it does not count"
-        return f"your shop's stock: {supply.there_are}"
+        sharing = sharing_text(product, variant)
+        counted = f"your shop's stock: {supply.there_are}"
+        return f"{counted}, {sharing}" if sharing else counted
     if supply.is_own:
         return f"its own number: {supply.there_are}"
     return f"the number for every variant: {supply.there_are}"
@@ -125,7 +127,7 @@ def _variant_row(
     return tr(
         {},
         td({}, a({"href": address}, title), f" ({options})" if options else None),
-        td({}, _source_text(supply)),
+        td({}, _source_text(product, variant, supply)),
         td({"class": "num"}, _left_text(supply)),
         td({"class": "num"}, str(supply.taken - supply.being_paid)),
         td({"class": "num"}, str(supply.being_paid)),
@@ -216,8 +218,9 @@ def quantities_page(view: View, counts: ShopCounts) -> Response:
             p(
                 {"class": "muted"},
                 "Bought and being paid for count from when the number was set. Of your"
-                " shop's stock, what is bought counts until you confirm its order. A"
-                " payment that fails gives back what it held.",
+                " shop's stock, what is bought counts until you confirm its order, and"
+                " variants that share a count show the same. A payment that fails gives"
+                " back what it held.",
             ),
             listed,
         ),

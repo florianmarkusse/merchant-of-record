@@ -34,7 +34,13 @@ from messaging_kit.outcome import (
     Stale,
     StepResult,
 )
-from postgresql_kit.rows import fetch_one, has_row, maybe_value, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_one,
+    has_row,
+    maybe_value,
+    one_value,
+)
 
 from mor.audit import Actor, ActorKind
 from mor.catalog.synced import remove_product, write_product
@@ -76,7 +82,7 @@ READER = Actor(ActorKind.SYSTEM, ActorId("shop_product_read"))
 STOCK_MATCHER = Actor(ActorKind.SYSTEM, ActorId("shop_stock_match"))
 # How a product is read into our tables: a change to it is a new version, so that the
 # next comparison finds every product otherwise and reads it anew.
-READING_VERSION = 2
+READING_VERSION = 3
 
 
 def digest_of(product: ShopProduct) -> str:
@@ -335,24 +341,27 @@ async def _record_read(
     )
 
 
-# --- a variant's stock ---------------------------------------------------------------
+# --- the stock of an item ------------------------------------------------------------
 
 
-async def product_with_item(
+async def products_with_item(
     conn: Connection,
     connection_id: ShopConnectionId,
     platform_item_id: ShopItemId,
-) -> ProductId | None:
-    found = await maybe_value(
+) -> list[ProductId]:
+    """Those with a variant that draws on it: one, on the platforms there are."""
+    found = await all_values(
         conn,
         """
-        SELECT product_id FROM variant
-        WHERE connection_id = %(connection)s AND platform_item_id = %(item)s
+        SELECT DISTINCT v.product_id
+        FROM stock_pool s JOIN variant v ON v.stock_pool_id = s.id
+        WHERE s.connection_id = %(connection)s AND s.platform_item_id = %(item)s
+        ORDER BY v.product_id
         """,
         {"connection": connection_id, "item": platform_item_id},
         uuid.UUID,
     )
-    return None if found is None else ProductId(found)
+    return [ProductId(each) for each in found]
 
 
 async def _has_kept_news(conn: Connection, product_id: ProductId) -> bool:
@@ -360,8 +369,9 @@ async def _has_kept_news(conn: Connection, product_id: ProductId) -> bool:
         conn,
         """
         SELECT 1 FROM shop_stock_unmatched u
-        JOIN variant v ON v.connection_id = u.connection_id
-          AND v.platform_item_id = u.platform_item_id
+        JOIN stock_pool s ON s.connection_id = u.connection_id
+          AND s.platform_item_id = u.platform_item_id
+        JOIN variant v ON v.stock_pool_id = s.id
         WHERE v.product_id = %(product)s
         """,
         {"product": product_id},
@@ -381,11 +391,15 @@ async def match_stock(
         case ShopStockUnmatchedV2(
             shop_connection_id=connection_id, platform_item_id=platform_item_id
         ):
-            product_id = await product_with_item(conn, connection_id, platform_item_id)
-            if product_id is None:
+            product_ids = await products_with_item(
+                conn, connection_id, platform_item_id
+            )
+            if not product_ids:
                 return Stale()  # its product, once read, runs the match
         case ProductVariantsAddedV1(product_id=product_id):
             if not await _has_kept_news(conn, product_id):
                 return Stale()
-    await doubt_product(conn, product_id, STOCK_MATCHER, now, rng)
+            product_ids = [product_id]
+    for doubted in product_ids:
+        await doubt_product(conn, doubted, STOCK_MATCHER, now, rng)
     return Applied()

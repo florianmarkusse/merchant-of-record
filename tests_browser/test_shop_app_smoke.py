@@ -42,9 +42,9 @@ def _put(smoke: Smoke, flavour: str, product: str) -> None:
                     "currency": "VND",
                     "weight_g": None,
                     "item": f"item-{product}",
-                    "stock": 4,
                 }
             ],
+            "pools": [{"item": f"item-{product}", "stock": 4}],
         },
     )
     assert answer.status_code == 204, answer.text

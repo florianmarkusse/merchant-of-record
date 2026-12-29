@@ -42,9 +42,9 @@ SHIRT = {
             "currency": "VND",
             "weight_g": 210,
             "item": "i-1",
-            "stock": 5,
         }
     ],
+    "pools": [{"item": "i-1", "stock": 5}],
 }
 
 
@@ -148,7 +148,7 @@ def test_products_and_stock_are_read_as_they_are_now_and_told_of(
         await at_the_platform(shops, f"{base}/stock", {"variant": "v-1", "stock": 3})
         read = await shops.wired.control.get(f"{base}/products/p-1", headers=headers)
         assert (read.json()["title"], read.json()["version"]) == ("Shirt", 2)
-        assert read.json()["variants"][0]["stock"] == 3
+        assert read.json()["pools"] == [{"item": "i-1", "stock": 3}]
         listed = await shops.wired.control.get(f"{base}/products", headers=headers)
         assert listed.json() == {
             "products": [read.json()],
@@ -161,11 +161,15 @@ def test_products_and_stock_are_read_as_they_are_now_and_told_of(
                 f"{base}/{of_the_shop}", headers=headers
             )
             assert told.json()["taxes_included"] is True
+        unknown = {**SHIRT, "pools": []}
+        refused = await shops.wired.control.post(f"{base}/products", json=unknown)
+        assert (refused.status_code, refused.json()["error"]) == (400, "unknown_item")
         for number in ("p-2", "p-3"):
             await at_the_platform(
                 shops,
                 f"{base}/products",
-                {**SHIRT, "product": number, "variants": [], "push": "held"},
+                {**SHIRT, "product": number, "pools": [], "variants": []}
+                | {"push": "held"},
             )
         listed = await shops.wired.control.get(f"{base}/products", headers=headers)
         assert (len(listed.json()["products"]), listed.json()["next"]) == (2, "p-2")

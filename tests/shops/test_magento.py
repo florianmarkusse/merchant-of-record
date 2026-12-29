@@ -50,6 +50,7 @@ from mor.shops.port import (
     RateLimited,
     SessionRefused,
     ShopBrand,
+    ShopPool,
     ShopProduct,
     ShopProfile,
     StaticProbeRequest,
@@ -358,7 +359,7 @@ def test_read_simple_product_with_msi_and_weight_units() -> None:
         assert v.details.weight_g == 454
         assert v.details.origin_country == CountryCode("VN")
         # MSI salable quantity (5) takes precedence over legacy stock_item.qty (99).
-        assert v.details.stock == 5
+        assert found.pools == (ShopPool(v.platform_item_id, 5),)
 
     asyncio.run(run())
 
@@ -447,10 +448,13 @@ def test_read_configurable_product_and_legacy_stock_fallback() -> None:
         assert found.variants[0].details.option_values == ("Small",)
         assert found.variants[0].details.weight_g == 400  # inherited from parent
         assert found.variants[0].details.origin_country == CountryCode("VN")
-        assert found.variants[0].details.stock == 3
         assert found.variants[1].details.option_values == ("Medium",)
         assert found.variants[1].details.weight_g == 450
-        assert found.variants[1].details.stock is None  # manage_stock=False
+        small, medium = found.variants
+        assert found.pools == (
+            ShopPool(small.platform_item_id, 3),
+            ShopPool(medium.platform_item_id, None),  # manage_stock=False
+        )
 
     asyncio.run(run())
 

@@ -1407,7 +1407,8 @@ class ProductDoubtedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 class ProductVariantsAddedV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """A shop's product was read and has variants we did not know."""
+    """A shop's product was read and has variants, or an item its stock is counted of,
+    that we did not know."""
 
     message_type: ClassVar[MessageType] = MessageType.PRODUCT_VARIANTS_ADDED
     schema_version: ClassVar[int] = 1

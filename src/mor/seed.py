@@ -85,6 +85,7 @@ from mor.catalog.defaults import (
 from mor.catalog.entering import lock_entry_by_hand
 from mor.catalog.records import (
     ENGLISH,
+    HandmadeVariant,
     ProductDetails,
     ProductState,
     ProductText,
@@ -860,13 +861,15 @@ TEE = ProductDetails(
     image_urls=(),
 )
 TEE_VARIANTS = (
-    VariantDetails(
-        option_values=(),
-        merchant_sku=MerchantSku("SANDBOX-TEE"),
-        price=Money(250_000, Currency.VND),
-        weight_g=None,
-        origin_country=None,
-        merchant_hs_code=None,
+    HandmadeVariant(
+        VariantDetails(
+            option_values=(),
+            merchant_sku=MerchantSku("SANDBOX-TEE"),
+            price=Money(250_000, Currency.VND),
+            weight_g=None,
+            origin_country=None,
+            merchant_hs_code=None,
+        ),
         stock=40,
     ),
 )
@@ -913,16 +916,18 @@ async def _seed_catalog(
     assert refused is None, "the maker was added above"
     await set_type_weight(conn, entry, "T-shirts", 180, SEEDER, now)
     await create_product(conn, merchant_id, TEE, TEE_VARIANTS, SEEDER, now, rng)
-    sizes: list[VariantDetails] = []
+    sizes: list[HandmadeVariant] = []
     for size in DRESS_SIZES:
         sizes.append(
-            VariantDetails(
-                option_values=(size,),
-                merchant_sku=MerchantSku(f"SANDBOX-DRESS-{size}"),
-                price=Money(890_000, Currency.VND),
-                weight_g=None,
-                origin_country=None,
-                merchant_hs_code=HsCode("620449"),
+            HandmadeVariant(
+                VariantDetails(
+                    option_values=(size,),
+                    merchant_sku=MerchantSku(f"SANDBOX-DRESS-{size}"),
+                    price=Money(890_000, Currency.VND),
+                    weight_g=None,
+                    origin_country=None,
+                    merchant_hs_code=HsCode("620449"),
+                ),
                 stock=12,
             )
         )

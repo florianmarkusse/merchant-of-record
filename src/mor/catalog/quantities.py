@@ -1,16 +1,19 @@
 """How many of a variant our storefront sells, and what our buyers took of it
 (docs/design-storefront.md §7).
 
-    the merchant's number, if it set one ─┐
-    else the shop's stock, if it counts it ┴─ less what payments took of that = left
+    the merchant's number, if it set one ───┐
+    else its stock pool, if that is counted ┴─ less what payments took of that = left
+
+A variant draws on one stock pool, and any number of them may draw on the same one. The
+merchant's number is each variant's alone.
 
 A payment takes what it sells before it is asked for, under its merchant's lock, shared,
-and then its variants' row locks. What it took counts until its attempt ends without
-money for an order: that state says so by itself, so nothing gives it back and nothing
-can forget to. What was taken of the shop's stock counts only while its order waits for
-the merchant: that takes it off in its shop then, or its buyer has the money back. What
-the merchant said it does not have is held back until its shop's stock changes. Never
-commits."""
+and then the row locks of its variants' pools. What it took counts until its attempt
+ends without money for an order: that state says so by itself, so nothing gives it back
+and nothing can forget to. What was taken of a pool counts only while its order waits
+for the merchant: that takes it off in its shop then, or its buyer has the money back.
+What the merchant said it does not have holds its pool back until the count of that
+changes. Never commits."""
 
 import hashlib
 import random
@@ -23,6 +26,7 @@ from postgresql_kit.rows import (
     all_values,
     fetch_all,
     has_row,
+    maybe_value,
 )
 
 from mor.audit import Actor
@@ -31,8 +35,8 @@ from mor.db.connect import Connection
 from mor.ids import (
     OrderId,
     PaymentAttemptId,
-    ProductId,
     ShopConnectionId,
+    StockPoolId,
     StorefrontQuantityId,
     VariantId,
     new_uuid7,
@@ -45,14 +49,13 @@ class Supply:
     """What there is of a variant for us, and what of that payments took."""
 
     variant_id: VariantId
-    quantity_id: StorefrontQuantityId | None  # the merchant's number; None: its stock
+    stock_pool_id: StockPoolId
+    quantity_id: StorefrontQuantityId | None  # the merchant's number; None: its pool
     is_own: bool  # that number is the variant's, not one for each of its shop's
-    there_are: int | None  # None: its shop does not count it
+    there_are: int | None  # None: not counted
     taken: int
     being_paid: int  # of those taken, what is not paid for yet
     held_back: bool  # its merchant said it has none, whatever its shop says
-    product_id: ProductId
-    shared: bool
     installed: bool  # our app, in its shop; True for one made by hand
 
 
@@ -67,23 +70,23 @@ async def supplies_of(
     conn: Connection, variant_ids: Sequence[VariantId]
 ) -> dict[VariantId, Supply]:
     """Of those variants that are there. A variant's own number goes before its shop's.
-    Only under the locks a payment takes does it say what may be taken."""
+    Against a pool counts what was taken from it, by a variant that is gone too, and
+    what a variant that draws on it now took while it drew on another: a shop that
+    counts otherwise from now frees nothing still being paid for. Only under the locks a
+    payment takes does it say what may be taken."""
     rows = await fetch_all(
         conn,
         """
-        SELECT v.id AS variant_id, v.product_id, q.id AS quantity_id,
-               q.id IS NULL AND p.shared_stock IS NOT NULL AS shared,
+        SELECT v.id AS variant_id, v.stock_pool_id, q.id AS quantity_id,
                q.variant_id IS NOT NULL AS is_own,
-               coalesce(q.quantity, p.shared_stock, v.stock) AS there_are,
+               coalesce(q.quantity, s.quantity) AS there_are,
                k.taken, k.being_paid,
                q.id IS NULL AND EXISTS (
                  SELECT 1 FROM stock_hold h
-                 WHERE h.released_at IS NULL
-                   AND (h.variant_id = v.id
-                     OR (p.shared_stock IS NOT NULL AND h.product_id = p.id))
+                 WHERE h.stock_pool_id = s.id AND h.released_at IS NULL
                ) AS held_back,
                c.state IS DISTINCT FROM 'uninstalled' AS installed
-        FROM variant v JOIN product p ON p.id = v.product_id
+        FROM variant v JOIN stock_pool s ON s.id = v.stock_pool_id
         LEFT JOIN shop_connection c ON c.id = v.connection_id
         LEFT JOIN LATERAL (
           SELECT k.id, k.variant_id, k.quantity FROM storefront_quantity k
@@ -103,15 +106,16 @@ async def supplies_of(
                  coalesce(sum(t.quantity) FILTER (WHERE a.state <> 'captured'), 0)::int
                    AS being_paid
           FROM stock_taking t JOIN payment_attempt a ON a.id = t.attempt_id
-          WHERE t.quantity_id IS NOT DISTINCT FROM q.id
-            AND (t.variant_id = v.id OR (
-              q.id IS NULL AND p.shared_stock IS NOT NULL AND t.product_id = p.id
-            ))
-            AND a.state <> ALL(%(given_back)s)
-            AND (t.quantity_id IS NOT NULL OR NOT EXISTS (
-              SELECT 1 FROM order_ o JOIN order_confirmation c ON c.order_id = o.id
-              WHERE o.attempt_id = a.id AND c.state <> 'awaiting_merchant'
-            ))
+          WHERE a.state <> ALL(%(given_back)s)
+            AND ((t.quantity_id = q.id AND t.variant_id = v.id)
+              OR (q.id IS NULL AND t.stock_pool_id IS NOT NULL
+                AND (t.stock_pool_id = s.id OR t.variant_id IN (
+                  SELECT d.id FROM variant d WHERE d.stock_pool_id = s.id
+                ))
+                AND NOT EXISTS (
+                  SELECT 1 FROM order_ o JOIN order_confirmation c ON c.order_id = o.id
+                  WHERE o.attempt_id = a.id AND c.state <> 'awaiting_merchant'
+                )))
         ) k
         WHERE v.id = ANY(%(variants)s)
         ORDER BY v.id
@@ -127,12 +131,13 @@ async def supplies_of(
 
 @dataclass(frozen=True, kw_only=True)
 class Taking:
-    """What a payment is about to take of one variant."""
+    """What a payment is about to take of one variant: of the merchant's number or of a
+    pool."""
 
     variant_id: VariantId
     quantity: int
     quantity_id: StorefrontQuantityId | None
-    product_id: ProductId
+    stock_pool_id: StockPoolId | None
     there_were: int | None
 
 
@@ -142,22 +147,23 @@ class SoldOut:
 
 
 def available_for_line(
-    supply: Supply, quantity: int, used: dict[ProductId, int]
+    supply: Supply, quantity: int, used: dict[StockPoolId, int]
 ) -> int | None:
-    """Charge earlier lines in this cart to the same pool, if any."""
+    """What is left for a line beside the earlier ones of its cart, which `used` keeps
+    by the pool they draw on."""
     left = left_of(supply)
-    if supply.shared and left is not None:
-        previous = used.get(supply.product_id, 0)
-        used[supply.product_id] = previous + quantity
-        return max(0, left - previous)
-    return left
+    if left is None or supply.quantity_id is not None:
+        return left
+    previous = used.get(supply.stock_pool_id, 0)
+    used[supply.stock_pool_id] = previous + quantity
+    return max(0, left - previous)
 
 
 def to_take(
     supplies: Mapping[VariantId, Supply], wanted: Mapping[VariantId, int]
 ) -> tuple[Taking, ...] | SoldOut:
     """Pure: whether there is enough of each."""
-    used: dict[ProductId, int] = {}
+    used: dict[StockPoolId, int] = {}
     takings: list[Taking] = []
     for variant_id, quantity in wanted.items():
         supply = supplies.get(variant_id)
@@ -171,8 +177,10 @@ def to_take(
                 variant_id=variant_id,
                 quantity=quantity,
                 quantity_id=supply.quantity_id,
+                stock_pool_id=(
+                    supply.stock_pool_id if supply.quantity_id is None else None
+                ),
                 there_were=supply.there_are,
-                product_id=supply.product_id,
             )
         )
     return tuple(takings)
@@ -181,25 +189,19 @@ def to_take(
 async def hold_goods(
     conn: Connection, wanted: Mapping[VariantId, int]
 ) -> tuple[Taking, ...] | SoldOut:
-    """Under the shared merchant lock, lock shared products then variants in id order.
-    A catalog change, a new allocation or an uninstall needs the merchant lock
-    exclusively, so membership cannot change between these reads."""
+    """Under the merchant's lock, shared, locks the pools the variants draw on, in the
+    order of their ids. That is a variant's lock too, for the merchant's number of it:
+    it draws on one pool, and which one changes only under the merchant's lock, held
+    alone, as do its number and its shop."""
     await all_values(
         conn,
         """
-        SELECT p.id FROM product p
-        WHERE p.shared_stock IS NOT NULL AND p.id IN (
-          SELECT product_id FROM variant WHERE id = ANY(%(variants)s)
+        SELECT s.id FROM stock_pool s
+        WHERE s.id IN (
+          SELECT v.stock_pool_id FROM variant v WHERE v.id = ANY(%(variants)s)
         )
-        ORDER BY p.id FOR NO KEY UPDATE
+        ORDER BY s.id FOR NO KEY UPDATE
         """,
-        {"variants": list(wanted)},
-        uuid.UUID,
-    )
-    await all_values(
-        conn,
-        "SELECT id FROM variant WHERE id = ANY(%(variants)s)"
-        " ORDER BY id FOR NO KEY UPDATE",
         {"variants": list(wanted)},
         uuid.UUID,
     )
@@ -216,11 +218,12 @@ async def take(
             """
             INSERT INTO stock_taking
               (attempt_id, variant_id, number, quantity, quantity_id, there_were,
-               product_id)
+               stock_pool_id)
             VALUES (%(attempt)s, %(variant)s,
                     (SELECT coalesce(max(number), 0) + 1 FROM stock_taking
-                     WHERE variant_id = %(variant)s),
-                    %(quantity)s, %(quantity_id)s, %(there_were)s, %(product)s)
+                     WHERE stock_pool_id = %(pool)s
+                       OR (quantity_id = %(quantity_id)s AND variant_id = %(variant)s)),
+                    %(quantity)s, %(quantity_id)s, %(there_were)s, %(pool)s)
             """,
             {
                 "attempt": attempt_id,
@@ -228,7 +231,7 @@ async def take(
                 "quantity": taking.quantity,
                 "quantity_id": taking.quantity_id,
                 "there_were": taking.there_were,
-                "product": taking.product_id,
+                "pool": taking.stock_pool_id,
             },
         )
 
@@ -239,48 +242,32 @@ async def take(
 async def hold_back(
     conn: Connection, order_id: OrderId, attempt_id: PaymentAttemptId, now: datetime
 ) -> None:
-    """What the order sold of the shop's stock, all of it, as the merchant does not say
-    which it lacks. Under the merchant's lock, as whatever writes the stock."""
+    """The pools of what the order sold of the shop's stock, all of them, as the
+    merchant does not say which it lacks: the one a variant draws on now, whose count is
+    wrong as we hold it, or of one that is gone the one it drew on. Under the merchant's
+    lock, as whatever writes the stock."""
     await conn.execute(
         """
-        INSERT INTO stock_hold (order_id, variant_id, held_at, product_id)
-        SELECT %(order)s, t.variant_id, %(now)s, t.product_id FROM stock_taking t
-        WHERE t.attempt_id = %(attempt)s AND t.quantity_id IS NULL
+        INSERT INTO stock_hold (order_id, variant_id, held_at, stock_pool_id)
+        SELECT %(order)s, t.variant_id, %(now)s,
+               coalesce(v.stock_pool_id, t.stock_pool_id)
+        FROM stock_taking t LEFT JOIN variant v ON v.id = t.variant_id
+        WHERE t.attempt_id = %(attempt)s AND t.stock_pool_id IS NOT NULL
         ORDER BY t.variant_id
         """,
         {"order": order_id, "attempt": attempt_id, "now": now},
     )
 
 
-async def sell_again(
-    conn: Connection, variant_id: VariantId, actor: Actor, now: datetime
-) -> None:
-    """Its shop's stock changed, or the merchant says that it has it. Under the
-    merchant's lock."""
-    await _release(conn, variant_id, None, actor, now)
-
-
 async def release_pool(
-    conn: Connection, product_id: ProductId, actor: Actor, now: datetime
+    conn: Connection, stock_pool_id: StockPoolId, actor: Actor, now: datetime
 ) -> None:
-    await _release(conn, None, product_id, actor, now)
-
-
-async def _release(
-    conn: Connection,
-    variant_id: VariantId | None,
-    product_id: ProductId | None,
-    actor: Actor,
-    now: datetime,
-) -> None:
+    """Its count changed, or nothing drew on it until now. Under the merchant's lock."""
     await conn.execute(
         """
         WITH held AS (
           SELECT order_id, variant_id FROM stock_hold
-          WHERE (variant_id = %(variant)s OR product_id = %(product)s OR product_id IN (
-            SELECT p.id FROM product p JOIN variant v ON v.product_id = p.id
-            WHERE v.id = %(variant)s AND p.shared_stock IS NOT NULL
-          )) AND released_at IS NULL
+          WHERE stock_pool_id = %(pool)s AND released_at IS NULL
           ORDER BY order_id, variant_id FOR UPDATE
         )
         UPDATE stock_hold h
@@ -290,13 +277,27 @@ async def _release(
         WHERE h.order_id = held.order_id AND h.variant_id = held.variant_id
         """,
         {
-            "variant": variant_id,
-            "product": product_id,
+            "pool": stock_pool_id,
             "actor_kind": actor.kind,
             "actor_id": actor.id,
             "now": now,
         },
     )
+
+
+async def sell_again(
+    conn: Connection, variant_id: VariantId, actor: Actor, now: datetime
+) -> None:
+    """The merchant says that it has it after all, and so whatever draws on the same
+    pool. Under the merchant's lock."""
+    pool_id = await maybe_value(
+        conn,
+        "SELECT stock_pool_id FROM variant WHERE id = %(variant)s",
+        {"variant": variant_id},
+        uuid.UUID,
+    )
+    if pool_id is not None:  # else its shop took it away
+        await release_pool(conn, StockPoolId(pool_id), actor, now)
 
 
 # --- the merchant's number -----------------------------------------------------------

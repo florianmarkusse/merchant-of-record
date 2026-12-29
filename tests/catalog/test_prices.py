@@ -27,7 +27,13 @@ from mor.catalog.prices import (
     cart_request,
     goods_price,
 )
-from mor.catalog.records import CatalogDefaults, Product, Variant, VariantDetails
+from mor.catalog.records import (
+    CatalogDefaults,
+    Product,
+    StockPool,
+    Variant,
+    VariantDetails,
+)
 from mor.catalog.store import create_product
 from mor.config import Environment
 from mor.db.connect import Connection, connect
@@ -40,6 +46,7 @@ from mor.ids import (
     MerchantId,
     MerchantSku,
     ProductId,
+    StockPoolId,
     VariantId,
     new_uuid7,
 )
@@ -62,7 +69,7 @@ from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import product_public_id
 from mor.quote.build import QuoteLine, QuoteRequest
 from mor.quote.refusals import Refusal
-from tests.catalog.support import LINEN_DRESS, MAILER, dress_size
+from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, handmade
 from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, Wired, count_rows, wire
 from tests.payments.support import words
 from tests.quote.fixtures import WAREHOUSE, live_market, quote_market
@@ -107,12 +114,13 @@ SELLER = SellerFacts(
 
 
 def _line(details: VariantDetails, quantity: int) -> CartLine:
-    variant = Variant(VariantId(new_uuid7(NOW, _ids)), details)
+    pool = StockPool(StockPoolId(new_uuid7(NOW, _ids)), 0)  # a price needs no stock
+    variant = Variant(VariantId(new_uuid7(NOW, _ids)), pool.id, details)
     product = Product(
         id=ProductId(new_uuid7(NOW, _ids)),
         merchant_id=MerchantId(new_uuid7(NOW, _ids)),
         connection_id=None,
-        shared_stock=None,
+        pools=(pool,),
         details=LINEN_DRESS,
         variants=(variant,),
     )
@@ -120,7 +128,7 @@ def _line(details: VariantDetails, quantity: int) -> CartLine:
 
 
 def test_a_cart_is_quoted_in_the_smallest_box_that_takes_its_weight() -> None:
-    lines = (_line(replace(SMALL, stock=0), 2), _line(MEDIUM, 1))
+    lines = (_line(SMALL, 2), _line(MEDIUM, 1))
     # 2 × 350 g (the product's weight) + 600 g (the variant's own) + a mailer of 50 g.
     assert cart_request(SELLER, lines, SG, NOW) == QuoteRequest(
         origin=VN,
@@ -207,7 +215,7 @@ async def _with_shop(
         await set_boxes(conn, entry, (MAILER,), ACTOR, NOW, rng)
         await classify(conn, seller.id, MerchantSku("DRESS-S"), CODE, ACTOR, NOW, rng)
         product = await create_product(
-            conn, seller.id, LINEN_DRESS, (SMALL,), ACTOR, NOW, rng
+            conn, seller.id, LINEN_DRESS, handmade(SMALL), ACTOR, NOW, rng
         )
     wired = wire(url, lambda: NOW, lambda: rng)
     async with wired.http, wired.control:

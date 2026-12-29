@@ -56,6 +56,7 @@ from mor.shops.port import (
     SessionRefused,
     SessionRequest,
     ShopBrand,
+    ShopPool,
     ShopProduct,
     ShopProfile,
     ShopVariant,
@@ -438,9 +439,15 @@ def _expected(number: int) -> ShopVariant:
             weight_g=210,
             origin_country=CountryCode("VN"),
             merchant_hs_code=HsCode("620449"),
-            stock=5,
         ),
     )
+
+
+def _pools(*numbers: int) -> tuple[ShopPool, ...]:
+    pools: list[ShopPool] = []
+    for number in numbers:
+        pools.append(ShopPool(_expected(number).platform_item_id, 5))
+    return tuple(pools)
 
 
 def test_a_product_is_read_with_every_page_of_its_variants() -> None:
@@ -467,6 +474,7 @@ def test_a_product_is_read_with_every_page_of_its_variants() -> None:
         option_names=("Size", "Colour"),
         image_urls=("https://cdn.shopify.example/1.jpg",),
         variants=(_expected(1), _expected(2), _expected(3)),
+        pools=_pools(1, 2, 3),
     )
     assert asked == [None, "c-1"]
 
@@ -578,12 +586,13 @@ def _item(**changed: object) -> dict[str, object]:
 
 
 def test_stock_the_shop_does_not_count_is_none() -> None:
-    details = _details(inventoryQuantity=0, inventoryItem=_item(tracked=False))
-    assert isinstance(details, VariantDetails)
-    assert details.stock is None
-    oversold = _details(inventoryQuantity=-2)
-    assert isinstance(oversold, VariantDetails)
-    assert oversold.stock == -2
+    item = _expected(1).platform_item_id
+    uncounted = {"inventoryQuantity": 0, "inventoryItem": _item(tracked=False)}
+    for changed, quantity in ((uncounted, None), ({"inventoryQuantity": -2}, -2)):
+        answer = _product([_variant(1) | changed])
+        read = _read(lambda _, answer=answer: _data(product=answer))
+        assert isinstance(read, ShopProduct)
+        assert read.pools == (ShopPool(item, quantity),)
     assert isinstance(_details(inventoryQuantity=None), str)
     assert isinstance(_details(inventoryItem=_item(tracked=None)), str)
 
@@ -853,7 +862,8 @@ def test_any_answer_is_a_product_or_undecodable(
             assert len(details.option_values) == len(read.option_names)
             assert details.price.amount_minor >= 0
             assert details.weight_g is None or details.weight_g > 0
-            assert details.stock is None or reading.is_count(details.stock)
+        for pool in read.pools:
+            assert pool.quantity is None or reading.is_count(pool.quantity)
 
 
 # --- webhooks ------------------------------------------------------------------------

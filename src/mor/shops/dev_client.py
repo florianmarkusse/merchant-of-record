@@ -38,7 +38,7 @@ from mor.ids import (
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.shops import reading
-from mor.shops.calling import given_twice, object_of
+from mor.shops.calling import ill_matched, object_of
 from mor.shops.port import (
     AccessGranted,
     AccessRefused,
@@ -62,6 +62,7 @@ from mor.shops.port import (
     SessionRequest,
     ShopBrand,
     ShopNotice,
+    ShopPool,
     ShopProduct,
     ShopProfile,
     ShopVariant,
@@ -346,11 +347,9 @@ def _variant(answer: object) -> ShopVariant | UndecodableBody:
     platform_item_id = answer.get("item")
     if not isinstance(platform_item_id, str) or platform_item_id == "":
         return UndecodableBody(f"no item of {platform_variant_id}")
-    price_minor, stock = answer.get("price_minor"), answer.get("stock", "none given")
+    price_minor = answer.get("price_minor")
     if not reading.is_price(price_minor):
         return UndecodableBody(f"price {price_minor!r} of {platform_variant_id}")
-    if stock is not None and not reading.is_count(stock):
-        return UndecodableBody(f"stock {stock!r} of {platform_variant_id}")
     currency = answer.get("currency")
     if not isinstance(currency, str) or currency not in Currency:
         return UndecodableBody(f"currency {currency!r} of {platform_variant_id}")
@@ -367,9 +366,20 @@ def _variant(answer: object) -> ShopVariant | UndecodableBody:
             weight_g=reading.weight_g(answer.get("weight_g")),
             origin_country=reading.country(answer.get("origin_country")),
             merchant_hs_code=reading.hs_code(answer.get("hs_code")),
-            stock=stock,
         ),
     )
+
+
+def _pool(answer: object) -> ShopPool | UndecodableBody:
+    if not json_utils.is_object(answer):
+        return UndecodableBody("a pool that is no object")
+    platform_item_id = answer.get("item")
+    if not isinstance(platform_item_id, str) or platform_item_id == "":
+        return UndecodableBody("a pool without an item")
+    stock = answer.get("stock", "none given")
+    if stock is not None and not reading.is_count(stock):
+        return UndecodableBody(f"stock {stock!r} of {platform_item_id}")
+    return ShopPool(ShopItemId(platform_item_id), stock)
 
 
 def product_of(answer: Mapping[str, object]) -> ShopProduct | UndecodableBody:
@@ -391,23 +401,25 @@ def product_of(answer: Mapping[str, object]) -> ShopProduct | UndecodableBody:
     image_urls = reading.texts(answer.get("image_urls"))
     if option_names is None or image_urls is None:
         return UndecodableBody(f"options or images of {platform_product_id}")
-    listed = answer.get("variants")
-    if not json_utils.is_list(listed):
-        return UndecodableBody(f"no variants of {platform_product_id}")
+    listed, counted = answer.get("variants"), answer.get("pools")
+    if not json_utils.is_list(listed) or not json_utils.is_list(counted):
+        return UndecodableBody(f"no variants or pools of {platform_product_id}")
     variants: list[ShopVariant] = []
     for each in listed:
         variant = _variant(each)
         if isinstance(variant, UndecodableBody):
             return variant
         variants.append(variant)
-    twice = given_twice(variants)
-    if twice is not None:
-        return twice
-    shared = answer.get("shared_stock")
-    if shared is not None and (not reading.is_count(shared) or shared < 0):
-        return UndecodableBody("invalid product stock")
+    pools: list[ShopPool] = []
+    for each in counted:
+        pool = _pool(each)
+        if isinstance(pool, UndecodableBody):
+            return pool
+        pools.append(pool)
+    wrong = ill_matched(variants, pools)
+    if wrong is not None:
+        return wrong
     return ShopProduct(
-        shared_stock=shared,
         platform_product_id=ShopProductId(platform_product_id),
         active=active,
         language=LanguageCode(language),
@@ -417,6 +429,7 @@ def product_of(answer: Mapping[str, object]) -> ShopProduct | UndecodableBody:
         option_names=option_names,
         image_urls=reading.https_only(image_urls),
         variants=tuple(variants),
+        pools=tuple(pools),
     )
 
 

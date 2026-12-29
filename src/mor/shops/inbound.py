@@ -71,7 +71,7 @@ from mor.shops.store import (
     has_unmatched_notice,
     share_connection_of_shop,
 )
-from mor.shops.syncing import doubt_product, name_product, product_with_item
+from mor.shops.syncing import doubt_product, name_product, products_with_item
 from mor.vendor_inbox import (
     AlreadyStored,
     Stored,
@@ -283,9 +283,10 @@ async def _doubt_stock(
 ) -> ConsumerOutcome:
     """A platform names the item alone. One we do not know may be in a product that is
     being read at this moment, from before its stock changed: the news is kept."""
-    product_id = await product_with_item(conn, connection_id, platform_item_id)
-    if product_id is not None:
+    product_ids = await products_with_item(conn, connection_id, platform_item_id)
+    for product_id in product_ids:
         await doubt_product(conn, product_id, DECODER, now, rng)
+    if product_ids:
         return Applied()
     kept = await has_row(
         conn,

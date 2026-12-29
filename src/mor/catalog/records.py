@@ -12,6 +12,7 @@ from mor.ids import (
     MerchantSku,
     ProductId,
     ShopConnectionId,
+    StockPoolId,
     VariantId,
 )
 from mor.money.amount import Money
@@ -79,14 +80,29 @@ class VariantDetails:
     weight_g: int | None  # one unit's
     origin_country: CountryCode | None
     merchant_hs_code: HsCode | None  # only a hint
-    # Below zero once the shop oversold; None where it does not count it.
-    stock: int | None
+
+
+@dataclass(frozen=True)
+class StockPool:
+    """One count of goods, which one variant draws on or several."""
+
+    id: StockPoolId
+    quantity: int | None  # below zero once oversold; None where it is not counted
 
 
 @dataclass(frozen=True)
 class Variant:
     id: VariantId
+    stock_pool_id: StockPoolId  # one of its product's
     details: VariantDetails
+
+
+@dataclass(frozen=True)
+class HandmadeVariant:
+    """One to be made by hand, with a pool of its own."""
+
+    details: VariantDetails
+    stock: int | None  # None: not counted
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -95,7 +111,7 @@ class Product:
     merchant_id: MerchantId
     connection_id: ShopConnectionId | None  # None: made by hand
     details: ProductDetails
-    shared_stock: int | None  # one count for all its variants; None: each has its own
+    pools: tuple[StockPool, ...]  # that its variants draw on, each once
     variants: tuple[Variant, ...]  # in the shop's order
 
 

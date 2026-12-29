@@ -57,7 +57,7 @@ from mor.ids import (
 from mor.money.amount import InvalidAmount, Money, parse_major
 from mor.money.currency import Currency
 from mor.shops import reading
-from mor.shops.calling import given_twice, object_of
+from mor.shops.calling import ill_matched, object_of
 from mor.shops.port import (
     AccessGranted,
     AccessRefused,
@@ -81,6 +81,7 @@ from mor.shops.port import (
     SessionRequest,
     ShopBrand,
     ShopNotice,
+    ShopPool,
     ShopProduct,
     ShopProfile,
     ShopVariant,
@@ -611,9 +612,17 @@ def _option_values(
     return tuple(values)
 
 
+@dataclass(frozen=True)
+class _Counted:
+    """A variant and its inventory item, which no other variant has."""
+
+    variant: ShopVariant
+    pool: ShopPool
+
+
 def _variant(
     value: object, currency: Currency, option_names: tuple[str, ...]
-) -> ShopVariant | UndecodableBody:
+) -> _Counted | UndecodableBody:
     answer = json_utils.object_or_empty(value)
     variant_id = _id_of(answer.get("id"), _Resource.VARIANT)
     if variant_id is None:
@@ -640,7 +649,7 @@ def _variant(
     if option_values is None:
         return UndecodableBody(f"option values of {variant_id}")
     measurement = json_utils.object_or_empty(item.get("measurement"))
-    return ShopVariant(
+    variant = ShopVariant(
         ShopVariantId(variant_id),
         ShopItemId(item_id),
         VariantDetails(
@@ -650,9 +659,9 @@ def _variant(
             weight_g=_weight_g(measurement.get("weight")),
             origin_country=reading.country(item.get("countryCodeOfOrigin")),
             merchant_hs_code=reading.hs_code(item.get("harmonizedSystemCode")),
-            stock=stock,
         ),
     )
+    return _Counted(variant, ShopPool(ShopItemId(item_id), stock))
 
 
 def _is_active(status: object) -> bool | None:
@@ -722,14 +731,16 @@ def product_of(
     if option_names is None:
         return UndecodableBody(f"options of {product_id}")
     read: list[ShopVariant] = []
+    pools: list[ShopPool] = []
     for each in variants:
-        variant = _variant(each, currency, option_names)
-        if isinstance(variant, UndecodableBody):
-            return variant
-        read.append(variant)
-    twice = given_twice(read)
-    if twice is not None:
-        return twice
+        counted = _variant(each, currency, option_names)
+        if isinstance(counted, UndecodableBody):
+            return counted
+        read.append(counted.variant)
+        pools.append(counted.pool)
+    wrong = ill_matched(read, pools)
+    if wrong is not None:
+        return wrong
     return ShopProduct(
         platform_product_id=ShopProductId(product_id),
         active=active,
@@ -740,6 +751,7 @@ def product_of(
         option_names=option_names,
         image_urls=_image_urls(answer),
         variants=tuple(read),
+        pools=tuple(pools),
     )
 
 

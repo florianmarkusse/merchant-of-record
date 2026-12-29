@@ -27,7 +27,7 @@ from mor.web.csp import embedded_policy
 from tests.helpers import count_rows, empty_tables, wire
 from tests.quote.fixtures import quote_market
 from tests.races import new_race, run_race, second_stops_at, work_until_idle
-from tests.shops.catalog import goods, put
+from tests.shops.catalog import goods, put, sharing, size
 from tests.shops.pages import address, enter, fetch, send
 from tests.shops.support import (
     SHOP,
@@ -506,13 +506,14 @@ def test_a_sku_given_twice_leads_to_each_product_in_the_shop(
 
 def test_a_product_page_shows_the_stock_its_variants_share(database_url: str) -> None:
     async def body(shops: Shops) -> None:
-        await put(shops, replace(goods("p-3", "MUG-A", "MUG-B"), shared_stock=7))
+        mugs = replace(sharing(goods("p-3", "MUG-A", "MUG-B"), 7), title="Mugs")
+        await put(shops, mugs)
         await work(shops)
         async with await connect(shops.url) as conn:
             product_id = ProductId(
                 await one_value(
                     conn,
-                    "SELECT id FROM product WHERE shared_stock = 7",
+                    "SELECT product_id FROM product_text WHERE title = 'Mugs'",
                     {},
                     uuid.UUID,
                 )
@@ -522,6 +523,16 @@ def test_a_product_page_shows_the_stock_its_variants_share(database_url: str) ->
         for page in (await fetch(shops, path), ours):
             assert page.status_code == 200
             assert page.text.count("7, shared by all variants") == 2
+        alone = size("p-3", "2", "MUG-C")
+        await put(shops, replace(mugs, sizes=(*mugs.sizes, alone)))
+        await work(shops)
+        ours = await shops.wired.control.get(f"http://mor/staff/{path}")
+        for page in (await fetch(shops, path), ours):
+            assert "7, shared with 1" in page.text
+            assert "7, shared with 0" in page.text
+            assert "shared by all" not in page.text
+        numbers = (await fetch(shops, "quantities")).text
+        assert "stock: 7, shared with 1" in numbers
 
     _run(database_url, body)
 

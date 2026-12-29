@@ -55,6 +55,7 @@ SkuClassificationId = NewType("SkuClassificationId", uuid.UUID)
 # The catalog
 ProductId = NewType("ProductId", uuid.UUID)
 VariantId = NewType("VariantId", uuid.UUID)
+StockPoolId = NewType("StockPoolId", uuid.UUID)
 MakerId = NewType("MakerId", uuid.UUID)
 ProductClassificationId = NewType("ProductClassificationId", uuid.UUID)
 ClassificationSuggestionId = NewType("ClassificationSuggestionId", uuid.UUID)
@@ -186,7 +187,7 @@ ShopDeliveryId = NewType("ShopDeliveryId", str)  # one webhook, retries included
 ShopTopic = NewType("ShopTopic", str)  # what a webhook is about
 ShopProductId = NewType("ShopProductId", str)  # a product, as the platform names it
 ShopVariantId = NewType("ShopVariantId", str)
-ShopItemId = NewType("ShopItemId", str)  # what of a variant the stock is counted of
+ShopItemId = NewType("ShopItemId", str)  # what its variants' stock is counted of
 BrandColor = NewType("BrandColor", str)  # a shop's own, `#1d5fd1`, in lower case
 
 # The PSP's ids for what it reports

@@ -60,12 +60,17 @@ def new_stock(picks: random.Random) -> int | None:
 def new_goods(platform_product_id: ShopProductId, picks: random.Random) -> Goods:
     """The product's next version, all of it drawn anew."""
     sizes: list[Size] = []
+    # Some of its variants share a count, or two, beside others with their own.
+    shared = {"a": new_stock(picks), "b": new_stock(picks)}
+    shares = picks.random() < 0.5
     for name in picks.sample(range(MOST_SIZES), picks.randint(0, MOST_SIZES)):
+        pool = picks.choice((None, "a", "a", "b")) if shares else None
         sizes.append(
             Size(
                 platform_variant_id=ShopVariantId(f"{platform_product_id}-{name}"),
                 sku=picks.choice((*SKUS, None)),
-                stock=new_stock(picks),
+                pool=pool,
+                stock=new_stock(picks) if pool is None else shared[pool],
                 price_minor=picks.choice((890_000, 1_200_000)),
                 hs_code=picks.choice(OWN_CODES),
             )
@@ -76,7 +81,6 @@ def new_goods(platform_product_id: ShopProductId, picks: random.Random) -> Goods
         description=picks.choice(("<p>Woven.</p>", "", "<ul><li>Wash cold</li></ul>")),
         active=picks.random() < 0.8,
         sizes=tuple(sizes),
-        shared_stock=picks.choice((None, None, 0, 1, 5)) if len(sizes) > 1 else None,
     )
 
 

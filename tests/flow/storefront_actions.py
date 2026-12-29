@@ -46,6 +46,7 @@ from mor.ids import (
     MerchantId,
     ProductId,
     ShopConnectionId,
+    StockPoolId,
     StorefrontId,
     StorefrontSlug,
     VariantId,
@@ -89,7 +90,7 @@ from mor.storefront.settings import Moved, NotMoved, go_live, pause
 from mor.storefront.store import storefront_of
 from tests.flow.catalog_actions import STAFF
 from tests.flow.entering_actions import MERCHANT
-from tests.flow.taking_checks import left_now
+from tests.flow.taking_checks import left_now, taken_of_pool
 from tests.helpers import ENV, VENDOR_TIMEOUT
 from tests.quote.fixtures import WAREHOUSE, quote_market
 
@@ -128,6 +129,7 @@ STOREFRONT_MILESTONES = (
     "no payment: sold out",
     "a payment took of a number",
     "a payment took of the shop's stock",
+    "two variants sold from one pool",
     "a payment left open ended",
 )
 
@@ -318,35 +320,27 @@ async def cart_of_one(
     return cart.id
 
 
-async def only_variant(conn: Connection, product_id: ProductId) -> VariantId | None:
-    """None: it has several, or none, as when its latest version was not read yet."""
+async def variants_of(conn: Connection, product_id: ProductId) -> list[VariantId]:
+    """In the shop's order. None, as when its latest version was not read yet."""
     found = await all_values(
         conn,
-        "SELECT id FROM variant WHERE product_id = %(product)s ORDER BY id",
+        "SELECT id FROM variant WHERE product_id = %(product)s ORDER BY position, id",
         {"product": product_id},
         uuid.UUID,
     )
-    return VariantId(found[0]) if len(found) == 1 else None
+    return [VariantId(each) for each in found]
 
 
 async def stock_for(conn: Connection, variant_id: VariantId, left: int) -> int:
-    """The stock its shop has to have for so many to be left, beside what payments took
-    of it."""
-    taken = await one_value(
+    """What its shop has to count for so many to be left, beside what payments took of
+    the pool it draws on."""
+    pool = await one_value(
         conn,
-        """
-        SELECT coalesce(sum(t.quantity), 0)::int FROM stock_taking t
-        JOIN payment_attempt a ON a.id = t.attempt_id
-        WHERE t.variant_id = %(variant)s AND t.quantity_id IS NULL
-          AND a.state NOT IN ('declined', 'expired', 'cancelled', 'captured_again')
-          AND NOT EXISTS (
-            SELECT 1 FROM order_ o
-            JOIN order_confirmation c ON c.order_id = o.id
-            WHERE o.attempt_id = t.attempt_id AND c.decided_at IS NOT NULL)
-        """,
+        "SELECT stock_pool_id FROM variant WHERE id = %(variant)s",
         {"variant": variant_id},
-        int,
+        uuid.UUID,
     )
+    taken = await taken_of_pool(conn, StockPoolId(pool))
     return taken + left
 
 
@@ -427,7 +421,7 @@ async def _unsellable_lines(conn: Connection, session: CheckoutSession) -> int:
             AND NOT EXISTS (
               SELECT 1 FROM variant o JOIN product q ON q.id = o.product_id
               WHERE q.merchant_id = p.merchant_id AND o.merchant_sku = v.merchant_sku
-                AND o.id <> v.id AND q.state <> 'removed'
+                AND q.id <> p.id AND q.state <> 'removed'
             )
         )
         """,
@@ -465,10 +459,8 @@ async def check_out(
             case CheckoutSession():
                 assert state == StorefrontState.LIVE, started
                 assert await _unsellable_lines(conn, started) == 0, started
-                for line in started.lines if alone else ():
-                    assert line.variant_id is not None
-                    left = await left_now(conn, line.variant_id)
-                    assert left is None or left >= line.quantity, (left, line)
+                if alone:
+                    assert not await _too_few(conn, started.id), started
     address = parse_address(BUYERS_ADDRESS, frozenset({CountryCode("SG")}))
     assert not isinstance(address, dict), address
     async with transaction(conn):
@@ -486,11 +478,12 @@ async def quoted_sessions(conn: Connection) -> list[CheckoutSessionId]:
     return [CheckoutSessionId(each) for each in found]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _LineRow:
     variant_id: VariantId
     quantity: int
     there: bool
+    from_pool: StockPoolId | None  # None: of a number of its merchant's, or not there
 
 
 async def first_option(conn: Connection, session_id: CheckoutSessionId) -> str:
@@ -507,25 +500,43 @@ async def first_option(conn: Connection, session_id: CheckoutSessionId) -> str:
 
 
 async def _too_few(conn: Connection, session_id: CheckoutSessionId) -> bool:
-    """Whether a line's variant is gone, its shop left, or not enough of it is left."""
+    """Whether a line's variant is gone, its shop left, or not enough of it is left,
+    beside the other lines that draw on the same pool."""
     lines = await fetch_all(
         conn,
         """
         SELECT l.variant_id, l.quantity, EXISTS (
           SELECT 1 FROM variant v JOIN shop_connection c ON c.id = v.connection_id
           WHERE v.id = l.variant_id AND c.state <> 'uninstalled'
-        ) AS there
+        ) AS there, (
+          SELECT v.stock_pool_id FROM variant v
+          WHERE v.id = l.variant_id AND NOT EXISTS (
+            SELECT 1 FROM storefront_quantity q
+            WHERE q.connection_id = v.connection_id AND q.quantity IS NOT NULL
+              AND (q.variant_id = v.id OR q.variant_id IS NULL)
+              AND NOT EXISTS (
+                SELECT 1 FROM storefront_quantity n
+                WHERE n.connection_id = q.connection_id AND n.number > q.number
+                  AND n.variant_id IS NOT DISTINCT FROM q.variant_id
+              )
+          )
+        ) AS from_pool
         FROM checkout_session_line l WHERE l.session_id = %(session)s
         ORDER BY l.session_id, l.line_no
         """,
         {"session": session_id},
         _LineRow,
     )
+    wanted: dict[StockPoolId, int] = {}
     for line in lines:
         if not line.there:
             return True
+        quantity = line.quantity
+        if line.from_pool is not None:
+            quantity += wanted.get(line.from_pool, 0)
+            wanted[line.from_pool] = quantity
         left = await left_now(conn, line.variant_id)
-        if left is not None and left < line.quantity:
+        if left is not None and left < quantity:
             return True
     return False
 
@@ -543,6 +554,7 @@ async def pay_for(
     gives back what it took without waiting for this one."""
     async with transaction(conn):
         option = await first_option(conn, session_id)
+        too_few = await _too_few(conn, session_id)
         paid = await pay(conn, session_id, option, "card", CART_URL, BUYER, now, rng)
         state = await _state_of(conn, session_id)
         with_our_app = await one_value(
@@ -561,13 +573,14 @@ async def pay_for(
                 assert with_our_app > 0, "paid at a merchant without a shop"
                 held_back = await _took_what_is_held_back(conn, session_id)
                 assert not held_back, "sold what its merchant does not have"
+                assert not alone or not too_few, "sold more than there is"
                 return "a checkout can be paid"
             case NotPayable(reason="storefront_closed"):
                 assert state in (StorefrontState.CLOSED, StorefrontState.PREVIEW), state
                 return "no payment: the storefront closed"
             case NotPayable(reason="sold_out"):
                 if alone:
-                    assert await _too_few(conn, session_id), "refused for nothing"
+                    assert too_few, "refused for nothing"
                 return "no payment: sold out"
             case NotPayable(reason=reason):
                 assert reason in ("session_over", "quote_lapsed", "not_quoted"), reason
@@ -588,7 +601,7 @@ async def _took_what_is_held_back(
         WHERE a.session_id = %(session)s AND a.state = 'requested'
           AND t.quantity_id IS NULL
           AND EXISTS (SELECT 1 FROM stock_hold h
-                      WHERE h.variant_id = t.variant_id AND h.released_at IS NULL)
+                      WHERE h.stock_pool_id = t.stock_pool_id AND h.released_at IS NULL)
         """,
         {"session": session_id},
     )

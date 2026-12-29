@@ -42,7 +42,7 @@ from mor.merchants.records import KybState
 from mor.merchants.ship_from import set_ship_from
 from mor.merchants.store import create_merchant, set_kyb_state
 from mor.public_ids import product_public_id
-from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, shown_on
+from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, handmade, shown_on
 from tests.helpers import Wired, wire
 from tests.payments.support import words
 from tests.quote.fixtures import WAREHOUSE, quote_market
@@ -100,7 +100,7 @@ async def _add(catalog: Catalog, *variants: VariantDetails) -> Product:
             conn,
             catalog.merchant_id,
             LINEN_DRESS,
-            variants,
+            handmade(*variants),
             ACTOR,
             NOW,
             catalog.rng,
@@ -226,7 +226,7 @@ def test_a_code_is_refused_when_what_the_person_saw_changed(
         assert await _codes(catalog) == {"DRESS-S": CODE}
 
         async with await connect(catalog.url) as conn, transaction(conn):
-            await conn.execute("UPDATE variant SET stock = 1")
+            await conn.execute("UPDATE stock_pool SET quantity = 1")
         assert "The product changed since" not in await _page(catalog, product)
         async with await connect(catalog.url) as conn, transaction(conn):
             await conn.execute("UPDATE product_text SET title = 'Cotton dress'")
@@ -242,7 +242,7 @@ def test_a_sku_of_two_products_gets_no_code(
         product = await _add(catalog, SMALL, MEDIUM)
         await _add(catalog, MEDIUM)
         page = await _page(catalog, product)
-        assert "a SKU no other variant has" in words(page)
+        assert "a SKU no other product has" in words(page)
         sent = await _send(catalog, product, CODE, shown_on(page))
         assert _note(sent) == (
             "now 620449, for 1 SKU; not for DRESS-M, which another product has too"

@@ -17,7 +17,10 @@ class Size:
 
     platform_variant_id: ShopVariantId
     sku: MerchantSku | None
-    stock: int | None = 5  # None: not counted
+    pool: str | None = None  # that it shares with the product's others that name it
+    stock: int | None = (
+        5  # its pool's: the same for each that shares it; None: not counted
+    )
     price_minor: int = 890_000
     hs_code: str | None = "6204.49"
 
@@ -29,7 +32,6 @@ class Goods:
     platform_product_id: ShopProductId
     title: str = "Linen shirt"
     description: str = "<p>Woven, <b>soft</b>.</p>"
-    shared_stock: int | None = None
     active: bool = True
     sizes: tuple[Size, ...] = field(default=())
 
@@ -49,22 +51,39 @@ def goods(product: str, *skus: str) -> Goods:
     return Goods(platform_product_id=ShopProductId(product), sizes=tuple(sizes))
 
 
-def item_of(platform_variant_id: ShopVariantId) -> ShopItemId:
+def item_of(product: Goods, each: Size) -> ShopItemId:
     """What the shop counts its stock of, which is no variant's id."""
-    return ShopItemId(f"item-{platform_variant_id}")
+    if each.pool is None:
+        return ShopItemId(f"item-{each.platform_variant_id}")
+    return ShopItemId(f"pool-{product.platform_product_id}-{each.pool}")
 
 
 def with_stock(product: Goods, stock: int | None) -> Goods:
-    """Its first variant's."""
-    first = replace(product.sizes[0], stock=stock)
-    return replace(product, sizes=(first, *product.sizes[1:]))
+    """Its first variant's, and that of those that share its pool."""
+    first = product.sizes[0]
+    sizes: list[Size] = [replace(first, stock=stock)]
+    for each in product.sizes[1:]:
+        shares = each.pool is not None and each.pool == first.pool
+        sizes.append(replace(each, stock=stock) if shares else each)
+    return replace(product, sizes=tuple(sizes))
+
+
+def sharing(product: Goods, stock: int | None) -> Goods:
+    """One count for all its variants."""
+    sizes: list[Size] = []
+    for each in product.sizes:
+        sizes.append(replace(each, pool="all", stock=stock))
+    return replace(product, sizes=tuple(sizes))
 
 
 async def put(
     shops: Shops, product: Goods, push: str = "once", shop: ShopDomain = SHOP
 ) -> None:
     variants: list[dict[str, object]] = []
+    pools: dict[ShopItemId, int | None] = {}
     for each in product.sizes:
+        item = item_of(product, each)
+        assert pools.setdefault(item, each.stock) == each.stock, product
         variants.append(
             {
                 "variant": each.platform_variant_id,
@@ -73,8 +92,7 @@ async def put(
                 "price_minor": each.price_minor,
                 "currency": "VND",
                 "weight_g": 210,
-                "item": item_of(each.platform_variant_id),
-                "stock": each.stock,
+                "item": item,
                 "origin_country": "VN",
                 "hs_code": each.hs_code,
             }
@@ -88,9 +106,9 @@ async def put(
             "description": product.description,
             "product_type": "Shirts",
             "active": product.active,
-            "shared_stock": product.shared_stock,
             "option_names": ["Size"],
             "image_urls": ["https://shop.example/1.jpg", "http://shop.example/2.jpg"],
+            "pools": [{"item": item, "stock": stock} for item, stock in pools.items()],
             "variants": variants,
             "push": push,
         },
@@ -114,6 +132,7 @@ async def set_stock(
     push: str = "once",
     shop: ShopDomain = SHOP,
 ) -> None:
+    """Of the pool the variant draws on."""
     await at_the_platform(
         shops,
         f"{shops.app.base_url}/{shop}/stock",
@@ -129,7 +148,6 @@ class OnSale:
     """A variant with its product, or a product without any: what a buyer is shown."""
 
     platform_product_id: ShopProductId
-    shared_stock: int | None
     active: bool
     title: str
     description: str
@@ -150,19 +168,21 @@ async def in_the_shop(conn: Connection, shop: ShopDomain) -> list[OnSale]:
     found = await fetch_all(
         conn,
         """
-        SELECT p.product AS platform_product_id, p.active, p.shared_stock, p.title,
-               p.description,
+        SELECT p.product AS platform_product_id, p.active, p.title, p.description,
                p.option_names, v.variant AS platform_variant_id,
                v.item AS platform_item_id, v.position,
                v.option_values, v.sku, v.price_minor, v.currency::text AS currency,
-               v.weight_g, v.stock, v.origin_country
+               v.weight_g, s.stock, v.origin_country
         FROM fake_vendor.shop_fake_product p
         LEFT JOIN fake_vendor.shop_fake_variant v
           ON v.flavour = p.flavour AND v.app = p.app AND v.shop = p.shop
           AND v.product = p.product
+        LEFT JOIN fake_vendor.shop_fake_pool s
+          ON s.flavour = v.flavour AND s.app = v.app AND s.shop = v.shop
+          AND s.item = v.item
         WHERE p.shop = %(shop)s
         ORDER BY p.flavour, p.app, p.shop, p.product, v.variant, v.flavour, v.app,
-                 v.shop
+                 v.shop, s.flavour, s.app, s.shop, s.item
         """,
         {"shop": shop},
         OnSale,
@@ -174,20 +194,21 @@ async def as_we_hold(conn: Connection, shop: ShopDomain) -> list[OnSale]:
     return await fetch_all(
         conn,
         """
-        SELECT s.platform_product_id, p.state = 'active' AS active, p.shared_stock,
-               t.title,
+        SELECT s.platform_product_id, p.state = 'active' AS active, t.title,
                t.description, p.option_names, v.platform_variant_id,
-               v.platform_item_id, v.position,
+               k.platform_item_id, v.position,
                v.option_values, v.merchant_sku AS sku, v.price_minor,
-               v.currency::text AS currency, v.weight_g, v.stock, v.origin_country
+               v.currency::text AS currency, v.weight_g, k.quantity AS stock,
+               v.origin_country
         FROM shop_connection c
         JOIN shop_product s ON s.connection_id = c.id
         JOIN product p ON p.id = s.id
         JOIN product_text t ON t.product_id = p.id
         LEFT JOIN variant v ON v.product_id = p.id
+        LEFT JOIN stock_pool k ON k.id = v.stock_pool_id
         WHERE c.shop_domain = %(shop)s AND p.state <> 'removed'
         ORDER BY s.platform_product_id, v.platform_variant_id, c.id, s.id, t.language,
-                 t.product_id, v.id
+                 t.product_id, v.id, k.id
         """,
         {"shop": shop},
         OnSale,

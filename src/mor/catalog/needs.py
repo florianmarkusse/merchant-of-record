@@ -62,7 +62,7 @@ class SellerFacts:
     shops: Mapping[ShopConnectionId, ShopPrices]  # how each one's prices are read
     left: Set[ShopConnectionId]  # the shops that removed our app
     supplies: Mapping[VariantId, Supply]  # what there is of each for our buyers
-    shared: Set[MerchantSku]  # on more than one variant (`skus_given_twice`)
+    shared: Set[MerchantSku]  # on more than one product (`skus_given_twice`)
 
 
 @dataclass(frozen=True)
@@ -137,9 +137,10 @@ class Carrier:
 def skus_given_twice(
     products: list[Product],
 ) -> dict[MerchantSku, tuple[Carrier, ...]]:
-    """Each SKU that more than one of the merchant's variants carries, in order, with
-    all of them, its inactive products' included: which one a code or an order means is
-    not known. Only the merchant can mend it, in its shop."""
+    """Each SKU that more than one of the merchant's products carries, in order, with
+    all their variants that do, its inactive products' included: which product a code
+    means is not known. Only the merchant can mend it, in its shop. Within one it does
+    no harm: the code is the product's, and an order names the options chosen."""
     carriers: dict[MerchantSku, list[Carrier]] = {}
     for product in products:
         for variant in product.variants:
@@ -148,7 +149,8 @@ def skus_given_twice(
                 carriers.setdefault(sku, []).append(Carrier(product, variant))
     twice: dict[MerchantSku, tuple[Carrier, ...]] = {}
     for sku in sorted(carriers):
-        if len(carriers[sku]) > 1:
+        products_of_it = {carrier.product.id for carrier in carriers[sku]}
+        if len(products_of_it) > 1:
             twice[sku] = tuple(carriers[sku])
     return twice
 
