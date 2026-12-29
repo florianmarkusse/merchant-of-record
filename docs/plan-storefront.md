@@ -27,8 +27,18 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 9**, Haravan, which starts with reading its docs. Whether trying it needs an
+**Next: step 9**, a custom app in a merchant's own Shopify store, which starts with reading
+Shopify's docs on token exchange. It depends on nothing else in this plan: `shop_app` holds
+several apps already, each with its `token_mode`, and only `signed_key` is built for Shopify,
+which opens no store outside our organization before public distribution. The app
+`bordertabby-dev` keeps `signed_key`. Trying the new mode needs a second app with custom
+distribution, and a store outside the Partner organization BorderTabby to show that it works
+there: the owner makes both, as an app's distribution cannot be changed later. That does not
+block building it against the fake. Haravan (step 10) comes after; whether trying it needs an
 account there, which the owner makes, is to be found out first.
+
+Waiting on the owner, blocking no step: sending Shopify the questions in
+`research/shopify-merchant-of-record.md` §4 and §8.
 
 Our example storefront is at `http://example.localhost:8741` once seeded. The Sandbox
 Shop's goes live from our app in its fake shop's admin (Storefront, Go live), as
@@ -50,7 +60,7 @@ opened again and deployed (`design-test-setup.md` §2; ask the owner first). The
 CLI is logged in with a passkey. Not tried there: a price abroad, a product with more than
 25 variants, and Shopify's own `shop/redact`, which comes 48 hours after an uninstall.
 The app is not published for now (S §12): the first merchants each get a custom app, after
-step 10. The listing's draft is `shopify-listing.md`; submitting it and choosing an app's
+step 9. The listing's draft is `shopify-listing.md`; submitting it and choosing an app's
 distribution, which cannot be changed later, are the owner's.
 
 Trying it in the sandbox needs `SECRET_KEYS` from `.env.sandbox`, a file the owner makes
@@ -303,23 +313,24 @@ fail on a planted bug.
 
 Done.
 
-### 9. Haravan
+### 9. A custom app in a merchant's own Shopify store
+
+Tier: heavy — a new way to get tokens, under the locks of the others.
+
+S §9 (how we get a token) and §12 (not published): read Shopify's docs on token exchange
+first: how long its tokens last, whether they renew, and what an uninstall does to them. Then
+the mode for it, in `mor.shops.shopify` and the fake `mor.dev_vendors.shop`, or
+`refresh_token` if that fits, joined to the fuzzers of connecting and the concurrent run; and
+how staff set up a merchant's app (`python -m mor.shops`), the addresses we call from
+included.
+
+### 10. Haravan
 
 Tier: heavy — its docs left open how an app is installed and how it exposes products,
 inventory and webhooks.
 
 S §2: read its docs first and update S §12, then the read-only module. Whatever it
 cannot do becomes a capability value the fake offers too.
-
-### 10. A custom app in a merchant's own Shopify store
-
-Tier: heavy — a new way to get tokens, under the locks of the others.
-
-S §9 (how we get a token) and §12 (not published): read Shopify's docs on token exchange
-first: how long its tokens last, whether they renew, and what an uninstall does to them. Then
-the mode for it, in the module and the fake, or `refresh_token` if that fits; its fuzzers; and
-how staff set up a merchant's app (`python -m mor.shops`), the addresses we call from
-included. Only the pilot's Shopify merchants need it, so the owner may put it before step 9.
 
 Then the design describes what exists, `README.md` moves the slice to Built, and this plan
 goes.

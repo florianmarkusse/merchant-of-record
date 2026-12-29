@@ -749,7 +749,7 @@ is for a pilot, not a way around the review.
 - The API Terms are read as holding for a custom app too, 2.3.18 and 2.3.24 included.
 - **Our way to get a token does not work there yet**: `signed_key` opens only our own
   organization's stores until the app has public distribution (§9). Shopify's docs name token
-  exchange for an embedded app (`plan-storefront.md`, step 10).
+  exchange for an embedded app (`plan-storefront.md`, step 9).
 - A new custom app outside our organization needs a list of the addresses we call from.
 - **We publish** once there are real sales, and Shopify has answered whether the model is
   allowed (`research/shopify-merchant-of-record.md` §8). If it says no, merchants upload their
