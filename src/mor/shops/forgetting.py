@@ -94,7 +94,8 @@ async def forget_shop(
         await conn.execute(
             """
             UPDATE shop_connection
-            SET forgotten_at = %(now)s, brand_logo_url = NULL, brand_color = NULL
+            SET forgotten_at = %(now)s, brand_logo_url = NULL, brand_color = NULL,
+                media_origin = NULL
             WHERE id = %(id)s
             """,
             {"now": now, "id": standing.id},

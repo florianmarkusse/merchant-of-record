@@ -79,6 +79,7 @@ from mor.orders.confirmations import TIME_TO_CONFIRM
 from mor.payments.attempts import TIME_TO_PAY
 from mor.shops.comparing import RunStarted, ask_for_run, next_night
 from mor.shops.port import ShopBrand
+from mor.shops.records import SyncMode, TokenMode
 from mor.storefront.approving import Naming
 from tests.budget import Profile, examples
 from tests.flow import reach
@@ -221,6 +222,7 @@ from tests.shops.catalog import (
 from tests.shops.support import (
     Shops,
     ask_redaction,
+    connect_static,
     fault,
     install,
     link,
@@ -430,6 +432,7 @@ class CatalogFlow(RuleBasedStateMachine):
         self.entered: set[MerchantId] = set()  # who has what it entered in our app
         self.seen = nothing_seen()  # `check_confirmations`
         self.moment = BEGINNING  # `check_no_refund_started_beside_a_dispute`
+        self.static_tokens: dict[ShopDomain, str] = {}
         self.met: set[str] = set()
 
     def run[T](self, step: Coroutine[object, object, T]) -> T:
@@ -1308,7 +1311,11 @@ class CatalogFlow(RuleBasedStateMachine):
                 self.met.add("an answer went with its shop")
                 self.answered.remove(connection_id)
         for shop, model in self.shops.items():
-            if model.untold or not await is_told_and_read(self.worker, shop):
+            if (
+                self.world.app.sync_mode == SyncMode.POLLING
+                or model.untold
+                or not await is_told_and_read(self.worker, shop)
+            ):
                 continue
             await check_same_as_the_shop(self.worker, shop)
             self.met.add("told and read, so the same")
@@ -1316,7 +1323,9 @@ class CatalogFlow(RuleBasedStateMachine):
     # --- helpers ---------------------------------------------------------
 
     async def _install(self, shop: ShopDomain) -> None:
-        await install(self.world, shop)
+        token = await install(self.world, shop)
+        if token is not None:
+            self.static_tokens[shop] = token
         self.shops[shop].installed = True
 
     async def _uninstall(self, shop: ShopDomain, push: Push) -> None:
@@ -1324,10 +1333,16 @@ class CatalogFlow(RuleBasedStateMachine):
         await uninstall(self.world, push, shop)
 
     async def _redact(self, shop: ShopDomain) -> None:
+        if self.world.app.sync_mode == SyncMode.POLLING:
+            return
         await ask_redaction(self.world, "once", shop)
         await note_redaction(self.worker, self.install_asked, shop)
 
     async def _open(self, shop: ShopDomain) -> None:
+        if self.world.app.token_mode == TokenMode.STATIC_CREDENTIAL:
+            status = await connect_static(self.world, shop, self.static_tokens[shop])
+            assert status in (200, 503), status
+            return
         token = await session_token(self.world, shop)
         answer = await open_with(self.world, token)
         assert answer.status_code in (200, 503), answer.text

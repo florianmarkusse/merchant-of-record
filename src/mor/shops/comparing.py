@@ -62,8 +62,8 @@ from mor.sealed import SecretKeys
 from mor.shops import registry
 from mor.shops.apps import read_app
 from mor.shops.port import AccessRefused, CatalogPage, PageResult, RateLimited
-from mor.shops.records import CatalogRunState, ConnectionState, ShopApp
-from mor.shops.store import lock_connection, lock_state
+from mor.shops.records import CatalogRunState, ConnectionState, ShopApp, SyncMode
+from mor.shops.store import lock_connection, lock_state, record_media_origin
 from mor.shops.syncing import (
     digest_of,
     doubt_product,
@@ -77,11 +77,21 @@ COMPARER = Actor(ActorKind.SYSTEM, ActorId("catalog_page_read"))
 STARTER = Actor(ActorKind.SYSTEM, ActorId("catalog_run_start"))
 # One in the morning in Hanoi and Bangkok, two in Singapore and Manila.
 NIGHT = time(18, 0, tzinfo=UTC)
+# Webhook-less platforms (Magento, …) poll hourly so stock stays fresh.
+POLL_INTERVAL = timedelta(hours=1)
 
 
 def next_night(now: datetime) -> datetime:
     night = datetime.combine(now.date(), NIGHT)
     return night if night > now else night + timedelta(days=1)
+
+
+def next_run_at(sync_mode: SyncMode, now: datetime) -> datetime:
+    match sync_mode:
+        case SyncMode.WEBHOOKS:
+            return next_night(now)
+        case SyncMode.POLLING:
+            return now + POLL_INTERVAL
 
 
 # --- starting one --------------------------------------------------------------------
@@ -262,6 +272,8 @@ class PageCall:
     access_number: int
     token: str = field(repr=False)
     page: str | None
+    now: datetime
+    rng: random.Random
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -332,6 +344,8 @@ async def prepare_page(
         access_number=connection.access_number,
         token=connection.access.token,
         page=run.next_page,
+        now=now,
+        rng=rng,
     )
 
 
@@ -339,7 +353,14 @@ async def ask_page(
     http: httpx2.AsyncClient, environment: Environment, call: PageCall
 ) -> PageResult:
     return await registry.read_page(
-        http, environment, call.app, call.shop_domain, call.token, call.page
+        http,
+        environment,
+        call.app,
+        call.shop_domain,
+        call.token,
+        call.page,
+        call.now,
+        call.rng,
     )
 
 
@@ -427,6 +448,7 @@ async def complete_page(
         await _end(conn, run, CatalogRunState.STOPPED, now)
         return Done(Applied())
     await record_tax_setting(conn, call.connection_id, result.prices_include_tax)
+    await record_media_origin(conn, call.connection_id, result.media_origin)
     differing = 0
     # In the order of their ids, as another run's page locks them too.
     for listed in sorted(result.products, key=lambda each: each.platform_product_id):
@@ -468,6 +490,6 @@ async def complete_page(
         COMPARER,
         now,
         rng,
-        deliver_at=next_night(now),
+        deliver_at=next_run_at(call.app.sync_mode, now),
     )
     return Done(Applied())

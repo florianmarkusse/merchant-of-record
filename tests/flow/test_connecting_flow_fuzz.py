@@ -46,7 +46,7 @@ from postgresql_kit.connection import transaction
 from postgresql_kit.rows import maybe_value, one_value
 
 from mor.db.connect import Connection, connect
-from mor.dev_vendors.shop import FLAVOURS, Flavour
+from mor.dev_vendors.shop import Flavour
 from mor.ids import MerchantId, ShopDomain
 from mor.messaging.delivery import Candidate
 from mor.messaging.routing import ConsumerName
@@ -102,6 +102,7 @@ from tests.helpers import (
 )
 from tests.run_clock import RUN_START, check_moments
 from tests.shops.support import (
+    EMBEDDED_FLAVOURS,
     Shops,
     ask_redaction,
     fault,
@@ -265,7 +266,7 @@ class ConnectingFlow(RuleBasedStateMachine):
 
     @initialize(
         rng=run_rngs(),
-        flavour=strategies.sampled_from(FLAVOURS),
+        flavour=strategies.sampled_from(EMBEDDED_FLAVOURS),
         first=strategies.sampled_from(STARTS),
         second=strategies.sampled_from(STARTS),
         linked=strategies.booleans(),
@@ -553,6 +554,8 @@ class ConnectingFlow(RuleBasedStateMachine):
                 if connection.access is None:
                     return False
                 return await refresh_is_good(self.worker, connection)
+            case "static":
+                raise AssertionError(self.flavour)
 
     async def _check_told(self) -> None:
         """With nothing left to handle, who told us that it removed our app is
@@ -881,6 +884,7 @@ class ConnectingFlow(RuleBasedStateMachine):
             assert connection is not None
             assert connection.state == CONNECTED, connection
             assert connection.access is not None
+            assert connection.access.ends_at is not None
             assert connection.access.ends_at > self.clock[0], connection
             assert await token_works(self.world, connection)
         await check_moments(self.worker, RUN_START, self.clock[0])

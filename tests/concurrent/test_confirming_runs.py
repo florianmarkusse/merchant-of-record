@@ -27,7 +27,6 @@ from datetime import timedelta
 from fuzz_check import parallel_run, postgresql_scheduler
 
 from mor.db.connect import Connection, connect
-from mor.dev_vendors.shop import FLAVOURS
 from mor.ids import (
     CheckoutSessionId,
     HsCode,
@@ -104,6 +103,7 @@ from tests.helpers import TEST_URL
 from tests.run_clock import RUN_START, check_moments
 from tests.shops.catalog import goods, put, set_stock, with_stock
 from tests.shops.support import (
+    EMBEDDED_FLAVOURS,
     SHOP,
     Shops,
     install,
@@ -423,7 +423,7 @@ async def _one_run(seed: int) -> parallel_run.Ended:
         state = _World(
             run=run,
             shops=await register_app(
-                TEST_URL, rng.choice(FLAVOURS), wired, run.clock, stream(run)
+                TEST_URL, rng.choice(EMBEDDED_FLAVOURS), wired, run.clock, stream(run)
             ),
             rng=rng,
             orders=[],

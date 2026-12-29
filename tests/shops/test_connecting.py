@@ -12,7 +12,7 @@ from messaging_kit.postgresql_sql import lock_name
 from postgresql_kit.rows import one_value
 
 from mor.db.connect import connect
-from mor.dev_vendors.shop import FLAVOURS, Flavour
+from mor.dev_vendors.shop import Flavour
 from mor.ids import ShopConnectionId, new_uuid7
 from mor.messaging.delivery import Candidate
 from mor.messaging.facts import AggregateType
@@ -37,6 +37,7 @@ from tests.races import (
     work_until_idle,
 )
 from tests.shops.support import (
+    EMBEDDED_FLAVOURS,
     NOW,
     SHOP,
     SHOP_NAME,
@@ -69,7 +70,7 @@ UNTIL_DUE = timedelta(minutes=50)
 # Longer than the first few waits of a delivery tried again.
 RETRY = timedelta(minutes=1)
 
-every_flavour = pytest.mark.parametrize("flavour", FLAVOURS)
+every_flavour = pytest.mark.parametrize("flavour", EMBEDDED_FLAVOURS)
 
 
 @every_flavour
@@ -103,6 +104,7 @@ def test_tokens_and_keys_are_stored_encrypted(
         await open_app(shops)
         connection = await the_connection(shops)
         assert connection.access is not None
+        assert shops.app.client_secret is not None
         plain = [connection.access.token, shops.app.client_secret]
         if connection.access.refresh_token is not None:
             plain.append(connection.access.refresh_token)

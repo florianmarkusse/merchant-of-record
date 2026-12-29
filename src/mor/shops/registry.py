@@ -9,7 +9,7 @@ import httpx2
 from mor.config import Environment
 from mor.ids import ShopDomain, ShopProductId, ShopTopic
 from mor.provider_accounts import require_allowed
-from mor.shops import dev_client, shopify
+from mor.shops import dev_client, magento, shopify
 from mor.shops.port import (
     AccessRequest,
     AccessResult,
@@ -33,6 +33,8 @@ async def ask_access(
     app: ShopApp,
     shop_domain: ShopDomain,
     request: AccessRequest,
+    now: datetime,
+    rng: random.Random,
 ) -> AccessResult:
     require_allowed(environment, app.kind, f"shop app {app.name}")
     match app.platform:
@@ -40,6 +42,8 @@ async def ask_access(
             return await dev_client.ask_access(http, app, shop_domain, request)
         case ShopPlatform.SHOPIFY:
             return await shopify.ask_access(http, app, shop_domain, request)
+        case ShopPlatform.MAGENTO:
+            return await magento.ask_access(http, app, shop_domain, request, now, rng)
 
 
 async def read_shop(
@@ -48,6 +52,8 @@ async def read_shop(
     app: ShopApp,
     shop_domain: ShopDomain,
     access_token: str,
+    now: datetime,
+    rng: random.Random,
 ) -> ProfileResult:
     require_allowed(environment, app.kind, f"shop app {app.name}")
     match app.platform:
@@ -55,6 +61,10 @@ async def read_shop(
             return await dev_client.read_shop(http, app, shop_domain, access_token)
         case ShopPlatform.SHOPIFY:
             return await shopify.read_shop(http, app, shop_domain, access_token)
+        case ShopPlatform.MAGENTO:
+            return await magento.read_shop(
+                http, app, shop_domain, access_token, now, rng
+            )
 
 
 async def read_brand(
@@ -63,6 +73,8 @@ async def read_brand(
     app: ShopApp,
     shop_domain: ShopDomain,
     access_token: str,
+    now: datetime,
+    rng: random.Random,
 ) -> BrandResult:
     require_allowed(environment, app.kind, f"shop app {app.name}")
     match app.platform:
@@ -70,6 +82,10 @@ async def read_brand(
             return await dev_client.read_brand(http, app, shop_domain, access_token)
         case ShopPlatform.SHOPIFY:
             return await shopify.read_brand(http, app, shop_domain, access_token)
+        case ShopPlatform.MAGENTO:
+            return await magento.read_brand(
+                http, app, shop_domain, access_token, now, rng
+            )
 
 
 async def read_product(
@@ -79,6 +95,8 @@ async def read_product(
     shop_domain: ShopDomain,
     access_token: str,
     platform_product_id: ShopProductId,
+    now: datetime,
+    rng: random.Random,
 ) -> ProductResult:
     require_allowed(environment, app.kind, f"shop app {app.name}")
     match app.platform:
@@ -90,6 +108,10 @@ async def read_product(
             return await shopify.read_product(
                 http, app, shop_domain, access_token, platform_product_id
             )
+        case ShopPlatform.MAGENTO:
+            return await magento.read_product(
+                http, app, shop_domain, access_token, platform_product_id, now, rng
+            )
 
 
 async def read_page(
@@ -99,6 +121,8 @@ async def read_page(
     shop_domain: ShopDomain,
     access_token: str,
     page: str | None,
+    now: datetime,
+    rng: random.Random,
 ) -> PageResult:
     """A page of the shop's products; the first one for None."""
     require_allowed(environment, app.kind, f"shop app {app.name}")
@@ -109,6 +133,10 @@ async def read_page(
             )
         case ShopPlatform.SHOPIFY:
             return await shopify.read_page(http, app, shop_domain, access_token, page)
+        case ShopPlatform.MAGENTO:
+            return await magento.read_page(
+                http, app, shop_domain, access_token, page, now, rng
+            )
 
 
 def image_origins() -> tuple[str, ...]:
@@ -128,6 +156,8 @@ def read_session(
             return dev_client.read_session(app, session_token, now)
         case ShopPlatform.SHOPIFY:
             return shopify.read_session(app, session_token, now)
+        case ShopPlatform.MAGENTO:
+            return magento.read_session(app, session_token, now)
 
 
 def admin_frame(app: ShopApp, shop: str) -> AdminFrame | None:
@@ -138,6 +168,8 @@ def admin_frame(app: ShopApp, shop: str) -> AdminFrame | None:
             return dev_client.admin_frame(app, shop)
         case ShopPlatform.SHOPIFY:
             return shopify.admin_frame(shop)
+        case ShopPlatform.MAGENTO:
+            return magento.admin_frame(shop)
 
 
 def retry_header(app: ShopApp) -> RetryHeader:
@@ -146,6 +178,8 @@ def retry_header(app: ShopApp) -> RetryHeader:
             return dev_client.RETRY
         case ShopPlatform.SHOPIFY:
             return shopify.RETRY
+        case ShopPlatform.MAGENTO:
+            return magento.RETRY
 
 
 def product_address(
@@ -157,6 +191,8 @@ def product_address(
             return dev_client.product_address(app, shop_domain, platform_product_id)
         case ShopPlatform.SHOPIFY:
             return shopify.product_address(platform_product_id)
+        case ShopPlatform.MAGENTO:
+            return magento.product_address(shop_domain, platform_product_id)
 
 
 def sign_request(
@@ -167,6 +203,8 @@ def sign_request(
             return dev_client.sign_request(app, shop_domain, now, rng)
         case ShopPlatform.SHOPIFY:
             return shopify.sign_request(app, shop_domain, now, rng)
+        case ShopPlatform.MAGENTO:
+            raise AssertionError(app.platform)
 
 
 def webhook_headers(app: ShopApp) -> WebhookHeaders:
@@ -175,6 +213,8 @@ def webhook_headers(app: ShopApp) -> WebhookHeaders:
             return dev_client.HEADERS
         case ShopPlatform.SHOPIFY:
             return shopify.HEADERS
+        case ShopPlatform.MAGENTO:
+            return magento.HEADERS
 
 
 def verify_webhook(app: ShopApp, body: bytes, signature: str | None) -> bool:
@@ -183,6 +223,8 @@ def verify_webhook(app: ShopApp, body: bytes, signature: str | None) -> bool:
             return dev_client.verify_webhook(app, body, signature)
         case ShopPlatform.SHOPIFY:
             return shopify.verify_webhook(app, body, signature)
+        case ShopPlatform.MAGENTO:
+            return magento.verify_webhook(app, body, signature)
 
 
 def is_about_customers(app: ShopApp, topic: ShopTopic) -> bool:
@@ -192,6 +234,8 @@ def is_about_customers(app: ShopApp, topic: ShopTopic) -> bool:
             return topic in dev_client.CUSTOMER_TOPICS
         case ShopPlatform.SHOPIFY:
             return topic in shopify.CUSTOMER_TOPICS
+        case ShopPlatform.MAGENTO:
+            return False
 
 
 def read_notice(
@@ -203,3 +247,5 @@ def read_notice(
             return dev_client.read_notice(topic, body)
         case ShopPlatform.SHOPIFY:
             return shopify.read_notice(topic, body)
+        case ShopPlatform.MAGENTO:
+            return magento.read_notice(topic, body)

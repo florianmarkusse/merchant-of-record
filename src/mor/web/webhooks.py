@@ -38,6 +38,7 @@ from mor.rails.port import RailStatusMode
 from mor.sealed import SecretKeys
 from mor.shops.apps import find_app
 from mor.shops.port import parse_shop_domain
+from mor.shops.records import SyncMode
 from mor.web.shop_session import parse_app_id
 
 
@@ -159,7 +160,7 @@ async def shop_webhook(
         transaction(conn),
     ):
         app = await find_app(conn, secret_keys, app_id)
-        if app is None:
+        if app is None or app.sync_mode == SyncMode.POLLING:
             return Response(status_code=404)
         names = mor.shops.registry.webhook_headers(app)
         signature = request.headers.get(names.signature_header)

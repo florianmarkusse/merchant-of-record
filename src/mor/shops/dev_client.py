@@ -66,13 +66,15 @@ from mor.shops.port import (
     ShopProfile,
     ShopVariant,
     SignedRequest,
+    StaticProbeRequest,
     StockChanged,
     UndecodableNotice,
     Uninstalled,
     WebhookHeaders,
+    parse_media_origin,
     parse_shop_domain,
 )
-from mor.shops.records import OpenedShop, ShopApp
+from mor.shops.records import OpenedShop, ShopApp, TokenMode
 from mor.vendor_calls import answer_to
 from mor.vendor_failures import CallFailure, UndecodableBody
 from mor.vendor_inbox import hmac_sha256_signed
@@ -100,6 +102,8 @@ def _shop_url(app: ShopApp, shop_domain: ShopDomain) -> str:
 def read_session(
     app: ShopApp, session_token: str, now: datetime
 ) -> OpenedShop | SessionRefused:
+    if app.client_id is None or app.client_secret is None:
+        return SessionRefused("static_credential has no sessions")
     checks = jwt.JWTClaimsRegistry(
         now=int(now.timestamp()),
         aud={"essential": True, "value": str(app.client_id)},
@@ -123,6 +127,8 @@ def read_session(
 
 
 def admin_frame(app: ShopApp, shop: str) -> AdminFrame | None:
+    if app.token_mode == TokenMode.STATIC_CREDENTIAL:
+        return None
     if parse_shop_domain(shop) is None:
         return None
     platform = urlsplit(app.base_url)
@@ -164,6 +170,7 @@ def sign_request(
 
 
 def _form(app: ShopApp, request: AccessRequest) -> dict[str, str]:
+    assert app.client_id is not None and app.client_secret is not None, app.name
     match request:
         case SignedRequest(assertion=assertion):
             return {
@@ -185,6 +192,8 @@ def _form(app: ShopApp, request: AccessRequest) -> dict[str, str]:
                 "client_secret": app.client_secret,
                 "subject_token": session_token,
             }
+        case StaticProbeRequest():
+            raise AssertionError(request)
 
 
 async def _answer(
@@ -226,6 +235,11 @@ async def ask_access(
     shop_domain: ShopDomain,
     request: AccessRequest,
 ) -> AccessResult:
+    if isinstance(request, StaticProbeRequest):
+        profile = await read_shop(http, app, shop_domain, request.token)
+        if isinstance(profile, ShopProfile):
+            return AccessGranted(token=request.token, lasts=None, refresh_token=None)
+        return profile
     url = f"{_shop_url(app, shop_domain)}/token"
     response = await _answer(http, app, "POST", url, _form(app, request), {})
     if not isinstance(response, httpx2.Response):
@@ -285,7 +299,14 @@ async def read_shop(
     include_tax = answer.get("taxes_included")
     if not isinstance(include_tax, bool):
         return UndecodableBody(f"taxes_included {include_tax!r}")
-    return ShopProfile(name, CountryCode(country), include_tax)
+    media_raw = answer.get("media_origin")
+    media_origin = parse_media_origin(media_raw) if isinstance(media_raw, str) else None
+    return ShopProfile(
+        name=name,
+        country=CountryCode(country),
+        prices_include_tax=include_tax,
+        media_origin=media_origin,
+    )
 
 
 async def read_brand(
@@ -311,6 +332,8 @@ async def read_brand(
 
 
 def verify_webhook(app: ShopApp, body: bytes, signature: str | None) -> bool:
+    if app.client_secret is None:
+        return False
     return hmac_sha256_signed(app.client_secret, body, signature)
 
 
@@ -468,7 +491,14 @@ async def read_page(
         if isinstance(product, UndecodableBody):
             product = None
         products.append(ListedProduct(ShopProductId(platform_product_id), product))
-    return CatalogPage(tuple(products), following, include_tax)
+    media_raw = answer.get("media_origin")
+    media_origin = parse_media_origin(media_raw) if isinstance(media_raw, str) else None
+    return CatalogPage(
+        products=tuple(products),
+        next_page=following,
+        prices_include_tax=include_tax,
+        media_origin=media_origin,
+    )
 
 
 def read_notice(topic: ShopTopic, body: bytes | None) -> ShopNotice:

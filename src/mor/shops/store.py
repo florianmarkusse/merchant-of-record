@@ -16,7 +16,14 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from postgresql_kit.rows import fetch_all, has_row, maybe_value, one_row, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    has_row,
+    maybe_value,
+    one_row,
+    one_value,
+)
 from psycopg.rows import class_row
 
 from mor.audit import Actor
@@ -204,11 +211,7 @@ async def lock_connection(
         _ConnectionRow,
     )
     access: ShopAccess | None = None
-    if (
-        row.access_token is not None
-        and row.access_ends_at is not None
-        and row.sealed_with is not None
-    ):
+    if row.access_token is not None and row.sealed_with is not None:
         refresh_token: str | None = None
         if row.refresh_token is not None:
             refresh_token = unseal(
@@ -326,6 +329,8 @@ async def connect_shop(
     actor: Actor,
     now: datetime,
     rng: random.Random,
+    *,
+    media_origin: str | None = None,
 ) -> ShopConnectionId:
     """A shop's first connection, under its `opening_lock` and our app's row lock. The
     token answers every redaction: the caller saw that none came since it was asked
@@ -333,16 +338,17 @@ async def connect_shop(
     comparison, which starts at once, then says."""
     connection_id = ShopConnectionId(new_uuid7(now, rng))
     sealed = _sealed(secret_keys, connection_id, granted, rng)
+    ends_at = None if granted.lasts is None else now + granted.lasts
     await conn.execute(
         """
         INSERT INTO shop_connection
           (id, app_id, merchant_id, shop_domain, state, access_number, access_token,
            access_ends_at, refresh_token, sealed_with, connected_at,
-           prices_include_tax, tax_setting_number)
+           prices_include_tax, tax_setting_number, media_origin)
         VALUES
           (%(id)s, %(app)s, %(merchant)s, %(shop)s, %(state)s, 1, %(access_token)s,
            %(ends_at)s, %(refresh_token)s, %(sealed_with)s, %(now)s, %(include_tax)s,
-           %(setting_number)s)
+           %(setting_number)s, %(media_origin)s)
         """,
         {
             "id": connection_id,
@@ -351,12 +357,13 @@ async def connect_shop(
             "shop": shop_domain,
             "state": ConnectionState.CONNECTED,
             "access_token": sealed.access_token,
-            "ends_at": now + granted.lasts,
+            "ends_at": ends_at,
             "refresh_token": sealed.refresh_token,
             "sealed_with": secret_keys.current.number,
             "now": now,
             "include_tax": prices_include_tax,
             "setting_number": 0 if prices_include_tax is None else 1,
+            "media_origin": media_origin,
         },
     )
     await _record_change(conn, connection_id, ConnectionState.CONNECTED, actor, now)
@@ -364,7 +371,8 @@ async def connect_shop(
         conn, ShopConnectedV1(shop_connection_id=connection_id), actor, now, rng
     )
     await end_redactions(conn, app_id, shop_domain, RedactionEnd.STILL_INSTALLED, now)
-    await _schedule_renewal(conn, connection_id, 1, granted.lasts, actor, now, rng)
+    if granted.lasts is not None:
+        await _schedule_renewal(conn, connection_id, 1, granted.lasts, actor, now, rng)
     await shop_came(conn, merchant_id, shop_domain, actor, now, rng)
     return connection_id
 
@@ -388,6 +396,7 @@ async def store_access(
     have been used up."""
     number = connection.access_number + 1
     sealed = _sealed(secret_keys, connection.id, granted, rng)
+    ends_at = None if granted.lasts is None else now + granted.lasts
     await conn.execute(
         """
         UPDATE shop_connection
@@ -403,7 +412,7 @@ async def store_access(
             "state": ConnectionState.CONNECTED,
             "number": number,
             "access_token": sealed.access_token,
-            "ends_at": now + granted.lasts,
+            "ends_at": ends_at,
             "refresh_token": sealed.refresh_token,
             "sealed_with": secret_keys.current.number,
             "now": now,
@@ -431,7 +440,42 @@ async def store_access(
     if not await redacted_since(conn, app_id, shop_domain, redactions):
         ended = RedactionEnd.STILL_INSTALLED
         await end_redactions(conn, app_id, shop_domain, ended, now)
-    await _schedule_renewal(conn, connection.id, number, granted.lasts, actor, now, rng)
+    if granted.lasts is not None:
+        await _schedule_renewal(
+            conn, connection.id, number, granted.lasts, actor, now, rng
+        )
+
+
+async def record_media_origin(
+    conn: Connection, connection_id: ShopConnectionId, media_origin: str | None
+) -> None:
+    """Under the connection's row lock: keep the self-hosted shop's image origin."""
+    await conn.execute(
+        """
+        UPDATE shop_connection SET media_origin = %(origin)s
+        WHERE id = %(connection)s AND media_origin IS DISTINCT FROM %(origin)s
+        """,
+        {"origin": media_origin, "connection": connection_id},
+    )
+
+
+async def media_origins_of(
+    conn: Connection, merchant_id: MerchantId
+) -> tuple[str, ...]:
+    """The image origins of a merchant's connected self-hosted shops, for storefront
+    CSP `img-src`."""
+    origins = await all_values(
+        conn,
+        """
+        SELECT DISTINCT media_origin FROM shop_connection
+        WHERE merchant_id = %(merchant)s AND state = 'connected'
+          AND media_origin IS NOT NULL
+        ORDER BY media_origin
+        """,
+        {"merchant": merchant_id},
+        str,
+    )
+    return tuple(origins)
 
 
 async def end_access(

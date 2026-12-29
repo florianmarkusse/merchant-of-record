@@ -48,6 +48,8 @@ class BrandCall:
     shop_domain: ShopDomain
     access_number: int
     token: str = field(repr=False)
+    now: datetime
+    rng: random.Random
 
 
 async def _has_newer_run(conn: Connection, run_id: CatalogRunId) -> bool:
@@ -90,6 +92,8 @@ async def prepare_brand(
         shop_domain=connection.shop_domain,
         access_number=connection.access_number,
         token=connection.access.token,
+        now=now,
+        rng=rng,
     )
 
 
@@ -97,7 +101,13 @@ async def ask_brand(
     http: httpx2.AsyncClient, environment: Environment, call: BrandCall
 ) -> BrandResult:
     return await registry.read_brand(
-        http, environment, call.app, call.shop_domain, call.token
+        http,
+        environment,
+        call.app,
+        call.shop_domain,
+        call.token,
+        call.now,
+        call.rng,
     )
 
 

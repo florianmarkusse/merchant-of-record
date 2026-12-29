@@ -103,7 +103,12 @@ def shell(app: ShopApp, frame: AdminFrame) -> Response:
     page = _document(
         "Opening",
         [
-            meta({"name": frame.client_id_meta, "content": str(app.client_id)}),
+            meta(
+                {
+                    "name": frame.client_id_meta,
+                    "content": str(app.client_id or ""),
+                }
+            ),
             script({"src": frame.script_url}),
             script({"src": static_url("js/shop_app.js"), "type": "module"}),
         ],

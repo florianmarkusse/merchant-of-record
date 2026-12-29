@@ -13,7 +13,7 @@ from mor.db.connect import Connection
 from mor.ids import ShopAppId, ShopClientId, ShopSigningKeyId, new_uuid7
 from mor.provider_accounts import ProviderAccountKind
 from mor.sealed import SecretKeys, seal, unseal
-from mor.shops.records import ShopApp, ShopPlatform, SigningKey, TokenMode
+from mor.shops.records import ShopApp, ShopPlatform, SigningKey, SyncMode, TokenMode
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -24,9 +24,10 @@ class NewApp:
     base_url: str
     timeout: timedelta
     token_mode: TokenMode
-    client_id: ShopClientId
-    client_secret: str = field(repr=False)
-    signing_key: SigningKey | None  # exactly in `signed_key`
+    sync_mode: SyncMode = SyncMode.WEBHOOKS
+    client_id: ShopClientId | None = None
+    client_secret: str | None = field(default=None, repr=False)
+    signing_key: SigningKey | None = None  # exactly in `signed_key`
 
 
 def _secret_place(app_id: ShopAppId) -> str:
@@ -52,15 +53,21 @@ async def create_app(
         signing_key = seal(
             secret_keys, _key_place(app_id), new.signing_key.private_pem, rng
         )
+    client_secret: bytes | None = None
+    sealed_with: int | None = None
+    if new.client_secret is not None:
+        client_secret = seal(secret_keys, _secret_place(app_id), new.client_secret, rng)
+        sealed_with = secret_keys.current.number
     await conn.execute(
         """
         INSERT INTO shop_app
-          (id, platform, kind, name, base_url, timeout_ms, token_mode, client_id,
-           client_secret, signing_key_id, signing_key, sealed_with, created_at)
+          (id, platform, kind, name, base_url, timeout_ms, token_mode, sync_mode,
+           client_id, client_secret, signing_key_id, signing_key, sealed_with,
+           created_at)
         VALUES
           (%(id)s, %(platform)s, %(kind)s, %(name)s, %(base_url)s, %(timeout_ms)s,
-           %(token_mode)s, %(client_id)s, %(client_secret)s, %(signing_key_id)s,
-           %(signing_key)s, %(sealed_with)s, %(now)s)
+           %(token_mode)s, %(sync_mode)s, %(client_id)s, %(client_secret)s,
+           %(signing_key_id)s, %(signing_key)s, %(sealed_with)s, %(now)s)
         """,
         {
             "id": app_id,
@@ -70,13 +77,12 @@ async def create_app(
             "base_url": new.base_url,
             "timeout_ms": int(new.timeout.total_seconds() * 1000),
             "token_mode": new.token_mode,
+            "sync_mode": new.sync_mode,
             "client_id": new.client_id,
-            "client_secret": seal(
-                secret_keys, _secret_place(app_id), new.client_secret, rng
-            ),
+            "client_secret": client_secret,
             "signing_key_id": signing_key_id,
             "signing_key": signing_key,
-            "sealed_with": secret_keys.current.number,
+            "sealed_with": sealed_with,
             "now": now,
         },
     )
@@ -91,11 +97,12 @@ class _AppRow:
     base_url: str
     timeout_ms: int
     token_mode: TokenMode
-    client_id: ShopClientId
-    client_secret: bytes
+    sync_mode: SyncMode
+    client_id: ShopClientId | None
+    client_secret: bytes | None
     signing_key_id: ShopSigningKeyId | None
     signing_key: bytes | None
-    sealed_with: int
+    sealed_with: int | None
 
 
 async def find_app(
@@ -105,8 +112,8 @@ async def find_app(
     async with conn.cursor(row_factory=class_row(_AppRow)) as cur:
         await cur.execute(
             """
-            SELECT platform, kind, name, base_url, timeout_ms, token_mode, client_id,
-                   client_secret, signing_key_id, signing_key, sealed_with
+            SELECT platform, kind, name, base_url, timeout_ms, token_mode, sync_mode,
+                   client_id, client_secret, signing_key_id, signing_key, sealed_with
             FROM shop_app WHERE id = %(app)s
             """,
             {"app": app_id},
@@ -115,10 +122,19 @@ async def find_app(
     if row is None:
         return None
     signing_key: SigningKey | None = None
-    if row.signing_key_id is not None and row.signing_key is not None:
+    if (
+        row.signing_key_id is not None
+        and row.signing_key is not None
+        and row.sealed_with is not None
+    ):
         signing_key = SigningKey(
             row.signing_key_id,
             unseal(secret_keys, _key_place(app_id), row.signing_key, row.sealed_with),
+        )
+    client_secret: str | None = None
+    if row.client_secret is not None and row.sealed_with is not None:
+        client_secret = unseal(
+            secret_keys, _secret_place(app_id), row.client_secret, row.sealed_with
         )
     return ShopApp(
         id=app_id,
@@ -128,10 +144,9 @@ async def find_app(
         base_url=row.base_url,
         timeout=timedelta(milliseconds=row.timeout_ms),
         token_mode=row.token_mode,
+        sync_mode=row.sync_mode,
         client_id=row.client_id,
-        client_secret=unseal(
-            secret_keys, _secret_place(app_id), row.client_secret, row.sealed_with
-        ),
+        client_secret=client_secret,
         signing_key=signing_key,
     )
 

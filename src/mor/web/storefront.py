@@ -48,7 +48,8 @@ from mor.merchants.store import read_merchant
 from mor.public_ids import parse_product_id, product_public_id, session_public_id
 from mor.quote.inputs import Asked
 from mor.quote.return_windows import return_window_for
-from mor.shops import reading
+from mor.shops import reading, registry
+from mor.shops.store import media_origins_of
 from mor.storefront.addresses import slug_at, storefront_origin
 from mor.storefront.brands import brand_of
 from mor.storefront.carts import (
@@ -83,6 +84,7 @@ from mor.storefront.showing import (
     shown_products,
 )
 from mor.storefront.store import storefront_at
+from mor.web import csp
 from mor.web.brand_css import brand_css
 from mor.web.forms import posted_form, same_origin
 from mor.web.storefront_html import (
@@ -106,11 +108,20 @@ class LineForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     quantity: Annotated[str, Meta(pattern="^[0-9]{1,3}$")]
 
 
-def _page(page: Html, status: int = 200) -> Response:
+def _page(page: Html, status: int = 200, *, csp_header: str | None = None) -> Response:
     # A cart is one person's, and a preview is private.
-    return HTMLResponse(
-        page.markup, status_code=status, headers={"Cache-Control": "no-store"}
-    )
+    headers = {"Cache-Control": "no-store"}
+    if csp_header is not None:
+        headers["Content-Security-Policy"] = csp_header
+    return HTMLResponse(page.markup, status_code=status, headers=headers)
+
+
+def _visit_page(visit: Visit, page: Html, status: int = 200) -> Response:
+    header: str | None = None
+    if visit.media_origins:
+        origins = (*registry.image_origins(), *visit.media_origins)
+        header = csp.storefront_policy(visit.self_url, origins)
+    return _page(page, status, csp_header=header)
 
 
 def _not_found() -> Response:
@@ -120,11 +131,13 @@ def _not_found() -> Response:
 # --- whose shop, and from where ------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Visit:
     shop: Shop
     market: MarketSet
     countries: tuple[Country, ...]  # we sell into, by name
+    media_origins: tuple[str, ...]
+    self_url: str
 
 
 @dataclass(frozen=True)
@@ -179,7 +192,7 @@ async def _visit(
     if market is None:
         return _page(message_page("Not available", "Please come back later."), 503)
     return Visit(
-        Shop(
+        shop=Shop(
             storefront=found,
             seller=seller,
             brand=await brand_of(conn, seller.id),
@@ -187,8 +200,10 @@ async def _visit(
             preview=entrance.preview,
             selling=found.state == StorefrontState.LIVE,
         ),
-        market,
-        countries_named(market, sold_into(market, now.date())),
+        market=market,
+        countries=countries_named(market, sold_into(market, now.date())),
+        media_origins=await media_origins_of(conn, seller.id),
+        self_url=settings.self_url,
     )
 
 
@@ -254,7 +269,7 @@ async def pick_country(
     if named is not None:
         path = country_path(visit.shop.base, named.iso2)
         return RedirectResponse(f"{path}{rest}", status_code=303)
-    return _page(countries_page(visit.shop, visit.countries, rest))
+    return _visit_page(visit, countries_page(visit.shop, visit.countries, rest))
 
 
 async def home(
@@ -267,7 +282,7 @@ async def home(
     if isinstance(stand, Response):
         return stand
     shown = shown_products(stand.catalog, stand.visit.market, stand.view)
-    return _page(home_page(stand.place, shown))
+    return _visit_page(stand.visit, home_page(stand.place, shown))
 
 
 async def one_product(
@@ -288,7 +303,7 @@ async def one_product(
     shown = shown_product(stand.catalog, stand.visit.market, product, stand.view)
     if shown is None:
         return _not_found()
-    return _page(product_page(stand.place, shown))
+    return _visit_page(stand.visit, product_page(stand.place, shown))
 
 
 async def info(
@@ -306,7 +321,7 @@ async def info(
         return stand
     market = stand.visit.market
     window = return_window_for(market, stand.place.country.iso2, now.date())
-    return _page(info_page(stand.place, page, window))
+    return _visit_page(stand.visit, info_page(stand.place, page, window))
 
 
 async def brand_stylesheet(request: Request) -> Response:
@@ -368,7 +383,9 @@ async def _cart_response(
     status: int = 200,
 ) -> Response:
     shown = await shown_cart(conn, stand.visit.market, stand.catalog, cart, stand.view)
-    return _page(cart_page(stand.place, cart, shown, said, notice), status)
+    return _visit_page(
+        stand.visit, cart_page(stand.place, cart, shown, said, notice), status
+    )
 
 
 async def show_cart(

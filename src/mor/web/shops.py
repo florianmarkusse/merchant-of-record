@@ -105,6 +105,9 @@ def _first_request(
             return registry.sign_request(app, opened.shop_domain, now, rng)
         case TokenMode.REFRESH_TOKEN:
             return SessionRequest(session_token)
+        case TokenMode.STATIC_CREDENTIAL:
+            # `read_session` refuses every session on a static-credential app.
+            raise AssertionError(app.token_mode)
 
 
 async def shell(
@@ -178,7 +181,7 @@ async def _open_first(
     shop_domain = opened.shop_domain
     redactions = await redactions_asked(conn, app.id, shop_domain)
     granted = await registry.ask_access(
-        http, settings.environment, app, shop_domain, asked
+        http, settings.environment, app, shop_domain, asked, now, rng
     )
     match granted:
         case AccessRefused():
@@ -193,7 +196,7 @@ async def _open_first(
     profile: ShopProfile | None = None
     if merchant_id is None:
         read = await registry.read_shop(
-            http, settings.environment, app, shop_domain, granted.token
+            http, settings.environment, app, shop_domain, granted.token, now, rng
         )
         match read:
             case AccessRefused():
@@ -231,6 +234,7 @@ async def _open_first(
             actor,
             now,
             rng,
+            media_origin=None if profile is None else profile.media_origin,
         )
     return _opened(merchant_id)
 
@@ -249,7 +253,7 @@ async def _open_again(
     """Under the connection's lock too, so what is written is the newest answer."""
     redactions = await redactions_asked(conn, app.id, opened.shop_domain)
     granted = await registry.ask_access(
-        http, settings.environment, app, opened.shop_domain, asked
+        http, settings.environment, app, opened.shop_domain, asked, now, rng
     )
     match granted:
         case AccessRefused():

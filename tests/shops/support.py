@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx2
 from messaging_kit.outcome import Failed, RunResult
-from postgresql_kit.connection import transaction
+from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import fetch_all, one_row
 
 from mor.audit import Actor, ActorKind
@@ -23,33 +23,44 @@ from mor.ids import (
     ShopConnectionId,
     ShopDomain,
 )
+from mor.merchants.records import DEFAULT_DAILY_VENDOR_ASKS
 from mor.merchants.store import create_merchant
 from mor.messaging.worker import drain_once
 from mor.provider_accounts import ProviderAccountKind
-from mor.shops.apps import NewApp, create_app, read_app
+from mor.shops import registry
+from mor.shops.apps import NewApp, create_app, lock_app, read_app
 from mor.shops.comparing import RunStarted, ask_for_run
-from mor.shops.port import ShopBrand
+from mor.shops.port import AccessGranted, AccessRefused, ShopBrand, ShopProfile
 from mor.shops.records import (
     ConnectionState,
     LockedConnection,
     ShopApp,
     ShopPlatform,
     SigningKey,
+    SyncMode,
     TokenMode,
 )
+from mor.shops.redactions import redacted_since, redactions_asked
 from mor.shops.signing_keys import public_pem
 from mor.shops.store import (
     Linked,
     ShopHasMerchant,
+    connect_shop,
+    connection_lock,
+    connection_of_shop,
     link_shop,
+    linked_merchant,
     lock_connection,
     opening_lock,
+    record_media_origin,
+    store_access,
 )
 from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, Wired, wire
 from tests.shops.signing_key import made_up_key
 
 
 NOW = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
+EMBEDDED_FLAVOURS: tuple[Flavour, ...] = ("signed", "rotating", "strict")
 SHOP = ShopDomain("linen.example")
 SHOP_NAME = "Linen & Co"
 PERSON = "person-1"
@@ -70,14 +81,34 @@ def _signing_key(flavour: Flavour) -> SigningKey | None:
     match flavour:
         case "signed":
             return SIGNING_KEY
-        case "rotating" | "strict":
+        case "rotating" | "strict" | "static":
             return None
+
+
+def _token_mode(flavour: Flavour) -> TokenMode:
+    match flavour:
+        case "signed":
+            return TokenMode.SIGNED_KEY
+        case "rotating" | "strict":
+            return TokenMode.REFRESH_TOKEN
+        case "static":
+            return TokenMode.STATIC_CREDENTIAL
+
+
+def _sync_mode(flavour: Flavour) -> SyncMode:
+    match flavour:
+        case "signed" | "rotating" | "strict":
+            return SyncMode.WEBHOOKS
+        case "static":
+            return SyncMode.POLLING
 
 
 async def make_app(
     url: str, flavour: Flavour, now: datetime, rng: random.Random
 ) -> ShopApp:
     key = _signing_key(flavour)
+    mode = _token_mode(flavour)
+    is_static = mode == TokenMode.STATIC_CREDENTIAL
     async with await connect(url) as conn, transaction(conn):
         app_id = await create_app(
             conn,
@@ -88,11 +119,12 @@ async def make_app(
                 name=f"test-{flavour}",
                 base_url=f"http://mor/_fake/shop/{flavour}/acct",
                 timeout=VENDOR_TIMEOUT,
-                token_mode=(
-                    TokenMode.REFRESH_TOKEN if key is None else TokenMode.SIGNED_KEY
+                token_mode=mode,
+                sync_mode=_sync_mode(flavour),
+                client_id=None if is_static else ShopClientId("client-1"),
+                client_secret=(
+                    None if is_static else "client-secret-of-a-fake-at-least-32-bytes"
                 ),
-                client_id=ShopClientId("client-1"),
-                client_secret="client-secret-of-a-fake-at-least-32-bytes",
                 signing_key=key,
             ),
             now,
@@ -126,8 +158,8 @@ async def register_app(
         shops,
         f"{app.base_url}/setup",
         {
-            "client": app.client_id,
-            "client_secret": app.client_secret,
+            "client": "" if app.client_id is None else str(app.client_id),
+            "client_secret": app.client_secret or "",
             "public_key": (
                 None if app.signing_key is None else public_pem(app.signing_key)
             ),
@@ -145,12 +177,104 @@ async def at_the_platform(shops: Shops, url: str, body: object) -> httpx2.Respon
     return answer
 
 
-async def install(shops: Shops, shop: ShopDomain = SHOP) -> None:
-    await at_the_platform(
+async def install(
+    shops: Shops, shop: ShopDomain = SHOP, *, media_origin: str | None = None
+) -> str | None:
+    body: dict[str, object] = {"name": SHOP_NAME, "country": "VN"}
+    if media_origin is not None:
+        body["media_origin"] = media_origin
+    answer = await at_the_platform(
         shops,
         f"{shops.app.base_url}/{shop}/install",
-        {"name": SHOP_NAME, "country": "VN"},
+        body,
     )
+    if answer.status_code == 200:
+        return str(answer.json()["access_token"])
+    return None
+
+
+async def connect_static(
+    shops: Shops,
+    shop: ShopDomain,
+    token: str,
+    *,
+    open_connection: Connect | None = None,
+) -> int:
+    """Connect or reconnect a `static_credential` shop, mirroring
+    `connect_magento_shop`."""
+    granted = AccessGranted(token=token, lasts=None, refresh_token=None)
+    app = shops.app
+    now = shops.clock[0]
+    rng = shops.rng
+    opened = (
+        await connect(shops.url)
+        if open_connection is None
+        else await connect(shops.url, open_connection=open_connection)
+    )
+    async with opened as conn:
+        async with advisory_lock(conn, opening_lock(app.id, shop)):
+            standing = await connection_of_shop(conn, app.id, shop)
+            if standing is None:
+                redactions = await redactions_asked(conn, app.id, shop)
+                profile = await registry.read_shop(
+                    shops.wired.http, ENV, app, shop, token, now, rng
+                )
+                if isinstance(profile, AccessRefused):
+                    return 409
+                if not isinstance(profile, ShopProfile):
+                    return 503
+                merchant_id = await linked_merchant(conn, app.id, shop)
+                async with transaction(conn):
+                    await lock_app(conn, app.id)
+                    if await redacted_since(conn, app.id, shop, redactions):
+                        return 503
+                    if merchant_id is None:
+                        seller = await create_merchant(
+                            conn,
+                            profile.name,
+                            profile.name,
+                            profile.country,
+                            DEFAULT_DAILY_VENDOR_ASKS,
+                            STAFF,
+                            now,
+                            rng,
+                        )
+                        merchant_id = seller.id
+                    await connect_shop(
+                        conn,
+                        KEYS,
+                        app.id,
+                        merchant_id,
+                        shop,
+                        granted,
+                        profile.prices_include_tax,
+                        STAFF,
+                        now,
+                        rng,
+                        media_origin=profile.media_origin,
+                    )
+                return 200
+            async with advisory_lock(conn, connection_lock(standing.id)):
+                redactions = await redactions_asked(conn, app.id, shop)
+                profile = await registry.read_shop(
+                    shops.wired.http, ENV, app, shop, token, now, rng
+                )
+                if isinstance(profile, AccessRefused):
+                    return 409
+                if not isinstance(profile, ShopProfile):
+                    return 503
+                async with transaction(conn):
+                    connection = await lock_connection(conn, KEYS, standing.id)
+                    if (
+                        connection.state == ConnectionState.UNINSTALLED
+                        and await redacted_since(conn, app.id, shop, redactions)
+                    ):
+                        return 503
+                    await store_access(
+                        conn, KEYS, connection, granted, redactions, STAFF, now, rng
+                    )
+                    await record_media_origin(conn, standing.id, profile.media_origin)
+                return 200
 
 
 async def uninstall(shops: Shops, push: str = "once", shop: ShopDomain = SHOP) -> None:

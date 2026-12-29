@@ -191,6 +191,7 @@ locked-row-made-by-its-lock = [
 # `opening_lock`, and on a second opening the connection's lock, span both
 # (`mor.shops.store`).
 reads-inside-transaction = [
+    "src/mor/shops/__main__.py::connect_magento_shop",
     "src/mor/web/shops.py::_open_again",
     "src/mor/web/shops.py::_open_first",
 ]

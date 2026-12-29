@@ -147,7 +147,7 @@ from mor.rails.accounts import create_rail_account, rail_account_by_name
 from mor.rails.port import RailAccount, RailProvider, RailStatusMode
 from mor.settlement.fetch import start_settlement_reading
 from mor.shops.apps import NewApp, app_named, create_app, read_app
-from mor.shops.records import ShopApp, ShopPlatform, SigningKey, TokenMode
+from mor.shops.records import ShopApp, ShopPlatform, SigningKey, SyncMode, TokenMode
 from mor.shops.signing_keys import new_signing_key, public_pem
 from mor.shops.store import link_shop, linked_merchant
 from mor.storefront.addresses import storefront_origin
@@ -662,9 +662,10 @@ async def set_fake_duty_rates(
 
 # Our app at the fake shop platform, by the fake's flavour.
 SHOP_FLAVOURS = (
-    ("signed", TokenMode.SIGNED_KEY),
-    ("rotating", TokenMode.REFRESH_TOKEN),
-    ("strict", TokenMode.REFRESH_TOKEN),
+    ("signed", TokenMode.SIGNED_KEY, SyncMode.WEBHOOKS),
+    ("rotating", TokenMode.REFRESH_TOKEN, SyncMode.WEBHOOKS),
+    ("strict", TokenMode.REFRESH_TOKEN, SyncMode.WEBHOOKS),
+    ("static", TokenMode.STATIC_CREDENTIAL, SyncMode.POLLING),
 )
 SANDBOX_SHOP = ShopDomain("sandbox-shop.example")
 
@@ -682,15 +683,22 @@ async def seed_shop_apps(
             seller_id = seller.id
     assert seller_id is not None, "seed_merchant runs first"
     seeded: list[ShopApp] = []
-    for flavour, token_mode in SHOP_FLAVOURS:
+    for flavour, token_mode, sync_mode in SHOP_FLAVOURS:
         name = f"sandbox-{flavour}"
         app_id = await app_named(conn, name)
         if app_id is None:
             signing_key: SigningKey | None = None
+            client_id: ShopClientId | None = None
+            client_secret: str | None = None
             match token_mode:
                 case TokenMode.SIGNED_KEY:
                     signing_key = new_signing_key(ShopSigningKeyId("sandbox-key"))
+                    client_id = ShopClientId(f"client-{flavour}")
+                    client_secret = rng.randbytes(32).hex()
                 case TokenMode.REFRESH_TOKEN:
+                    client_id = ShopClientId(f"client-{flavour}")
+                    client_secret = rng.randbytes(32).hex()
+                case TokenMode.STATIC_CREDENTIAL:
                     pass
             app_id = await create_app(
                 conn,
@@ -702,8 +710,9 @@ async def seed_shop_apps(
                     base_url=f"{settings.self_url}/_fake/shop/{flavour}/{name}",
                     timeout=TIMEOUT,
                     token_mode=token_mode,
-                    client_id=ShopClientId(f"client-{flavour}"),
-                    client_secret=rng.randbytes(32).hex(),
+                    sync_mode=sync_mode,
+                    client_id=client_id,
+                    client_secret=client_secret,
                     signing_key=signing_key,
                 ),
                 now,
@@ -726,8 +735,8 @@ async def set_up_fake_shops(
             (
                 f"{app.base_url}/setup",
                 {
-                    "client": str(app.client_id),
-                    "client_secret": app.client_secret,
+                    "client": "" if app.client_id is None else str(app.client_id),
+                    "client_secret": app.client_secret or "",
                     "public_key": None if key is None else public_pem(key),
                     "webhook_url": f"{settings.self_url}/webhooks/shop/{app.id}",
                     "app_url": f"{settings.self_url}/shops/{app.id}",
@@ -743,7 +752,7 @@ async def set_up_fake_shops(
                 response = await http.post(url, json=body)
             except httpx2.TransportError as error:
                 return FakeUnreachable(repr(error))
-            if response.status_code != 204:
+            if response.status_code not in (200, 204):
                 return FakeUnreachable(f"status {response.status_code}")
     return None
 

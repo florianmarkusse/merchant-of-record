@@ -38,6 +38,7 @@ from mor.seed import (
     set_up_fake_shops,
     subscribe_carrier_webhooks,
 )
+from mor.shops.records import TokenMode
 from tests.helpers import count_rows, settings_at, wire
 from tests.quote.fixtures import live_market
 
@@ -236,6 +237,9 @@ def test_our_app_is_seeded_once_per_way_to_get_tokens_and_opens_as_the_sandbox_s
                     session = await wired.control.post(
                         f"{app.base_url}/{SANDBOX_SHOP}/open", json={"person": "p"}
                     )
+                    if app.token_mode == TokenMode.STATIC_CREDENTIAL:
+                        assert session.status_code == 409, session.text
+                        continue
                     answer = await wired.control.post(
                         f"{SELF_URL}/shops/{app.id}/open",
                         headers={
@@ -247,7 +251,7 @@ def test_our_app_is_seeded_once_per_way_to_get_tokens_and_opens_as_the_sandbox_s
         assert len(opened) == 6
         assert len(set(opened)) == 1
         assert await count_rows(database_url, "SELECT count(*) FROM merchant") == 1
-        assert await count_rows(database_url, "SELECT count(*) FROM shop_app") == 3
+        assert await count_rows(database_url, "SELECT count(*) FROM shop_app") == 4
 
     asyncio.run(body())
 

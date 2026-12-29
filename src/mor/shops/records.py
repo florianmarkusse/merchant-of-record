@@ -22,6 +22,7 @@ class ShopPlatform(StrEnum):
 
     FAKE = "fake"
     SHOPIFY = "shopify"
+    MAGENTO = "magento"
 
 
 class TokenMode(StrEnum):
@@ -30,6 +31,14 @@ class TokenMode(StrEnum):
 
     SIGNED_KEY = "signed_key"  # for a request we sign, at any time
     REFRESH_TOKEN = "refresh_token"  # for the merchant's session, then by refreshing
+    STATIC_CREDENTIAL = "static_credential"  # per-shop non-expiring credentials
+
+
+class SyncMode(StrEnum):
+    """How a platform tells us of changes. Matches the `shop_sync_mode` enum type."""
+
+    WEBHOOKS = "webhooks"  # webhooks plus nightly comparison
+    POLLING = "polling"  # no webhooks; frequent scheduled comparison
 
 
 class ConnectionState(StrEnum):
@@ -72,8 +81,9 @@ class ShopApp:
     base_url: str
     timeout: timedelta
     token_mode: TokenMode
-    client_id: ShopClientId
-    client_secret: str = field(repr=False)
+    sync_mode: SyncMode
+    client_id: ShopClientId | None  # None in `static_credential`
+    client_secret: str | None = field(repr=False)  # None in `static_credential`
     signing_key: SigningKey | None  # exactly in `signed_key`
 
 
@@ -90,7 +100,7 @@ class ShopAccess:
     """The tokens a shop gave us, in force."""
 
     token: str = field(repr=False)
-    ends_at: datetime
+    ends_at: datetime | None  # None in `static_credential`
     refresh_token: str | None = field(repr=False)  # exactly in `refresh_token`
 
 

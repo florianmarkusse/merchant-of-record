@@ -2,15 +2,21 @@
 (docs/design-storefront.md §9, §12). The fakes' apps come from the seed.
 
     uv run python -m mor.shops add-shopify "app name" <client id> [--mode ...]
+    uv run python -m mor.shops add-magento "app name"
+    uv run python -m mor.shops connect-magento "app name" <merchant id> <shop domain>
     uv run python -m mor.shops show "app name"
 
 `add-shopify` reads the app's client secret from `SHOPIFY_CLIENT_SECRET`, and makes our
 signing key when `signed_key` is chosen; both are sealed in the database. Custom apps
 for a merchant's store use `refresh_token` (token exchange with expiring offline tokens,
-the default); `signed_key` is for stores in our own organization or a public app. Each
-command prints what the platform has to be told: our addresses there, the addresses we
-call from (`EGRESS_IPS`, for Shopify's IP allowlist), and the public key if any. In
-`test` the app is a sandbox one, in `prod` a live one; `dev` has fakes only.
+the default); `signed_key` is for stores in our own organization or a public app.
+`add-magento` registers the Magento platform app (`static_credential`, `polling`), and
+`connect-magento` reads `MAGENTO_CONSUMER_KEY`, `MAGENTO_CONSUMER_SECRET`,
+`MAGENTO_ACCESS_TOKEN` and `MAGENTO_ACCESS_TOKEN_SECRET`, verifies them against the
+store, and connects (or reconnects) the shop. Each command prints what the platform has
+to be told: our addresses there, the addresses we call from (`EGRESS_IPS`), and the
+public key if any. In `test` the app is a sandbox one, in `prod` a live one; `dev` has
+fakes only.
 """
 
 import argparse
@@ -22,20 +28,66 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+import httpx2
 import msgspec
 from postgresql_kit.connection import transaction
 
+from mor.audit import Actor, ActorKind
 from mor.config import Environment, Settings, load_settings
 from mor.db.connect import Connection, connect
-from mor.ids import ShopClientId, ShopSigningKeyId
+from mor.db.locks import advisory_lock
+from mor.ids import (
+    ActorId,
+    MerchantId,
+    ShopClientId,
+    ShopConnectionId,
+    ShopDomain,
+    ShopSigningKeyId,
+)
+from mor.merchants.store import find_merchant
 from mor.provider_accounts import ProviderAccountKind
-from mor.shops import shopify
-from mor.shops.apps import NewApp, app_named, create_app, read_app
-from mor.shops.records import ShopApp, ShopPlatform, TokenMode
+from mor.public_ids import parse_merchant_id
+from mor.shops import magento, registry, shopify
+from mor.shops.apps import NewApp, app_named, create_app, lock_app, read_app
+from mor.shops.port import (
+    AccessGranted,
+    AccessRefused,
+    ShopProfile,
+    parse_shop_domain,
+)
+from mor.shops.records import (
+    ShopApp,
+    ShopPlatform,
+    SyncMode,
+    TokenMode,
+)
+from mor.shops.redactions import redacted_since, redactions_asked
 from mor.shops.signing_keys import new_signing_key, public_jwk
+from mor.shops.store import (
+    connect_shop,
+    connection_lock,
+    connection_of_shop,
+    lock_connection,
+    opening_lock,
+    record_media_origin,
+    store_access,
+)
+from mor.vendor_failures import (
+    CallFailure,
+    OutcomeUnknown,
+    Unavailable,
+    UndecodableBody,
+)
 
 
 SECRET_NAME = "SHOPIFY_CLIENT_SECRET"
+MAGENTO_ENV_NAMES = (
+    "MAGENTO_CONSUMER_KEY",
+    "MAGENTO_CONSUMER_SECRET",
+    "MAGENTO_ACCESS_TOKEN",
+    "MAGENTO_ACCESS_TOKEN_SECRET",
+)
+CLI_ACTOR = Actor(ActorKind.STAFF, ActorId("shops_cli"))
 FIRST_KEY = ShopSigningKeyId("mor-1")
 TIMEOUT = timedelta(seconds=10)
 
@@ -48,6 +100,21 @@ class NameTaken:
 @dataclass(frozen=True)
 class NoRealApps:
     """This environment has fakes only."""
+
+
+@dataclass(frozen=True)
+class MagentoConnected:
+    connection_id: ShopConnectionId
+
+
+@dataclass(frozen=True)
+class WrongPlatform:
+    """The named app is not a Magento app."""
+
+
+@dataclass(frozen=True)
+class RedactedMeanwhile:
+    """The shop asked for its data to be deleted while we checked its credentials."""
 
 
 def _kind(environment: Environment) -> ProviderAccountKind | NoRealApps:
@@ -81,6 +148,8 @@ async def add_shopify_app(
             signing_key = new_signing_key(FIRST_KEY)
         case TokenMode.REFRESH_TOKEN:
             signing_key = None
+        case TokenMode.STATIC_CREDENTIAL:
+            raise AssertionError(token_mode)
     app_id = await create_app(
         conn,
         settings.secret_keys,
@@ -91,6 +160,7 @@ async def add_shopify_app(
             base_url=shopify.ADMIN,
             timeout=TIMEOUT,
             token_mode=token_mode,
+            sync_mode=SyncMode.WEBHOOKS,
             client_id=client_id,
             client_secret=client_secret,
             signing_key=signing_key,
@@ -101,13 +171,116 @@ async def add_shopify_app(
     return await read_app(conn, settings.secret_keys, app_id)
 
 
+async def add_magento_app(
+    conn: Connection,
+    settings: Settings,
+    name: str,
+    now: datetime,
+    rng: random.Random,
+) -> ShopApp | NameTaken | NoRealApps:
+    """Register the Magento platform app (`static_credential`, `polling`). Never
+    commits."""
+    kind = _kind(settings.environment)
+    if isinstance(kind, NoRealApps):
+        return kind
+    if await app_named(conn, name) is not None:
+        return NameTaken()
+    app_id = await create_app(
+        conn,
+        settings.secret_keys,
+        NewApp(
+            platform=ShopPlatform.MAGENTO,
+            kind=kind,
+            name=name,
+            base_url="",
+            timeout=TIMEOUT,
+            token_mode=TokenMode.STATIC_CREDENTIAL,
+            sync_mode=SyncMode.POLLING,
+        ),
+        now,
+        rng,
+    )
+    return await read_app(conn, settings.secret_keys, app_id)
+
+
+async def connect_magento_shop(
+    conn: Connection,
+    http: httpx2.AsyncClient,
+    settings: Settings,
+    app: ShopApp,
+    merchant_id: MerchantId,
+    shop_domain: ShopDomain,
+    credentials: magento.MagentoCredentials,
+    now: datetime,
+    rng: random.Random,
+) -> MagentoConnected | WrongPlatform | AccessRefused | RedactedMeanwhile | CallFailure:
+    """Verify Magento OAuth 1.0a credentials against the store and connect (or
+    reconnect) it under the shop's advisory locks. Commits its own transaction."""
+    if app.platform != ShopPlatform.MAGENTO:
+        return WrongPlatform()
+    encoded = magento.encode_credentials(credentials)
+    granted = AccessGranted(token=encoded, lasts=None, refresh_token=None)
+    async with advisory_lock(conn, opening_lock(app.id, shop_domain)):
+        standing = await connection_of_shop(conn, app.id, shop_domain)
+        if standing is None:
+            redactions = await redactions_asked(conn, app.id, shop_domain)
+            profile = await registry.read_shop(
+                http, settings.environment, app, shop_domain, encoded, now, rng
+            )
+            if not isinstance(profile, ShopProfile):
+                return profile
+            async with transaction(conn):
+                await lock_app(conn, app.id)
+                if await redacted_since(conn, app.id, shop_domain, redactions):
+                    return RedactedMeanwhile()
+                connection_id = await connect_shop(
+                    conn,
+                    settings.secret_keys,
+                    app.id,
+                    merchant_id,
+                    shop_domain,
+                    granted,
+                    profile.prices_include_tax,
+                    CLI_ACTOR,
+                    now,
+                    rng,
+                    media_origin=profile.media_origin,
+                )
+            return MagentoConnected(connection_id)
+        async with advisory_lock(conn, connection_lock(standing.id)):
+            redactions = await redactions_asked(conn, app.id, shop_domain)
+            profile = await registry.read_shop(
+                http, settings.environment, app, shop_domain, encoded, now, rng
+            )
+            if not isinstance(profile, ShopProfile):
+                return profile
+            async with transaction(conn):
+                connection = await lock_connection(
+                    conn, settings.secret_keys, standing.id
+                )
+                await store_access(
+                    conn,
+                    settings.secret_keys,
+                    connection,
+                    granted,
+                    redactions,
+                    CLI_ACTOR,
+                    now,
+                    rng,
+                )
+                await record_media_origin(conn, standing.id, profile.media_origin)
+            return MagentoConnected(standing.id)
+
+
 def told_to_platform(app: ShopApp, egress_ips: tuple[str, ...] = ()) -> str:
     """Without any secret."""
-    lines = [
-        f"app address       /shops/{app.id}",
-        f"webhooks go to    /webhooks/shop/{app.id}",
-        f"token mode        {app.token_mode}",
-    ]
+    lines: list[str] = []
+    if app.token_mode != TokenMode.STATIC_CREDENTIAL:
+        lines.append(f"app address       /shops/{app.id}")
+    if app.sync_mode == SyncMode.WEBHOOKS:
+        lines.append(f"webhooks go to    /webhooks/shop/{app.id}")
+    lines.append(f"token mode        {app.token_mode}")
+    lines.append(f"sync mode         {app.sync_mode}")
     if app.signing_key is not None:
         jwk = msgspec.json.encode(public_jwk(app.signing_key)).decode()
         lines.append(f"public key        {jwk}")
@@ -115,9 +288,70 @@ def told_to_platform(app: ShopApp, egress_ips: tuple[str, ...] = ()) -> str:
         lines.append(f"call from         {', '.join(egress_ips)}")
     else:
         lines.append(
-            "call from         not set (set EGRESS_IPS for Shopify's IP allowlist)"
+            "call from         not set (set EGRESS_IPS for the platform's IP allowlist)"
         )
     return "\n".join(lines)
+
+
+async def _connect_magento_cli(
+    args: argparse.Namespace,
+    env: Mapping[str, str],
+    settings: Settings,
+    now: datetime,
+    rng: random.Random,
+) -> int:
+    values: list[str] = []
+    for var in MAGENTO_ENV_NAMES:
+        val = env.get(var, "")
+        if val == "":
+            print(f"{var} is not set", file=sys.stderr)
+            return 1
+        values.append(val)
+    merchant_id = parse_merchant_id(args.merchant_id)
+    if merchant_id is None:
+        print(f"invalid merchant id {args.merchant_id}", file=sys.stderr)
+        return 1
+    shop_domain = parse_shop_domain(args.shop_domain)
+    if shop_domain is None:
+        print(f"invalid shop domain {args.shop_domain}", file=sys.stderr)
+        return 1
+    creds = magento.MagentoCredentials(
+        consumer_key=values[0],
+        consumer_secret=values[1],
+        access_token=values[2],
+        access_token_secret=values[3],
+    )
+    async with (
+        await connect(settings.database_url) as conn,
+        httpx2.AsyncClient() as http,
+    ):
+        app_id = await app_named(conn, args.app_name)
+        if app_id is None:
+            print(f"no shop app {args.app_name}", file=sys.stderr)
+            return 1
+        app = await read_app(conn, settings.secret_keys, app_id)
+        if await find_merchant(conn, merchant_id) is None:
+            print(f"no merchant {args.merchant_id}", file=sys.stderr)
+            return 1
+        outcome = await connect_magento_shop(
+            conn, http, settings, app, merchant_id, shop_domain, creds, now, rng
+        )
+        match outcome:
+            case MagentoConnected(connection_id=connection_id):
+                print(f"connected {shop_domain} ({connection_id})")
+                return 0
+            case WrongPlatform():
+                print(f"{args.app_name} is not a Magento app", file=sys.stderr)
+                return 1
+            case RedactedMeanwhile():
+                print("shop requested deletion; try again", file=sys.stderr)
+                return 1
+            case AccessRefused(detail=detail):
+                print(f"credentials refused: {detail}", file=sys.stderr)
+                return 1
+            case Unavailable() | OutcomeUnknown() | UndecodableBody():
+                print(f"store unreachable: {outcome}", file=sys.stderr)
+                return 1
 
 
 async def _main(argv: list[str], env: Mapping[str, str]) -> int:
@@ -128,14 +362,26 @@ async def _main(argv: list[str], env: Mapping[str, str]) -> int:
     add.add_argument("client_id")
     add.add_argument(
         "--mode",
-        choices=[mode.value for mode in TokenMode],
+        choices=[TokenMode.REFRESH_TOKEN.value, TokenMode.SIGNED_KEY.value],
         default=TokenMode.REFRESH_TOKEN.value,
         help="how it gets tokens (default: refresh_token, for a custom app)",
     )
+    add_mag = commands.add_parser("add-magento", help="register our Magento app")
+    add_mag.add_argument("name", help="our own name for it, in shop_app")
+    conn_mag = commands.add_parser(
+        "connect-magento", help="connect a merchant's Magento store"
+    )
+    conn_mag.add_argument("app_name", help="Magento app name in shop_app")
+    conn_mag.add_argument("merchant_id", help="merchant public id (mer_...)")
+    conn_mag.add_argument("shop_domain", help="store hostname (e.g. shop.example.com)")
     show = commands.add_parser("show", help="what the platform has to be told")
     show.add_argument("name")
     args = parser.parse_args(argv)
     settings = load_settings(env)
+    now = datetime.now(UTC)
+    rng = random.SystemRandom()
+    if args.command == "connect-magento":
+        return await _connect_magento_cli(args, env, settings, now, rng)
     async with await connect(settings.database_url) as conn, transaction(conn):
         match args.command:
             case "add-shopify":
@@ -150,9 +396,20 @@ async def _main(argv: list[str], env: Mapping[str, str]) -> int:
                     ShopClientId(args.client_id),
                     client_secret,
                     TokenMode(args.mode),
-                    datetime.now(UTC),
-                    random.SystemRandom(),
+                    now,
+                    rng,
                 )
+                match added:
+                    case NameTaken():
+                        print(f"there is an app {args.name} already", file=sys.stderr)
+                        return 1
+                    case NoRealApps():
+                        print("dev has fake shops only", file=sys.stderr)
+                        return 1
+                    case ShopApp():
+                        print(told_to_platform(added, settings.egress_ips))
+            case "add-magento":
+                added = await add_magento_app(conn, settings, args.name, now, rng)
                 match added:
                     case NameTaken():
                         print(f"there is an app {args.name} already", file=sys.stderr)

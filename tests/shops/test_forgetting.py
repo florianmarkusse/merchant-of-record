@@ -38,7 +38,7 @@ from mor.catalog.store import products_of
 from mor.catalog.suggestions import suggestions_in_force
 from mor.db.connect import Connection, connect
 from mor.db.locks import advisory_lock
-from mor.dev_vendors.shop import FLAVOURS, Flavour
+from mor.dev_vendors.shop import Flavour
 from mor.ids import (
     ActorId,
     CountryCode,
@@ -82,6 +82,7 @@ from tests.races import (
 )
 from tests.shops.catalog import code_of, goods, is_synced, put, set_stock
 from tests.shops.support import (
+    EMBEDDED_FLAVOURS,
     SHOP,
     Shops,
     ask_redaction,
@@ -229,7 +230,7 @@ async def _classify_all(
     return found
 
 
-@pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize("flavour", EMBEDDED_FLAVOURS)
 def test_an_uninstalled_shop_that_asks_is_deleted_whole_and_reads_anew_if_it_returns(
     database_url: str, flavour: Flavour
 ) -> None:
@@ -261,7 +262,7 @@ def test_an_uninstalled_shop_that_asks_is_deleted_whole_and_reads_anew_if_it_ret
     _run(database_url, body, flavour)
 
 
-@pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize("flavour", EMBEDDED_FLAVOURS)
 def test_a_shop_we_think_connected_is_asked_before_it_is_deleted(
     database_url: str, flavour: Flavour
 ) -> None:
@@ -377,7 +378,7 @@ def test_a_read_under_way_does_not_write_a_product_of_a_deleted_shop_back(
     _run(database_url, body)
 
 
-@pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize("flavour", EMBEDDED_FLAVOURS)
 @pytest.mark.parametrize("installed", [False, True])
 def test_a_token_asked_for_before_the_shop_asked_settles_nothing_but_is_kept(
     database_url: str, flavour: Flavour, installed: bool

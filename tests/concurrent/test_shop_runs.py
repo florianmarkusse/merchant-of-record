@@ -57,7 +57,7 @@ from mor.ids import (
 from mor.messaging.routing import ConsumerName
 from mor.orders.confirmations import TIME_TO_CONFIRM
 from mor.shops.comparing import RunStarted, ask_for_run, next_night
-from mor.shops.records import RedactionEnd
+from mor.shops.records import RedactionEnd, SyncMode, TokenMode
 from tests.budget import Profile, examples
 from tests.concurrent.actions import (
     a_due_fact_is_met_twice,
@@ -172,6 +172,7 @@ from tests.shops.support import (
     PERSON,
     Shops,
     ask_redaction,
+    connect_static,
     fault,
     install,
     link,
@@ -327,6 +328,13 @@ class _World:
     carts: list[CartId]  # full, for the buyers
     last_ones: list[CheckoutSessionId]  # each for the only one there is
     leaving: bool  # both shops removed our app before the tasks start
+    static_tokens: dict[ShopDomain, str]
+
+
+async def _install_shop(state: _World, shop: ShopDomain) -> None:
+    token = await install(state.shops, shop)
+    if token is not None:
+        state.static_tokens[shop] = token
 
 
 # --- the driver: the shops and the platform ------------------------------------------
@@ -410,6 +418,8 @@ async def _leave_for_good(state: _World, shop: ShopDomain) -> None:
         await uninstall(state.shops, state.rng.choice(PUSHES), shop)
     for _ in range(state.rng.choice(TURNS_BETWEEN)):
         await idle(state.run)
+    if state.shops.app.sync_mode == SyncMode.POLLING:
+        return
     await ask_redaction(state.shops, state.rng.choice(PUSHES), shop)
     async with await open_ours(state.run) as conn:
         await note_redaction(conn, state.install_asked, shop)
@@ -454,7 +464,7 @@ async def _act(state: _World, action: str) -> None:
             state.faithful.discard(shop)
             if shop in state.installed:
                 await uninstall(state.shops, rng.choice(PUSHES), shop)
-            await install(state.shops, shop)
+            await _install_shop(state, shop)
             state.installed.add(shop)
         case "a shop leaves for good":
             await _leave_for_good(state, shop)
@@ -462,7 +472,7 @@ async def _act(state: _World, action: str) -> None:
             await _leave_for_good(state, shop)
             for _ in range(rng.choice(TURNS_BETWEEN)):
                 await idle(state.run)
-            await install(state.shops, shop)
+            await _install_shop(state, shop)
             state.installed.add(shop)
             await _try_to_open(state, shop)
         case "every shop leaves for good":
@@ -520,7 +530,7 @@ async def _drive(state: _World, actions: Sequence[str]) -> None:
     # A shop whose app came back while nobody opened it stays away until someone does.
     for shop in SHOPS:
         if shop not in state.installed:
-            await install(state.shops, shop)
+            await _install_shop(state, shop)
             state.installed.add(shop)
         assert await _open(state, shop) == 200, shop
     await _settle(state)
@@ -557,6 +567,8 @@ async def _faults_off(state: _World) -> None:
 
 async def _check_told(state: _World) -> None:
     """Before any night's comparison could mend what a read missed."""
+    if state.shops.app.sync_mode == SyncMode.POLLING:
+        return
     async with await open_ours(state.run) as conn:
         for shop in SHOPS:
             if shop in state.untold or not await is_told_and_read(conn, shop):
@@ -570,6 +582,15 @@ async def _check_told(state: _World) -> None:
 
 async def _open(state: _World, shop: ShopDomain) -> int | None:
     """What we answer; None if the shop has not got our app to click on."""
+    if state.shops.app.token_mode == TokenMode.STATIC_CREDENTIAL:
+        if shop not in state.installed:
+            return None
+        return await connect_static(
+            state.shops,
+            shop,
+            state.static_tokens[shop],
+            open_connection=state.run.open_connection,
+        )
     url = f"{state.shops.app.base_url}/{shop}/open"
     clicked = await state.shops.wired.control.post(url, json={"person": PERSON})
     if clicked.status_code == NO_APP:
@@ -823,7 +844,7 @@ async def _start(state: _World) -> None:
     merchant_id = await new_merchant(state.shops)
     for shop in SHOPS:
         await link(state.shops, merchant_id, shop)
-        await install(state.shops, shop)
+        await _install_shop(state, shop)
         included = not sells_abroad and rng.randrange(2) == 0
         await set_taxes(state.shops, included=included, shop=shop)
         for product in PRODUCTS[: rng.randint(2, 4)]:
@@ -927,6 +948,7 @@ async def _one_run(seed: int) -> parallel_run.Ended:
             carts=[],
             last_ones=[],
             leaving=False,
+            static_tokens={},
         )
         await _start(state)
 

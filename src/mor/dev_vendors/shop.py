@@ -107,8 +107,8 @@ from mor.dev_vendors.connection import FakeConnection
 from mor.dev_vendors.hang import Hang
 
 
-type Flavour = Literal["signed", "rotating", "strict"]
-FLAVOURS: tuple[Flavour, ...] = ("signed", "rotating", "strict")
+type Flavour = Literal["signed", "rotating", "strict", "static"]
+FLAVOURS: tuple[Flavour, ...] = ("signed", "rotating", "strict", "static")
 type Operation = Literal["token", "shop", "brand", "products"]
 type Fault = Literal["fail_500", "timeout_after_work", "rate_limited"]
 type PushHow = Literal["once", "twice", "bad_signature", "held"]
@@ -131,6 +131,7 @@ class SetupBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only
 class InstallBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     name: str
     country: str
+    media_origin: str | None = None
 
 
 class OpenBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -220,10 +221,21 @@ class TokenAnswer(
     refresh_token: str | None = None
 
 
-class ShopAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+class StaticTokenAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    access_token: str
+
+
+class ShopAnswer(
+    msgspec.Struct,
+    frozen=True,
+    forbid_unknown_fields=True,
+    kw_only=True,
+    omit_defaults=True,
+):
     name: str
     country: str
     taxes_included: bool
+    media_origin: str | None = None
 
 
 class Product(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True):
@@ -239,10 +251,17 @@ class Product(msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=T
     variants: list[Variant]
 
 
-class ProductsAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+class ProductsAnswer(
+    msgspec.Struct,
+    frozen=True,
+    forbid_unknown_fields=True,
+    kw_only=True,
+    omit_defaults=True,
+):
     products: list[Product]
     next: str | None
     taxes_included: bool
+    media_origin: str | None = None
 
 
 class PushedAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -305,6 +324,7 @@ class _Shop:
     taxes_included: bool
     logo_url: str | None
     color: str | None
+    media_origin: str | None
 
 
 @dataclass(frozen=True)
@@ -348,7 +368,8 @@ async def _lock_shop(conn: FakeConnection, at: _At) -> _Shop | None:
     async with conn.cursor(row_factory=class_row(_Shop)) as cur:
         await cur.execute(
             """
-            SELECT name, country, installed, install, taxes_included, logo_url, color
+            SELECT name, country, installed, install, taxes_included, logo_url, color,
+                   media_origin
             FROM shop_fake_shop
             WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
             FOR UPDATE
@@ -443,11 +464,13 @@ async def handle_install(
         await conn.execute(
             """
             INSERT INTO shop_fake_shop AS s
-              (flavour, app, shop, name, country, installed, install, taxes_included)
+              (flavour, app, shop, name, country, installed, install, taxes_included,
+               media_origin)
             VALUES (%(flavour)s, %(app)s, %(shop)s, %(name)s, %(country)s, true, 1,
-                false)
+                false, %(media_origin)s)
             ON CONFLICT (flavour, app, shop) DO UPDATE
-            SET installed = true, install = s.install + 1
+            SET installed = true, install = s.install + 1,
+                media_origin = EXCLUDED.media_origin
             WHERE NOT s.installed
             """,
             {
@@ -456,8 +479,47 @@ async def handle_install(
                 "shop": at.shop,
                 "name": asked.name,
                 "country": asked.country,
+                "media_origin": asked.media_origin,
             },
         )
+        if at.flavour == "static":
+            shop = await _lock_shop(conn, at)
+            assert shop is not None, "inserted just above"
+            existing = await maybe_value(
+                conn,
+                """
+                SELECT token FROM shop_fake_access
+                WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+                  AND install = %(install)s
+                ORDER BY token
+                LIMIT 1
+                """,
+                {
+                    "flavour": at.flavour,
+                    "app": at.app,
+                    "shop": at.shop,
+                    "install": shop.install,
+                },
+                str,
+            )
+            if existing is None:
+                existing = await _new_token(conn, "stk")
+                await conn.execute(
+                    """
+                    INSERT INTO shop_fake_access
+                      (token, flavour, app, shop, install, ends_at)
+                    VALUES
+                      (%(token)s, %(flavour)s, %(app)s, %(shop)s, %(install)s, NULL)
+                    """,
+                    {
+                        "token": existing,
+                        "flavour": at.flavour,
+                        "app": at.app,
+                        "shop": at.shop,
+                        "install": shop.install,
+                    },
+                )
+            return json_answer(StaticTokenAnswer(existing))
     return Response(status_code=204)
 
 
@@ -470,6 +532,8 @@ async def handle_open(
     at = _at(request)
     if at is None:
         return _error(404, "unknown_flavour")
+    if at.flavour == "static":
+        return _error(409, "no_sessions")
     try:
         asked = msgspec.json.decode(await request.body(), type=OpenBody)
     except msgspec.DecodeError:
@@ -705,6 +769,8 @@ async def handle_uninstall(
                 """,
                 {"flavour": at.flavour, "app": at.app, "shop": at.shop},
             )
+            if at.flavour == "static":
+                return Response(status_code=204)
             webhook = await _hold(conn, at, "app/uninstalled", ShopNews(at.shop))
         await _push(conn, app, webhook, asked.push, outgoing)
     return Response(status_code=204)
@@ -816,7 +882,7 @@ async def handle_put_product(
             )
             await _remove_variants(conn, at, asked.product)
             await _add_variants(conn, at, asked)
-            if not shop.installed:
+            if not shop.installed or at.flavour == "static":
                 return Response(status_code=204)
             about = "products/create" if version == 1 else "products/update"
             news = ProductNews(asked.product, version)
@@ -863,7 +929,7 @@ async def handle_delete_product(
             )
             if not deleted:
                 return _error(404, "unknown_product")
-            if not shop.installed:
+            if not shop.installed or at.flavour == "static":
                 return Response(status_code=204)
             news = DeletedNews(product)
             webhook = await _hold(conn, at, "products/delete", news)
@@ -963,7 +1029,7 @@ async def handle_stock(
             )
             if item is None:
                 return _error(404, "unknown_variant")
-            if not shop.installed:
+            if not shop.installed or at.flavour == "static":
                 return Response(status_code=204)
             news = StockNews(item, asked.stock)
             webhook = await _hold(conn, at, "inventory/update", news)
@@ -1184,7 +1250,7 @@ async def _take_refresh(
     if held is None or held.ended or held.install != install:
         return _Refused("refresh_token_ended")
     match at.flavour:
-        case "signed":
+        case "signed" | "static":
             return _Refused("no_refresh_tokens")
         case "rotating":
             if held.follows is not None:
@@ -1268,7 +1334,8 @@ async def _shop_of_token(
         """
         SELECT 1 FROM shop_fake_access
         WHERE token = %(token)s AND flavour = %(flavour)s AND app = %(app)s
-          AND shop = %(shop)s AND install = %(install)s AND ends_at > %(now)s
+          AND shop = %(shop)s AND install = %(install)s
+          AND (ends_at IS NULL OR ends_at > %(now)s)
         """,
         {
             "token": request.headers.get("shop-access-token", ""),
@@ -1301,7 +1368,14 @@ async def handle_shop(
         return _error(401, "token")
     if fault == "timeout_after_work":
         await hang()
-    return json_answer(ShopAnswer(shop.name, shop.country, shop.taxes_included))
+    return json_answer(
+        ShopAnswer(
+            name=shop.name,
+            country=shop.country,
+            taxes_included=shop.taxes_included,
+            media_origin=shop.media_origin,
+        )
+    )
 
 
 async def handle_brand(
@@ -1449,7 +1523,14 @@ async def handle_products(
                 rest.append(product)
         page = rest[:PRODUCTS_PER_PAGE]
         following = page[-1].product if len(rest) > len(page) else None
-        return json_answer(ProductsAnswer(page, following, shop.taxes_included))
+        return json_answer(
+            ProductsAnswer(
+                products=page,
+                next=following,
+                taxes_included=shop.taxes_included,
+                media_origin=shop.media_origin,
+            )
+        )
     for product in products:
         if product.product == wanted:
             return json_answer(product)

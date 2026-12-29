@@ -10,6 +10,7 @@ again. Reading changes nothing either."""
 import re
 from dataclasses import dataclass, field
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 from mor.catalog.records import VariantDetails
 from mor.ids import (
@@ -25,6 +26,7 @@ from mor.vendor_failures import CallFailure
 
 
 _SHOP_DOMAIN = re.compile(r"[a-z0-9][a-z0-9.-]*")
+_MEDIA_ORIGIN = re.compile(r"https://[a-z0-9.-]+(:[0-9]+)?")
 
 
 def parse_shop_domain(text: str) -> ShopDomain | None:
@@ -32,6 +34,18 @@ def parse_shop_domain(text: str) -> ShopDomain | None:
     if _SHOP_DOMAIN.fullmatch(text) is None:
         return None
     return ShopDomain(text)
+
+
+def parse_media_origin(url: str) -> str | None:
+    """The `https://host[:port]` origin of a self-hosted shop's media URL, for
+    storefront `img-src` CSP, as `shop_connection`'s CHECK takes it."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.netloc:
+        return None
+    origin = f"https://{parts.netloc.lower()}"
+    if _MEDIA_ORIGIN.fullmatch(origin) is None:
+        return None
+    return origin
 
 
 @dataclass(frozen=True)
@@ -44,7 +58,7 @@ class SessionRefused:
 @dataclass(frozen=True, kw_only=True)
 class AccessGranted:
     token: str = field(repr=False)
-    lasts: timedelta
+    lasts: timedelta | None  # None: does not expire (`static_credential`)
     refresh_token: str | None = field(repr=False)
 
 
@@ -93,15 +107,25 @@ class SessionRequest:
     session_token: str = field(repr=False)
 
 
-# How a token is asked for: the first of a shop, or the next one.
-type AccessRequest = SignedRequest | RefreshRequest | SessionRequest
-
-
 @dataclass(frozen=True)
+class StaticProbeRequest:
+    """Checks whether a shop's non-expiring credential is still accepted."""
+
+    token: str = field(repr=False)
+
+
+# How a token is asked for: the first of a shop, the next one, or a probe.
+type AccessRequest = (
+    SignedRequest | RefreshRequest | SessionRequest | StaticProbeRequest
+)
+
+
+@dataclass(frozen=True, kw_only=True)
 class ShopProfile:
     name: str
     country: CountryCode
     prices_include_tax: bool
+    media_origin: str | None = None
 
 
 type ProfileResult = ShopProfile | AccessRefused | CallFailure
@@ -164,11 +188,12 @@ class ListedProduct:
     product: ShopProduct | None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CatalogPage:
     products: tuple[ListedProduct, ...]
     next_page: str | None  # the platform's own mark of it; None after the last
     prices_include_tax: bool  # the shop's setting, for all its products
+    media_origin: str | None = None  # self-hosted shop's image origin, if any
 
 
 type PageResult = CatalogPage | AccessRefused | RateLimited | CallFailure

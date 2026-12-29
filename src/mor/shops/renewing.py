@@ -36,6 +36,7 @@ from mor.shops.port import (
     AccessResult,
     RefreshRequest,
     SessionRefused,
+    StaticProbeRequest,
 )
 from mor.shops.records import ConnectionState, LockedConnection, ShopApp, TokenMode
 from mor.shops.redactions import redactions_asked
@@ -60,6 +61,8 @@ class RenewCall:
     shop_domain: ShopDomain
     request: AccessRequest
     redactions: int  # the shop's, as it was asked
+    now: datetime
+    rng: random.Random
 
 
 def _still_wanted(renewal: Renewal, connection: LockedConnection) -> bool:
@@ -98,12 +101,22 @@ async def prepare_renew(
             # Every token given in this mode came with one (the port's client).
             assert access.refresh_token is not None, connection.id
             request = RefreshRequest(access.refresh_token)
+        case TokenMode.STATIC_CREDENTIAL:
+            access = connection.access
+            if access is None:
+                await end_access(
+                    conn, connection, ConnectionState.UNINSTALLED, RENEWER, now, rng
+                )
+                return NoCall(Applied())
+            request = StaticProbeRequest(access.token)
     redactions = await redactions_asked(conn, app.id, connection.shop_domain)
     return RenewCall(
         app=app,
         shop_domain=connection.shop_domain,
         request=request,
         redactions=redactions,
+        now=now,
+        rng=rng,
     )
 
 
@@ -111,7 +124,7 @@ async def ask_renew(
     http: httpx2.AsyncClient, environment: Environment, call: RenewCall
 ) -> AccessResult:
     return await registry.ask_access(
-        http, environment, call.app, call.shop_domain, call.request
+        http, environment, call.app, call.shop_domain, call.request, call.now, call.rng
     )
 
 

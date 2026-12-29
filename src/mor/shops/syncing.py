@@ -151,6 +151,8 @@ class ReadCall:
     access_number: int
     token: str = field(repr=False)
     platform_product_id: ShopProductId
+    now: datetime
+    rng: random.Random
 
 
 @dataclass(frozen=True)
@@ -184,6 +186,8 @@ async def prepare_read(
         access_number=connection.access_number,
         token=connection.access.token,
         platform_product_id=named.platform_product_id,
+        now=now,
+        rng=rng,
     )
 
 
@@ -197,6 +201,8 @@ async def ask_product(
         call.shop_domain,
         call.token,
         call.platform_product_id,
+        call.now,
+        call.rng,
     )
 
 

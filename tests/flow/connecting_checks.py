@@ -15,7 +15,7 @@ from postgresql_kit.rows import (
 
 from mor.db.connect import Connection
 from mor.ids import MerchantId, ShopConnectionId, ShopDomain
-from mor.shops.records import ConnectionState, LockedConnection
+from mor.shops.records import ConnectionState, LockedConnection, TokenMode
 from mor.shops.store import lock_connection
 from tests.flow.payment_checks import check_no_advisory_lock_is_held
 from tests.helpers import KEYS
@@ -89,13 +89,14 @@ async def _facts(
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _Standing:
     """A connection without its tokens, read without a lock."""
 
     id: ShopConnectionId
     state: ConnectionState
     access_number: int
+    token_mode: TokenMode
 
 
 async def _check_connection(conn: Connection, connection: _Standing) -> None:
@@ -109,8 +110,11 @@ async def _check_connection(conn: Connection, connection: _Standing) -> None:
     assert connected == states.count(CONNECTED), (connected, states)
     uninstalled = await _facts(conn, connection.id, "shop_uninstalled")
     assert uninstalled == states.count(UNINSTALLED), (uninstalled, states)
-    # Every token given has its renewal, and the one in force still waits for it.
+    # Every expiring token given has its renewal; static credentials schedule none.
     due = await _facts(conn, connection.id, "shop_access_due")
+    if connection.token_mode == TokenMode.STATIC_CREDENTIAL:
+        assert due == 0, (due, connection)
+        return
     assert due == connection.access_number, (due, connection)
     if connection.state == CONNECTED:
         waits = await has_row(
@@ -130,7 +134,11 @@ async def check_every_connection(conn: Connection) -> None:
     """What holds in any snapshot, also while workers and requests are at it."""
     standing = await fetch_all(
         conn,
-        "SELECT id, state, access_number FROM shop_connection ORDER BY id",
+        """
+        SELECT c.id, c.state, c.access_number, a.token_mode
+        FROM shop_connection c JOIN shop_app a ON a.id = c.app_id
+        ORDER BY c.id
+        """,
         {},
         _Standing,
     )

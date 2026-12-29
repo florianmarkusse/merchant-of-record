@@ -85,6 +85,7 @@ from mor.shops.port import (
     ShopProfile,
     ShopVariant,
     SignedRequest,
+    StaticProbeRequest,
     StockChanged,
     UndecodableNotice,
     Uninstalled,
@@ -208,6 +209,7 @@ query Scopes { currentAppInstallation { accessScopes { handle } } }
 def read_session(
     app: ShopApp, session_token: str, now: datetime
 ) -> OpenedShop | SessionRefused:
+    assert app.client_id is not None and app.client_secret is not None, app.name
     checks = jwt.JWTClaimsRegistry(
         now=int(now.timestamp()),
         leeway=int(CLOCKS_DIFFER.total_seconds()),
@@ -291,6 +293,8 @@ def _token_refusal(
         case RefreshRequest():
             if status == 401 and error == "invalid_grant":
                 return AccessRefused("invalid_grant")
+        case StaticProbeRequest():
+            raise AssertionError(request)
     return UndecodableBody(f"status {status}, error {error!r}")
 
 
@@ -300,6 +304,7 @@ async def ask_access(
     shop_domain: ShopDomain,
     request: AccessRequest,
 ) -> AccessResult:
+    assert app.client_id is not None and app.client_secret is not None, app.name
     match request:
         case SignedRequest(assertion=assertion):
             # No client secret: Shopify refuses two ways of saying who we are.
@@ -326,6 +331,8 @@ async def ask_access(
                 "client_secret": app.client_secret,
                 "refresh_token": refresh_token,
             }
+        case StaticProbeRequest():
+            raise AssertionError(request)
     # Asked for in JSON, or a refusal comes as a page for people.
     asked = http.build_request(
         "POST",
@@ -447,7 +454,9 @@ async def read_shop(
     include_tax = shop.get("taxesIncluded")
     if not isinstance(include_tax, bool):
         return UndecodableBody(f"taxesIncluded {include_tax!r}")
-    return ShopProfile(name, CountryCode(country), include_tax)
+    return ShopProfile(
+        name=name, country=CountryCode(country), prices_include_tax=include_tax
+    )
 
 
 async def _brand_refused(
@@ -852,13 +861,18 @@ async def read_page(
             if isinstance(read, ShopProduct):
                 product = read
         products.append(ListedProduct(ShopProductId(product_id), product))
-    return CatalogPage(tuple(products), listed.following, include_tax)
+    return CatalogPage(
+        products=tuple(products),
+        next_page=listed.following,
+        prices_include_tax=include_tax,
+    )
 
 
 # --- webhooks ------------------------------------------------------------------------
 
 
 def verify_webhook(app: ShopApp, body: bytes, signature: str | None) -> bool:
+    assert app.client_secret is not None, app.name
     return hmac_sha256_signed_base64(app.client_secret, body, signature)
 
 

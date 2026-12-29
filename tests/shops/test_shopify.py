@@ -63,7 +63,13 @@ from mor.shops.port import (
     UndecodableNotice,
     Uninstalled,
 )
-from mor.shops.records import OpenedShop, ShopApp, ShopPlatform, TokenMode
+from mor.shops.records import (
+    OpenedShop,
+    ShopApp,
+    ShopPlatform,
+    SyncMode,
+    TokenMode,
+)
 from mor.shops.signing_keys import public_pem
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 from tests.shops.signing_key import made_up_key
@@ -82,6 +88,7 @@ APP = ShopApp(
     base_url="https://admin.shopify.com",
     timeout=timedelta(minutes=30),
     token_mode=TokenMode.SIGNED_KEY,
+    sync_mode=SyncMode.WEBHOOKS,
     client_id=ShopClientId("client-1"),
     client_secret=SECRET,
     signing_key=KEY,
@@ -223,6 +230,7 @@ CUSTOM_APP = ShopApp(
     base_url="https://admin.shopify.com",
     timeout=timedelta(minutes=30),
     token_mode=TokenMode.REFRESH_TOKEN,
+    sync_mode=SyncMode.WEBHOOKS,
     client_id=ShopClientId("client-1"),
     client_secret=SECRET,
     signing_key=None,
@@ -681,7 +689,7 @@ def test_a_shop_is_called_by_its_name_and_country() -> None:
 
     named = httpx2.Response(200, json={"data": {"shop": shop}})
     assert read(named) == ShopProfile(
-        "Linen & Co", CountryCode("VN"), prices_include_tax=True
+        name="Linen & Co", country=CountryCode("VN"), prices_include_tax=True
     )
     unsaid = httpx2.Response(200, json={"data": {"shop": shop | {"taxesIncluded": 1}}})
     assert isinstance(read(unsaid), UndecodableBody)

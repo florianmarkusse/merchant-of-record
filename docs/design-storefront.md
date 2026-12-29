@@ -779,8 +779,48 @@ Shopify's billing.
 that leave the country (§4, a shop whose prices include tax). It is asked with the
 contract, per merchant country.
 
-**To read in the docs when the part starts:** how Haravan installs an app and exposes
-products, inventory and webhooks.
+**Decided: Magento (Adobe Commerce / Magento 2) uses read-only REST V1 over OAuth 1.0a
+(`HMAC-SHA256`), with hourly polling and no PHP extension required** (docs read
+29-Dec-2026).
+
+- **Authentication (`static_credential`):** merchants create a read-only Integration in
+  Magento Admin (`System → Extensions → Integrations`), which yields four non-expiring
+  OAuth 1.0a credentials (`consumer_key`, `consumer_secret`, `access_token`,
+  `access_token_secret`). Standalone integration Bearer tokens are disabled by default in
+  Magento 2.4.4+, so we sign every request with RFC 5849 OAuth 1.0a `HMAC-SHA256`.
+  Credentials are sealed per shop on `shop_connection` (`access_ends_at` is null; no
+  scheduled renewal). A `401` on any read doubts the connection and probes
+  `/rest/V1/store/storeConfigs`; if refused, the connection moves to `uninstalled`.
+- **Onboarding & portal:** Magento is self-hosted with no embedded admin iframe
+  (`admin_frame` returns `None`). Staff register the app (`python -m mor.shops
+  add-magento`) and connect or rotate a merchant's store (`connect-magento`) until our
+  standalone merchant portal sign-in is built.
+- **Sync (`polling`):** Magento Open Source has no built-in webhooks (Adobe Commerce
+  Webhooks and Adobe I/O Events are Adobe Commerce-only). Polling-only apps refuse
+  inbound webhooks (`404`) and schedule `catalog_run` hourly (`POLL_INTERVAL = 1 hour`)
+  instead of nightly so stock stays fresh.
+- **Catalog, stock & tax:** syncs `configurable` parents (resolving attribute option
+  labels and `/configurable-products/{sku}/children`) and individually visible `simple`
+  products (`visibility != 1`), keyed by `entity_id`. Uses MSI salable quantity
+  (`/V1/inventory/stock-resolver/website/{code}` and
+  `/V1/inventory/get-product-salable-quantity/{sku}/{stockId}`) with fallback to legacy
+  `extension_attributes.stock_item` (`manage_stock = false` → `stock = None`;
+  `is_in_stock = false` → `0`). Because `/V1/store/storeConfigs` does not expose
+  `tax/calculation/price_includes_tax`, Magento reports `prices_include_tax = True` so
+  the merchant confirms once (`as_listed` vs `tax_taken_out`) without installing a
+  custom Magento module.
+- **Self-hosted media CSP:** `shop_connection.media_origin` keeps the store's `https://`
+  media origin from `secure_base_media_url`, and storefront responses include connected
+  shops' media origins in `img-src`.
+- **Marketplace extension (open for later):** unlike Shopify, Magento Open Source has no
+  platform rule forbidding offsite checkout or storefront banners, and Adobe Commerce
+  Marketplace allows third-party service extensions under its Extension Quality Program
+  (EQP) with transparent disclosure. Keeping Step 10 strictly read-only over REST avoids
+  maintaining a PHP extension for now; an optional extension (e.g. for real-time webhooks
+  or storefront links) can be added later.
+
+**To read in the docs when the part starts:** how BigCommerce, WooCommerce and Haravan
+install an app and expose products, inventory and webhooks.
 
 **Compliance, not answered:** showing prices before tax to buyers in countries that
 require the full price; the information a seller must show before a sale; what we owe as
