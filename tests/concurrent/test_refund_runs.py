@@ -24,13 +24,17 @@ one.
 """
 
 import random
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 
 from fuzz_check import parallel_run, postgresql_scheduler
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, has_row
+from postgresql_kit.rows import (
+    all_values,
+    has_row,
+)
 
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.psp import RECONCILIATION_DELAY
@@ -392,11 +396,6 @@ async def _visit(state: _Refunds, rng: random.Random) -> None:
 # --- the run --------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _OrderId:
-    id: OrderId
-
-
 async def _start(
     state: _Refunds, kinds: Sequence[Kind], *, waits_for_refund: bool
 ) -> None:
@@ -412,11 +411,13 @@ async def _start(
             await start_settlement_reading(
                 conn, world.shop.account.id, ACTOR, world.clock[0], world.rng
             )
-        found = await fetch_all(conn, "SELECT id FROM order_ ORDER BY id", {}, _OrderId)
+        found = await all_values(
+            conn, "SELECT id FROM order_ ORDER BY id", {}, uuid.UUID
+        )
         for row in found:
-            state.orders.append(row.id)
+            state.orders.append(OrderId(row))
             async with transaction(conn):
-                order = await lock_order(conn, row.id)
+                order = await lock_order(conn, OrderId(row))
                 assert order is not None
                 made = await request_refund(
                     conn,

@@ -30,7 +30,6 @@ import asyncio
 import random
 from collections import Counter
 from collections.abc import Coroutine
-from dataclasses import dataclass
 from datetime import timedelta
 
 from fuzz_check import replay
@@ -43,7 +42,10 @@ from hypothesis.stateful import (
     rule,
 )
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, maybe_value
+from postgresql_kit.rows import (
+    all_values,
+    maybe_value,
+)
 
 from mor.checkout.flow import QUOTE_VALID_FOR, refresh_quote
 from mor.checkout.records import SESSION_LIFETIME
@@ -90,11 +92,6 @@ from tests.payments.support import (
 )
 from tests.races import new_race, run_race, waited_at_a_lock
 from tests.run_clock import RUN_START, check_moments
-
-
-@dataclass(frozen=True)
-class _WaitingPayment:
-    id: PspPaymentId
 
 
 T0 = RUN_START
@@ -344,15 +341,15 @@ class PaymentFlow(RuleBasedStateMachine):
         # replay of the same example must draw the same payment, or
         # Hypothesis reports FlakyStrategyDefinition.
         payments = self.run(
-            fetch_all(
+            all_values(
                 self.worker,
                 "SELECT id FROM fake_vendor.psp_fake_payment"
                 " WHERE status = 'requires_action' ORDER BY id",
                 {},
-                _WaitingPayment,
+                str,
             )
         )
-        waiting = [found.id for found in payments]
+        waiting = [PspPaymentId(found) for found in payments]
         if not waiting:
             return
         payment_id = data.draw(strategies.sampled_from(waiting))

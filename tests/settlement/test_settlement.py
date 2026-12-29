@@ -14,7 +14,10 @@ from fractions import Fraction
 import pytest
 from messaging_kit.outcome import Stale
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    one_value,
+)
 from psycopg.rows import class_row
 
 from mor.db.connect import connect
@@ -109,37 +112,25 @@ async def _balance(
     return found.amount_minor
 
 
-@dataclass(frozen=True)
-class _ExceptionKind:
-    kind: str
-
-
 async def _exceptions(setup: Setup) -> list[str]:
     async with await connect(setup.url) as conn:
-        exceptions = await fetch_all(
+        return await all_values(
             conn,
             "SELECT kind::text AS kind FROM settlement_exception ORDER BY kind",
             {},
-            _ExceptionKind,
+            str,
         )
-        return [exception.kind for exception in exceptions]
-
-
-@dataclass(frozen=True)
-class _PayoutState:
-    reconciliation: str
 
 
 async def _reconciliations(setup: Setup) -> list[str]:
     async with await connect(setup.url) as conn:
-        payouts = await fetch_all(
+        return await all_values(
             conn,
             "SELECT reconciliation::text AS reconciliation FROM settlement_payout"
             " ORDER BY recorded_at",
             {},
-            _PayoutState,
+            str,
         )
-        return [payout.reconciliation for payout in payouts]
 
 
 async def _differences(setup: Setup) -> list[Fraction]:
@@ -156,21 +147,15 @@ async def _differences(setup: Setup) -> list[Fraction]:
         return differences
 
 
-@dataclass(frozen=True)
-class _LineState:
-    state: str
-
-
 async def _line_states(setup: Setup) -> list[str]:
     async with await connect(setup.url) as conn:
-        lines = await fetch_all(
+        return await all_values(
             conn,
             "SELECT state::text AS state FROM settlement_line"
             " ORDER BY settled_at, vendor_line_id",
             {},
-            _LineState,
+            str,
         )
-        return [line.state for line in lines]
 
 
 @dataclasses.dataclass(frozen=True)

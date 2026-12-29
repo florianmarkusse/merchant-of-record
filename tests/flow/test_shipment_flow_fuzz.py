@@ -50,6 +50,7 @@ when months pass without news, no shipment is polled any more.
 
 import asyncio
 import random
+import uuid
 from collections import Counter
 from collections.abc import Coroutine
 from dataclasses import dataclass
@@ -66,7 +67,12 @@ from hypothesis.stateful import (
     rule,
 )
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, has_row, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    has_row,
+    one_value,
+)
 from psycopg.rows import class_row
 
 from mor.audit import Actor
@@ -332,11 +338,6 @@ TALLY: Counter[str] = Counter()
 @dataclass(frozen=True)
 class _Tracked:
     tracking_number: str
-
-
-@dataclass(frozen=True)
-class _StuckShipment:
-    id: ShipmentId
 
 
 class ShipmentFlow(RuleBasedStateMachine):
@@ -1007,16 +1008,16 @@ class ShipmentFlow(RuleBasedStateMachine):
         assert response.status_code == 204, response.text
 
     async def _stuck(self) -> list[ShipmentId]:
-        shipments = await fetch_all(
+        shipments = await all_values(
             self.worker,
             "SELECT id FROM shipment"
             " WHERE booking_state IN ('label_failed', 'needs_person')"
             " ORDER BY (SELECT min(o.seq) FROM outbox o"
             "           WHERE o.aggregate_id = shipment.id), id",
             {},
-            _StuckShipment,
+            uuid.UUID,
         )
-        return [shipment.id for shipment in shipments]
+        return [ShipmentId(shipment) for shipment in shipments]
 
     async def _book_again(self, shipment_id: ShipmentId) -> None:
         async with await connect(TEST_URL) as conn, transaction(conn):

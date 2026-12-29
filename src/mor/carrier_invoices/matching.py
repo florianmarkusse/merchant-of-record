@@ -30,6 +30,7 @@ from typing import Literal
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from postgresql_kit.rows import (
+    all_values,
     fetch_all,
     fetch_one,
     has_row,
@@ -150,17 +151,12 @@ class _OpenLine:
     invoiced_on: date
 
 
-@dataclass(frozen=True)
-class _LineLocked:
-    id: CarrierInvoiceLineId
-
-
 async def _open_lines(conn: Connection, shipment: LockedShipment) -> list[_OpenLine]:
     """The lines that name one of the shipment's labels and are still in suspense,
     each under its row lock, the earliest invoice first. Read again once locked: a
     person may have taken one while the lock was waited for. A line stored
     meanwhile has a fact of its own."""
-    locked = await fetch_all(
+    locked = await all_values(
         conn,
         """
         SELECT l.id
@@ -181,11 +177,11 @@ async def _open_lines(conn: Connection, shipment: LockedShipment) -> list[_OpenL
             "kept": shipment.tracking_number,
             "shipment": shipment.id,
         },
-        _LineLocked,
+        uuid.UUID,
     )
     ids: list[CarrierInvoiceLineId] = []
     for line in locked:
-        ids.append(line.id)
+        ids.append(CarrierInvoiceLineId(line))
     return await fetch_all(
         conn,
         """
@@ -237,11 +233,6 @@ class _PaidOption:
 
 
 @dataclass(frozen=True)
-class _ClearedGroup:
-    charge_group: ChargeGroup
-
-
-@dataclass(frozen=True)
 class _Uncleared:
     """What the buyer paid us for a shipment's carrier and no line has cleared, in
     the currency it was quoted in: nothing for a return."""
@@ -261,18 +252,15 @@ async def _uncleared(conn: Connection, shipment: LockedShipment) -> _Uncleared:
     quote = await read_made_quote(conn, paid.quote_id)
     if isinstance(shipment.journey, OfReturn):
         return _Uncleared(quote.currency, (), quote.load_id)
-    cleared_rows = await fetch_all(
+    cleared = await all_values(
         conn,
         """
         SELECT charge_group FROM carrier_invoice_clearing
         WHERE shipment_id = %(shipment)s ORDER BY charge_group
         """,
         {"shipment": shipment.id},
-        _ClearedGroup,
+        ChargeGroup,
     )
-    cleared: list[ChargeGroup] = []
-    for row in cleared_rows:
-        cleared.append(row.charge_group)
     open_groups: list[HeldGroup] = []
     for held in held_groups(quote.options[paid.option_no].parts, quote.currency):
         if held.group not in cleared:

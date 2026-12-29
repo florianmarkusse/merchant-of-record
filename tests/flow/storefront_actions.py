@@ -7,6 +7,7 @@ What a checkout or a payment was decided on is looked up again in the same trans
 by statements of its own: under the locks it still has to be so."""
 
 import random
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,7 +15,12 @@ from typing import Literal
 
 import httpx2
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, has_row, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    has_row,
+    one_value,
+)
 
 from mor.catalog.entering import ShopLeft, lock_entry
 from mor.catalog.needs import needs_of
@@ -39,7 +45,6 @@ from mor.ids import (
     CountryCode,
     MerchantId,
     ProductId,
-    PspPaymentId,
     ShopConnectionId,
     StorefrontId,
     StorefrontSlug,
@@ -314,20 +319,15 @@ async def cart_of_one(
     return cart.id
 
 
-@dataclass(frozen=True)
-class _VariantId:
-    id: VariantId
-
-
 async def only_variant(conn: Connection, product_id: ProductId) -> VariantId | None:
     """None: it has several, or none, as when its latest version was not read yet."""
-    found = await fetch_all(
+    found = await all_values(
         conn,
         "SELECT id FROM variant WHERE product_id = %(product)s ORDER BY id",
         {"product": product_id},
-        _VariantId,
+        uuid.UUID,
     )
-    return found[0].id if len(found) == 1 else None
+    return VariantId(found[0]) if len(found) == 1 else None
 
 
 async def stock_for(conn: Connection, variant_id: VariantId, left: int) -> int:
@@ -477,19 +477,14 @@ async def check_out(
     return "a checkout started from a cart"
 
 
-@dataclass(frozen=True)
-class _SessionRow:
-    id: CheckoutSessionId
-
-
 async def quoted_sessions(conn: Connection) -> list[CheckoutSessionId]:
-    found = await fetch_all(
+    found = await all_values(
         conn,
         "SELECT id FROM checkout_session WHERE state = 'quoted' ORDER BY id",
         {},
-        _SessionRow,
+        uuid.UUID,
     )
-    return [each.id for each in found]
+    return [CheckoutSessionId(each) for each in found]
 
 
 @dataclass(frozen=True)
@@ -600,27 +595,22 @@ async def _took_what_is_held_back(
     )
 
 
-@dataclass(frozen=True)
-class _FakePayment:
-    id: PspPaymentId
-
-
 async def answer_payments(
     conn: Connection, control: httpx2.AsyncClient, picks: random.Random
 ) -> None:
     """One buyer whom the PSP waits for pays, is declined or lets it lapse."""
-    waiting = await fetch_all(
+    waiting = await all_values(
         conn,
         "SELECT id FROM fake_vendor.psp_fake_payment"
         " WHERE status = 'requires_action' ORDER BY id",
         {},
-        _FakePayment,
+        str,
     )
     if waiting:
         outcome = picks.choice(("paid", "declined", "declined", "expired"))
         chosen = picks.choice(waiting)
         response = await control.post(
-            f"http://mor/_fake/psp/acct/payments/{chosen.id}/release",
+            f"http://mor/_fake/psp/acct/payments/{chosen}/release",
             json={"outcome": outcome, "push": "once"},
         )
         # 409: it was answered or cancelled at the same moment.

@@ -13,7 +13,11 @@ import psycopg
 from fuzz_check import replay
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import Connect, transaction
-from postgresql_kit.rows import fetch_all, has_row, one_value
+from postgresql_kit.rows import (
+    all_values,
+    has_row,
+    one_value,
+)
 from postgresql_test_kit.digest import table_digests_async
 from postgresql_test_kit.reset import reset_async
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -80,23 +84,18 @@ async def count_rows(url: str, sql: LiteralString) -> int:
         return await one_value(conn, sql, {}, int)
 
 
-@dataclass(frozen=True)
-class _Fact:
-    message_type: str
-
-
 async def fact_types(url: str, aggregate_id: uuid.UUID) -> list[str]:
     """The facts sent about it, oldest first."""
     async with await connect(url) as conn:
-        facts = await fetch_all(
+        facts = await all_values(
             conn,
             "SELECT message_type::text AS message_type FROM outbox"
             " WHERE aggregate_id = %(aggregate_id)s"
             " ORDER BY seq",
             {"aggregate_id": aggregate_id},
-            _Fact,
+            str,
         )
-    return [fact.message_type for fact in facts]
+    return facts
 
 
 async def carrier_faults_off(conn: Connection) -> None:

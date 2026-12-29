@@ -3,11 +3,12 @@ refund a return holds the order, so what the run pays for the order has the refu
 off, wherever between the run's statements the refund commits."""
 
 import asyncio
-from dataclasses import dataclass
 
 from messaging_kit.outcome import Ran
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all
+from postgresql_kit.rows import (
+    all_values,
+)
 
 from mor.db.connect import Connection, connect
 from mor.merchants.return_settings import KeepIt
@@ -22,11 +23,6 @@ from tests.payments.support import Setup
 from tests.payouts.support import PRICE, next_first, set_up, sgd
 from tests.races import Race, new_race, run_race, second_stops_at
 from tests.returns.support import STAFF, Sold, ask, with_sold
-
-
-@dataclass(frozen=True)
-class _Paid:
-    amount_minor: int
 
 
 async def _run_due(conn: Connection, setup: Setup, only: ConsumerName) -> int:
@@ -94,14 +90,14 @@ async def _race(setup: Setup, sold: Sold, turn: int) -> list[int]:
 
     await run_race(setup.url, race, [refunds(), runs()])
     async with await connect(setup.url) as conn:
-        paid = await fetch_all(
+        paid = await all_values(
             conn,
             "SELECT amount_minor FROM merchant_payout_order_amount"
             " ORDER BY order_id, currency",
             {},
-            _Paid,
+            int,
         )
-    return [each.amount_minor for each in paid]
+    return paid
 
 
 def test_a_run_never_pays_for_an_order_without_the_refund_that_released_it(

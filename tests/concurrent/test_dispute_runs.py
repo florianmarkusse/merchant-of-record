@@ -24,6 +24,7 @@ shows as a failed one.
 """
 
 import random
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -32,7 +33,9 @@ from typing import Literal
 import httpx2
 from fuzz_check import parallel_run, postgresql_scheduler
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all
+from postgresql_kit.rows import (
+    all_values,
+)
 
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection, connect
@@ -639,20 +642,17 @@ async def _drive(state: _Disputes, actions: Sequence[str]) -> None:
 # --- the run --------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _OrderId:
-    id: OrderId
-
-
 async def _start(state: _Disputes) -> None:
     """Before the tasks start; see the module's docstring."""
     world = state.world
     async with await open_ours(state.run) as conn:
         for _ in range(2):
             await take_payment(conn, world, "invoiced", SGD_PRICE, 1, "card")
-        found = await fetch_all(conn, "SELECT id FROM order_ ORDER BY id", {}, _OrderId)
+        found = await all_values(
+            conn, "SELECT id FROM order_ ORDER BY id", {}, uuid.UUID
+        )
         for row in found:
-            state.orders.append(row.id)
+            state.orders.append(OrderId(row))
         await take_payment(conn, world, "invoiced", CUSHION, 1, "card")
         async with transaction(conn):
             account_id = world.shop.account.id

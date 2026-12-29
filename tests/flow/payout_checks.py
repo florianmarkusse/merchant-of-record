@@ -8,7 +8,11 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    one_value,
+)
 
 from mor.bank.entries import tokens
 from mor.db.connect import Connection
@@ -492,11 +496,6 @@ async def check_runs_took_all_that_was_payable(
 # --- once drained ---------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _InCurrency:
-    currency: Currency
-
-
 @dataclass(frozen=True, kw_only=True)
 class _BothSides:
     id: PayoutInstructionId
@@ -517,7 +516,7 @@ class _BothConversions:
 
 async def _said_by_people(conn: Connection) -> set[Currency]:
     """Where a person said what an entry of a rail is, right or wrong."""
-    found = await fetch_all(
+    found = await all_values(
         conn,
         """
         SELECT DISTINCT e.currency
@@ -525,9 +524,9 @@ async def _said_by_people(conn: Connection) -> set[Currency]:
         WHERE m.actor_kind = 'staff' ORDER BY e.currency
         """,
         {},
-        _InCurrency,
+        Currency,
     )
-    return {each.currency for each in found}
+    return set(found)
 
 
 async def _check_as_the_rail_has_them(conn: Connection) -> None:
@@ -710,13 +709,8 @@ PAYOUT_REACHED = (
 )
 
 
-@dataclass(frozen=True)
-class _Name:
-    name: str
-
-
 async def payouts_reached(conn: Connection) -> set[str]:
-    found = await fetch_all(
+    found = await all_values(
         conn,
         """
         SELECT 'a payout ' || state::text AS name FROM merchant_payout
@@ -760,6 +754,6 @@ async def payouts_reached(conn: Connection) -> set[str]:
         ORDER BY name
         """,
         {},
-        _Name,
+        str,
     )
-    return {each.name for each in found} & set(PAYOUT_REACHED)
+    return set(found) & set(PAYOUT_REACHED)

@@ -12,10 +12,14 @@ polled since a person last corrected it. A shipment of a carrier that pushes is 
 polled, and a polling carrier's label is once its start ran.
 """
 
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from postgresql_kit.rows import fetch_all
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+)
 
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection
@@ -272,11 +276,6 @@ async def delivering_to_withdraw(conn: Connection) -> list[Delivering]:
     )
 
 
-@dataclass(frozen=True, kw_only=True)
-class _Withdrawal:
-    shipment_id: ShipmentId
-
-
 async def polling_reached(conn: Connection) -> set[str]:
     """The polling milestones the rows show."""
     reached: set[str] = set()
@@ -295,7 +294,7 @@ async def polling_reached(conn: Connection) -> set[str]:
                     reached.add("polled until the return window closed")
             case PollingState.STOPPED:
                 reached.add("stopped for want of news")
-    late = await fetch_all(
+    late = await all_values(
         conn,
         """
         SELECT w.shipment_id
@@ -308,7 +307,7 @@ async def polling_reached(conn: Connection) -> set[str]:
         ORDER BY w.shipment_id, w.carrier_event_id
         """,
         {},
-        _Withdrawal,
+        uuid.UUID,
     )
     if late:
         reached.add("a withdrawal found by the last look")

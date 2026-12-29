@@ -160,8 +160,8 @@ or database setup, or managing ledger permissions and deployment.
   _:` only where it does real work); a record of 4 or more fields is
   `kw_only` and built with keywords; rows are read through
   `postgresql_kit.rows` (`fetch_one`, `fetch_all`, `one_row`, a single
-  column with `one_value` or `maybe_value`, an existence test with
-  `has_row`) or a `class_row` cursor, never as a tuple; a read that must
+  column with `one_value`, `maybe_value` or `all_values` for a list, an
+  existence test with `has_row`) or a `class_row` cursor, never as a tuple; a read that must
   find a row uses `one_row` or `one_value`, not `fetchone()` and an
   assert; a function that changes a row it read
   takes the row's `Locked…` type, made only by its `lock_*` function; no

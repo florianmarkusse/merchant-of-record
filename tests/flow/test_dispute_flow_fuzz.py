@@ -22,9 +22,9 @@ refunded, unless it took the money.
 
 import asyncio
 import random
+import uuid
 from collections import Counter
 from collections.abc import Coroutine
-from dataclasses import dataclass
 from datetime import timedelta
 from typing import Literal
 
@@ -38,7 +38,10 @@ from hypothesis.stateful import (
     rule,
 )
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, has_row
+from postgresql_kit.rows import (
+    all_values,
+    has_row,
+)
 
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection, connect
@@ -216,11 +219,6 @@ MILESTONES = (
     "met again: settlement_line_book",
 )
 TALLY: Counter[str] = Counter()
-
-
-@dataclass(frozen=True)
-class _OrderRow:
-    id: OrderId
 
 
 class DisputeFlow(RuleBasedStateMachine):
@@ -987,10 +985,10 @@ class DisputeFlow(RuleBasedStateMachine):
         )
 
     async def _orders(self) -> list[OrderId]:
-        found = await fetch_all(
-            self.worker, "SELECT id FROM order_ ORDER BY id", {}, _OrderRow
+        found = await all_values(
+            self.worker, "SELECT id FROM order_ ORDER BY id", {}, uuid.UUID
         )
-        return [row.id for row in found]
+        return [OrderId(row) for row in found]
 
     async def _reached(self) -> set[str]:
         reached = self.met | await disputes_reached(self.worker)

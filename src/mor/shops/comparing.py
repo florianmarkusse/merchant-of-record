@@ -34,7 +34,14 @@ from messaging_kit.outcome import (
     Stale,
     StepResult,
 )
-from postgresql_kit.rows import fetch_all, fetch_one, has_row, one_row, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    fetch_one,
+    has_row,
+    one_row,
+    one_value,
+)
 
 from mor.audit import Actor, ActorKind
 from mor.catalog.shop_prices import record_tax_setting
@@ -360,16 +367,11 @@ async def _differs(
     return digest is None or seen.read_digest != digest
 
 
-@dataclass(frozen=True)
-class _IdRow:
-    id: ProductId
-
-
 async def _doubt_missing(
     conn: Connection, run: LockedRun, now: datetime, rng: random.Random
 ) -> int:
     """What we hold and no page of the run listed."""
-    missing = await fetch_all(
+    missing = await all_values(
         conn,
         """
         SELECT id FROM shop_product
@@ -378,10 +380,10 @@ async def _doubt_missing(
         ORDER BY platform_product_id, id
         """,
         {"connection": run.connection_id, "run": run.id},
-        _IdRow,
+        uuid.UUID,
     )
     for product in missing:
-        await doubt_product(conn, product.id, COMPARER, now, rng)
+        await doubt_product(conn, ProductId(product), COMPARER, now, rng)
     return len(missing)
 
 

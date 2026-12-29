@@ -7,13 +7,19 @@ An order is decided once and for good. So one that was decided before a step loo
 without any lock, has to be told of as such, whatever ran at once."""
 
 import random
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
 import httpx2
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, has_row, one_row
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    has_row,
+    one_row,
+)
 
 from mor.audit import Actor, ActorKind
 from mor.catalog.entering import ShopLeft, lock_entry
@@ -116,22 +122,17 @@ async def pick_order(conn: Connection, picks: random.Random) -> WaitedOrder | No
     return picks.choice(orders) if orders else None
 
 
-@dataclass(frozen=True)
-class _ShopRow:
-    id: ShopConnectionId
-
-
 async def shop_of(
     conn: Connection, merchant_id: MerchantId, picks: random.Random
 ) -> ShopConnectionId:
     """One of the merchant's, from whose admin it answers; our app may be gone there."""
-    shops = await fetch_all(
+    shops = await all_values(
         conn,
         "SELECT id FROM shop_connection WHERE merchant_id = %(merchant)s ORDER BY id",
         {"merchant": merchant_id},
-        _ShopRow,
+        uuid.UUID,
     )
-    return picks.choice(shops).id
+    return ShopConnectionId(picks.choice(shops))
 
 
 # --- the merchant's word, and whoever cancels ----------------------------------------
@@ -305,16 +306,11 @@ async def payment_of(conn: Connection, order_id: OrderId) -> PaidAt:
     )
 
 
-@dataclass(frozen=True)
-class _AtThePsp:
-    id: PspPaymentId
-
-
 async def pay_at_the_psp(
     conn: Connection, control: httpx2.AsyncClient, session_id: CheckoutSessionId
 ) -> bool:
     """The buyer finishes the session's payment. False: the PSP waits for none."""
-    waiting = await fetch_all(
+    waiting = await all_values(
         conn,
         """
         SELECT p.id FROM fake_vendor.psp_fake_payment p
@@ -323,25 +319,20 @@ async def pay_at_the_psp(
         ORDER BY p.id
         """,
         {"session": session_id},
-        _AtThePsp,
+        str,
     )
     for theirs in waiting:
         answer = await control.post(
-            f"{PSP}/payments/{theirs.id}/release",
+            f"{PSP}/payments/{PspPaymentId(theirs)}/release",
             json={"outcome": "paid", "push": "once"},
         )
         assert answer.status_code == 200, answer.text
     return waiting != []
 
 
-@dataclass(frozen=True)
-class _OrderRow:
-    id: OrderId
-
-
 async def order_of(conn: Connection, session_id: CheckoutSessionId) -> OrderId | None:
     """That waited for its merchant."""
-    found = await fetch_all(
+    found = await all_values(
         conn,
         """
         SELECT o.id FROM order_ o
@@ -350,9 +341,9 @@ async def order_of(conn: Connection, session_id: CheckoutSessionId) -> OrderId |
         ORDER BY o.id
         """,
         {"session": session_id},
-        _OrderRow,
+        uuid.UUID,
     )
-    return found[0].id if found else None
+    return OrderId(found[0]) if found else None
 
 
 async def dispute_order(
@@ -374,22 +365,17 @@ async def dispute_order(
     return opened.status_code == 201
 
 
-@dataclass(frozen=True)
-class _OpenDispute:
-    id: PspDisputeId
-
-
 async def disputes_open(conn: Connection) -> list[PspDisputeId]:
-    found = await fetch_all(
+    found = await all_values(
         conn,
         """
         SELECT id FROM fake_vendor.psp_fake_dispute
         WHERE status IN ('needs_response', 'under_review') ORDER BY id
         """,
         {},
-        _OpenDispute,
+        str,
     )
-    return [each.id for each in found]
+    return [PspDisputeId(each) for each in found]
 
 
 async def bank_decides(

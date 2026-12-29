@@ -20,6 +20,7 @@ session is still quoting, and no delivery is open.
 
 import asyncio
 import random
+import uuid
 from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
@@ -34,7 +35,11 @@ from hypothesis.stateful import (
     rule,
 )
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    one_value,
+)
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
@@ -105,22 +110,12 @@ class _SessionQuote:
     quote_address_id: CheckoutAddressId | None
 
 
-@dataclass(frozen=True)
-class _SessionFound:
-    id: CheckoutSessionId
-
-
 @dataclass(frozen=True, kw_only=True)
 class _OptionSum:
     quote_id: QuoteId
     option_no: int
     total_minor: int
     parts_minor: int
-
-
-@dataclass(frozen=True)
-class _AddressCount:
-    addresses: int
 
 
 T0 = RUN_START
@@ -378,7 +373,7 @@ class QuoteFlow(RuleBasedStateMachine):
         not bring the old one back. `_address` numbers the buyers' names in
         the order the addresses were given."""
         behind = self.run(
-            fetch_all(
+            all_values(
                 self.worker,
                 "SELECT s.id FROM checkout_session s"
                 " WHERE s.address_id IS DISTINCT FROM"
@@ -387,7 +382,7 @@ class QuoteFlow(RuleBasedStateMachine):
                 "  ORDER BY substring(a.name FROM '[0-9]+')::int DESC, a.id LIMIT 1)"
                 " ORDER BY s.id",
                 {},
-                _SessionFound,
+                uuid.UUID,
             )
         )
         assert behind == []
@@ -396,7 +391,7 @@ class QuoteFlow(RuleBasedStateMachine):
     def a_session_quoting_is_always_moved_on(self) -> None:
         """A missed notification would leave a buyer waiting for ever."""
         left_waiting = self.run(
-            fetch_all(
+            all_values(
                 self.worker,
                 """
                 SELECT s.id FROM checkout_session s
@@ -421,7 +416,7 @@ class QuoteFlow(RuleBasedStateMachine):
                 ORDER BY s.id
                 """,
                 {"now": self.now},
-                _SessionFound,
+                uuid.UUID,
             )
         )
         assert left_waiting == []
@@ -450,12 +445,12 @@ class QuoteFlow(RuleBasedStateMachine):
     @invariant()
     def no_session_has_more_addresses_than_allowed(self) -> None:
         over = self.run(
-            fetch_all(
+            all_values(
                 self.worker,
                 "SELECT count(*) AS addresses FROM checkout_address GROUP BY session_id"
                 " HAVING count(*) > %(max_addresses)s ORDER BY session_id",
                 {"max_addresses": MAX_ADDRESSES},
-                _AddressCount,
+                int,
             )
         )
         assert over == []

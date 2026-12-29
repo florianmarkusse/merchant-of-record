@@ -14,11 +14,16 @@ commits."""
 
 import hashlib
 import random
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from postgresql_kit.rows import fetch_all, has_row
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    has_row,
+)
 
 from mor.audit import Actor
 from mor.catalog.entering import LockedEntry
@@ -126,11 +131,6 @@ class SoldOut:
     """Of at least one there are not as many left, or it is not there any more."""
 
 
-@dataclass(frozen=True)
-class _IdRow:
-    id: VariantId
-
-
 def to_take(
     supplies: Mapping[VariantId, Supply], wanted: Mapping[VariantId, int]
 ) -> tuple[Taking, ...] | SoldOut:
@@ -161,12 +161,12 @@ async def hold_goods(
     each. After the merchant's lock, shared: whoever writes a variant or a number, and a
     shop that leaves, holds that one alone. `FOR NO KEY UPDATE`, as a variant is deleted
     only under it too."""
-    await fetch_all(
+    await all_values(
         conn,
         "SELECT id FROM variant WHERE id = ANY(%(variants)s)"
         " ORDER BY id FOR NO KEY UPDATE",
         {"variants": list(wanted)},
-        _IdRow,
+        uuid.UUID,
     )
     # By a statement after the locks, which sees what those before us took.
     return to_take(await supplies_of(conn, list(wanted)), wanted)

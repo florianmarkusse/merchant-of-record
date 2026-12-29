@@ -10,7 +10,10 @@ from urllib.parse import urlencode
 
 from conventions_core.dates import rfc3339_seconds
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+)
 
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierTrackingMode
@@ -123,39 +126,29 @@ async def _milestones(setup: Setup) -> list[_Milestone]:
         )
 
 
-@dataclass(frozen=True)
-class _Sent:
-    message_type: str
-
-
 async def _facts_of_people(setup: Setup) -> list[str]:
     async with await connect(setup.url) as conn:
-        rows = await fetch_all(
+        rows = await all_values(
             conn,
             "SELECT message_type::text AS message_type FROM outbox"
             " WHERE actor_id = 'staff-shipments-page' ORDER BY seq",
             {},
-            _Sent,
+            str,
         )
-    return [row.message_type for row in rows]
-
-
-@dataclass(frozen=True)
-class _EventId:
-    carrier_event_id: CarrierEventId
+    return rows
 
 
 async def _event_id(setup: Setup, kind: ShipmentEventKind) -> CarrierEventId:
     async with await connect(setup.url) as conn:
-        rows = await fetch_all(
+        rows = await all_values(
             conn,
             "SELECT carrier_event_id FROM shipment_event WHERE kind = %(kind)s"
             " ORDER BY shipment_id, carrier_event_id",
             {"kind": kind},
-            _EventId,
+            str,
         )
     assert len(rows) == 1
-    return rows[0].carrier_event_id
+    return CarrierEventId(rows[0])
 
 
 def test_a_stated_delivery_opens_the_return_window_from_its_date(

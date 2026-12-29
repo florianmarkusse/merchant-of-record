@@ -8,7 +8,10 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, maybe_value
+from postgresql_kit.rows import (
+    all_values,
+    maybe_value,
+)
 
 from mor.audit import Actor, ActorKind
 from mor.catalog.classifying import (
@@ -84,43 +87,29 @@ class InShop:
     variants: Sequence[ShopVariantId]
 
 
-@dataclass(frozen=True)
-class _ProductRow:
-    product: ShopProductId
-
-
-@dataclass(frozen=True)
-class _VariantRow:
-    variant: ShopVariantId
-
-
 async def shop_has(conn: Connection, shop: ShopDomain) -> InShop:
-    products = await fetch_all(
+    products = await all_values(
         conn,
         """
         SELECT product FROM fake_vendor.shop_fake_product
         WHERE shop = %(shop)s ORDER BY product, flavour, app, shop
         """,
         {"shop": shop},
-        _ProductRow,
+        str,
     )
-    variants = await fetch_all(
+    variants = await all_values(
         conn,
         """
         SELECT variant FROM fake_vendor.shop_fake_variant
         WHERE shop = %(shop)s ORDER BY variant, flavour, app, shop
         """,
         {"shop": shop},
-        _VariantRow,
+        str,
     )
     return InShop(
-        [each.product for each in products], [each.variant for each in variants]
+        [ShopProductId(each) for each in products],
+        [ShopVariantId(each) for each in variants],
     )
-
-
-@dataclass(frozen=True)
-class _IdRow:
-    id: ProductId
 
 
 # How a shop may look: its logo, and its color.
@@ -134,10 +123,13 @@ BRANDS: tuple[ShopBrand, ...] = (
 
 async def known_products(conn: Connection) -> list[ProductId]:
     """That a person can open."""
-    found = await fetch_all(
-        conn, "SELECT id FROM product WHERE state <> 'removed' ORDER BY id", {}, _IdRow
+    found = await all_values(
+        conn,
+        "SELECT id FROM product WHERE state <> 'removed' ORDER BY id",
+        {},
+        uuid.UUID,
     )
-    return [each.id for each in found]
+    return [ProductId(each) for each in found]
 
 
 async def product_in(

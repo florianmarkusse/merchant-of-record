@@ -10,7 +10,12 @@ from typing import Literal
 
 import httpx2
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, has_row, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    has_row,
+    one_value,
+)
 
 import tests.helpers
 from mor.db.connect import Connection
@@ -197,20 +202,15 @@ async def _capture_the_declined(
 # --- the PSP and the buyer's bank -------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _TheirId:
-    id: PspRefundId
-
-
 async def refunds_there(conn: Connection, status: str) -> list[PspRefundId]:
-    found = await fetch_all(
+    found = await all_values(
         conn,
         "SELECT id FROM fake_vendor.psp_fake_refund"
         " WHERE status::text = %(status)s ORDER BY id",
         {"status": status},
-        _TheirId,
+        str,
     )
-    return [refund.id for refund in found]
+    return [PspRefundId(refund) for refund in found]
 
 
 async def end_refund(

@@ -2,19 +2,15 @@
 that fails with it and the rows its step must not leave. Each inbox's own
 tests store the body (`mor.vendor_inbox`)."""
 
-from dataclasses import dataclass
-
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    one_value,
+)
 
 from mor.db.connect import connect
 from mor.ids import BankInboxId, CarrierInboxId, CarrierInvoiceInboxId, PspInboxId
 from mor.messaging.routing import ConsumerName
 from mor.vendor_inbox import UndecodableKind
-
-
-@dataclass(frozen=True)
-class _FailedDelivery:
-    last_error: str
 
 
 async def rows_written(url: str, consumer: ConsumerName) -> int:
@@ -49,7 +45,7 @@ async def assert_failed_undecodable(
     """One delivery of `consumer` waits to be tried again, and its error
     names the exception, the kind and the inbox row."""
     async with await connect(url) as conn:
-        failed = await fetch_all(
+        failed = await all_values(
             conn,
             """
             SELECT last_error FROM outbox_delivery
@@ -58,10 +54,10 @@ async def assert_failed_undecodable(
             ORDER BY seq
             """,
             {"consumer": consumer},
-            _FailedDelivery,
+            str,
         )
     assert len(failed) == 1, failed
-    error = failed[0].last_error
+    error = failed[0]
     assert error.startswith("UndecodableInbox("), error
     assert repr(kind) in error, error
     assert str(inbox_id) in error, error

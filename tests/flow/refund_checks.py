@@ -5,19 +5,22 @@ any snapshot, what holds once drained, and how far a run went.
 `late`: the refunds one of whose calls reached the PSP after we had given up on its
 answer, and which no key held to the refund of its try. Only they may be paid twice."""
 
+import uuid
 from collections.abc import Container
 from dataclasses import dataclass
 
-from postgresql_kit.rows import fetch_all, one_row
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    one_row,
+)
 
 from mor.db.connect import Connection
 from mor.ids import (
-    CreditNoteId,
     OrderId,
     PaymentAttemptId,
     PspRefundId,
     RefundId,
-    SettlementLineId,
 )
 from mor.refunds.records import RefundReason, RefundState, refund_state
 
@@ -253,21 +256,11 @@ async def check_the_psp_was_asked_once_per_try(
             assert refund.standing <= 1, refund
 
 
-@dataclass(frozen=True)
-class _WrongNote:
-    id: CreditNoteId
-
-
-@dataclass(frozen=True)
-class _WrongLine:
-    id: SettlementLineId
-
-
 async def check_credit_notes(conn: Connection) -> None:
     """Each for its refund's amount, on its order's invoice, its lines adding up; none
     for a second capture. One per refund is a key; the numbers are in
     check_invoice_numbers."""
-    wrong = await fetch_all(
+    wrong = await all_values(
         conn,
         """
         SELECT n.id FROM credit_note n
@@ -280,14 +273,14 @@ async def check_credit_notes(conn: Connection) -> None:
         ORDER BY n.id
         """,
         {},
-        _WrongNote,
+        uuid.UUID,
     )
     assert wrong == [], f"credit notes that are not their refund's: {wrong}"
 
 
 async def check_refund_lines(conn: Connection) -> None:
     """A booked line of a refund is of a try that stands as it says."""
-    wrong = await fetch_all(
+    wrong = await all_values(
         conn,
         """
         SELECT l.id FROM settlement_line l
@@ -300,7 +293,7 @@ async def check_refund_lines(conn: Connection) -> None:
         ORDER BY l.id
         """,
         {},
-        _WrongLine,
+        uuid.UUID,
     )
     assert wrong == [], f"refund lines booked for no such try: {wrong}"
 

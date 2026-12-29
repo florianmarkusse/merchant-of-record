@@ -10,7 +10,11 @@ from dataclasses import dataclass
 import httpx2
 from messaging_kit.outcome import Ran
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    one_value,
+)
 
 from mor.db.connect import Connection
 from mor.ids import PspPaymentId
@@ -51,20 +55,15 @@ async def press_pay(run: Run, session: QuotedSession) -> None:
         )
 
 
-@dataclass(frozen=True)
-class _WaitingPayment:
-    id: PspPaymentId
-
-
 async def waiting_payments(conn: Connection) -> list[PspPaymentId]:
-    payments = await fetch_all(
+    payments = await all_values(
         conn,
         "SELECT id FROM fake_vendor.psp_fake_payment"
         " WHERE status = 'requires_action' ORDER BY id",
         {},
-        _WaitingPayment,
+        str,
     )
-    return [waiting.id for waiting in payments]
+    return [PspPaymentId(waiting) for waiting in payments]
 
 
 async def _ask_release(

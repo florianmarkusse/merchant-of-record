@@ -139,6 +139,7 @@ from html_builder import (
 )
 from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import (
+    all_values,
     fetch_all,
     fetch_one,
     has_row,
@@ -2079,24 +2080,16 @@ async def handle_list_disputes(
             fault = await _take_fault(conn, account, "get")
         if fault in ("fail_500", "fail_500_after_work"):
             return _error(500, "internal_error")
-        rows = await fetch_all(
+        found = await all_values(
             conn,
             "SELECT id FROM psp_fake_dispute"
             " WHERE account = %(account)s AND id > %(after)s ORDER BY id",
             {"account": account, "after": request.query_params.get("after", "")},
-            _DisputeIdRow,
+            str,
         )
     if fault == "timeout_after_work":
         await hang()
-    found: list[str] = []
-    for row in rows:
-        found.append(row.id)
     return json_answer(DisputesAnswer(found))
-
-
-@dataclass(frozen=True)
-class _DisputeIdRow:
-    id: str
 
 
 async def handle_get_dispute(
@@ -2994,7 +2987,7 @@ async def handle_cut_settlement(
 
 
 async def _batches_after(conn: FakeConnection, account: str, after: str) -> list[str]:
-    batches = await fetch_all(
+    return await all_values(
         conn,
         """
         SELECT id FROM psp_fake_settlement_batch
@@ -3004,17 +2997,8 @@ async def _batches_after(conn: FakeConnection, account: str, after: str) -> list
         ORDER BY seq
         """,
         {"account": account, "after": after},
-        _BatchIdRow,
+        str,
     )
-    found: list[str] = []
-    for batch in batches:
-        found.append(batch.id)
-    return found
-
-
-@dataclass(frozen=True)
-class _BatchIdRow:
-    id: str
 
 
 @dataclass(frozen=True, kw_only=True)

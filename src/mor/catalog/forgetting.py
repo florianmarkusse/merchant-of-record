@@ -3,10 +3,16 @@
 shop is uninstalled and has asked for it. Never commits."""
 
 import random
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from postgresql_kit.rows import fetch_all, fetch_one, has_row
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    fetch_one,
+    has_row,
+)
 
 from mor.audit import Actor
 from mor.catalog.classifying import carriers_of, follow_the_products
@@ -15,20 +21,9 @@ from mor.ids import (
     HsCode,
     MerchantId,
     MerchantSku,
-    ProductId,
     ShopConnectionId,
 )
 from mor.merchants.classifications import withdraw
-
-
-@dataclass(frozen=True)
-class _IdRow:
-    id: ProductId
-
-
-@dataclass(frozen=True)
-class _SkuRow:
-    merchant_sku: MerchantSku
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -58,14 +53,14 @@ async def forget_products(
     product still carries get its code, as when the shop removes a product."""
     shop = {"connection": connection_id}
     # Whoever classifies one waits here, and finds it gone.
-    await fetch_all(
+    await all_values(
         conn,
         "SELECT id FROM product WHERE connection_id = %(connection)s"
         " ORDER BY id FOR UPDATE",
         shop,
-        _IdRow,
+        uuid.UUID,
     )
-    carried = await fetch_all(
+    carried = await all_values(
         conn,
         """
         SELECT DISTINCT merchant_sku FROM variant
@@ -73,10 +68,10 @@ async def forget_products(
         ORDER BY merchant_sku
         """,
         shop,
-        _SkuRow,
+        str,
     )
     before = await carriers_of(
-        conn, merchant_id, [each.merchant_sku for each in carried]
+        conn, merchant_id, [MerchantSku(each) for each in carried]
     )
     await conn.execute(
         """

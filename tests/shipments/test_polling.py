@@ -2,13 +2,14 @@
 from the label to the poll that ends it, and the times between polls."""
 
 import asyncio
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import pytest
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all
+from postgresql_kit.rows import (
+    all_values,
+)
 
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection, connect
@@ -131,14 +132,9 @@ def test_the_next_poll_by_how_long_the_parcel_had_no_news(
     assert next_poll(polled, NOW) == following
 
 
-@dataclass(frozen=True)
-class _OpenPoll:
-    not_before: datetime
-
-
 async def _open_polls(setup: Setup) -> list[datetime]:
     async with await connect(setup.url) as conn:
-        polls = await fetch_all(
+        polls = await all_values(
             conn,
             """
             SELECT d.not_before
@@ -147,11 +143,11 @@ async def _open_polls(setup: Setup) -> list[datetime]:
             ORDER BY o.seq, d.consumer
             """,
             {},
-            _OpenPoll,
+            datetime,
         )
     moments: list[datetime] = []
     for poll in polls:
-        moments.append(poll.not_before)
+        moments.append(poll)
     return moments
 
 

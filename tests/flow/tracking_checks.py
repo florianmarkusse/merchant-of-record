@@ -12,10 +12,14 @@ no shipment kept (an extra label, cancelled) is kept unmatched; under
 polling, nothing is unmatched, as only our own labels are fetched.
 """
 
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    one_value,
+)
 from psycopg.rows import class_row
 
 from mor.carriers.dev_client import EVENT_KINDS
@@ -160,21 +164,16 @@ class _Reached:
     place: int | None
 
 
-@dataclass(frozen=True)
-class _CorrectedShipment:
-    shipment_id: ShipmentId
-
-
 async def corrected_shipments(conn: Connection) -> frozenset[ShipmentId]:
-    rows = await fetch_all(
+    rows = await all_values(
         conn,
         "SELECT DISTINCT shipment_id FROM shipment_correction ORDER BY shipment_id",
         {},
-        _CorrectedShipment,
+        uuid.UUID,
     )
     found: set[ShipmentId] = set()
     for row in rows:
-        found.add(row.shipment_id)
+        found.add(ShipmentId(row))
     return frozenset(found)
 
 

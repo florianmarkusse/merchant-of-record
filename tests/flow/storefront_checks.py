@@ -2,11 +2,16 @@
 (docs/design-storefront.md §6, §10)."""
 
 import random
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    one_value,
+)
 
 from mor.db.connect import Connection
 from mor.ids import CartId, MerchantId, StorefrontId, StorefrontSlug, VariantId
@@ -177,14 +182,9 @@ async def _end_what_is_due(
             await deliver(conn, wired.http, candidate, now, rng)
 
 
-@dataclass(frozen=True)
-class _CartRow:
-    id: CartId
-
-
 async def _carts(conn: Connection) -> list[CartId]:
-    found = await fetch_all(conn, "SELECT id FROM cart ORDER BY id", {}, _CartRow)
-    return [each.id for each in found]
+    found = await all_values(conn, "SELECT id FROM cart ORDER BY id", {}, uuid.UUID)
+    return [CartId(each) for each in found]
 
 
 # A run's drain moves the clock by less: the ends of 2 days to answer, and a night.

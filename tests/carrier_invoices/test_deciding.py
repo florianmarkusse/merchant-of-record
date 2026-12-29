@@ -13,7 +13,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    one_value,
+)
 
 from mor.carrier_invoices.decisions import (
     Decided,
@@ -109,15 +112,10 @@ def _freight(tracking_number: str | None, vnd: int) -> FakeLine:
     return fake_line(tracking_number, fake_charge("FF", vnd * 100))
 
 
-@dataclass(frozen=True)
-class _Row:
-    id: VarianceCaseId
-
-
 async def _case_of(desk: Desk, number: str) -> VarianceCaseId:
     """The one case of an invoice."""
     async with await connect(desk.url) as conn:
-        (row,) = await fetch_all(
+        (case,) = await all_values(
             conn,
             """
             SELECT v.id FROM variance_case v
@@ -127,9 +125,9 @@ async def _case_of(desk: Desk, number: str) -> VarianceCaseId:
             ORDER BY v.id, l.id, i.id
             """,
             {"number": number},
-            _Row,
+            uuid.UUID,
         )
-    return row.id
+    return VarianceCaseId(case)
 
 
 async def _invoice_of(desk: Desk, number: str) -> CarrierInvoiceId:

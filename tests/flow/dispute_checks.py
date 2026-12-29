@@ -3,11 +3,16 @@
 refund_checks.py: what holds in any snapshot, what holds between two of them, what
 holds once drained, and how far a run went."""
 
+import uuid
 from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from postgresql_kit.rows import fetch_all, one_row
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    one_row,
+)
 
 from mor.db.connect import Connection
 from mor.disputes.records import (
@@ -430,16 +435,6 @@ class _BothSides:
     events: int
 
 
-@dataclass(frozen=True)
-class _UnansweredId:
-    id: DisputeId
-
-
-@dataclass(frozen=True)
-class _UnknownEvidence:
-    explanation: str
-
-
 @dataclass(frozen=True, kw_only=True)
 class _Cancelled:
     order_id: OrderId
@@ -475,15 +470,15 @@ async def check_disputes_drained(conn: Connection) -> None:
         assert each.events == each.their_events, each
         assert each.amount_minor == each.their_amount, each
         assert each.borne_minor == (each.their_amount if each.holds_funds else 0), each
-    unanswered = await fetch_all(
+    unanswered = await all_values(
         conn,
         "SELECT dispute_id AS id FROM dispute_answer WHERE outcome = 'on_its_way'"
         " ORDER BY dispute_id, number",
         {},
-        _UnansweredId,
+        uuid.UUID,
     )
     assert unanswered == [], f"answers still on their way: {unanswered}"
-    unknown = await fetch_all(
+    unknown = await all_values(
         conn,
         """
         SELECT k.explanation FROM fake_vendor.psp_fake_dispute_evidence k
@@ -495,7 +490,7 @@ async def check_disputes_drained(conn: Connection) -> None:
         ORDER BY k.dispute_id, k.of_inquiry
         """,
         {},
-        _UnknownEvidence,
+        str,
     )
     assert unknown == [], f"evidence the PSP has and we do not say so: {unknown}"
     cancelled = await fetch_all(

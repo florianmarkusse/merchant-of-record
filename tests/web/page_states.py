@@ -11,7 +11,10 @@ from urllib.parse import urlencode
 
 import httpx2
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    one_value,
+)
 
 import tests.disputes.support
 from mor.carriers.accounts import create_carrier_account
@@ -44,7 +47,6 @@ from mor.ids import (
     JournalKey,
     MerchantId,
     MerchantSku,
-    VarianceCaseId,
 )
 from mor.ledger.account import DisputeBorne, MerchantPayable
 from mor.ledger.entry import build_entry, credit, debit
@@ -553,11 +555,6 @@ async def _shipment_polled_no_more(setup: Setup) -> PageState:
     )
 
 
-@dataclass(frozen=True)
-class _Opened:
-    id: VarianceCaseId
-
-
 async def _differences(
     setup: Setup, upload: Callable[[bytes], Awaitable[httpx2.Response]]
 ) -> list[PageState]:
@@ -589,16 +586,16 @@ async def _differences(
                     )
                 )
             )
-        found = await fetch_all(
+        found = await all_values(
             conn,
             "SELECT v.id FROM variance_case v"
             " JOIN carrier_invoice_line l ON l.id = v.line_id"
             " WHERE l.invoice_id = %(invoice)s ORDER BY v.id, l.id",
             {"invoice": bill_ids[0]},
-            _Opened,
+            uuid.UUID,
         )
     route = "/staff/carrier-differences/{case_id}"
-    address = f"/staff/carrier-differences/{found[0].id}"
+    address = f"/staff/carrier-differences/{found[0]}"
     pages = [
         await _open(
             setup,

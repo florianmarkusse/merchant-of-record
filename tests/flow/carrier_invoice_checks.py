@@ -3,19 +3,18 @@
 run. The ledger is compared with the rows each posting came from, and once drained
 with what the fake says it billed."""
 
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import LiteralString
 
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    one_value,
+)
 
 from mor.db.connect import Connection
-from mor.ids import (
-    CarrierInvoiceLineId,
-    CarrierInvoiceNo,
-    ShipmentId,
-    VarianceCaseId,
-)
 from mor.ledger.account import AccountKind
 from mor.money.currency import Currency
 
@@ -244,24 +243,9 @@ async def _check_what_we_held(conn: Connection) -> None:
             assert amount <= 0, ("cleared more than was held", kind, at, amount)
 
 
-@dataclass(frozen=True)
-class _Line:
-    id: CarrierInvoiceLineId
-
-
-@dataclass(frozen=True)
-class _Shipment:
-    id: ShipmentId
-
-
-@dataclass(frozen=True)
-class _Case:
-    id: VarianceCaseId
-
-
 async def _check_each_once(conn: Connection) -> None:
     """These read the rows, not the keys that should make them impossible."""
-    twice = await fetch_all(
+    twice = await all_values(
         conn,
         """
         SELECT l.id FROM carrier_invoice_line l
@@ -272,10 +256,10 @@ async def _check_each_once(conn: Connection) -> None:
         ORDER BY l.id
         """,
         {},
-        _Line,
+        uuid.UUID,
     )
     assert twice == [], f"left suspense twice: {twice}"
-    unsaid = await fetch_all(
+    unsaid = await all_values(
         conn,
         """
         SELECT l.id FROM carrier_invoice_line l
@@ -287,10 +271,10 @@ async def _check_each_once(conn: Connection) -> None:
         ORDER BY l.id
         """,
         {},
-        _Line,
+        uuid.UUID,
     )
     assert unsaid == [], f"matched without its one fact: {unsaid}"
-    cleared = await fetch_all(
+    cleared = await all_values(
         conn,
         """
         SELECT s.id FROM shipment s
@@ -300,10 +284,10 @@ async def _check_each_once(conn: Connection) -> None:
         ORDER BY s.id
         """,
         {},
-        _Shipment,
+        uuid.UUID,
     )
     assert cleared == [], f"a group cleared twice: {cleared}"
-    uncleared = await fetch_all(
+    uncleared = await all_values(
         conn,
         """
         SELECT s.id FROM shipment s
@@ -320,13 +304,13 @@ async def _check_each_once(conn: Connection) -> None:
         ORDER BY s.id
         """,
         {},
-        _Shipment,
+        uuid.UUID,
     )
     assert uncleared == [], f"carriage billed and not cleared: {uncleared}"
 
 
 async def _check_decisions(conn: Connection) -> None:
-    skipped = await fetch_all(
+    skipped = await all_values(
         conn,
         """
         SELECT v.id FROM variance_case v
@@ -336,10 +320,10 @@ async def _check_decisions(conn: Connection) -> None:
         ORDER BY v.id
         """,
         {},
-        _Case,
+        uuid.UUID,
     )
     assert skipped == [], f"decisions not numbered 1 to n: {skipped}"
-    gained = await fetch_all(
+    gained = await all_values(
         conn,
         """
         SELECT s.id FROM shipment s
@@ -352,7 +336,7 @@ async def _check_decisions(conn: Connection) -> None:
         ORDER BY s.id
         """,
         {},
-        _Shipment,
+        uuid.UUID,
     )
     assert gained == [], f"a merchant gained on a shipment: {gained}"
 
@@ -379,11 +363,6 @@ class Uploaded:
     body: bytes
 
 
-@dataclass(frozen=True)
-class _Number:
-    vendor_invoice_no: CarrierInvoiceNo
-
-
 async def check_invoices_drained(
     conn: Connection, uploaded: Sequence[Uploaded]
 ) -> None:
@@ -393,15 +372,15 @@ async def check_invoices_drained(
     contents: dict[str, set[bytes]] = {}
     for bill in uploaded:
         contents.setdefault(bill.number, set()).add(bill.body)
-    stored = await fetch_all(
+    stored = await all_values(
         conn,
         "SELECT vendor_invoice_no FROM carrier_invoice ORDER BY vendor_invoice_no, id",
         {},
-        _Number,
+        str,
     )
-    numbers = [str(row.vendor_invoice_no) for row in stored]
+    numbers = [str(row) for row in stored]
     assert numbers == sorted(contents), (numbers, sorted(contents))
-    conflicts = await fetch_all(
+    conflicts = await all_values(
         conn,
         """
         SELECT i.vendor_invoice_no FROM carrier_invoice i
@@ -410,15 +389,15 @@ async def check_invoices_drained(
         ORDER BY i.vendor_invoice_no, i.id
         """,
         {},
-        _Number,
+        str,
     )
     changed: list[str] = []
     for number in sorted(contents):
         if len(contents[number]) > 1:
             changed.append(number)
-    assert [str(row.vendor_invoice_no) for row in conflicts] == changed
+    assert [str(row) for row in conflicts] == changed
     # Half a unit for each charge is what rounding can move.
-    other = await fetch_all(
+    other = await all_values(
         conn,
         """
         SELECT i.vendor_invoice_no FROM carrier_invoice i
@@ -444,10 +423,10 @@ async def check_invoices_drained(
         ORDER BY i.vendor_invoice_no, i.id
         """,
         {},
-        _Number,
+        str,
     )
     assert other == [], f"not what the carrier billed: {other}"
-    left = await fetch_all(
+    left = await all_values(
         conn,
         """
         SELECT l.id FROM carrier_invoice_line l
@@ -468,7 +447,7 @@ async def check_invoices_drained(
         ORDER BY l.id, i.id
         """,
         {},
-        _Line,
+        uuid.UUID,
     )
     assert left == [], f"a line of our label left in suspense: {left}"
 

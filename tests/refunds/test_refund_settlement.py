@@ -7,7 +7,10 @@ from dataclasses import dataclass, replace
 
 import pytest
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+)
 
 from mor.db.connect import connect
 from mor.messaging.guard import DuplicateGuard
@@ -91,21 +94,16 @@ async def _lines(setup: Setup) -> list[_Line]:
         )
 
 
-@dataclass(frozen=True)
-class _Payout:
-    reconciliation: str
-
-
 async def _reconciliations(setup: Setup) -> list[str]:
     async with await connect(setup.url) as conn:
-        payouts = await fetch_all(
+        payouts = await all_values(
             conn,
             "SELECT reconciliation::text AS reconciliation FROM settlement_payout"
             " ORDER BY recorded_at, id",
             {},
-            _Payout,
+            str,
         )
-    return [payout.reconciliation for payout in payouts]
+    return payouts
 
 
 CAPTURE = _Line("capture", "booked", None)

@@ -4,7 +4,11 @@ and the read faults taken back (docs/design-architecture.md §10)."""
 
 from dataclasses import dataclass
 
-from postgresql_kit.rows import fetch_all, has_row, one_row
+from postgresql_kit.rows import (
+    all_values,
+    has_row,
+    one_row,
+)
 
 from mor.db.connect import Connection
 from mor.messaging.routing import ConsumerName
@@ -58,11 +62,6 @@ class _Reached:
     credit_unmatched: bool
 
 
-@dataclass(frozen=True)
-class _ExceptionKind:
-    kind: str
-
-
 async def settlement_reached(conn: Connection) -> set[str]:
     """The settlement and bank milestones that stay in the tables."""
     reached: set[str] = set()
@@ -108,14 +107,14 @@ async def settlement_reached(conn: Connection) -> set[str]:
         reached.add("a credit matched to its payout")
     if found.credit_unmatched:
         reached.add("a credit left for a person")
-    exceptions = await fetch_all(
+    exceptions = await all_values(
         conn,
         "SELECT DISTINCT kind::text AS kind FROM settlement_exception ORDER BY kind",
         {},
-        _ExceptionKind,
+        str,
     )
     for exception in exceptions:
-        reached.add(f"exception: {exception.kind}")
+        reached.add(f"exception: {exception}")
     return reached
 
 

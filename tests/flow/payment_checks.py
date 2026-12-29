@@ -14,7 +14,12 @@ import httpx2
 import postgresql_kit.connection
 from messaging_kit.codec import UndecodableFact
 from postgresql_kit.connection import Connect, transaction
-from postgresql_kit.rows import fetch_all, one_row, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    one_row,
+    one_value,
+)
 from psycopg.rows import class_row
 
 from mor.audit import ActorKind
@@ -23,7 +28,6 @@ from mor.ids import (
     BankEntryId,
     BankTransactionId,
     CheckoutSessionId,
-    OrderId,
     PaymentAttemptId,
     PspLineId,
     PspPayoutId,
@@ -183,21 +187,16 @@ async def check_the_psp_charged_nothing_twice_or_unseen(conn: Connection) -> Non
         ), (reference, state)
 
 
-@dataclass(frozen=True)
-class _Reference:
-    reference: str
-
-
 async def check_one_psp_payment_per_attempt(conn: Connection) -> None:
     """A keyed account replays a resent create; on an unkeyed one we never
     resend. Either way one payment per reference, so a buyer can never be
     shown, or pay, a second one."""
-    repeated = await fetch_all(
+    repeated = await all_values(
         conn,
         "SELECT reference FROM fake_vendor.psp_fake_payment"
         " GROUP BY reference HAVING count(*) > 1 ORDER BY reference",
         {},
-        _Reference,
+        str,
     )
     assert repeated == [], repeated
 
@@ -256,11 +255,6 @@ class _SeriesRow:
     numbers: list[int]
 
 
-@dataclass(frozen=True)
-class _InvoiceNumber:
-    number_text: str
-
-
 async def check_invoice_numbers(conn: Connection) -> None:
     """Per series 1…n, the credit notes' too, no gap and no repeat, and the
     counter one past the last; each invoice for exactly what its payment captured."""
@@ -281,7 +275,7 @@ async def check_invoice_numbers(conn: Connection) -> None:
         numbers = series.numbers
         assert numbers == list(range(1, len(numbers) + 1)), (series.code, numbers)
         assert series.next_number == len(numbers) + 1, series
-    wrong = await fetch_all(
+    wrong = await all_values(
         conn,
         """
         SELECT i.number_text FROM invoice i
@@ -294,7 +288,7 @@ async def check_invoice_numbers(conn: Connection) -> None:
         ORDER BY i.number_text
         """,
         {},
-        _InvoiceNumber,
+        str,
     )
     assert wrong == [], wrong
 
@@ -310,11 +304,6 @@ class _SettlementSumsRow:
     open_with_rounding: int
 
 
-@dataclass(frozen=True)
-class _SettledLine:
-    vendor_line_id: PspLineId
-
-
 async def check_settlement_is_booked_once(conn: Connection) -> None:
     """Settlement's rows and the ledger agree (docs/design-payments.md §7,
     design-payments.md §7): a booked line has its order, its second capture
@@ -325,7 +314,7 @@ async def check_settlement_is_booked_once(conn: Connection) -> None:
     any; what is in transit is the booked nets less the credits matched to
     them in the bank. A line booked twice, a payout booked without its
     row, or a rounding change lost or doubled breaks one of the sums."""
-    unbooked = await fetch_all(
+    unbooked = await all_values(
         conn,
         """
         SELECT l.vendor_line_id FROM settlement_line l
@@ -341,7 +330,7 @@ async def check_settlement_is_booked_once(conn: Connection) -> None:
         ORDER BY l.vendor_line_id
         """,
         {},
-        _SettledLine,
+        str,
     )
     assert unbooked == [], unbooked
     sums = await one_row(
@@ -497,11 +486,6 @@ class _BankTransaction:
     description: str
 
 
-@dataclass(frozen=True)
-class _BankAccountName:
-    name: str
-
-
 async def check_bank_drained(
     conn: Connection, links: Mapping[BankEntryId, SettlementPayoutId]
 ) -> None:
@@ -525,7 +509,7 @@ async def check_bank_drained(
         _BankTransaction,
     )
     assert unread == [], f"bank transactions never stored: {unread}"
-    off = await fetch_all(
+    off = await all_values(
         conn,
         """
         SELECT f.name FROM fake_vendor.bank_fake_account f
@@ -536,7 +520,7 @@ async def check_bank_drained(
         ORDER BY f.name
         """,
         {},
-        _BankAccountName,
+        str,
     )
     assert off == [], f"accounts whose balance is not our `bank`: {off}"
     async with conn.cursor(row_factory=class_row(_BankCreditRow)) as credits_cur:
@@ -612,11 +596,6 @@ class _StuckAttempt:
     state: str
 
 
-@dataclass(frozen=True)
-class _UninvoicedOrder:
-    id: OrderId
-
-
 async def check_drained(conn: Connection) -> None:
     """No attempt stuck; every charge the PSP made is booked, refunded or
     waits on a person; every order has its invoice."""
@@ -628,7 +607,7 @@ async def check_drained(conn: Connection) -> None:
         _StuckAttempt,
     )
     assert stuck == [], f"attempts stuck after the drain: {stuck}"
-    unbooked = await fetch_all(
+    unbooked = await all_values(
         conn,
         """
         SELECT c.reference FROM fake_vendor.psp_fake_charge c
@@ -637,16 +616,16 @@ async def check_drained(conn: Connection) -> None:
         ORDER BY c.reference
         """,
         {},
-        _Reference,
+        str,
     )
     assert unbooked == [], f"charges neither booked nor with a person: {unbooked}"
-    uninvoiced = await fetch_all(
+    uninvoiced = await all_values(
         conn,
         "SELECT o.id FROM order_ o"
         " WHERE NOT EXISTS (SELECT 1 FROM invoice i WHERE i.order_id = o.id)"
         " ORDER BY o.id",
         {},
-        _UninvoicedOrder,
+        uuid.UUID,
     )
     assert uninvoiced == [], f"orders without an invoice after the drain: {uninvoiced}"
 
@@ -657,11 +636,6 @@ class _SessionEnd:
     orders: int
     invoices: int
     attempts: str | None
-
-
-@dataclass(frozen=True)
-class _IssuedNumber:
-    number: int
 
 
 async def check_each_approval_ended(
@@ -697,10 +671,10 @@ async def check_each_approval_ended(
             assert end.state == "paying" and end.orders == 0, ends
             assert end.attempts == "needs_person", ends
             assert guard == DuplicateGuard.NONE, ends
-    issued = await fetch_all(
-        conn, "SELECT number FROM invoice ORDER BY number", {}, _IssuedNumber
+    issued = await all_values(
+        conn, "SELECT number FROM invoice ORDER BY number", {}, int
     )
-    numbers = [one.number for one in issued]
+    numbers = issued
     assert numbers == list(range(1, invoiced + 1)), numbers
 
 

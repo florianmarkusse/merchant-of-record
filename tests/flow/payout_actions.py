@@ -2,13 +2,17 @@
 merchants with orders that are safe to pay, what the rail and our bank do, the people at
 the staff pages, and the drain (docs/design-payouts.md §11)."""
 
+import uuid
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Literal
 
 import httpx2
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+)
 
 import mor.bank.entries
 from mor.audit import Actor, ActorKind
@@ -860,19 +864,14 @@ async def ask_for_a_return(
         )
 
 
-@dataclass(frozen=True)
-class _Claim:
-    id: ReturnRequestId
-
-
 async def claims_open(conn: Connection) -> list[ReturnRequestId]:
-    found = await fetch_all(
+    found = await all_values(
         conn,
         "SELECT id FROM return_request WHERE state = 'requested' ORDER BY id",
         {},
-        _Claim,
+        uuid.UUID,
     )
-    return [claim.id for claim in found]
+    return [ReturnRequestId(claim) for claim in found]
 
 
 async def approve_open_claim(
@@ -1057,20 +1056,15 @@ async def drain_payouts(conn: Connection, state: Paying) -> None:
         await _until_nothing_waits(conn, state)
 
 
-@dataclass(frozen=True)
-class _PaidOrder:
-    id: OrderId
-
-
 async def orders_of(conn: Connection, payout_id: MerchantPayoutId) -> list[OrderId]:
-    found = await fetch_all(
+    found = await all_values(
         conn,
         "SELECT order_id AS id FROM merchant_payout_order"
         " WHERE payout_id = %(payout)s ORDER BY order_id",
         {"payout": payout_id},
-        _PaidOrder,
+        uuid.UUID,
     )
-    return [order.id for order in found]
+    return [OrderId(order) for order in found]
 
 
 async def run_months_payouts(conn: Connection, state: Paying) -> None:

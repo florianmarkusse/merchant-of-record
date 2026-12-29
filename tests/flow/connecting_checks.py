@@ -1,10 +1,17 @@
 """What holds of every shop's connection (docs/design-storefront.md §9, §10), whatever
 the merchant, the platform and the worker did, in whatever order."""
 
+import uuid
 from dataclasses import dataclass
 
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, has_row, maybe_value, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    has_row,
+    maybe_value,
+    one_value,
+)
 
 from mor.db.connect import Connection
 from mor.ids import MerchantId, ShopConnectionId, ShopDomain
@@ -28,23 +35,18 @@ NEXT_STATES = {
 }
 
 
-@dataclass(frozen=True)
-class _Id:
-    id: ShopConnectionId
-
-
 async def connections(conn: Connection) -> list[LockedConnection]:
     """Every connection with its tokens opened, by its shop's address."""
     found: list[LockedConnection] = []
     async with transaction(conn):
-        ids = await fetch_all(
+        ids = await all_values(
             conn,
             "SELECT id FROM shop_connection ORDER BY shop_domain, id",
             {},
-            _Id,
+            uuid.UUID,
         )
         for each in ids:
-            found.append(await lock_connection(conn, KEYS, each.id))
+            found.append(await lock_connection(conn, KEYS, ShopConnectionId(each)))
     return found
 
 
@@ -151,14 +153,9 @@ async def check_connections(conn: Connection) -> None:
     await check_no_advisory_lock_is_held(conn)
 
 
-@dataclass(frozen=True)
-class _Merchant:
-    id: MerchantId
-
-
 async def merchant_ids(conn: Connection) -> set[MerchantId]:
-    found = await fetch_all(conn, "SELECT id FROM merchant ORDER BY id", {}, _Merchant)
-    return {merchant.id for merchant in found}
+    found = await all_values(conn, "SELECT id FROM merchant ORDER BY id", {}, uuid.UUID)
+    return {MerchantId(merchant) for merchant in found}
 
 
 # --- what the platform would say -----------------------------------------------------

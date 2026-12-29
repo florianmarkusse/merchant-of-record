@@ -18,14 +18,15 @@ import signal
 import sys
 from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NewType
 
 import psycopg
 import pytest
 from postgresql_kit import test_cluster
-from postgresql_kit.rows_sync import fetch_all
+from postgresql_kit.rows_sync import (
+    all_values,
+)
 from psycopg.rows import TupleRow
 
 
@@ -107,11 +108,6 @@ def _stopped_children(postmaster: int) -> list[int]:
     return stopped
 
 
-@dataclass(frozen=True)
-class _BackendPid:
-    pid: int
-
-
 def resume_paused_backends(
     conn: psycopg.Connection[TupleRow], databases: tuple[DatabaseName, ...]
 ) -> list[int]:
@@ -126,21 +122,21 @@ def resume_paused_backends(
     stopped = set(_stopped_children(postmaster))
     if not stopped:
         return []
-    rows = fetch_all(
+    rows = all_values(
         conn,
         "SELECT DISTINCT pid FROM pg_stat_activity"
         " WHERE datname = ANY(%(databases)s) ORDER BY pid",
         {"databases": list(databases)},
-        _BackendPid,
+        int,
     )
     resumed: list[int] = []
     for row in rows:
-        if row.pid in stopped:
+        if row in stopped:
             try:
-                os.kill(row.pid, signal.SIGCONT)
+                os.kill(row, signal.SIGCONT)
             except ProcessLookupError:
                 continue
-            resumed.append(row.pid)
+            resumed.append(row)
     return resumed
 
 

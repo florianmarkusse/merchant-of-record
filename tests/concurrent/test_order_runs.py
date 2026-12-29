@@ -31,7 +31,10 @@ from datetime import timedelta
 
 import httpx2
 from fuzz_check import parallel_run, postgresql_scheduler
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    one_value,
+)
 
 from mor.checkout.records import SESSION_LIFETIME
 from mor.db.connect import Connection, connect
@@ -181,21 +184,16 @@ async def _a_buyer_opens_the_checkout_page(state: _Orders) -> None:
     assert response.status_code in (200, 303), response.text
 
 
-@dataclass(frozen=True)
-class _OrderLink:
-    buyer_token: str
-
-
 async def _a_buyer_opens_the_order(state: _Orders) -> None:
     """The order's page and its invoice, read one after the other while the
     workers go on: an invoice once shown is there."""
     async with await open_ours(state.run) as conn:
-        links = await fetch_all(
-            conn, "SELECT buyer_token FROM order_ ORDER BY id", {}, _OrderLink
+        links = await all_values(
+            conn, "SELECT buyer_token FROM order_ ORDER BY id", {}, str
         )
     if not links:
         return
-    page = f"http://mor/o/{state.rng.choice(links).buyer_token}"
+    page = f"http://mor/o/{state.rng.choice(links)}"
     shown = await state.control.get(page)
     assert shown.status_code == 200, shown.text
     invoice_page = await state.control.get(f"{page}/invoice")

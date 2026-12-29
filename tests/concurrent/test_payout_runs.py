@@ -15,13 +15,17 @@ serial machine does, with the same checks.
 """
 
 import random
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal
 
 from fuzz_check import parallel_run, postgresql_scheduler
-from postgresql_kit.rows import fetch_all, has_row
+from postgresql_kit.rows import (
+    all_values,
+    has_row,
+)
 
 from mor.db.connect import Connection, connect
 from mor.ids import OrderId
@@ -486,20 +490,15 @@ async def _due(
     return [each for each in found if each.consumer == consumer]
 
 
-@dataclass(frozen=True)
-class _OrderId:
-    id: OrderId
-
-
 async def _orders(conn: Connection, setup: Setup) -> list[OrderId]:
-    found = await fetch_all(
+    found = await all_values(
         conn,
         "SELECT o.id FROM order_ o JOIN checkout_session s ON s.id = o.session_id"
         " WHERE s.merchant_id = %(merchant)s ORDER BY o.id, s.id",
         {"merchant": setup.shop.merchant_id},
-        _OrderId,
+        uuid.UUID,
     )
-    return [order.id for order in found]
+    return [OrderId(order) for order in found]
 
 
 # --- the driver ---------------------------------------------------------------------

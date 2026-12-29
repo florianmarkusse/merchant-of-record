@@ -5,11 +5,14 @@ immutable, with every part exact and rounded, and the inputs it used.
 stored; `read_quote` gives the same record back, which a property checks.
 """
 
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 
-from postgresql_kit.rows import fetch_all
+from postgresql_kit.rows import (
+    all_values,
+)
 from psycopg.rows import class_row
 
 from mor.checkout.records import QuoteState
@@ -296,16 +299,6 @@ async def store_refused(conn: Connection, refused: RefusedQuote) -> None:
     )
 
 
-@dataclass(frozen=True)
-class _PlaceholderRow:
-    key: str
-
-
-@dataclass(frozen=True)
-class _QuoteIdRow:
-    id: QuoteId
-
-
 @dataclass(frozen=True, kw_only=True)
 class _QuoteRow:
     id: QuoteId
@@ -459,16 +452,13 @@ async def read_quote(conn: Connection, quote_id: QuoteId) -> StoredQuote | None:
                 parts=tuple(by_option.get(option_row.option_no, [])),
             )
         )
-    placeholder_rows = await fetch_all(
+    placeholders = await all_values(
         conn,
         "SELECT key FROM quote_placeholder WHERE quote_id = %(quote)s"
         " ORDER BY placeholder_no",
         {"quote": quote_id},
-        _PlaceholderRow,
+        str,
     )
-    placeholders: list[str] = []
-    for placeholder in placeholder_rows:
-        placeholders.append(placeholder.key)
     async with conn.cursor(row_factory=class_row(StoredNotOffered)) as cur:
         await cur.execute(
             """
@@ -529,16 +519,16 @@ async def session_quotes(
     conn: Connection, session_id: CheckoutSessionId
 ) -> list[StoredQuote]:
     """Every quote of a session, newest first: for the staff page."""
-    quote_ids = await fetch_all(
+    quote_ids = await all_values(
         conn,
         "SELECT id FROM quote WHERE session_id = %(session)s"
         " ORDER BY made_at DESC, id DESC",
         {"session": session_id},
-        _QuoteIdRow,
+        uuid.UUID,
     )
     found: list[StoredQuote] = []
-    for quote_row in quote_ids:
-        stored = await read_quote(conn, quote_row.id)
+    for quote_id in quote_ids:
+        stored = await read_quote(conn, QuoteId(quote_id))
         assert stored is not None
         found.append(stored)
     return found

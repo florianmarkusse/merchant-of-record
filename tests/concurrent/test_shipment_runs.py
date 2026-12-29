@@ -40,6 +40,7 @@ unique violation raises) and no advisory lock held.
 """
 
 import random
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -48,7 +49,10 @@ from typing import Literal
 import httpx2
 from fuzz_check import parallel_run, postgresql_scheduler
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    one_value,
+)
 
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
@@ -545,11 +549,6 @@ async def _a_fault_is_scripted(state: _Shipments) -> None:
 
 
 @dataclass(frozen=True)
-class _StuckShipment:
-    id: ShipmentId
-
-
-@dataclass(frozen=True)
 class _Correction:
     shipment_id: ShipmentId
     change: Change
@@ -557,18 +556,18 @@ class _Correction:
 
 async def _stuck(state: _Shipments) -> list[ShipmentId]:
     async with await open_ours(state.run) as conn:
-        shipments = await fetch_all(
+        shipments = await all_values(
             conn,
             "SELECT id FROM shipment"
             " WHERE booking_state IN ('label_failed', 'needs_person')"
             " ORDER BY (SELECT min(o.seq) FROM outbox o"
             "           WHERE o.aggregate_id = shipment.id), id",
             {},
-            _StuckShipment,
+            uuid.UUID,
         )
     found: list[ShipmentId] = []
     for shipment in shipments:
-        found.append(shipment.id)
+        found.append(ShipmentId(shipment))
     return found
 
 

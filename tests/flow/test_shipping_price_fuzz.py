@@ -35,7 +35,11 @@ from hypothesis.stateful import (
 )
 from messaging_kit.outcome import Skipped
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    one_value,
+)
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -95,11 +99,6 @@ class _FaultCount:
 class _HandledRow:
     message_id: uuid.UUID
     aggregate_id: uuid.UUID
-
-
-@dataclass(frozen=True)
-class _OpenRequests:
-    requests: int
 
 
 @dataclass(frozen=True)
@@ -302,7 +301,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
     @invariant()
     def at_most_one_request_is_open_per_combination(self) -> None:
         repeated = self.run(
-            fetch_all(
+            all_values(
                 self.worker,
                 "SELECT count(*) AS requests FROM shipping_price_lookup"
                 " WHERE state = 'requested'"
@@ -311,7 +310,7 @@ class ShippingPriceFlow(RuleBasedStateMachine):
                 " ORDER BY carrier, service, origin, destination, weight_g,"
                 " length_mm, width_mm, height_mm",
                 {},
-                _OpenRequests,
+                int,
             )
         )
         assert repeated == []

@@ -28,6 +28,7 @@ delivery raised or left due and no advisory lock held.
 """
 
 import random
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -36,7 +37,12 @@ from typing import Literal
 import httpx2
 from fuzz_check import parallel_run, postgresql_scheduler, scheduler, turns
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, has_row, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    has_row,
+    one_value,
+)
 
 from mor.checkout.flow import QUOTE_VALID_FOR
 from mor.checkout.records import SESSION_LIFETIME
@@ -429,14 +435,9 @@ async def _a_psp_call_fails(state: _Payments) -> None:
         await _script_fault(state, _drawn_fault(state.rng))
 
 
-@dataclass(frozen=True)
-class _EarlierAttempt:
-    id: PaymentAttemptId
-
-
 async def _earlier_attempts(conn: Connection) -> set[PaymentAttemptId]:
     """The ended attempts of sessions whose later attempt is open."""
-    found = await fetch_all(
+    found = await all_values(
         conn,
         """
         SELECT a.id FROM payment_attempt a
@@ -448,9 +449,9 @@ async def _earlier_attempts(conn: Connection) -> set[PaymentAttemptId]:
         ORDER BY a.id
         """,
         {},
-        _EarlierAttempt,
+        uuid.UUID,
     )
-    return {earlier.id for earlier in found}
+    return {PaymentAttemptId(earlier) for earlier in found}
 
 
 async def _an_earlier_end_is_met_again(state: _Payments) -> None:

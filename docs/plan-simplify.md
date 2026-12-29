@@ -57,7 +57,10 @@ the tests that checked less than they said now check it. Step 2 is done: the sha
 in the conventions (d73d9dc). Step 3 is done: the concurrent runs share their harness, and the flow
 fuzzers and other tests their helpers (`tests/helpers.py`). Step 4 is done: every layer was
 compared across the domains, and what they can share is in steps 4b, 4c and 5. Nothing is
-deployed. **Next is step 4b**, in the conventions; the user approved the function it adds.
+deployed. Step 4b is done: the kits read a
+one-column list with `all_values` (162f7b0). Step 4c is done: the one-field records that only
+list reads used are gone, and `_Number` (`return_actions.py`) stays, as a single read uses it
+too. **Next is step 5.**
 
 ## Decisions
 
@@ -168,6 +171,8 @@ rules `connection-parameter-first` and `no-sql-composition`, and, if a list of a
 read as `str` is to be found, `typed_checks/rows.py`. The row-order check finds a reader by its
 `LiteralString` parameter, so there only a case is added. `storage.md` names the readers too.
 
+Done. Conventions 162f7b0.
+
 ### 4c. One-column lists read by it
 
 Tier: light — one pattern over 89 reads; a codemod script.
@@ -178,8 +183,11 @@ record goes, and `[row.id for row in rows]` becomes `[OrderId(found) for found i
 nothing. Not these: a field that may be None (`decided_by` in `catalog_checks.py`), `_Asked`
 (`test_payment_runs.py`) and `_Tracked` (`test_shipment_flow_fuzz.py`), which are used as
 records too. The fuzzers' draws stay, as a list keeps its order and length.
+`all_values` raises `TypeError` on a null, so a column that may be NULL keeps its record.
 A read whose rows nobody uses, only locked (`catalog/forgetting.py`, `catalog/quantities.py`),
 may take `all_values` too.
+
+Done.
 
 ### 5. What the domains share
 

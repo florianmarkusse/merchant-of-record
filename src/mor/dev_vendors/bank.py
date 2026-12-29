@@ -32,7 +32,11 @@ from typing import Literal
 import msgspec
 import psycopg
 from postgresql_kit.connection import Connect, transaction
-from postgresql_kit.rows import fetch_all, maybe_value, one_value
+from postgresql_kit.rows import (
+    all_values,
+    maybe_value,
+    one_value,
+)
 from psycopg.rows import class_row
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -309,11 +313,6 @@ async def _account_currency(conn: FakeConnection, account: str) -> str | None:
     )
 
 
-@dataclass(frozen=True)
-class _Scripted:
-    fault: str
-
-
 async def handle_destination(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
@@ -473,15 +472,15 @@ async def handle_list(
             currency = await _account_currency(conn, account)
             if currency is None:
                 return _error(404, "unknown_account")
-            scripted = await fetch_all(
+            scripted = await all_values(
                 conn,
                 "DELETE FROM bank_fake_scripted WHERE account = %(account)s"
                 " RETURNING fault",
                 {"account": account},
-                _Scripted,
+                str,
             )
         if scripted:
-            if scripted[0].fault == "timeout":
+            if scripted[0] == "timeout":
                 await hang()
             return _error(500, "internal")
         if not after.isdigit():

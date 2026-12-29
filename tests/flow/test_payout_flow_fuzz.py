@@ -23,9 +23,9 @@ in-transit account is zero, unless the bank hid what an entry was or a person sa
 
 import asyncio
 import random
+import uuid
 from collections import Counter
 from collections.abc import Coroutine
-from dataclasses import dataclass
 from datetime import timedelta
 from typing import Literal
 
@@ -39,7 +39,10 @@ from hypothesis.stateful import (
     rule,
 )
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import (
+    all_values,
+    one_value,
+)
 
 from mor.db.connect import Connection, connect
 from mor.disputes.decisions import DisputeVerdict
@@ -195,11 +198,6 @@ MILESTONES = (
 )
 SOME_MONEY = Money(5_000, Currency.SGD)
 TALLY: Counter[str] = Counter()
-
-
-@dataclass(frozen=True)
-class _OrderRow:
-    id: OrderId
 
 
 class PayoutFlow(RuleBasedStateMachine):
@@ -850,10 +848,10 @@ class PayoutFlow(RuleBasedStateMachine):
         return found
 
     async def _orders(self) -> list[OrderId]:
-        found = await fetch_all(
-            self.worker, "SELECT id FROM order_ ORDER BY id", {}, _OrderRow
+        found = await all_values(
+            self.worker, "SELECT id FROM order_ ORDER BY id", {}, uuid.UUID
         )
-        return [row.id for row in found]
+        return [OrderId(row) for row in found]
 
     async def _losses(self) -> int:
         return len(to_decide(await our_disputes(self.worker)))

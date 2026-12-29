@@ -11,7 +11,11 @@ from datetime import timedelta
 
 from messaging_kit.outcome import Stale
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_row, one_value
+from postgresql_kit.rows import (
+    all_values,
+    one_row,
+    one_value,
+)
 
 from mor.audit import ActorKind
 from mor.checkout.records import SESSION_LIFETIME, AfterPayment
@@ -50,16 +54,6 @@ from tests.payments.support import (
 class _InvoiceTotals:
     total_minor: int
     lines_minor: int
-
-
-@dataclass(frozen=True)
-class _InvoiceNumber:
-    number_text: str
-
-
-@dataclass(frozen=True)
-class _KybChange:
-    state: str
 
 
 async def _order_page_url(setup: Setup) -> str:
@@ -179,11 +173,11 @@ def test_invoice_numbers_run_on_across_orders_and_a_redelivery_takes_none(
                     setup.rng,
                 )
             assert isinstance(again, Stale)
-            invoices = await fetch_all(
+            invoices = await all_values(
                 conn,
                 "SELECT number_text FROM invoice ORDER BY number",
                 {},
-                _InvoiceNumber,
+                str,
             )
             next_number = await one_value(
                 conn,
@@ -191,7 +185,7 @@ def test_invoice_numbers_run_on_across_orders_and_a_redelivery_takes_none(
                 {},
                 int,
             )
-        numbers = [issued.number_text for issued in invoices]
+        numbers = invoices
         assert numbers == ["INV-2043-000001", "INV-2043-000002"]
         assert next_number == 3
 
@@ -275,15 +269,15 @@ def test_a_merchant_without_approved_kyb_takes_no_payment(database_url: str) -> 
                 == 0
             )
         async with await connect(setup.url) as conn:
-            changes = await fetch_all(
+            changes = await all_values(
                 conn,
                 "SELECT state::text AS state FROM merchant_kyb_change"
                 " ORDER BY changed_at",
                 {},
-                _KybChange,
+                str,
             )
         # The shop's approval, then the two changes here, each recorded.
-        states = [change.state for change in changes]
+        states = changes
         assert states == ["approved", "pending", "suspended"]
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
