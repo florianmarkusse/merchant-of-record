@@ -54,7 +54,8 @@ positional, `_get`/`_post` in `main.py`).
 
 Step 1 is done: the bugs the survey found are fixed, save the market hash (step 10), and
 the tests that checked less than they said now check it. Step 2 is done: the shared helpers are
-in the conventions (d73d9dc). Nothing is deployed. **Next is step 3**.
+in the conventions (d73d9dc). Step 3a is done: the concurrent runs share their harness. Nothing
+is deployed. **Next is step 3b**.
 
 ## Decisions
 
@@ -102,27 +103,28 @@ fruggals, news-check and recruitment have the same shapes.
 
 Done. Conventions d73d9dc.
 
-### 3. The test harness
+### 3a. The concurrent runs
 
-Tier: heavy — fuzzers and concurrent runs, whose draws must not change.
+Tier: heavy — concurrent runs, whose draws must not change.
 
-First a false alarm of the harness: `the_psp_releases_a_payment` (`tests/concurrent/actions.py`)
-reads the waiting payments and then releases one, which a worker may have cancelled in between
-(`psp_payment_abandon`); the fake answers `not_waiting` and the run fails. The nightly soak can
-meet it. `test_settlement_runs.py` with `seed=96` shows it.
+00 test harness, A1, A2, A11 and A12, and the false alarm of a payment released after a worker
+cancelled it.
 
-00 test harness, A1 to A13. The 12 runs' `except` also names `scheduler.Finding`, which the
-shared version of A2 keeps, and `drain` takes `may_fail` for a test about a failed delivery.
-Keep the replay test of each concurrent run. Split
-the flow fuzzers from the concurrent runs if it outgrows a session.
+Done.
 
-How the shared helpers of step 2 are used:
+### 3b. The flow fuzzers and the other tests
 
-- `run_seeds` is called in each test file, never in a helper: the soak check refuses it there.
-- `one_run` is async and returns `parallel_run.Ended`; pinned seeds go in `pinned`.
-- `TALLY.clear()` stays before `run_rounds`.
-- The replay assertion (`assert_replays`) belongs in `tests/concurrent/run.py`, as its lock
-  milestone is the project's own.
+Tier: heavy — fuzzers, whose draws must not change.
+
+00 test harness, A3 to A10 and A13. `drain` takes `may_fail` for a test about a failed delivery.
+
+- A4: `fuzz_check.replay.run_rounds`, with `TALLY.clear()` staying before it.
+- A10 is done for the concurrent runs' setup (`started` in `tests/concurrent/run.py`), not for
+  the four `_drain_and_check` and the other sites.
+- A7 names sites in the concurrent runs too (payment, settlement, shipment, shop).
+- To show that draws did not change: a scratch test that runs `_one_run` on a few seeds and
+  hashes its steps, before and after, beside the other tests in `tests/concurrent/`. A state
+  machine's trace (`docs/design-replay.md`) does the same for a flow fuzzer.
 
 ### 4. Search across the domains
 
