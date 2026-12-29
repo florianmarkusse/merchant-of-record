@@ -1,6 +1,7 @@
 # The app's listing at Shopify
 
-Status: a draft, not submitted. The fields and their limits are Shopify's (docs read
+Status: a draft, put off: the app is not published for now (`design-storefront.md` §12).
+The questions for Shopify come first (`research/shopify-merchant-of-record.md` §8). The fields and their limits are Shopify's (docs read
 27-Dec-2026: its app store requirements and best practices). The listing promises only
 what is built (`design-storefront.md` §9, first version): no selling and no storefront
 until they are there. Each change to what the app does is checked against this.
@@ -76,6 +77,7 @@ of the steps above.
   theme banner so our app stays strictly read-only (`read_products`, `read_inventory`,
   `read_locales`, `unauthenticated_read_product_listings`). App Review may still question
   the separate international shop disclosed in the notes above.
+- The merchant's consent to copying its catalog, in the app (`design-storefront.md` §12).
 - A public server, staff sign-in, a privacy policy and a support address.
 - Public distribution of the app, which cannot be changed once chosen. Only then does our
   signed key open shops outside our own organization.

@@ -49,7 +49,8 @@ last deployed are of a closed tunnel, so opening the app in the store fails unti
 opened again and deployed (`design-test-setup.md` §2; ask the owner first). The Shopify
 CLI is logged in with a passkey. Not tried there: a price abroad, a product with more than
 25 variants, and Shopify's own `shop/redact`, which comes 48 hours after an uninstall.
-The listing's draft is `shopify-listing.md`; submitting it and choosing public
+The app is not published for now (S §12): the first merchants each get a custom app, after
+step 10. The listing's draft is `shopify-listing.md`; submitting it and choosing an app's
 distribution, which cannot be changed later, are the owner's.
 
 Trying it in the sandbox needs `SECRET_KEYS` from `.env.sandbox`, a file the owner makes
@@ -67,7 +68,7 @@ it again (`mor.markets.load --write`), then seed.
 An order that waits for its merchant is cancelled without a shipment
 (`mor.orders.confirming.cancel_order`).
 
-**Before the app can be listed**: a public server (Deploy) and staff
+**Before a merchant can use the app**, published or not: a public server (Deploy) and staff
 sign-in, slices of their own in `README.md`. They can be built beside this plan too. And
 maybe a check of the label in Shopify's mobile app (`README.md`, Waiting until needed).
 
@@ -308,5 +309,17 @@ Tier: heavy — its docs left open how an app is installed and how it exposes pr
 inventory and webhooks.
 
 S §2: read its docs first and update S §12, then the read-only module. Whatever it
-cannot do becomes a capability value the fake offers too. Then the design describes what
-exists, `README.md` moves the slice to Built, and this plan goes.
+cannot do becomes a capability value the fake offers too.
+
+### 10. A custom app in a merchant's own Shopify store
+
+Tier: heavy — a new way to get tokens, under the locks of the others.
+
+S §9 (how we get a token) and §12 (not published): read Shopify's docs on token exchange
+first: how long its tokens last, whether they renew, and what an uninstall does to them. Then
+the mode for it, in the module and the fake, or `refresh_token` if that fits; its fuzzers; and
+how staff set up a merchant's app (`python -m mor.shops`), the addresses we call from
+included. Only the pilot's Shopify merchants need it, so the owner may put it before step 9.
+
+Then the design describes what exists, `README.md` moves the slice to Built, and this plan
+goes.

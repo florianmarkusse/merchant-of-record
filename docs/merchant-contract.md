@@ -17,6 +17,7 @@ named behind each term; a decision that changes one of them changes this page to
 | 3 | Nothing is sold before we approved the merchant (KYB). A suspension stops new payments; one already open runs to its end | `design-payments.md` §6 |
 | 4 | We decide the customs code that is declared; the merchant's is a hint | `design-shipments.md` §4 |
 | 5 | We offer apparel only for now | `design-shipments.md` §12 |
+| 44 | The merchant lets us copy its products, texts, photos and brand from its shop into the international storefront, and sell them there through our own checkout. Agreed before it gets our app | `design-storefront.md` §12 |
 
 **Shipping costs**
 

@@ -54,7 +54,7 @@ It comes next to the two other ways in, and all three end in the same checkout s
 A platform is a **port** like a carrier or PSP (`design-architecture.md` §6): plain
 functions over frozen records, one registry that matches on `ShopPlatform`, differences
 as capability data on our app there (`shop_app`: one per platform and environment, as a
-carrier account), and a fake platform over HTTP that offers every mode. The code is `src/mor/shops/` (port, registry, one module per platform) and
+carrier account, and one per merchant while Shopify's is not published, §12), and a fake platform over HTTP that offers every mode. The code is `src/mor/shops/` (port, registry, one module per platform) and
 `src/mor/catalog/`; the storefront's pages are in `src/mor/web/`. No theme extension
 package is needed.
 
@@ -528,7 +528,8 @@ identically across Shopify, Haravan and social-only merchants.
 - **First version: what is ready to sell, and what it would cost abroad.** After
   installing, the merchant sees its products, what each still needs (§4), the full price
   per country, and its storefront's preview. That is useful before any sale is possible,
-  so **it is what we list in the app store first**. The listing promises only that.
+  so **it is what we list in the app store first**, once we publish (§12). The listing
+  promises only that.
 - Beside it, built: the storefront's settings (including marketplace opt-in), go live or
   pause, and the share guide (§8). Why a storefront cannot go live is one function
   (`mor.storefront.settings.live_blocker`), for the page and the step alike.
@@ -701,7 +702,7 @@ The fuzzers' invariants, after draining with faults off:
 |---|---|---|
 | A | products, variants, what is sellable, classification per product, boxes | no |
 | B | the port, the fake shop, connecting, sync, their fuzzers | no |
-| C | the Shopify module and the app's first pages | **the first listing** |
+| C | the Shopify module and the app's first pages | the app, not published yet (§12) |
 | D | storefront pages, cart, preview, share guide | preview |
 | E | merchant order confirmation, `out_of_stock`, 2-day timeout, cancelling before confirmation, their fuzzers | selling |
 | F | the Haravan module | Haravan's listing |
@@ -738,11 +739,29 @@ merchant's consent. Before automated HS-code classification (§4) trains or fine
 synced Shopify product text, capture explicit merchant consent (or keep training off
 Shopify-synced text).
 
-**To settle before the listing: the merchant's consent to copy its catalog.** The same item
-2.3.24 also forbids reproducing a substantial part of a shop's catalog, or taking its purchases
-through a checkout it did not authorize, without Shopify's written consent or the merchant's.
-Our storefront does both, so the merchant must agree to it in words we keep, not only by
-installing the app.
+**Decided: the Shopify app is not published for now.** The first merchants (3 to 10) each get
+a custom app of their own, which Shopify does not review and which installs only in that
+merchant's store or its Plus organization. An unlisted app would still be reviewed. We find
+these merchants ourselves. Shopify points to public distribution for many merchants, so this
+is for a pilot, not a way around the review.
+
+- A custom app cannot become a public one: later each merchant installs the public app anew.
+- The API Terms are read as holding for a custom app too, 2.3.18 and 2.3.24 included.
+- **Our way to get a token does not work there yet**: `signed_key` opens only our own
+  organization's stores until the app has public distribution (§9). Shopify's docs name token
+  exchange for an embedded app (`plan-storefront.md`, step 10).
+- A new custom app outside our organization needs a list of the addresses we call from.
+- **We publish** once there are real sales, and Shopify has answered whether the model is
+  allowed (`research/shopify-merchant-of-record.md` §8). If it says no, merchants upload their
+  catalog as a CSV, which needs no app.
+
+**To build when we publish: the merchant's consent in the app.** API Terms 2.3.24 also
+forbids reproducing a substantial part of a shop's catalog, or taking its purchases through a
+checkout it did not authorize, without Shopify's written consent or the merchant's. Our
+storefront does both. In the pilot the merchant agrees in its contract, before it gets the app
+(`merchant-contract.md`, 44). In the published app it agrees to the copying when it first opens
+the app, before the first sync, and to the contract with the sale before it goes live. Who
+agreed, when and to which text is kept per merchant and shop, for every platform alike.
 
 **The app is free.** Our margin is in the buyer's price, so nothing goes through
 Shopify's billing.

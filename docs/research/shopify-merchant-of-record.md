@@ -121,7 +121,28 @@ those we aim at.
 - Once we have sales to show: ask Shopify what it wants of a merchant of record in its checkout.
 - If merchants with foreign orders refuse a separate shop: design the importer version.
 
-## 7. Sources
+## 7. An app that is not published
+
+- Custom distribution needs no approval; public distribution does [read] 33. An unlisted app
+  is a public one, with the same review [read] 34.
+- A custom app installs on one store, or on the stores of one Plus organization [read] 33, 35.
+  Whether one developer may make one for each of many unrelated merchants is not said; for
+  "many merchants" Shopify points to public distribution [read] 33.
+- The distribution cannot be changed after it is chosen [read] 35.
+- An embedded custom app uses token exchange [read] 33. One made after 20-Nov-2026 needs a list
+  of allowed IP addresses before it installs outside our organization [read] 36.
+- That the API Terms hold for a custom app too is our reading of them [inferred].
+
+## 8. The question on our own model
+
+To send before publishing:
+
+> Our app reads a merchant's products and stock, with their consent, to list them in a separate
+> international shop where our company is the seller and takes payment. It changes nothing in
+> the merchant's store and creates no orders there. Is this allowed under App Store requirement
+> 1.1.2 and API Terms 2.3.18 and 2.3.24?
+
+## 9. Sources
 
 All seen on 29-Dec-2026.
 
@@ -160,6 +181,10 @@ All seen on 29-Dec-2026.
 31. https://www.openborder.com/taxes-duties-landed-cost
 32. https://shopify.dev/docs/apps/launch/shopify-app-store/app-store-requirements (sections 5.5
     to 5.10 only as a summary)
+33. https://shopify.dev/docs/apps/launch/distribution
+34. https://help.shopify.com/en/manual/apps/app-types/custom-apps
+35. https://shopify.dev/docs/apps/launch/distribution/select-distribution-method
+36. https://help.shopify.com/en/manual/apps/install-setup-apps.md
 
 Also seen, for background: https://openborder.com/ and
 https://openborder.com/international-direct-to-consumer (OpenBorder's offer),
