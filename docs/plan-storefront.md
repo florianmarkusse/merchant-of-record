@@ -36,10 +36,9 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 12a**, stock pools, then WooCommerce (12b) and Haravan (13). For each platform, read
-its docs first to see how an app or integration connects and authenticates (and whether trying it
-needs a sandbox or test store the owner sets up), update `design-storefront.md` §12, then build the
-read-only module. `static_credential`, `polling` and per-storefront `media_origin` CSP are already
+**Next: step 12a**, stock pools. It depends on nothing and its design is agreed. Then WooCommerce
+(12b), whose docs are read and which needs 12a, and Haravan (13), whose docs are still to be read,
+also for whether trying it needs a test store the owner sets up. `static_credential`, `polling` and per-storefront `media_origin` CSP are already
 built for self-hosted platforms, with registering, connecting and rotating a shop's token
 (`add_static_app`, `connect_static_shop`).
 
@@ -388,6 +387,13 @@ Decided with the owner: one generic model instead. Every variant draws on exactl
 - The fake offers products whose variants mix shared and own pools. The catalog machine, `shop-runs`
   and `confirming-runs` cover it, each check seen to fail on a planted bug. The migration's backfill
   is tried as `commands-and-tests.md` says. S §3 and §7 are rewritten.
+- Where it is today: `mor.catalog.quantities` (`supplies_of`, `available_for_line`, `hold_goods`,
+  `take`, `_release`), `mor.catalog.synced`, `mor.catalog.store`, `mor.storefront.selling`,
+  `mor.shops.syncing` (items), `stock_text` in `mor.web.staff_layout`, migrations `0070`, `0085`,
+  `0086` and `0090`, and the checks in `tests/flow/taking_checks.py`.
+- `stock_taking` is append-only by a trigger, which the backfill has to get past. A deleted
+  variant's takings have no variant to find a pool by, and a shop's deletion (`mor.shops.forgetting`)
+  has to take its pools too, while the takings stay.
 
 ### 12b. WooCommerce
 
