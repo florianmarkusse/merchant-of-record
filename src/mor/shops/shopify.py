@@ -7,8 +7,11 @@ header of its own, as it carries the permission `unauthenticated_read_product_li
 
 How a call ends, beside `mor.vendor_calls`:
 
-- a token: `AccessRefused` only for the error `app_not_installed`. Any other refusal may
-  be about our own key, which must not disconnect every shop: `UndecodableBody`;
+- a token: `app_not_installed` is `AccessRefused`; on a refresh, 401 with
+  `invalid_grant` is `AccessRefused` too (uninstalled, expired or already replaced);
+  on a token exchange, 400 with `invalid_subject_token` is `SessionRefused`, so App
+  Bridge retries with a fresh ID token. Any other refusal may be about our own key or
+  secret, which must not disconnect every shop: `UndecodableBody`;
 - a query: 401 is `AccessRefused`. 402 (a frozen shop), 403 and 423 (a locked one) say
   nothing of our app: `UndecodableBody`, so it is asked again;
 - a 200 may still be a failure, in `errors`: `THROTTLED` is `RateLimited`, and
@@ -107,6 +110,9 @@ IMAGE_ORIGIN = "https://cdn.shopify.com"  # each picture of a shop we read is th
 APP_BRIDGE = "https://cdn.shopify.com/shopifycloud/app-bridge.js"
 ASSERTION_LASTS = timedelta(minutes=4)  # five at most
 ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
+ID_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:id_token"
+OFFLINE_TOKEN_TYPE = "urn:shopify:params:oauth:token-type:offline-access-token"
 CLOCKS_DIFFER = timedelta(seconds=10)  # a session lasts a minute
 # A query may cost 1,000 points at most, by what it asks for and not what it gets. Asked
 # of a real store on 27-Dec-2026: 164 for a page of the comparison, 49 for a product
@@ -268,6 +274,26 @@ def sign_request(
     return SignedRequest(assertion)
 
 
+def _token_refusal(
+    request: AccessRequest,
+    status: int,
+    answer: Mapping[str, object] | UndecodableBody,
+) -> AccessRefused | SessionRefused | UndecodableBody:
+    error = None if isinstance(answer, UndecodableBody) else answer.get("error")
+    if error == "app_not_installed":
+        return AccessRefused("app_not_installed")
+    match request:
+        case SignedRequest():
+            pass
+        case SessionRequest():
+            if status == 400 and error == "invalid_subject_token":
+                return SessionRefused("invalid_subject_token")
+        case RefreshRequest():
+            if status == 401 and error == "invalid_grant":
+                return AccessRefused("invalid_grant")
+    return UndecodableBody(f"status {status}, error {error!r}")
+
+
 async def ask_access(
     http: httpx2.AsyncClient,
     app: ShopApp,
@@ -276,16 +302,30 @@ async def ask_access(
 ) -> AccessResult:
     match request:
         case SignedRequest(assertion=assertion):
-            pass
-        case RefreshRequest() | SessionRequest():
-            raise ValueError(f"{app.name} is no app that signs its requests")
-    # No client secret: Shopify refuses two ways of saying who we are.
-    form = {
-        "grant_type": "client_credentials",
-        "client_id": str(app.client_id),
-        "client_assertion": assertion,
-        "client_assertion_type": ASSERTION_TYPE,
-    }
+            # No client secret: Shopify refuses two ways of saying who we are.
+            form = {
+                "grant_type": "client_credentials",
+                "client_id": str(app.client_id),
+                "client_assertion": assertion,
+                "client_assertion_type": ASSERTION_TYPE,
+            }
+        case SessionRequest(session_token=session_token):
+            form = {
+                "grant_type": TOKEN_EXCHANGE_GRANT,
+                "client_id": str(app.client_id),
+                "client_secret": app.client_secret,
+                "subject_token": session_token,
+                "subject_token_type": ID_TOKEN_TYPE,
+                "requested_token_type": OFFLINE_TOKEN_TYPE,
+                "expiring": "1",
+            }
+        case RefreshRequest(refresh_token=refresh_token):
+            form = {
+                "grant_type": "refresh_token",
+                "client_id": str(app.client_id),
+                "client_secret": app.client_secret,
+                "refresh_token": refresh_token,
+            }
     # Asked for in JSON, or a refusal comes as a page for people.
     asked = http.build_request(
         "POST",
@@ -298,10 +338,7 @@ async def ask_access(
         return response
     answer = object_of(response.content)
     if response.status_code != 200:
-        error = None if isinstance(answer, UndecodableBody) else answer.get("error")
-        if error == "app_not_installed":
-            return AccessRefused("app_not_installed")
-        return UndecodableBody(f"status {response.status_code}, error {error!r}")
+        return _token_refusal(request, response.status_code, answer)
     if isinstance(answer, UndecodableBody):
         return answer
     token, seconds = answer.get("access_token"), answer.get("expires_in")
@@ -309,8 +346,15 @@ async def ask_access(
         return UndecodableBody("no access_token")
     if not reading.is_count(seconds) or seconds <= 0:
         return UndecodableBody(f"expires_in {seconds!r}")
+    match request:
+        case SignedRequest():
+            refresh_token = None
+        case SessionRequest() | RefreshRequest():
+            refresh_token = answer.get("refresh_token")
+            if not isinstance(refresh_token, str) or refresh_token == "":
+                return UndecodableBody("no refresh_token")
     return AccessGranted(
-        token=token, lasts=timedelta(seconds=seconds), refresh_token=None
+        token=token, lasts=timedelta(seconds=seconds), refresh_token=refresh_token
     )
 
 

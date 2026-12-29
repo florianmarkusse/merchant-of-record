@@ -227,10 +227,19 @@ async def ask_access(
     request: AccessRequest,
 ) -> AccessResult:
     url = f"{_shop_url(app, shop_domain)}/token"
-    body = await _send(http, app, "POST", url, _form(app, request), {})
-    if not isinstance(body, bytes):
-        return body
-    answer = object_of(body)
+    response = await _answer(http, app, "POST", url, _form(app, request), {})
+    if not isinstance(response, httpx2.Response):
+        return response
+    answer = object_of(response.content)
+    if response.status_code != 200:
+        if (
+            isinstance(request, SessionRequest)
+            and response.status_code == 400
+            and not isinstance(answer, UndecodableBody)
+            and answer.get("error") == "invalid_subject_token"
+        ):
+            return SessionRefused("invalid_subject_token")
+        return UndecodableBody(f"status {response.status_code}")
     if isinstance(answer, UndecodableBody):
         return answer
     token, seconds = answer.get("access_token"), answer.get("expires_in")

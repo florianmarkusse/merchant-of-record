@@ -73,7 +73,7 @@ class RetryHeader:
     value: str
 
 
-type AccessResult = AccessGranted | AccessRefused | CallFailure
+type AccessResult = AccessGranted | AccessRefused | SessionRefused | CallFailure
 
 
 @dataclass(frozen=True)

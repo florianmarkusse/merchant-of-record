@@ -19,7 +19,7 @@ from mor.ids import ShopClientId, ShopDomain, ShopSigningKeyId
 from mor.provider_accounts import ProviderAccountKind
 from mor.shops import shopify
 from mor.shops.__main__ import NameTaken, NoRealApps, add_shopify_app, told_to_platform
-from mor.shops.records import ShopApp
+from mor.shops.records import ShopApp, TokenMode
 from mor.shops.signing_keys import new_signing_key, public_jwk
 
 
@@ -46,9 +46,12 @@ def test_app_registered_on_the_test_setup_signs_what_its_printed_key_verifies(
 ) -> None:
     async def body(conn: Connection) -> None:
         settings = _settings(database_url, Environment.TEST)
-        app = await add_shopify_app(conn, settings, "ours", CLIENT, SECRET, NOW, rng)
+        app = await add_shopify_app(
+            conn, settings, "ours", CLIENT, SECRET, TokenMode.SIGNED_KEY, NOW, rng
+        )
         assert isinstance(app, ShopApp)
         assert app.kind == ProviderAccountKind.SANDBOX
+        assert app.token_mode == TokenMode.SIGNED_KEY
         assert app.client_secret == SECRET
         assert app.signing_key is not None
         shop = ShopDomain("linen.myshopify.com")
@@ -57,6 +60,36 @@ def test_app_registered_on_the_test_setup_signs_what_its_printed_key_verifies(
         token = jwt.decode(signed.assertion, RSAKey.import_key(public), ["RS256"])
         assert token.claims["iss"] == CLIENT
         assert token.header["kid"] == public["kid"]
+
+    _run(database_url, body)
+
+
+def test_custom_app_uses_refresh_token_and_has_no_signing_key(
+    database_url: str, rng: random.Random
+) -> None:
+    async def body(conn: Connection) -> None:
+        settings = _settings(database_url, Environment.TEST)
+        app = await add_shopify_app(
+            conn,
+            settings,
+            "merchant-a",
+            CLIENT,
+            SECRET,
+            TokenMode.REFRESH_TOKEN,
+            NOW,
+            rng,
+        )
+        assert isinstance(app, ShopApp)
+        assert app.token_mode == TokenMode.REFRESH_TOKEN
+        assert app.signing_key is None
+        printed = told_to_platform(app, ("203.0.113.10", "2001:db8::/32"))
+        assert f"/shops/{app.id}" in printed
+        assert "public key" not in printed
+        assert "token mode        refresh_token" in printed
+        assert "call from         203.0.113.10, 2001:db8::/32" in printed
+        assert SECRET not in printed
+        without_ips = told_to_platform(app)
+        assert "EGRESS_IPS" in without_ips
 
     _run(database_url, body)
 
@@ -70,7 +103,9 @@ def test_signing_key_is_as_long_as_shopify_asks() -> None:
 def test_what_is_printed_holds_no_secret(database_url: str, rng: random.Random) -> None:
     async def body(conn: Connection) -> None:
         settings = _settings(database_url, Environment.TEST)
-        app = await add_shopify_app(conn, settings, "ours", CLIENT, SECRET, NOW, rng)
+        app = await add_shopify_app(
+            conn, settings, "ours", CLIENT, SECRET, TokenMode.SIGNED_KEY, NOW, rng
+        )
         assert isinstance(app, ShopApp)
         assert app.signing_key is not None
         printed = told_to_platform(app)
@@ -88,8 +123,12 @@ def test_what_is_printed_holds_no_secret(database_url: str, rng: random.Random) 
 def test_name_in_use_is_refused(database_url: str, rng: random.Random) -> None:
     async def body(conn: Connection) -> None:
         settings = _settings(database_url, Environment.TEST)
-        await add_shopify_app(conn, settings, "ours", CLIENT, SECRET, NOW, rng)
-        again = await add_shopify_app(conn, settings, "ours", CLIENT, SECRET, NOW, rng)
+        await add_shopify_app(
+            conn, settings, "ours", CLIENT, SECRET, TokenMode.REFRESH_TOKEN, NOW, rng
+        )
+        again = await add_shopify_app(
+            conn, settings, "ours", CLIENT, SECRET, TokenMode.REFRESH_TOKEN, NOW, rng
+        )
         assert again == NameTaken()
 
     _run(database_url, body)
@@ -98,7 +137,9 @@ def test_name_in_use_is_refused(database_url: str, rng: random.Random) -> None:
 def test_dev_has_no_real_app(database_url: str, rng: random.Random) -> None:
     async def body(conn: Connection) -> None:
         settings = _settings(database_url, Environment.DEV)
-        added = await add_shopify_app(conn, settings, "ours", CLIENT, SECRET, NOW, rng)
+        added = await add_shopify_app(
+            conn, settings, "ours", CLIENT, SECRET, TokenMode.REFRESH_TOKEN, NOW, rng
+        )
         assert added == NoRealApps()
 
     _run(database_url, body)

@@ -1,3 +1,4 @@
+import ipaddress
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -38,6 +39,9 @@ class Settings:
     storefront_origin: str
     # What the secrets in our database are encrypted with (`mor.sealed`).
     secret_keys: SecretKeys
+    # Public IPs or CIDRs our outbound vendor calls leave from (Shopify's IP allowlist,
+    # docs/design-storefront.md §12).
+    egress_ips: tuple[str, ...] = ()
 
 
 # In dev only: no secret stored there is a real one.
@@ -77,6 +81,27 @@ def _storefront_origin(
     return origin
 
 
+def _egress_ips(env: Mapping[str, str]) -> tuple[str, ...]:
+    raw = env.get("EGRESS_IPS", "").strip()
+    if raw == "":
+        return ()
+    parsed: list[str] = []
+    for item in raw.split(","):
+        part = item.strip()
+        if part == "":
+            raise ValueError(f"EGRESS_IPS has an empty entry: {raw!r}")
+        try:
+            if "/" in part:
+                parsed.append(str(ipaddress.ip_network(part, strict=False)))
+            else:
+                parsed.append(str(ipaddress.ip_address(part)))
+        except ValueError:
+            raise ValueError(
+                f"EGRESS_IPS must be comma-separated IPs or CIDRs, got {part!r}"
+            ) from None
+    return tuple(parsed)
+
+
 def load_settings(env: Mapping[str, str]) -> Settings:
     """Read settings once at startup, from the environment the caller passes
     (`os.environ`). No module reads the environment on import. A bad value is
@@ -108,4 +133,5 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         fake_psp_origin=fake_psp_origin,
         storefront_origin=_storefront_origin(env, environment, self_url),
         secret_keys=parse_secret_keys(raw_keys),
+        egress_ips=_egress_ips(env),
     )

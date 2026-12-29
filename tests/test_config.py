@@ -70,3 +70,12 @@ def test_prod_names_where_its_storefronts_are() -> None:
 def test_an_address_without_a_host_per_storefront_is_refused(origin: str) -> None:
     with pytest.raises(ValueError, match="STOREFRONT_ORIGIN"):
         load_settings({"STOREFRONT_ORIGIN": origin})
+
+
+def test_egress_ips_are_parsed_and_bad_ones_refused() -> None:
+    settings = load_settings({"EGRESS_IPS": " 203.0.113.10 , 2001:db8::1/64 "})
+    assert settings.egress_ips == ("203.0.113.10", "2001:db8::/64")
+    with pytest.raises(ValueError, match="EGRESS_IPS"):
+        load_settings({"EGRESS_IPS": "not-an-ip"})
+    with pytest.raises(ValueError, match="EGRESS_IPS"):
+        load_settings({"EGRESS_IPS": "203.0.113.10,"})

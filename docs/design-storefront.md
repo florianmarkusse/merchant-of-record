@@ -579,16 +579,23 @@ identically across Shopify, Haravan and social-only merchants.
   pending, under the shop's name until KYB gives the legal one. For a merchant we have
   already, staff link the shop's address to it before it installs. Never by email.
 - **How we get a token** is a capability of the app (`token_mode`; Shopify's docs read
-  26-Dec-2026, Haravan's say nothing of how long its tokens last):
-  - `signed_key` (Shopify): our server signs a request with our own key and gets a
-    token of an hour for any shop that has the app installed. No secret per shop is kept
-    for longer than that. Until the app has public distribution it works only for stores
-    of our own organization, and a token lasts a day. We make the key ourselves
-    (`python -m mor.shops`), so its private half is only ever in our database, sealed.
-    The one key opens what merchants approved in every connected shop, so it is kept as
-    below and revoked at Shopify if it leaks.
-  - `refresh_token` (Haravan): the merchant's session gives the first token and a
-    refresh token, which is replaced on every use.
+  26-Dec-2026 and 29-Dec-2026, Haravan's say nothing of how long its tokens last):
+  - `signed_key` (Shopify, public apps or stores in our own organization): our server
+    signs a request with our own key and gets a token of an hour for any shop that has
+    the app installed. No secret per shop is kept for longer than that. Until the app
+    has public distribution it works only for stores of our own organization, and a token
+    lasts a day. We make the key ourselves (`python -m mor.shops`), so its private half
+    is only ever in our database, sealed. The one key opens what merchants approved in
+    every connected shop, so it is kept as below and revoked at Shopify if it leaks.
+  - `refresh_token` (Shopify custom apps, and Haravan): the merchant's session gives the
+    first expiring offline token (`expiring=1` at Shopify, required for custom apps
+    created from 01-Dec-2026: 1 hour access token, 90-day refresh token), which is
+    renewed by `grant_type=refresh_token` and replaced on every use. At Shopify the
+    previous refresh token stays usable until the new one is used, so a lost answer is
+    retried with what we hold; an uninstall, expiry or replaced token returns 401
+    `invalid_grant`. An expired or invalid ID token during token exchange returns 400
+    `invalid_subject_token`, answered to the browser with 401 and the platform's retry
+    header so App Bridge fetches a fresh one.
 - **Tokens are secrets**: encrypted (AES-256-GCM) and bound to their row, with a
   numbered key from `.env`, so that a new key can take over; never logged. Prod does
   not start without the key.
@@ -747,10 +754,12 @@ is for a pilot, not a way around the review.
 
 - A custom app cannot become a public one: later each merchant installs the public app anew.
 - The API Terms are read as holding for a custom app too, 2.3.18 and 2.3.24 included.
-- **Our way to get a token does not work there yet**: `signed_key` opens only our own
-  organization's stores until the app has public distribution (§9). Shopify's docs name token
-  exchange for an embedded app (`plan-storefront.md`, step 9).
-- A new custom app outside our organization needs a list of the addresses we call from.
+- **Custom apps use `refresh_token`** (token exchange with expiring offline tokens, §9):
+  `signed_key` opens only our own organization's stores until the app has public
+  distribution. `python -m mor.shops add-shopify` defaults to `refresh_token` (no signing
+  key) and prints our addresses and `EGRESS_IPS` (for Shopify's IP allowlist in Dev
+  Dashboard Network policies, required before installing a custom app outside our
+  organization).
 - **We publish** once there are real sales, and Shopify has answered whether the model is
   allowed (`research/shopify-merchant-of-record.md` §8). If it says no, merchants upload their
   catalog as a CSV, which needs no app.

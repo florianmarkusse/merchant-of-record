@@ -1230,6 +1230,8 @@ async def handle_token(
         else:
             return _error(400, "grant_type")
         if isinstance(taken, _Refused):
+            if grant == "token_exchange":
+                return _error(400, "invalid_subject_token")
             return _error(401, taken.reason)
         token = await _new_token(conn, "acc")
         await conn.execute(

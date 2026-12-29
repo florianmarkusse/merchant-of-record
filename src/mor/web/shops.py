@@ -80,6 +80,13 @@ def _not_opened(status: int, error: str) -> Response:
     )
 
 
+def _session_refused(app: ShopApp) -> Response:
+    refused = _not_opened(401, "session_refused")
+    retry = registry.retry_header(app)
+    refused.headers[retry.name] = retry.value
+    return refused
+
+
 # The shop does not have our app: it was removed while the page was open.
 NOT_INSTALLED = "not_installed"
 # The platform gave no usable answer: opening the app again tries again.
@@ -141,10 +148,7 @@ async def open_app(
             return Response(status_code=404)
         opened = registry.read_session(app, session_token, now)
         if isinstance(opened, SessionRefused):
-            refused = _not_opened(401, "session_refused")
-            retry = registry.retry_header(app)
-            refused.headers[retry.name] = retry.value
-            return refused
+            return _session_refused(app)
         asked = _first_request(app, opened, session_token, now, rng)
         async with advisory_lock(conn, opening_lock(app.id, opened.shop_domain)):
             standing = await connection_of_shop(conn, app.id, opened.shop_domain)
@@ -179,6 +183,8 @@ async def _open_first(
     match granted:
         case AccessRefused():
             return _not_opened(409, NOT_INSTALLED)
+        case SessionRefused():
+            return _session_refused(app)
         case Unavailable() | OutcomeUnknown() | UndecodableBody():
             return _not_opened(503, NO_ANSWER)
         case AccessGranted():
@@ -248,6 +254,8 @@ async def _open_again(
     match granted:
         case AccessRefused():
             return _not_opened(409, NOT_INSTALLED)
+        case SessionRefused():
+            return _session_refused(app)
         case Unavailable() | OutcomeUnknown() | UndecodableBody():
             # Read anew: a renewal may have moved it before we had the lock.
             current = await connection_of_shop(conn, app.id, opened.shop_domain)

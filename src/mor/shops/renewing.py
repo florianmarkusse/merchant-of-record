@@ -35,6 +35,7 @@ from mor.shops.port import (
     AccessRequest,
     AccessResult,
     RefreshRequest,
+    SessionRefused,
 )
 from mor.shops.records import ConnectionState, LockedConnection, ShopApp, TokenMode
 from mor.shops.redactions import redactions_asked
@@ -127,6 +128,10 @@ async def complete_renew(
             return RetryLater(detail)
         case UndecodableBody(detail=detail):
             return RetryLater(f"undecodable: {detail}")
+        case SessionRefused():
+            # `prepare_renew` sends a signed assertion or refresh token, never a
+            # session.
+            raise AssertionError(result)
         case AccessGranted() | AccessRefused():
             pass
     connection = await lock_connection(

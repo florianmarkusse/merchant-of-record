@@ -52,7 +52,9 @@ from mor.shops.port import (
     ProductResult,
     RateLimited,
     RedactionAsked,
+    RefreshRequest,
     SessionRefused,
+    SessionRequest,
     ShopBrand,
     ShopProduct,
     ShopProfile,
@@ -211,6 +213,137 @@ def test_a_shop_that_removed_our_app_is_told_apart() -> None:
         return httpx2.Response(400, json={"error": "app_not_installed"})
 
     assert isinstance(_ask_access(answers), AccessRefused)
+
+
+CUSTOM_APP = ShopApp(
+    id=ShopAppId(uuid.UUID(int=2)),
+    platform=ShopPlatform.SHOPIFY,
+    kind=ProviderAccountKind.SANDBOX,
+    name="custom-shopify",
+    base_url="https://admin.shopify.com",
+    timeout=timedelta(minutes=30),
+    token_mode=TokenMode.REFRESH_TOKEN,
+    client_id=ShopClientId("client-1"),
+    client_secret=SECRET,
+    signing_key=None,
+)
+
+
+def _exchange(answer: Answer) -> AccessResult:
+    request = SessionRequest("id-token-1")
+    return _call(
+        answer, lambda http: shopify.ask_access(http, CUSTOM_APP, SHOP, request)
+    )
+
+
+def _refresh(answer: Answer) -> AccessResult:
+    request = RefreshRequest("shprt_old")
+    return _call(
+        answer, lambda http: shopify.ask_access(http, CUSTOM_APP, SHOP, request)
+    )
+
+
+def test_token_exchange_requests_an_expiring_offline_token() -> None:
+    asked: list[httpx2.Request] = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        asked.append(request)
+        return httpx2.Response(
+            200,
+            json={
+                "access_token": "shpat_1",
+                "expires_in": 3600,
+                "refresh_token": "shprt_1",
+                "refresh_token_expires_in": 7776000,
+                "scope": "read_products",
+            },
+        )
+
+    granted = AccessGranted(
+        token="shpat_1", lasts=timedelta(seconds=3600), refresh_token="shprt_1"
+    )
+    assert _exchange(answer) == granted
+    url = f"https://{SHOP}/admin/oauth/access_token"
+    assert (asked[0].method, str(asked[0].url)) == ("POST", url)
+    assert parse_qs(asked[0].content.decode()) == {
+        "grant_type": ["urn:ietf:params:oauth:grant-type:token-exchange"],
+        "client_id": ["client-1"],
+        "client_secret": [SECRET],
+        "subject_token": ["id-token-1"],
+        "subject_token_type": ["urn:ietf:params:oauth:token-type:id_token"],
+        "requested_token_type": [
+            "urn:shopify:params:oauth:token-type:offline-access-token"
+        ],
+        "expiring": ["1"],
+    }
+
+
+def test_token_exchange_refusals_and_missing_refresh_token() -> None:
+    def answers(status: int, body: dict[str, object]) -> Answer:
+        return lambda _: httpx2.Response(status, json=body)
+
+    assert isinstance(
+        _exchange(answers(400, {"error": "app_not_installed"})), AccessRefused
+    )
+    assert isinstance(
+        _exchange(answers(400, {"error": "invalid_subject_token"})), SessionRefused
+    )
+    assert isinstance(
+        _exchange(answers(401, {"error": "invalid_client"})), UndecodableBody
+    )
+    assert isinstance(
+        _exchange(answers(200, {"access_token": "shpat_1", "expires_in": 3600})),
+        UndecodableBody,
+    )
+
+
+def test_refresh_token_renews_an_expiring_offline_token() -> None:
+    asked: list[httpx2.Request] = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        asked.append(request)
+        return httpx2.Response(
+            200,
+            json={
+                "access_token": "shpat_2",
+                "expires_in": 3600,
+                "refresh_token": "shprt_2",
+                "refresh_token_expires_in": 7776000,
+            },
+        )
+
+    granted = AccessGranted(
+        token="shpat_2", lasts=timedelta(seconds=3600), refresh_token="shprt_2"
+    )
+    assert _refresh(answer) == granted
+    url = f"https://{SHOP}/admin/oauth/access_token"
+    assert (asked[0].method, str(asked[0].url)) == ("POST", url)
+    assert parse_qs(asked[0].content.decode()) == {
+        "grant_type": ["refresh_token"],
+        "client_id": ["client-1"],
+        "client_secret": [SECRET],
+        "refresh_token": ["shprt_old"],
+    }
+
+
+def test_refresh_token_refusals_and_missing_refresh_token() -> None:
+    def answers(status: int, body: dict[str, object]) -> Answer:
+        return lambda _: httpx2.Response(status, json=body)
+
+    assert isinstance(_refresh(answers(401, {"error": "invalid_grant"})), AccessRefused)
+    assert isinstance(
+        _refresh(answers(400, {"error": "app_not_installed"})), AccessRefused
+    )
+    assert isinstance(
+        _refresh(answers(401, {"error": "invalid_client"})), UndecodableBody
+    )
+    assert isinstance(
+        _refresh(answers(429, {"error": "too_many_requests"})), UndecodableBody
+    )
+    assert isinstance(
+        _refresh(answers(200, {"access_token": "shpat_2", "expires_in": 3600})),
+        UndecodableBody,
+    )
 
 
 # --- how a query ends ----------------------------------------------------------------

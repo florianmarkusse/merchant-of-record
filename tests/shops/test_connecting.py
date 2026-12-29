@@ -663,3 +663,36 @@ def test_a_redaction_read_while_its_shop_connects_never_waits_for_a_later_uninst
         assert await count_rows(shops.url, left) == 0
 
     asyncio.run(with_shops(database_url, "signed", body))
+
+
+@pytest.mark.parametrize("flavour", ["rotating", "strict"])
+def test_a_session_that_expires_before_token_exchange_asks_for_a_new_one(
+    database_url: str, flavour: Flavour
+) -> None:
+    """When our check passes (leeway or waiting on a lock) and the platform then
+    refuses the expired ID token, we answer 401 with its retry header, not 409."""
+
+    async def body(shops: Shops) -> None:
+        await install(shops)
+        token = await session_token(shops)
+        # First read: `open_app` (`read_session` passes). Second read: the platform's
+        # `/token`, after the session's minute has passed.
+        times = iter([shops.clock[0], shops.clock[0] + timedelta(minutes=2)])
+        late = shops.clock[0] + timedelta(minutes=2)
+        wired = wire(
+            shops.url,
+            lambda: next(times, late),
+            lambda: shops.rng,
+        )
+        async with wired.http, wired.control:
+            answer = await wired.control.post(
+                f"http://mor/shops/{shops.app.id}/open",
+                headers={"authorization": f"Bearer {token}"},
+            )
+        assert (answer.status_code, answer.json()) == (
+            401,
+            {"error": "session_refused"},
+        )
+        assert answer.headers.get("shop-retry-session") == "1"
+
+    asyncio.run(with_shops(database_url, flavour, body))

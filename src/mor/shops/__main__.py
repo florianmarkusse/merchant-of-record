@@ -1,13 +1,16 @@
 """Our app at a real shop platform, from the command line
-(docs/design-storefront.md §9). The fakes' apps come from the seed.
+(docs/design-storefront.md §9, §12). The fakes' apps come from the seed.
 
-    uv run python -m mor.shops add-shopify "app name" <client id>
+    uv run python -m mor.shops add-shopify "app name" <client id> [--mode ...]
     uv run python -m mor.shops show "app name"
 
-`add-shopify` reads the app's client secret from `SHOPIFY_CLIENT_SECRET` and makes our
-signing key, both sealed in the database. Each command prints what the platform has to
-be told: our addresses there, and the public key. In `test` the app is a sandbox one,
-in `prod` a live one; `dev` has fakes only.
+`add-shopify` reads the app's client secret from `SHOPIFY_CLIENT_SECRET`, and makes our
+signing key when `signed_key` is chosen; both are sealed in the database. Custom apps
+for a merchant's store use `refresh_token` (token exchange with expiring offline tokens,
+the default); `signed_key` is for stores in our own organization or a public app. Each
+command prints what the platform has to be told: our addresses there, the addresses we
+call from (`EGRESS_IPS`, for Shopify's IP allowlist), and the public key if any. In
+`test` the app is a sandbox one, in `prod` a live one; `dev` has fakes only.
 """
 
 import argparse
@@ -63,15 +66,21 @@ async def add_shopify_app(
     name: str,
     client_id: ShopClientId,
     client_secret: str,
+    token_mode: TokenMode,
     now: datetime,
     rng: random.Random,
 ) -> ShopApp | NameTaken | NoRealApps:
-    """With a signing key of its own. Never commits."""
+    """With a signing key of its own in `signed_key`. Never commits."""
     kind = _kind(settings.environment)
     if isinstance(kind, NoRealApps):
         return kind
     if await app_named(conn, name) is not None:
         return NameTaken()
+    match token_mode:
+        case TokenMode.SIGNED_KEY:
+            signing_key = new_signing_key(FIRST_KEY)
+        case TokenMode.REFRESH_TOKEN:
+            signing_key = None
     app_id = await create_app(
         conn,
         settings.secret_keys,
@@ -81,10 +90,10 @@ async def add_shopify_app(
             name=name,
             base_url=shopify.ADMIN,
             timeout=TIMEOUT,
-            token_mode=TokenMode.SIGNED_KEY,
+            token_mode=token_mode,
             client_id=client_id,
             client_secret=client_secret,
-            signing_key=new_signing_key(FIRST_KEY),
+            signing_key=signing_key,
         ),
         now,
         rng,
@@ -92,15 +101,22 @@ async def add_shopify_app(
     return await read_app(conn, settings.secret_keys, app_id)
 
 
-def told_to_platform(app: ShopApp) -> str:
+def told_to_platform(app: ShopApp, egress_ips: tuple[str, ...] = ()) -> str:
     """Without any secret."""
     lines = [
         f"app address       /shops/{app.id}",
         f"webhooks go to    /webhooks/shop/{app.id}",
+        f"token mode        {app.token_mode}",
     ]
     if app.signing_key is not None:
         jwk = msgspec.json.encode(public_jwk(app.signing_key)).decode()
         lines.append(f"public key        {jwk}")
+    if egress_ips:
+        lines.append(f"call from         {', '.join(egress_ips)}")
+    else:
+        lines.append(
+            "call from         not set (set EGRESS_IPS for Shopify's IP allowlist)"
+        )
     return "\n".join(lines)
 
 
@@ -110,6 +126,12 @@ async def _main(argv: list[str], env: Mapping[str, str]) -> int:
     add = commands.add_parser("add-shopify", help="register our app at Shopify")
     add.add_argument("name", help="our own name for it, in shop_app")
     add.add_argument("client_id")
+    add.add_argument(
+        "--mode",
+        choices=[mode.value for mode in TokenMode],
+        default=TokenMode.REFRESH_TOKEN.value,
+        help="how it gets tokens (default: refresh_token, for a custom app)",
+    )
     show = commands.add_parser("show", help="what the platform has to be told")
     show.add_argument("name")
     args = parser.parse_args(argv)
@@ -127,6 +149,7 @@ async def _main(argv: list[str], env: Mapping[str, str]) -> int:
                     args.name,
                     ShopClientId(args.client_id),
                     client_secret,
+                    TokenMode(args.mode),
                     datetime.now(UTC),
                     random.SystemRandom(),
                 )
@@ -138,14 +161,14 @@ async def _main(argv: list[str], env: Mapping[str, str]) -> int:
                         print("dev has fake shops only", file=sys.stderr)
                         return 1
                     case ShopApp():
-                        print(told_to_platform(added))
+                        print(told_to_platform(added, settings.egress_ips))
             case "show":
                 app_id = await app_named(conn, args.name)
                 if app_id is None:
                     print(f"no shop app {args.name}", file=sys.stderr)
                     return 1
                 app = await read_app(conn, settings.secret_keys, app_id)
-                print(told_to_platform(app))
+                print(told_to_platform(app, settings.egress_ips))
             case _:
                 raise AssertionError(args.command)
     return 0
