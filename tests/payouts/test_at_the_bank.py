@@ -10,13 +10,14 @@ from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
 
 import mor.dev_vendors.connection
+from mor.bank.entries import Transfer
 from mor.bank.port import BankAccount
+from mor.bank.review import linkable
 from mor.db.connect import connect
 from mor.dev_vendors.bank import move_rail_money
 from mor.ids import BankAccountId, BankEntryId, MerchantPayoutId
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import find_candidates, run_one
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payouts.records import (
@@ -30,8 +31,8 @@ from mor.payouts.review import InTransit, in_transit, unexplained
 from mor.payouts.transfers import TransferState
 from mor.rails.port import RailAccount, RailStatusMode
 from tests.bank.support import BANK, bank_day, book_at_bank, show_rail
-from tests.helpers import ENV, KEYS, count_rows
-from tests.payments.support import Setup, drain, drain_all_but, words
+from tests.helpers import count_rows
+from tests.payments.support import Setup, drain, drain_all_but, try_once, words
 from tests.payouts.support import (
     PRICE,
     SAME_SITE,
@@ -113,16 +114,6 @@ async def _send(setup: Setup, reference: str) -> None:
         headers={"Idempotency-Key": "late"},
     )
     assert sent.status_code == 201, sent.text
-
-
-async def _try_once(setup: Setup, consumer: ConsumerName) -> None:
-    """Its one delivery that is due."""
-    async with await connect(setup.url) as worker:
-        due = await find_candidates(worker, setup.clock[0], 50)
-        (only,) = [each for each in due if each.consumer == consumer]
-        await run_one(
-            worker, setup.wired.http, ENV, KEYS, only, setup.clock[0], setup.rng
-        )
 
 
 async def _bank_fault(setup: Setup, fault: str) -> None:
@@ -427,6 +418,27 @@ def test_a_person_links_a_transfer_that_names_nothing(database_url: str) -> None
     with_sold(database_url, None, body)
 
 
+def test_a_transfer_that_may_have_left_can_be_linked_after_a_resend_that_never_did(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup, _sold: Sold) -> None:
+        start = await _waiting(setup)
+        await rail_fault(setup, "timeout_after_work")
+        await press_approve(setup, start.payout_id)
+        await drain_all_but(setup, ConsumerName.RAIL_TRANSFER_CREATE)
+        await try_once(setup, ConsumerName.RAIL_TRANSFER_CREATE)
+        setup.clock[0] += timedelta(minutes=2)
+        setup.wired.network.refuse_next = 1
+        await try_once(setup, ConsumerName.RAIL_TRANSFER_CREATE)
+        (sent,) = (await history_of(setup, start.payout_id)).instructions
+        assert (sent.state, sent.sends) == (TransferState.REQUESTED, 2)
+        async with await connect(setup.url) as conn:
+            choices = await linkable(conn, start.bank.id)
+        assert Transfer(sent.id) in [choice.named for choice in choices]
+
+    with_sold(database_url, None, body)
+
+
 # --- the rail's own id ---------------------------------------------------------------
 
 
@@ -440,7 +452,7 @@ def test_an_entry_with_the_rails_id_alone_matches_once_the_rail_told_us_it(
         await rail_fault(setup, "fail_500_after_work")
         await press_approve(setup, start.payout_id)
         await drain_all_but(setup, ConsumerName.RAIL_TRANSFER_CREATE)
-        await _try_once(setup, ConsumerName.RAIL_TRANSFER_CREATE)
+        await try_once(setup, ConsumerName.RAIL_TRANSFER_CREATE)
         await book_at_bank(setup, start.bank)
         setup.clock[0] += timedelta(hours=1, minutes=1)
         await drain_all_but(setup, ConsumerName.RAIL_TRANSFER_CREATE)

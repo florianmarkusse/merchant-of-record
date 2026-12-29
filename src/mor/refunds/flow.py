@@ -63,10 +63,11 @@ FLOW = Actor(ActorKind.SYSTEM, ActorId("refunds"))
 # --- calls and answers --------------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CreateCall:
     account: PspAccount
     request_id: RefundRequestId
+    before: VendorRequestState  # the try's, before this call marked it sent
     request: RefundRequest
 
 
@@ -81,6 +82,7 @@ class FindCall:
 
 @dataclass(frozen=True)
 class CreateSent:
+    call: CreateCall
     result: RefundResult
 
 
@@ -107,11 +109,13 @@ async def _mark_sent(conn: Connection, request_id: RefundRequestId) -> None:
     )
 
 
-async def _unsend(conn: Connection, request_id: RefundRequestId) -> None:
-    """The call did nothing: the retry sends it with the same key."""
+async def _unsend(conn: Connection, call: CreateCall) -> None:
+    """The call did nothing, so the try stands as before it, and the retry sends it
+    with the same key. One sent earlier without an answer may still have made a
+    refund, whose news `unanswered` has to find it for."""
     await conn.execute(
-        "UPDATE refund_request SET state = %(not_sent)s WHERE id = %(id)s",
-        {"not_sent": VendorRequestState.NOT_SENT, "id": request_id},
+        "UPDATE refund_request SET state = %(before)s WHERE id = %(id)s",
+        {"before": call.before, "id": call.request_id},
     )
 
 
@@ -175,9 +179,10 @@ async def prepare_create(
     assert attempt is not None and attempt.provider_payment_id is not None, refund.id
     await _mark_sent(conn, newest.id)
     return CreateCall(
-        account,
-        newest.id,
-        RefundRequest(
+        account=account,
+        request_id=newest.id,
+        before=newest.state,
+        request=RefundRequest(
             reference=str(refund.id),
             provider_payment_id=attempt.provider_payment_id,
             amount=refund.amount,
@@ -192,7 +197,7 @@ async def send_create(
     match call:
         case CreateCall(account=account, request=request):
             made = await registry.create_refund(http, environment, account, request)
-            return CreateSent(made)
+            return CreateSent(call, made)
         case FindCall(account=account, reference=reference):
             found = await registry.find_refunds(http, environment, account, reference)
             return Looked(found)
@@ -208,10 +213,8 @@ async def complete_create(
 ) -> Done | RetryLater:
     refund = await lock_refund(conn, refund_id)
     match answer:
-        case CreateSent(result=result):
-            return await _created(
-                conn, refund, call.account, call.request_id, result, now, rng
-            )
+        case CreateSent(call=sent, result=result):
+            return await _created(conn, refund, sent, result, now, rng)
         case Looked(result=result):
             return await _looked_up(
                 conn, refund, call.account, call.request_id, result, now, rng
@@ -238,12 +241,13 @@ async def _end_unmade(
 async def _created(
     conn: Connection,
     refund: LockedRefund,
-    account: PspAccount,
-    request_id: RefundRequestId,
+    call: CreateCall,
     result: RefundResult,
     now: datetime,
     rng: random.Random,
 ) -> Done | RetryLater:
+    account = call.account
+    request_id = call.request_id
     tries = await tries_of(conn, refund.id)
     tried = _asked(tries, request_id)
     match result:
@@ -278,7 +282,7 @@ async def _created(
                 conn, refund, account, tried, RefundState.FAILED, reason, now, rng
             )
         case Unavailable(detail=detail):
-            await _unsend(conn, request_id)
+            await _unsend(conn, call)
             return RetryLater(f"refund unavailable: {detail}")
         case OutcomeUnknown(detail=detail):
             return RetryLater(f"refund outcome unknown: {detail}")

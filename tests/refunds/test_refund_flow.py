@@ -4,6 +4,7 @@ on a real database against the fake PSP."""
 import asyncio
 import uuid
 from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 from postgresql_kit.connection import transaction
@@ -13,6 +14,7 @@ from mor.db.connect import Connection, connect
 from mor.ids import PspEventId, PspInboxId, PspRefundId
 from mor.messaging.facts import RefundEventReceivedV1
 from mor.messaging.guard import DuplicateGuard
+from mor.messaging.routing import ConsumerName
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.orders.store import lock_order
@@ -42,6 +44,7 @@ from tests.payments.support import (
     pay_on_page,
     release,
     session_state,
+    try_once,
     with_setup,
     words,
 )
@@ -258,6 +261,34 @@ def test_a_refund_that_never_reached_the_psp_is_sent_again(database_url: str) ->
         assert await refunds_at_the_psp(setup) == 1
 
     asyncio.run(with_setup(database_url, UNKEYED, body))
+
+
+def test_a_lost_try_is_still_a_lost_one_after_a_resend_that_never_left(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        order_id = await paid_order(setup)
+        await script_refund_fault(setup, "timeout_after_work")
+        made = await made_refund(setup, order_id, 2)
+        await try_once(setup, ConsumerName.PSP_REFUND_CREATE)
+        setup.clock[0] += timedelta(minutes=2)
+        setup.wired.network.refuse_next = 1
+        await try_once(setup, ConsumerName.PSP_REFUND_CREATE)
+        # The first send may have made a refund, so news of one is of this try. Its
+        # end comes first, and its success after it changes nothing.
+        await _hear(setup, made, "theirs", RefundEventKind.FAILED)
+        await _hear(setup, made, "theirs", RefundEventKind.SUCCEEDED)
+        (tried,) = await tries_seen(setup)
+        assert (tried.outcome, tried.provider_refund_id, tried.sends) == (
+            RefundState.FAILED,
+            "theirs",
+            2,
+        )
+        unmatched = "SELECT count(*) FROM psp_event_unmatched"
+        assert await count_rows(setup.url, unmatched) == 0
+        assert await balance_of(setup, "refund_payable") == -made.amount.amount_minor
+
+    asyncio.run(with_setup(database_url, PENDING, body))
 
 
 def test_a_refund_the_psp_refuses_fails_and_is_still_owed(database_url: str) -> None:

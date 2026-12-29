@@ -415,6 +415,16 @@ async def drain_all_but(setup: Setup, held_back: ConsumerName) -> None:
                 return
 
 
+async def try_once(setup: Setup, consumer: ConsumerName) -> None:
+    """Its one delivery that is due."""
+    async with await connect(setup.url) as worker:
+        due = await find_candidates(worker, setup.clock[0], 50)
+        (only,) = [each for each in due if each.consumer == consumer]
+        await run_one(
+            worker, setup.wired.http, ENV, KEYS, only, setup.clock[0], setup.rng
+        )
+
+
 async def merchant_auth(setup: Setup) -> dict[str, str]:
     """The headers of the shop's merchant at our API."""
     async with await connect(setup.url) as conn, transaction(conn):

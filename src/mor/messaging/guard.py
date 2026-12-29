@@ -23,7 +23,8 @@ class DuplicateGuard(StrEnum):
 class VendorRequestState(StrEnum):
     """Matches `vendor_request_state`: one request to a vendor, as the
     duplicate guard sees it. `sent` is committed before the call, so `sent`
-    with no answer recorded is what the guard decides about."""
+    with no answer recorded is what the guard decides about. A call that surely did
+    nothing (`Unavailable`) says so of itself only, not of an earlier one."""
 
     NOT_SENT = "not_sent"
     SENT = "sent"

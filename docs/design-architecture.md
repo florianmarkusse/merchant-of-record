@@ -223,7 +223,9 @@ provider, declares which guard it has, as capability data:
   only bites when a call timed out after being sent and the lookup keeps
   saying "not found".
 - `Unavailable` (the request provably never left, such as a refused
-  connection) is always safe to send again, whatever the guard.
+  connection) is always safe to send again, whatever the guard. It says nothing of
+  an earlier send that got no answer: where news or a person may still find what that
+  one made (refunds, payout transfers), the request stays `sent`.
 - Money-moving operations may never be classed `compensable`.
 - The guard a provider offers for charging, paying out and booking is a
   selection criterion, checked in its current docs before we sign, never

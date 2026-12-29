@@ -86,6 +86,7 @@ class Sending:
 @dataclass(frozen=True)
 class CreateCall:
     account: RailAccount
+    before: VendorRequestState  # the transfer's, before this call marked it sent
     request: TransferRequest
 
 
@@ -99,6 +100,7 @@ class FindCall:
 
 @dataclass(frozen=True)
 class CreateSent:
+    call: CreateCall
     result: TransferResult
 
 
@@ -231,7 +233,7 @@ async def prepare_create(
             raise AssertionError(f"transfer {instruction.id} answered, not moved on")
     request = await _request(conn, payout, instruction, sending.secret_keys)
     await _mark_sent(conn, instruction.id)
-    return CreateCall(account, request)
+    return CreateCall(account, instruction.request_state, request)
 
 
 async def send_create(
@@ -240,7 +242,7 @@ async def send_create(
     match call:
         case CreateCall(account=account, request=request):
             made = await registry.create_transfer(http, environment, account, request)
-            return CreateSent(made)
+            return CreateSent(call, made)
         case FindCall(account=account, reference=reference):
             found = await registry.find_transfers(http, environment, account, reference)
             return Looked(found)
@@ -326,8 +328,9 @@ async def complete_create(
             )
         case Unavailable(detail=detail):
             if isinstance(answer, CreateSent):
-                # It never left: the retry sends it with the same key.
-                await _set_request(conn, instruction.id, VendorRequestState.NOT_SENT)
+                # This call never left, so the transfer stands as before it: one sent
+                # earlier without an answer may have. The retry has the same key.
+                await _set_request(conn, instruction.id, answer.call.before)
             return RetryLater(f"rail unavailable: {detail}")
         case OutcomeUnknown(detail=detail):
             return RetryLater(f"rail outcome unknown: {detail}")
