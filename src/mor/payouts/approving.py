@@ -12,10 +12,10 @@ Never commits.
 
 import random
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from typing import Literal
 
-from postgresql_kit.rows import fetch_all, one_row
+from postgresql_kit.rows import fetch_all
 
 from mor.audit import Actor
 from mor.db.connect import Connection
@@ -35,6 +35,7 @@ from mor.messaging.facts import (
     PayoutInstructionDoubtedV1,
 )
 from mor.messaging.store import append_fact
+from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payouts.balance import MerchantBalance, merchant_balance
 from mor.payouts.conversions import (
@@ -182,13 +183,13 @@ async def approve(
     assert destination is not None, "a merchant without one has no payouts"
     if destination.number != destination_seen:
         return DestinationChanged()
-    rail = await payout_rail(conn, payout.amount.currency)
+    rail = await payout_rail(conn, payout.currency)
     blocker = blocker_of(payee.kyb_state, rail)
     if blocker is not None:
         return Blocked(blocker)
     assert rail is not None, "it would block"
     balance = await merchant_balance(conn, payee.merchant_id, now)
-    misfit = misfit_of(payout.amount.currency, destination, balance)
+    misfit = misfit_of(payout.currency, destination, balance)
     if misfit is not None:
         return await _withdraw(conn, payout, misfit, actor, now, rng)
     await _write_decision(
@@ -217,12 +218,6 @@ async def refuse(
     return await _withdraw(conn, payout, WithdrawnReason.REFUSED, actor, now, rng)
 
 
-@dataclass(frozen=True)
-class _RunRow:
-    month: date
-    number: int
-
-
 async def _withdraw(
     conn: Connection,
     payout: LockedPayout,
@@ -248,8 +243,8 @@ async def _withdraw(
             payout.run_id,
             payout.merchant_id,
             parts,
-            payout.amount,
-            payout.transfer_fee,
+            Money(payout.amount_minor, payout.currency),
+            Money(payout.transfer_fee_minor, payout.currency),
             actor,
             now,
             rng,
@@ -259,19 +254,13 @@ async def _withdraw(
         conn, payout, PayoutDecision.WITHDRAWN, reason, None, actor, now
     )
     await set_payout_state(conn, payout, PayoutState.WITHDRAWN, now)
-    run = await one_row(
-        conn,
-        "SELECT month, number FROM merchant_payout_run WHERE id = %(run)s",
-        {"run": payout.run_id},
-        _RunRow,
-    )
     await append_fact(
         conn,
         MerchantPayoutWithdrawnV1(
             merchant_id=payout.merchant_id,
             payout_id=payout.id,
-            month=run.month,
-            run_number=run.number,
+            month=payout.month,
+            run_number=payout.run_number,
             reason=reason,
         ),
         actor,

@@ -40,22 +40,17 @@ def after_status(
     match state:
         case (
             TransferState.REQUESTED
+            | TransferState.PENDING
             | TransferState.NEEDS_PERSON
             | TransferState.GIVEN_UP
         ):
             match status:
                 case TransferStatus.PENDING:
-                    return TransferState.PENDING
-                case TransferStatus.PAID:
-                    return TransferState.PAID
-                case TransferStatus.FAILED:
-                    return TransferState.FAILED
-                case TransferStatus.RETURNED:
-                    return TransferState.RETURNED
-        case TransferState.PENDING:
-            match status:
-                case TransferStatus.PENDING:
-                    return StaleNews()
+                    return (
+                        StaleNews()
+                        if state == TransferState.PENDING
+                        else TransferState.PENDING
+                    )
                 case TransferStatus.PAID:
                     return TransferState.PAID
                 case TransferStatus.FAILED:

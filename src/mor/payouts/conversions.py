@@ -106,7 +106,6 @@ class Conversion:
     """Read under the payout's lock."""
 
     id: PayoutConversionId
-    number: int  # from 1 per payout
     round: int
     rail_account_id: RailAccountId
     idempotency_key: RailIdempotencyKey
@@ -124,7 +123,7 @@ async def conversions_of(conn: Connection, payout: LockedPayout) -> list[Convers
     return await fetch_all(
         conn,
         """
-        SELECT id, number, round, rail_account_id, idempotency_key, sell_currency,
+        SELECT id, round, rail_account_id, idempotency_key, sell_currency,
                buy_currency, asked_minor, asked_currency, reference_numerator,
                reference_denominator, request_state, state
         FROM payout_conversion WHERE payout_id = %(payout)s ORDER BY number
@@ -352,7 +351,7 @@ async def promised(
 ) -> list[Money]:
     """What the account may still show and other payouts count on: transfers the rail
     has not said it took, and what was bought for a payout that is not sent yet."""
-    rows = await fetch_all(
+    return await fetch_all(
         conn,
         """
         WITH counted_on AS (
@@ -373,7 +372,6 @@ async def promised(
         {"account": account_id, "payout": payout.id},
         Money,
     )
-    return rows
 
 
 @dataclass(frozen=True)

@@ -2,16 +2,19 @@
 the start of every payout test."""
 
 import re
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import httpx2
 from postgresql_kit.connection import transaction
+from postgresql_kit.rows import one_value
 
+from mor.bank.port import BankAccount
 from mor.db.connect import connect
 from mor.ids import JournalKey, MerchantPayoutId, OrderId
 from mor.ledger.account import DisputeBorne, MerchantPayable
-from mor.ledger.entry import build_entry, credit, debit
+from mor.ledger.entry import Line, build_entry, credit, debit
 from mor.ledger.store import record_entry
 from mor.markets.store import load_market
 from mor.messaging.guard import DuplicateGuard
@@ -39,6 +42,11 @@ from tests.quote.fixtures import quote_market
 PRICE = 5000  # two units of SGD 25
 LATER = timedelta(days=60)  # past any return window of the test market
 SAME_SITE = {"origin": "http://mor"}
+IN_VND = PayoutCurrency(
+    PayoutMethod.LOCAL_TRANSFER,
+    Money(500_000, Currency.VND),
+    Money(10_000, Currency.VND),
+)
 
 
 def sgd(minimum: int, fee: int = 100) -> PayoutCurrency:
@@ -49,12 +57,15 @@ def sgd(minimum: int, fee: int = 100) -> PayoutCurrency:
     )
 
 
-async def releasable(setup: Setup) -> None:
-    account = await open_bank(setup)
+async def banked(setup: Setup, account: BankAccount) -> None:
     await cut(setup)
     await look_again(setup)
     await book_at_bank(setup, account)
     await look_again(setup)
+
+
+async def releasable(setup: Setup) -> None:
+    await banked(setup, await open_bank(setup))
     setup.clock[0] += LATER
     await drain(setup)
 
@@ -110,24 +121,75 @@ async def runs(setup: Setup) -> list[RunSeen]:
         return await recent_runs(conn, setup.shop.merchant_id, 50)
 
 
-async def deduct(setup: Setup, order_id: OrderId, amount_minor: int) -> None:
-    """A deduction from an order, as a lost dispute makes one."""
-    amount = Money(amount_minor, Currency.SGD)
+async def book(
+    setup: Setup, key: str, lines: Sequence[Line], order_id: OrderId
+) -> None:
+    now = setup.clock[0]
     async with await connect(setup.url) as conn, transaction(conn):
         entry = build_entry(
-            JournalKey(f"test:{setup.clock[0]}"),
+            JournalKey(key),
             "test",
-            setup.clock[0],
+            now,
             ACTOR,
-            [
-                debit(MerchantPayable(setup.shop.merchant_id), amount),
-                credit(DisputeBorne(), amount),
-            ],
-            setup.clock[0],
+            lines,
+            now,
             setup.rng,
             order_id=order_id,
         )
         await record_entry(conn, entry)
+
+
+async def deduct(setup: Setup, order_id: OrderId, amount_minor: int) -> None:
+    """A deduction from an order, as a lost dispute makes one."""
+    amount = Money(amount_minor, Currency.SGD)
+    await book(
+        setup,
+        f"test:{setup.clock[0]}",
+        [
+            debit(MerchantPayable(setup.shop.merchant_id), amount),
+            credit(DisputeBorne(), amount),
+        ],
+        order_id,
+    )
+
+
+async def their_transfer(setup: Setup) -> str:
+    async with await connect(setup.url) as conn:
+        return await one_value(
+            conn, "SELECT id FROM fake_vendor.rail_fake_transfer ORDER BY id", {}, str
+        )
+
+
+async def release(
+    setup: Setup, theirs: str, outcome: str, *, push: str = "once"
+) -> None:
+    sent = await setup.wired.control.post(
+        f"http://mor/_fake/rail/test-rail/transfers/{theirs}/release",
+        json={"outcome": outcome, "push": push},
+    )
+    assert sent.status_code == 200, sent.text
+
+
+async def send_unasked(
+    setup: Setup, reference: str, amount: Money | None = None
+) -> str:
+    """The rail makes a transfer we did not ask for; returns its id."""
+    paid = Money(PRICE, Currency.SGD) if amount is None else amount
+    sent = await setup.wired.control.post(
+        "http://mor/_fake/rail/test-rail/transfers",
+        headers={"Idempotency-Key": f"unasked:{reference}"},
+        json={
+            "reference": reference,
+            "amount": format_major(paid),
+            "currency": paid.currency.value,
+            "method": "local_transfer",
+            "holder": "Synthetic Co",
+            "bank": "Test Bank",
+            "account_number": "0123456789",
+        },
+    )
+    assert sent.status_code == 201, sent.text
+    return str(sent.json()["transfer"]["id"])
 
 
 async def top_up(setup: Setup, account: RailAccount, amount: Money) -> None:

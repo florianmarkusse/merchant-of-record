@@ -37,6 +37,7 @@ from mor.payouts.conversions import (
     settle_conversion,
 )
 from mor.payouts.records import ConversionState
+from mor.payouts.sending import FindCall
 from mor.payouts.store import LockedPayout, lock_payout
 from mor.rails import registry
 from mor.rails.accounts import read_rail_account
@@ -68,25 +69,6 @@ class ConvertCall:
     account: RailAccount
     before: VendorRequestState  # the conversion's, before this call marked it sent
     request: ConversionRequest
-
-
-@dataclass(frozen=True)
-class FindCall:
-    """Look only, never convert."""
-
-    account: RailAccount
-    reference: str
-
-
-@dataclass(frozen=True)
-class ConvertSent:
-    call: ConvertCall
-    result: ConversionResult
-
-
-@dataclass(frozen=True)
-class Looked:
-    result: FindConversionsResult
 
 
 async def _set_request(
@@ -151,16 +133,14 @@ async def prepare_convert(
 
 async def send_convert(
     http: httpx2.AsyncClient, environment: Environment, call: ConvertCall | FindCall
-) -> ConvertSent | Looked:
+) -> ConversionResult | FindConversionsResult:
     match call:
         case ConvertCall(account=account, request=request):
-            made = await registry.convert(http, environment, account, request)
-            return ConvertSent(call, made)
+            return await registry.convert(http, environment, account, request)
         case FindCall(account=account, reference=reference):
-            found = await registry.find_conversions(
+            return await registry.find_conversions(
                 http, environment, account, reference
             )
-            return Looked(found)
 
 
 def _as_asked(conversion: Conversion, made: RailConversion) -> bool:
@@ -245,13 +225,13 @@ async def complete_convert(
     conn: Connection,
     fact: ConversionFact,
     call: ConvertCall | FindCall,
-    answer: ConvertSent | Looked,
+    answer: ConversionResult | FindConversionsResult,
     now: datetime,
     rng: random.Random,
 ) -> Done | RetryLater:
     payout = await lock_payout(conn, fact.payout_id)
     conversion = await conversion_of(conn, payout, fact.conversion_id)
-    match answer.result:
+    match answer:
         case RailConversion() as made:
             await _shown(conn, payout, conversion, call.account, made, now, rng)
             return Done(Applied())
@@ -272,10 +252,10 @@ async def complete_convert(
             state = ConversionState.NEEDS_PERSON
             detail = f"the rail's answer: {body}"
         case Unavailable(detail=why):
-            if isinstance(answer, ConvertSent):
+            if isinstance(call, ConvertCall):
                 # This call never left, so the conversion stands as before it: one
                 # sent earlier without an answer may have. The retry has the same key.
-                await _set_request(conn, conversion.id, answer.call.before)
+                await _set_request(conn, conversion.id, call.before)
             return RetryLater(f"rail unavailable: {why}")
         case OutcomeUnknown(detail=why):
             return RetryLater(f"rail outcome unknown: {why}")

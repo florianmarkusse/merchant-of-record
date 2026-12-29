@@ -52,12 +52,8 @@ class CurrencyBalance:
 
 @dataclass(frozen=True)
 class MerchantBalance:
-    """`rest` is what no order below accounts for: deductions from orders paid out
-    before, and what a run gave back or carried over."""
-
     currencies: tuple[CurrencyBalance, ...]
     orders: tuple[OrderOwed, ...]  # that no payout took yet, the latest paid first
-    rest: tuple[Money, ...]
 
 
 def held_of(owed_minor: int, release: Release) -> int:
@@ -255,4 +251,4 @@ async def merchant_balance(
                 release=release_of(_facts(row), now),
             )
         )
-    return MerchantBalance(sum_balances(orders, rest), tuple(orders), tuple(rest))
+    return MerchantBalance(sum_balances(orders, rest), tuple(orders))

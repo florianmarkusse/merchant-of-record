@@ -20,13 +20,7 @@ from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.payouts.records import (
-    ConversionState,
-    PayoutCurrency,
-    PayoutMethod,
-    PayoutRail,
-    PayoutState,
-)
+from mor.payouts.records import ConversionState, PayoutRail, PayoutState
 from mor.payouts.review import InTransit, in_transit, unexplained
 from mor.payouts.transfers import TransferState
 from mor.rails.port import RailAccount, RailStatusMode
@@ -41,6 +35,7 @@ from tests.payments.support import (
     words,
 )
 from tests.payouts.support import (
+    IN_VND,
     PRICE,
     SAME_SITE,
     approve_payout,
@@ -52,9 +47,12 @@ from tests.payouts.support import (
     press,
     press_approve,
     rail_fault,
+    release,
+    send_unasked,
     set_up,
     sgd,
     show_payout,
+    their_transfer,
     top_up,
 )
 from tests.refunds.support import balance_of
@@ -66,11 +64,6 @@ UNKEYED = DuplicateGuard.NONE
 PUSH = RailStatusMode.PUSH
 POLL = RailStatusMode.POLL
 CHARGE = 1500  # the fake bank's
-IN_VND = PayoutCurrency(
-    PayoutMethod.LOCAL_TRANSFER,
-    Money(500_000, Currency.VND),
-    Money(10_000, Currency.VND),
-)
 
 
 @dataclass(frozen=True)
@@ -93,34 +86,8 @@ async def _waiting(
 
 
 async def _release(setup: Setup, outcome: str, *, push: str = "once") -> None:
-    async with await connect(setup.url) as conn:
-        theirs = await one_value(
-            conn, "SELECT id FROM fake_vendor.rail_fake_transfer", {}, str
-        )
-    sent = await setup.wired.control.post(
-        f"http://mor/_fake/rail/test-rail/transfers/{theirs}/release",
-        json={"outcome": outcome, "push": push},
-    )
-    assert sent.status_code == 200, sent.text
+    await release(setup, await their_transfer(setup), outcome, push=push)
     await drain(setup)
-
-
-async def _send(setup: Setup, reference: str) -> None:
-    """The rail makes a transfer of ours that we do not know it made."""
-    sent = await setup.wired.control.post(
-        "http://mor/_fake/rail/test-rail/transfers",
-        json={
-            "reference": reference,
-            "amount": "50.00",
-            "currency": "SGD",
-            "method": "local_transfer",
-            "holder": "Synthetic Co",
-            "bank": "Test Bank",
-            "account_number": "0123456789",
-        },
-        headers={"Idempotency-Key": "late"},
-    )
-    assert sent.status_code == 201, sent.text
 
 
 async def _bank_fault(setup: Setup, fault: str) -> None:
@@ -290,7 +257,7 @@ def test_a_transfer_a_person_gave_up_is_taken_again_once_the_bank_shows_it(
         await press(setup, start.payout_id, "give-up", {"transfer": str(stuck.id)})
         await drain(setup)
         # It was only slow: the rail sends it after all.
-        await _send(setup, str(stuck.id))
+        await send_unasked(setup, str(stuck.id))
         assert await _transfer(setup, start.payout_id) == TransferState.GIVEN_UP
         assert -await balance_of(setup, "merchant_payable") == PRICE
         await bank_day(setup, start.bank)
@@ -367,7 +334,7 @@ def test_a_transfer_sent_twice_by_the_rail_is_left_for_a_person(
         start = await _waiting(setup, UNKEYED)
         await approve_payout(setup, start.payout_id)
         (sent,) = (await history_of(setup, start.payout_id)).instructions
-        await _send(setup, str(sent.id))
+        await send_unasked(setup, str(sent.id))
         await bank_day(setup, start.bank)
         assert [each.amount_minor for each in await _unmatched(setup)] == [-PRICE] * 2
         first = (await _unmatched(setup))[0]

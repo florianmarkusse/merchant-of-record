@@ -1,7 +1,7 @@
 """The monthly payout run over real orders (docs/design-payouts.md §3 to §5): what it
 pays, holds back, carries over and waits for, and that a month is paid once."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import timedelta
 from fractions import Fraction
 
@@ -11,7 +11,6 @@ from postgresql_kit.rows import fetch_all, one_value
 
 from mor.db.connect import Connection, connect
 from mor.ids import MerchantPayoutDestinationId
-from mor.markets.store import load_market
 from mor.merchants.records import KybState
 from mor.merchants.store import set_kyb_state
 from mor.money.amount import Money
@@ -19,7 +18,7 @@ from mor.money.convert import converted_minor
 from mor.money.currency import Currency
 from mor.money.rounding import RoundingMode
 from mor.payouts.balance import merchant_balance
-from mor.payouts.records import PayoutCurrency, PayoutMethod, RunState
+from mor.payouts.records import RunState
 from mor.payouts.run import holds_left, run_month
 from mor.payouts.settings import (
     account_number_place,
@@ -32,16 +31,17 @@ from mor.sealed import unseal
 from tests.helpers import KEYS, count_rows
 from tests.payments.support import ACTOR, Setup, drain
 from tests.payouts.support import (
+    IN_VND,
     PRICE,
     SAME_SITE,
     deduct,
+    fresh_rates,
     next_first,
     next_month,
     runs,
     set_up,
     sgd,
 )
-from tests.quote.fixtures import quote_market
 from tests.races import second_waits
 from tests.refunds.support import balance_of
 from tests.returns.support import Sold, with_sold
@@ -85,7 +85,6 @@ def test_a_payout_takes_the_released_order_once_and_holds_back_the_reserve(
             merchant_id = setup.shop.merchant_id
             looked = await merchant_balance(conn, merchant_id, setup.clock[0])
         assert looked.orders == ()
-        assert looked.rest == (Money(-200, Currency.SGD),)
         assert looked.currencies[0].payable_minor == -200
 
         # The reserve covers it, and what is left ends after its 120 days.
@@ -139,12 +138,7 @@ def test_a_payout_in_another_currency_waits_for_a_young_rate(
     database_url: str,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
-        in_vnd = PayoutCurrency(
-            PayoutMethod.LOCAL_TRANSFER,
-            Money(500_000, Currency.VND),
-            Money(10_000, Currency.VND),
-        )
-        await set_up(setup, in_vnd, reserve_bps=500)
+        await set_up(setup, IN_VND, reserve_bps=500)
         run = await next_month(setup)
         assert run.state == RunState.WAITING_FOR_RATE
         assert await balance_of(setup, "merchant_payable") == -PRICE
@@ -154,13 +148,7 @@ def test_a_payout_in_another_currency_waits_for_a_young_rate(
         await drain(setup)
         assert len(await runs(setup)) == 1
 
-        market = quote_market()
-        rates = tuple(
-            replace(fx, as_of=setup.clock[0].date()) for fx in market.fx_rates
-        )
-        async with await connect(setup.url) as conn, transaction(conn):
-            fresh = replace(market, fx_rates=rates)
-            await load_market(conn, fresh, "test", ACTOR, setup.clock[0], setup.rng)
+        await fresh_rates(setup, setup.clock[0].date())
         setup.clock[0] += timedelta(days=1)
         await drain(setup)
         after, waited = await runs(setup)

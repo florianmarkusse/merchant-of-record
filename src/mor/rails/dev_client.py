@@ -35,7 +35,7 @@ from mor.rails.port import (
     TransferStatus,
 )
 from mor.vendor_calls import answer_to
-from mor.vendor_failures import OutcomeUnknown, UndecodableBody
+from mor.vendor_failures import CallFailure, OutcomeUnknown, UndecodableBody
 from mor.vendor_inbox import hmac_sha256_signed
 
 
@@ -122,24 +122,34 @@ async def create_transfer(
     return _transfer(answer.get("transfer"))
 
 
-async def find_transfers(
-    http: httpx2.AsyncClient, account: RailAccount, reference: str
-) -> FindTransfersResult:
+async def _listed(
+    http: httpx2.AsyncClient,
+    account: RailAccount,
+    name: str,
+    params: dict[str, str] | None = None,
+) -> list[object] | CallFailure:
     sent = await answer_to(
         http,
         account.timeout,
-        http.build_request(
-            "GET", account.base_url + "/transfers", params={"reference": reference}
-        ),
+        http.build_request("GET", f"{account.base_url}/{name}", params=params),
     )
     if not isinstance(sent, httpx2.Response):
         return sent
     if sent.status_code != 200:
         return UndecodableBody(f"status {sent.status_code}")
     answer = _object(sent.content)
-    listed = None if answer is None else answer.get("transfers")
+    listed = None if answer is None else answer.get(name)
     if not json_utils.is_list(listed):
-        return UndecodableBody("no transfers")
+        return UndecodableBody(f"no {name}")
+    return listed
+
+
+async def find_transfers(
+    http: httpx2.AsyncClient, account: RailAccount, reference: str
+) -> FindTransfersResult:
+    listed = await _listed(http, account, "transfers", {"reference": reference})
+    if not isinstance(listed, list):
+        return listed
     found: list[RailTransfer] = []
     for raw in listed:
         transfer = _transfer(raw)
@@ -171,17 +181,9 @@ async def fetch_transfer(
 async def fetch_balances(
     http: httpx2.AsyncClient, account: RailAccount
 ) -> RailBalancesResult:
-    sent = await answer_to(
-        http, account.timeout, http.build_request("GET", account.base_url + "/balances")
-    )
-    if not isinstance(sent, httpx2.Response):
-        return sent
-    if sent.status_code != 200:
-        return UndecodableBody(f"status {sent.status_code}")
-    answer = _object(sent.content)
-    listed = None if answer is None else answer.get("balances")
-    if not json_utils.is_list(listed):
-        return UndecodableBody("no balances")
+    listed = await _listed(http, account, "balances")
+    if not isinstance(listed, list):
+        return listed
     amounts: list[Money] = []
     for raw in listed:
         amount = _amount(raw) if json_utils.is_object(raw) else None
@@ -258,21 +260,9 @@ async def convert(
 async def find_conversions(
     http: httpx2.AsyncClient, account: RailAccount, reference: str
 ) -> FindConversionsResult:
-    sent = await answer_to(
-        http,
-        account.timeout,
-        http.build_request(
-            "GET", account.base_url + "/conversions", params={"reference": reference}
-        ),
-    )
-    if not isinstance(sent, httpx2.Response):
-        return sent
-    if sent.status_code != 200:
-        return UndecodableBody(f"status {sent.status_code}")
-    answer = _object(sent.content)
-    listed = None if answer is None else answer.get("conversions")
-    if not json_utils.is_list(listed):
-        return UndecodableBody("no conversions")
+    listed = await _listed(http, account, "conversions", {"reference": reference})
+    if not isinstance(listed, list):
+        return listed
     found: list[RailConversion] = []
     for raw in listed:
         conversion = _conversion(raw)

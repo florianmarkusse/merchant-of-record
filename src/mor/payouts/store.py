@@ -6,7 +6,7 @@ transaction and never commits; what changes a payout takes it under its row lock
 import random
 import uuid
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import NewType
 
 from postgresql_kit.rows import fetch_all, maybe_value, one_row, one_value
@@ -15,7 +15,6 @@ from mor.audit import Actor
 from mor.db.connect import Connection
 from mor.ids import (
     MerchantId,
-    MerchantPayoutDestinationId,
     MerchantPayoutId,
     MerchantPayoutRunId,
     PayoutInstructionId,
@@ -55,26 +54,16 @@ class Payout:
     id: MerchantPayoutId
     run_id: MerchantPayoutRunId
     merchant_id: MerchantId
-    destination_id: MerchantPayoutDestinationId  # when it was made up
-    state: PayoutState
-    amount: Money
-    transfer_fee: Money
-
-
-# Read FOR UPDATE, made only by `lock_payout` (docs/design-messaging.md §5).
-LockedPayout = NewType("LockedPayout", Payout)
-
-
-@dataclass(frozen=True, kw_only=True)
-class _PayoutRow:
-    id: MerchantPayoutId
-    run_id: MerchantPayoutRunId
-    merchant_id: MerchantId
-    destination_id: MerchantPayoutDestinationId
+    month: date
+    run_number: int
     state: PayoutState
     amount_minor: int
     transfer_fee_minor: int
     currency: Currency
+
+
+# Read FOR UPDATE, made only by `lock_payout` (docs/design-messaging.md §5).
+LockedPayout = NewType("LockedPayout", Payout)
 
 
 async def payout_merchant(
@@ -94,27 +83,18 @@ async def payout_merchant(
 async def lock_payout(conn: Connection, payout_id: MerchantPayoutId) -> LockedPayout:
     """Every caller holds an id that nothing deletes. After the merchant's lock, where
     both are taken."""
-    row = await one_row(
-        conn,
-        """
-        SELECT p.id, p.run_id, r.merchant_id, p.destination_id, p.state,
-               p.amount_minor, p.transfer_fee_minor, p.currency
-        FROM merchant_payout p JOIN merchant_payout_run r ON r.id = p.run_id
-        WHERE p.id = %(payout)s
-        FOR UPDATE OF p
-        """,
-        {"payout": payout_id},
-        _PayoutRow,
-    )
     return LockedPayout(
-        Payout(
-            id=row.id,
-            run_id=row.run_id,
-            merchant_id=row.merchant_id,
-            destination_id=row.destination_id,
-            state=row.state,
-            amount=Money(row.amount_minor, row.currency),
-            transfer_fee=Money(row.transfer_fee_minor, row.currency),
+        await one_row(
+            conn,
+            """
+            SELECT p.id, p.run_id, r.merchant_id, r.month, r.number AS run_number,
+                   p.state, p.amount_minor, p.transfer_fee_minor, p.currency
+            FROM merchant_payout p JOIN merchant_payout_run r ON r.id = p.run_id
+            WHERE p.id = %(payout)s
+            FOR UPDATE OF p
+            """,
+            {"payout": payout_id},
+            Payout,
         )
     )
 
@@ -138,7 +118,6 @@ class Instruction:
     """One transfer of a payout, read under the payout's lock."""
 
     id: PayoutInstructionId
-    number: int  # from 1 per payout
     rail_account_id: RailAccountId
     idempotency_key: RailIdempotencyKey
     amount_minor: int
@@ -153,7 +132,7 @@ async def instructions_of(conn: Connection, payout: LockedPayout) -> list[Instru
     return await fetch_all(
         conn,
         """
-        SELECT id, number, rail_account_id, idempotency_key, amount_minor, currency,
+        SELECT id, rail_account_id, idempotency_key, amount_minor, currency,
                request_state, state, provider_transfer_id, updated_at
         FROM payout_instruction WHERE payout_id = %(payout)s ORDER BY number
         """,
@@ -324,16 +303,12 @@ RETURNS_LOOKED_FOR = timedelta(days=30)
 RETURNS_INTERVAL = timedelta(days=1)
 
 
-def poll_wait(account: RailAccount, state: TransferState) -> timedelta:
-    return RETURNS_INTERVAL if state == TransferState.PAID else account.poll_interval
-
-
 async def schedule_poll(
     conn: Connection,
     payout_id: MerchantPayoutId,
     instruction_id: PayoutInstructionId,
     state: TransferState,
-    at: datetime,
+    account: RailAccount,
     actor: Actor,
     now: datetime,
     rng: random.Random,
@@ -341,7 +316,8 @@ async def schedule_poll(
     due = PayoutPollDueV1(
         payout_id=payout_id, instruction_id=instruction_id, state=state
     )
-    await append_fact(conn, due, actor, now, rng, deliver_at=at)
+    wait = RETURNS_INTERVAL if state == TransferState.PAID else account.poll_interval
+    await append_fact(conn, due, actor, now, rng, deliver_at=now + wait)
 
 
 async def apply_news(
@@ -389,8 +365,7 @@ async def apply_news(
             pass
         case RailStatusMode.POLL:
             if state in (TransferState.PENDING, TransferState.PAID):
-                at = now + poll_wait(account, state)
                 await schedule_poll(
-                    conn, payout.id, instruction.id, state, at, actor, now, rng
+                    conn, payout.id, instruction.id, state, account, actor, now, rng
                 )
     return True

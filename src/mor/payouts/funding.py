@@ -140,14 +140,14 @@ async def _write_transfers(
     """The payout goes out, and the conversion fees of its merchant's paid orders are
     held against what converting cost."""
     payout = await set_payout_state(conn, payout, PayoutState.INSTRUCTED, now)
-    amounts = split(payout.amount.amount_minor, funding.most_per_transfer_minor)
+    amounts = split(payout.amount_minor, funding.most_per_transfer_minor)
     for number, amount_minor in enumerate(amounts, start=1):
         await insert_instruction(
             conn,
             payout,
             number,
             funding.rail_account_id,
-            Money(amount_minor, payout.amount.currency),
+            Money(amount_minor, payout.currency),
             FUNDER,
             now,
             rng,
@@ -187,11 +187,11 @@ async def complete_fund(
     account = await lock_rail_account(conn, call.account.id)
     if account.uses != call.uses:
         return Again()
-    paid_in = payout.amount.currency
+    paid_in = payout.currency
     rates = await reference_rates(conn, paid_in, now.date())
     conversions = await conversions_of(conn, payout)
     decision = fund(
-        payout.amount,
+        Money(payout.amount_minor, paid_in),
         _free(balances, call.promised),
         call.unsure,
         rates.into,

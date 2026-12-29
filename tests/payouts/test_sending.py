@@ -19,7 +19,6 @@ from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payouts.approving import NotWaiting, approve
 from mor.payouts.records import (
-    PayoutCurrency,
     PayoutMethod,
     PayoutRail,
     PayoutState,
@@ -36,6 +35,7 @@ from mor.rails.port import RailStatusMode
 from tests.helpers import KEYS, count_rows
 from tests.payments.support import ACTOR, Setup, drain, drain_all_but, words
 from tests.payouts.support import (
+    IN_VND,
     PRICE,
     SAME_SITE,
     approve_payout,
@@ -47,7 +47,9 @@ from tests.payouts.support import (
     press,
     press_approve,
     rail_fault,
+    release,
     runs,
+    send_unasked,
     set_up,
     sgd,
     show_payout,
@@ -101,12 +103,7 @@ async def _release(
 ) -> None:
     """What the merchant's bank says, and what we then do, past a daily look."""
     transfer = (await history_of(setup, payout_id)).instructions[number - 1]
-    theirs = await _theirs(setup, str(transfer.id))
-    sent = await setup.wired.control.post(
-        f"http://mor/_fake/rail/test-rail/transfers/{theirs}/release",
-        json={"outcome": outcome, "push": push},
-    )
-    assert sent.status_code == 200, sent.text
+    await release(setup, await _theirs(setup, str(transfer.id)), outcome, push=push)
     await _later(setup)
 
 
@@ -275,24 +272,8 @@ def test_an_event_twice_forged_or_out_of_order_counts_once(database_url: str) ->
 def test_an_event_of_no_transfer_of_ours_is_shown_to_staff(database_url: str) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
-        sent = await setup.wired.control.post(
-            "http://mor/_fake/rail/test-rail/transfers",
-            headers={"Idempotency-Key": "somebody-else"},
-            json={
-                "reference": "not-ours",
-                "amount": "1.00",
-                "currency": "SGD",
-                "method": "local_transfer",
-                "holder": "Synthetic Co",
-                "bank": "Test Bank",
-                "account_number": "0000",
-            },
-        )
-        theirs = sent.json()["transfer"]["id"]
-        await setup.wired.control.post(
-            f"http://mor/_fake/rail/test-rail/transfers/{theirs}/release",
-            json={"outcome": "paid"},
-        )
+        theirs = await send_unasked(setup, "not-ours", Money(100, Currency.SGD))
+        await release(setup, theirs, "paid")
         await drain(setup)
         listed = (await setup.wired.control.get("http://mor/staff/payouts")).text
         assert "not-ours" in listed
@@ -529,20 +510,7 @@ def test_news_of_a_transfer_a_person_gave_up_takes_the_money_again(
         transfer = str((await history_of(setup, payout_id)).instructions[0].id)
         await press(setup, payout_id, "give-up", {"transfer": transfer})
         # The rail had it all along.
-        sent = await setup.wired.control.post(
-            "http://mor/_fake/rail/test-rail/transfers",
-            headers={"Idempotency-Key": "late"},
-            json={
-                "reference": transfer,
-                "amount": "50.00",
-                "currency": "SGD",
-                "method": "local_transfer",
-                "holder": "Synthetic Co",
-                "bank": "Test Bank",
-                "account_number": "0123456789",
-            },
-        )
-        assert sent.status_code == 201, sent.text
+        await send_unasked(setup, transfer)
         await _release(setup, payout_id, "paid")
         assert await _payout_state(setup, payout_id) == PayoutState.PAID
         assert await _in_transit(setup) == PRICE
@@ -689,13 +657,8 @@ def test_a_merchant_now_paid_in_another_currency_gets_a_new_payout(
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
         payout_id = await _waiting(setup)
-        in_vnd = PayoutCurrency(
-            PayoutMethod.LOCAL_TRANSFER,
-            Money(500_000, Currency.VND),
-            Money(10_000, Currency.VND),
-        )
         async with await connect(setup.url) as conn, transaction(conn):
-            await set_payout_currency(conn, in_vnd, None, ACTOR, setup.clock[0])
+            await set_payout_currency(conn, IN_VND, None, ACTOR, setup.clock[0])
         await _move_account(setup, Currency.VND)
         assert "now paid in another currency" in await approve_payout(setup, payout_id)
         assert (await runs(setup))[0].number == 2

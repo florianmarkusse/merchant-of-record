@@ -3,13 +3,11 @@ over real orders: each is held until its story is over and its money in our bank
 
 import asyncio
 import uuid
-from datetime import timedelta
 
 import psycopg
 import pytest
 from postgresql_kit.connection import transaction
 
-from mor.bank.port import BankAccount
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import connect
 from mor.disputes.decisions import DisputeDecided
@@ -36,14 +34,10 @@ from tests.payments.support import (
     drain,
     with_setup,
 )
+from tests.payouts.support import LATER, PRICE, banked
 from tests.refunds.support import balance_of
 from tests.returns.support import Sold, asked, claimed, scan, step, with_sold
 from tests.shipments.support import labelled_shipment, make_carrier, shipment_of_session
-
-
-# Past any return window of the test market.
-LATER = timedelta(days=60)
-PRICE = 5000  # two units of SGD 25
 
 
 async def _look(setup: Setup) -> MerchantBalance:
@@ -69,13 +63,6 @@ async def _sums(setup: Setup) -> CurrencyBalance:
     # Whatever is held, the balance is the ledger's.
     assert found.owed_minor == -await balance_of(setup, "merchant_payable")
     return found
-
-
-async def _banked(setup: Setup, account: BankAccount) -> None:
-    await cut(setup)
-    await look_again(setup)
-    await book_at_bank(setup, account)
-    await look_again(setup)
 
 
 def _sgd(owed: int, held: int) -> CurrencyBalance:
@@ -114,7 +101,7 @@ def test_an_order_is_held_until_it_is_settled_banked_and_past_its_window(
 
 def test_a_polled_delivery_is_held_until_its_last_look(database_url: str) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        await _banked(setup, await open_bank(setup))
+        await banked(setup, await open_bank(setup))
         setup.clock[0] += LATER
         assert await _reasons(setup) == ("delivery_still_checked",)
         await drain(setup)
@@ -125,7 +112,7 @@ def test_a_polled_delivery_is_held_until_its_last_look(database_url: str) -> Non
 
 def test_a_parcel_not_sent_or_on_its_way_holds_its_order(database_url: str) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        await _banked(setup, await open_bank(setup))
+        await banked(setup, await open_bank(setup))
         assert await _reasons(setup) == ("not_sent",)
         await scan(setup, sold.carrier, await shipment_of_session(setup), whole=False)
         assert await _reasons(setup) == ("on_its_way",)
@@ -137,7 +124,7 @@ def test_a_return_holds_the_order_until_its_buyer_is_refunded(
     database_url: str,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        await _banked(setup, await open_bank(setup))
+        await banked(setup, await open_bank(setup))
         claim = await claimed(setup, sold)
         setup.clock[0] += LATER
         assert await _reasons(setup) == ("return_open",)
@@ -154,7 +141,7 @@ def test_a_return_holds_the_order_until_its_buyer_is_refunded(
 
 def test_a_refund_of_a_held_order_comes_off_what_it_holds(database_url: str) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        await _banked(setup, await open_bank(setup))
+        await banked(setup, await open_bank(setup))
         await asked(setup, sold)
         assert await _reasons(setup) == ("return_window_open",)
         left = await _sums(setup)
@@ -167,7 +154,7 @@ def test_a_dispute_holds_the_order_until_it_is_decided_who_bears_it(
     database_url: str,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        await _banked(setup, await open_bank(setup))
+        await banked(setup, await open_bank(setup))
         paid = (await attempts_of(setup))[-1].amount.amount_minor
         theirs = await dispute(setup, paid)
         await drain(setup)
@@ -194,7 +181,7 @@ def test_a_lost_parcel_is_payable_in_full_once_its_buyer_is_refunded(
     database_url: str,
 ) -> None:
     async def body(setup: Setup, sold: Sold) -> None:
-        await _banked(setup, await open_bank(setup))
+        await banked(setup, await open_bank(setup))
         assert await _reasons(setup) == ("undelivered_not_refunded",)
         shipment = await shipment_of_session(setup)
         async with await connect(setup.url) as conn, transaction(conn):
@@ -220,7 +207,7 @@ def test_a_cancelled_orders_debt_is_not_held(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
-        await _banked(setup, await open_bank(setup))
+        await banked(setup, await open_bank(setup))
         async with await connect(setup.url) as conn, transaction(conn):
             await ask_cancel(conn, shipment.id, ACTOR, setup.clock[0], setup.rng)
         assert await _reasons(setup) == ("not_sent",)

@@ -50,7 +50,6 @@ from mor.payouts.store import (
     apply_news,
     instruction_of,
     lock_payout,
-    poll_wait,
     schedule_poll,
     settle_transfer,
 )
@@ -96,17 +95,6 @@ class FindCall:
 
     account: RailAccount
     reference: str
-
-
-@dataclass(frozen=True)
-class CreateSent:
-    call: CreateCall
-    result: TransferResult
-
-
-@dataclass(frozen=True)
-class Looked:
-    result: FindTransfersResult
 
 
 async def _set_request(
@@ -220,14 +208,12 @@ async def prepare_create(
 
 async def send_create(
     http: httpx2.AsyncClient, environment: Environment, call: CreateCall | FindCall
-) -> CreateSent | Looked:
+) -> TransferResult | FindTransfersResult:
     match call:
         case CreateCall(account=account, request=request):
-            made = await registry.create_transfer(http, environment, account, request)
-            return CreateSent(call, made)
+            return await registry.create_transfer(http, environment, account, request)
         case FindCall(account=account, reference=reference):
-            found = await registry.find_transfers(http, environment, account, reference)
-            return Looked(found)
+            return await registry.find_transfers(http, environment, account, reference)
 
 
 def _news(shown: RailTransfer, now: datetime) -> TransferNews:
@@ -240,96 +226,19 @@ def _news(shown: RailTransfer, now: datetime) -> TransferNews:
     )
 
 
-async def _unanswered(
+async def _shown(
     conn: Connection,
     sending: Sending,
     payout: LockedPayout,
     instruction: Instruction,
-    state: TransferState,
-    detail: str,
+    account: RailAccount,
+    shown: RailTransfer,
     now: datetime,
     rng: random.Random,
 ) -> Done:
-    """The rail showed no transfer, unless its news was here first."""
-    if isinstance(sending.fact, PayoutInstructionDoubtedV1) and instruction.state in (
-        TransferState.PENDING,
-        TransferState.PAID,
-    ):
-        # The rail had it before, so its silence now moves no money.
-        state = instruction.state
-    elif instruction.state not in (TransferState.REQUESTED, TransferState.NEEDS_PERSON):
-        return Done(Stale())
-    await settle_transfer(
-        conn, payout, instruction, state, detail, now, SENDER, now, rng
-    )
-    return Done(Applied())
-
-
-async def complete_create(
-    conn: Connection,
-    sending: Sending,
-    call: CreateCall | FindCall,
-    answer: CreateSent | Looked,
-    now: datetime,
-    rng: random.Random,
-) -> Done | RetryLater:
-    payout = await lock_payout(conn, sending.fact.payout_id)
-    instruction = await instruction_of(conn, payout, sending.fact.instruction_id)
-    shown: RailTransfer
-    match answer.result:
-        case RailTransfer() as made:
-            shown = made
-        case FoundTransfers(transfers=(only,)):
-            shown = only
-        case FoundTransfers(transfers=transfers):
-            # Not shown proves nothing: it may still be on its way.
-            detail = "the answer was lost, and the rail does not show the transfer"
-            if transfers:
-                detail = f"the rail shows {len(transfers)} transfers, not one"
-            return await _unanswered(
-                conn,
-                sending,
-                payout,
-                instruction,
-                TransferState.NEEDS_PERSON,
-                detail,
-                now,
-                rng,
-            )
-        case TransferRefused(reason=reason):
-            await _set_request(conn, instruction.id, VendorRequestState.REFUSED)
-            return await _unanswered(
-                conn,
-                sending,
-                payout,
-                instruction,
-                TransferState.FAILED,
-                reason,
-                now,
-                rng,
-            )
-        case Unavailable(detail=detail):
-            if isinstance(answer, CreateSent):
-                # This call never left, so the transfer stands as before it: one sent
-                # earlier without an answer may have. The retry has the same key.
-                await _set_request(conn, instruction.id, answer.call.before)
-            return RetryLater(f"rail unavailable: {detail}")
-        case OutcomeUnknown(detail=detail):
-            return RetryLater(f"rail outcome unknown: {detail}")
-        case UndecodableBody(detail=detail):
-            return await _unanswered(
-                conn,
-                sending,
-                payout,
-                instruction,
-                TransferState.NEEDS_PERSON,
-                f"the rail's answer: {detail}",
-                now,
-                rng,
-            )
     await _set_request(conn, instruction.id, VendorRequestState.SUCCEEDED)
     fresh = await apply_news(
-        conn, payout, instruction, call.account, _news(shown, now), SENDER, now, rng
+        conn, payout, instruction, account, _news(shown, now), SENDER, now, rng
     )
     if fresh:
         return Done(Applied())
@@ -349,6 +258,63 @@ async def complete_create(
         )
         return Done(Applied())
     return Done(Stale())
+
+
+async def complete_create(
+    conn: Connection,
+    sending: Sending,
+    call: CreateCall | FindCall,
+    answer: TransferResult | FindTransfersResult,
+    now: datetime,
+    rng: random.Random,
+) -> Done | RetryLater:
+    payout = await lock_payout(conn, sending.fact.payout_id)
+    instruction = await instruction_of(conn, payout, sending.fact.instruction_id)
+    match answer:
+        case RailTransfer() as made:
+            return await _shown(
+                conn, sending, payout, instruction, call.account, made, now, rng
+            )
+        case FoundTransfers(transfers=(only,)):
+            return await _shown(
+                conn, sending, payout, instruction, call.account, only, now, rng
+            )
+        case TransferRefused(reason=reason):
+            await _set_request(conn, instruction.id, VendorRequestState.REFUSED)
+            state = TransferState.FAILED
+            detail = reason
+        case FoundTransfers(transfers=transfers):
+            # Not shown proves nothing: it may still be on its way.
+            state = TransferState.NEEDS_PERSON
+            detail = "the answer was lost, and the rail does not show the transfer"
+            if transfers:
+                detail = f"the rail shows {len(transfers)} transfers, not one"
+        case UndecodableBody(detail=body):
+            state = TransferState.NEEDS_PERSON
+            detail = f"the rail's answer: {body}"
+        case Unavailable(detail=why):
+            if isinstance(call, CreateCall):
+                # This call never left, so the transfer stands as before it: one sent
+                # earlier without an answer may have. The retry has the same key.
+                await _set_request(conn, instruction.id, call.before)
+            return RetryLater(f"rail unavailable: {why}")
+        case OutcomeUnknown(detail=why):
+            return RetryLater(f"rail outcome unknown: {why}")
+    if isinstance(sending.fact, PayoutInstructionDoubtedV1) and instruction.state in (
+        TransferState.PENDING,
+        TransferState.PAID,
+    ):
+        # The rail had it before, so its silence now moves no money.
+        state = instruction.state
+    elif instruction.state not in (
+        TransferState.REQUESTED,
+        TransferState.NEEDS_PERSON,
+    ):
+        return Done(Stale())
+    await settle_transfer(
+        conn, payout, instruction, state, detail, now, SENDER, now, rng
+    )
+    return Done(Applied())
 
 
 # --- rail_transfer_poll --------------------------------------------------------------
@@ -405,8 +371,14 @@ async def complete_poll(
         and now >= instruction.updated_at + RETURNS_LOOKED_FOR
     ):
         return Done(Applied())  # one that comes back later shows at the bank
-    at = now + poll_wait(call.account, instruction.state)
     await schedule_poll(
-        conn, payout.id, instruction.id, instruction.state, at, POLLER, now, rng
+        conn,
+        payout.id,
+        instruction.id,
+        instruction.state,
+        call.account,
+        POLLER,
+        now,
+        rng,
     )
     return Done(Applied())

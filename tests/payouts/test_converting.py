@@ -9,13 +9,12 @@ from fractions import Fraction
 import pytest
 from messaging_kit.outcome import Again, Applied, Done
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, one_value
+from postgresql_kit.rows import fetch_all
 
 from mor.db.connect import connect
-from mor.ids import JournalKey, MerchantPayoutId
+from mor.ids import MerchantPayoutId
 from mor.ledger.account import DisputeBorne, FxFeeCollected, MerchantPayable
-from mor.ledger.entry import build_entry, credit, debit
-from mor.ledger.store import record_entry
+from mor.ledger.entry import credit, debit
 from mor.messaging.facts import MerchantPayoutApprovedV1
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
@@ -32,8 +31,6 @@ from mor.payouts.funding import (
 from mor.payouts.records import (
     ConversionState,
     FundingWait,
-    PayoutCurrency,
-    PayoutMethod,
     PayoutRail,
     PayoutState,
 )
@@ -43,15 +40,16 @@ from mor.public_ids import payout_public_id
 from mor.rails.port import RailAccount, RailStatusMode
 from tests.helpers import ENV, count_rows
 from tests.payments.support import (
-    ACTOR,
     Setup,
     drain,
     drain_all_but,
     try_then_refuse,
 )
 from tests.payouts.support import (
+    IN_VND,
     SAME_SITE,
     approve_payout,
+    book,
     fresh_rates,
     history_of,
     make_rail,
@@ -60,8 +58,10 @@ from tests.payouts.support import (
     press,
     press_approve,
     rail_fault,
+    release,
     set_up,
     show_payout,
+    their_transfer,
     top_up,
 )
 from tests.quote.fixtures import CONVERTED, quote_market
@@ -72,11 +72,6 @@ from tests.returns.support import Sold, with_sold
 KEYED = DuplicateGuard.VENDOR_CONSTRAINT
 UNKEYED = DuplicateGuard.NONE
 BOTH_GUARDS = pytest.mark.parametrize("guard", [KEYED, UNKEYED])
-IN_VND = PayoutCurrency(
-    PayoutMethod.LOCAL_TRANSFER,
-    Money(500_000, Currency.VND),
-    Money(10_000, Currency.VND),
-)
 VND_PER_USD = Fraction(25600)
 PLENTY = Money(100_000, Currency.USD)  # USD 1,000 for some VND 1,000,000
 
@@ -132,13 +127,6 @@ async def _made(setup: Setup) -> int:
     return await count_rows(
         setup.url, "SELECT count(*) FROM fake_vendor.rail_fake_conversion"
     )
-
-
-async def _their_transfer(setup: Setup) -> str:
-    async with await connect(setup.url) as conn:
-        return await one_value(
-            conn, "SELECT id FROM fake_vendor.rail_fake_transfer", {}, str
-        )
 
 
 async def _sent(setup: Setup, payout_id: MerchantPayoutId) -> bool:
@@ -271,16 +259,9 @@ def test_the_money_of_a_failed_transfer_is_not_bought_again(
     database_url: str,
 ) -> None:
     async def body(setup: Setup, _sold: Sold) -> None:
-        start = await _waiting(setup)
-        account = start.account
-        payout_id = start.payout_id
+        payout_id = (await _waiting(setup)).payout_id
         await approve_payout(setup, payout_id)
-        transfer = await _their_transfer(setup)
-        released = await setup.wired.control.post(
-            f"{account.base_url}/transfers/{transfer}/release",
-            json={"outcome": "failed"},
-        )
-        assert released.status_code == 200, released.text
+        await release(setup, await their_transfer(setup), "failed")
         await drain(setup)
         failed = await history_of(setup, payout_id)
         assert failed.facts.state == PayoutState.FAILED
@@ -300,22 +281,15 @@ def test_the_money_of_a_failed_transfer_is_not_bought_again(
 async def _second(setup: Setup, sold: Sold) -> MerchantPayoutId:
     """The next month's, while the first waits for approval."""
     amount = Money(5000, Currency.SGD)
-    now = setup.clock[0]
-    async with await connect(setup.url) as conn, transaction(conn):
-        entry = build_entry(
-            JournalKey("test:owed"),
-            "test",
-            now,
-            ACTOR,
-            [
-                debit(DisputeBorne(), amount),
-                credit(MerchantPayable(setup.shop.merchant_id), amount),
-            ],
-            now,
-            setup.rng,
-            order_id=sold.order_id,
-        )
-        await record_entry(conn, entry)
+    await book(
+        setup,
+        "test:owed",
+        [
+            debit(DisputeBorne(), amount),
+            credit(MerchantPayable(setup.shop.merchant_id), amount),
+        ],
+        sold.order_id,
+    )
     await fresh_rates(setup, next_first(setup.clock[0]).date())
     run = await next_month(setup)
     assert run.payout_id is not None, run
@@ -444,19 +418,6 @@ def test_an_answer_lost_after_the_work_never_buys_twice(
     with_sold(database_url, None, body)
 
 
-def test_a_rail_with_keys_is_asked_again_for_a_lost_conversion(
-    database_url: str,
-) -> None:
-    async def body(setup: Setup, _sold: Sold) -> None:
-        payout_id = (await _waiting(setup, KEYED)).payout_id
-        await rail_fault(setup, "fail_500")
-        await approve_payout(setup, payout_id)
-        assert await _sent(setup, payout_id)
-        assert await _made(setup) == 1
-
-    with_sold(database_url, None, body)
-
-
 def test_a_conversion_that_may_be_made_stays_sent_after_a_resend_that_never_left(
     database_url: str,
 ) -> None:
@@ -542,20 +503,12 @@ def test_the_conversion_fee_is_cleared_once_and_a_refund_later_is_ours(
 
         # A refund gives half of the fee back after the payout.
         half = Money(collected // 2, Currency.SGD)
-        now = setup.clock[0]
-        async with await connect(setup.url) as conn, transaction(conn):
-            lines = [debit(FxFeeCollected(), half), credit(DisputeBorne(), half)]
-            entry = build_entry(
-                JournalKey("test:refund"),
-                "test",
-                now,
-                ACTOR,
-                lines,
-                now,
-                setup.rng,
-                order_id=sold.order_id,
-            )
-            await record_entry(conn, entry)
+        await book(
+            setup,
+            "test:refund",
+            [debit(FxFeeCollected(), half), credit(DisputeBorne(), half)],
+            sold.order_id,
+        )
         async with await connect(setup.url) as conn:
             left = await conversion_fees_left(conn, setup.shop.merchant_id)
         assert left == [Money(-half.amount_minor, Currency.SGD)]
