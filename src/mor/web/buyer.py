@@ -57,7 +57,7 @@ from mor.psp.port import CardFields, PaymentMethod
 from mor.public_ids import parse_session_id, session_public_id
 from mor.storefront.store import may_be_paid
 from mor.web.buyer_html import BuyerView, address_values, render_buyer_page
-from mor.web.forms import read_form, same_origin
+from mor.web.forms import posted_form, same_origin
 from mor.web.status_wire import status_response
 
 
@@ -349,14 +349,12 @@ async def post_pay(
 ) -> Response:
     """Pay the shown option: an attempt is made and the page waits for the
     PSP. Every check is taken again under the session's lock."""
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    form = await posted_form(request, PayForm)
+    if isinstance(form, Response):
+        return form
     session_id = _session_id(request)
     if session_id is None:
         return _not_found()
-    form = await read_form(request, PayForm)
-    if form is None:
-        return Response("bad form", status_code=400)
     page = _page_url(session_id)
     return_url = str(request.base_url).rstrip("/") + page
     async with (

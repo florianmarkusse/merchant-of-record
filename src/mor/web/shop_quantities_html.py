@@ -10,6 +10,7 @@ from html_builder import (
     div,
     form,
     h2,
+    hidden,
     input_,
     p,
     section,
@@ -29,7 +30,13 @@ from mor.catalog.quantities import (
 from mor.catalog.records import Product, Variant, main_text
 from mor.ids import VariantId
 from mor.public_ids import product_public_id
-from mor.web.shop_html import View, base_in, field, framed, grid
+from mor.web.shop_html import (
+    View,
+    base_in,
+    field,
+    framed,
+)
+from mor.web.staff_layout import grid
 
 
 QUANTITY = "0|[1-9][0-9]{0,5}"
@@ -37,11 +44,9 @@ QUANTITY = "0|[1-9][0-9]{0,5}"
 
 def _hidden(counts: ShopCounts, variant_id: VariantId | None) -> list[Child]:
     seen = shown_in(counts, variant_id)
-    fields: list[Child] = [input_({"type": "hidden", "name": "seen", "value": seen})]
+    fields: list[Child] = [hidden("seen", seen)]
     if variant_id is not None:
-        fields.append(
-            input_({"type": "hidden", "name": "variant", "value": str(variant_id)})
-        )
+        fields.append(hidden("variant", str(variant_id)))
     return fields
 
 

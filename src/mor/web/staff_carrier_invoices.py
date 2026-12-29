@@ -39,11 +39,8 @@ from html_builder import (
     select,
     span,
     strong,
-    table,
-    tbody,
     td,
     th,
-    thead,
     tr,
 )
 from postgresql_kit.connection import Connect, transaction
@@ -76,10 +73,9 @@ from mor.web.staff_carrier_forms import (
     INVOICES,
     PERSON,
     UNBILLED,
-    back_to,
     invoice_address,
 )
-from mor.web.staff_layout import money_text, staff_page
+from mor.web.staff_layout import amount_text, back_to, grid, money_text, staff_page
 
 
 SHOWN = 100
@@ -103,7 +99,7 @@ def _gap(bill: InvoiceSummary) -> Child:
 
 def _exact(amount: Fraction, currency: Currency) -> str:
     if amount.denominator == 1 and abs(amount) <= MAX_MINOR:
-        return money_text(Money(amount.numerator, currency))
+        return amount_text(amount.numerator, currency)
     return f"{amount} {currency} minor"
 
 
@@ -140,7 +136,7 @@ def _upload_form(accounts: list[AccountChoice]) -> Html:
 def _unexplained(bill: InvoiceSummary) -> str:
     if bill.unexplained_lines == 0:
         return ""
-    amount = money_text(Money(bill.unexplained_minor, bill.currency))
+    amount = amount_text(bill.unexplained_minor, bill.currency)
     return f"{amount} on {bill.unexplained_lines}"
 
 
@@ -161,22 +157,14 @@ def _balance_table(balances: list[CarrierBalance]) -> Html:
                 td({"class": "num"}, money_text(variance)),
             )
         )
-    return div(
-        {"class": "scroll"},
-        table(
-            {"class": "grid"},
-            thead(
-                {},
-                tr(
-                    {},
-                    th({}, "Carrier"),
-                    th({"class": "num"}, "We owe"),
-                    th({"class": "num"}, "Not explained"),
-                    th({"class": "num"}, "Differences we bear"),
-                ),
-            ),
-            tbody({}, rows),
+    return grid(
+        (
+            "Carrier",
+            th({"class": "num"}, "We owe"),
+            th({"class": "num"}, "Not explained"),
+            th({"class": "num"}, "Differences we bear"),
         ),
+        rows,
     )
 
 
@@ -185,7 +173,7 @@ def _invoice_table(invoices: list[InvoiceSummary]) -> Html:
         return p({"class": "muted"}, "No invoices yet.")
     rows: list[Child] = []
     for bill in invoices:
-        billed = money_text(Money(bill.billed_minor, bill.currency))
+        billed = amount_text(bill.billed_minor, bill.currency)
         rows.append(
             tr(
                 {},
@@ -201,28 +189,20 @@ def _invoice_table(invoices: list[InvoiceSummary]) -> Html:
                 td({}, nato_minute(bill.recorded_at)),
             )
         )
-    return div(
-        {"class": "scroll"},
-        table(
-            {"class": "grid"},
-            thead(
-                {},
-                tr(
-                    {},
-                    th({}, "Carrier"),
-                    th({}, "Invoice"),
-                    th({}, "Corrects"),
-                    th({}, "Dated"),
-                    th({}, "Due"),
-                    th({"class": "num"}, "Lines"),
-                    th({"class": "num"}, "Lines come to"),
-                    th({"class": "num"}, "Not explained"),
-                    th({}, "Its own total"),
-                    th({}, "Read"),
-                ),
-            ),
-            tbody({}, rows),
+    return grid(
+        (
+            "Carrier",
+            "Invoice",
+            "Corrects",
+            "Dated",
+            "Due",
+            th({"class": "num"}, "Lines"),
+            th({"class": "num"}, "Lines come to"),
+            th({"class": "num"}, "Not explained"),
+            "Its own total",
+            "Read",
         ),
+        rows,
     )
 
 
@@ -240,22 +220,8 @@ def _conflict_table(conflicts: list[ConflictRow]) -> Html:
                 td({}, f"{nato_minute(conflict.received_at)}, {conflict.uploaded_by}"),
             )
         )
-    return div(
-        {"class": "scroll"},
-        table(
-            {"class": "grid"},
-            thead(
-                {},
-                tr(
-                    {},
-                    th({}, "Carrier"),
-                    th({}, "Invoice"),
-                    th({}, "What differs from the one we have"),
-                    th({}, "Uploaded"),
-                ),
-            ),
-            tbody({}, rows),
-        ),
+    return grid(
+        ("Carrier", "Invoice", "What differs from the one we have", "Uploaded"), rows
     )
 
 
@@ -271,7 +237,6 @@ def render(
     return staff_page(
         "Carrier invoices",
         INVOICES,
-        (),
         h1({}, "Carrier invoices"),
         p({"role": "status"}, strong({}, note)) if note else None,
         p({"class": "notice bad", "role": "alert"}, refused) if refused else None,

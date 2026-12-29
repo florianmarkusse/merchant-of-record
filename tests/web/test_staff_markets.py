@@ -6,7 +6,6 @@ staff sign-in exists."""
 import asyncio
 import html
 import random
-import re
 from datetime import UTC, datetime, timedelta
 
 import httpx2
@@ -28,6 +27,7 @@ from mor.provider_accounts import ProviderAccountKind
 from mor.web.main import make_app
 from tests.helpers import ENV, KEYS, NO_HTTP, count_rows, wire
 from tests.markets.fixtures import SG_GST, TH_BORDER, market_texts
+from tests.payments.support import words
 from tests.quote.fixtures import live_market, quote_market
 
 
@@ -138,11 +138,8 @@ def test_an_order_check_explains_both_paths_and_the_rates(
 ) -> None:
     async def body() -> None:
         await _load(database_url, SG_GST + TH_BORDER, "one", rng, TH_HS)
-        query = (
-            "/staff/markets?country=TH&goods=50.00&currency=USD&hs=6109.10&origin=VN"
-        )
-        text = (await _get(database_url, Environment.TEST, query, rng)).text
-        said = _words(text)
+        text = (await _get(database_url, Environment.TEST, CHECK, rng)).text
+        said = words(text)
         assert "charges VAT/GST and duty at the border on this order" in said
         assert "only duty-paid services can carry the order" in said
         assert "Duty at the border, on every order" in said
@@ -202,7 +199,7 @@ def test_a_vendor_country_is_asked_from_the_page_and_its_answer_shown(
         assert rate.status_code == 204
 
         before = (await wired.control.get(f"http://mor{CHECK}")).text
-        assert "Rates per HS code come from acme" in _words(before)
+        assert "Rates per HS code come from acme" in words(before)
         assert "acme has not been asked about HS 610910 made in VN" in before
         assert "Ask acme" in before
 
@@ -219,7 +216,7 @@ def test_a_vendor_country_is_asked_from_the_page_and_its_answer_shown(
         async with await connect(database_url) as worker:
             await drain_once(worker, wired.http, ENV, KEYS, NOW, rng)
         after = (await wired.control.get(f"http://mor{CHECK}")).text
-        said = _words(after)
+        said = words(after)
         assert (
             "25% of the price with fees + freight acme, for HS 610910 made in VN"
             " 30%: differs (hs_rates.csv line 2)"
@@ -262,13 +259,7 @@ def test_with_a_parcel_the_check_shows_each_option_and_its_parts(
     async def body() -> None:
         async with await connect(database_url) as conn, transaction(conn):
             await load_market(conn, quote_market(), "quote", LOADER, NOW, rng)
-        page = await _get(
-            database_url,
-            Environment.TEST,
-            "/staff/markets?country=SG&goods=500.00&currency=SGD&hs=610910"
-            "&origin=VN&weight=1000&length=200&width=150&height=100",
-            rng,
-        )
+        page = await _get(database_url, Environment.TEST, LIVE_QUOTE, rng)
         text = page.text
         # The worked example of tests/quote/test_build_quote.py.
         # The options on one line each, then how the chosen one is built.
@@ -289,12 +280,6 @@ def test_with_a_parcel_the_check_shows_each_option_and_its_parts(
         assert "/static/css/staff.css" in text
 
     asyncio.run(body())
-
-
-def _words(page: str) -> str:
-    """A page's text as a person reads it: tags gone, spaces collapsed."""
-    text = html.unescape(re.sub(r"<[^>]+>", " ", page))
-    return " ".join(text.split())
 
 
 def _error(text: str, name: str) -> str:

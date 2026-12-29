@@ -42,6 +42,7 @@ from html_builder import (
     h1,
     h2,
     head,
+    hidden,
     html,
     input_,
     li,
@@ -77,13 +78,12 @@ from mor.ids import (
     RailAccountId,
     RailTransferId,
 )
-from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payouts.transfers import TransferState
 from mor.psp.port import DisputeStatus, SettlementMode
 from mor.refunds.records import RefundState
-from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import money_text
+from mor.web.forms import posted_form, read_form, same_origin
+from mor.web.staff_layout import amount_text, back_to, plain_words
 
 
 PAGE = "/_fake/"
@@ -142,10 +142,6 @@ class BankForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 class CarrierInvoiceForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     carrier_account_id: CarrierAccountId
     fault: str = ""
-
-
-def _back(note: str) -> Response:
-    return RedirectResponse(f"{PAGE}?{urlencode({'note': note})}", status_code=303)
 
 
 # --- what the page shows ----------------------------------------------------
@@ -342,11 +338,11 @@ async def read_view(
 
 
 def _button(action: str, label: str, fields: dict[str, str]) -> Html:
-    hidden: list[Child] = []
+    kept: list[Child] = []
     for name, value in fields.items():
-        hidden.append(input_({"type": "hidden", "name": name, "value": value}))
+        kept.append(hidden(name, value))
     return form(
-        {"method": "post", "action": action}, hidden, button({"type": "submit"}, label)
+        {"method": "post", "action": action}, kept, button({"type": "submit"}, label)
     )
 
 
@@ -366,13 +362,7 @@ def _settlement_section(view: View) -> Html | None:
                 {},
                 form(
                     {"method": "post", "action": "/_fake/sandbox/settlement"},
-                    input_(
-                        {
-                            "type": "hidden",
-                            "name": "account_id",
-                            "value": str(account.id),
-                        }
-                    ),
+                    hidden("account_id", str(account.id)),
                     f"{account.name} (settles by {account.settlement_mode}) ",
                     select({"name": "fault", "aria-label": "fault"}, options),
                     " ",
@@ -412,13 +402,7 @@ def _rail_section(view: View) -> Html | None:
                 {},
                 form(
                     {"method": "post", "action": "/_fake/sandbox/top-up"},
-                    input_(
-                        {
-                            "type": "hidden",
-                            "name": "account_id",
-                            "value": str(account.id),
-                        }
-                    ),
+                    hidden("account_id", str(account.id)),
                     f"{account.name} ",
                     input_({"name": "amount", "aria-label": "amount"}),
                     " ",
@@ -455,7 +439,7 @@ def _transfer_section(view: View) -> Html | None:
             "account_id": str(transfer.account_id),
             "provider_transfer_id": str(transfer.provider_transfer_id),
         }
-        amount = money_text(Money(transfer.amount_minor, transfer.currency))
+        amount = amount_text(transfer.amount_minor, transfer.currency)
         name = f"{transfer.provider_transfer_id} of {amount}"
         action = "/_fake/sandbox/transfer"
         buttons: list[Child] = []
@@ -495,7 +479,7 @@ def _refund_section(view: View) -> Html | None:
             "account_id": str(refund.account_id),
             "provider_refund_id": str(refund.provider_refund_id),
         }
-        amount = money_text(Money(refund.amount_minor, refund.currency))
+        amount = amount_text(refund.amount_minor, refund.currency)
         name = f"{refund.provider_refund_id} of {amount}"
         action = "/_fake/sandbox/refund"
         buttons: list[Child] = []
@@ -545,7 +529,7 @@ def _dispute_section(view: View) -> Html | None:
         return None
     rows: list[Child] = []
     for dispute in view.disputes:
-        amount = money_text(Money(dispute.amount_minor, dispute.currency))
+        amount = amount_text(dispute.amount_minor, dispute.currency)
         ends: list[Child] = []
         for outcome in _bank_may_say(dispute.state):
             ends.append(
@@ -555,10 +539,10 @@ def _dispute_section(view: View) -> Html | None:
                     {"dispute_id": str(dispute.id), "outcome": outcome},
                 )
             )
-        state = dispute.state.value.replace("_", " ")
+        state = plain_words(dispute.state.value)
         rows.append(li({}, f"{dispute.account_name}, {state} ", ends))
     for paid in view.payments:
-        amount = money_text(Money(paid.amount_minor, paid.currency))
+        amount = amount_text(paid.amount_minor, paid.currency)
         name = f"{paid.provider_payment_id} of {amount}"
         opens: list[Child] = []
         for stage, words in (("dispute", "dispute"), ("inquiry", "ask about")):
@@ -632,13 +616,7 @@ def _carrier_section(view: View) -> Html | None:
                 {},
                 form(
                     {"method": "post", "action": "/_fake/sandbox/carrier-invoice"},
-                    input_(
-                        {
-                            "type": "hidden",
-                            "name": "carrier_account_id",
-                            "value": str(account.id),
-                        }
-                    ),
+                    hidden("carrier_account_id", str(account.id)),
                     f"{account.carrier} ",
                     select({"name": "fault", "aria-label": "invoice fault"}, options),
                     " ",
@@ -740,15 +718,16 @@ async def cut_settlement(
             str,
         )
     if base_url is None:
-        return _back(f"no fake PSP account {sent.account_id}")
+        return back_to(PAGE, f"no fake PSP account {sent.account_id}")
     faults = [sent.fault] if sent.fault else []
     bank_faults = [sent.bank_fault] if sent.bank_fault else []
-    return _back(
+    return back_to(
+        PAGE,
         await _vendor_call(
             http,
             f"{base_url}/settlements",
             {"faults": faults, "bank_faults": bank_faults},
-        )
+        ),
     )
 
 
@@ -758,11 +737,9 @@ async def end_refund(
     open_connection: Connect,
     http: httpx2.AsyncClient,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    sent = await read_form(request, RefundForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, RefundForm)
+    if isinstance(sent, Response):
+        return sent
     async with await connect(database_url, open_connection=open_connection) as conn:
         base_url = await maybe_value(
             conn,
@@ -771,12 +748,13 @@ async def end_refund(
             str,
         )
     if base_url is None:
-        return _back(f"no fake PSP account {sent.account_id}")
+        return back_to(PAGE, f"no fake PSP account {sent.account_id}")
     refund = quote(sent.provider_refund_id, safe="")
-    return _back(
+    return back_to(
+        PAGE,
         await _vendor_call(
             http, f"{base_url}/refunds/{refund}/release", {"outcome": sent.outcome}
-        )
+        ),
     )
 
 
@@ -786,21 +764,20 @@ async def end_transfer(
     open_connection: Connect,
     http: httpx2.AsyncClient,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    sent = await read_form(request, TransferForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, TransferForm)
+    if isinstance(sent, Response):
+        return sent
     base_url = await _fake_rail(database_url, open_connection, sent.account_id)
     if base_url is None:
-        return _back(f"no fake rail account {sent.account_id}")
+        return back_to(PAGE, f"no fake rail account {sent.account_id}")
     transfer = quote(sent.provider_transfer_id, safe="")
-    return _back(
+    return back_to(
+        PAGE,
         await _vendor_call(
             http,
             f"{base_url}/transfers/{transfer}/release",
             {"outcome": sent.outcome},
-        )
+        ),
     )
 
 
@@ -824,16 +801,14 @@ async def top_up(
     open_connection: Connect,
     http: httpx2.AsyncClient,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    sent = await read_form(request, TopUpForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, TopUpForm)
+    if isinstance(sent, Response):
+        return sent
     base_url = await _fake_rail(database_url, open_connection, sent.account_id)
     if base_url is None:
-        return _back(f"no fake rail account {sent.account_id}")
+        return back_to(PAGE, f"no fake rail account {sent.account_id}")
     money = {"amount": sent.amount, "currency": sent.currency.value}
-    return _back(await _vendor_call(http, f"{base_url}/top-up", money))
+    return back_to(PAGE, await _vendor_call(http, f"{base_url}/top-up", money))
 
 
 async def settle_conversions(
@@ -842,15 +817,13 @@ async def settle_conversions(
     open_connection: Connect,
     http: httpx2.AsyncClient,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    sent = await read_form(request, SettleForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, SettleForm)
+    if isinstance(sent, Response):
+        return sent
     base_url = await _fake_rail(database_url, open_connection, sent.account_id)
     if base_url is None:
-        return _back(f"no fake rail account {sent.account_id}")
-    return _back(await _vendor_call(http, f"{base_url}/conversions/settle", {}))
+        return back_to(PAGE, f"no fake rail account {sent.account_id}")
+    return back_to(PAGE, await _vendor_call(http, f"{base_url}/conversions/settle", {}))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -866,11 +839,9 @@ async def open_dispute(
     open_connection: Connect,
     http: httpx2.AsyncClient,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    sent = await read_form(request, DisputeForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, DisputeForm)
+    if isinstance(sent, Response):
+        return sent
     async with await connect(database_url, open_connection=open_connection) as conn:
         paid = await fetch_one(
             conn,
@@ -884,8 +855,9 @@ async def open_dispute(
             _AtTheFake,
         )
     if paid is None:
-        return _back(f"no payment {sent.attempt_id} at a fake PSP")
-    return _back(
+        return back_to(PAGE, f"no payment {sent.attempt_id} at a fake PSP")
+    return back_to(
+        PAGE,
         await _vendor_call(
             http,
             f"{paid.base_url}/payments/{quote(paid.theirs, safe='')}/dispute",
@@ -894,7 +866,7 @@ async def open_dispute(
                 "reason": "product_not_received",
                 "stage": sent.stage,
             },
-        )
+        ),
     )
 
 
@@ -904,11 +876,9 @@ async def end_dispute(
     open_connection: Connect,
     http: httpx2.AsyncClient,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    sent = await read_form(request, DisputeEndForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, DisputeEndForm)
+    if isinstance(sent, Response):
+        return sent
     async with await connect(database_url, open_connection=open_connection) as conn:
         dispute = await fetch_one(
             conn,
@@ -921,13 +891,14 @@ async def end_dispute(
             _AtTheFake,
         )
     if dispute is None:
-        return _back(f"no dispute {sent.dispute_id} at a fake PSP")
-    return _back(
+        return back_to(PAGE, f"no dispute {sent.dispute_id} at a fake PSP")
+    return back_to(
+        PAGE,
         await _vendor_call(
             http,
             f"{dispute.base_url}/disputes/{quote(dispute.theirs, safe='')}/release",
             {"outcome": sent.outcome},
-        )
+        ),
     )
 
 
@@ -937,11 +908,9 @@ async def book_at_bank(
     open_connection: Connect,
     http: httpx2.AsyncClient,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    sent = await read_form(request, BankForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, BankForm)
+    if isinstance(sent, Response):
+        return sent
     async with await connect(database_url, open_connection=open_connection) as conn:
         base_url = await maybe_value(
             conn,
@@ -951,8 +920,8 @@ async def book_at_bank(
             str,
         )
     if base_url is None:
-        return _back(f"no fake bank account {sent.bank_account_id}")
-    return _back(await _vendor_call(http, f"{base_url}/book", {}))
+        return back_to(PAGE, f"no fake bank account {sent.bank_account_id}")
+    return back_to(PAGE, await _vendor_call(http, f"{base_url}/book", {}))
 
 
 async def cut_carrier_invoice(
@@ -975,14 +944,14 @@ async def cut_carrier_invoice(
             str,
         )
     if base_url is None:
-        return _back(f"no fake carrier account {sent.carrier_account_id}")
+        return back_to(PAGE, f"no fake carrier account {sent.carrier_account_id}")
     faults = [sent.fault] if sent.fault else []
     try:
         answer = await http.post(f"{base_url}/invoices", json={"faults": faults})
     except httpx2.TransportError as error:
-        return _back(f"the fake did not answer: {error!r}")
+        return back_to(PAGE, f"the fake did not answer: {error!r}")
     if answer.status_code != 201:
-        return _back(f"vendor answered {answer.status_code}: {answer.text}")
+        return back_to(PAGE, f"vendor answered {answer.status_code}: {answer.text}")
     cut = msgspec.json.decode(answer.content, type=CutAnswer)
     files: list[str] = []
     for bill in cut.invoices:

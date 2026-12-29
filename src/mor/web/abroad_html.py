@@ -10,17 +10,12 @@ from html_builder import (
     Child,
     Html,
     button,
-    div,
     form,
     h2,
-    input_,
+    hidden,
     p,
     section,
-    table,
-    tbody,
     td,
-    th,
-    thead,
     tr,
 )
 
@@ -32,7 +27,7 @@ from mor.money.amount import Money
 from mor.quote.build import InputsMissing, Quote
 from mor.quote.inputs import new_asks
 from mor.quote.refusals import Refusal
-from mor.web.staff_layout import money_text
+from mor.web.staff_layout import grid, money_text
 
 
 def country_names(market: MarketSet | None) -> dict[CountryCode, str]:
@@ -47,8 +42,8 @@ def country_names(market: MarketSet | None) -> dict[CountryCode, str]:
 def _ask_form(address: str, variant: Variant, country: CountryCode, name: str) -> Html:
     return form(
         {"method": "post", "action": f"{address}/ask"},
-        input_({"type": "hidden", "name": "variant", "value": str(variant.id)}),
-        input_({"type": "hidden", "name": "country", "value": str(country)}),
+        hidden("variant", str(variant.id)),
+        hidden("country", str(country)),
         button({"type": "submit"}, f"Ask for {name}"),
     )
 
@@ -112,21 +107,5 @@ def render_abroad(
             "the goods with our fees inside, and the estimate with the cheapest"
             " shipping, duties and taxes.",
         ),
-        div(
-            {"class": "scroll"},
-            table(
-                {"class": "grid"},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Country"),
-                        th({}, "Goods"),
-                        th({}, "Estimate"),
-                        th({}, "By"),
-                    ),
-                ),
-                tbody({}, rows),
-            ),
-        ),
+        grid(("Country", "Goods", "Estimate", "By"), rows),
     )

@@ -20,16 +20,11 @@ from html_builder import (
     Child,
     Html,
     a,
-    div,
     h1,
     h2,
     p,
     strong,
-    table,
-    tbody,
     td,
-    th,
-    thead,
     tr,
 )
 from postgresql_kit.connection import Connect
@@ -39,7 +34,6 @@ from starlette.responses import HTMLResponse, Response
 from mor.db.connect import connect
 from mor.merchants.records import Merchant
 from mor.merchants.store import find_merchant, merchants
-from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payouts.balance import (
     CurrencyBalance,
@@ -84,7 +78,7 @@ from mor.public_ids import (
     parse_merchant_id,
     shipment_public_id,
 )
-from mor.web.staff_layout import money_text, staff_page
+from mor.web.staff_layout import amount_text, grid, money_text, staff_page
 from mor.web.staff_payout import (
     payout_address,
     state_text,
@@ -132,26 +126,12 @@ def reason_text(reason: HoldReason) -> str:
             return "the PSP's payout has not reached our bank"
 
 
-def _money(amount_minor: int, currency: Currency) -> str:
-    return money_text(Money(amount_minor, currency))
-
-
 def _amounts(balance: CurrencyBalance) -> list[Child]:
     return [
-        td({"class": "num"}, _money(balance.owed_minor, balance.currency)),
-        td({"class": "num"}, _money(balance.held_minor, balance.currency)),
-        td({"class": "num"}, _money(balance.payable_minor, balance.currency)),
+        td({"class": "num"}, amount_text(balance.owed_minor, balance.currency)),
+        td({"class": "num"}, amount_text(balance.held_minor, balance.currency)),
+        td({"class": "num"}, amount_text(balance.payable_minor, balance.currency)),
     ]
-
-
-def _table(headings: Sequence[str], rows: Sequence[Child]) -> Html:
-    cells: list[Child] = []
-    for heading in headings:
-        cells.append(th({}, heading))
-    return div(
-        {"class": "scroll"},
-        table({"class": "grid"}, thead({}, tr({}, cells)), tbody({}, rows)),
-    )
 
 
 def _needs(payout: PayoutWaiting) -> str:
@@ -175,12 +155,12 @@ def _waiting(payouts: Sequence[PayoutWaiting]) -> Child:
                 {},
                 td({}, a({"href": payout_address(payout.id)}, payout.merchant_name)),
                 td({}, nato_date(payout.month)),
-                td({"class": "num"}, _money(payout.amount_minor, payout.currency)),
+                td({"class": "num"}, amount_text(payout.amount_minor, payout.currency)),
                 td({}, what),
                 td({}, nato_minute(payout.created_at)),
             )
         )
-    return _table(("Merchant", "Month from", "Amount", "What it needs", "Made"), rows)
+    return grid(("Merchant", "Month from", "Amount", "What it needs", "Made"), rows)
 
 
 def _late(payouts: Sequence[LatePayout], now: datetime) -> list[Child]:
@@ -194,7 +174,7 @@ def _late(payouts: Sequence[LatePayout], now: datetime) -> list[Child]:
                 {},
                 td({}, a({"href": payout_address(payout.id)}, payout.merchant_name)),
                 td({}, nato_date(payout.month)),
-                td({"class": "num"}, _money(payout.amount_minor, payout.currency)),
+                td({"class": "num"}, amount_text(payout.amount_minor, payout.currency)),
                 td({}, state_text(payout.state)),
                 td({}, f"{nato_minute(payout.approved_at)}, {days} days ago"),
             )
@@ -207,7 +187,7 @@ def _late(payouts: Sequence[LatePayout], now: datetime) -> list[Child]:
             f" {LATE_AFTER_SWIFT.days} by SWIFT, and still not paid. On its page you"
             " can have the rail asked again.",
         ),
-        _table(("Merchant", "Month from", "Amount", "State", "Approved"), rows),
+        grid(("Merchant", "Month from", "Amount", "State", "Approved"), rows),
     ]
 
 
@@ -222,7 +202,7 @@ def _not_arrived(transfers: Sequence[NotArrived]) -> list[Child]:
                 td({}, a({"href": payout_address(each.payout_id)}, each.merchant_name)),
                 td({}, nato_date(each.month)),
                 td({"class": "num"}, str(each.number)),
-                td({"class": "num"}, _money(each.amount_minor, each.currency)),
+                td({"class": "num"}, amount_text(each.amount_minor, each.currency)),
                 td({}, transfer_text(each.state)),
                 td({}, each.detail or ""),
                 td({}, nato_minute(each.ended_at)),
@@ -236,7 +216,7 @@ def _not_arrived(transfers: Sequence[NotArrived]) -> list[Child]:
             " payout. Ask the merchant whether its account is right before then."
             " Each stays here until a later run has paid the money out.",
         ),
-        _table(
+        grid(
             ("Merchant", "Month from", "Transfer", "Amount", "What", "Why", "When"),
             rows,
         ),
@@ -264,7 +244,7 @@ def _unmatched(events: Sequence[UnmatchedEvent]) -> list[Child]:
             "Money may have moved that we know nothing of: ask the rail. The newest"
             f" {EVENTS_SHOWN}.",
         ),
-        _table(("Rail", "Rail's event id", "Its reference", "Received"), rows),
+        grid(("Rail", "Rail's event id", "Its reference", "Received"), rows),
     ]
 
 
@@ -276,13 +256,13 @@ def _in_transit(rows: Sequence[InTransit]) -> list[Child]:
         rest = unexplained(row)
         found: Child = "nothing"
         if rest != 0:
-            found = strong({}, _money(rest, row.currency))
+            found = strong({}, amount_text(rest, row.currency))
         cells.append(
             tr(
                 {},
                 td({}, row.whose),
-                td({"class": "num"}, _money(row.in_transit_minor, row.currency)),
-                td({"class": "num"}, _money(row.awaited_minor, row.currency)),
+                td({"class": "num"}, amount_text(row.in_transit_minor, row.currency)),
+                td({"class": "num"}, amount_text(row.awaited_minor, row.currency)),
                 td({"class": "num"}, found),
             )
         )
@@ -298,7 +278,7 @@ def _in_transit(rows: Sequence[InTransit]) -> list[Child]:
             a({"href": "/staff/bank"}, "bank"),
             " page.",
         ),
-        _table(
+        grid(
             (
                 "Merchant or rail",
                 "In transit",
@@ -332,11 +312,10 @@ def render_merchants(
             )
     listing: Child = p({"class": "muted"}, "We owe no merchant anything yet.")
     if rows:
-        listing = _table(("Merchant", "Owed", "Held", "Payable now"), rows)
+        listing = grid(("Merchant", "Owed", "Held", "Payable now"), rows)
     return staff_page(
         "Payouts",
         PAGE,
-        ("table_filter.js",),
         h1({}, "Payouts"),
         p(
             {"class": "muted"},
@@ -411,7 +390,7 @@ def _became(run: RunSeen) -> str:
             # `merchant_payout_run_left`, a CHECK.
             assert run.left_minor is not None
             assert run.currency is not None
-            left = _money(run.left_minor, run.currency)
+            left = amount_text(run.left_minor, run.currency)
             return f"carried over: {left} is below the minimum"
         case RunState.PAYOUT_MADE:
             # Written with the run, in one transaction.
@@ -420,9 +399,9 @@ def _became(run: RunSeen) -> str:
             assert run.currency is not None
             assert run.payout_state is not None
             state = state_text(run.payout_state)
-            text = f"{_money(run.paid_minor, run.currency)}: {state}"
+            text = f"{amount_text(run.paid_minor, run.currency)}: {state}"
             if run.transfer_fee_minor > 0:
-                fee = _money(run.transfer_fee_minor, run.currency)
+                fee = amount_text(run.transfer_fee_minor, run.currency)
                 text += f", the transfer fee of {fee} already taken off"
             return text
 
@@ -443,7 +422,7 @@ def _runs(runs: Sequence[RunSeen]) -> Child:
                 td({}, nato_minute(run.updated_at)),
             )
         )
-    return _table(("Month from", "What became of it", "Orders paid", "Looked at"), rows)
+    return grid(("Month from", "What became of it", "Orders paid", "Looked at"), rows)
 
 
 def _holds(holds: Sequence[Hold]) -> Child:
@@ -458,7 +437,7 @@ def _holds(holds: Sequence[Hold]) -> Child:
                 td({}, nato_minute(hold.ends_at)),
             )
         )
-    return _table(("Held in reserve", "Given back by the first run after"), rows)
+    return grid(("Held in reserve", "Given back by the first run after"), rows)
 
 
 def render_merchant(shown: MerchantPaid, note: str | None) -> Html:
@@ -473,14 +452,13 @@ def render_merchant(shown: MerchantPaid, note: str | None) -> Html:
     orders: Child = p({"class": "muted"}, "No orders yet.")
     summary: Child = None
     if totals:
-        summary = _table(("Currency", "Owed", "Held", "Payable now"), totals)
+        summary = grid(("Currency", "Owed", "Held", "Payable now"), totals)
     if rows:
-        orders = _table(("Order", "Paid", "Left for the merchant", "State"), rows)
+        orders = grid(("Order", "Paid", "Left for the merchant", "State"), rows)
     left_out = len(balance.orders) - len(rows)
     return staff_page(
         seller.display_name,
         PAGE,
-        ("table_filter.js",),
         p({}, a({"href": PAGE}, "All merchants")),
         h1({}, f"Payouts: {seller.display_name}"),
         p({"role": "status"}, strong({}, note)) if note else None,

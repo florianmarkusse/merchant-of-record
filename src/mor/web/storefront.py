@@ -84,7 +84,7 @@ from mor.storefront.showing import (
 )
 from mor.storefront.store import storefront_at
 from mor.web.brand_css import brand_css
-from mor.web.forms import read_form, same_origin
+from mor.web.forms import posted_form, same_origin
 from mor.web.storefront_html import (
     LANGUAGE,
     InfoPage,
@@ -464,11 +464,9 @@ async def post_line(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    line = await read_form(request, LineForm)
-    if line is None:
-        return Response("bad form", status_code=400)
+    line = await posted_form(request, LineForm)
+    if isinstance(line, Response):
+        return line
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:

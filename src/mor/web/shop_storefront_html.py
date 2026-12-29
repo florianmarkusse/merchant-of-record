@@ -12,6 +12,7 @@ from html_builder import (
     div,
     form,
     h2,
+    hidden,
     input_,
     label,
     li,
@@ -33,7 +34,14 @@ from mor.public_ids import product_public_id
 from mor.storefront.records import Storefront, StorefrontState
 from mor.storefront.settings import LiveBlocker
 from mor.web.abroad_html import country_names
-from mor.web.shop_html import View, base_in, field, framed, grid, text_input
+from mor.web.shop_html import (
+    View,
+    base_in,
+    field,
+    framed,
+    text_input,
+)
+from mor.web.staff_layout import grid
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -78,7 +86,7 @@ def _blocker_text(blocker: LiveBlocker) -> str:
 def _move_form(stand: Stand, move: str, words: str) -> Html:
     return form(
         {"method": "post", "action": f"{base_in(stand.view)}/storefront/state"},
-        input_({"type": "hidden", "name": "move", "value": move}),
+        hidden("move", move),
         button({"type": "submit"}, words),
     )
 

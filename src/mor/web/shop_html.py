@@ -18,6 +18,7 @@ from html_builder import (
     fieldset,
     form,
     h2,
+    hidden,
     input_,
     label,
     legend,
@@ -28,11 +29,7 @@ from html_builder import (
     select,
     span,
     strong,
-    table,
-    tbody,
     td,
-    th,
-    thead,
     tr,
     ul,
 )
@@ -46,6 +43,7 @@ from mor.catalog.records import Product, main_text
 from mor.catalog.seller_catalog import SellerCatalog, chosen_category
 from mor.catalog.shop_prices import AsListed, ShopPrices, TaxTakenOut
 from mor.ids import CountryCode, MakerId, ProductId, ShopProductId
+from mor.markets.changes import percent_text
 from mor.markets.records import MarketSet
 from mor.public_ids import product_public_id
 from mor.shops import registry
@@ -53,7 +51,7 @@ from mor.shops.records import CatalogRunState
 from mor.web.abroad_html import country_names, render_abroad
 from mor.web.shop_layout import base_of, shop_page
 from mor.web.shop_session import Visitor
-from mor.web.staff_layout import money_text, percent_text
+from mor.web.staff_layout import grid, money_text
 
 
 GRAMS = "[1-9][0-9]{0,5}"
@@ -208,16 +206,6 @@ def framed(view: View, heading: str, current: str, *content: Child) -> Response:
     return shop_page(view.visitor.app.id, heading, current, said, asks, content)
 
 
-def grid(headings: tuple[str, ...], rows: list[Child]) -> Html:
-    heads: list[Child] = []
-    for heading in headings:
-        heads.append(th({}, heading))
-    return div(
-        {"class": "scroll"},
-        table({"class": "grid"}, thead({}, tr({}, heads)), tbody({}, rows)),
-    )
-
-
 def field(name: str, control: Html, hint: str | None = None) -> Html:
     return label(
         {"class": "field"},
@@ -290,13 +278,7 @@ def _prices_form(view: View, prices: ShopPrices) -> Html:
         rate = percent_text(prices.answer.rate).removesuffix("%")
     return form(
         {"method": "post", "action": f"{base_in(view)}/prices"},
-        input_(
-            {
-                "type": "hidden",
-                "name": "setting_number",
-                "value": str(prices.setting_number),
-            }
-        ),
+        hidden("setting_number", str(prices.setting_number)),
         fieldset(
             {},
             legend({}, "For a sale abroad, we pay you"),
@@ -678,9 +660,7 @@ def _type_weights(view: View) -> Child:
                     "class": "row",
                     "action": f"{base_in(view)}/type-weights",
                 },
-                input_(
-                    {"type": "hidden", "name": "product_type", "value": product_type}
-                ),
+                hidden("product_type", product_type),
                 field(
                     f"{product_type}, in grams",
                     _number(
@@ -814,7 +794,7 @@ def _box_rows(view: View, boxes: tuple[Box, ...]) -> list[Child]:
                     {},
                     form(
                         {"method": "post", "action": f"{base_in(view)}/boxes/remove"},
-                        input_({"type": "hidden", "name": "name", "value": box.name}),
+                        hidden("name", box.name),
                         button(
                             {
                                 "type": "submit",

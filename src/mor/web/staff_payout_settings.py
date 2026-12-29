@@ -12,7 +12,6 @@ from collections.abc import Collection
 from datetime import datetime
 from fractions import Fraction
 from typing import Annotated
-from urllib.parse import urlencode
 
 import msgspec
 from conventions_core.dates import nato_minute
@@ -23,6 +22,7 @@ from html_builder import (
     div,
     form,
     h2,
+    hidden,
     input_,
     label,
     option,
@@ -34,11 +34,12 @@ from html_builder import (
 from msgspec import Meta
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import RedirectResponse, Response
+from starlette.responses import Response
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
 from mor.ids import ActorId, MerchantId
+from mor.markets.changes import percent_text
 from mor.money.currency import Currency
 from mor.payouts.deciding import BPS
 from mor.payouts.records import Destination, PayoutTerms
@@ -52,8 +53,8 @@ from mor.payouts.settings import (
 )
 from mor.public_ids import merchant_public_id, parse_merchant_id
 from mor.sealed import SecretKeys
-from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import percent_text
+from mor.web.forms import posted_form, read_form, same_origin
+from mor.web.staff_layout import back_to
 
 
 PERSON = Actor(ActorKind.STAFF, ActorId("staff_page"))
@@ -83,7 +84,7 @@ def merchant_address(merchant_id: MerchantId) -> str:
 
 
 def _hidden_number(number: int) -> Html:
-    return input_({"type": "hidden", "name": "number", "value": str(number)})
+    return hidden("number", str(number))
 
 
 def _field(name: str, words: str, *, longest: int, hint: str = "") -> Html:
@@ -199,12 +200,6 @@ def _bps(percent: str) -> int:
     return int(whole) * 100 + int(decimals.ljust(2, "0"))
 
 
-def _back(merchant_id: MerchantId, note: str) -> Response:
-    return RedirectResponse(
-        f"{merchant_address(merchant_id)}?{urlencode({'note': note})}", status_code=303
-    )
-
-
 def _refused_note(refused: DestinationRefused) -> str:
     match refused.reason:
         case "set_meanwhile":
@@ -231,10 +226,15 @@ async def post_terms(
         return Response(NO_SUCH_MERCHANT, status_code=404)
     sent = await read_form(request, TermsForm)
     if sent is None:
-        return _back(merchant_id, "not set: the reserve is a percentage, 0 to 10")
+        return back_to(
+            merchant_address(merchant_id),
+            "not set: the reserve is a percentage, 0 to 10",
+        )
     reserve_bps = _bps(sent.reserve)
     if reserve_bps > MOST_RESERVE_BPS:
-        return _back(merchant_id, "not set: the reserve is at most 10%")
+        return back_to(
+            merchant_address(merchant_id), "not set: the reserve is at most 10%"
+        )
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -246,8 +246,12 @@ async def post_terms(
             conn, payee, int(sent.number), reserve_bps, PERSON, now, rng
         )
     if not was_set:
-        return _back(merchant_id, "not set: it was set meanwhile, see below")
-    return _back(merchant_id, "the reserve is set, from the next payout on")
+        return back_to(
+            merchant_address(merchant_id), "not set: it was set meanwhile, see below"
+        )
+    return back_to(
+        merchant_address(merchant_id), "the reserve is set, from the next payout on"
+    )
 
 
 async def post_destination(
@@ -258,14 +262,12 @@ async def post_destination(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, DestinationForm)
+    if isinstance(sent, Response):
+        return sent
     merchant_id = parse_merchant_id(request.path_params["merchant_id"])
     if merchant_id is None:
         return Response(NO_SUCH_MERCHANT, status_code=404)
-    sent = await read_form(request, DestinationForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -289,5 +291,7 @@ async def post_destination(
             rng,
         )
     if refused is not None:
-        return _back(merchant_id, _refused_note(refused))
-    return _back(merchant_id, "the account is set, for payouts from now on")
+        return back_to(merchant_address(merchant_id), _refused_note(refused))
+    return back_to(
+        merchant_address(merchant_id), "the account is set, for payouts from now on"
+    )

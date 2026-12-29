@@ -14,7 +14,6 @@ from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import connect
 from mor.dev_vendors.carrier import SCRIPTS
 from mor.ids import CarrierEventId
-from mor.merchants.store import KeyEnv, create_api_key
 from mor.messaging.guard import DuplicateGuard
 from mor.orders.store import order_by_session
 from mor.public_ids import order_public_id
@@ -27,6 +26,7 @@ from tests.payments.support import (
     approve_at_the_psp,
     drain,
     drain_all_but_invoices,
+    merchant_auth,
     with_setup,
 )
 from tests.shipments.support import (
@@ -55,13 +55,9 @@ async def _staff_page(setup: Setup) -> str:
 
 
 async def _api_milestones(setup: Setup, shipment: Shipment) -> list[dict[str, object]]:
-    async with await connect(setup.url) as conn, transaction(conn):
-        key = await create_api_key(
-            conn, setup.shop.merchant_id, KeyEnv.TEST, setup.clock[0], setup.rng
-        )
     order = await setup.wired.control.get(
         f"http://mor/v1/orders/{order_public_id(shipment.order_id)}",
-        headers={"authorization": f"Bearer {key.text}"},
+        headers=await merchant_auth(setup),
     )
     assert order.status_code == 200, order.text
     return order.json()["shipment"]["milestones"]

@@ -923,17 +923,17 @@ def make_app(
                 ),
                 Route("/staff/settlement", staff_settlement_accounts, methods=["GET"]),
                 Route(
-                    "/staff/settlement/{account_id}",
+                    "/staff/settlement/{account_id:uuid}",
                     staff_settlement_account,
                     methods=["GET"],
                 ),
                 Route(
-                    "/staff/settlement/{account_id}/exceptions/{exception_id}",
+                    "/staff/settlement/{account_id:uuid}/exceptions/{exception_id:uuid}",
                     staff_settlement_resolve,
                     methods=["POST"],
                 ),
                 Route(
-                    "/staff/settlement/{account_id}/payouts/{payout_id}/note",
+                    "/staff/settlement/{account_id:uuid}/payouts/{payout_id:uuid}/note",
                     staff_settlement_payout_note,
                     methods=["POST"],
                 ),
@@ -1063,14 +1063,16 @@ def make_app(
                     methods=["POST"],
                 ),
                 Route("/staff/bank", staff_bank_accounts, methods=["GET"]),
-                Route("/staff/bank/{account_id}", staff_bank_account, methods=["GET"]),
                 Route(
-                    "/staff/bank/{account_id}/entries/{entry_id}/link",
+                    "/staff/bank/{account_id:uuid}", staff_bank_account, methods=["GET"]
+                ),
+                Route(
+                    "/staff/bank/{account_id:uuid}/entries/{entry_id:uuid}/link",
                     staff_bank_link,
                     methods=["POST"],
                 ),
                 Route(
-                    "/staff/bank/{account_id}/entries/{entry_id}/note",
+                    "/staff/bank/{account_id:uuid}/entries/{entry_id:uuid}/note",
                     staff_bank_note,
                     methods=["POST"],
                 ),
@@ -1085,17 +1087,17 @@ def make_app(
                     methods=["POST"],
                 ),
                 Route(
-                    "/staff/carrier-invoices/{invoice_id}",
+                    "/staff/carrier-invoices/{invoice_id:uuid}",
                     staff_one_carrier_invoice,
                     methods=["GET"],
                 ),
                 Route(
-                    "/staff/carrier-invoices/{invoice_id}/lines/{line_id}/link",
+                    "/staff/carrier-invoices/{invoice_id:uuid}/lines/{line_id:uuid}/link",
                     staff_link_carrier_line,
                     methods=["POST"],
                 ),
                 Route(
-                    "/staff/carrier-invoices/{invoice_id}/lines/{line_id}/take",
+                    "/staff/carrier-invoices/{invoice_id:uuid}/lines/{line_id:uuid}/take",
                     staff_take_carrier_line,
                     methods=["POST"],
                 ),
@@ -1110,12 +1112,12 @@ def make_app(
                     methods=["POST"],
                 ),
                 Route(
-                    "/staff/carrier-differences/{case_id}",
+                    "/staff/carrier-differences/{case_id:uuid}",
                     staff_carrier_difference,
                     methods=["GET"],
                 ),
                 Route(
-                    "/staff/carrier-differences/{case_id}",
+                    "/staff/carrier-differences/{case_id:uuid}",
                     staff_decide_difference,
                     methods=["POST"],
                 ),

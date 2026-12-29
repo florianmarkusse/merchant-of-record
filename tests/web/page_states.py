@@ -336,7 +336,7 @@ async def _money_pages(setup: Setup) -> list[PageState]:
     pages.append(
         await _open(
             setup,
-            "/staff/settlement/{account_id}",
+            "/staff/settlement/{account_id:uuid}",
             "an open exception, after a note",
             "Resolve</button>",
             f"/staff/settlement/{setup.shop.account.id}?note=resolved",
@@ -362,7 +362,7 @@ async def _money_pages(setup: Setup) -> list[PageState]:
     pages.append(
         await _open(
             setup,
-            "/staff/bank/{account_id}",
+            "/staff/bank/{account_id:uuid}",
             "an unexplained credit, after a note",
             "Link</button>",
             f"/staff/bank/{bank.id}?note=noted",
@@ -571,7 +571,7 @@ async def _differences(
     for bill in bills:
         assert (await upload(invoice_file(bill))).status_code == 303
         await drain(setup)
-    bill_route = "/staff/carrier-invoices/{invoice_id}"
+    bill_route = "/staff/carrier-invoices/{invoice_id:uuid}"
     bill_ids: list[CarrierInvoiceId] = []
     async with await connect(setup.url) as conn:
         for bill in bills:
@@ -594,7 +594,7 @@ async def _differences(
             {"invoice": bill_ids[0]},
             uuid.UUID,
         )
-    route = "/staff/carrier-differences/{case_id}"
+    route = "/staff/carrier-differences/{case_id:uuid}"
     address = f"/staff/carrier-differences/{found[0]}"
     pages = [
         await _open(
@@ -1637,7 +1637,9 @@ async def _one_payout_pages(setup: Setup, in_vnd: PayoutCurrency) -> list[PageSt
     at_bank = f"/staff/bank/{bank.id}"
     matched = "transfer 1 of a merchant"
     pages.append(
-        await _open(setup, "/staff/bank/{account_id}", "a transfer", matched, at_bank)
+        await _open(
+            setup, "/staff/bank/{account_id:uuid}", "a transfer", matched, at_bank
+        )
     )
     return pages
 

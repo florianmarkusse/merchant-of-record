@@ -44,7 +44,7 @@ from html_builder import (
 from mor.invoices.records import CreditNote, Invoice, InvoiceLine, InvoiceSection
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.web.staff_layout import STATIC_DIR, money_text, static_url
+from mor.web.staff_layout import STATIC_DIR, amount_text, money_text, static_url
 
 
 INVOICE_CSS = STATIC_DIR / "css" / "invoice.css"
@@ -67,7 +67,7 @@ def _row(line: InvoiceLine, currency: Currency) -> Html:
         {},
         td({}, description),
         td({"class": "num"}, "" if line.quantity is None else str(line.quantity)),
-        td({"class": "num"}, money_text(Money(line.amount_minor, currency))),
+        td({"class": "num"}, amount_text(line.amount_minor, currency)),
     )
 
 

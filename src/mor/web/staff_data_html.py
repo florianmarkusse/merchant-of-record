@@ -270,7 +270,6 @@ def render_answers_page(
     return staff_page(
         "Vendor answers",
         ANSWERS_PAGE,
-        ("table_filter.js",),
         h1({}, "Vendor answers against our own rows"),
         p(
             {"class": "muted"},
@@ -296,6 +295,7 @@ def render_answers_page(
             ),
             _prices_table(prices, now) or p({"class": "muted"}, "None yet."),
         ),
+        scripts=("table_filter.js",),
     )
 
 
@@ -417,7 +417,6 @@ def render_data_page(view: DataView) -> Html:
     return staff_page(
         "Market data",
         DATA_PAGE,
-        ("table_filter.js",),
         h1({}, "Market data in force"),
         p(
             {"class": "muted"},
@@ -451,4 +450,5 @@ def render_data_page(view: DataView) -> Html:
                 ),
             ),
         ),
+        scripts=("table_filter.js",),
     )

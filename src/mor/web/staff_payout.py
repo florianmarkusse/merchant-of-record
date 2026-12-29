@@ -20,7 +20,6 @@ import random
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated
-from urllib.parse import urlencode
 
 import msgspec
 from conventions_core.dates import nato_date, nato_minute
@@ -33,21 +32,19 @@ from html_builder import (
     form,
     h1,
     h2,
-    input_,
+    hidden,
     p,
     section,
     strong,
     table,
     tbody,
     td,
-    th,
-    thead,
     tr,
 )
 from msgspec import Meta
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.bank.port import BankSide
@@ -59,7 +56,6 @@ from mor.ids import (
     PayoutInstructionId,
 )
 from mor.merchants.store import read_merchant
-from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payouts.approving import (
     Approved,
@@ -107,8 +103,8 @@ from mor.payouts.settings import (
 from mor.payouts.store import payout_merchant
 from mor.payouts.transfers import TransferState, can_look_again
 from mor.public_ids import merchant_public_id, parse_payout_id, payout_public_id
-from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import money_text, staff_page
+from mor.web.forms import posted_form, same_origin
+from mor.web.staff_layout import amount_text, back_to, fact, grid, staff_page
 
 
 PERSON = Actor(ActorKind.STAFF, ActorId("staff_page"))
@@ -130,10 +126,6 @@ class ConversionForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 def payout_address(payout_id: MerchantPayoutId) -> str:
     return f"/staff/payout/{payout_public_id(payout_id)}"
-
-
-def _money(amount_minor: int, currency: Currency) -> str:
-    return money_text(Money(amount_minor, currency))
 
 
 # --- words ---------------------------------------------------------------------------
@@ -230,20 +222,6 @@ class PayoutPage:
     misfit: WithdrawnReason | None
 
 
-def _grid(headings: tuple[str, ...], rows: list[Child]) -> Html:
-    heads: list[Child] = []
-    for heading in headings:
-        heads.append(th({}, heading))
-    return div(
-        {"class": "scroll"},
-        table({"class": "grid"}, thead({}, tr({}, heads)), tbody({}, rows)),
-    )
-
-
-def _fact(name: str, value: Child) -> Html:
-    return tr({}, th({}, name), td({}, value))
-
-
 def _decided(decision: DecisionSeen | None) -> str:
     if decision is None:
         return "not yet"
@@ -264,18 +242,19 @@ def _facts(shown: PayoutPage) -> Html:
     if facts.run_number > 1:
         month += f", run {facts.run_number}"
     rows: list[Child] = [
-        _fact("Merchant", a({"href": their_page}, facts.merchant_name)),
-        _fact("Month from", month),
-        _fact("State", state_text(facts.state)),
-        _fact("We send", _money(facts.amount_minor, facts.currency)),
-        _fact(
-            "Transfer fee, taken off", _money(facts.transfer_fee_minor, facts.currency)
+        fact("Merchant", a({"href": their_page}, facts.merchant_name)),
+        fact("Month from", month),
+        fact("State", state_text(facts.state)),
+        fact("We send", amount_text(facts.amount_minor, facts.currency)),
+        fact(
+            "Transfer fee, taken off",
+            amount_text(facts.transfer_fee_minor, facts.currency),
         ),
-        _fact("To", f"{to.holder}, {to.bank}, account ending in {to.last_four}"),
-        _fact("Orders", str(facts.orders)),
-        _fact("Made", nato_minute(facts.created_at)),
-        _fact("Decided", _decided(shown.history.decision)),
-        _fact("Changed", nato_minute(facts.updated_at)),
+        fact("To", f"{to.holder}, {to.bank}, account ending in {to.last_four}"),
+        fact("Orders", str(facts.orders)),
+        fact("Made", nato_minute(facts.created_at)),
+        fact("Decided", _decided(shown.history.decision)),
+        fact("Changed", nato_minute(facts.updated_at)),
     ]
     return div({"class": "scroll"}, table({"class": "grid"}, tbody({}, rows)))
 
@@ -287,12 +266,15 @@ def _parts(history: PayoutHistory) -> Html:
             tr(
                 {},
                 td({}, part.currency.value),
-                td({"class": "num"}, _money(part.payable_minor, part.currency)),
-                td({"class": "num"}, _money(part.reserve_minor, part.currency)),
-                td({"class": "num"}, _money(part.paid_minor, history.facts.currency)),
+                td({"class": "num"}, amount_text(part.payable_minor, part.currency)),
+                td({"class": "num"}, amount_text(part.reserve_minor, part.currency)),
+                td(
+                    {"class": "num"},
+                    amount_text(part.paid_minor, history.facts.currency),
+                ),
             )
         )
-    return _grid(("Currency", "Taken off the balance", "To the reserve", "Paid"), rows)
+    return grid(("Currency", "Taken off the balance", "To the reserve", "Paid"), rows)
 
 
 def _decide(shown: PayoutPage) -> Html | None:
@@ -301,7 +283,7 @@ def _decide(shown: PayoutPage) -> Html | None:
         return None
     to = shown.destination
     address = payout_address(facts.id)
-    amount = _money(facts.amount_minor, facts.currency)
+    amount = amount_text(facts.amount_minor, facts.currency)
     notes: list[Child] = []
     if to.id != facts.destination_id:
         notes.append(
@@ -324,7 +306,7 @@ def _decide(shown: PayoutPage) -> Html | None:
     if shown.blocker is None:
         approving = form(
             {"method": "post", "action": f"{address}/approve"},
-            input_({"type": "hidden", "name": "destination", "value": str(to.number)}),
+            hidden("destination", str(to.number)),
             button({"type": "submit"}, f"Approve {amount}"),
         )
     else:
@@ -343,7 +325,7 @@ def _decide(shown: PayoutPage) -> Html | None:
 
 
 def _stuck(address: str, transfer: InstructionSeen) -> Html:
-    held = input_({"type": "hidden", "name": "transfer", "value": str(transfer.id)})
+    held = hidden("transfer", str(transfer.id))
     return section(
         {},
         h2({}, f"Transfer {transfer.number} needs you"),
@@ -379,7 +361,7 @@ def _look_again(history: PayoutHistory) -> Html | None:
                     "method": "post",
                     "action": f"{payout_address(history.facts.id)}/look-again",
                 },
-                input_({"type": "hidden", "name": "transfer", "value": str(each.id)}),
+                hidden("transfer", str(each.id)),
                 button({"type": "submit"}, f"Look again for transfer {each.number}"),
             )
         )
@@ -422,7 +404,7 @@ def _gathering(history: PayoutHistory) -> Html | None:
 
 
 def _stuck_conversion(address: str, conversion: ConversionSeen) -> Html:
-    held = input_({"type": "hidden", "name": "conversion", "value": str(conversion.id)})
+    held = hidden("conversion", str(conversion.id))
     return section(
         {},
         h2({}, f"Conversion {conversion.number} needs you"),
@@ -451,7 +433,7 @@ def _stuck_conversion(address: str, conversion: ConversionSeen) -> Html:
 
 
 def _optional_money(amount_minor: int | None, currency: Currency) -> str:
-    return "unknown" if amount_minor is None else _money(amount_minor, currency)
+    return "unknown" if amount_minor is None else amount_text(amount_minor, currency)
 
 
 def _conversions(history: PayoutHistory) -> list[Child]:
@@ -465,7 +447,7 @@ def _conversions(history: PayoutHistory) -> list[Child]:
             tr(
                 {},
                 td({"class": "num"}, str(each.number)),
-                td({}, f"{verb} {_money(each.asked_minor, each.asked_currency)}"),
+                td({}, f"{verb} {amount_text(each.asked_minor, each.asked_currency)}"),
                 td(
                     {"class": "num"},
                     _optional_money(each.sold_minor, each.sell_currency),
@@ -497,7 +479,7 @@ def _conversions(history: PayoutHistory) -> list[Child]:
         section(
             {},
             h2({}, "Conversions"),
-            _grid(
+            grid(
                 (
                     "Conversion",
                     "Asked",
@@ -515,7 +497,7 @@ def _conversions(history: PayoutHistory) -> list[Child]:
         section(
             {},
             h2({}, "What happened to the conversions"),
-            _grid(("Conversion", "Became", "Why", "When", "By"), steps),
+            grid(("Conversion", "Became", "Why", "When", "By"), steps),
         ),
     ]
 
@@ -529,7 +511,7 @@ def _transfers(history: PayoutHistory) -> list[Child]:
             tr(
                 {},
                 td({"class": "num"}, str(each.number)),
-                td({"class": "num"}, _money(each.amount_minor, each.currency)),
+                td({"class": "num"}, amount_text(each.amount_minor, each.currency)),
                 td({}, transfer_text(each.state)),
                 td({}, each.rail_name),
                 td({}, each.provider_transfer_id or "unknown"),
@@ -556,7 +538,7 @@ def _transfers(history: PayoutHistory) -> list[Child]:
                 td({"class": "num"}, str(event.number)),
                 td({}, event.vendor_event_id),
                 td({}, event.kind.value),
-                td({"class": "num"}, _money(event.amount_minor, event.currency)),
+                td({"class": "num"}, amount_text(event.amount_minor, event.currency)),
                 td({}, event.failure or ""),
                 td({}, nato_minute(event.occurred_at)),
                 td({}, nato_minute(event.recorded_at)),
@@ -564,7 +546,7 @@ def _transfers(history: PayoutHistory) -> list[Child]:
         )
     said: Child = p({"class": "muted"}, "No event yet.")
     if events:
-        said = _grid(
+        said = grid(
             (
                 "Transfer",
                 "Rail's event id",
@@ -580,12 +562,12 @@ def _transfers(history: PayoutHistory) -> list[Child]:
         section(
             {},
             h2({}, "Transfers"),
-            _grid(("Transfer", "Amount", "State", "Rail", "Rail's id", "Sent"), rows),
+            grid(("Transfer", "Amount", "State", "Rail", "Rail's id", "Sent"), rows),
         ),
         section(
             {},
             h2({}, "What happened to them"),
-            _grid(("Transfer", "Became", "Why", "When", "By"), steps),
+            grid(("Transfer", "Became", "Why", "When", "By"), steps),
         ),
         section({}, h2({}, "What the rail said"), said),
     ]
@@ -614,14 +596,14 @@ def _bank(history: PayoutHistory) -> Html | None:
             tr(
                 {},
                 td({}, _shown_text(entry)),
-                td({"class": "num"}, _money(entry.amount_minor, entry.currency)),
+                td({"class": "num"}, amount_text(entry.amount_minor, entry.currency)),
                 td({}, entry.bank_name),
                 td({}, nato_date(entry.booked_on)),
             )
         )
     said: Child = p({"class": "muted"}, "Nothing yet.")
     if rows:
-        said = _grid(("What", "Amount", "Bank account", "Booked"), rows)
+        said = grid(("What", "Amount", "Bank account", "Booked"), rows)
     return section({}, h2({}, "What our bank showed"), said)
 
 
@@ -640,7 +622,6 @@ def render(shown: PayoutPage, note: str | None) -> Html:
     return staff_page(
         name,
         MENU_PAGE,
-        (),
         p({}, a({"href": MENU_PAGE}, "All payouts")),
         h1({}, f"Payout to {history.facts.merchant_name}"),
         p({"role": "status"}, strong({}, note)) if note else None,
@@ -699,12 +680,6 @@ async def page(
     return HTMLResponse(render(shown, request.query_params.get("note")).markup)
 
 
-def _back(payout_id: MerchantPayoutId, note: str) -> Response:
-    return RedirectResponse(
-        f"{payout_address(payout_id)}?{urlencode({'note': note})}", status_code=303
-    )
-
-
 async def _lock_its_payee(
     conn: Connection, payout_id: MerchantPayoutId
 ) -> LockedPayee | None:
@@ -731,14 +706,12 @@ async def post_approve(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, ApproveForm)
+    if isinstance(sent, Response):
+        return sent
     payout_id = parse_payout_id(request.path_params["payout_id"])
     if payout_id is None:
         return Response(NO_SUCH_PAYOUT, status_code=404)
-    sent = await read_form(request, ApproveForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -760,7 +733,7 @@ async def post_approve(
             note = "not approved: the account changed since, look at it first"
         case Blocked(blocker=blocker):
             note = f"not approved: {_blocker_text(blocker)}"
-    return _back(payout_id, note)
+    return back_to(payout_address(payout_id), note)
 
 
 async def post_refuse(
@@ -788,7 +761,7 @@ async def post_refuse(
             note = _withdrawn_note(withdrawn)
         case NotWaiting():
             note = "not refused: it was decided before"
-    return _back(payout_id, note)
+    return back_to(payout_address(payout_id), note)
 
 
 async def _transfer_named(
@@ -818,14 +791,12 @@ async def post_look_again(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, TransferForm)
+    if isinstance(sent, Response):
+        return sent
     payout_id = parse_payout_id(request.path_params["payout_id"])
     if payout_id is None:
         return Response(NO_SUCH_PAYOUT, status_code=404)
-    sent = await read_form(request, TransferForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -833,7 +804,10 @@ async def post_look_again(
         if not await _transfer_named(conn, payout_id, sent.transfer):
             return Response("no such transfer", status_code=404)
         result = await look_again(conn, payout_id, sent.transfer, PERSON, now, rng)
-    return _back(payout_id, _stuck_note(result, "the rail is asked for it once more"))
+    return back_to(
+        payout_address(payout_id),
+        _stuck_note(result, "the rail is asked for it once more"),
+    )
 
 
 async def post_give_up(
@@ -843,14 +817,12 @@ async def post_give_up(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, TransferForm)
+    if isinstance(sent, Response):
+        return sent
     payout_id = parse_payout_id(request.path_params["payout_id"])
     if payout_id is None:
         return Response(NO_SUCH_PAYOUT, status_code=404)
-    sent = await read_form(request, TransferForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -858,7 +830,10 @@ async def post_give_up(
         if not await _transfer_named(conn, payout_id, sent.transfer):
             return Response("no such transfer", status_code=404)
         result = await give_up(conn, payout_id, sent.transfer, PERSON, now, rng)
-    return _back(payout_id, _stuck_note(result, "its money is in the balance again"))
+    return back_to(
+        payout_address(payout_id),
+        _stuck_note(result, "its money is in the balance again"),
+    )
 
 
 async def post_look_for_money(
@@ -880,8 +855,9 @@ async def post_look_for_money(
         if await payout_merchant(conn, payout_id) is None:
             return Response(NO_SUCH_PAYOUT, status_code=404)
         result = await look_for_money(conn, payout_id, PERSON, now, rng)
-    return _back(
-        payout_id, _stuck_note(result, "the rail is asked what the account holds")
+    return back_to(
+        payout_address(payout_id),
+        _stuck_note(result, "the rail is asked what the account holds"),
     )
 
 
@@ -904,14 +880,12 @@ async def post_look_for_conversion(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, ConversionForm)
+    if isinstance(sent, Response):
+        return sent
     payout_id = parse_payout_id(request.path_params["payout_id"])
     if payout_id is None:
         return Response(NO_SUCH_PAYOUT, status_code=404)
-    sent = await read_form(request, ConversionForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -921,7 +895,10 @@ async def post_look_for_conversion(
         result = await look_for_conversion(
             conn, payout_id, sent.conversion, PERSON, now, rng
         )
-    return _back(payout_id, _stuck_note(result, "the rail is asked for it once more"))
+    return back_to(
+        payout_address(payout_id),
+        _stuck_note(result, "the rail is asked for it once more"),
+    )
 
 
 async def post_give_up_conversion(
@@ -931,14 +908,12 @@ async def post_give_up_conversion(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, ConversionForm)
+    if isinstance(sent, Response):
+        return sent
     payout_id = parse_payout_id(request.path_params["payout_id"])
     if payout_id is None:
         return Response(NO_SUCH_PAYOUT, status_code=404)
-    sent = await read_form(request, ConversionForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -948,4 +923,6 @@ async def post_give_up_conversion(
         result = await give_up_conversion(
             conn, payout_id, sent.conversion, PERSON, now, rng
         )
-    return _back(payout_id, _stuck_note(result, "what is missing is bought anew"))
+    return back_to(
+        payout_address(payout_id), _stuck_note(result, "what is missing is bought anew")
+    )

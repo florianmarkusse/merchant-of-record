@@ -26,6 +26,7 @@ from html_builder import (
     h1,
     h2,
     header,
+    hidden,
     html,
     input_,
     label,
@@ -65,7 +66,7 @@ from mor.returns.requests import (
 )
 from mor.returns.review import one_return, return_label
 from mor.returns.store import order_returns
-from mor.web.forms import read_form, same_origin
+from mor.web.forms import read_form, same_origin, whole_number
 from mor.web.order_html import buyer_footer, buyer_head
 from mor.web.order_pages import BUYER, PRIVATE, WITH_FORM, not_found, pdf_response
 
@@ -90,12 +91,6 @@ class _Sent:
     units: dict[int, str]  # by line, as typed
 
 
-def _digits(text: str, most: int) -> int | None:
-    if not (text.isascii() and text.isdigit() and len(text) <= most):
-        return None
-    return int(text)
-
-
 def _units_field(line: int) -> str:
     return f"units-{line}"
 
@@ -112,7 +107,7 @@ def _claimed(text: str) -> ReturnReason | None:
 
 def _read(way: Way, fields: dict[str, str], line_count: int) -> _Sent | None:
     """None: not a form of ours."""
-    number = _digits(fields.get("number", ""), NUMBER_DIGITS)
+    number = whole_number(fields.get("number", ""), NUMBER_DIGITS)
     # A browser counts a line break as one character and sends two.
     explanation = fields.get("explanation", "").replace("\r\n", "\n").strip()
     if (
@@ -138,7 +133,7 @@ def _wanted(sent: _Sent) -> tuple[ReturnUnits, ...] | None:
     """In the lines' order. None: a number we cannot read."""
     units: list[ReturnUnits] = []
     for line, text in sorted(sent.units.items()):
-        quantity = _digits(text or "0", UNITS_DIGITS)
+        quantity = whole_number(text or "0", UNITS_DIGITS)
         if quantity is None:
             return None
         if quantity > 0:
@@ -215,9 +210,7 @@ def _units(view: _View, offered: MayReturn) -> list[Child]:
         field = _units_field(units.line)
         if fixed:
             items.append(li({}, f"{units.quantity} × {name}"))
-            shown.append(
-                input_({"type": "hidden", "name": field, "value": str(units.quantity)})
-            )
+            shown.append(hidden(field, str(units.quantity)))
             continue
         shown.append(
             label(
@@ -302,9 +295,7 @@ def _form(view: _View, offered: MayReturn) -> list[Child]:
                 "method": "post",
                 "action": f"/o/{view.token}/{view.way}",
             },
-            input_(
-                {"type": "hidden", "name": "number", "value": str(view.sent.number)}
-            ),
+            hidden("number", str(view.sent.number)),
             _units(view, offered),
             fields,
             p({}, then),
@@ -517,7 +508,7 @@ async def label_route(
     request: Request, settings: Settings, open_connection: Connect
 ) -> Response:
     """The label of the token's own order's return, while a parcel may leave with it."""
-    number = _digits(request.path_params["number"], NUMBER_DIGITS)
+    number = whole_number(request.path_params["number"], NUMBER_DIGITS)
     if number is None:
         return not_found()
     async with await connect(

@@ -178,11 +178,9 @@ def test_who_bears_a_loss_is_decided_on_its_page(database_url: str) -> None:
         await paid_order(setup)
         await drain(setup)
         await other_payments(setup)
-        theirs = await _dispute_first(setup)
+        theirs = await _dispute_it(setup)
         address = await _address(setup, theirs)
-        assert "Who bears it" not in words(await _get(setup, address)).replace(
-            "Decision Of loss Who bears it", ""
-        )
+        assert "Who bears it" not in words(await _get(setup, address))
         await bank(setup, theirs, "lost")
         assert "ours until a person says who bears it" in words(await _get(setup, LIST))
         merchants = {
@@ -204,14 +202,6 @@ def test_who_bears_a_loss_is_decided_on_its_page(database_url: str) -> None:
         assert "ours until a person" not in words(await _get(setup, LIST))
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
-
-
-async def _dispute_first(setup: Setup) -> PspDisputeId:
-    """Of the setup's own session, whatever else was paid since."""
-    paid = (await attempts_of(setup))[-1].amount.amount_minor
-    theirs = await dispute(setup, paid)
-    await drain(setup)
-    return theirs
 
 
 def test_the_list_shows_what_to_answer_by_its_deadline(database_url: str) -> None:

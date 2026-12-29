@@ -16,7 +16,6 @@ then the actor is this page, not a person.
 import random
 from datetime import datetime
 from typing import Annotated, Literal
-from urllib.parse import urlencode
 
 import msgspec
 from conventions_core.dates import nato_minute
@@ -29,6 +28,7 @@ from html_builder import (
     form,
     h1,
     h2,
+    hidden,
     input_,
     label,
     option,
@@ -41,14 +41,12 @@ from html_builder import (
     tbody,
     td,
     textarea,
-    th,
-    thead,
     tr,
 )
 from msgspec import Meta
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.dates import parse_utc_minute, utc_minute_text
@@ -82,7 +80,6 @@ from mor.disputes.review import (
 )
 from mor.disputes.store import read_dispute
 from mor.ids import ActorId, DisputeId, TrackingNumber
-from mor.money.amount import Money
 from mor.psp.port import DisputeEvidence, DisputeStatus
 from mor.public_ids import (
     dispute_public_id,
@@ -90,8 +87,16 @@ from mor.public_ids import (
     parse_dispute_id,
     return_public_id,
 )
-from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import money_text, staff_page
+from mor.web.forms import posted_form, read_form, same_origin
+from mor.web.staff_layout import (
+    amount_text,
+    back_to,
+    fact,
+    grid,
+    money_text,
+    plain_words,
+    staff_page,
+)
 
 
 PAGE = "/staff/disputes"
@@ -134,10 +139,6 @@ def _address(dispute_id: DisputeId) -> str:
     return f"{PAGE}/{dispute_public_id(dispute_id)}"
 
 
-def _plain(value: str) -> str:
-    return value.replace("_", " ")
-
-
 def _bearer(bearer: DisputeBearer) -> str:
     match bearer:
         case DisputeBearer.MERCHANT:
@@ -146,18 +147,8 @@ def _bearer(bearer: DisputeBearer) -> str:
             return "we"
 
 
-def _grid(headings: tuple[str, ...], rows: list[Child]) -> Html:
-    heads: list[Child] = []
-    for heading in headings:
-        heads.append(th({}, heading))
-    return div(
-        {"class": "scroll"},
-        table({"class": "grid"}, thead({}, tr({}, heads)), tbody({}, rows)),
-    )
-
-
 def _amount(amount_minor: int, seen: DisputeSeen) -> str:
-    return money_text(Money(amount_minor, seen.currency))
+    return amount_text(amount_minor, seen.currency)
 
 
 # --- why it waits -------------------------------------------------------------------
@@ -199,16 +190,16 @@ def _disputes(disputes: list[DisputeSeen]) -> Html:
                 td({}, a({"href": _address(seen.id)}, dispute_public_id(seen.id))),
                 td({}, order),
                 td({}, seen.merchant_name),
-                td({}, _plain(seen.reason.value)),
+                td({}, plain_words(seen.reason.value)),
                 td({"class": "num"}, _amount(seen.amount_minor, seen)),
-                td({}, _plain(seen.state.value)),
+                td({}, plain_words(seen.state.value)),
                 td({}, _why(seen)),
                 td({}, nato_minute(seen.respond_by)),
                 td({}, bearer),
                 td({}, nato_minute(seen.recorded_at)),
             )
         )
-    return _grid(
+    return grid(
         (
             "Dispute",
             "Order",
@@ -236,9 +227,7 @@ def _left_out(left_out: list[RefundLeftOut]) -> Html | None:
             what = a({"href": f"/staff/returns/{name}"}, f"return {name}")
         cells: list[Child] = []
         for amount_minor in (each.paid_minor, each.lost_minor, each.refunded_minor):
-            cells.append(
-                td({"class": "num"}, money_text(Money(amount_minor, each.currency)))
-            )
+            cells.append(td({"class": "num"}, amount_text(amount_minor, each.currency)))
         rows.append(
             tr(
                 {},
@@ -257,15 +246,8 @@ def _left_out(left_out: list[RefundLeftOut]) -> Html | None:
             " payment, so nothing is refunded by itself, also not the part that is"
             " left. A later win of the dispute refunds them.",
         ),
-        _grid(
-            (
-                "Order",
-                "Merchant",
-                "Owed for",
-                "Paid",
-                "Taken by disputes",
-                "Refunded",
-            ),
+        grid(
+            ("Order", "Merchant", "Owed for", "Paid", "Taken by disputes", "Refunded"),
             rows,
         ),
     )
@@ -274,9 +256,9 @@ def _left_out(left_out: list[RefundLeftOut]) -> Html | None:
 def _line_cells(line: DisputeLineSeen) -> list[Child]:
     return [
         td({}, line.id),
-        td({}, _plain(line.type.value)),
-        td({"class": "num"}, money_text(Money(line.gross_minor, line.currency))),
-        td({"class": "num"}, money_text(Money(line.fee_minor, line.currency))),
+        td({}, plain_words(line.type.value)),
+        td({"class": "num"}, amount_text(line.gross_minor, line.currency)),
+        td({"class": "num"}, amount_text(line.fee_minor, line.currency)),
         td({}, nato_minute(line.settled_at)),
     ]
 
@@ -309,7 +291,7 @@ def _waiting(lines: list[DisputeLineSeen]) -> Html | None:
             " waits and its fee is not booked. We asked for its news once: one that"
             " stays here is looked up at the PSP.",
         ),
-        _grid(
+        grid(
             ("PSP account", "PSP's dispute", "Line", "What", "Gross", "Fee", "Settled"),
             rows,
         ),
@@ -324,7 +306,6 @@ def render_list(
     return staff_page(
         "Disputes",
         PAGE,
-        ("table_filter.js",),
         h1({}, "Disputes"),
         p(
             {"class": "muted"},
@@ -342,10 +323,6 @@ def render_list(
 # --- one dispute --------------------------------------------------------------------
 
 
-def _fact(name: str, value: Child) -> Html:
-    return tr({}, th({}, name), td({}, value))
-
-
 def _facts(seen: DisputeSeen) -> Html:
     order = "none: a second capture"
     if seen.order_id is not None:
@@ -359,26 +336,26 @@ def _facts(seen: DisputeSeen) -> Html:
             lost += f", {_bearer(seen.decided_bearer)} bear"
             lost += "s it" if seen.decided_bearer == DisputeBearer.MERCHANT else " it"
     rows: list[Child] = [
-        _fact("State", _plain(seen.state.value)),
-        _fact("Amount", _amount(seen.amount_minor, seen)),
-        _fact(
+        fact("State", plain_words(seen.state.value)),
+        fact("Amount", _amount(seen.amount_minor, seen)),
+        fact(
             "The bank's reason",
-            f"{_plain(seen.reason.value)} (the PSP says {seen.vendor_reason})",
+            f"{plain_words(seen.reason.value)} (the PSP says {seen.vendor_reason})",
         ),
-        _fact("Answer before", nato_minute(seen.respond_by)),
-        _fact("Lost", lost),
-        _fact("Order", order),
-        _fact("Merchant", seen.merchant_name),
-        _fact("PSP account", seen.psp_account_name),
-        _fact("PSP's dispute", str(seen.provider_dispute_id)),
-        _fact("PSP's payment", str(seen.provider_payment_id or "unknown")),
-        _fact("Heard of", nato_minute(seen.recorded_at)),
+        fact("Answer before", nato_minute(seen.respond_by)),
+        fact("Lost", lost),
+        fact("Order", order),
+        fact("Merchant", seen.merchant_name),
+        fact("PSP account", seen.psp_account_name),
+        fact("PSP's dispute", str(seen.provider_dispute_id)),
+        fact("PSP's payment", str(seen.provider_payment_id or "unknown")),
+        fact("Heard of", nato_minute(seen.recorded_at)),
     ]
     return div({"class": "scroll"}, table({"class": "grid"}, tbody({}, rows)))
 
 
 def _hidden_number(number: int) -> Html:
-    return input_({"type": "hidden", "name": "number", "value": str(number)})
+    return hidden("number", str(number))
 
 
 def _text_field(name: str, words: str, value: str | None) -> Html:
@@ -547,7 +524,7 @@ def _to_decide(history: DisputeHistory) -> Html | None:
         causes.append(
             option(
                 {"value": cause.value, "selected": cause == seen.decided_cause},
-                _plain(cause.value),
+                plain_words(cause.value),
             )
         )
     again = seen.decided_bearer is not None
@@ -605,7 +582,7 @@ def _statements(history: DisputeHistory) -> Html:
                 td({"class": "written"}, said.text),
             )
         )
-    return _grid(("Sent", "What it says"), rows)
+    return grid(("Sent", "What it says"), rows)
 
 
 def _sent(answer: DisputeAnswer) -> list[Child]:
@@ -640,13 +617,13 @@ def _answers(history: DisputeHistory) -> Html:
                 {},
                 td({"class": "num"}, str(answer.number)),
                 td({}, _sent(answer)),
-                td({}, _plain(answer.outcome.value)),
-                td({}, _plain(answer.detail or "")),
+                td({}, plain_words(answer.outcome.value)),
+                td({}, plain_words(answer.detail or "")),
                 td({}, nato_minute(answer.created_at)),
                 td({}, answer.actor_id),
             )
         )
-    return _grid(("Answer", "What it says", "Outcome", "Why", "Made", "By"), rows)
+    return grid(("Answer", "What it says", "Outcome", "Why", "Made", "By"), rows)
 
 
 def _decisions(history: DisputeHistory) -> Html:
@@ -658,16 +635,14 @@ def _decisions(history: DisputeHistory) -> Html:
         theirs = ""
         if made.merchant_amount_minor is not None:
             assert made.merchant_currency is not None, seen.id  # the table's CHECK
-            theirs = money_text(
-                Money(made.merchant_amount_minor, made.merchant_currency)
-            )
+            theirs = amount_text(made.merchant_amount_minor, made.merchant_currency)
         rows.append(
             tr(
                 {},
                 td({"class": "num"}, str(made.number)),
                 td({"class": "num"}, str(made.loss)),
                 td({}, _bearer(made.bearer)),
-                td({}, _plain(made.cause.value)),
+                td({}, plain_words(made.cause.value)),
                 td({}, made.note),
                 td({"class": "num"}, _amount(made.lost_minor, seen)),
                 td({"class": "num"}, theirs),
@@ -675,7 +650,7 @@ def _decisions(history: DisputeHistory) -> Html:
                 td({}, made.actor_id),
             )
         )
-    return _grid(
+    return grid(
         (
             "Decision",
             "Of loss",
@@ -698,7 +673,7 @@ def _events(history: DisputeHistory) -> Html:
             tr(
                 {},
                 td({}, event.vendor_event_id),
-                td({}, _plain(event.kind.value)),
+                td({}, plain_words(event.kind.value)),
                 td({"class": "num"}, _amount(event.amount_minor, history.seen)),
                 td({}, event.vendor_reason),
                 td({}, nato_minute(event.respond_by)),
@@ -706,7 +681,7 @@ def _events(history: DisputeHistory) -> Html:
                 td({}, nato_minute(event.recorded_at)),
             )
         )
-    return _grid(
+    return grid(
         (
             "PSP's event id",
             "What",
@@ -734,7 +709,7 @@ def _settled(history: DisputeHistory) -> list[Child]:
     rows: list[Child] = []
     for line in history.settled:
         rows.append(tr({}, _line_cells(line), td({}, line.state.value)))
-    return [_grid(("Line", "What", "Gross", "Fee", "Settled", "State"), rows), link]
+    return [grid(("Line", "What", "Gross", "Fee", "Settled", "State"), rows), link]
 
 
 def render_dispute(
@@ -747,7 +722,6 @@ def render_dispute(
     return staff_page(
         name,
         PAGE,
-        (),
         p({}, a({"href": PAGE}, "All disputes")),
         h1({}, f"{kind} {name}"),
         p({"role": "status"}, strong({}, note)) if note else None,
@@ -839,12 +813,6 @@ def _decided_note(decided: DisputeDecided | DisputeNotDecided) -> str:
             return f"not decided: {why}"
 
 
-def _back(dispute_id: DisputeId, note: str) -> Response:
-    return RedirectResponse(
-        f"{_address(dispute_id)}?{urlencode({'note': note})}", status_code=303
-    )
-
-
 def _evidence(sent: EvidenceForm) -> DisputeEvidence | None:
     """None: its date is no date."""
     delivered_at: datetime | None = None
@@ -899,7 +867,7 @@ async def answer(
         answered = await decide_answer(
             conn, dispute_id, int(sent.number), evidence, PERSON, now, rng
         )
-    return _back(dispute_id, _answered_note(answered))
+    return back_to(_address(dispute_id), _answered_note(answered))
 
 
 async def decide(
@@ -909,14 +877,12 @@ async def decide(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, DecideForm)
+    if isinstance(sent, Response):
+        return sent
     dispute_id = parse_dispute_id(request.path_params["dispute_id"])
     if dispute_id is None:
         return Response(NO_SUCH_DISPUTE, status_code=404)
-    sent = await read_form(request, DecideForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -932,4 +898,4 @@ async def decide(
             now,
             rng,
         )
-    return _back(dispute_id, _decided_note(decided))
+    return back_to(_address(dispute_id), _decided_note(decided))

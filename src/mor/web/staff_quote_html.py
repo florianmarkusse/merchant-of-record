@@ -28,6 +28,7 @@ from html_builder import (
     h1,
     h2,
     h3,
+    hidden,
     input_,
     label,
     legend,
@@ -88,7 +89,13 @@ from mor.tax.line_rates import (
     VendorNeedsPerson,
     VendorUnknownCode,
 )
-from mor.web.staff_layout import day_input, days_text, money_text, staff_page
+from mor.web.staff_layout import (
+    day_input,
+    days_text,
+    money_text,
+    plain_words,
+    staff_page,
+)
 
 
 PAGE = "/staff/markets"
@@ -439,9 +446,7 @@ def _form(view: QuoteView) -> Html:
             ),
         ),
         # The option shown below; a name in the options table sets it.
-        input_(
-            {"type": "hidden", "name": "option", "value": view.fields.get("option", "")}
-        ),
+        hidden("option", view.fields.get("option", "")),
         div(
             {"class": "actions"},
             # Pressed, the page also marks what is still missing (`go`).
@@ -465,18 +470,10 @@ def _ask_form(view: QuoteView) -> Html | None:
         )
     return form(
         {"method": "post", "action": f"{PAGE}/duty_lookups"},
-        input_(
-            {
-                "type": "hidden",
-                "name": "country",
-                "value": view.fields.get("country", ""),
-            }
-        ),
-        input_(
-            {"type": "hidden", "name": "origin", "value": view.fields.get("origin", "")}
-        ),
-        input_({"type": "hidden", "name": "hs", "value": view.fields.get("hs", "")}),
-        input_({"type": "hidden", "name": "back", "value": view.back}),
+        hidden("country", view.fields.get("country", "")),
+        hidden("origin", view.fields.get("origin", "")),
+        hidden("hs", view.fields.get("hs", "")),
+        hidden("back", view.back),
         button({"type": "submit"}, f"Ask {view.ask.vendor}"),
     )
 
@@ -485,15 +482,13 @@ def _price_form(view: QuoteView, question: PriceQuestion) -> Html:
     parcel = question.parcel
     return form(
         {"method": "post", "action": f"{PAGE}/shipping_prices"},
-        input_(
-            {"type": "hidden", "name": "country", "value": str(question.destination)}
-        ),
-        input_({"type": "hidden", "name": "service", "value": str(question.service)}),
-        input_({"type": "hidden", "name": "weight", "value": str(parcel.weight_g)}),
-        input_({"type": "hidden", "name": "length", "value": str(parcel.length_mm)}),
-        input_({"type": "hidden", "name": "width", "value": str(parcel.width_mm)}),
-        input_({"type": "hidden", "name": "height", "value": str(parcel.height_mm)}),
-        input_({"type": "hidden", "name": "back", "value": view.back}),
+        hidden("country", str(question.destination)),
+        hidden("service", str(question.service)),
+        hidden("weight", str(parcel.weight_g)),
+        hidden("length", str(parcel.length_mm)),
+        hidden("width", str(parcel.width_mm)),
+        hidden("height", str(parcel.height_mm)),
+        hidden("back", view.back),
         button({"type": "submit"}, f"Ask {question.carrier} for {question.service}"),
     )
 
@@ -742,7 +737,7 @@ def _options_table(view: QuoteView, quote: Quote, chosen: ShippingOption) -> Htm
             tr(
                 {"class": "chosen" if offer is chosen else None},
                 td({}, name),
-                td({}, offer.tier.value.replace("_", " ")),
+                td({}, plain_words(offer.tier.value)),
                 td({}, _days_text(offer)),
                 td({}, _option_tags(offer)),
                 td({"class": "num"}, strong({}, money_text(offer.total))),
@@ -1125,7 +1120,6 @@ def render_quote_page(view: QuoteView) -> Html:
     return staff_page(
         "Quote",
         PAGE,
-        ("staff_quote.js",),
         h1({}, "Quote an order"),
         p(
             {"class": "muted"},
@@ -1134,4 +1128,5 @@ def render_quote_page(view: QuoteView) -> Html:
         ),
         _form(view),
         _result(view),
+        scripts=("staff_quote.js",),
     )

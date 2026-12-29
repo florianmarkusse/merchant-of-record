@@ -5,9 +5,7 @@ quote, and the staff and API views. Every merchant, buyer and address
 here is made up."""
 
 import asyncio
-import html
 import random
-import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -53,6 +51,7 @@ from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
 from mor.quote.build import Quote, QuoteLine, QuoteRequest, build_quote
 from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, Wired, count_rows, wire
+from tests.payments.support import words
 from tests.quote.fixtures import WAREHOUSE, live_market, quote_market
 
 
@@ -194,20 +193,16 @@ async def _drain(setup: Setup) -> None:
                 return
 
 
-def _words(page: str) -> str:
-    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", page)).split())
-
-
 def test_an_address_gets_a_stored_quote_and_the_page_shows_four_lines(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
         form = await setup.wired.control.get(setup.page)
         assert form.status_code == 200
-        words = _words(form.text)
-        assert "Test Shop" in words and "2 × Linen shirt" in words
-        assert "Singapore" in words and "Thailand" in words
-        assert "Sold and invoiced by" in words
+        said = words(form.text)
+        assert "Test Shop" in said and "2 × Linen shirt" in said
+        assert "Singapore" in said and "Thailand" in said
+        assert "Sold and invoiced by" in said
         # `no-referrer` made browsers send `Origin: null` on this page's own
         # POST, which the same-origin check refused (found on the sandbox,
         # 19-Nov-2026); `same-origin` still keeps the link from other sites.
@@ -258,7 +253,7 @@ def test_an_address_gets_a_stored_quote_and_the_page_shows_four_lines(
             stored.inputs,
         )
 
-        page = _words((await setup.wired.control.get(setup.page)).text)
+        page = words((await setup.wired.control.get(setup.page)).text)
         for label in ("Items", "Shipping", "Duties and taxes", "Total"):
             assert label in page
         assert "This price is held until 18-Nov-2026 10:00 UTC" in page
@@ -282,7 +277,7 @@ def test_an_address_gets_a_stored_quote_and_the_page_shows_four_lines(
 def test_a_delivery_of_one_day_is_not_said_to_take_days(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         await _post(setup, "/address", SG_ADDRESS)
-        page = _words((await setup.wired.control.get(setup.page)).text)
+        page = words((await setup.wired.control.get(setup.page)).text)
         assert "1 day" in page and "1 days" not in page
         assert "5–8 days" in page
 
@@ -298,9 +293,9 @@ def test_a_bad_address_is_shown_back_with_its_errors_and_nothing_stored(
         bad = SG_ADDRESS | {addresses.POSTCODE: "12", addresses.EMAIL: ""}
         response = await _post(setup, "/address", bad)
         assert response.status_code == 400
-        words = _words(response.text)
-        assert "This isn't a postcode for that country." in words
-        assert "Please fill this in." in words
+        said = words(response.text)
+        assert "This isn't a postcode for that country." in said
+        assert "Please fill this in." in said
         assert 'value="Tan Mei Ling"' in response.text  # kept for the buyer
         assert await count_rows(setup.url, "SELECT count(*) FROM checkout_address") == 0
 
@@ -317,7 +312,7 @@ def test_an_address_in_digits_or_text_we_cannot_store_is_shown_back(
         ):
             response = await _post(setup, "/address", SG_ADDRESS | wrong)
             assert response.status_code == 400, response.text
-            assert says in _words(response.text)
+            assert says in words(response.text)
         assert await count_rows(setup.url, "SELECT count(*) FROM checkout_address") == 0
 
     asyncio.run(_with_setup(database_url, body))
@@ -340,7 +335,7 @@ def test_a_refused_quote_says_why_in_buyer_words(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         response = await _post(setup, "/address", TH_ADDRESS)
         assert response.status_code == 303
-        page = _words((await setup.wired.control.get(setup.page)).text)
+        page = words((await setup.wired.control.get(setup.page)).text)
         assert "We can't work out the duties for that country right now." in page
         assert "Where should we send it?" in page
         assert (
@@ -362,7 +357,7 @@ def test_the_page_waits_while_the_carriers_price_is_fetched(
         assert response.status_code == 303
         waiting = (await setup.wired.control.get(setup.page)).text
         assert 'http-equiv="refresh"' in waiting
-        assert "Working out shipping, duties and taxes" in _words(waiting)
+        assert "Working out shipping, duties and taxes" in words(waiting)
         # A double submit of the same address asks nothing more.
         await _post(setup, "/address", SG_ADDRESS)
         lookups = "SELECT count(*) FROM shipping_price_lookup"
@@ -392,12 +387,12 @@ def test_a_lapsed_quote_can_be_priced_again(database_url: str) -> None:
         assert await count_rows(setup.url, "SELECT count(*) FROM quote") == 1
 
         setup.clock[0] = NOW + QUOTE_VALID_FOR
-        lapsed = _words((await setup.wired.control.get(setup.page)).text)
+        lapsed = words((await setup.wired.control.get(setup.page)).text)
         assert "This price is no longer held." in lapsed
         assert "Get the current price" in lapsed
         await _post(setup, "/refresh", {})
         assert await count_rows(setup.url, "SELECT count(*) FROM quote") == 2
-        held = _words((await setup.wired.control.get(setup.page)).text)
+        held = words((await setup.wired.control.get(setup.page)).text)
         assert "This price is held until 18-Nov-2026 10:30 UTC" in held
 
     asyncio.run(_with_setup(database_url, body))
@@ -410,7 +405,7 @@ def test_a_session_takes_at_most_its_number_of_addresses(database_url: str) -> N
             assert response.status_code == 303
         over = await _post(setup, "/address", SG_ADDRESS)
         assert over.status_code == 429
-        assert "too many addresses" in _words(over.text)
+        assert "too many addresses" in words(over.text)
         count = await count_rows(setup.url, "SELECT count(*) FROM checkout_address")
         assert count == MAX_ADDRESSES
 
@@ -440,15 +435,15 @@ def test_an_expired_session_sends_the_buyer_back_to_the_shop(
 def test_the_staff_page_lists_the_session_and_its_quote(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         await _post(setup, "/address", SG_ADDRESS)
-        listing = _words(
+        listing = words(
             (await setup.wired.control.get("http://mor/staff/markets/sessions")).text
         )
         assert f"cs_{setup.session_id.hex}" in listing and "quoted" in listing
         detail = await setup.wired.control.get(
             f"http://mor/staff/markets/sessions/cs_{setup.session_id.hex}"
         )
-        words = _words(detail.text)
-        assert "for SG" in words and "Made 18-Nov-2026 09:30 UTC" in words
-        assert "Tan Mei Ling" not in words  # the address is not shown
+        said = words(detail.text)
+        assert "for SG" in said and "Made 18-Nov-2026 09:30 UTC" in said
+        assert "Tan Mei Ling" not in said  # the address is not shown
 
     asyncio.run(_with_setup(database_url, body))

@@ -16,7 +16,6 @@ pages; until then the actor is this page, not a person.
 import random
 import uuid
 from datetime import datetime
-from urllib.parse import urlencode
 
 import msgspec
 from conventions_core.dates import nato_date, nato_minute
@@ -25,7 +24,6 @@ from html_builder import (
     Html,
     a,
     button,
-    div,
     form,
     h1,
     input_,
@@ -35,16 +33,12 @@ from html_builder import (
     select,
     span,
     strong,
-    table,
-    tbody,
     td,
-    th,
-    thead,
     tr,
 )
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.bank.entries import (
@@ -89,10 +83,9 @@ from mor.ids import (
     PayoutInstructionId,
     SettlementPayoutId,
 )
-from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import money_text, staff_page
+from mor.web.forms import posted_form
+from mor.web.staff_layout import amount_text, back_to, grid, staff_page
 from mor.web.staff_payout import conversion_text, payout_address, transfer_text
 
 
@@ -109,18 +102,14 @@ class NoteForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     note: str
 
 
-def _money(amount_minor: int, currency: Currency) -> str:
-    return money_text(Money(amount_minor, currency))
-
-
 def _agreement(summary: BankSummary) -> Child:
     if summary.bank_balance_minor is None:
         return span({"class": "muted"}, "no transactions yet")
-    shown = _money(summary.bank_balance_minor, summary.currency)
+    shown = amount_text(summary.bank_balance_minor, summary.currency)
     if summary.bank_balance_minor == summary.ledger_minor:
         return f"{shown}, agrees"
     off = summary.ledger_minor - summary.bank_balance_minor
-    return strong({}, f"{shown}, ours off by {_money(off, summary.currency)}")
+    return strong({}, f"{shown}, ours off by {amount_text(off, summary.currency)}")
 
 
 def render_accounts(summaries: list[BankSummary]) -> Html:
@@ -131,37 +120,34 @@ def render_accounts(summaries: list[BankSummary]) -> Html:
                 {},
                 td({}, a({"href": f"{PAGE}/{summary.id}"}, summary.name)),
                 td({}, summary.external_ref),
-                td({"class": "num"}, _money(summary.ledger_minor, summary.currency)),
+                td(
+                    {"class": "num"},
+                    amount_text(summary.ledger_minor, summary.currency),
+                ),
                 td({}, _agreement(summary)),
-                td({"class": "num"}, _money(summary.suspense_minor, summary.currency)),
+                td(
+                    {"class": "num"},
+                    amount_text(summary.suspense_minor, summary.currency),
+                ),
                 td({"class": "num"}, str(summary.unexplained)),
             )
         )
     listing: Child = p({"class": "muted"}, "No bank accounts yet.")
     if rows:
-        listing = div(
-            {"class": "scroll"},
-            table(
-                {"class": "grid"},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Account"),
-                        th({}, "Bank's reference"),
-                        th({}, "Our books"),
-                        th({}, "The bank says"),
-                        th({}, "In suspense"),
-                        th({}, "Unexplained entries"),
-                    ),
-                ),
-                tbody({}, rows),
+        listing = grid(
+            (
+                "Account",
+                "Bank's reference",
+                "Our books",
+                "The bank says",
+                "In suspense",
+                "Unexplained entries",
             ),
+            rows,
         )
     return staff_page(
         "Bank",
         PAGE,
-        ("table_filter.js",),
         h1({}, "Bank"),
         p(
             {"class": "muted"},
@@ -208,21 +194,21 @@ def _choice_text(choice: Choice, currency: Currency) -> str:
         case PspPayoutFacts() as payout:
             return (
                 f"payout {payout.vendor_payout_id} ({payout.psp_account},"
-                f" {_money(payout.net_minor, currency)},"
+                f" {amount_text(payout.net_minor, currency)},"
                 f" {nato_minute(payout.paid_out_at)})"
             )
         case TransferFacts() as transfer:
             what = "back from" if transfer.comes_in else "to"
             return (
                 f"transfer {transfer.number} {what} {transfer.merchant_name}"
-                f" ({_money(transfer.amount_minor, currency)},"
+                f" ({amount_text(transfer.amount_minor, currency)},"
                 f" {transfer_text(transfer.state)}, {nato_minute(transfer.created_at)})"
             )
         case ConversionFacts() as conversion:
             what = "bought" if conversion.comes_in else "sold"
             amount = "amount unknown"
             if conversion.amount_minor is not None:
-                amount = _money(conversion.amount_minor, currency)
+                amount = amount_text(conversion.amount_minor, currency)
             return (
                 f"{what} by conversion {conversion.number} for"
                 f" {conversion.merchant_name} ({amount},"
@@ -232,7 +218,7 @@ def _choice_text(choice: Choice, currency: Currency) -> str:
         case CarrierFacts() as paid:
             return (
                 f"paid to carrier {paid.carrier}"
-                f" (we owe {_money(paid.owed_minor, currency)})"
+                f" (we owe {amount_text(paid.owed_minor, currency)})"
             )
 
 
@@ -311,7 +297,7 @@ def render_account(
                 {},
                 td({}, nato_date(entry.booked_on)),
                 td({}, entry.vendor_entry_id),
-                td({"class": "num"}, _money(entry.amount_minor, entry.currency)),
+                td({"class": "num"}, amount_text(entry.amount_minor, entry.currency)),
                 td({}, entry.counterparty),
                 td({}, entry.remittance),
                 td({}, _explained(summary.id, entry, choices)),
@@ -319,38 +305,22 @@ def render_account(
         )
     listing: Child = p({"class": "muted"}, "No entries read yet.")
     if rows:
-        listing = div(
-            {"class": "scroll"},
-            table(
-                {"class": "grid"},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Booked"),
-                        th({}, "Bank's id"),
-                        th({}, "Amount"),
-                        th({}, "From or to"),
-                        th({}, "Text"),
-                        th({}, "Explained by"),
-                    ),
-                ),
-                tbody({}, rows),
-            ),
+        listing = grid(
+            ("Booked", "Bank's id", "Amount", "From or to", "Text", "Explained by"),
+            rows,
         )
     return staff_page(
         summary.name,
         PAGE,
-        ("table_filter.js",),
         p({}, a({"href": PAGE}, "All bank accounts")),
         h1({}, f"Bank: {summary.name}"),
         p({"role": "status"}, strong({}, note)) if note else None,
         p(
             {},
-            f"Our books {_money(summary.ledger_minor, summary.currency)}; the"
+            f"Our books {amount_text(summary.ledger_minor, summary.currency)}; the"
             " bank says ",
             _agreement(summary),
-            f"; in suspense {_money(summary.suspense_minor, summary.currency)}.",
+            f"; in suspense {amount_text(summary.suspense_minor, summary.currency)}.",
         ),
         p(
             {"class": "muted"},
@@ -364,20 +334,6 @@ def render_account(
     )
 
 
-def _account_id(request: Request) -> BankAccountId | None:
-    try:
-        return BankAccountId(uuid.UUID(request.path_params["account_id"]))
-    except ValueError:
-        return None
-
-
-def _entry_id(request: Request) -> BankEntryId | None:
-    try:
-        return BankEntryId(uuid.UUID(request.path_params["entry_id"]))
-    except ValueError:
-        return None
-
-
 async def accounts_page(database_url: str, open_connection: Connect) -> Response:
     async with await connect(database_url, open_connection=open_connection) as conn:
         summaries = await bank_summaries(conn)
@@ -387,9 +343,7 @@ async def accounts_page(database_url: str, open_connection: Connect) -> Response
 async def account_page(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    account_id = _account_id(request)
-    if account_id is None:
-        return Response("no such account", status_code=404)
+    account_id = BankAccountId(request.path_params["account_id"])
     async with await connect(database_url, open_connection=open_connection) as conn:
         summary = await bank_summary(conn, account_id)
         if summary is None:
@@ -400,12 +354,6 @@ async def account_page(
     return HTMLResponse(render_account(summary, entries, choices, note).markup)
 
 
-def _back(account_id: BankAccountId, note: str) -> Response:
-    return RedirectResponse(
-        f"{PAGE}/{account_id}?{urlencode({'note': note})}", status_code=303
-    )
-
-
 async def link_entry(
     request: Request,
     database_url: str,
@@ -413,15 +361,11 @@ async def link_entry(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    account_id = _account_id(request)
-    entry_id = _entry_id(request)
-    if account_id is None or entry_id is None:
-        return Response("no such entry", status_code=404)
-    sent = await read_form(request, LinkForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, LinkForm)
+    if isinstance(sent, Response):
+        return sent
+    account_id = BankAccountId(request.path_params["account_id"])
+    entry_id = BankEntryId(request.path_params["entry_id"])
     named = _parse_choice(sent.what)
     if named is None:
         return Response("bad form", status_code=400)
@@ -435,23 +379,19 @@ async def link_entry(
         result = await link(conn, account, entry_id, named, PERSON, now, rng)
     match result:
         case Linked():
-            return _back(account_id, "linked")
+            return back_to(f"{PAGE}/{account_id}", "linked")
         case NotLinkable(reason=reason):
-            return _back(account_id, f"not linked: {reason}")
+            return back_to(f"{PAGE}/{account_id}", f"not linked: {reason}")
 
 
 async def note_on_entry(
     request: Request, database_url: str, open_connection: Connect, now: datetime
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    account_id = _account_id(request)
-    entry_id = _entry_id(request)
-    if account_id is None or entry_id is None:
-        return Response("no such entry", status_code=404)
-    sent = await read_form(request, NoteForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, NoteForm)
+    if isinstance(sent, Response):
+        return sent
+    account_id = BankAccountId(request.path_params["account_id"])
+    entry_id = BankEntryId(request.path_params["entry_id"])
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -459,10 +399,12 @@ async def note_on_entry(
         result = await note_entry(conn, account_id, entry_id, sent.note, PERSON, now)
     match result:
         case Noted():
-            return _back(account_id, "noted")
+            return back_to(f"{PAGE}/{account_id}", "noted")
         case AlreadyNoted():
-            return _back(account_id, "already noted: the first note stands")
+            return back_to(
+                f"{PAGE}/{account_id}", "already noted: the first note stands"
+            )
         case EmptyNote():
-            return _back(account_id, "not noted: write what it is")
+            return back_to(f"{PAGE}/{account_id}", "not noted: write what it is")
         case NothingToNote():
             return Response("no such entry", status_code=404)

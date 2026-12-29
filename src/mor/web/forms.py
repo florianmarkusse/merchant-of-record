@@ -8,6 +8,7 @@ import msgspec
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
+from starlette.responses import Response
 
 
 def same_origin(request: Request) -> bool:
@@ -37,6 +38,16 @@ async def read_form[T](request: Request, form_type: type[T]) -> T | None:
         return msgspec.convert(fields, form_type)
     except UnicodeDecodeError, msgspec.ValidationError:
         return None
+
+
+async def posted_form[T](request: Request, form_type: type[T]) -> T | Response:
+    """The form of a POST from our own pages, or the answer that refuses it."""
+    if not same_origin(request):
+        return Response("cross-site POST refused", status_code=403)
+    sent = await read_form(request, form_type)
+    if sent is None:
+        return Response("bad form", status_code=400)
+    return sent
 
 
 FILE_FIELD = "file"

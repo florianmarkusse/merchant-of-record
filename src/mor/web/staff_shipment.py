@@ -32,6 +32,7 @@ from html_builder import (
     form,
     h1,
     h2,
+    hidden,
     input_,
     label,
     li,
@@ -43,20 +44,15 @@ from html_builder import (
     span,
     strong,
     summary,
-    table,
-    tbody,
     td,
-    th,
-    thead,
     tr,
     ul,
 )
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 from mor.audit import ActorKind
-from mor.carriers.port import ShipmentEventKind
 from mor.dates import parse_utc_minute, utc_minute_text
 from mor.db.connect import Connection, connect
 from mor.ids import CarrierEventId, CorrectionNumber, ShipmentId
@@ -135,8 +131,8 @@ from mor.shipments.records import (
 )
 from mor.shipments.store import find_shipment, reached_milestones, shipment_events
 from mor.shipments.tracking import events_in_force
-from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import money_text, staff_page
+from mor.web.forms import posted_form, read_form, same_origin, whole_number
+from mor.web.staff_layout import back_to, grid, money_text, plain_words, staff_page
 from mor.web.staff_shipments import PAGE, PERSON
 
 
@@ -160,9 +156,8 @@ def _target(sent: CorrectionForm) -> Target | None:
     if sent.carrier_event_id:
         return CarrierTarget(sent.carrier_event_id)
     # No more digits than the column holds.
-    if len(sent.stated_number) <= 9 and sent.stated_number.isdecimal():
-        return StatedTarget(CorrectionNumber(int(sent.stated_number)))
-    return None
+    number = whole_number(sent.stated_number, 9)
+    return None if number is None else StatedTarget(CorrectionNumber(number))
 
 
 def _change(sent: CorrectionForm) -> Change | None:
@@ -240,12 +235,6 @@ async def page(
     return HTMLResponse(render_shipment(history, note, now).markup)
 
 
-def _back(shipment_id: ShipmentId, note: str) -> Response:
-    return RedirectResponse(
-        f"{_address(shipment_id)}?{urlencode({'note': note})}", status_code=303
-    )
-
-
 async def preview(
     request: Request, database_url: str, open_connection: Connect, now: datetime
 ) -> Response:
@@ -258,7 +247,9 @@ async def preview(
         return Response("bad form", status_code=400)
     change = _change(sent)
     if change is None:
-        return _back(shipment_id, "not corrected: say what happened, and when")
+        return back_to(
+            _address(shipment_id), "not corrected: say what happened, and when"
+        )
     async with await connect(database_url, open_connection=open_connection) as conn:
         shipment = await find_shipment(conn, shipment_id)
         if shipment is None:
@@ -266,7 +257,9 @@ async def preview(
         outcome = await preview_correction(conn, shipment, change, PERSON, now)
     match outcome:
         case NotCorrectable(reason=reason):
-            return _back(shipment_id, f"not corrected: {_not_correctable(reason)}")
+            return back_to(
+                _address(shipment_id), f"not corrected: {_not_correctable(reason)}"
+            )
         case Outcome():
             return HTMLResponse(render_preview(shipment, sent, change, outcome).markup)
 
@@ -278,20 +271,18 @@ async def post_correction(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, CorrectionForm)
+    if isinstance(sent, Response):
+        return sent
     shipment_id = parse_shipment_id(request.path_params["shipment_id"])
     if shipment_id is None:
         return Response("no such shipment", status_code=404)
-    sent = await read_form(request, CorrectionForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     change = _change(sent)
     if change is None:
         return Response("bad form", status_code=400)
     reason = sent.reason.strip()
     if not reason:
-        return _back(shipment_id, "not corrected: say why")
+        return back_to(_address(shipment_id), "not corrected: say why")
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -303,9 +294,11 @@ async def post_correction(
         )
         match corrected:
             case Corrected(number=number):
-                return _back(shipment_id, f"correction {number} made")
+                return back_to(_address(shipment_id), f"correction {number} made")
             case NotCorrectable(reason=refused):
-                return _back(shipment_id, f"not corrected: {_not_correctable(refused)}")
+                return back_to(
+                    _address(shipment_id), f"not corrected: {_not_correctable(refused)}"
+                )
 
 
 class CancelForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -339,14 +332,12 @@ async def post_cancel(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, CancelForm)
+    if isinstance(sent, Response):
+        return sent
     shipment_id = parse_shipment_id(request.path_params["shipment_id"])
     if shipment_id is None:
         return Response("no such shipment", status_code=404)
-    sent = await read_form(request, CancelForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -366,7 +357,7 @@ async def post_cancel(
                 note = _ended_note(
                     await carrier_has_it(conn, shipment_id, PERSON, now, rng)
                 )
-    return _back(shipment_id, note)
+    return back_to(_address(shipment_id), note)
 
 
 class UndeliveredForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -401,8 +392,8 @@ def _refund_note(
             return "not refunded: nothing is left to give back"
         case NotUndelivered(status=status):
             return (
-                f"not refunded: the parcel is {_status(status)} now; look again before"
-                " you decide"
+                f"not refunded: the parcel is {plain_words(status.value)} now; look"
+                " again before you decide"
             )
         case NotRefundable(reason=reason):
             return f"not refunded: {reason.replace('_', ' ')}"
@@ -433,7 +424,7 @@ async def post_refund(
         refunded = await refund_undelivered(
             conn, shipment_id, sent.seen, reason, PERSON, now, rng
         )
-    return _back(shipment_id, _refund_note(refunded))
+    return back_to(_address(shipment_id), _refund_note(refunded))
 
 
 # --- the pages ----------------------------------------------------------------
@@ -466,10 +457,6 @@ def _not_correctable(reason: NotCorrectableReason) -> str:
             )
 
 
-def _kind(kind: ShipmentEventKind) -> str:
-    return kind.value.replace("_", " ")
-
-
 def _about(target: Target) -> str:
     match target:
         case CarrierTarget(carrier_event_id=carrier_event_id):
@@ -481,23 +468,13 @@ def _about(target: Target) -> str:
 def _what(change: Change | RuleRun) -> str:
     match change:
         case State(kind=kind, occurred_at=occurred_at):
-            return f"State: {_kind(kind)}, {nato_minute(occurred_at)}"
+            return f"State: {plain_words(kind.value)}, {nato_minute(occurred_at)}"
         case Disregard(target=target):
             return f"Disregard {_about(target)}"
         case CountAgain(target=target):
             return f"Count {_about(target)} again"
         case RuleRun():
             return "A changed rule, run again"
-
-
-def _grid(headings: tuple[str, ...], rows: list[Child]) -> Html:
-    heads: list[Child] = []
-    for heading in headings:
-        heads.append(th({}, heading))
-    return div(
-        {"class": "scroll"},
-        table({"class": "grid"}, thead({}, tr({}, heads)), tbody({}, rows)),
-    )
 
 
 def _turn_link(shipment: Shipment, target: Target, counts: bool) -> Html:
@@ -526,7 +503,7 @@ def _events(history: ShipmentHistory) -> Html:
     for event in history.events:
         target = CarrierTarget(event.carrier_event_id)
         counts = target in history.in_force
-        kind = _kind(event.kind)
+        kind = plain_words(event.kind.value)
         if event.read_by is not None:
             kind = f"{kind} (read again by correction {event.read_by})"
         rows.append(
@@ -541,7 +518,7 @@ def _events(history: ShipmentHistory) -> Html:
                 td({}, _turn_link(history.shipment, target, counts)),
             )
         )
-    return _grid(
+    return grid(
         (
             "Carrier's id",
             "What happened",
@@ -579,10 +556,7 @@ def _corrections(history: ShipmentHistory) -> Html:
                 td({}, link),
             )
         )
-    return _grid(
-        ("Number", "What", "Why", "Who", "When", "Counts", "Correct"),
-        rows,
-    )
+    return grid(("Number", "What", "Why", "Who", "When", "Counts", "Correct"), rows)
 
 
 def _milestones(history: ShipmentHistory) -> Html:
@@ -596,13 +570,13 @@ def _milestones(history: ShipmentHistory) -> Html:
         rows.append(
             tr(
                 {},
-                td({}, reached.milestone.value.replace("_", " ")),
+                td({}, plain_words(reached.milestone.value)),
                 td({"class": "num"}, str(reached.number)),
                 td({}, nato_minute(reached.occurred_at)),
                 td({}, cause),
             )
         )
-    return _grid(("Milestone", "How often", "Date", "Brought by"), rows)
+    return grid(("Milestone", "How often", "Date", "Brought by"), rows)
 
 
 def _bodies(history: ShipmentHistory) -> list[Child]:
@@ -662,7 +636,7 @@ def _cancel_step(shipment: Shipment, step: str, text: str) -> Html:
             "method": "post",
             "action": f"{_address(shipment.id)}/cancel",
         },
-        input_({"type": "hidden", "name": "step", "value": step}),
+        hidden("step", step),
         p({}, button({"type": "submit"}, text)),
     )
 
@@ -731,10 +705,6 @@ def _of_order_or_return(history: ShipmentHistory) -> Html:
             )
 
 
-def _status(status: TrackingStatus) -> str:
-    return status.value.replace("_", " ")
-
-
 def _whose(reason: UndeliveredReason) -> str:
     match reason:
         case RefundReason.LOST:
@@ -770,7 +740,8 @@ def _undelivered_section(history: ShipmentHistory) -> Html | None:
         shown.append(
             p(
                 {},
-                f"The parcel is {_status(ended)}, and the buyer is still owed ",
+                f"The parcel is {plain_words(ended.value)}, and the buyer is still"
+                " owed ",
                 strong({}, money_text(refunds.left)),
                 ".",
             )
@@ -790,7 +761,7 @@ def _undelivered_section(history: ShipmentHistory) -> Html | None:
                     "method": "post",
                     "action": f"{_address(shipment.id)}/refund",
                 },
-                input_({"type": "hidden", "name": "seen", "value": ended.value}),
+                hidden("seen", ended.value),
                 label(
                     {"class": "field"},
                     span({"class": "label"}, "Whose cost"),
@@ -817,14 +788,14 @@ def _state_form(shipment: Shipment, now: datetime) -> Child:
         return p({"class": "muted"}, "It has no label.")
     options: list[Child] = []
     for kind in STATABLE:
-        options.append(option({"value": kind.value}, _kind(kind)))
+        options.append(option({"value": kind.value}, plain_words(kind.value)))
     return form(
         {
             "class": "order",
             "method": "get",
             "action": f"{_address(shipment.id)}/correct",
         },
-        input_({"type": "hidden", "name": "action", "value": "state"}),
+        hidden("action", "state"),
         div(
             {"class": "fields"},
             label(
@@ -871,7 +842,6 @@ def render_shipment(history: ShipmentHistory, note: str | None, now: datetime) -
     return staff_page(
         name,
         PAGE,
-        (),
         p({}, a({"href": PAGE}, "All shipments")),
         h1({}, f"Shipment {name}"),
         p({"role": "status"}, strong({}, note)) if note else None,
@@ -954,7 +924,7 @@ def render_preview(
     shipment: Shipment, sent: CorrectionForm, change: Change, outcome: Outcome
 ) -> Html:
     address = _address(shipment.id)
-    hidden: list[Child] = []
+    kept: list[Child] = []
     for name, value in (
         ("action", sent.action.value),
         ("kind", sent.kind),
@@ -963,18 +933,17 @@ def render_preview(
         ("stated_number", sent.stated_number),
         ("shown", shown_as(outcome)),
     ):
-        hidden.append(input_({"type": "hidden", "name": name, "value": value}))
+        kept.append(hidden(name, value))
     return staff_page(
         "Correct a shipment",
         PAGE,
-        (),
         p({}, a({"href": address}, "Back to the shipment")),
         h1({}, f"Correct {shipment_public_id(shipment.id)}"),
         p({}, strong({}, _what(change))),
         section({}, h2({}, "What it changes"), ul({}, _changes(outcome))),
         form(
             {"class": "order", "method": "post", "action": f"{address}/correct"},
-            hidden,
+            kept,
             label(
                 {"class": "field"},
                 span({"class": "label"}, "Why (kept with the correction)"),

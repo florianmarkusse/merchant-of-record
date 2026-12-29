@@ -16,7 +16,6 @@ this page, not a person.
 import random
 from datetime import datetime
 from typing import Annotated
-from urllib.parse import urlencode
 
 import msgspec
 from conventions_core.dates import nato_minute
@@ -29,28 +28,26 @@ from html_builder import (
     form,
     h1,
     h2,
-    input_,
+    hidden,
     p,
     section,
     strong,
     table,
     tbody,
     td,
-    th,
-    thead,
     tr,
 )
 from msgspec import Meta
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
 from mor.ids import ActorId, RefundId
 from mor.money.amount import Money
 from mor.public_ids import order_public_id, parse_refund_id, refund_public_id
-from mor.refunds.records import RefundBearer, RefundReason, RefundState
+from mor.refunds.records import RefundBearer, RefundState
 from mor.refunds.requests import (
     DisputeOpen,
     NotStuck,
@@ -66,8 +63,16 @@ from mor.refunds.review import (
     refund_history,
 )
 from mor.settlement.review import RefundLineRow, settled_of_refund
-from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import money_text, staff_page
+from mor.web.forms import posted_form
+from mor.web.staff_layout import (
+    amount_text,
+    back_to,
+    fact,
+    grid,
+    money_text,
+    plain_words,
+    staff_page,
+)
 
 
 PAGE = "/staff/refunds"
@@ -83,10 +88,6 @@ def _address(refund_id: RefundId) -> str:
     return f"{PAGE}/{refund_public_id(refund_id)}"
 
 
-def _words(value: RefundReason | RefundState) -> str:
-    return value.value.replace("_", " ")
-
-
 def _bearer(bearer: RefundBearer | None) -> str:
     match bearer:
         case RefundBearer.MERCHANT:
@@ -95,16 +96,6 @@ def _bearer(bearer: RefundBearer | None) -> str:
             return "we"
         case None:
             return "nobody"  # the money of a second capture was never ours
-
-
-def _grid(headings: tuple[str, ...], rows: list[Child]) -> Html:
-    heads: list[Child] = []
-    for heading in headings:
-        heads.append(th({}, heading))
-    return div(
-        {"class": "scroll"},
-        table({"class": "grid"}, thead({}, tr({}, heads)), tbody({}, rows)),
-    )
 
 
 # --- the list ------------------------------------------------------------------------
@@ -122,13 +113,13 @@ def render_list(refunds: list[RefundSummary]) -> Html:
                 td({}, a({"href": _address(refund.id)}, refund_public_id(refund.id))),
                 td({}, order),
                 td({}, refund.merchant_name),
-                td({}, _words(refund.reason)),
+                td({}, plain_words(refund.reason.value)),
                 td({}, _bearer(refund.bearer)),
                 td(
                     {"class": "num"},
-                    money_text(Money(refund.amount_minor, refund.currency)),
+                    amount_text(refund.amount_minor, refund.currency),
                 ),
-                td({}, _words(refund.state)),
+                td({}, plain_words(refund.state.value)),
                 td({}, refund.detail or ""),
                 td({"class": "num"}, str(refund.tries)),
                 td({}, nato_minute(refund.requested_at)),
@@ -137,7 +128,7 @@ def render_list(refunds: list[RefundSummary]) -> Html:
         )
     listing: Child = p({"class": "muted"}, "No refunds yet.")
     if rows:
-        listing = _grid(
+        listing = grid(
             (
                 "Refund",
                 "Order",
@@ -156,7 +147,6 @@ def render_list(refunds: list[RefundSummary]) -> Html:
     return staff_page(
         "Refunds",
         PAGE,
-        ("table_filter.js",),
         h1({}, "Refunds"),
         p(
             {"class": "muted"},
@@ -172,31 +162,27 @@ def render_list(refunds: list[RefundSummary]) -> Html:
 # --- one refund ----------------------------------------------------------------------
 
 
-def _fact(name: str, value: str) -> Html:
-    return tr({}, th({}, name), td({}, value))
-
-
 def _facts(history: RefundHistory) -> Html:
     facts = history.facts
     order = "none: a second capture, refunded by itself"
     if facts.order_id is not None:
         order = order_public_id(facts.order_id)
     rows: list[Child] = [
-        _fact("State", _words(facts.state)),
-        _fact("Amount", money_text(Money(facts.amount_minor, facts.currency))),
-        _fact("Reason", _words(facts.reason)),
-        _fact("Who bears it", _bearer(facts.bearer)),
-        _fact("Order", order),
-        _fact("Merchant", facts.merchant_name),
-        _fact("PSP account", facts.psp_account_name),
-        _fact("PSP's payment", str(facts.provider_payment_id or "unknown")),
-        _fact("Credit note", history.credit_note_number or "none"),
-        _fact("Requested", f"{nato_minute(facts.requested_at)} by {facts.actor_id}"),
-        _fact("Changed", nato_minute(facts.updated_at)),
+        fact("State", plain_words(facts.state.value)),
+        fact("Amount", amount_text(facts.amount_minor, facts.currency)),
+        fact("Reason", plain_words(facts.reason.value)),
+        fact("Who bears it", _bearer(facts.bearer)),
+        fact("Order", order),
+        fact("Merchant", facts.merchant_name),
+        fact("PSP account", facts.psp_account_name),
+        fact("PSP's payment", str(facts.provider_payment_id or "unknown")),
+        fact("Credit note", history.credit_note_number or "none"),
+        fact("Requested", f"{nato_minute(facts.requested_at)} by {facts.actor_id}"),
+        fact("Changed", nato_minute(facts.updated_at)),
     ]
     besides = _besides_goods(facts)
     if besides is not None:
-        rows.append(_fact("The merchant bears besides the goods", besides))
+        rows.append(fact("The merchant bears besides the goods", besides))
     return div({"class": "scroll"}, table({"class": "grid"}, tbody({}, rows)))
 
 
@@ -207,7 +193,7 @@ def _besides_goods(facts: RefundFacts) -> str | None:
         or facts.merchant_currency is None
     ):
         return None
-    passed = money_text(Money(facts.passed_on_minor, facts.currency))
+    passed = amount_text(facts.passed_on_minor, facts.currency)
     if facts.merchant_currency == facts.currency:
         return passed
     theirs = Money(facts.merchant_amount_minor, facts.merchant_currency)
@@ -234,12 +220,10 @@ def _parts(history: RefundHistory) -> Html:
             share.border,
             share.tax,
         ):
-            cells.append(
-                td({"class": "num"}, money_text(Money(amount_minor, currency)))
-            )
+            cells.append(td({"class": "num"}, amount_text(amount_minor, currency)))
         units = "" if part.units is None else str(part.units)
         rows.append(tr({}, td({}, what), td({"class": "num"}, units), cells))
-    return _grid(
+    return grid(
         (
             "What",
             "Units",
@@ -262,18 +246,15 @@ def _tries(history: RefundHistory) -> Html:
             tr(
                 {},
                 td({"class": "num"}, str(tried.number)),
-                td({}, _words(tried.outcome)),
-                td({}, tried.state.value.replace("_", " ")),
+                td({}, plain_words(tried.outcome.value)),
+                td({}, plain_words(tried.state.value)),
                 td({}, tried.provider_refund_id or "unknown"),
                 td({}, tried.detail or ""),
                 td({}, nato_minute(tried.created_at)),
                 td({}, tried.actor_id),
             )
         )
-    return _grid(
-        ("Try", "Outcome", "Request", "PSP's id", "Why", "Made", "By"),
-        rows,
-    )
+    return grid(("Try", "Outcome", "Request", "PSP's id", "Why", "Made", "By"), rows)
 
 
 def _events(history: RefundHistory) -> Html:
@@ -289,14 +270,14 @@ def _events(history: RefundHistory) -> Html:
                 td({}, event.kind.value),
                 td(
                     {"class": "num"},
-                    money_text(Money(event.amount_minor, event.currency)),
+                    amount_text(event.amount_minor, event.currency),
                 ),
                 td({}, event.failure or ""),
                 td({}, nato_minute(event.occurred_at)),
                 td({}, nato_minute(event.recorded_at)),
             )
         )
-    return _grid(
+    return grid(
         (
             "PSP's event id",
             "PSP's id",
@@ -326,19 +307,19 @@ def _settled(history: RefundHistory, settled: list[RefundLineRow]) -> list[Child
             tr(
                 {},
                 td({}, line.vendor_line_id),
-                td({}, line.type.value.replace("_", " ")),
+                td({}, plain_words(line.type.value)),
                 td({}, line.provider_refund_id),
                 td(
                     {"class": "num"},
-                    money_text(Money(line.gross_minor, line.currency)),
+                    amount_text(line.gross_minor, line.currency),
                 ),
-                td({"class": "num"}, money_text(Money(line.fee_minor, line.currency))),
+                td({"class": "num"}, amount_text(line.fee_minor, line.currency)),
                 td({}, nato_minute(line.settled_at)),
                 td({}, line.state.value),
             )
         )
     return [
-        _grid(
+        grid(
             ("PSP's line id", "What", "PSP's id", "Gross", "Fee", "Settled", "State"),
             rows,
         ),
@@ -364,13 +345,7 @@ def _again(history: RefundHistory) -> Html | None:
         p({}, advice),
         form(
             {"method": "post", "action": f"{_address(history.facts.id)}/again"},
-            input_(
-                {
-                    "type": "hidden",
-                    "name": "seen",
-                    "value": str(history.tries[-1].number),
-                }
-            ),
+            hidden("seen", str(history.tries[-1].number)),
             button({"type": "submit"}, "Try again"),
         ),
     )
@@ -383,7 +358,6 @@ def render_refund(
     return staff_page(
         name,
         PAGE,
-        (),
         p({}, a({"href": PAGE}, "All refunds")),
         h1({}, f"Refund {name}"),
         p({"role": "status"}, strong({}, note)) if note else None,
@@ -427,14 +401,12 @@ async def again(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, AgainForm)
+    if isinstance(sent, Response):
+        return sent
     refund_id = parse_refund_id(request.path_params["refund_id"])
     if refund_id is None:
         return Response("no such refund", status_code=404)
-    sent = await read_form(request, AgainForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -446,13 +418,11 @@ async def again(
         case TriedAgain(number=number):
             note = f"try {number} is on its way"
         case NotStuck(state=state):
-            note = f"not tried again: it is {_words(state)}"
+            note = f"not tried again: it is {plain_words(state.value)}"
         case TriedSince(number=number):
             note = (
                 f"not tried again: try {number} was made since, see what became of it"
             )
         case DisputeOpen():
             note = "not tried again: a dispute of the payment is open"
-    return RedirectResponse(
-        f"{_address(refund_id)}?{urlencode({'note': note})}", status_code=303
-    )
+    return back_to(_address(refund_id), note)

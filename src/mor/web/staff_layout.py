@@ -4,8 +4,8 @@
 without them."""
 
 from datetime import date
-from fractions import Fraction
 from pathlib import Path
+from urllib.parse import urlencode
 
 from conventions_core.dates import iso_day, nato_date
 from html_builder import (
@@ -13,6 +13,7 @@ from html_builder import (
     Html,
     a,
     body,
+    div,
     document,
     head,
     header,
@@ -24,10 +25,18 @@ from html_builder import (
     nav,
     script,
     span,
+    table,
+    tbody,
+    td,
+    th,
+    thead,
     title,
+    tr,
 )
+from starlette.responses import RedirectResponse, Response
 
 from mor.money.amount import Money, format_major
+from mor.money.currency import Currency
 
 
 STATIC_DIR = Path(__file__).resolve().parents[3] / "static"
@@ -64,7 +73,7 @@ def static_url(path: str) -> str:
 
 
 def staff_page(
-    heading: str, current: str, scripts: tuple[str, ...], *content: Child
+    heading: str, current: str, *content: Child, scripts: tuple[str, ...] = ()
 ) -> Html:
     """A complete page. `current` is the menu address of this page;
     `scripts` are paths under static/js/."""
@@ -132,15 +141,39 @@ def money_text(money: Money) -> str:
     return f"{sign}{','.join(groups)}{dot}{fraction} {money.currency.value}"
 
 
-def percent_text(rate: Fraction) -> str:
-    """As text with decimals where it ends, else as a fraction of one."""
-    percent = rate * 100
-    for decimals in range(5):
-        scaled = percent * 10**decimals
-        if scaled.denominator == 1:
-            whole, rest = divmod(scaled.numerator, 10**decimals)
-            return f"{whole}.{rest:0{decimals}d}%" if decimals else f"{whole}%"
-    return str(rate)
+def amount_text(amount_minor: int, currency: Currency) -> str:
+    return money_text(Money(amount_minor, currency))
+
+
+def plain_words(value: str) -> str:
+    """A value of a closed set as words: without its underscores."""
+    return value.replace("_", " ")
+
+
+def grid(headings: tuple[str | Html, ...], rows: list[Child]) -> Html:
+    """A table that scrolls sideways where it is wider than the page. A heading
+    given as a cell of its own (`th`, to right-align it) is used as it is."""
+    heads: list[Child] = []
+    for heading in headings:
+        match heading:
+            case str():
+                heads.append(th({}, heading))
+            case Html():
+                heads.append(heading)
+    return div(
+        {"class": "scroll"},
+        table({"class": "grid"}, thead({}, tr({}, heads)), tbody({}, rows)),
+    )
+
+
+def fact(name: str, value: Child) -> Html:
+    """A row of a table that names each value."""
+    return tr({}, th({}, name), td({}, value))
+
+
+def back_to(address: str, note: str) -> Response:
+    """The page a form was sent from, saying what came of it."""
+    return RedirectResponse(f"{address}?{urlencode({'note': note})}", status_code=303)
 
 
 def day_input(day: date, name: str = "on") -> Html:

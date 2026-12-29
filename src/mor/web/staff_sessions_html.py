@@ -19,11 +19,7 @@ from html_builder import (
     li,
     p,
     section,
-    table,
-    tbody,
     td,
-    th,
-    thead,
     tr,
     ul,
 )
@@ -32,14 +28,13 @@ from mor.checkout.quotes import MadeQuote, RefusedQuote, StoredQuote
 from mor.checkout.records import CheckoutSession
 from mor.checkout.sessions import SessionSummary
 from mor.ids import CountryCode
-from mor.money.amount import Money
 from mor.orders.store import Order
 from mor.payments.attempts import Attempt
 from mor.public_ids import order_public_id, quote_public_id, session_public_id
 from mor.quote.build import Part
 from mor.quote.groups import group_of
 from mor.web.api_estimates import collected_by
-from mor.web.staff_layout import money_text, staff_page
+from mor.web.staff_layout import amount_text, grid, money_text, staff_page
 
 
 SESSIONS_PAGE = "/staff/markets/sessions"
@@ -62,29 +57,12 @@ def render_sessions_page(rows: list[SessionSummary], now: datetime) -> Html:
         )
     listing: Child = p({"class": "muted"}, "No sessions yet.")
     if body:
-        listing = div(
-            {"class": "scroll"},
-            table(
-                {"class": "grid"},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Session"),
-                        th({}, "Merchant"),
-                        th({}, "State"),
-                        th({}, "Country"),
-                        th({}, "Waiting on"),
-                        th({}, "Created"),
-                    ),
-                ),
-                tbody({}, body),
-            ),
+        listing = grid(
+            ("Session", "Merchant", "State", "Country", "Waiting on", "Created"), body
         )
     return staff_page(
         "Sessions",
         SESSIONS_PAGE,
-        ("table_filter.js",),
         h1({}, "Checkout sessions"),
         p(
             {"class": "muted"},
@@ -123,30 +101,22 @@ def _made(quote: MadeQuote) -> Html:
             h4(
                 {},
                 f"{option.service_name} ({option.key}), total ",
-                money_text(Money(option.total_minor, currency)),
+                amount_text(option.total_minor, currency),
             )
         )
         options.append(
-            div(
-                {"class": "scroll"},
-                table(
-                    {"class": "grid"},
-                    thead(
-                        {},
-                        tr(
-                            {},
-                            th({}, "Group"),
-                            th({}, "Kind"),
-                            th({}, "Line"),
-                            th({}, "Amount"),
-                            th({}, "Rounding"),
-                            th({}, "Collected by"),
-                            th({}, "How"),
-                            th({}, "Source"),
-                        ),
-                    ),
-                    tbody({}, _parts_rows(quote.goods + option.parts)),
+            grid(
+                (
+                    "Group",
+                    "Kind",
+                    "Line",
+                    "Amount",
+                    "Rounding",
+                    "Collected by",
+                    "How",
+                    "Source",
                 ),
+                _parts_rows(quote.goods + option.parts),
             )
         )
     notes: list[Child] = []
@@ -190,25 +160,8 @@ def _attempts(attempts: list[Attempt], account_names: dict[str, str]) -> Html:
                 td({}, attempt.provider_payment_id or ""),
             )
         )
-    return div(
-        {"class": "scroll"},
-        table(
-            {"class": "grid"},
-            thead(
-                {},
-                tr(
-                    {},
-                    th({}, "Made"),
-                    th({}, "Method"),
-                    th({}, "Amount"),
-                    th({}, "State"),
-                    th({}, "Why"),
-                    th({}, "PSP account"),
-                    th({}, "PSP payment"),
-                ),
-            ),
-            tbody({}, rows),
-        ),
+    return grid(
+        ("Made", "Method", "Amount", "State", "Why", "PSP account", "PSP payment"), rows
     )
 
 
@@ -264,7 +217,6 @@ def render_session_page(
     return staff_page(
         f"Session {session_id}",
         SESSIONS_PAGE,
-        (),
         h1({}, f"Session {session_id}"),
         p(
             {},

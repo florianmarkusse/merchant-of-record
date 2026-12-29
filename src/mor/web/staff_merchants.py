@@ -15,7 +15,6 @@ import random
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Literal
-from urllib.parse import urlencode
 
 import msgspec
 from html_builder import (
@@ -27,22 +26,19 @@ from html_builder import (
     form,
     h1,
     h2,
+    hidden,
     input_,
     label,
     p,
     span,
     strong,
-    table,
-    tbody,
     td,
-    th,
-    thead,
     tr,
 )
 from msgspec import Meta
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.config import Settings
@@ -67,7 +63,7 @@ from mor.storefront.records import Storefront, StorefrontState
 from mor.storefront.slugs import MOST_LETTERS, parse_slug
 from mor.storefront.store import storefront_of
 from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import staff_page
+from mor.web.staff_layout import back_to, grid, staff_page
 
 
 PAGE = "/staff/merchants"
@@ -160,17 +156,13 @@ async def page(settings: Settings, open_connection: Connect) -> Response:
                     td({}, state),
                 )
             )
-    heads: list[Child] = []
-    for heading in ("Merchant", "Legal name", "Approval", "Address", "Storefront"):
-        heads.append(th({}, heading))
     listing: Child = p({"class": "muted"}, "There are no merchants yet.")
     if rows:
-        listing = div(
-            {"class": "scroll"},
-            table({"class": "grid"}, thead({}, tr({}, heads)), tbody({}, rows)),
+        listing = grid(
+            ("Merchant", "Legal name", "Approval", "Address", "Storefront"), rows
         )
     return HTMLResponse(
-        staff_page("Merchants", PAGE, (), h1({}, "Merchants"), listing).markup
+        staff_page("Merchants", PAGE, h1({}, "Merchants"), listing).markup
     )
 
 
@@ -196,7 +188,7 @@ def _field(name: str, words: str, value: str, longest: int, hint: str) -> Html:
 
 
 def _hidden(name: str, value: str) -> Html:
-    return input_({"type": "hidden", "name": name, "value": value})
+    return hidden(name, value)
 
 
 def _names_of(seen: MerchantSeen) -> Names:
@@ -341,7 +333,6 @@ def _render(
     return staff_page(
         seen.seller.display_name,
         PAGE,
-        (),
         p({}, a({"href": PAGE}, "All merchants")),
         h1({}, seen.seller.display_name),
         p({"role": "status"}, strong({}, note)) if note else None,
@@ -473,10 +464,7 @@ async def post_merchant(
         )
     match settled:
         case Settled():
-            query = urlencode({"note": note})
-            return RedirectResponse(
-                f"{merchant_address(merchant_id)}?{query}", status_code=303
-            )
+            return back_to(merchant_address(merchant_id), note)
         case NoSuchMerchant():
             return Response(NO_SUCH_MERCHANT, status_code=404)
         case ChangedSince():

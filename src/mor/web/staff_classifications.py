@@ -13,7 +13,6 @@ pages; until then the actor is this page, not a person.
 import random
 from dataclasses import dataclass
 from datetime import datetime
-from urllib.parse import urlencode
 
 import msgspec
 from conventions_core.dates import nato_minute
@@ -21,7 +20,6 @@ from html_builder import (
     Child,
     Html,
     button,
-    div,
     form,
     h1,
     h2,
@@ -32,16 +30,12 @@ from html_builder import (
     section,
     select,
     strong,
-    table,
-    tbody,
     td,
-    th,
-    thead,
     tr,
 )
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
@@ -55,8 +49,8 @@ from mor.merchants.classifications import (
 from mor.merchants.records import Merchant
 from mor.merchants.store import find_merchant, merchants
 from mor.public_ids import merchant_public_id, parse_merchant_id
-from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import staff_page
+from mor.web.forms import posted_form
+from mor.web.staff_layout import back_to, grid, staff_page
 
 
 PAGE = "/staff/classifications"
@@ -91,10 +85,6 @@ async def page(
     return HTMLResponse(render(in_force, note).markup)
 
 
-def _back(note: str) -> Response:
-    return RedirectResponse(f"{PAGE}?{urlencode({'note': note})}", status_code=303)
-
-
 async def set_code(
     request: Request,
     database_url: str,
@@ -102,20 +92,18 @@ async def set_code(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    sent = await read_form(request, ClassifyForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, ClassifyForm)
+    if isinstance(sent, Response):
+        return sent
     merchant_id = parse_merchant_id(sent.merchant)
     if merchant_id is None:
         return Response("bad form", status_code=400)
     sku = sent.sku.strip()
     if not sku or len(sku) > MAX_SKU:
-        return _back("not classified: give the SKU as the merchant sends it")
+        return back_to(PAGE, "not classified: give the SKU as the merchant sends it")
     hs_code = parse_our_code(sent.hs_code)
     if hs_code is None:
-        return _back("not classified: an HS code is 6 to 10 digits")
+        return back_to(PAGE, "not classified: an HS code is 6 to 10 digits")
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -123,7 +111,7 @@ async def set_code(
         if await find_merchant(conn, merchant_id) is None:
             return Response("no such merchant", status_code=404)
         await classify(conn, merchant_id, MerchantSku(sku), hs_code, PERSON, now, rng)
-    return _back(f"{sku} is now {hs_code}")
+    return back_to(PAGE, f"{sku} is now {hs_code}")
 
 
 def _form(sellers: list[Merchant]) -> Html:
@@ -177,23 +165,7 @@ def _table(classifications: dict[MerchantSku, SkuClassification]) -> Html:
                 td({}, classification.actor_id),
             )
         )
-    return div(
-        {"class": "scroll"},
-        table(
-            {"class": "grid"},
-            thead(
-                {},
-                tr(
-                    {},
-                    th({}, "SKU"),
-                    th({}, "HS code"),
-                    th({}, "Since"),
-                    th({}, "By"),
-                ),
-            ),
-            tbody({}, rows),
-        ),
-    )
+    return grid(("SKU", "HS code", "Since", "By"), rows)
 
 
 def render(in_force: list[SellerCodes], note: str | None) -> Html:
@@ -212,7 +184,6 @@ def render(in_force: list[SellerCodes], note: str | None) -> Html:
     return staff_page(
         "Classifications",
         PAGE,
-        ("table_filter.js",),
         h1({}, "Classifications"),
         p({"role": "status"}, strong({}, note)) if note else None,
         p(

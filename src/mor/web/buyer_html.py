@@ -32,6 +32,7 @@ from html_builder import (
     h2,
     head,
     header,
+    hidden,
     html,
     input_,
     label,
@@ -66,7 +67,6 @@ from mor.checkout.records import CheckoutSession, SessionState
 from mor.entity import ENTITY
 from mor.ids import PublicSessionId
 from mor.markets.records import Country
-from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payments.attempts import Attempt
 from mor.payments.transitions import AttemptState
@@ -75,7 +75,7 @@ from mor.quote.build import Part
 from mor.quote.groups import group_of
 from mor.quote.refusals import RefusalCode
 from mor.web.qr import qr_svg
-from mor.web.staff_layout import days_text, money_text, static_url
+from mor.web.staff_layout import amount_text, days_text, money_text, static_url
 
 
 # Wording needs legal input per country (design-merchant-surfaces §5): a
@@ -362,9 +362,7 @@ def _quote(view: BuyerView, quote: MadeQuote) -> Html:
                 {"aria-current": "true" if choice.key == chosen.key else None},
                 td({}, name),
                 td({}, _days(choice)),
-                td(
-                    {"class": "amount"}, money_text(Money(choice.total_minor, currency))
-                ),
+                td({"class": "amount"}, amount_text(choice.total_minor, currency)),
             )
         )
     items = _sum(quote.goods, ("goods", "fees"))
@@ -381,14 +379,14 @@ def _quote(view: BuyerView, quote: MadeQuote) -> Html:
             tr(
                 {},
                 th({}, line_name),
-                td({"class": "amount"}, money_text(Money(amount, currency))),
+                td({"class": "amount"}, amount_text(amount, currency)),
             )
         )
     breakdown.append(
         tr(
             {"class": "total"},
             th({}, "Total"),
-            td({"class": "amount"}, money_text(Money(chosen.total_minor, currency))),
+            td({"class": "amount"}, amount_text(chosen.total_minor, currency)),
         )
     )
     held = view.now < quote.valid_until
@@ -460,10 +458,8 @@ def _pay_form(view: BuyerView, chosen: StoredOption, currency: Currency) -> Html
         {"method": "post", "action": f"/c/{view.public_id}/pay", "class": "pay"},
         ended,
         fieldset({}, legend({}, "Pay with"), choices),
-        input_({"type": "hidden", "name": "option", "value": chosen.key}),
-        button(
-            {"type": "submit"}, "Pay ", money_text(Money(chosen.total_minor, currency))
-        ),
+        hidden("option", chosen.key),
+        button({"type": "submit"}, "Pay ", amount_text(chosen.total_minor, currency)),
     )
 
 

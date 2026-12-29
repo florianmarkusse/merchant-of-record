@@ -20,7 +20,6 @@ pages; until then the actor is this page, not a person.
 
 import random
 from datetime import datetime, timedelta
-from urllib.parse import urlencode
 
 from conventions_core.dates import nato_minute
 from html_builder import (
@@ -28,22 +27,17 @@ from html_builder import (
     Html,
     a,
     button,
-    div,
     form,
     h1,
     h2,
     p,
     strong,
-    table,
-    tbody,
     td,
-    th,
-    thead,
     tr,
 )
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.records import CarrierTrackingMode
@@ -73,7 +67,7 @@ from mor.shipments.store import (
     unmatched_labels,
 )
 from mor.web.forms import same_origin
-from mor.web.staff_layout import staff_page
+from mor.web.staff_layout import back_to, grid, staff_page
 
 
 PAGE = "/staff/shipments"
@@ -91,10 +85,6 @@ async def page(
         unmatched = await unmatched_labels(conn, SHOWN)
     note = request.query_params.get("note")
     return HTMLResponse(render(shipments, dates, unmatched, note).markup)
-
-
-def _back(note: str) -> Response:
-    return RedirectResponse(f"{PAGE}?{urlencode({'note': note})}", status_code=303)
 
 
 async def book(
@@ -118,9 +108,11 @@ async def book(
         retried = await book_again(conn, shipment_id, PERSON, now, rng)
         match retried:
             case BookingRetried():
-                return _back(f"{shipment_public_id(shipment_id)} is booked again")
+                return back_to(
+                    PAGE, f"{shipment_public_id(shipment_id)} is booked again"
+                )
             case NotRetryable(reason=reason):
-                return _back(f"not booked again: {_not_retryable(reason)}")
+                return back_to(PAGE, f"not booked again: {_not_retryable(reason)}")
 
 
 async def poll(
@@ -144,9 +136,11 @@ async def poll(
         polled = await poll_again(conn, shipment_id, PERSON, now, rng)
         match polled:
             case PolledAgain():
-                return _back(f"{shipment_public_id(shipment_id)} is polled again")
+                return back_to(
+                    PAGE, f"{shipment_public_id(shipment_id)} is polled again"
+                )
             case PollingNotStopped():
-                return _back("not polled again: its polling has not stopped")
+                return back_to(PAGE, "not polled again: its polling has not stopped")
 
 
 def _not_retryable(reason: NotRetryableReason) -> str:
@@ -260,30 +254,22 @@ def _table(shipments: list[ShipmentSummary]) -> Html:
                 td({}, _action(shipment)),
             )
         )
-    return div(
-        {"class": "scroll"},
-        table(
-            {"class": "grid"},
-            thead(
-                {},
-                tr(
-                    {},
-                    th({}, "Shipment"),
-                    th({}, "Order"),
-                    th({}, "Merchant"),
-                    th({}, "Service"),
-                    th({}, "Incoterm"),
-                    th({}, "Booking"),
-                    th({}, "Why"),
-                    th({}, "Tracking number"),
-                    th({}, "Tracking"),
-                    th({}, "Book requests"),
-                    th({}, "Changed"),
-                    th({}, ""),
-                ),
-            ),
-            tbody({}, rows),
+    return grid(
+        (
+            "Shipment",
+            "Order",
+            "Merchant",
+            "Service",
+            "Incoterm",
+            "Booking",
+            "Why",
+            "Tracking number",
+            "Tracking",
+            "Book requests",
+            "Changed",
+            "",
         ),
+        rows,
     )
 
 
@@ -338,23 +324,15 @@ def _dates(carriers: list[CarrierDates]) -> list[Child]:
             "A pushed event comes within minutes of its date. A shortest delay of"
             " whole hours means we read the carrier's dates too early.",
         ),
-        div(
-            {"class": "scroll"},
-            table(
-                {"class": "grid"},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Carrier"),
-                        th({}, "Events"),
-                        th({}, "Dated ahead"),
-                        th({}, "Furthest ahead"),
-                        th({}, f"Shortest delay, last {DELAY_DAYS} days"),
-                    ),
-                ),
-                tbody({}, rows),
+        grid(
+            (
+                "Carrier",
+                "Events",
+                "Dated ahead",
+                "Furthest ahead",
+                f"Shortest delay, last {DELAY_DAYS} days",
             ),
+            rows,
         ),
     ]
 
@@ -384,24 +362,16 @@ def _unmatched(labels: list[UnmatchedLabel]) -> list[Child]:
             " a label whose booking is not finished yet: its events are matched"
             " once it is. If it stays, ask the carrier whose it is.",
         ),
-        div(
-            {"class": "scroll"},
-            table(
-                {"class": "grid"},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Carrier"),
-                        th({}, "Tracking number"),
-                        th({}, "What it is"),
-                        th({}, "Events"),
-                        th({}, "First received"),
-                        th({}, "Last received"),
-                    ),
-                ),
-                tbody({}, rows),
+        grid(
+            (
+                "Carrier",
+                "Tracking number",
+                "What it is",
+                "Events",
+                "First received",
+                "Last received",
             ),
+            rows,
         ),
     ]
 
@@ -415,7 +385,6 @@ def render(
     return staff_page(
         "Shipments",
         PAGE,
-        ("table_filter.js",),
         h1({}, "Shipments"),
         p({"role": "status"}, strong({}, note)) if note else None,
         p(

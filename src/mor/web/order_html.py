@@ -47,7 +47,6 @@ from mor.checkout.quotes import StoredOption
 from mor.checkout.records import SoldLine
 from mor.entity import ENTITY
 from mor.ids import TrackingNumber
-from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.orders.records import ConfirmationState
 from mor.refunds.records import RefundState
@@ -61,7 +60,7 @@ from mor.shipments.records import (
     TrackingStatus,
 )
 from mor.web.order_return_html import ReturnsView, returns_section
-from mor.web.staff_layout import days_text, money_text, static_url
+from mor.web.staff_layout import amount_text, days_text, money_text, static_url
 
 
 REFRESH_SECONDS = 2
@@ -511,9 +510,7 @@ def render_order_page(view: OrderView) -> Html:
                     p(
                         {},
                         "Total paid: ",
-                        strong(
-                            {}, money_text(Money(option.total_minor, view.currency))
-                        ),
+                        strong({}, amount_text(option.total_minor, view.currency)),
                     ),
                 ),
                 _refunds(view),

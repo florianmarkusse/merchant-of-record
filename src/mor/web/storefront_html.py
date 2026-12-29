@@ -19,6 +19,7 @@ from html_builder import (
     h2,
     head,
     header,
+    hidden,
     html,
     img,
     input_,
@@ -400,9 +401,7 @@ def _line(place: Place, cart: ShownCart, item: CartItem) -> Html:
     offer = cart.offers.get(item.variant_id)
     name = "A product that is gone" if offer is None else line_name(offer)
     refused = cart.refused.get(item.variant_id)
-    variant = input_(
-        {"type": "hidden", "name": "variant", "value": str(item.variant_id)}
-    )
+    variant = hidden("variant", str(item.variant_id))
     action = {"method": "post", "action": _path(place, "/cart/lines")}
     return li(
         {},
@@ -421,7 +420,7 @@ def _line(place: Place, cart: ShownCart, item: CartItem) -> Html:
         form(
             action,
             variant,
-            input_({"type": "hidden", "name": "quantity", "value": "0"}),
+            hidden("quantity", "0"),
             button(
                 {
                     "type": "submit",

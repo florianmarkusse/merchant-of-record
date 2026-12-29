@@ -11,7 +11,6 @@ Mounted outside prod only until staff sign-in exists, as the other staff pages.
 """
 
 import random
-import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -22,7 +21,6 @@ from html_builder import (
     Html,
     a,
     button,
-    div,
     form,
     h1,
     input_,
@@ -30,11 +28,8 @@ from html_builder import (
     p,
     span,
     strong,
-    table,
-    tbody,
     td,
     th,
-    thead,
     tr,
 )
 from postgresql_kit.connection import Connect, transaction
@@ -68,22 +63,18 @@ from mor.carrier_invoices.review import (
 )
 from mor.db.connect import Connection, connect
 from mor.ids import CarrierInvoiceId, CarrierInvoiceLineId
-from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.public_ids import parse_shipment_id, shipment_public_id
 from mor.shipments.store import find_shipment, lock_shipment
-from mor.web.forms import read_form, same_origin
+from mor.web.forms import posted_form
 from mor.web.staff_carrier_forms import (
     INVOICES,
     PERSON,
-    back_to,
     case_address,
     cause_select,
-    cause_text,
-    group_text,
     invoice_address,
 )
-from mor.web.staff_layout import money_text, staff_page
+from mor.web.staff_layout import amount_text, back_to, grid, plain_words, staff_page
 
 
 LINES_SHOWN = 300
@@ -185,7 +176,7 @@ def _explained(view: InvoiceView, line: LineRow) -> Child:
             f" ({line.matched_by})",
         ]
     if line.taken_cause is not None:
-        why = cause_text(line.taken_cause)
+        why = plain_words(line.taken_cause.value)
         note = f": {line.taken_note}" if line.taken_note else ""
         return f"taken as ours, {why}{note} ({line.taken_by})"
     action = f"{invoice_address(view.bill.id)}/lines/{line.id}"
@@ -209,7 +200,7 @@ def _explained(view: InvoiceView, line: LineRow) -> Child:
 def _difference(group: GroupRow, currency: Currency) -> Child:
     if group.case_id is None or group.difference_minor is None:
         return ""
-    text = money_text(Money(group.difference_minor, currency))
+    text = amount_text(group.difference_minor, currency)
     match group.bearer:
         case None:
             state = "to decide"
@@ -227,10 +218,10 @@ def _held(group: GroupRow, currency: Currency) -> str:
         or group.cleared_minor is None
     ):
         return ""
-    held = money_text(Money(group.held_minor, group.held_currency))
+    held = amount_text(group.held_minor, group.held_currency)
     if group.held_currency == currency:
         return held
-    return f"{money_text(Money(group.cleared_minor, currency))} ({held})"
+    return f"{amount_text(group.cleared_minor, currency)} ({held})"
 
 
 def _undone(group: GroupRow) -> Child:
@@ -245,9 +236,9 @@ def _group_cells(group: GroupRow | None, currency: Currency) -> list[Child]:
     if group is None:
         return [td({}, "nothing"), td({}, ""), td({}, ""), td({}, "")]
     return [
-        td({}, group_text(group.charge_group)),
+        td({}, plain_words(group.charge_group.value)),
         td({"class": "num"}, _held(group, currency), _undone(group)),
-        td({"class": "num"}, money_text(Money(group.billed_minor, currency))),
+        td({"class": "num"}, amount_text(group.billed_minor, currency)),
         td({"class": "num"}, _difference(group, currency)),
     ]
 
@@ -278,13 +269,12 @@ def render(view: InvoiceView, note: str | None) -> Html:
     rows: list[Child] = []
     for line in view.lines:
         rows.extend(_line_rows(view, line))
-    billed = money_text(Money(bill.billed_minor, bill.currency))
-    unexplained = money_text(Money(bill.unexplained_minor, bill.currency))
+    billed = amount_text(bill.billed_minor, bill.currency)
+    unexplained = amount_text(bill.unexplained_minor, bill.currency)
     heading = f"Carrier invoice {bill.vendor_invoice_no}"
     return staff_page(
         heading,
         INVOICES,
-        (),
         p({}, a({"href": INVOICES}, "All carrier invoices")),
         h1({}, heading),
         p({"role": "status"}, strong({}, note)) if note else None,
@@ -306,27 +296,19 @@ def render(view: InvoiceView, note: str | None) -> Html:
         p({}, f"The first {LINES_SHOWN} lines, those not explained first.")
         if bill.lines > LINES_SHOWN
         else None,
-        div(
-            {"class": "scroll"},
-            table(
-                {"class": "grid"},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Line"),
-                        th({}, "What"),
-                        th({}, "Tracking number"),
-                        th({}, "Billed weight"),
-                        th({}, "Group"),
-                        th({"class": "num"}, "The buyer paid"),
-                        th({"class": "num"}, "Billed"),
-                        th({"class": "num"}, "Difference"),
-                        th({}, "For"),
-                    ),
-                ),
-                tbody({}, rows),
+        grid(
+            (
+                "Line",
+                "What",
+                "Tracking number",
+                "Billed weight",
+                "Group",
+                th({"class": "num"}, "The buyer paid"),
+                th({"class": "num"}, "Billed"),
+                th({"class": "num"}, "Difference"),
+                "For",
             ),
+            rows,
         ),
     )
 
@@ -334,9 +316,7 @@ def render(view: InvoiceView, note: str | None) -> Html:
 async def page(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    invoice_id = _invoice_id(request)
-    if invoice_id is None:
-        return Response("no such invoice", status_code=404)
+    invoice_id = CarrierInvoiceId(request.path_params["invoice_id"])
     async with await connect(database_url, open_connection=open_connection) as conn:
         view = await read_view(conn, invoice_id)
     if view is None:
@@ -345,30 +325,6 @@ async def page(
 
 
 # --- a line nothing explains --------------------------------------------------
-
-
-def _invoice_id(request: Request) -> CarrierInvoiceId | None:
-    try:
-        return CarrierInvoiceId(uuid.UUID(request.path_params["invoice_id"]))
-    except ValueError:
-        return None
-
-
-@dataclass(frozen=True)
-class _LineAddress:
-    invoice_id: CarrierInvoiceId
-    line_id: CarrierInvoiceLineId
-
-
-def _line_address(request: Request) -> _LineAddress | None:
-    invoice_id = _invoice_id(request)
-    if invoice_id is None:
-        return None
-    try:
-        line_id = CarrierInvoiceLineId(uuid.UUID(request.path_params["line_id"]))
-    except ValueError:
-        return None
-    return _LineAddress(invoice_id, line_id)
 
 
 def _not_linked(reason: NotLinkedReason) -> str:
@@ -411,15 +367,12 @@ async def link(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    at = _line_address(request)
-    if at is None:
-        return Response("no such line", status_code=404)
-    sent = await read_form(request, LinkForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
-    address = invoice_address(at.invoice_id)
+    sent = await posted_form(request, LinkForm)
+    if isinstance(sent, Response):
+        return sent
+    invoice_id = CarrierInvoiceId(request.path_params["invoice_id"])
+    line_id = CarrierInvoiceLineId(request.path_params["line_id"])
+    address = invoice_address(invoice_id)
     shipment_id = parse_shipment_id(sent.shipment.strip())
     if shipment_id is None:
         return back_to(address, "not linked: give a shipment as shp_…")
@@ -430,7 +383,7 @@ async def link(
         if await find_shipment(conn, shipment_id) is None:
             return back_to(address, "not linked: there is no such shipment")
         shipment = await lock_shipment(conn, shipment_id)
-        result = await link_line(conn, shipment, at.line_id, PERSON, now, rng)
+        result = await link_line(conn, shipment, line_id, PERSON, now, rng)
     match result:
         case LineLinked():
             return back_to(address, "linked")
@@ -445,22 +398,19 @@ async def take(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    at = _line_address(request)
-    if at is None:
-        return Response("no such line", status_code=404)
-    sent = await read_form(request, TakeForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, TakeForm)
+    if isinstance(sent, Response):
+        return sent
+    invoice_id = CarrierInvoiceId(request.path_params["invoice_id"])
+    line_id = CarrierInvoiceLineId(request.path_params["line_id"])
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
         result = await take_line(
-            conn, at.line_id, sent.cause, sent.note.strip(), PERSON, now, rng
+            conn, line_id, sent.cause, sent.note.strip(), PERSON, now, rng
         )
-    address = invoice_address(at.invoice_id)
+    address = invoice_address(invoice_id)
     match result:
         case LineTaken():
             return back_to(address, "taken as ours")

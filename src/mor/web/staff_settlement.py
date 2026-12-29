@@ -20,9 +20,7 @@ Mounted outside prod only until staff sign-in exists, as the other staff
 pages; until then the actor is this page, not a person.
 """
 
-import uuid
 from datetime import datetime, timedelta
-from urllib.parse import urlencode
 
 import msgspec
 from conventions_core.dates import nato_date, nato_minute
@@ -41,23 +39,17 @@ from html_builder import (
     section,
     span,
     strong,
-    table,
-    tbody,
     td,
-    th,
-    thead,
     tr,
 )
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 import mor.bank.matching
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
 from mor.ids import ActorId, PspAccountId, SettlementExceptionId, SettlementPayoutId
-from mor.money.amount import Money
-from mor.money.currency import Currency
 from mor.settlement.records import Reconciliation
 from mor.settlement.review import (
     AccountSummary,
@@ -77,21 +69,13 @@ from mor.settlement.review import (
     resolve_exception,
     unmatched_events_of,
 )
-from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import money_text, staff_page
+from mor.web.forms import posted_form
+from mor.web.staff_layout import amount_text, back_to, grid, staff_page
 
 
 PAGE = "/staff/settlement"
 PERSON = Actor(ActorKind.STAFF, ActorId("staff-settlement-page"))
 PAYOUTS_SHOWN = 50
-
-
-class ResolveForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    note: str
-
-
-def _money(amount_minor: int, currency: Currency) -> str:
-    return money_text(Money(amount_minor, currency))
 
 
 def _balances(summary: AccountSummary) -> Child:
@@ -102,8 +86,8 @@ def _balances(summary: AccountSummary) -> Child:
         parts.append(
             div(
                 {},
-                f"clearing {_money(balance.clearing_minor, balance.currency)}, "
-                f"in transit {_money(balance.in_transit_minor, balance.currency)}",
+                f"clearing {amount_text(balance.clearing_minor, balance.currency)}, "
+                f"in transit {amount_text(balance.in_transit_minor, balance.currency)}",
             )
         )
     return parts
@@ -125,29 +109,20 @@ def render_accounts(summaries: list[AccountSummary]) -> Html:
         )
     listing: Child = p({"class": "muted"}, "No PSP accounts yet.")
     if rows:
-        listing = div(
-            {"class": "scroll"},
-            table(
-                {"class": "grid"},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Account"),
-                        th({}, "Settles by"),
-                        th({}, "Last read"),
-                        th({}, "Balances"),
-                        th({}, "Open exceptions"),
-                        th({}, "Payouts not adding up"),
-                    ),
-                ),
-                tbody({}, rows),
+        listing = grid(
+            (
+                "Account",
+                "Settles by",
+                "Last read",
+                "Balances",
+                "Open exceptions",
+                "Payouts not adding up",
             ),
+            rows,
         )
     return staff_page(
         "Settlement",
         PAGE,
-        ("table_filter.js",),
         h1({}, "Settlement"),
         p(
             {"class": "muted"},
@@ -165,8 +140,21 @@ def _difference(payout: PayoutRow) -> str:
     else exactly (a PSP that counts finer than we do)."""
     difference = payout_difference(payout)
     if difference.denominator == 1:
-        return _money(difference.numerator, payout.currency)
+        return amount_text(difference.numerator, payout.currency)
     return f"{difference} {payout.currency} minor"
+
+
+def _note_form(action: str, words: str) -> Html:
+    return form(
+        {"method": "post", "action": action},
+        label(
+            {},
+            "What was found ",
+            input_({"type": "text", "name": "note", "required": True}),
+        ),
+        " ",
+        button({"type": "submit"}, words),
+    )
 
 
 def _in_bank(account_id: PspAccountId, payout: PayoutRow) -> Child:
@@ -177,8 +165,8 @@ def _in_bank(account_id: PspAccountId, payout: PayoutRow) -> Child:
     arrived = f"on {nato_date(payout.arrived_on)}"
     if payout.arrived_minor != payout.net_minor:
         arrived += (
-            f", {_money(payout.arrived_minor, payout.currency)}: off by"
-            f" {_money(payout.arrived_minor - payout.net_minor, payout.currency)}"
+            f", {amount_text(payout.arrived_minor, payout.currency)}: off by"
+            f" {amount_text(payout.arrived_minor - payout.net_minor, payout.currency)}"
         )
     if not payout_flagged(payout):
         return arrived
@@ -187,19 +175,7 @@ def _in_bank(account_id: PspAccountId, payout: PayoutRow) -> Child:
         return [arrived, div({}, f"{payout.note} ({payout.noted_by}, {when})")]
     return [
         strong({}, f"flagged: {arrived}"),
-        form(
-            {
-                "method": "post",
-                "action": f"{PAGE}/{account_id}/payouts/{payout.id}/note",
-            },
-            label(
-                {},
-                "What was found ",
-                input_({"type": "text", "name": "note", "required": True}),
-            ),
-            " ",
-            button({"type": "submit"}, "Note"),
-        ),
+        _note_form(f"{PAGE}/{account_id}/payouts/{payout.id}/note", "Note"),
     ]
 
 
@@ -224,7 +200,7 @@ def _payout_rows(
             tr(
                 {},
                 td({}, payout.vendor_payout_id),
-                td({"class": "num"}, _money(payout.net_minor, payout.currency)),
+                td({"class": "num"}, amount_text(payout.net_minor, payout.currency)),
                 td({}, nato_minute(payout.paid_out_at)),
                 td({"class": "num"}, f"{payout.booked_lines} of {payout.lines}"),
                 td({}, state),
@@ -232,25 +208,17 @@ def _payout_rows(
                 td({}, _in_bank(account_id, payout)),
             )
         )
-    return div(
-        {"class": "scroll"},
-        table(
-            {"class": "grid"},
-            thead(
-                {},
-                tr(
-                    {},
-                    th({}, "Payout"),
-                    th({}, "Net paid out"),
-                    th({}, "Paid out"),
-                    th({}, "Lines booked"),
-                    th({}, "Lines add up"),
-                    th({}, "Payout booked"),
-                    th({}, "In our bank"),
-                ),
-            ),
-            tbody({}, rows),
+    return grid(
+        (
+            "Payout",
+            "Net paid out",
+            "Paid out",
+            "Lines booked",
+            "Lines add up",
+            "Payout booked",
+            "In our bank",
         ),
+        rows,
     )
 
 
@@ -270,19 +238,7 @@ def _exception_rows(account_id: PspAccountId, found: list[ExceptionRow]) -> Html
     for row in found:
         outcome: Child
         if row.note is None:
-            outcome = form(
-                {
-                    "method": "post",
-                    "action": f"{PAGE}/{account_id}/exceptions/{row.id}",
-                },
-                label(
-                    {},
-                    "What was found ",
-                    input_({"type": "text", "name": "note", "required": True}),
-                ),
-                " ",
-                button({"type": "submit"}, "Resolve"),
-            )
+            outcome = _note_form(f"{PAGE}/{account_id}/exceptions/{row.id}", "Resolve")
         else:
             when = "" if row.resolved_at is None else nato_minute(row.resolved_at)
             outcome = span({}, f"{row.note} ({row.resolved_by}, {when})")
@@ -296,24 +252,7 @@ def _exception_rows(account_id: PspAccountId, found: list[ExceptionRow]) -> Html
                 td({}, outcome),
             )
         )
-    return div(
-        {"class": "scroll"},
-        table(
-            {"class": "grid"},
-            thead(
-                {},
-                tr(
-                    {},
-                    th({}, "Kind"),
-                    th({}, "PSP's id"),
-                    th({}, "Detail"),
-                    th({}, "Found"),
-                    th({}, "Resolved"),
-                ),
-            ),
-            tbody({}, rows),
-        ),
-    )
+    return grid(("Kind", "PSP's id", "Detail", "Found", "Resolved"), rows)
 
 
 def _unmatched_rows(unmatched: list[UnmatchedEvent]) -> Html:
@@ -329,22 +268,7 @@ def _unmatched_rows(unmatched: list[UnmatchedEvent]) -> Html:
                 td({}, nato_minute(event.recorded_at)),
             )
         )
-    return div(
-        {"class": "scroll"},
-        table(
-            {"class": "grid"},
-            thead(
-                {},
-                tr(
-                    {},
-                    th({}, "PSP's event id"),
-                    th({}, "Reference it named"),
-                    th({}, "Received"),
-                ),
-            ),
-            tbody({}, rows),
-        ),
-    )
+    return grid(("PSP's event id", "Reference it named", "Received"), rows)
 
 
 def render_account(
@@ -358,7 +282,6 @@ def render_account(
     return staff_page(
         summary.name,
         PAGE,
-        ("table_filter.js",),
         p({}, a({"href": PAGE}, "All accounts")),
         h1({}, f"Settlement: {summary.name}"),
         p({"role": "status"}, strong({}, note)) if note else None,
@@ -389,13 +312,6 @@ def render_account(
     )
 
 
-def _account_id(request: Request) -> PspAccountId | None:
-    try:
-        return PspAccountId(uuid.UUID(request.path_params["account_id"]))
-    except ValueError:
-        return None
-
-
 async def accounts_page(database_url: str, open_connection: Connect) -> Response:
     async with await connect(database_url, open_connection=open_connection) as conn:
         summaries = await account_summaries(conn)
@@ -405,9 +321,7 @@ async def accounts_page(database_url: str, open_connection: Connect) -> Response
 async def account_page(
     request: Request, database_url: str, open_connection: Connect, now: datetime
 ) -> Response:
-    account_id = _account_id(request)
-    if account_id is None:
-        return Response("no such account", status_code=404)
+    account_id = PspAccountId(request.path_params["account_id"])
     async with await connect(database_url, open_connection=open_connection) as conn:
         summary = await account_summary(conn, account_id)
         if summary is None:
@@ -424,20 +338,11 @@ async def account_page(
 async def resolve(
     request: Request, database_url: str, open_connection: Connect, now: datetime
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    account_id = _account_id(request)
-    try:
-        exception_id = SettlementExceptionId(
-            uuid.UUID(request.path_params["exception_id"])
-        )
-    except ValueError:
-        return Response("no such exception", status_code=404)
-    if account_id is None:
-        return Response("no such account", status_code=404)
-    sent = await read_form(request, ResolveForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, NoteForm)
+    if isinstance(sent, Response):
+        return sent
+    account_id = PspAccountId(request.path_params["account_id"])
+    exception_id = SettlementExceptionId(request.path_params["exception_id"])
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -454,8 +359,7 @@ async def resolve(
             note = "not resolved: write what was found"
         case NoSuchException():
             return Response("no such exception", status_code=404)
-    back = f"{PAGE}/{account_id}?{urlencode({'note': note})}"
-    return RedirectResponse(back, status_code=303)
+    return back_to(f"{PAGE}/{account_id}", note)
 
 
 class NoteForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -465,18 +369,11 @@ class NoteForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 async def note_on_payout(
     request: Request, database_url: str, open_connection: Connect, now: datetime
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    account_id = _account_id(request)
-    try:
-        payout_id = SettlementPayoutId(uuid.UUID(request.path_params["payout_id"]))
-    except ValueError:
-        return Response("no such payout", status_code=404)
-    if account_id is None:
-        return Response("no such account", status_code=404)
-    sent = await read_form(request, NoteForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, NoteForm)
+    if isinstance(sent, Response):
+        return sent
+    account_id = PspAccountId(request.path_params["account_id"])
+    payout_id = SettlementPayoutId(request.path_params["payout_id"])
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -493,5 +390,4 @@ async def note_on_payout(
             note = "not noted: write what was found"
         case mor.bank.matching.NothingToNote():
             return Response("no such payout", status_code=404)
-    back = f"{PAGE}/{account_id}?{urlencode({'note': note})}"
-    return RedirectResponse(back, status_code=303)
+    return back_to(f"{PAGE}/{account_id}", note)

@@ -24,7 +24,6 @@ import random
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Annotated
-from urllib.parse import urlencode
 
 import msgspec
 from conventions_core.dates import nato_minute
@@ -38,6 +37,7 @@ from html_builder import (
     h1,
     h2,
     h3,
+    hidden,
     input_,
     label,
     li,
@@ -49,15 +49,13 @@ from html_builder import (
     table,
     tbody,
     td,
-    th,
-    thead,
     tr,
     ul,
 )
 from msgspec import Meta
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.catalog.abroad import Abroad, abroad
@@ -103,6 +101,7 @@ from mor.ids import (
     ShopConnectionId,
     VariantId,
 )
+from mor.markets.changes import percent_text
 from mor.markets.store import market_in_force
 from mor.merchants.classifications import SkuClassification, parse_our_code
 from mor.merchants.store import merchants, read_merchant
@@ -120,8 +119,8 @@ from mor.shops.comparing import (
 )
 from mor.shops.records import CatalogRunState, ConnectionState
 from mor.web.abroad_html import country_names, render_abroad
-from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import money_text, percent_text, staff_page
+from mor.web.forms import posted_form
+from mor.web.staff_layout import back_to, fact, grid, money_text, staff_page
 
 
 PAGE = "/staff/products"
@@ -201,16 +200,6 @@ def _source_text(source: SuggestionSource) -> str:
             return "the merchant's own code"
 
 
-def _grid(headings: tuple[str, ...], rows: list[Child]) -> Html:
-    heads: list[Child] = []
-    for heading in headings:
-        heads.append(th({}, heading))
-    return div(
-        {"class": "scroll"},
-        table({"class": "grid"}, thead({}, tr({}, heads)), tbody({}, rows)),
-    )
-
-
 def _address(product_id: ProductId) -> str:
     return f"{PAGE}/{product_public_id(product_id)}"
 
@@ -237,11 +226,9 @@ async def compare_shop(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    sent = await read_form(request, CompareForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, CompareForm)
+    if isinstance(sent, Response):
+        return sent
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -256,7 +243,7 @@ async def compare_shop(
             note = "a comparison is under way already"
         case NotConnected():
             note = "not compared: the merchant has to open our app in its shop first"
-    return RedirectResponse(f"{PAGE}?{urlencode({'note': note})}", status_code=303)
+    return back_to(PAGE, note)
 
 
 def _suggested(suggestions: list[Suggestion]) -> str:
@@ -370,13 +357,7 @@ def _shops(catalog: SellerCatalog) -> Child:
         if shop.state == ConnectionState.CONNECTED:
             ask = form(
                 {"method": "post", "action": f"{PAGE}/compare"},
-                input_(
-                    {
-                        "type": "hidden",
-                        "name": "connection",
-                        "value": str(shop.connection_id),
-                    }
-                ),
+                hidden("connection", str(shop.connection_id)),
                 button({"type": "submit"}, f"Compare {shop.shop_domain}"),
             )
         rows.append(
@@ -389,7 +370,7 @@ def _shops(catalog: SellerCatalog) -> Child:
                 td({}, ask),
             )
         )
-    return _grid(("Shop", "State", "Its prices", "Last compared", "Compare now"), rows)
+    return grid(("Shop", "State", "Its prices", "Last compared", "Compare now"), rows)
 
 
 def render_list(catalogs: list[SellerCatalog], note: str | None) -> Html:
@@ -412,7 +393,7 @@ def render_list(catalogs: list[SellerCatalog], note: str | None) -> Html:
                 h2({}, f"{seller.display_name} ({merchant_public_id(seller.id)})"),
                 _shops(catalog),
                 _given_twice(catalog.given_twice),
-                _grid(
+                grid(
                     (
                         "Product",
                         "Type",
@@ -428,7 +409,6 @@ def render_list(catalogs: list[SellerCatalog], note: str | None) -> Html:
     return staff_page(
         "Products",
         PAGE,
-        (),
         h1({}, "Products"),
         p({"role": "status"}, strong({}, note)) if note else None,
         p(
@@ -475,12 +455,6 @@ async def product_page(
     return HTMLResponse(render_product(catalog, product, prices, names, note).markup)
 
 
-def _back(product_id: ProductId, note: str) -> Response:
-    return RedirectResponse(
-        f"{_address(product_id)}?{urlencode({'note': note})}", status_code=303
-    )
-
-
 async def set_code(
     request: Request,
     database_url: str,
@@ -488,17 +462,17 @@ async def set_code(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, ClassifyForm)
+    if isinstance(sent, Response):
+        return sent
     product_id = parse_product_id(request.path_params["product_id"])
     if product_id is None:
         return Response("no such product", status_code=404)
-    sent = await read_form(request, ClassifyForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     hs_code = parse_our_code(sent.hs_code)
     if hs_code is None:
-        return _back(product_id, "not classified: an HS code is 6 to 10 digits")
+        return back_to(
+            _address(product_id), "not classified: an HS code is 6 to 10 digits"
+        )
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -511,8 +485,8 @@ async def set_code(
         )
     match outcome:
         case ChangedSince():
-            return _back(
-                product_id,
+            return back_to(
+                _address(product_id),
                 "not classified: something here changed since you opened the page,"
                 " look again",
             )
@@ -523,20 +497,18 @@ async def set_code(
                 note += (
                     f"; not for {', '.join(left_out)}, which another product has too"
                 )
-            return _back(product_id, note)
+            return back_to(_address(product_id), note)
 
 
 async def set_category(
     request: Request, database_url: str, open_connection: Connect, now: datetime
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, CategoryForm)
+    if isinstance(sent, Response):
+        return sent
     product_id = parse_product_id(request.path_params["product_id"])
     if product_id is None:
         return Response("no such product", status_code=404)
-    sent = await read_form(request, CategoryForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -553,13 +525,15 @@ async def set_category(
             conn, product_id, chosen, int(sent.seen), PERSON, now
         )
     if refused is not None:
-        return _back(
-            product_id,
+        return back_to(
+            _address(product_id),
             "not set: the category was changed since you opened the page, look again",
         )
     if chosen is None:
-        return _back(product_id, "the category is now what the HS code gives")
-    return _back(product_id, f"the category is now {chosen}")
+        return back_to(
+            _address(product_id), "the category is now what the HS code gives"
+        )
+    return back_to(_address(product_id), f"the category is now {chosen}")
 
 
 async def ask_prices(
@@ -571,14 +545,12 @@ async def ask_prices(
     rng: random.Random,
 ) -> Response:
     """Ask for what one of the variant's estimates lacks; the worker makes the calls."""
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, AskForm)
+    if isinstance(sent, Response):
+        return sent
     product_id = parse_product_id(request.path_params["product_id"])
     if product_id is None:
         return Response("no such product", status_code=404)
-    sent = await read_form(request, AskForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn) as tx,
@@ -614,11 +586,7 @@ async def ask_prices(
             note = "not asked: today's limit of new lookups is reached"
         case Refusal(message=message):
             note = f"not asked: {message}"
-    return _back(product_id, note)
-
-
-def _fact(name: str, value: Child) -> Html:
-    return tr({}, th({}, name), td({}, value))
+    return back_to(_address(product_id), note)
 
 
 def _fact_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
@@ -632,13 +600,13 @@ def _fact_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
         images.append(" ")
     codes = ", ".join(evidence.merchant_hs_codes)
     return [
-        _fact("Merchant", catalog.seller.display_name),
-        _fact("Description", evidence.description),
-        _fact("Type", evidence.product_type or "not given"),
-        _fact("Material", evidence.material or "not given"),
-        _fact("Merchant's own code", codes or "none"),
-        _fact("Images", images if images else "none"),
-        _fact("In the shop", details.state.value),
+        fact("Merchant", catalog.seller.display_name),
+        fact("Description", evidence.description),
+        fact("Type", evidence.product_type or "not given"),
+        fact("Material", evidence.material or "not given"),
+        fact("Merchant's own code", codes or "none"),
+        fact("Images", images if images else "none"),
+        fact("In the shop", details.state.value),
     ]
 
 
@@ -684,13 +652,7 @@ def _form(
         proposed = codes.pop()
     return form(
         {"method": "post", "action": f"{_address(product.id)}/classify"},
-        input_(
-            {
-                "type": "hidden",
-                "name": "shown",
-                "value": shown_as(product, suggestions, code),
-            }
-        ),
+        hidden("shown", shown_as(product, suggestions, code)),
         label(
             {},
             "HS code ",
@@ -749,13 +711,7 @@ def _category_form(catalog: SellerCatalog, product: Product) -> Html:
         said,
         form(
             {"method": "post", "action": f"{_address(product.id)}/category"},
-            input_(
-                {
-                    "type": "hidden",
-                    "name": "seen",
-                    "value": "0" if choice is None else str(choice.number),
-                }
-            ),
+            hidden("seen", "0" if choice is None else str(choice.number)),
             label({}, "Category ", select({"name": "category"}, options)),
             " ",
             button({"type": "submit"}, "Set the category"),
@@ -777,7 +733,7 @@ def _boxes(boxes: tuple[Box, ...]) -> Html:
                 td({"class": "num"}, box.max_goods_g),
             )
         )
-    return _grid(("Box", "Outside (mm)", "Empty (g)", "Most goods (g)"), rows)
+    return grid(("Box", "Outside (mm)", "Empty (g)", "Most goods (g)"), rows)
 
 
 def _variant_rows(catalog: SellerCatalog, product: Product) -> list[Child]:
@@ -828,7 +784,6 @@ def render_product(
     return staff_page(
         title,
         PAGE,
-        (),
         h1({}, title),
         p({"role": "status"}, strong({}, note)) if note else None,
         div(
@@ -850,7 +805,7 @@ def render_product(
         section(
             {},
             h2({}, "Variants"),
-            _grid(
+            grid(
                 (
                     names or "Variant",
                     "SKU",

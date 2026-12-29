@@ -11,7 +11,7 @@ from html_builder import (
     div,
     form,
     h2,
-    input_,
+    hidden,
     li,
     p,
     section,
@@ -28,8 +28,12 @@ from mor.orders.records import ConfirmationState
 from mor.orders.review import OrderStanding, SoldUnits, StorefrontOrder
 from mor.public_ids import order_public_id
 from mor.shipments.records import BookingState, CancellationState, TrackingStatus
-from mor.web.shop_html import View, base_in, framed, grid
-from mor.web.staff_layout import money_text
+from mor.web.shop_html import (
+    View,
+    base_in,
+    framed,
+)
+from mor.web.staff_layout import grid, money_text
 
 
 MOST_ORDERS = 50
@@ -222,13 +226,7 @@ def _held_back(view: View) -> Html | None:
                                 "method": "post",
                                 "action": f"{base_in(view)}/orders/sell-again",
                             },
-                            input_(
-                                {
-                                    "type": "hidden",
-                                    "name": "variant",
-                                    "value": str(variant.id),
-                                }
-                            ),
+                            hidden("variant", str(variant.id)),
                             button(
                                 {
                                     "type": "submit",
@@ -270,10 +268,7 @@ def orders_page(
         rows.append(_order_row(view, order))
     listed: Child = p({"class": "muted"}, "There are no other orders yet.")
     if rows:
-        listed = grid(
-            ("Order", "You are paid", "How it stands"),
-            rows,
-        )
+        listed = grid(("Order", "You are paid", "How it stands"), rows)
     return framed(
         view,
         "Orders",

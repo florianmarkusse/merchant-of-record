@@ -15,7 +15,6 @@ then the actor is this page, not a person.
 import random
 from datetime import datetime
 from typing import Annotated, Literal
-from urllib.parse import urlencode
 
 import msgspec
 from conventions_core.dates import nato_minute
@@ -28,6 +27,7 @@ from html_builder import (
     form,
     h1,
     h2,
+    hidden,
     input_,
     label,
     p,
@@ -37,14 +37,12 @@ from html_builder import (
     table,
     tbody,
     td,
-    th,
-    thead,
     tr,
 )
 from msgspec import Meta
 from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.checkout.records import SoldLine
@@ -73,8 +71,15 @@ from mor.returns.requests import (
 )
 from mor.returns.review import ReturnSeen, one_return, recent_returns
 from mor.shipments.records import TrackingStatus
-from mor.web.forms import read_form, same_origin
-from mor.web.staff_layout import money_text, staff_page
+from mor.web.forms import posted_form
+from mor.web.staff_layout import (
+    back_to,
+    fact,
+    grid,
+    money_text,
+    plain_words,
+    staff_page,
+)
 
 
 PAGE = "/staff/returns"
@@ -101,9 +106,9 @@ def _where(seen: ReturnSeen) -> str:
     if seen.parcel is None:
         return "with the buyer, no label"
     if seen.parcel.tracking == TrackingStatus.NONE:
-        booking = seen.parcel.booking.value.replace("_", " ")
+        booking = plain_words(seen.parcel.booking.value)
         return f"with the buyer, booking: {booking}"
-    return seen.parcel.tracking.value.replace("_", " ")
+    return plain_words(seen.parcel.tracking.value)
 
 
 def _never_came(seen: ReturnSeen) -> bool:
@@ -149,7 +154,7 @@ def render_list(returns: list[ReturnSeen]) -> Html:
                 td({}, a({"href": _address(seen.id)}, return_public_id(seen.id))),
                 td({}, order_public_id(seen.order_id)),
                 td({}, seen.merchant_name),
-                td({}, seen.reason.value.replace("_", " ")),
+                td({}, plain_words(seen.reason.value)),
                 td({}, seen.state.value),
                 td({}, _why(seen)),
                 td({}, _where(seen)),
@@ -159,32 +164,23 @@ def render_list(returns: list[ReturnSeen]) -> Html:
         )
     listing: Child = p({"class": "muted"}, "No returns yet.")
     if rows:
-        listing = div(
-            {"class": "scroll"},
-            table(
-                {"class": "grid"},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Return"),
-                        th({}, "Order"),
-                        th({}, "Merchant"),
-                        th({}, "Reason"),
-                        th({}, "State"),
-                        th({}, "Why"),
-                        th({}, "The goods"),
-                        th({}, "Refund"),
-                        th({}, "Asked"),
-                    ),
-                ),
-                tbody({}, rows),
+        listing = grid(
+            (
+                "Return",
+                "Order",
+                "Merchant",
+                "Reason",
+                "State",
+                "Why",
+                "The goods",
+                "Refund",
+                "Asked",
             ),
+            rows,
         )
     return staff_page(
         "Returns",
         PAGE,
-        ("table_filter.js",),
         h1({}, "Returns"),
         p(
             {"class": "muted"},
@@ -197,10 +193,6 @@ def render_list(returns: list[ReturnSeen]) -> Html:
 
 
 # --- one return ----------------------------------------------------------------------
-
-
-def _fact(name: str, value: Child) -> Html:
-    return tr({}, th({}, name), td({}, value))
 
 
 def _facts(seen: ReturnSeen) -> Html:
@@ -219,28 +211,28 @@ def _facts(seen: ReturnSeen) -> Html:
     elif not seen.owed:
         refund = "none of its own: its units were refunded otherwise"
     rows: list[Child] = [
-        _fact("State", seen.state.value),
-        _fact("Order", f"{order_public_id(seen.order_id)}, return {seen.number}"),
-        _fact("Merchant", seen.merchant_name),
-        _fact("Reason", seen.reason.value.replace("_", " ")),
-        _fact("The buyer's words", seen.explanation or "none"),
-        _fact("Asked", f"{nato_minute(seen.requested_at)} by {seen.asked_by.value}"),
-        _fact("The goods", _where(seen)),
-        _fact("Parcel", parcel),
-        _fact("Refund", refund),
+        fact("State", seen.state.value),
+        fact("Order", f"{order_public_id(seen.order_id)}, return {seen.number}"),
+        fact("Merchant", seen.merchant_name),
+        fact("Reason", plain_words(seen.reason.value)),
+        fact("The buyer's words", seen.explanation or "none"),
+        fact("Asked", f"{nato_minute(seen.requested_at)} by {seen.asked_by.value}"),
+        fact("The goods", _where(seen)),
+        fact("Parcel", parcel),
+        fact("Refund", refund),
     ]
     if seen.answer_due_at is not None:
         rows.append(
-            _fact("The merchant's time to answer", nato_minute(seen.answer_due_at))
+            fact("The merchant's time to answer", nato_minute(seen.answer_due_at))
         )
     if seen.decided_at is not None:
         rows.append(
-            _fact("Decided", f"{nato_minute(seen.decided_at)} by {seen.decided_by}")
+            fact("Decided", f"{nato_minute(seen.decided_at)} by {seen.decided_by}")
         )
     if seen.rejected_because is not None:
-        rows.append(_fact("Rejected because", seen.rejected_because))
+        rows.append(fact("Rejected because", seen.rejected_because))
     if seen.closes_at is not None:
-        rows.append(_fact("Last moment to send it", nato_minute(seen.closes_at)))
+        rows.append(fact("Last moment to send it", nato_minute(seen.closes_at)))
     return div({"class": "scroll"}, table({"class": "grid"}, tbody({}, rows)))
 
 
@@ -254,20 +246,13 @@ def _units(seen: ReturnSeen, sold: tuple[SoldLine, ...]) -> Html:
                 td({"class": "num"}, str(units.quantity)),
             )
         )
-    return div(
-        {"class": "scroll"},
-        table(
-            {"class": "grid"},
-            thead({}, tr({}, th({}, "What"), th({}, "Units"))),
-            tbody({}, rows),
-        ),
-    )
+    return grid(("What", "Units"), rows)
 
 
 def _step(seen: ReturnSeen, step: str, text: str, *fields: Child) -> Html:
     return form(
         {"class": "order", "method": "post", "action": _address(seen.id)},
-        input_({"type": "hidden", "name": "step", "value": step}),
+        hidden("step", step),
         fields,
         p({}, button({"type": "submit"}, text)),
     )
@@ -371,7 +356,6 @@ def render_return(
     return staff_page(
         name,
         PAGE,
-        (),
         p({}, a({"href": PAGE}, "All returns")),
         h1({}, f"Return {name}"),
         p({"role": "status"}, strong({}, note)) if note else None,
@@ -486,14 +470,12 @@ async def decide(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
+    sent = await posted_form(request, DecisionForm)
+    if isinstance(sent, Response):
+        return sent
     return_id = parse_return_id(request.path_params["return_id"])
     if return_id is None:
         return Response("no such return", status_code=404)
-    sent = await read_form(request, DecisionForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
     async with (
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
@@ -501,6 +483,4 @@ async def decide(
         if await one_return(conn, return_id, now) is None:
             return Response("no such return", status_code=404)
         note = await _decide(conn, return_id, sent, now, rng)
-    return RedirectResponse(
-        f"{_address(return_id)}?{urlencode({'note': note})}", status_code=303
-    )
+    return back_to(_address(return_id), note)

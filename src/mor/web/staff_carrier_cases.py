@@ -28,6 +28,7 @@ from html_builder import (
     form,
     h1,
     h2,
+    hidden,
     input_,
     label,
     option,
@@ -36,11 +37,8 @@ from html_builder import (
     select,
     span,
     strong,
-    table,
-    tbody,
     td,
     th,
-    thead,
     tr,
 )
 from postgresql_kit.connection import Connect, transaction
@@ -79,20 +77,24 @@ from mor.ids import CarrierInvoiceId, ShipmentId, VarianceCaseId
 from mor.money.amount import InvalidAmount, Money, parse_major
 from mor.public_ids import shipment_public_id
 from mor.shipments.store import lock_shipment, read_shipment
-from mor.web.forms import read_form, same_origin
+from mor.web.forms import posted_form, whole_number
 from mor.web.staff_carrier_forms import (
     CASES,
     INVOICES,
     PERSON,
     UNBILLED,
-    back_to,
     case_address,
     cause_select,
-    cause_text,
-    group_text,
     invoice_address,
 )
-from mor.web.staff_layout import money_text, staff_page
+from mor.web.staff_layout import (
+    amount_text,
+    back_to,
+    grid,
+    money_text,
+    plain_words,
+    staff_page,
+)
 
 
 SHOWN = 100
@@ -138,12 +140,12 @@ def _case_table(cases: list[CaseRow]) -> Html:
         return p({"class": "muted"}, "Every difference is decided.")
     rows: list[Child] = []
     for case in cases:
-        difference = money_text(Money(case.difference_minor, case.currency))
+        difference = amount_text(case.difference_minor, case.currency)
         rows.append(
             tr(
                 {},
                 td({"class": "num"}, a({"href": case_address(case.id)}, difference)),
-                td({}, group_text(case.charge_group)),
+                td({}, plain_words(case.charge_group.value)),
                 td({}, case.merchant_name),
                 td({}, _shipment_link(case.shipment_id)),
                 td({}, _weights(case)),
@@ -158,25 +160,17 @@ def _case_table(cases: list[CaseRow]) -> Html:
                 td({}, nato_minute(case.opened_at)),
             )
         )
-    return div(
-        {"class": "scroll"},
-        table(
-            {"class": "grid"},
-            thead(
-                {},
-                tr(
-                    {},
-                    th({"class": "num"}, "Difference"),
-                    th({}, "Group"),
-                    th({}, "Merchant"),
-                    th({}, "Shipment"),
-                    th({}, "Billed weight"),
-                    th({}, "Invoice"),
-                    th({}, "Opened"),
-                ),
-            ),
-            tbody({}, rows),
+    return grid(
+        (
+            th({"class": "num"}, "Difference"),
+            "Group",
+            "Merchant",
+            "Shipment",
+            "Billed weight",
+            "Invoice",
+            "Opened",
         ),
+        rows,
     )
 
 
@@ -191,7 +185,7 @@ def _small_form(groups: list[OpenGroup]) -> Html:
             option(
                 {"value": _group_value(group.invoice_id, group.charge_group)},
                 f"{group.carrier} {group.vendor_invoice_no} ({group.currency}),"
-                f" {group_text(group.charge_group)}: {group.cases} open",
+                f" {plain_words(group.charge_group.value)}: {group.cases} open",
             )
         )
     return form(
@@ -249,7 +243,6 @@ def render_cases(
     return staff_page(
         "Carrier differences",
         INVOICES,
-        (),
         p({}, a({"href": INVOICES}, "All carrier invoices")),
         h1({}, "Differences to decide"),
         p({"role": "status"}, strong({}, note)) if note else None,
@@ -277,11 +270,9 @@ async def cases_page(
 async def take_small(
     request: Request, database_url: str, open_connection: Connect, now: datetime
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    sent = await read_form(request, SmallForm)
-    if sent is None:
-        return Response("bad form", status_code=400)
+    sent = await posted_form(request, SmallForm)
+    if isinstance(sent, Response):
+        return sent
     invoice_text, _, group_name = sent.of.partition(":")
     try:
         invoice_id = CarrierInvoiceId(uuid.UUID(invoice_text))
@@ -341,7 +332,7 @@ def _not_decided(reason: NotDecidedReason) -> str:
 
 
 def _merchant_part(amount: Money) -> str:
-    size = money_text(Money(abs(amount.amount_minor), amount.currency))
+    size = amount_text(abs(amount.amount_minor), amount.currency)
     return f"charged {size}" if amount.amount_minor > 0 else f"given back {size}"
 
 
@@ -392,37 +383,22 @@ def _decision_table(decisions: list[DecisionRow]) -> Html:
                 {},
                 td({}, f"{decision.number}{', in force' if place == 0 else ''}"),
                 td({}, decision.bearer.value),
-                td({}, cause_text(decision.cause)),
+                td({}, plain_words(decision.cause.value)),
                 td({}, amount),
                 td({}, decision.note),
                 td({}, f"{nato_minute(decision.decided_at)}, {decision.actor_id}"),
             )
         )
-    return div(
-        {"class": "scroll"},
-        table(
-            {"class": "grid"},
-            thead(
-                {},
-                tr(
-                    {},
-                    th({}, "Decision"),
-                    th({}, "Who bears it"),
-                    th({}, "Cause"),
-                    th({}, "The merchant is"),
-                    th({}, "Note"),
-                    th({}, "Decided"),
-                ),
-            ),
-            tbody({}, rows),
-        ),
+    return grid(
+        ("Decision", "Who bears it", "Cause", "The merchant is", "Note", "Decided"),
+        rows,
     )
 
 
 def _decision_form(case: CaseRow, number: int) -> Html:
     return form(
         {"class": "order", "method": "post", "action": case_address(case.id)},
-        input_({"type": "hidden", "name": "number", "value": str(number)}),
+        hidden("number", str(number)),
         div(
             {"class": "fields"},
             label(
@@ -456,18 +432,17 @@ def render_case(
     share: MerchantShare,
     note: str | None,
 ) -> Html:
-    difference = money_text(Money(case.difference_minor, case.currency))
+    difference = amount_text(case.difference_minor, case.currency)
     number = decisions[0].number + 1 if decisions else 1
     return staff_page(
         "Carrier difference",
         INVOICES,
-        (),
         p({}, a({"href": CASES}, "All differences to decide")),
         h1({}, f"Difference of {difference}"),
         p({"role": "status"}, strong({}, note)) if note else None,
         p(
             {},
-            f"{group_text(case.charge_group).capitalize()} on ",
+            f"{plain_words(case.charge_group.value).capitalize()} on ",
             a(
                 {"href": invoice_address(case.invoice_id)},
                 f"{case.carrier} invoice {case.vendor_invoice_no}",
@@ -492,19 +467,10 @@ def render_case(
     )
 
 
-def _case_id(request: Request) -> VarianceCaseId | None:
-    try:
-        return VarianceCaseId(uuid.UUID(request.path_params["case_id"]))
-    except ValueError:
-        return None
-
-
 async def case_page(
     request: Request, database_url: str, open_connection: Connect
 ) -> Response:
-    case_id = _case_id(request)
-    if case_id is None:
-        return Response("no such difference", status_code=404)
+    case_id = VarianceCaseId(request.path_params["case_id"])
     async with await connect(database_url, open_connection=open_connection) as conn:
         case = await read_case(conn, case_id)
         if case is None:
@@ -528,14 +494,13 @@ async def decide_case(
     now: datetime,
     rng: random.Random,
 ) -> Response:
-    if not same_origin(request):
-        return Response("cross-site POST refused", status_code=403)
-    case_id = _case_id(request)
-    if case_id is None:
-        return Response("no such difference", status_code=404)
-    sent = await read_form(request, DecisionForm)
+    sent = await posted_form(request, DecisionForm)
+    if isinstance(sent, Response):
+        return sent
+    case_id = VarianceCaseId(request.path_params["case_id"])
     # No more digits than the column holds.
-    if sent is None or len(sent.number) > 9 or not sent.number.isdecimal():
+    number = whole_number(sent.number, 9)
+    if number is None:
         return Response("bad form", status_code=400)
     verdict = Verdict(sent.bearer, sent.cause, sent.note.strip())
     async with (
@@ -547,7 +512,7 @@ async def decide_case(
             return Response("no such difference", status_code=404)
         shipment = await lock_shipment(conn, case.shipment_id)
         result = await decide(
-            conn, shipment, case_id, int(sent.number), verdict, PERSON, now, rng
+            conn, shipment, case_id, number, verdict, PERSON, now, rng
         )
     address = case_address(case_id)
     match result:
@@ -573,35 +538,26 @@ def render_unbilled(held: list[HeldRow], days: int) -> Html:
                 td({}, _shipment_link(row.shipment_id)),
                 td({}, row.merchant_name),
                 td({}, row.carrier),
-                td({}, group_text(row.charge_group)),
-                td({"class": "num"}, money_text(Money(row.held_minor, row.currency))),
+                td({}, plain_words(row.charge_group.value)),
+                td({"class": "num"}, amount_text(row.held_minor, row.currency)),
             )
         )
     listing: Child = p({"class": "muted"}, "None.")
     if rows:
-        listing = div(
-            {"class": "scroll"},
-            table(
-                {"class": "grid"},
-                thead(
-                    {},
-                    tr(
-                        {},
-                        th({}, "Delivered"),
-                        th({}, "Shipment"),
-                        th({}, "Merchant"),
-                        th({}, "Carrier"),
-                        th({}, "Group"),
-                        th({"class": "num"}, "The buyer paid"),
-                    ),
-                ),
-                tbody({}, rows),
+        listing = grid(
+            (
+                "Delivered",
+                "Shipment",
+                "Merchant",
+                "Carrier",
+                "Group",
+                th({"class": "num"}, "The buyer paid"),
             ),
+            rows,
         )
     return staff_page(
         "Held and never billed",
         INVOICES,
-        (),
         p({}, a({"href": INVOICES}, "All carrier invoices")),
         h1({}, "Held and never billed"),
         p(
@@ -636,9 +592,10 @@ async def unbilled_page(
     request: Request, database_url: str, open_connection: Connect, now: datetime
 ) -> Response:
     asked = request.query_params.get("days", str(UNBILLED_AFTER_DAYS))
-    if not (asked.isascii() and asked.isdecimal() and len(asked) <= 4):
+    typed = whole_number(asked, 4)
+    if typed is None:
         return Response("bad number of days", status_code=400)
-    days = min(int(asked), MAX_DAYS)
+    days = min(typed, MAX_DAYS)
     async with await connect(database_url, open_connection=open_connection) as conn:
         held = await held_unbilled(conn, now - timedelta(days=days), SHOWN)
     return HTMLResponse(render_unbilled(held, days).markup)
