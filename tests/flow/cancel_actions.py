@@ -98,7 +98,6 @@ async def ask(
         assert not isinstance(asked, IsAReturn), shipment_id
         if isinstance(asked, OnItsWay):
             shipment = await read_shipment(conn, shipment_id)
-            assert shipment is not None
             assert shipment.booking_state == BookingState.LABELLED, shipment
             assert shipment.tracking_status != TrackingStatus.NONE, shipment
     return asked
@@ -116,7 +115,6 @@ async def refund_before(
     an order's last unit, so only after both is any released by the cancelling."""
     async with transaction(conn):
         order = await lock_order(conn, order_id)
-        assert order is not None
         await request_refund(
             conn, order, reason, [RefundUnits(0, units)], ACTOR, now, rng
         )

@@ -49,7 +49,7 @@ from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId, MerchantId, StorefrontSlug
 from mor.merchants.records import KybState, Merchant
-from mor.merchants.store import merchants, read_merchant
+from mor.merchants.store import find_merchant, merchants
 from mor.orders.review import ConfirmationCounts, confirmation_counts
 from mor.public_ids import merchant_public_id, parse_merchant_id
 from mor.shops.comparing import ComparedShop, compared_shops
@@ -354,7 +354,7 @@ def _render(
 
 
 async def _seen(conn: Connection, merchant_id: MerchantId) -> MerchantSeen | None:
-    seller = await read_merchant(conn, merchant_id)
+    seller = await find_merchant(conn, merchant_id)
     if seller is None:
         return None
     return MerchantSeen(

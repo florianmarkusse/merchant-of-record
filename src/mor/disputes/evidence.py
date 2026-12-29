@@ -103,7 +103,6 @@ async def draft_evidence(conn: Connection, dispute: Dispute) -> DisputeEvidence:
     )
     assert address_id is not None, order_id  # the column is never null
     address = await read_address(conn, CheckoutAddressId(address_id))
-    assert address is not None, order_id  # its foreign key
     shipment = await order_shipment(conn, order_id)
     reached: list[ReachedMilestone] = []
     if shipment is not None:

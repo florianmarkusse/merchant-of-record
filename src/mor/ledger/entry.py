@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from mor.audit import Actor
 from mor.ids import JournalEntryId, JournalKey, MerchantPayoutRunId, OrderId, new_uuid7
 from mor.ledger.account import Account, MerchantPayable
-from mor.money.amount import Money
+from mor.money.amount import Money, negated
 from mor.money.currency import Currency
 
 
@@ -29,8 +29,8 @@ class NothingNamed(Exception):
 
 @dataclass(frozen=True)
 class Line:
-    """Debit positive, credit negative. Built with `debit` and `credit`, so
-    the sign is never written by hand."""
+    """Debit positive, credit negative. Built with `debit` and `credit`, or with
+    `post` from an amount that already has its sign."""
 
     account: Account
     amount: Money
@@ -58,7 +58,14 @@ def debit(account: Account, amount: Money) -> Line:
 def credit(account: Account, amount: Money) -> Line:
     if amount.amount_minor <= 0:
         raise UnbalancedEntry(f"credit of {amount} must be positive")
-    return Line(account, Money(-amount.amount_minor, amount.currency))
+    return Line(account, negated(amount))
+
+
+def post(lines: list[Line], account: Account, amount: Money) -> None:
+    """Add a line for a signed amount: a debit above zero, a credit below it, and none
+    for zero."""
+    if amount.amount_minor != 0:
+        lines.append(Line(account, amount))
 
 
 def _require_utc(name: str, moment: datetime) -> None:

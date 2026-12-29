@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import NewType
 
+from postgresql_kit.rows import one_row
 from psycopg.rows import class_row
 
 from mor.db.connect import Connection
@@ -86,7 +87,7 @@ async def read_order(
         return await cur.fetchone()
 
 
-async def lock_order(conn: Connection, order_id: OrderId) -> LockedOrder | None:
+async def lock_order(conn: Connection, order_id: OrderId) -> LockedOrder:
     """The order under its row lock, for a step that adds to it.
 
     `FOR NO KEY UPDATE`: a step that holds only a shipment may have its foreign keys
@@ -94,13 +95,13 @@ async def lock_order(conn: Connection, order_id: OrderId) -> LockedOrder | None:
     wait here while a step with the order waits for the shipment. An order is never
     deleted nor its id changed, and what names one (a shipment, a return, a refund, an
     invoice) is inserted under this lock."""
-    async with conn.cursor(row_factory=class_row(Order)) as cur:
-        await cur.execute(
-            f"""
-            SELECT {_ORDER_COLUMNS}
-            FROM order_ WHERE id = %(order_id)s FOR NO KEY UPDATE
-            """,
-            {"order_id": order_id},
-        )
-        found = await cur.fetchone()
-    return None if found is None else LockedOrder(found)
+    found = await one_row(
+        conn,
+        f"""
+        SELECT {_ORDER_COLUMNS}
+        FROM order_ WHERE id = %(order_id)s FOR NO KEY UPDATE
+        """,
+        {"order_id": order_id},
+        Order,
+    )
+    return LockedOrder(found)

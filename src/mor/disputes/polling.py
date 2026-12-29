@@ -62,12 +62,6 @@ class PollCall:
     provider_dispute_id: PspDisputeId
 
 
-async def _account(conn: Connection, account_id: PspAccountId) -> PspAccount:
-    account = await read_psp_account(conn, account_id)
-    assert account is not None, f"no psp account {account_id}"
-    return account
-
-
 # --- the list -----------------------------------------------------------------------
 
 
@@ -81,7 +75,7 @@ async def start_dispute_listing(
     """A polled account's first look, now; each look schedules the next. The cursor's
     insert is the guard, as in `mor.settlement.fetch`. False: it looks already, or the
     PSP tells us by itself. Never commits."""
-    account = await _account(conn, account_id)
+    account = await read_psp_account(conn, account_id)
     match account.status_mode:
         case StatusMode.PUSH_FAT | StatusMode.PUSH_THIN:
             return False
@@ -121,7 +115,7 @@ async def _lock_cursor(conn: Connection, account_id: PspAccountId) -> _Cursor:
 async def prepare_list(
     conn: Connection, account_id: PspAccountId, now: datetime, rng: random.Random
 ) -> NoCall | ListCall:
-    account = await _account(conn, account_id)
+    account = await read_psp_account(conn, account_id)
     cursor = await _lock_cursor(conn, account_id)
     return ListCall(account, cursor.last_listed)
 
@@ -193,7 +187,9 @@ async def prepare_poll(
                 return NoCall(Stale())
         case DisputeEventsWantedV1():
             pass
-    return PollCall(await _account(conn, due.psp_account_id), due.provider_dispute_id)
+    return PollCall(
+        await read_psp_account(conn, due.psp_account_id), due.provider_dispute_id
+    )
 
 
 async def fetch_page(

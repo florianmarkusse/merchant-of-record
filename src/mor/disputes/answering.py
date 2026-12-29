@@ -26,7 +26,7 @@ from mor.disputes.records import DisputeAnswerOutcome
 from mor.disputes.store import LockedDispute, lock_dispute, read_dispute
 from mor.ids import ActorId, DisputeAnswerId, DisputeId, PspDisputeId
 from mor.messaging.facts import DisputeAnswerDecidedV1, DisputeEventsWantedV1
-from mor.messaging.guard import DuplicateGuard, VendorRequestState
+from mor.messaging.guard import VendorRequestState, may_send
 from mor.messaging.store import append_fact
 from mor.psp import registry
 from mor.psp.accounts import read_psp_account
@@ -49,7 +49,7 @@ LOST = "the PSP's reply was lost: look there whether it arrived"
 class AnswerCall:
     account: PspAccount
     provider_dispute_id: PspDisputeId
-    answer: DisputeAnswer
+    answer: DisputeAnswer  # as it was before this call marked it sent
 
 
 async def _lock(conn: Connection, dispute_id: DisputeId) -> LockedDispute:
@@ -76,11 +76,12 @@ async def _mark_sent(conn: Connection, answer_id: DisputeAnswerId) -> None:
     )
 
 
-async def _unsend(conn: Connection, answer_id: DisputeAnswerId) -> None:
-    """The call did nothing: the retry sends it with the same key."""
+async def _unsend(conn: Connection, answer: DisputeAnswer) -> None:
+    """The call did nothing, so the answer stands as read before it, and the retry
+    sends it with the same key. One sent earlier without a reply may have arrived."""
     await conn.execute(
-        "UPDATE dispute_answer SET state = %(not_sent)s WHERE id = %(id)s",
-        {"not_sent": VendorRequestState.NOT_SENT, "id": answer_id},
+        "UPDATE dispute_answer SET state = %(before)s WHERE id = %(id)s",
+        {"before": answer.state, "id": answer.id},
     )
 
 
@@ -131,33 +132,20 @@ async def prepare_answer(
     if answer.outcome != DisputeAnswerOutcome.ON_ITS_WAY:
         return NoCall(Stale())
     account = await read_psp_account(conn, dispute.psp_account_id)
-    assert account is not None, dispute.id
-    match answer.state:
-        case VendorRequestState.NOT_SENT:
-            pass
-        case VendorRequestState.SENT:
-            match account.evidence_guard:
-                case DuplicateGuard.VENDOR_CONSTRAINT:
-                    pass
-                case DuplicateGuard.NONE:
-                    # We stopped between the call and its reply.
-                    await _end(
-                        conn,
-                        dispute,
-                        answer,
-                        VendorRequestState.SENT,
-                        DisputeAnswerOutcome.NEEDS_PERSON,
-                        None,
-                        LOST,
-                        now,
-                        rng,
-                    )
-                    return NoCall(Applied())
-                case DuplicateGuard.COMPENSABLE:
-                    raise AssertionError("no answer to a dispute can be undone")
-        case VendorRequestState.SUCCEEDED | VendorRequestState.REFUSED:
-            # A reply gives the answer its outcome in the same transaction.
-            raise AssertionError(f"answer {answer.id} on its way, {answer.state}")
+    if not may_send(answer.state, account.evidence_guard):
+        # We stopped between the call and its reply.
+        await _end(
+            conn,
+            dispute,
+            answer,
+            VendorRequestState.SENT,
+            DisputeAnswerOutcome.NEEDS_PERSON,
+            None,
+            LOST,
+            now,
+            rng,
+        )
+        return NoCall(Applied())
     await _mark_sent(conn, answer.id)
     return AnswerCall(account, dispute.provider_dispute_id, answer)
 
@@ -226,16 +214,14 @@ async def complete_answer(
             outcome = DisputeAnswerOutcome.REFUSED
             detail = reason.value
         case Unavailable(detail=why):
-            await _unsend(conn, answer.id)
+            await _unsend(conn, answer)
             return RetryLater(f"dispute answer unavailable: {why}")
         case OutcomeUnknown(detail=why):
-            match call.account.evidence_guard:
-                case DuplicateGuard.VENDOR_CONSTRAINT:
-                    return RetryLater(f"dispute answer outcome unknown: {why}")
-                case DuplicateGuard.NONE | DuplicateGuard.COMPENSABLE:
-                    state = VendorRequestState.SENT
-                    outcome = DisputeAnswerOutcome.NEEDS_PERSON
-                    detail = f"{LOST} ({why})"
+            if may_send(VendorRequestState.SENT, call.account.evidence_guard):
+                return RetryLater(f"dispute answer outcome unknown: {why}")
+            state = VendorRequestState.SENT
+            outcome = DisputeAnswerOutcome.NEEDS_PERSON
+            detail = f"{LOST} ({why})"
         case UndecodableBody(detail=why):
             state = VendorRequestState.SENT
             outcome = DisputeAnswerOutcome.NEEDS_PERSON

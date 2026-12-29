@@ -140,12 +140,9 @@ async def order_page(
         if order is None:
             return not_found()
         session = await session_by_id(conn, order.session_id)
-        assert session is not None
         seller = await read_merchant(conn, order.merchant_id)
-        assert seller is not None
         quote = await read_made_quote(conn, order.quote_id)
         address = await read_address(conn, order.address_id)
-        assert address is not None
         tax_invoice = await invoice_for_order(conn, order.id)
         parcel = await _parcel(conn, order.id)
         refunds = await refunds_of_order(conn, order.id)
@@ -191,7 +188,6 @@ async def cancel_page(
             return not_found()
         parcel = await _parcel(conn, order.id)
         seller = await read_merchant(conn, order.merchant_id)
-    assert seller is not None
     if not parcel.can_cancel:
         return _to_order(order.buyer_token)
     return _cancel_answer(
@@ -223,7 +219,6 @@ async def post_cancel(
         if order is None:
             return not_found()
         seller = await read_merchant(conn, order.merchant_id)
-        assert seller is not None
         may_withdraw = False
         asked = await cancel_order(conn, order.id, BUYER, now, rng)
         match asked:

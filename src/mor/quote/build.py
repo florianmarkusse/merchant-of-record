@@ -63,7 +63,7 @@ from mor.markets.records import (
 )
 from mor.markets.rules import Closed, Open, country_rules
 from mor.money.amount import Money, format_major
-from mor.money.currency import Currency
+from mor.money.currency import Currency, currency_of
 from mor.money.rounding import RoundingMode, round_fraction
 from mor.quote.fees import fee_rule_for
 from mor.quote.groups import PartKind
@@ -282,7 +282,7 @@ def price_goods(market: MarketSet, request: QuoteRequest) -> PricedGoods | Goods
         if not isinstance(answer, Open):
             return CountryClosed(line.category, answer)
         rules[line.category] = answer
-    currency = _currency(rules[request.lines[0].category].country.currency)
+    currency = currency_of(rules[request.lines[0].category].country.currency)
     if currency is None:
         return NoCurrency(rules[request.lines[0].category].country.currency)
 
@@ -768,10 +768,3 @@ def _rounded(parts: list[Part]) -> list[int]:
     for part in parts:
         amounts.append(part.amount.amount_minor)
     return amounts
-
-
-def _currency(code: str | None) -> Currency | None:
-    for currency in Currency:
-        if currency.value == code:
-            return currency
-    return None

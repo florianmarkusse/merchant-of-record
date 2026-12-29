@@ -61,7 +61,6 @@ async def go_live(
     if storefront.state == StorefrontState.LIVE:
         return Moved()
     seller = await read_merchant(conn, entry.merchant_id)
-    assert seller is not None, "the entry holds its lock"
     blocker = live_blocker(storefront, seller, environment)
     if blocker is not None:
         return NotMoved(blocker)
@@ -116,6 +115,5 @@ async def set_name(
     if await was_approved(conn, entry.merchant_id):
         return NameSettled()
     seller = await read_merchant(conn, entry.merchant_id)
-    assert seller is not None, "the entry holds its lock"
     await set_names(conn, seller.id, seller.legal_name, name, actor, now)
     return NameSet()

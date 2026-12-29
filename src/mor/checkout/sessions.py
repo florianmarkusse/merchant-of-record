@@ -6,7 +6,7 @@ import random
 from dataclasses import dataclass
 from datetime import datetime
 
-from postgresql_kit.rows import one_value
+from postgresql_kit.rows import one_row, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor
@@ -274,7 +274,7 @@ async def read_session(
     return await _session(conn, row)
 
 
-async def session_by_id(
+async def find_session(
     conn: Connection, session_id: CheckoutSessionId
 ) -> CheckoutSession | None:
     """A session by its id alone: the buyer's link is its own bearer token."""
@@ -288,6 +288,15 @@ async def session_by_id(
         )
         row = await cur.fetchone()
     return await _session(conn, row)
+
+
+async def session_by_id(
+    conn: Connection, session_id: CheckoutSessionId
+) -> CheckoutSession:
+    """For an id of ours, so it is there. One from outside: `find_session`."""
+    found = await find_session(conn, session_id)
+    assert found is not None, session_id
+    return found
 
 
 async def lock_session(
@@ -377,19 +386,17 @@ async def address_count(conn: Connection, session_id: CheckoutSessionId) -> int:
     )
 
 
-async def read_address(
-    conn: Connection, address_id: CheckoutAddressId
-) -> Address | None:
-    async with conn.cursor(row_factory=class_row(Address)) as cur:
-        await cur.execute(
-            """
-            SELECT name, email, phone_dial_code, phone_number, line1, line2, city,
-                   region, postcode, country
-            FROM checkout_address WHERE id = %(address_id)s
-            """,
-            {"address_id": address_id},
-        )
-        return await cur.fetchone()
+async def read_address(conn: Connection, address_id: CheckoutAddressId) -> Address:
+    return await one_row(
+        conn,
+        """
+        SELECT name, email, phone_dial_code, phone_number, line1, line2, city,
+               region, postcode, country
+        FROM checkout_address WHERE id = %(address_id)s
+        """,
+        {"address_id": address_id},
+        Address,
+    )
 
 
 @dataclass(frozen=True, kw_only=True)

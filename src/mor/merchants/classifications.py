@@ -87,8 +87,7 @@ async def _add(
     rng: random.Random,
     decided_by: ProductClassificationId | None,
 ) -> SkuClassificationId:
-    known = await lock_merchant(conn, merchant_id)
-    assert known, "the caller read the merchant, and one is never removed"
+    await lock_merchant(conn, merchant_id)
     classification_id = SkuClassificationId(new_uuid7(now, rng))
     await conn.execute(
         """

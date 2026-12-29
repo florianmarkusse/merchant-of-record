@@ -86,11 +86,8 @@ async def issue_invoice(
         return Stale()  # issued already
     quote = await read_made_quote(conn, order.quote_id)
     session = await session_by_id(conn, order.session_id)
-    assert session is not None
     address = await read_address(conn, order.address_id)
-    assert address is not None
     seller = await read_merchant(conn, order.merchant_id)
-    assert seller is not None
     lines = invoice_lines(quote, order.option_no, session.lines)
     total = 0
     for line in lines:

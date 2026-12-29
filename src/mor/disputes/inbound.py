@@ -171,7 +171,6 @@ async def apply_event(
         # A polled account is asked until it ends. News after that comes with the
         # settlement line of the money it moves.
         account = await read_psp_account(conn, attempt.psp_account_id)
-        assert account is not None, attempt.id
         if account.status_mode == StatusMode.POLL:
             due = DisputePollDueV1(
                 dispute_id=dispute.id,

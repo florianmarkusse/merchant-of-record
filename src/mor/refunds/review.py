@@ -247,7 +247,6 @@ async def refund_history(conn: Connection, refund_id: RefundId) -> RefundHistory
         return None
     facts = found[0]
     session = await session_by_id(conn, facts.session_id)
-    assert session is not None, refund_id  # its foreign key
     tries = await fetch_all(
         conn,
         """

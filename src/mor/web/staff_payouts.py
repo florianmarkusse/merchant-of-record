@@ -38,7 +38,7 @@ from starlette.responses import HTMLResponse, Response
 
 from mor.db.connect import connect
 from mor.merchants.records import Merchant
-from mor.merchants.store import merchants, read_merchant
+from mor.merchants.store import find_merchant, merchants
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payouts.balance import (
@@ -521,7 +521,7 @@ async def merchant_page(
     if merchant_id is None:
         return Response("no such merchant", status_code=404)
     async with await connect(database_url, open_connection=open_connection) as conn:
-        seller = await read_merchant(conn, merchant_id)
+        seller = await find_merchant(conn, merchant_id)
         if seller is None:
             return Response("no such merchant", status_code=404)
         shown = MerchantPaid(

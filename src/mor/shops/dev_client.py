@@ -1,7 +1,7 @@
 """Client for the fake shop platform (mor.dev_vendors.shop), shaped like any real
 platform module: our records in, our result union out, never our database.
 
-How a call ends, beside `mor.shops.calling`:
+How a call ends, beside `mor.vendor_calls`:
 - 401: `AccessRefused`;
 - 429, for the products alone: `RateLimited`;
 - anything else it does not document: `UndecodableBody`.
@@ -38,7 +38,7 @@ from mor.ids import (
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.shops import reading
-from mor.shops.calling import answer_to, given_twice, object_of
+from mor.shops.calling import given_twice, object_of
 from mor.shops.port import (
     AccessGranted,
     AccessRefused,
@@ -73,6 +73,7 @@ from mor.shops.port import (
     parse_shop_domain,
 )
 from mor.shops.records import OpenedShop, ShopApp
+from mor.vendor_calls import answer_to
 from mor.vendor_failures import CallFailure, UndecodableBody
 from mor.vendor_inbox import hmac_sha256_signed
 
@@ -196,7 +197,7 @@ async def _answer(
 ) -> httpx2.Response | AccessRefused | CallFailure:
     """An answer that is neither a refusal nor a failure of the platform's."""
     request = http.build_request(method, url, data=form, headers=headers)
-    response = await answer_to(http, app, request)
+    response = await answer_to(http, app.timeout, request)
     if isinstance(response, httpx2.Response) and response.status_code == 401:
         return AccessRefused(response.text)
     return response

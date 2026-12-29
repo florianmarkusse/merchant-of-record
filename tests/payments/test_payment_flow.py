@@ -59,6 +59,7 @@ from tests.payments.support import (
     quoted_session,
     release,
     session_state,
+    try_then_refuse,
     with_setup,
     words,
 )
@@ -416,6 +417,22 @@ def test_a_lost_create_answer_is_sent_again_on_a_keyed_account(
             )
             == 1
         )
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+def test_a_create_that_may_have_arrived_stays_sent_after_a_resend_that_never_left(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        await script(setup, "create", "timeout_after_work")
+        await pay_on_page(setup)
+        await try_then_refuse(setup, ConsumerName.PSP_PAYMENT_CREATE)
+        sent = "SELECT count(*) FROM psp_request WHERE state = 'sent' AND sends = 2"
+        assert await count_rows(setup.url, sent) == 1
+        await drain(setup)
+        (attempt,) = await attempts_of(setup)
+        assert attempt.state == AttemptState.ACTION_REQUIRED
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 

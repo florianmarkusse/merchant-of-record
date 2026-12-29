@@ -52,7 +52,7 @@ from mor.ledger.account import (
 )
 from mor.ledger.entry import JournalEntry, Line, build_entry
 from mor.markets.records import Collector
-from mor.money.amount import Money
+from mor.money.amount import Money, negated
 from mor.money.currency import Currency
 from mor.quote.build import Part
 from mor.quote.groups import PartKind
@@ -129,11 +129,11 @@ def capture_entry(
     currency = quote.currency
     sums: dict[_Balance, int] = {}
 
-    def post(account: Account, amount: Money) -> None:
+    def add(account: Account, amount: Money) -> None:
         key = _Balance(account, amount.currency)
         sums[key] = sums.get(key, 0) + amount.amount_minor
 
-    post(
+    add(
         PspClearing(psp_account_id),
         Money(option.total_minor, currency),
     )
@@ -142,17 +142,14 @@ def capture_entry(
     parts.extend(option.parts)
     for part in parts:
         account = _account_of(part, lines, currency, merchant_id, country, carrier)
-        post(account, Money(-part.amount.amount_minor, part.amount.currency))
+        add(account, negated(part.amount))
     for line in lines:
         price = line.unit_price
         if price.currency == currency:
             continue
         exact = Money(price.amount_minor * line.quantity, price.currency)
-        post(FxPosition(), exact)
-        post(
-            MerchantPayable(merchant_id),
-            Money(-exact.amount_minor, exact.currency),
-        )
+        add(FxPosition(), exact)
+        add(MerchantPayable(merchant_id), negated(exact))
     entry_lines: list[Line] = []
     for balance, amount in sums.items():
         if amount != 0:

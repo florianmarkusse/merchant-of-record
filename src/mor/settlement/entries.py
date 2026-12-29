@@ -30,15 +30,14 @@ from fractions import Fraction
 from mor.audit import Actor
 from mor.ids import JournalKey, PspAccountId, PspLineId, PspPayoutId
 from mor.ledger.account import (
-    Account,
     PayoutInTransit,
     PspClearing,
     PspFeeCollected,
     PspFeeVariance,
     Rounding,
 )
-from mor.ledger.entry import JournalEntry, Line, build_entry, credit, debit
-from mor.money.amount import Money
+from mor.ledger.entry import JournalEntry, Line, build_entry, post
+from mor.money.amount import Money, negated
 from mor.money.rounding import RoundingMode, round_fraction
 
 
@@ -64,14 +63,6 @@ def rounding_key(
     return JournalKey(f"payout-rounding:{account_id}:{vendor_payout_id}:{number}")
 
 
-def _post(lines: list[Line], account: Account, amount: Money) -> None:
-    """Debit a positive amount, credit a negative one, skip zero."""
-    if amount.amount_minor > 0:
-        lines.append(debit(account, amount))
-    elif amount.amount_minor < 0:
-        lines.append(credit(account, Money(-amount.amount_minor, amount.currency)))
-
-
 def line_entry(
     account_id: PspAccountId,
     vendor_line_id: PspLineId,
@@ -87,13 +78,9 @@ def line_entry(
     currency = fee.currency
     assert estimate.currency == currency
     lines: list[Line] = []
-    _post(lines, PspFeeCollected(), estimate)
-    _post(
-        lines,
-        PspClearing(account_id),
-        Money(-fee.amount_minor, currency),
-    )
-    _post(
+    post(lines, PspFeeCollected(), estimate)
+    post(lines, PspClearing(account_id), negated(fee))
+    post(
         lines,
         PspFeeVariance(account_id),
         Money(fee.amount_minor - estimate.amount_minor, currency),
@@ -160,12 +147,8 @@ def payout_entry(
     """The net leaves `psp_clearing` for the way to our bank, as reported.
     None for a payout of nothing."""
     lines: list[Line] = []
-    _post(lines, PayoutInTransit(account_id), net)
-    _post(
-        lines,
-        PspClearing(account_id),
-        Money(-net.amount_minor, net.currency),
-    )
+    post(lines, PayoutInTransit(account_id), net)
+    post(lines, PspClearing(account_id), negated(net))
     if not lines:
         return None
     return build_entry(
@@ -194,12 +177,8 @@ def rounding_entry(
     the lines, so `psp_clearing` gets it back from `rounding`. None for no
     change."""
     lines: list[Line] = []
-    _post(lines, PspClearing(account_id), change)
-    _post(
-        lines,
-        Rounding(account_id),
-        Money(-change.amount_minor, change.currency),
-    )
+    post(lines, PspClearing(account_id), change)
+    post(lines, Rounding(account_id), negated(change))
     if not lines:
         return None
     return build_entry(

@@ -40,8 +40,7 @@ from mor.carriers.port import ChargeGroup
 from mor.db.connect import Connection
 from mor.ids import CarrierInvoiceId, MarketLoadId, MerchantId, VarianceCaseId
 from mor.ledger.store import record_entry
-from mor.markets.fx import FxMissing, chained_rate
-from mor.markets.store import read_fx_rates
+from mor.markets.store import quoted_rate
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.shipments.records import LockedShipment, OfReturn, Shipment
@@ -112,11 +111,9 @@ async def merchant_share(
         {"order": shipment.order_id},
         _Terms,
     )
-    fx_rates = await read_fx_rates(conn, terms.load_id)
-    billed_in = chained_rate(fx_rates, difference.currency, terms.quote_currency)
-    priced_in = chained_rate(fx_rates, terms.merchant_currency, terms.quote_currency)
-    assert not isinstance(billed_in, FxMissing), case_id
-    assert not isinstance(priced_in, FxMissing), case_id
+    paid_in = terms.quote_currency
+    billed_in = await quoted_rate(conn, terms.load_id, difference.currency, paid_in)
+    priced_in = await quoted_rate(conn, terms.load_id, terms.merchant_currency, paid_in)
     rate = billed_in / priced_in
     charged = await _charged_for_others(conn, shipment, case_id)
     return MerchantShare(

@@ -98,9 +98,7 @@ async def make_app(
             now,
             rng,
         )
-        app = await read_app(conn, KEYS, app_id)
-    assert app is not None
-    return app
+        return await read_app(conn, KEYS, app_id)
 
 
 async def with_shops(

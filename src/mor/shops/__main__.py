@@ -89,9 +89,7 @@ async def add_shopify_app(
         now,
         rng,
     )
-    app = await read_app(conn, settings.secret_keys, app_id)
-    assert app is not None  # made above
-    return app
+    return await read_app(conn, settings.secret_keys, app_id)
 
 
 def told_to_platform(app: ShopApp) -> str:
@@ -147,7 +145,6 @@ async def _main(argv: list[str], env: Mapping[str, str]) -> int:
                     print(f"no shop app {args.name}", file=sys.stderr)
                     return 1
                 app = await read_app(conn, settings.secret_keys, app_id)
-                assert app is not None  # found by its name
                 print(told_to_platform(app))
             case _:
                 raise AssertionError(args.command)

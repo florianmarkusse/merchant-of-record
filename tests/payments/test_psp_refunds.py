@@ -172,7 +172,7 @@ def test_a_refund_sent_again_after_a_lost_answer_follows_the_guard(
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn:
             account = await read_psp_account(conn, setup.shop.account.id)
-        assert account is not None and account.refund_guard == guard
+        assert account.refund_guard == guard
         payment_id = await captured(setup)
         await script(setup, "refund", fault)
         lost = await _refund(setup, payment_id, sgd(1000))

@@ -402,7 +402,6 @@ async def return_page(
         if seen is None:
             return Response("no such return", status_code=404)
         session = await session_by_id(conn, seen.session_id)
-    assert session is not None, return_id  # the order's foreign key
     note = request.query_params.get("note")
     return HTMLResponse(render_return(seen, session.lines, note).markup)
 

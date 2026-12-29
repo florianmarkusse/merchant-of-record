@@ -819,7 +819,6 @@ class PayoutFlow(RuleBasedStateMachine):
     async def _refund(self, order_id: OrderId, units: int) -> None:
         async with transaction(self.worker):
             order = await lock_order(self.worker, order_id)
-            assert order is not None
             await request_refund(
                 self.worker,
                 order,

@@ -719,7 +719,6 @@ async def _a_person_corrects(state: _Shipments) -> None:
         if found is None:
             return
         shipment = await read_shipment(conn, found.shipment_id)
-        assert shipment is not None
         outcome = await preview_correction(
             conn, shipment, found.change, ACTOR, state.run.clock[0]
         )

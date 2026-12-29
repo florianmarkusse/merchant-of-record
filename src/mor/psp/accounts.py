@@ -6,6 +6,7 @@ import random
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from postgresql_kit.rows import fetch_one, one_row
 from psycopg.rows import class_row
 
 from mor.audit import Actor
@@ -72,6 +73,13 @@ def _account(row: _AccountRow) -> PspAccount:
     )
 
 
+_ACCOUNT_COLUMNS = """
+id, name, provider, kind, base_url, timeout_ms, status_mode, capture_mode,
+create_guard, capture_guard, refund_guard, evidence_guard, methods, poll_interval_s,
+webhook_secret, settlement_mode, settlement_interval_s, partial_refunds
+"""
+
+
 async def create_psp_account(
     conn: Connection,
     name: str,
@@ -97,12 +105,12 @@ async def create_psp_account(
     starts it, and a polled one's disputes are listed once
     `mor.disputes.polling.start_dispute_listing` does, as in the seed. Never
     commits."""
-    account_id = PspAccountId(new_uuid7(now, rng))
     method_values: list[str] = []
     for method in methods:
         method_values.append(method.value)
-    await conn.execute(
-        """
+    made = await one_row(
+        conn,
+        f"""
         INSERT INTO psp_account
           (id, name, provider, kind, base_url, timeout_ms, status_mode,
            capture_mode, create_guard, capture_guard, refund_guard,
@@ -114,9 +122,10 @@ async def create_psp_account(
             %(methods)s::payment_method[], %(poll_interval_s)s, %(webhook_secret)s,
             %(settlement_mode)s, %(settlement_interval_s)s, %(partial_refunds)s,
             %(created_at)s)
+        RETURNING {_ACCOUNT_COLUMNS}
         """,
         {
-            "id": account_id,
+            "id": new_uuid7(now, rng),
             "name": name,
             "provider": provider.value,
             "kind": kind.value,
@@ -136,61 +145,37 @@ async def create_psp_account(
             "partial_refunds": partial_refunds,
             "created_at": now,
         },
+        _AccountRow,
     )
-    return PspAccount(
-        id=account_id,
-        name=name,
-        provider=provider,
-        kind=kind,
-        base_url=base_url,
-        timeout=timeout,
-        status_mode=status_mode,
-        capture_mode=capture_mode,
-        create_guard=guard,
-        capture_guard=guard,
-        refund_guard=guard,
-        evidence_guard=guard,
-        methods=methods,
-        poll_interval=poll_interval,
-        webhook_secret=webhook_secret,
-        settlement_mode=settlement_mode,
-        settlement_interval=settlement_interval,
-        partial_refunds=partial_refunds,
-    )
+    return _account(made)
 
 
-_ACCOUNT_COLUMNS = """
-id, name, provider, kind, base_url, timeout_ms, status_mode, capture_mode,
-create_guard, capture_guard, refund_guard, evidence_guard, methods, poll_interval_s,
-webhook_secret, settlement_mode, settlement_interval_s, partial_refunds
-"""
-
-
-async def read_psp_account(
+async def find_psp_account(
     conn: Connection, account_id: PspAccountId
 ) -> PspAccount | None:
-    async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
-        await cur.execute(
-            f"""
-            SELECT {_ACCOUNT_COLUMNS}
-            FROM psp_account WHERE id = %(account_id)s
-            """,
-            {"account_id": account_id},
-        )
-        row = await cur.fetchone()
+    row = await fetch_one(
+        conn,
+        f"SELECT {_ACCOUNT_COLUMNS} FROM psp_account WHERE id = %(account_id)s",
+        {"account_id": account_id},
+        _AccountRow,
+    )
     return None if row is None else _account(row)
 
 
+async def read_psp_account(conn: Connection, account_id: PspAccountId) -> PspAccount:
+    """For an id of ours, so it is there. One from outside: `find_psp_account`."""
+    found = await find_psp_account(conn, account_id)
+    assert found is not None, account_id
+    return found
+
+
 async def psp_account_by_name(conn: Connection, name: str) -> PspAccount | None:
-    async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
-        await cur.execute(
-            f"""
-            SELECT {_ACCOUNT_COLUMNS}
-            FROM psp_account WHERE name = %(name)s
-            """,
-            {"name": name},
-        )
-        row = await cur.fetchone()
+    row = await fetch_one(
+        conn,
+        f"SELECT {_ACCOUNT_COLUMNS} FROM psp_account WHERE name = %(name)s",
+        {"name": name},
+        _AccountRow,
+    )
     return None if row is None else _account(row)
 
 
@@ -264,7 +249,6 @@ async def route_for(
     if route is None:
         return None
     account = await read_psp_account(conn, route.psp_account_id)
-    assert account is not None
     return Routed(route.id, account)
 
 

@@ -177,7 +177,6 @@ async def prepare_read(
     if connection.access is None:
         return NoCall(Stale())  # connecting again compares the whole catalog
     app = await read_app(conn, reading.secret_keys, connection.app_id)
-    assert app is not None  # the connection's foreign key
     return ReadCall(
         app=app,
         connection_id=connection.id,

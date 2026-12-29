@@ -38,7 +38,6 @@ async def misreadings(
     found: list[Misreading] = []
     for shipment_id in await labelled_shipments(conn):
         shipment = await read_shipment(conn, shipment_id)
-        assert shipment is not None
         for event in await recorded_events(conn, shipment_id):
             occurred_at = event.occurred_at
             if off < timedelta():
@@ -67,7 +66,6 @@ async def check_rule_unchanged(
         if shipment_id in misread:
             continue
         shipment = await read_shipment(conn, shipment_id)
-        assert shipment is not None
         found = await rule_outcome(conn, shipment)
         assert found == Unchanged(), (shipment, found)
 
@@ -81,7 +79,6 @@ async def check_put_right(
     ids = [reading.carrier_event_id for reading in found.readings]
     assert ids == [misreading.reading.carrier_event_id], (misreading, found)
     after = await read_shipment(conn, misreading.shipment_id)
-    assert after is not None
     assert after.tracking_status == found.outcome.status, (after, found)
     assert after.return_window_ends_at == found.outcome.window_ends_at, (after, found)
     assert await rule_outcome(conn, after) == Unchanged(), after

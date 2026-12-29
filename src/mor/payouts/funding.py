@@ -104,7 +104,6 @@ async def prepare_fund(
             return NoCall(Stale())  # its end looks again
     account_id = funding.rail_account_id
     account = await read_rail_account(conn, account_id)
-    assert account is not None, payout.id  # its foreign key
     uses = await rail_account_uses(conn, account_id)
     return BalancesCall(
         account=account,

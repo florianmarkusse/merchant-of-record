@@ -306,7 +306,6 @@ class QuoteFlow(RuleBasedStateMachine):
             session_id = self.sessions[session]
             deadline = T0 + SESSION_LIFETIME
             stored = await session_by_id(self.worker, session_id)
-            assert stored is not None
             assert stored.expires_at == deadline
 
             url = f"http://mor/c/{session_public_id(session_id)}"
@@ -321,7 +320,6 @@ class QuoteFlow(RuleBasedStateMachine):
             assert expired.headers["location"] == "https://shop.example/cart"
 
             after = await session_by_id(self.worker, session_id)
-            assert after is not None
             assert after.state == stored.state
 
         self.run(step())

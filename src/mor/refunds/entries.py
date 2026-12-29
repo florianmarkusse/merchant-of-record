@@ -53,8 +53,8 @@ from mor.ledger.account import (
     ShippingPayable,
     TaxPayable,
 )
-from mor.ledger.entry import JournalEntry, Line, build_entry, credit, debit
-from mor.money.amount import Money
+from mor.ledger.entry import JournalEntry, Line, build_entry, credit, debit, post
+from mor.money.amount import Money, negated
 from mor.money.convert import converted_minor
 from mor.money.currency import Currency
 from mor.money.rounding import RoundingMode
@@ -133,24 +133,24 @@ def request_entry(
     """`passed`: None when the refund is ours."""
     sums: dict[_Balance, int] = {}
 
-    def post(account: Account, amount: Money) -> None:
+    def add(account: Account, amount: Money) -> None:
         key = _Balance(account, amount.currency)
         sums[key] = sums.get(key, 0) + amount.amount_minor
 
     share = sum_of(parts)
     total = total_of(share)
-    post(TaxPayable(scope.country), Money(share.tax, currency))
+    add(TaxPayable(scope.country), Money(share.tax, currency))
     match bearer_of(reason):
         case RefundBearer.OURS:
             assert passed is None, refund_id
-            post(RefundBorne(), Money(total - share.tax, currency))
+            add(RefundBorne(), Money(total - share.tax, currency))
         case RefundBearer.MERCHANT:
             assert passed is not None, refund_id
             if never_sent(reason):
-                post(ShippingPayable(scope.carrier), Money(share.shipping, currency))
+                add(ShippingPayable(scope.carrier), Money(share.shipping, currency))
                 held = share.duty_paid_fee + share.border
-                post(DutiesPayable(scope.carrier), Money(held, currency))
-            post(FxFeeCollected(), Money(share.conversion_fee, currency))
+                add(DutiesPayable(scope.carrier), Money(held, currency))
+            add(FxFeeCollected(), Money(share.conversion_fee, currency))
             seller = MerchantPayable(scope.merchant_id)
             for part in parts:
                 if part.line is None or part.units is None:
@@ -158,20 +158,20 @@ def request_entry(
                 goods = Money(part.share.goods, currency)
                 price = sold[part.line].unit_price
                 if price.currency == currency:
-                    post(seller, goods)
+                    add(seller, goods)
                     continue
                 exact = price.amount_minor * part.units
-                post(FxPosition(), goods)
-                post(FxPosition(), Money(-exact, price.currency))
-                post(seller, Money(exact, price.currency))
+                add(FxPosition(), goods)
+                add(FxPosition(), Money(-exact, price.currency))
+                add(seller, Money(exact, price.currency))
             if passed.merchant.currency == currency:
-                post(seller, passed.of_refund)
+                add(seller, passed.of_refund)
             else:
                 converted = passed.merchant
-                post(FxPosition(), passed.of_refund)
-                post(FxPosition(), Money(-converted.amount_minor, converted.currency))
-                post(seller, converted)
-    post(RefundPayable(scope.psp_account_id), Money(-total, currency))
+                add(FxPosition(), passed.of_refund)
+                add(FxPosition(), negated(converted))
+                add(seller, converted)
+    add(RefundPayable(scope.psp_account_id), Money(-total, currency))
     lines: list[Line] = []
     for balance, amount in sums.items():
         if amount != 0:
@@ -214,23 +214,15 @@ def released_entry(
     rng: random.Random,
 ) -> JournalEntry:
     lines: list[Line] = []
-
-    def post(account: Account, amount: Money) -> None:
-        if amount.amount_minor != 0:
-            lines.append(Line(account, amount))
-
-    post(ShippingPayable(carrier), Money(released.shipping, currency))
-    post(DutiesPayable(carrier), Money(released.duties, currency))
-    post(RefundBorne(), Money(-released.ours, currency))
+    post(lines, ShippingPayable(carrier), Money(released.shipping, currency))
+    post(lines, DutiesPayable(carrier), Money(released.duties, currency))
+    post(lines, RefundBorne(), Money(-released.ours, currency))
     if released.merchant is not None:
         given = released.merchant
         if given.merchant.currency != currency:
-            post(FxPosition(), given.of_refund)
-            post(
-                FxPosition(),
-                Money(-given.merchant.amount_minor, given.merchant.currency),
-            )
-        post(MerchantPayable(merchant_id), given.merchant)
+            post(lines, FxPosition(), given.of_refund)
+            post(lines, FxPosition(), negated(given.merchant))
+        post(lines, MerchantPayable(merchant_id), given.merchant)
     return build_entry(
         released_key(order_id),
         f"order {order_id} cancelled: held for the carrier, refunded before",

@@ -4,7 +4,6 @@ on a real database against the fake PSP."""
 import asyncio
 import uuid
 from dataclasses import replace
-from datetime import timedelta
 
 import pytest
 from postgresql_kit.connection import transaction
@@ -45,7 +44,7 @@ from tests.payments.support import (
     pay_on_page,
     release,
     session_state,
-    try_once,
+    try_then_refuse,
     with_setup,
     words,
 )
@@ -270,10 +269,7 @@ def test_a_lost_try_is_still_a_lost_one_after_a_resend_that_never_left(
         order_id = await paid_order(setup)
         await script(setup, "refund", "timeout_after_work")
         made = await made_refund(setup, order_id, 2)
-        await try_once(setup, ConsumerName.PSP_REFUND_CREATE)
-        setup.clock[0] += timedelta(minutes=2)
-        setup.wired.network.refuse_next = 1
-        await try_once(setup, ConsumerName.PSP_REFUND_CREATE)
+        await try_then_refuse(setup, ConsumerName.PSP_REFUND_CREATE)
         # The first send may have made a refund, so news of one is of this try. Its
         # end comes first, and its success after it changes nothing.
         await _hear(setup, made, "theirs", RefundEventKind.FAILED)
@@ -522,7 +518,6 @@ def test_two_refunds_at_once_never_give_a_unit_back_twice(database_url: str) -> 
 
         async def ask_all(conn: Connection) -> None:
             order = await lock_order(conn, order_id)
-            assert order is not None
             answers.append(
                 await request_refund(
                     conn,
@@ -561,10 +556,10 @@ async def _check_second_capture(setup: Setup) -> None:
             conn,
             "SELECT count(*) FROM refund WHERE order_id IS NULL AND bearer IS NULL"
             " AND reason = 'second_capture' AND attempt_id = %(attempt)s",
-            {"attempt": None if attempt is None else attempt.id},
+            {"attempt": attempt.id},
             int,
         )
-    assert attempt is not None and attempt.state == AttemptState.CAPTURED_AGAIN
+    assert attempt.state == AttemptState.CAPTURED_AGAIN
     assert kept == 1
     (tried,) = await tries_seen(setup)
     assert tried.state == RefundState.SUCCEEDED

@@ -37,7 +37,7 @@ from mor.messaging.facts import (
     PayoutInstructionMadeV1,
     PayoutPollDueV1,
 )
-from mor.messaging.guard import DuplicateGuard, VendorRequestState
+from mor.messaging.guard import VendorRequestState, may_send
 from mor.money.amount import Money
 from mor.payouts.inbound import store_inbox
 from mor.payouts.records import PayoutMethod
@@ -107,12 +107,6 @@ class CreateSent:
 @dataclass(frozen=True)
 class Looked:
     result: FindTransfersResult
-
-
-async def _rail_account(conn: Connection, instruction: Instruction) -> RailAccount:
-    account = await read_rail_account(conn, instruction.rail_account_id)
-    assert account is not None, instruction.id  # its foreign key
-    return account
 
 
 async def _set_request(
@@ -203,7 +197,7 @@ async def prepare_create(
     fact = sending.fact
     payout = await lock_payout(conn, fact.payout_id)
     instruction = await instruction_of(conn, payout, fact.instruction_id)
-    account = await _rail_account(conn, instruction)
+    account = await read_rail_account(conn, instruction.rail_account_id)
     find = FindCall(account, str(instruction.id))
     match fact:
         case PayoutInstructionDoubtedV1():
@@ -217,20 +211,8 @@ async def prepare_create(
         case PayoutInstructionMadeV1():
             if instruction.state != TransferState.REQUESTED:
                 return NoCall(Stale())  # an event answered first
-    match instruction.request_state:
-        case VendorRequestState.NOT_SENT:
-            pass
-        case VendorRequestState.SENT:
-            match account.transfer_guard:
-                case DuplicateGuard.VENDOR_CONSTRAINT:
-                    pass
-                case DuplicateGuard.NONE:
-                    return find
-                case DuplicateGuard.COMPENSABLE:
-                    raise AssertionError("a transfer is never compensable")
-        case VendorRequestState.SUCCEEDED | VendorRequestState.REFUSED:
-            # An answer moves the transfer on in the same transaction.
-            raise AssertionError(f"transfer {instruction.id} answered, not moved on")
+    if not may_send(instruction.request_state, account.transfer_guard):
+        return find
     request = await _request(conn, payout, instruction, sending.secret_keys)
     await _mark_sent(conn, instruction.id)
     return CreateCall(account, instruction.request_state, request)
@@ -386,7 +368,7 @@ async def prepare_poll(
     instruction = await instruction_of(conn, payout, due.instruction_id)
     if instruction.state != due.state or instruction.provider_transfer_id is None:
         return NoCall(Stale())
-    account = await _rail_account(conn, instruction)
+    account = await read_rail_account(conn, instruction.rail_account_id)
     return PollCall(account, instruction.provider_transfer_id)
 
 

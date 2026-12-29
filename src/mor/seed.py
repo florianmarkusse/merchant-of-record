@@ -316,7 +316,6 @@ async def seed_carriers(
             webhook_secret=CARRIER_WEBHOOK_SECRET,
         )
         new_account = await read_carrier_account(conn, account_id)
-        assert new_account is not None
         seeded.append(SeededCarrier(account=new_account, created=True))
     return seeded
 
@@ -713,7 +712,6 @@ async def seed_shop_apps(
         if await linked_merchant(conn, app_id, SANDBOX_SHOP) is None:
             await link_shop(conn, app_id, SANDBOX_SHOP, seller_id, SEEDER, now)
         app = await read_app(conn, settings.secret_keys, app_id)
-        assert app is not None
         seeded.append(app)
     return seeded
 

@@ -93,7 +93,6 @@ async def prepare_fetch(
     conn: Connection, account_id: BankAccountId, now: datetime, rng: random.Random
 ) -> PageCall:
     account = await read_bank_account(conn, account_id)
-    assert account is not None, f"no bank account {account_id}"
     cursor = await _lock_cursor(conn, account_id)
     return PageCall(account, cursor.page_key)
 

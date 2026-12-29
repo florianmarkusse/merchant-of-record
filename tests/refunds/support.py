@@ -49,7 +49,6 @@ async def ask(
 ) -> RefundMade | NotRefundable:
     async with await connect(setup.url) as conn, transaction(conn):
         order = await lock_order(conn, order_id)
-        assert order is not None
         return await request_refund(
             conn,
             order,

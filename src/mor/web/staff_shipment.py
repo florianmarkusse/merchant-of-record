@@ -133,7 +133,7 @@ from mor.shipments.records import (
     TrackingStatus,
     label_of,
 )
-from mor.shipments.store import reached_milestones, read_shipment, shipment_events
+from mor.shipments.store import find_shipment, reached_milestones, shipment_events
 from mor.shipments.tracking import events_in_force
 from mor.web.forms import read_form, same_origin
 from mor.web.staff_layout import money_text, staff_page
@@ -216,7 +216,7 @@ async def page(
     if shipment_id is None:
         return Response("no such shipment", status_code=404)
     async with await connect(database_url, open_connection=open_connection) as conn:
-        shipment = await read_shipment(conn, shipment_id)
+        shipment = await find_shipment(conn, shipment_id)
         if shipment is None:
             return Response("no such shipment", status_code=404)
         corrections = await shipment_corrections(conn, shipment_id)
@@ -260,7 +260,7 @@ async def preview(
     if change is None:
         return _back(shipment_id, "not corrected: say what happened, and when")
     async with await connect(database_url, open_connection=open_connection) as conn:
-        shipment = await read_shipment(conn, shipment_id)
+        shipment = await find_shipment(conn, shipment_id)
         if shipment is None:
             return Response("no such shipment", status_code=404)
         outcome = await preview_correction(conn, shipment, change, PERSON, now)
@@ -296,7 +296,7 @@ async def post_correction(
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        if await read_shipment(conn, shipment_id) is None:
+        if await find_shipment(conn, shipment_id) is None:
             return Response("no such shipment", status_code=404)
         corrected = await correct(
             conn, shipment_id, change, reason, sent.shown, PERSON, now, rng
@@ -351,7 +351,7 @@ async def post_cancel(
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        if await read_shipment(conn, shipment_id) is None:
+        if await find_shipment(conn, shipment_id) is None:
             return Response("no such shipment", status_code=404)
         match sent.step:
             case "ask":
@@ -428,7 +428,7 @@ async def post_refund(
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        if await read_shipment(conn, shipment_id) is None:
+        if await find_shipment(conn, shipment_id) is None:
             return Response("no such shipment", status_code=404)
         refunded = await refund_undelivered(
             conn, shipment_id, sent.seen, reason, PERSON, now, rng

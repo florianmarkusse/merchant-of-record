@@ -84,7 +84,6 @@ async def prepare_brand(
     if connection.access is None or await _has_newer_run(conn, run_id):
         return NoCall(Stale())  # connecting it again starts a run
     app = await read_app(conn, wanted.secret_keys, connection.app_id)
-    assert app is not None  # the connection's foreign key
     return BrandCall(
         app=app,
         connection_id=connection_id,

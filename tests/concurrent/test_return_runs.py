@@ -519,7 +519,6 @@ async def _ask_first(
 ) -> None:
     async with transaction(conn):
         order = await lock_order(conn, state.orders[0])
-        assert order is not None
         asked = await ask_return(
             conn,
             order,

@@ -37,8 +37,7 @@ from mor.disputes.store import (
 from mor.ids import DisputeId, MarketLoadId, MerchantId, OrderId
 from mor.ledger.account import AccountKind
 from mor.ledger.store import record_entry
-from mor.markets.fx import FxMissing, chained_rate
-from mor.markets.store import read_fx_rates
+from mor.markets.store import quoted_rate
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.orders.posting import capture_key
@@ -206,14 +205,9 @@ async def _merchants_share(
     settled = await _settled(conn, dispute)
     if not settled.all_in:
         return DisputeNotDecided("not_settled")
-    priced_in = chained_rate(
-        await read_fx_rates(conn, terms.load_id),
-        terms.merchant_currency,
-        dispute.currency,
+    rate = 1 / await quoted_rate(
+        conn, terms.load_id, terms.merchant_currency, dispute.currency
     )
-    # The quote converted the merchant's price by it.
-    assert not isinstance(priced_in, FxMissing), dispute.id
-    rate = 1 / priced_in
     conversion_fee = await _conversion_fee(conn, dispute, attempt, terms.order_id)
     return _Share(
         borne=merchant_loss(

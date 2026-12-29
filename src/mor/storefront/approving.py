@@ -11,6 +11,7 @@ from mor.db.connect import Connection
 from mor.ids import MerchantId, StorefrontSlug
 from mor.merchants.records import KybState
 from mor.merchants.store import (
+    find_merchant,
     lock_merchant,
     read_merchant,
     set_kyb_state,
@@ -65,10 +66,10 @@ async def settle_merchant(
     rng: random.Random,
 ) -> Settled | NoSuchMerchant | ChangedSince | AddressTaken:
     """None leaves what it is of as it stands. A refusal wrote nothing."""
-    if not await lock_merchant(conn, merchant_id):
+    if await find_merchant(conn, merchant_id) is None:
         return NoSuchMerchant()
+    await lock_merchant(conn, merchant_id)
     seller = await read_merchant(conn, merchant_id)
-    assert seller is not None, "locked above"
     if naming is not None:
         storefront = await storefront_of(conn, merchant_id)
         slug = None if storefront is None else storefront.slug

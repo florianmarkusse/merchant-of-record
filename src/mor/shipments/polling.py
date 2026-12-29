@@ -156,9 +156,7 @@ def next_poll(polled: Polled, now: datetime) -> NextPoll:
 async def _account(conn: Connection, shipment: LockedShipment) -> CarrierAccount:
     """A labelled shipment has an account (`shipment`'s CHECK)."""
     assert shipment.carrier_account_id is not None
-    account = await read_carrier_account(conn, shipment.carrier_account_id)
-    assert account is not None  # the shipment's foreign key
-    return account
+    return await read_carrier_account(conn, shipment.carrier_account_id)
 
 
 async def start_tracking(

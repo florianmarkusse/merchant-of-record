@@ -111,9 +111,8 @@ async def classify_product(
     that one as well. Decided under the merchant's lock, which numbers the SKUs'
     rows, and the product's, against what `shown` says the person saw. The caller
     knows the product is the merchant's."""
-    merchant_known = await lock_merchant(conn, merchant_id)
+    await lock_merchant(conn, merchant_id)
     product_known = await lock_product(conn, product_id)
-    assert merchant_known, "the caller read it, and one is never removed"
     if not product_known:
         return ChangedSince()  # deleted with its shop since the caller read it
     products = await products_of(conn, merchant_id)

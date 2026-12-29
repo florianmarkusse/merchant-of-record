@@ -1119,7 +1119,6 @@ async def _storefront_settings_pages(
     async with await connect(setup.url) as conn:
         seller = await read_merchant(conn, merchant_id)
         where = await storefront(conn, merchant_id)
-    assert seller is not None
     form = {
         "legal_name": "Linen Co., Ltd.",
         "display_name": seller.display_name,

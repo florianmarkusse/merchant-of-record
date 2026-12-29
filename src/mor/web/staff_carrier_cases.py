@@ -511,7 +511,6 @@ async def case_page(
             return Response("no such difference", status_code=404)
         decisions = await case_decisions(conn, case_id)
         shipment = await read_shipment(conn, case.shipment_id)
-        assert shipment is not None, "a foreign key"
         share = await merchant_share(
             conn,
             shipment,

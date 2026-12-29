@@ -71,7 +71,7 @@ from mor.ids import CarrierInvoiceId, CarrierInvoiceLineId
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.public_ids import parse_shipment_id, shipment_public_id
-from mor.shipments.store import lock_shipment, read_shipment
+from mor.shipments.store import find_shipment, lock_shipment
 from mor.web.forms import read_form, same_origin
 from mor.web.staff_carrier_forms import (
     INVOICES,
@@ -427,7 +427,7 @@ async def link(
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        if await read_shipment(conn, shipment_id) is None:
+        if await find_shipment(conn, shipment_id) is None:
             return back_to(address, "not linked: there is no such shipment")
         shipment = await lock_shipment(conn, shipment_id)
         result = await link_line(conn, shipment, at.line_id, PERSON, now, rng)

@@ -70,8 +70,8 @@ from mor.ledger.account import (
     MerchantPayable,
     ShippingPayable,
 )
-from mor.ledger.entry import JournalEntry, Line, build_entry, credit, debit
-from mor.money.amount import Money
+from mor.ledger.entry import JournalEntry, Line, build_entry, credit, debit, post
+from mor.money.amount import Money, negated
 
 
 def invoice_key(
@@ -143,14 +143,6 @@ def held_account(group: HeldChargeGroup, carrier: CarrierCode) -> Account:
             return DutiesPayable(carrier)
 
 
-def _post(lines: list[Line], account: Account, amount: Money) -> None:
-    """Debit a positive amount, credit a negative one, skip zero."""
-    if amount.amount_minor > 0:
-        lines.append(debit(account, amount))
-    elif amount.amount_minor < 0:
-        lines.append(credit(account, Money(-amount.amount_minor, amount.currency)))
-
-
 def line_entry(
     line_id: CarrierInvoiceLineId,
     vendor_invoice_no: CarrierInvoiceNo,
@@ -170,16 +162,12 @@ def line_entry(
         cleared = outcome.cleared
         if cleared is not None:
             held = cleared.held.amount
-            _post(lines, held_account(cleared.held.group, carrier), held)
+            post(lines, held_account(cleared.held.group, carrier), held)
             if held.currency != currency:
-                _post(lines, FxPosition(), Money(-held.amount_minor, held.currency))
-                _post(lines, FxPosition(), cleared.converted)
-        _post(lines, CarrierVariance(carrier), outcome.difference)
-        _post(
-            lines,
-            CarrierSuspense(carrier),
-            Money(-outcome.billed.amount_minor, currency),
-        )
+                post(lines, FxPosition(), negated(held))
+                post(lines, FxPosition(), cleared.converted)
+        post(lines, CarrierVariance(carrier), outcome.difference)
+        post(lines, CarrierSuspense(carrier), negated(outcome.billed))
     if not lines:
         return None
     return build_entry(
@@ -213,19 +201,11 @@ def undone_entry(
     for clearing in undone:
         held = clearing.held
         converted = clearing.converted
-        _post(
-            lines,
-            held_account(clearing.group, carrier),
-            Money(-held.amount_minor, held.currency),
-        )
+        post(lines, held_account(clearing.group, carrier), negated(held))
         if held.currency != converted.currency:
-            _post(lines, FxPosition(), held)
-            _post(
-                lines,
-                FxPosition(),
-                Money(-converted.amount_minor, converted.currency),
-            )
-        _post(lines, CarrierVariance(carrier), converted)
+            post(lines, FxPosition(), held)
+            post(lines, FxPosition(), negated(converted))
+        post(lines, CarrierVariance(carrier), converted)
     return build_entry(
         JournalKey(f"carrier-undone:{shipment_id}"),
         f"what was billed of cancelled shipment {shipment_id}",
@@ -253,8 +233,8 @@ def taken_entry(
     if billed.amount_minor == 0:
         return None
     lines: list[Line] = []
-    _post(lines, CarrierVariance(carrier), billed)
-    _post(lines, CarrierSuspense(carrier), Money(-billed.amount_minor, billed.currency))
+    post(lines, CarrierVariance(carrier), billed)
+    post(lines, CarrierSuspense(carrier), negated(billed))
     return build_entry(
         line_key(line_id),
         f"line {line_no} of carrier invoice {vendor_invoice_no}, taken as ours",
@@ -273,11 +253,11 @@ def _borne_by_merchant(
     charged = passed.merchant
     lines: list[Line] = []
     if out.currency != charged.currency:
-        _post(lines, FxPosition(), out)
-    _post(lines, CarrierVariance(carrier), Money(-out.amount_minor, out.currency))
-    _post(lines, MerchantPayable(merchant_id), charged)
+        post(lines, FxPosition(), out)
+    post(lines, CarrierVariance(carrier), negated(out))
+    post(lines, MerchantPayable(merchant_id), charged)
     if out.currency != charged.currency:
-        _post(lines, FxPosition(), Money(-charged.amount_minor, charged.currency))
+        post(lines, FxPosition(), negated(charged))
     return lines
 
 
@@ -317,12 +297,7 @@ def reversal_entry(
     rng: random.Random,
 ) -> JournalEntry:
     """What decision `number` booked, `passed`, undone by the one after it."""
-    out = passed.of_difference
-    charged = passed.merchant
-    undone = PassedOn(
-        Money(-out.amount_minor, out.currency),
-        Money(-charged.amount_minor, charged.currency),
-    )
+    undone = PassedOn(negated(passed.of_difference), negated(passed.merchant))
     return build_entry(
         JournalKey(f"variance:{case_id}:{number}:reversed"),
         f"decision {number} on variance case {case_id} reversed",

@@ -52,12 +52,11 @@ from mor.merchants.store import kyb_state_for_pay
 from mor.messaging.facts import (
     PaymentPollDueV1,
 )
-from mor.messaging.guard import DuplicateGuard, VendorRequestState
+from mor.messaging.guard import VendorRequestState, may_send
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.payments.attempts import (
     FLOW,
-    Attempt,
     LockedAttempt,
     insert_attempt,
     lock_attempt,
@@ -173,7 +172,6 @@ async def pay(
     if option_no is None:
         return NotPayable("unknown_option")
     address = await read_address(conn, quote.address_id)
-    assert address is not None
     routed = await route_for(conn, session.merchant_id, address.country, now)
     if routed is None:
         return NotPayable("no_route")
@@ -239,7 +237,7 @@ async def pay_another_way(
     attempt = await lock_attempt(conn, attempt_id)
     if attempt.state != AttemptState.ACTION_REQUIRED:
         return NotCancellable()
-    account = await _account(conn, attempt)
+    account = await read_psp_account(conn, attempt.psp_account_id)
     await move(conn, attempt, AttemptState.CANCELLING, account, now, rng, actor=actor)
     return CancelAsked()
 
@@ -247,10 +245,11 @@ async def pay_another_way(
 # --- calls: what prepare asks for, and call carries out -------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CreateCall:
     account: PspAccount
     request_id: PspRequestId
+    before: VendorRequestState  # the request's, before this call marked it sent
     request: PaymentRequest
 
 
@@ -268,15 +267,17 @@ class FindCall:
 class CaptureCall:
     account: PspAccount
     request_id: PspRequestId
+    before: VendorRequestState  # as `CreateCall`'s
     provider_payment_id: PspPaymentId
     amount: Money
     key: PspIdempotencyKey
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CancelCall:
     account: PspAccount
     request_id: PspRequestId
+    before: VendorRequestState  # as `CreateCall`'s
     provider_payment_id: PspPaymentId
 
 
@@ -300,6 +301,7 @@ class PollCall:
 class CreateSent:
     """The create was sent; what the PSP said."""
 
+    call: CreateCall
     result: CreateResult
 
 
@@ -307,6 +309,7 @@ class CreateSent:
 class CaptureSent:
     """The capture was sent; what the PSP said."""
 
+    call: CaptureCall
     result: CaptureResult
 
 
@@ -414,19 +417,16 @@ async def _finish_request(
     )
 
 
-async def _unsend_request(conn: Connection, request_id: PspRequestId) -> None:
-    """The PSP said the call did nothing (Unavailable): the request goes back
-    to `not_sent`, and the retry sends it with the same key."""
+async def _unsend(
+    conn: Connection, call: CreateCall | CaptureCall | CancelCall
+) -> None:
+    """The call did nothing (`Unavailable`), so the request stands as before it, and
+    the retry sends it with the same key. One sent earlier without an answer may have
+    done its work."""
     await conn.execute(
-        "UPDATE psp_request SET state = %(not_sent)s WHERE id = %(request_id)s",
-        {"not_sent": VendorRequestState.NOT_SENT, "request_id": request_id},
+        "UPDATE psp_request SET state = %(before)s WHERE id = %(id)s",
+        {"before": call.before, "id": call.request_id},
     )
-
-
-async def _account(conn: Connection, attempt: Attempt) -> PspAccount:
-    account = await read_psp_account(conn, attempt.psp_account_id)
-    assert account is not None
-    return account
 
 
 # --- applying what the PSP says -------------------------------------------
@@ -501,40 +501,23 @@ async def prepare_create(
     attempt = await lock_attempt(conn, attempt_id)
     if attempt.state != AttemptState.REQUESTED:
         return NoCall(Stale())  # an event or a lookup answered first
-    account = await _account(conn, attempt)
+    account = await read_psp_account(conn, attempt.psp_account_id)
     request = await _latest_request(conn, attempt.id, PspOperation.CREATE)
     if request is None:
         request = await _new_request(conn, attempt.id, PspOperation.CREATE, 1, now, rng)
-    match request.state:
-        case VendorRequestState.NOT_SENT:
-            # New, or the PSP said an earlier send did nothing.
-            pass
-        case VendorRequestState.SENT:
-            # Marked sent, no answer recorded: an earlier run died mid-call
-            # or got no answer. Whether to send again is the PSP's promise.
-            match account.create_guard:
-                case DuplicateGuard.VENDOR_CONSTRAINT:
-                    pass
-                case DuplicateGuard.NONE:
-                    return FindCall(
-                        account=account,
-                        request_id=request.id,
-                        reference=str(attempt.id),
-                        operation=PspOperation.CREATE,
-                    )
-                case DuplicateGuard.COMPENSABLE:
-                    raise AssertionError("a payment is never compensable")
-        case VendorRequestState.SUCCEEDED | VendorRequestState.REFUSED:
-            # An answer moves the attempt past `requested` in the same
-            # transaction that finishes the request.
-            raise AssertionError(
-                f"attempt {attempt.id} requested, create {request.state}"
-            )
+    if not may_send(request.state, account.create_guard):
+        return FindCall(
+            account=account,
+            request_id=request.id,
+            reference=str(attempt.id),
+            operation=PspOperation.CREATE,
+        )
     await _mark_sent(conn, request.id)
     return CreateCall(
-        account,
-        request.id,
-        PaymentRequest(
+        account=account,
+        request_id=request.id,
+        before=request.state,
+        request=PaymentRequest(
             reference=str(attempt.id),
             amount=attempt.amount,
             method=attempt.method,
@@ -550,7 +533,7 @@ async def send_create(
     match call:
         case CreateCall(account=account, request=request):
             created = await registry.create_payment(http, environment, account, request)
-            return CreateSent(created)
+            return CreateSent(call, created)
         case FindCall():
             return await _find(http, environment, call)
 
@@ -564,12 +547,10 @@ async def complete_create(
     rng: random.Random,
 ) -> Done | RetryLater:
     attempt = await lock_attempt(conn, attempt_id)
-    account = await _account(conn, attempt)
+    account = await read_psp_account(conn, attempt.psp_account_id)
     match answer:
-        case CreateSent(result=result):
-            return await _created(
-                conn, attempt, account, call.request_id, result, now, rng
-            )
+        case CreateSent(call=sent, result=result):
+            return await _created(conn, attempt, account, sent, result, now, rng)
         case Looked(result=result):
             return await _create_looked_up(
                 conn, attempt, account, call.request_id, result, now, rng
@@ -580,24 +561,26 @@ async def _created(
     conn: Connection,
     attempt: LockedAttempt,
     account: PspAccount,
-    request_id: PspRequestId,
+    call: CreateCall,
     result: CreateResult,
     now: datetime,
     rng: random.Random,
 ) -> Done | RetryLater:
     match result:
         case ProviderPayment() as payment:
-            await _finish_request(conn, request_id, VendorRequestState.SUCCEEDED, now)
+            await _finish_request(
+                conn, call.request_id, VendorRequestState.SUCCEEDED, now
+            )
             return await apply_payment(conn, attempt, account, payment, now, rng)
         case Declined(payment=payment, reason=reason):
             await _finish_request(
-                conn, request_id, VendorRequestState.REFUSED, now, reason
+                conn, call.request_id, VendorRequestState.REFUSED, now, reason
             )
             return await apply_payment(
                 conn, attempt, account, payment, now, rng, reason
             )
         case Unavailable(detail=detail):
-            await _unsend_request(conn, request_id)
+            await _unsend(conn, call)
             return RetryLater(f"create unavailable: {detail}")
         case OutcomeUnknown(detail=detail):
             return RetryLater(f"create outcome unknown: {detail}")
@@ -655,39 +638,24 @@ async def prepare_capture(
     if attempt.state != AttemptState.AUTHORISED:
         return NoCall(Stale())
     assert attempt.provider_payment_id is not None
-    account = await _account(conn, attempt)
+    account = await read_psp_account(conn, attempt.psp_account_id)
     request = await _latest_request(conn, attempt.id, PspOperation.CAPTURE)
     if request is None:
         request = await _new_request(
             conn, attempt.id, PspOperation.CAPTURE, 1, now, rng
         )
-    match request.state:
-        case VendorRequestState.NOT_SENT:
-            # New, or the PSP said an earlier send did nothing.
-            pass
-        case VendorRequestState.SENT:
-            match account.capture_guard:
-                case DuplicateGuard.VENDOR_CONSTRAINT:
-                    pass
-                case DuplicateGuard.NONE:
-                    return FindCall(
-                        account=account,
-                        request_id=request.id,
-                        reference=str(attempt.id),
-                        operation=PspOperation.CAPTURE,
-                    )
-                case DuplicateGuard.COMPENSABLE:
-                    raise AssertionError("a capture is never compensable")
-        case VendorRequestState.SUCCEEDED | VendorRequestState.REFUSED:
-            # An answer moves the attempt past `authorised` (or to a
-            # person) in the same transaction that finishes the request.
-            raise AssertionError(
-                f"attempt {attempt.id} authorised, capture {request.state}"
-            )
+    if not may_send(request.state, account.capture_guard):
+        return FindCall(
+            account=account,
+            request_id=request.id,
+            reference=str(attempt.id),
+            operation=PspOperation.CAPTURE,
+        )
     await _mark_sent(conn, request.id)
     return CaptureCall(
         account=account,
         request_id=request.id,
+        before=request.state,
         provider_payment_id=attempt.provider_payment_id,
         amount=attempt.amount,
         key=request.idempotency_key,
@@ -704,7 +672,7 @@ async def send_capture(
             captured = await registry.capture(
                 http, environment, account, payment_id, amount, key
             )
-            return CaptureSent(captured)
+            return CaptureSent(call, captured)
         case FindCall():
             return await _find(http, environment, call)
 
@@ -718,12 +686,10 @@ async def complete_capture(
     rng: random.Random,
 ) -> Done | RetryLater:
     attempt = await lock_attempt(conn, attempt_id)
-    account = await _account(conn, attempt)
+    account = await read_psp_account(conn, attempt.psp_account_id)
     match answer:
-        case CaptureSent(result=result):
-            return await _captured(
-                conn, attempt, account, call.request_id, result, now, rng
-            )
+        case CaptureSent(call=sent, result=result):
+            return await _captured(conn, attempt, account, sent, result, now, rng)
         case Looked(result=result):
             return await _capture_looked_up(
                 conn, attempt, account, call.request_id, result, now, rng
@@ -734,24 +700,28 @@ async def _captured(
     conn: Connection,
     attempt: LockedAttempt,
     account: PspAccount,
-    request_id: PspRequestId,
+    call: CaptureCall,
     result: CaptureResult,
     now: datetime,
     rng: random.Random,
 ) -> Done | RetryLater:
     match result:
         case ProviderPayment() as payment:
-            await _finish_request(conn, request_id, VendorRequestState.SUCCEEDED, now)
+            await _finish_request(
+                conn, call.request_id, VendorRequestState.SUCCEEDED, now
+            )
             return await apply_payment(conn, attempt, account, payment, now, rng)
         case NotCapturable(payment=payment):
-            await _finish_request(conn, request_id, VendorRequestState.REFUSED, now)
+            await _finish_request(
+                conn, call.request_id, VendorRequestState.REFUSED, now
+            )
             if payment.status == PaymentStatus.AUTHORISED:
                 return await _needs_person(
                     conn, attempt, account, "capture refused", now, rng
                 )
             return await apply_payment(conn, attempt, account, payment, now, rng)
         case Unavailable(detail=detail):
-            await _unsend_request(conn, request_id)
+            await _unsend(conn, call)
             return RetryLater(f"capture unavailable: {detail}")
         case OutcomeUnknown(detail=detail):
             return RetryLater(f"capture outcome unknown: {detail}")
@@ -815,7 +785,7 @@ async def prepare_cancel(
     if attempt.state != AttemptState.CANCELLING:
         return NoCall(Stale())
     assert attempt.provider_payment_id is not None
-    account = await _account(conn, attempt)
+    account = await read_psp_account(conn, attempt.psp_account_id)
     request = await _latest_request(conn, attempt.id, PspOperation.CANCEL)
     if request is None or request.state in (
         VendorRequestState.SUCCEEDED,
@@ -826,7 +796,12 @@ async def prepare_cancel(
             conn, attempt.id, PspOperation.CANCEL, number, now, rng
         )
     await _mark_sent(conn, request.id)
-    return CancelCall(account, request.id, attempt.provider_payment_id)
+    return CancelCall(
+        account=account,
+        request_id=request.id,
+        before=request.state,
+        provider_payment_id=attempt.provider_payment_id,
+    )
 
 
 async def send_cancel(
@@ -846,7 +821,7 @@ async def complete_cancel(
     rng: random.Random,
 ) -> Done | RetryLater:
     attempt = await lock_attempt(conn, attempt_id)
-    account = await _account(conn, attempt)
+    account = await read_psp_account(conn, attempt.psp_account_id)
     match result:
         case ProviderPayment() as payment:
             await _finish_request(
@@ -861,7 +836,7 @@ async def complete_cancel(
             )
             return await apply_payment(conn, attempt, account, payment, now, rng)
         case Unavailable(detail=detail):
-            await _unsend_request(conn, cancel.request_id)
+            await _unsend(conn, cancel)
             return RetryLater(f"cancel unavailable: {detail}")
         case OutcomeUnknown(detail=detail):
             return RetryLater(f"cancel outcome unknown: {detail}")
@@ -883,7 +858,9 @@ async def prepare_abandon(
         return NoCall(Stale())
     assert attempt.provider_payment_id is not None
     return AbandonCall(
-        await _account(conn, attempt), str(attempt.id), attempt.provider_payment_id
+        await read_psp_account(conn, attempt.psp_account_id),
+        str(attempt.id),
+        attempt.provider_payment_id,
     )
 
 
@@ -939,7 +916,7 @@ async def prepare_poll(
     attempt = await lock_attempt(conn, attempt_id)
     if attempt.state not in OPEN_STATES or attempt.provider_payment_id is None:
         return NoCall(Stale())
-    account = await _account(conn, attempt)
+    account = await read_psp_account(conn, attempt.psp_account_id)
     return PollCall(account, attempt.provider_payment_id)
 
 
@@ -962,7 +939,10 @@ async def prepare_fetch(
             | AttemptState.EXPIRED
             | AttemptState.CANCELLED
         ):
-            return PollCall(await _account(conn, attempt), attempt.provider_payment_id)
+            return PollCall(
+                await read_psp_account(conn, attempt.psp_account_id),
+                attempt.provider_payment_id,
+            )
         case (
             AttemptState.CAPTURED
             | AttemptState.CAPTURED_AGAIN

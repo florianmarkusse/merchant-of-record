@@ -1,35 +1,10 @@
-"""One call to a shop platform, and what every platform's answers share. What a status
-means below 500 is the platform's own, so its module says it."""
+"""What every shop platform's answers share."""
 
-import asyncio
-
-import httpx2
 from conventions_core import json_utils
 
 from mor.ids import ShopItemId, ShopVariantId
 from mor.shops.port import ShopVariant
-from mor.shops.records import ShopApp
-from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
-
-
-async def answer_to(
-    http: httpx2.AsyncClient, app: ShopApp, request: httpx2.Request
-) -> httpx2.Response | Unavailable | OutcomeUnknown:
-    """Any answer but a failure of the platform's own:
-
-    - connection refused or no such host: `Unavailable`, it never left;
-    - a timeout (bounded by the app's), a dropped connection or a 5xx:
-      `OutcomeUnknown`."""
-    try:
-        async with asyncio.timeout(app.timeout.total_seconds()):
-            response = await http.send(request)
-    except httpx2.ConnectError as error:
-        return Unavailable(repr(error))
-    except (httpx2.TransportError, TimeoutError) as error:
-        return OutcomeUnknown(repr(error))
-    if response.status_code >= 500:
-        return OutcomeUnknown(f"status {response.status_code}")
-    return response
+from mor.vendor_failures import UndecodableBody
 
 
 def object_of(body: bytes) -> dict[str, object] | UndecodableBody:

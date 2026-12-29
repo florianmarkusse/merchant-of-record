@@ -32,7 +32,14 @@ from mor.payouts.transfers import TransferState
 from mor.rails.port import RailAccount, RailStatusMode
 from tests.bank.support import BANK, bank_day, book_at_bank, show_rail
 from tests.helpers import count_rows
-from tests.payments.support import Setup, drain, drain_all_but, try_once, words
+from tests.payments.support import (
+    Setup,
+    drain,
+    drain_all_but,
+    try_once,
+    try_then_refuse,
+    words,
+)
 from tests.payouts.support import (
     PRICE,
     SAME_SITE,
@@ -426,10 +433,7 @@ def test_a_transfer_that_may_have_left_can_be_linked_after_a_resend_that_never_d
         await rail_fault(setup, "timeout_after_work")
         await press_approve(setup, start.payout_id)
         await drain_all_but(setup, ConsumerName.RAIL_TRANSFER_CREATE)
-        await try_once(setup, ConsumerName.RAIL_TRANSFER_CREATE)
-        setup.clock[0] += timedelta(minutes=2)
-        setup.wired.network.refuse_next = 1
-        await try_once(setup, ConsumerName.RAIL_TRANSFER_CREATE)
+        await try_then_refuse(setup, ConsumerName.RAIL_TRANSFER_CREATE)
         (sent,) = (await history_of(setup, start.payout_id)).instructions
         assert (sent.state, sent.sends) == (TransferState.REQUESTED, 2)
         async with await connect(setup.url) as conn:

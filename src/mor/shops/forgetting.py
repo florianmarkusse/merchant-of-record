@@ -84,8 +84,7 @@ async def forget_shop(
     if not await has_open_redaction(conn, shop.app_id, shop.shop_domain):
         return Stale()
     if standing is not None:
-        merchant_known = await lock_merchant(conn, standing.merchant_id)
-        assert merchant_known, "the connection's foreign key"
+        await lock_merchant(conn, standing.merchant_id)
         await forget_products(
             conn, standing.merchant_id, standing.id, FORGETTER, now, rng
         )

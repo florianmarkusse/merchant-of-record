@@ -533,12 +533,10 @@ async def run_local(
         case ConsumerName.ORDER_CONFIRMATION_EXPIRE:
             order_id = expect(fact, OrderConfirmationDueV1).order_id
             waiting_order = await lock_order(conn, order_id)
-            assert waiting_order is not None, f"no order {order_id}"
             return await mor.orders.confirming.time_out(conn, waiting_order, now, rng)
         case ConsumerName.INVOICE_ISSUE:
             order_id = expect(fact, OrderPaidV1).order_id
             paid_order = await lock_order(conn, order_id)
-            assert paid_order is not None, f"no order {order_id}"
             return await mor.invoices.store.issue_invoice(conn, paid_order, now, rng)
         case ConsumerName.SESSION_PAYMENT_ENDED:
             if not isinstance(
@@ -668,7 +666,6 @@ async def run_local(
                 raise WrongFact(expected="shipment_create", actual=fact)
             order_id = fact.order_id
             paid_order = await lock_order(conn, order_id)
-            assert paid_order is not None, f"no order {order_id}"
             return await mor.shipments.flow.create_shipment(conn, paid_order, now, rng)
         case ConsumerName.CARRIER_INBOX_DECODE:
             # Locks nothing: reads its inbox row, which never changes; each
@@ -710,11 +707,9 @@ async def run_local(
         case ConsumerName.SHIPMENT_CANCEL_REFUND:
             cancelled = expect(fact, ShipmentCancelledV1)
             whole_order = await lock_order(conn, cancelled.order_id)
-            assert whole_order is not None, f"no order {cancelled.order_id}"
             # Not locked: it stays cancelled, and no step of its booking or its
             # invoices changes what this reads.
             ended = await read_shipment(conn, cancelled.shipment_id)
-            assert ended is not None, f"no shipment {cancelled.shipment_id}"
             return await mor.refunds.requests.refund_cancelled(
                 conn, whole_order, ended, now, rng
             )
@@ -743,7 +738,6 @@ async def run_local(
             if disputed_id is None:
                 return Stale()  # a second capture has no order
             disputed = await lock_order(conn, disputed_id)
-            assert disputed is not None, f"no order {disputed_id}"
             return await mor.disputes.resuming.resume_refunds(conn, disputed, now, rng)
         case ConsumerName.CREDIT_NOTE_ISSUE:
             if not isinstance(fact, RefundRequestedV1 | InvoiceIssuedV1):
@@ -757,7 +751,6 @@ async def run_local(
                 case InvoiceIssuedV1(order_id=order_id):
                     pass
             invoiced = await lock_order(conn, order_id)
-            assert invoiced is not None, f"no order {order_id}"
             return await mor.invoices.credit_notes.issue_credit_notes(
                 conn, invoiced, now, rng
             )
@@ -770,7 +763,6 @@ async def run_local(
         case ConsumerName.RETURN_SEND_BY:
             booked_id = expect(fact, ShipmentLabelBookedV1).shipment_id
             booked = await read_shipment(conn, booked_id)
-            assert booked is not None, f"no shipment {booked_id}"
             if not isinstance(booked.journey, OfReturn):
                 return Stale()  # the parcel to the buyer
             to_send = await lock_return(conn, booked.journey.return_id)
@@ -798,7 +790,6 @@ async def run_local(
                     pass
                 case ShipmentDeliveredV1(shipment_id=delivered_id):
                     delivered = await read_shipment(conn, delivered_id)
-                    assert delivered is not None, f"no shipment {delivered_id}"
                     if not isinstance(delivered.journey, OfReturn):
                         return Stale()  # the parcel to the buyer
                     return_id = delivered.journey.return_id

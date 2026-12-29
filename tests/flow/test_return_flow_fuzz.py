@@ -527,7 +527,6 @@ class ReturnFlow(RuleBasedStateMachine):
                 self.worker, books, asked, self.partial, self.clock[0]
             )
             order = await lock_order(self.worker, asked.order_id)
-            assert order is not None
             answer = await ask_return(
                 self.worker,
                 order,
@@ -760,7 +759,6 @@ class ReturnFlow(RuleBasedStateMachine):
     async def _refund_beside(self, order_id: OrderId, units: list[RefundUnits]) -> None:
         async with transaction(self.worker):
             order = await lock_order(self.worker, order_id)
-            assert order is not None
             await request_refund(
                 self.worker,
                 order,

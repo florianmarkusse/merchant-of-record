@@ -197,7 +197,6 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
             async with await connect(database_url) as conn:
                 for session_id in sessions:
                     session = await session_by_id(conn, session_id)
-                    assert session is not None
                     assert session.state.value == "quoted", session_id
         finally:
             await observer.close()

@@ -36,8 +36,8 @@ from mor.ids import (
     SettlementPayoutId,
 )
 from mor.ledger.account import Account, Bank, BankSuspense
-from mor.ledger.entry import JournalEntry, Line, build_entry, credit, debit
-from mor.money.amount import Money
+from mor.ledger.entry import JournalEntry, Line, build_entry, post
+from mor.money.amount import Money, negated
 
 
 def entry_key(
@@ -57,14 +57,6 @@ def booked_at(booked_on: date) -> datetime:
     return datetime.combine(booked_on, time(), UTC)
 
 
-def _post(lines: list[Line], account: Account, amount: Money) -> None:
-    """Debit a positive amount, credit a negative one."""
-    if amount.amount_minor > 0:
-        lines.append(debit(account, amount))
-    else:
-        lines.append(credit(account, Money(-amount.amount_minor, amount.currency)))
-
-
 def bank_entry(
     bank_account_id: BankAccountId,
     vendor_entry_id: BankTransactionId,
@@ -77,12 +69,8 @@ def bank_entry(
     """What the bank shows, in `bank`, and unexplained until matched.
     `amount` is signed and never zero."""
     lines: list[Line] = []
-    _post(lines, Bank(bank_account_id), amount)
-    _post(
-        lines,
-        BankSuspense(bank_account_id),
-        Money(-amount.amount_minor, amount.currency),
-    )
+    post(lines, Bank(bank_account_id), amount)
+    post(lines, BankSuspense(bank_account_id), negated(amount))
     return build_entry(
         entry_key(bank_account_id, vendor_entry_id),
         f"bank entry {vendor_entry_id}",
@@ -108,8 +96,8 @@ def match_entry(
     """An entry explained: it leaves suspense and clears what we had in transit or
     owed. `amount` is signed, as the bank shows it."""
     lines: list[Line] = []
-    _post(lines, BankSuspense(bank_account_id), amount)
-    _post(lines, clears, Money(-amount.amount_minor, amount.currency))
+    post(lines, BankSuspense(bank_account_id), amount)
+    post(lines, clears, negated(amount))
     return build_entry(
         match_key(bank_account_id, vendor_entry_id),
         f"bank entry {vendor_entry_id} is {what}",

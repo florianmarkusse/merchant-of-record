@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import NewType
 
-from postgresql_kit.rows import has_row
+from postgresql_kit.rows import has_row, one_row
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -215,20 +215,15 @@ async def lock_attempt(conn: Connection, attempt_id: PaymentAttemptId) -> Locked
     return LockedAttempt(_attempt(row))
 
 
-async def read_attempt(
-    conn: Connection, attempt_id: PaymentAttemptId
-) -> Attempt | None:
+async def read_attempt(conn: Connection, attempt_id: PaymentAttemptId) -> Attempt:
     """Without a lock: for a step that reads another aggregate's attempt."""
-    async with conn.cursor(row_factory=class_row(_Row)) as cur:
-        await cur.execute(
-            f"""
-            SELECT {_ATTEMPT_COLUMNS}
-            FROM payment_attempt WHERE id = %(attempt_id)s
-            """,
-            {"attempt_id": attempt_id},
-        )
-        row = await cur.fetchone()
-    return None if row is None else _attempt(row)
+    row = await one_row(
+        conn,
+        f"SELECT {_ATTEMPT_COLUMNS} FROM payment_attempt WHERE id = %(attempt_id)s",
+        {"attempt_id": attempt_id},
+        _Row,
+    )
+    return _attempt(row)
 
 
 async def session_attempts(

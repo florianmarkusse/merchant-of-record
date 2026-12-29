@@ -67,7 +67,6 @@ async def _waiting(
     if await read_order(conn, entry.merchant_id, order_id) is None:
         return NoSuchOrder()
     order = await lock_order(conn, order_id)
-    assert order is not None, order_id  # nothing deletes an order
     confirmation = await read_confirmation(conn, order_id)
     if confirmation is None:
         return NoSuchOrder()
@@ -169,7 +168,6 @@ async def cancel_order(
     """Asked again, by whomever, it is the same one. The order's lock, then its
     shipment's."""
     order = await lock_order(conn, order_id)
-    assert order is not None, order_id  # the caller read it
     confirmation = await read_confirmation(conn, order_id)
     if confirmation is not None:
         if confirmation.state == ConfirmationState.AWAITING_MERCHANT:

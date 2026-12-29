@@ -73,7 +73,7 @@ async def create_order(
     (its unique key), for the captured attempt."""
     attempt_id = captured.payment_attempt_id
     attempt = await read_attempt(conn, attempt_id)
-    assert attempt is not None and attempt.state == AttemptState.CAPTURED
+    assert attempt.state == AttemptState.CAPTURED
     quote = await read_made_quote(conn, attempt.quote_id)
     order_id = OrderId(new_uuid7(now, rng))
     inserted = await has_row(
@@ -115,7 +115,6 @@ async def create_order(
             deliver_at=expires_at,
         )
     address = await read_address(conn, quote.address_id)
-    assert address is not None
     option = quote.options[attempt.option_no]
     entry = capture_entry(
         order_id,

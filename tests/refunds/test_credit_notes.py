@@ -161,12 +161,10 @@ def test_an_invoice_and_a_refund_at_once_still_leave_one_note(
 
         async def invoice(conn: Connection) -> None:
             order = await lock_order(conn, order_id)
-            assert order is not None
             await issue_invoice(conn, order, setup.clock[0], setup.rng)
 
         async def refund(conn: Connection) -> None:
             order = await lock_order(conn, order_id)
-            assert order is not None
             await request_refund(
                 conn,
                 order,
@@ -179,7 +177,6 @@ def test_an_invoice_and_a_refund_at_once_still_leave_one_note(
 
         async def note(conn: Connection) -> None:
             order = await lock_order(conn, order_id)
-            assert order is not None
             await issue_credit_notes(conn, order, setup.clock[0], setup.rng)
 
         await second_waits(setup.url, invoice, refund)

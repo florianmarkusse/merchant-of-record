@@ -83,7 +83,6 @@ async def prepare_renew(
     if not _still_wanted(renewal, connection):
         return NoCall(Stale())
     app = await read_app(conn, renewal.secret_keys, connection.app_id)
-    assert app is not None  # the connection's foreign key
     match app.token_mode:
         case TokenMode.SIGNED_KEY:
             request = registry.sign_request(app, connection.shop_domain, now, rng)

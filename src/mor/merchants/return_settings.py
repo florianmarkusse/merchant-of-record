@@ -276,8 +276,7 @@ async def set_return_settings(
 ) -> None:
     """In force from now, in place of all of the earlier ones. The same as those in
     force write nothing. The merchant's lock gives the number."""
-    known = await lock_merchant(conn, merchant_id)
-    assert known, "the caller read the merchant, and one is never removed"
+    await lock_merchant(conn, merchant_id)
     held = await return_settings_in_force(conn, merchant_id)
     if held is not None and held.choices == choices:
         return

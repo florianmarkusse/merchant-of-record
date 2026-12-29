@@ -98,7 +98,7 @@ class _AppRow:
     sealed_with: int
 
 
-async def read_app(
+async def find_app(
     conn: Connection, secret_keys: SecretKeys, app_id: ShopAppId
 ) -> ShopApp | None:
     """The app with its secrets opened."""
@@ -134,6 +134,15 @@ async def read_app(
         ),
         signing_key=signing_key,
     )
+
+
+async def read_app(
+    conn: Connection, secret_keys: SecretKeys, app_id: ShopAppId
+) -> ShopApp:
+    """For an id of ours, so it is there. One from outside: `find_app`."""
+    found = await find_app(conn, secret_keys, app_id)
+    assert found is not None, app_id
+    return found
 
 
 async def lock_app(conn: Connection, app_id: ShopAppId) -> None:

@@ -150,7 +150,6 @@ async def decode_inbox(
     mode = stored.mode
     body = stored.body
     account = await read_psp_account(conn, account_id)
-    assert account is not None, f"no psp account {account_id}"
 
     match mode:
         case (
@@ -394,7 +393,6 @@ async def apply_event(
     if isinstance(target, StaleEvent):
         return Applied()
     account = await read_psp_account(conn, attempt.psp_account_id)
-    assert account is not None
     await move(
         conn,
         attempt,

@@ -62,6 +62,7 @@ from tests.payments.support import (
     drain,
     drain_all_but,
     quoted_session,
+    try_then_refuse,
     with_setup,
 )
 from tests.races import Race, new_race, run_race, turns_from, waited_at_a_lock
@@ -523,6 +524,46 @@ def test_a_label_whose_answer_comes_after_the_request_is_cancelled_at_once(
         assert len(await _labels(setup)) == (
             2 if guard == DuplicateGuard.COMPENSABLE else 1
         )
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+def test_a_booking_no_call_of_which_left_is_cancelled_without_one(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
+        await approve_at_the_psp(setup)
+        await drain_all_but(setup, ConsumerName.CARRIER_BOOK)
+        setup.wired.network.refuse_next = 1
+        await try_then_refuse(setup, ConsumerName.CARRIER_BOOK)
+        asked = await _ask(setup)
+        assert isinstance(asked, Cancellation)
+        assert asked.state == CancellationState.CANCELLED
+        await drain(setup)
+        await _assert_cancelled(setup)
+        assert await _labels(setup) == []
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+
+
+@pytest.mark.parametrize(
+    "guard", [DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.COMPENSABLE]
+)
+def test_a_booking_that_may_have_a_label_waits_for_it_after_a_resend_that_never_left(
+    database_url: str, guard: DuplicateGuard
+) -> None:
+    async def body(setup: Setup) -> None:
+        await make_carrier(setup, CarrierTrackingMode.PUSH_FAT, guard)
+        await fault(setup, "timeout_after_work")
+        await approve_at_the_psp(setup)
+        await drain_all_but(setup, ConsumerName.CARRIER_BOOK)
+        await try_then_refuse(setup, ConsumerName.CARRIER_BOOK)
+        asked = await _ask(setup)
+        assert isinstance(asked, Cancellation)
+        assert asked.state == CancellationState.ASKED
+        await drain(setup)
+        await _assert_cancelled(setup)
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 

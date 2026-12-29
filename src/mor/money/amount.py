@@ -52,6 +52,10 @@ def subtract(a: Money, b: Money) -> Money:
     return Money(a.amount_minor - b.amount_minor, a.currency)
 
 
+def negated(amount: Money) -> Money:
+    return Money(-amount.amount_minor, amount.currency)
+
+
 _MAJOR = re.compile(r"(-?)([0-9]+)(?:\.([0-9]+))?")
 
 

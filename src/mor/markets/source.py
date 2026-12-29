@@ -84,7 +84,7 @@ from mor.markets.records import (
     UndeliverableOutcome,
 )
 from mor.money.amount import Money
-from mor.money.currency import Currency
+from mor.money.currency import Currency, currency_of
 
 
 FILES = (
@@ -251,9 +251,9 @@ def _currency(errors: list[SourceError], at: At, column: str) -> Currency | Unpa
     value = _required(errors, at, column)
     if isinstance(value, Unparsed):
         return value
-    for currency in Currency:
-        if currency.value == value:
-            return currency
+    currency = currency_of(value)
+    if currency is not None:
+        return currency
     _fail(errors, at, f"{column} {value!r} is not a currency we support")
     return Unparsed()
 

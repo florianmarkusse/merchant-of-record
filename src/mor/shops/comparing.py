@@ -325,7 +325,6 @@ async def prepare_page(
         await _end(conn, run, CatalogRunState.STOPPED, now)
         return NoCall(Applied())
     app = await read_app(conn, wanted.secret_keys, connection.app_id)
-    assert app is not None  # the connection's foreign key
     return PageCall(
         app=app,
         connection_id=connection_id,

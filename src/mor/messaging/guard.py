@@ -30,3 +30,21 @@ class VendorRequestState(StrEnum):
     SENT = "sent"
     SUCCEEDED = "succeeded"
     REFUSED = "refused"
+
+
+def may_send(state: VendorRequestState, guard: DuplicateGuard) -> bool:
+    """Whether to send a request, asked under its lock. False: an earlier send got no
+    answer and the vendor promises nothing, so it is only looked up, or left to a
+    person. An answer moves its flow on in the transaction that finishes the request,
+    so a finished one is never asked about."""
+    match state:
+        case VendorRequestState.NOT_SENT:
+            return True
+        case VendorRequestState.SENT:
+            match guard:
+                case DuplicateGuard.VENDOR_CONSTRAINT | DuplicateGuard.COMPENSABLE:
+                    return True
+                case DuplicateGuard.NONE:
+                    return False
+        case VendorRequestState.SUCCEEDED | VendorRequestState.REFUSED:
+            raise AssertionError(f"a request that is {state} was not moved on")

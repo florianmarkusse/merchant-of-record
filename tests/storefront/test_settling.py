@@ -58,7 +58,6 @@ class _Now:
 async def _now(shops: Shops, merchant_id: MerchantId) -> _Now:
     async with await connect(shops.url) as conn:
         seller = await read_merchant(conn, merchant_id)
-        assert seller is not None
         return _Now(seller, await storefront(conn, merchant_id))
 
 

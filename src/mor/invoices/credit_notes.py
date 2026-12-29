@@ -153,7 +153,6 @@ async def issue_credit_notes(
         return Stale()
     quote = await read_made_quote(conn, order.quote_id)
     session = await session_by_id(conn, order.session_id)
-    assert session is not None, order.id
     for refund in owed:
         await _issue(
             conn, order, InvoiceId(invoice_id), quote, session.lines, refund, now, rng

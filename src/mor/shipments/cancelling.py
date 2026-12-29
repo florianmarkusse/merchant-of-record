@@ -83,18 +83,16 @@ class IsAReturn:
 async def _account(conn: Connection, shipment: Shipment) -> CarrierAccount:
     """A shipment with a label has an account (`shipment`'s CHECK)."""
     assert shipment.carrier_account_id is not None, shipment.id
-    account = await read_carrier_account(conn, shipment.carrier_account_id)
-    assert account is not None  # the shipment's foreign key
-    return account
+    return await read_carrier_account(conn, shipment.carrier_account_id)
 
 
 async def _nothing_was_booked(conn: Connection, shipment: Shipment) -> bool:
-    """Whether a `booking` shipment's request can have made no label: it was never
-    sent, or once, and the carrier said that did nothing. Read under the row lock,
-    and `sent` is committed before any call, so none is out."""
+    """Whether a `booking` shipment's request can have made no label: no call of it
+    ever reached the carrier. Read under the row lock, and `sent` is committed before
+    any call, so none is out."""
     request = await latest_request(conn, shipment.id, CarrierOperation.BOOK)
     assert request is not None, shipment.id  # made before `booking`
-    return request.state == VendorRequestState.NOT_SENT and request.sends <= 1
+    return request.state == VendorRequestState.NOT_SENT
 
 
 async def ask_cancel(
@@ -161,10 +159,11 @@ def cancel_offered(shipment: Shipment | None, asked: Cancellation | None) -> boo
 # --- carrier_cancel -----------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CancelLabel:
     account: CarrierAccount
     request_id: CarrierRequestId
+    before: VendorRequestState  # the request's, before this call marked it sent
     tracking_number: TrackingNumber
 
 
@@ -185,7 +184,10 @@ async def prepare_cancel(
     # Cancelling twice leaves a label cancelled: a lost answer is asked for again.
     await mark_sent(conn, request.id)
     return CancelLabel(
-        await _account(conn, shipment), request.id, request.target_tracking_number
+        account=await _account(conn, shipment),
+        request_id=request.id,
+        before=request.state,
+        tracking_number=request.target_tracking_number,
     )
 
 
@@ -221,7 +223,7 @@ async def complete_cancel(
             await end_too_late(conn, shipment, CANCEL_ACTOR, now, rng)
             return Done(Applied())
         case Unavailable(detail=detail):
-            await unsend_request(conn, call.request_id)
+            await unsend_request(conn, call.request_id, call.before)
             return RetryLater(f"cancel unavailable: {detail}")
         case OutcomeUnknown(detail=detail):
             return RetryLater(f"cancel outcome unknown: {detail}")

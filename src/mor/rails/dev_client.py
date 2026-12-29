@@ -1,7 +1,6 @@
 """Client for the fake payout rail's API (`mor.dev_vendors.rail`): our records out,
 never our database. Amounts are decimal strings in major units."""
 
-import asyncio
 import re
 from fractions import Fraction
 
@@ -11,7 +10,7 @@ from conventions_core import json_utils
 from mor.dates import parse_instant
 from mor.ids import RailConversionId, RailEventId, RailTransferId
 from mor.money.amount import InvalidAmount, Money, format_major, parse_major
-from mor.money.currency import Currency
+from mor.money.currency import currency_of
 from mor.rails.port import (
     ConversionRefused,
     ConversionRequest,
@@ -35,7 +34,8 @@ from mor.rails.port import (
     TransferResult,
     TransferStatus,
 )
-from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
+from mor.vendor_calls import answer_to
+from mor.vendor_failures import OutcomeUnknown, UndecodableBody
 from mor.vendor_inbox import hmac_sha256_signed
 
 
@@ -44,21 +44,6 @@ ACCOUNT_REFUSED = "account_refused"
 INSUFFICIENT_FUNDS = "insufficient_funds"
 AMOUNT_TOO_SMALL = "amount_too_small"
 _RATE = re.compile(r"[0-9]+(\.[0-9]+)?")
-
-
-async def _send(
-    http: httpx2.AsyncClient, account: RailAccount, request: httpx2.Request
-) -> httpx2.Response | Unavailable | OutcomeUnknown:
-    try:
-        async with asyncio.timeout(account.timeout.total_seconds()):
-            sent = await http.send(request)
-    except httpx2.ConnectError as error:
-        return Unavailable(repr(error))
-    except (TimeoutError, httpx2.TransportError) as error:
-        return OutcomeUnknown(repr(error))
-    if sent.status_code >= 500:
-        return OutcomeUnknown(f"status {sent.status_code}")
-    return sent
 
 
 def _text(fields: dict[str, object], name: str) -> str | None:
@@ -70,12 +55,11 @@ def _amount(
     fields: dict[str, object], named: str = "amount", unit: str = "currency"
 ) -> Money | None:
     text = _text(fields, named)
-    code = _text(fields, unit)
-    for currency in Currency:
-        if currency.value == code and text is not None:
-            amount = parse_major(text, currency)
-            return None if isinstance(amount, InvalidAmount) else amount
-    return None
+    currency = currency_of(_text(fields, unit))
+    if text is None or currency is None:
+        return None
+    amount = parse_major(text, currency)
+    return None if isinstance(amount, InvalidAmount) else amount
 
 
 def _object(body: bytes) -> dict[str, object] | None:
@@ -106,9 +90,9 @@ def _transfer(raw: object) -> RailTransfer | UndecodableBody:
 async def create_transfer(
     http: httpx2.AsyncClient, account: RailAccount, request: TransferRequest
 ) -> TransferResult:
-    sent = await _send(
+    sent = await answer_to(
         http,
-        account,
+        account.timeout,
         http.build_request(
             "POST",
             account.base_url + "/transfers",
@@ -141,9 +125,9 @@ async def create_transfer(
 async def find_transfers(
     http: httpx2.AsyncClient, account: RailAccount, reference: str
 ) -> FindTransfersResult:
-    sent = await _send(
+    sent = await answer_to(
         http,
-        account,
+        account.timeout,
         http.build_request(
             "GET", account.base_url + "/transfers", params={"reference": reference}
         ),
@@ -170,9 +154,9 @@ async def fetch_transfer(
     account: RailAccount,
     provider_transfer_id: RailTransferId,
 ) -> TransferPageResult:
-    sent = await _send(
+    sent = await answer_to(
         http,
-        account,
+        account.timeout,
         http.build_request(
             "GET", f"{account.base_url}/transfers/{provider_transfer_id}"
         ),
@@ -187,8 +171,8 @@ async def fetch_transfer(
 async def fetch_balances(
     http: httpx2.AsyncClient, account: RailAccount
 ) -> RailBalancesResult:
-    sent = await _send(
-        http, account, http.build_request("GET", account.base_url + "/balances")
+    sent = await answer_to(
+        http, account.timeout, http.build_request("GET", account.base_url + "/balances")
     )
     if not isinstance(sent, httpx2.Response):
         return sent
@@ -242,9 +226,9 @@ async def convert(
     http: httpx2.AsyncClient, account: RailAccount, request: ConversionRequest
 ) -> ConversionResult:
     side = "buy_amount" if request.asked.currency == request.buy else "sell_amount"
-    sent = await _send(
+    sent = await answer_to(
         http,
-        account,
+        account.timeout,
         http.build_request(
             "POST",
             account.base_url + "/conversions",
@@ -274,9 +258,9 @@ async def convert(
 async def find_conversions(
     http: httpx2.AsyncClient, account: RailAccount, reference: str
 ) -> FindConversionsResult:
-    sent = await _send(
+    sent = await answer_to(
         http,
-        account,
+        account.timeout,
         http.build_request(
             "GET", account.base_url + "/conversions", params={"reference": reference}
         ),

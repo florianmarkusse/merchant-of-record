@@ -208,7 +208,6 @@ async def start_checkout(
     if market is None:
         return NotSelling()
     seller = await read_merchant(conn, storefront.merchant_id)
-    assert seller is not None, "the storefront's foreign key"
     catalog = await read_seller_catalog(conn, seller, categories_of(market))
     goods = goods_of(catalog, cart)
     if not isinstance(goods, Goods):

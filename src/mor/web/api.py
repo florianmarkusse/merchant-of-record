@@ -293,7 +293,6 @@ async def get_checkout_session(
         country: CountryCode | None = None
         if session.address_id is not None:
             address = await read_address(conn, session.address_id)
-            assert address is not None
             country = address.country
         quote: StoredQuote | None = None
         if session.quote_id is not None:
@@ -326,7 +325,6 @@ async def get_order(
         assert session is not None
         quote = await read_made_quote(conn, order.quote_id)
         address = await read_address(conn, order.address_id)
-        assert address is not None
         tax_invoice = await invoice_for_order(conn, order.id)
         shipment = await order_shipment(conn, order.id)
         reached: list[ReachedMilestone] = []
@@ -440,7 +438,6 @@ async def create_refund(
                 )
             )
         order = await lock_order(conn, own.id)
-        assert order is not None, own.id  # nothing deletes an order
         made = await request_refund(
             conn,
             order,
@@ -895,7 +892,6 @@ async def post_merchant_settings(
                 conn, auth.merchant.id, decoded.support_email, actor, now
             )
         seller = await read_merchant(conn, auth.merchant.id)
-        assert seller is not None
     return json_response(200, merchant_out(seller))
 
 

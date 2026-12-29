@@ -420,7 +420,6 @@ async def refund_what_cannot_be_opened(
                 rest.append(RefundUnits(line_no, left))
         async with transaction(conn):
             order = await lock_order(conn, row.order_id)
-            assert order is not None
             await request_refund(
                 conn, order, RefundReason.WITHDRAWAL, rest, STAFF, now, rng
             )

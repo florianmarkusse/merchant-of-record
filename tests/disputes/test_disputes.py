@@ -487,7 +487,6 @@ def test_a_refund_beside_a_dispute_s_opening_waits_and_is_refused(
 
         async def refunds(conn: Connection) -> None:
             order = await lock_order(conn, order_id)
-            assert order is not None
             answers.append(
                 await request_refund(
                     conn,

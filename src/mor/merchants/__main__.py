@@ -43,9 +43,9 @@ from mor.merchants.ship_from import set_ship_from, ship_from_countries
 from mor.merchants.store import (
     create_api_key,
     create_merchant,
+    find_merchant,
     key_env,
     merchants,
-    read_merchant,
     revoke_api_key,
 )
 from mor.public_ids import merchant_public_id, parse_merchant_id
@@ -70,7 +70,7 @@ async def _link(
         advisory_lock(conn, opening_lock(app_id, shop_domain)),
         transaction(conn),
     ):
-        if merchant_id is None or await read_merchant(conn, merchant_id) is None:
+        if merchant_id is None or await find_merchant(conn, merchant_id) is None:
             print(f"no merchant {wanted}", file=sys.stderr)
             return 1
         linked = await link_shop(conn, app_id, shop_domain, merchant_id, OPERATOR, now)
@@ -156,7 +156,7 @@ async def _main(argv: list[str]) -> int:
                 async with transaction(conn):
                     if (
                         merchant_id is None
-                        or await read_merchant(conn, merchant_id) is None
+                        or await find_merchant(conn, merchant_id) is None
                     ):
                         print(f"no merchant {args.merchant}", file=sys.stderr)
                         return 1
@@ -191,7 +191,7 @@ async def _main(argv: list[str]) -> int:
                 async with transaction(conn):
                     if (
                         merchant_id is None
-                        or await read_merchant(conn, merchant_id) is None
+                        or await find_merchant(conn, merchant_id) is None
                     ):
                         print(f"no merchant {args.merchant}", file=sys.stderr)
                         return 1

@@ -17,7 +17,6 @@ Its webhooks are signed with HMAC-SHA256 over the raw body
 thin one an event's id and tracking number.
 """
 
-import asyncio
 import csv
 import io
 import re
@@ -74,9 +73,10 @@ from mor.ids import (
     ExportDeclarationNo,
     TrackingNumber,
 )
-from mor.money.currency import Currency, exponent
+from mor.money.currency import Currency, currency_of, exponent
 from mor.money.rounding import RoundingMode, round_fraction
-from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
+from mor.vendor_calls import answer_to
+from mor.vendor_failures import OutcomeUnknown, UndecodableBody
 from mor.vendor_inbox import hmac_sha256_signed
 
 
@@ -112,37 +112,26 @@ def _kind(text: str) -> PricePartKind | None:
     return None
 
 
-def _currency(text: str) -> Currency | None:
-    for currency in Currency:
-        if currency.value == text:
-            return currency
-    return None
-
-
 async def quote_rate(
     http: httpx2.AsyncClient, account: CarrierAccount, question: PriceQuestion
 ) -> QuoteRateResult:
     parcel = question.parcel
-    try:
-        async with asyncio.timeout(account.timeout.total_seconds()):
-            response = await http.post(
-                account.base_url + "/rates",
-                json={
-                    "service": question.service,
-                    "origin": question.origin,
-                    "destination": question.destination,
-                    "weight_g": parcel.weight_g,
-                    "length_mm": parcel.length_mm,
-                    "width_mm": parcel.width_mm,
-                    "height_mm": parcel.height_mm,
-                },
-            )
-    except httpx2.ConnectError as error:
-        return Unavailable(repr(error))
-    except (TimeoutError, httpx2.TransportError) as error:
-        return OutcomeUnknown(repr(error))
-    if response.status_code >= 500:
-        return OutcomeUnknown(f"status {response.status_code}")
+    request = http.build_request(
+        "POST",
+        account.base_url + "/rates",
+        json={
+            "service": question.service,
+            "origin": question.origin,
+            "destination": question.destination,
+            "weight_g": parcel.weight_g,
+            "length_mm": parcel.length_mm,
+            "width_mm": parcel.width_mm,
+            "height_mm": parcel.height_mm,
+        },
+    )
+    response = await answer_to(http, account.timeout, request)
+    if not isinstance(response, httpx2.Response):
+        return response
     if response.status_code == 404:
         try:
             error = msgspec.json.decode(response.content, type=_Error)
@@ -157,7 +146,7 @@ async def quote_rate(
         answer = msgspec.json.decode(response.content, type=_Answer)
     except msgspec.DecodeError as error:
         return UndecodableBody(str(error))
-    currency = _currency(answer.currency)
+    currency = currency_of(answer.currency)
     if currency is None:
         return UndecodableBody(f"unknown currency {answer.currency!r}")
     parts: list[PricePart] = []
@@ -261,19 +250,15 @@ async def book(
     http: httpx2.AsyncClient, account: CarrierAccount, request: BookRequest
 ) -> BookResult:
     """A 422 is a refusal by the carrier: nothing was booked."""
-    try:
-        async with asyncio.timeout(account.timeout.total_seconds()):
-            response = await http.post(
-                account.base_url + "/shipments",
-                json=_book_body(request),
-                headers={"Idempotency-Key": request.key},
-            )
-    except httpx2.ConnectError as error:
-        return Unavailable(repr(error))
-    except (TimeoutError, httpx2.TransportError) as error:
-        return OutcomeUnknown(repr(error))
-    if response.status_code >= 500:
-        return OutcomeUnknown(f"status {response.status_code}")
+    asked = http.build_request(
+        "POST",
+        account.base_url + "/shipments",
+        json=_book_body(request),
+        headers={"Idempotency-Key": request.key},
+    )
+    response = await answer_to(http, account.timeout, asked)
+    if not isinstance(response, httpx2.Response):
+        return response
     if response.status_code == 422:
         try:
             error = msgspec.json.decode(response.content, type=_Error)
@@ -303,17 +288,12 @@ async def book(
 async def find_by_reference(
     http: httpx2.AsyncClient, account: CarrierAccount, reference: str
 ) -> FindResult:
-    try:
-        async with asyncio.timeout(account.timeout.total_seconds()):
-            response = await http.get(
-                account.base_url + "/shipments", params={"reference": reference}
-            )
-    except httpx2.ConnectError as error:
-        return Unavailable(repr(error))
-    except (TimeoutError, httpx2.TransportError) as error:
-        return OutcomeUnknown(repr(error))
-    if response.status_code >= 500:
-        return OutcomeUnknown(f"status {response.status_code}")
+    request = http.build_request(
+        "GET", account.base_url + "/shipments", params={"reference": reference}
+    )
+    response = await answer_to(http, account.timeout, request)
+    if not isinstance(response, httpx2.Response):
+        return response
     if response.status_code != 200:
         return UndecodableBody(f"status {response.status_code}")
     try:
@@ -342,17 +322,12 @@ async def find_by_reference(
 async def cancel(
     http: httpx2.AsyncClient, account: CarrierAccount, tracking_number: TrackingNumber
 ) -> CancelResult:
-    try:
-        async with asyncio.timeout(account.timeout.total_seconds()):
-            response = await http.post(
-                f"{account.base_url}/shipments/{tracking_number}/cancel"
-            )
-    except httpx2.ConnectError as error:
-        return Unavailable(repr(error))
-    except (TimeoutError, httpx2.TransportError) as error:
-        return OutcomeUnknown(repr(error))
-    if response.status_code >= 500:
-        return OutcomeUnknown(f"status {response.status_code}")
+    request = http.build_request(
+        "POST", f"{account.base_url}/shipments/{tracking_number}/cancel"
+    )
+    response = await answer_to(http, account.timeout, request)
+    if not isinstance(response, httpx2.Response):
+        return response
     if response.status_code == 409:
         try:
             error = msgspec.json.decode(response.content, type=_Error)
@@ -421,16 +396,14 @@ async def fetch_events(
 ) -> FetchResult:
     """Every event of one label, raw: stored like a webhook and decoded on
     the same path."""
-    try:
-        async with asyncio.timeout(account.timeout.total_seconds()):
-            response = await http.get(
-                f"{account.base_url}/tracking",
-                params={"tracking_number": tracking_number},
-            )
-    except httpx2.ConnectError as error:
-        return Unavailable(repr(error))
-    except (TimeoutError, httpx2.TransportError) as error:
-        return OutcomeUnknown(repr(error))
+    request = http.build_request(
+        "GET",
+        f"{account.base_url}/tracking",
+        params={"tracking_number": tracking_number},
+    )
+    response = await answer_to(http, account.timeout, request)
+    if not isinstance(response, httpx2.Response):
+        return response
     if response.status_code != 200:
         return OutcomeUnknown(f"status {response.status_code}")
     return Page(response.content)
@@ -541,7 +514,7 @@ def _head(cells: dict[str, str]) -> _InvoiceHead | UndecodableBody:
     number = cells["Invoice Number"]
     if number == "":
         return UndecodableBody("a row without an invoice number")
-    currency = _currency(cells["Currency"])
+    currency = currency_of(cells["Currency"])
     if currency is None:
         return UndecodableBody(f"unknown currency {cells['Currency']!r}")
     invoiced_on = parse_iso_day(cells["Invoice Date"])

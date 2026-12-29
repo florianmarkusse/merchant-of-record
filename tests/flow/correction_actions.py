@@ -90,7 +90,6 @@ async def turns(conn: Connection, shipment_id: ShipmentId) -> list[Change]:
 async def undoing(conn: Connection, shipment_id: ShipmentId) -> list[Change]:
     """Disregarding an event of the kind the status is named after."""
     shipment = await read_shipment(conn, shipment_id)
-    assert shipment is not None
     events = await shipment_events(conn, shipment_id)
     corrections = await shipment_corrections(conn, shipment_id)
     counted = events_in_force(events, corrections)
@@ -110,7 +109,6 @@ async def check_outcome(
 ) -> None:
     """In the correction's own transaction: what was shown is what happened."""
     after = await read_shipment(conn, shipment_id)
-    assert after is not None
     assert after.tracking_status == outcome.status, (after, outcome)
     assert after.return_window_ends_at == outcome.window_ends_at, (after, outcome)
 

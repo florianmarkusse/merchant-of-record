@@ -32,7 +32,7 @@ from mor.checkout.flow import (
 )
 from mor.checkout.quotes import MadeQuote, RefusedQuote, read_quote
 from mor.checkout.records import AfterPayment, CheckoutSession, SessionState
-from mor.checkout.sessions import read_address, session_by_id
+from mor.checkout.sessions import find_session, read_address
 from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId, CheckoutSessionId, CountryCode
@@ -140,7 +140,6 @@ async def _view(
     notice: str | None = None,
 ) -> BuyerView:
     seller = await read_merchant(conn, session.merchant_id)
-    assert seller is not None
     quote: MadeQuote | None = None
     refused: RefusedQuote | None = None
     if session.quote_id is not None:
@@ -152,7 +151,6 @@ async def _view(
     methods: tuple[PaymentMethod, ...] = ()
     if quote is not None:
         address = await read_address(conn, quote.address_id)
-        assert address is not None
         routed = await route_for(conn, session.merchant_id, address.country, now)
         if routed is not None:
             methods = routed.account.methods
@@ -160,8 +158,7 @@ async def _view(
         values = {}
         if session.address_id is not None:
             address = await read_address(conn, session.address_id)
-            if address is not None:
-                values = address_values(address)
+            values = address_values(address)
     storefront_open = session.storefront_id is None or await may_be_paid(
         conn, session.storefront_id
     )
@@ -173,7 +170,6 @@ async def _view(
     if attempt is not None and attempt.action is not None:
         if attempt.action.fields_secret is not None:
             account = await read_psp_account(conn, attempt.psp_account_id)
-            assert account is not None  # a foreign key
             card_fields = registry.card_fields(settings, account)
     return BuyerView(
         session=session,
@@ -205,7 +201,7 @@ async def buyer_page(
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
-        session = await session_by_id(conn, session_id)
+        session = await find_session(conn, session_id)
         if session is None:
             return _not_found()
         if _over(session, now):
@@ -280,7 +276,7 @@ async def post_address(
         settings.database_url, open_connection=open_connection
     ) as conn:
         async with transaction(conn):
-            session = await session_by_id(conn, session_id)
+            session = await find_session(conn, session_id)
             if session is None:
                 return _not_found()
             if _over(session, now):
@@ -425,7 +421,7 @@ async def get_status(
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
-        session = await session_by_id(conn, session_id)
+        session = await find_session(conn, session_id)
         if session is None:
             return _not_found()
         attempt = await _latest_attempt(conn, session_id)

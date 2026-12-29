@@ -63,7 +63,7 @@ from mor.carrier_invoices.review import (
     recent_invoices,
 )
 from mor.carriers import registry
-from mor.carriers.accounts import read_carrier_account
+from mor.carriers.accounts import find_carrier_account
 from mor.db.connect import Connection, connect
 from mor.ids import CarrierAccountId
 from mor.money.amount import MAX_MINOR, Money
@@ -376,7 +376,7 @@ async def upload(
         account_id = _account_id(fields.account)
         if account_id is None:
             return Response("bad form", status_code=400)
-        account = await read_carrier_account(conn, account_id)
+        account = await find_carrier_account(conn, account_id)
         if account is None:
             return Response("no such account", status_code=404)
         bills = registry.decode_invoices(account, body)

@@ -31,7 +31,7 @@ from mor.merchants.records import DEFAULT_DAILY_VENDOR_ASKS
 from mor.merchants.store import create_merchant
 from mor.public_ids import merchant_public_id
 from mor.shops import registry
-from mor.shops.apps import lock_app, read_app
+from mor.shops.apps import find_app, lock_app
 from mor.shops.port import (
     AccessGranted,
     AccessRefused,
@@ -110,7 +110,7 @@ async def shell(
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
-        app = await read_app(conn, settings.secret_keys, app_id)
+        app = await find_app(conn, settings.secret_keys, app_id)
     if app is None:
         return shop_layout.not_found()
     frame = registry.admin_frame(app, request.query_params.get("shop", ""))
@@ -136,7 +136,7 @@ async def open_app(
     async with await connect(
         settings.database_url, open_connection=open_connection
     ) as conn:
-        app = await read_app(conn, settings.secret_keys, app_id)
+        app = await find_app(conn, settings.secret_keys, app_id)
         if app is None:
             return Response(status_code=404)
         opened = registry.read_session(app, session_token, now)

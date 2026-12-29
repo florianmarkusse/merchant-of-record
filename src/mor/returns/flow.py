@@ -129,9 +129,7 @@ async def create_label(
     outbound = await order_shipment(conn, order.id)
     assert outbound is not None, order.id  # it was on its way when this was asked
     session = await session_by_id(conn, order.session_id)
-    assert session is not None, order.id
     buyer = await read_address(conn, order.address_id)
-    assert buyer is not None, order.id
     assert held.choice_id is not None, held.id  # a CHECK
     goes_to = await read_choice(conn, held.choice_id)
     assert isinstance(goes_to, Address), held.id  # else the buyer keeps the goods

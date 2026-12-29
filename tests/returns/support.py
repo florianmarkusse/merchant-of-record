@@ -137,7 +137,6 @@ async def ask(
 ) -> ReturnAsked | AskedBefore | NotReturnable:
     async with await connect(setup.url) as conn, transaction(conn):
         order = await lock_order(conn, sold.order_id)
-        assert order is not None
         return await ask_return(
             conn,
             order,

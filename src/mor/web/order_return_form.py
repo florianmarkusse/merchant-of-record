@@ -384,11 +384,8 @@ async def _view(
 ) -> _View:
     """The form as it can be sent now, with what the buyer filled in before."""
     seller = await read_merchant(conn, order.merchant_id)
-    assert seller is not None, order.id  # the order's foreign keys
     session = await session_by_id(conn, order.session_id)
-    assert session is not None, order.id
     buyer = await read_address(conn, order.address_id)
-    assert buyer is not None, order.id
     offered = await may_return(conn, order, _reason_of(way), now)
     number = await _next_number(conn, order.id)
     shown = _first_shown(way, number, offered)
@@ -473,12 +470,10 @@ async def post_return(
         if named is None:
             return not_found()
         session = await session_by_id(conn, named.session_id)
-        assert session is not None, named.id  # its foreign key
         sent = None if fields is None else _read(way, fields, len(session.lines))
         if sent is None:
             return Response("bad form", status_code=400, headers=PRIVATE)
         order = await lock_order(conn, named.id)
-        assert order is not None, named.id  # nothing deletes an order
         units = _wanted(sent)
         if units is None:
             refused = "Give each number of items in digits."
@@ -509,7 +504,6 @@ async def post_return(
                         )
                 case NotReturnable(reason=reason):
                     seller = await read_merchant(conn, order.merchant_id)
-                    assert seller is not None, order.id  # its foreign key
                     refused = _refusal(reason, seller.display_name)
         if refused is None:
             return RedirectResponse(

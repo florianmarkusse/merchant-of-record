@@ -29,6 +29,7 @@ from mor.ids import (
     TrackingNumber,
 )
 from mor.messaging.guard import DuplicateGuard, VendorRequestState
+from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import drain_once
 from mor.psp.port import (
     DisputeEvidence,
@@ -46,6 +47,7 @@ from tests.payments.support import (
     Setup,
     attempts_of,
     drain,
+    try_then_refuse,
     with_setup,
 )
 from tests.refunds.support import paid_order
@@ -289,6 +291,24 @@ def test_an_unreachable_psp_is_asked_again_in_any_wiring(database_url: str) -> N
         assert await count_rows(setup.url, ARRIVED) == 1
 
     asyncio.run(with_setup(database_url, PLAIN, body))
+
+
+def test_an_answer_that_may_have_arrived_stays_sent_after_a_resend_that_never_left(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup) -> None:
+        theirs = await _disputed(setup)
+        await script(setup, "evidence", "timeout_after_work")
+        assert await _decide(setup, theirs, 1) == AnswerDecided(1)
+        await try_then_refuse(setup, ConsumerName.PSP_DISPUTE_ANSWER)
+        (waiting,) = await _answers(setup, theirs)
+        assert waiting.state == VendorRequestState.SENT
+        setup.clock[0] += timedelta(hours=1)
+        await drain(setup)
+        assert (await _answers(setup, theirs))[0].outcome == TAKEN
+        assert await count_rows(setup.url, ARRIVED) == 1
+
+    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
 
 def test_an_answer_that_comes_too_late_is_refused_by_the_psp(database_url: str) -> None:

@@ -53,7 +53,7 @@ from mor.markets.records import MarketSet
 from mor.merchants.classifications import SkuClassification
 from mor.merchants.records import KybState, Merchant
 from mor.money.amount import Money
-from mor.money.currency import Currency
+from mor.money.currency import Currency, currency_of
 from mor.orders.confirmations import Confirmation
 from mor.orders.records import ConfirmationState, OrderState
 from mor.orders.store import Order
@@ -311,9 +311,9 @@ def request_sha256(endpoint: str, record: msgspec.Struct) -> bytes:
 
 
 def _currency(code: str, param: str) -> Currency | ApiError:
-    for currency in Currency:
-        if currency.value == code:
-            return currency
+    currency = currency_of(code)
+    if currency is not None:
+        return currency
     return ApiError(
         status=400,
         type=ErrorType.INVALID_REQUEST,

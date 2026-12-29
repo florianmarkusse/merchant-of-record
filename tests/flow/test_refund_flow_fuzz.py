@@ -381,7 +381,6 @@ class RefundFlow(RuleBasedStateMachine):
                 wanted.append(RefundUnits(line_no, quantity))
         async with transaction(self.worker):
             order = await lock_order(self.worker, order_id)
-            assert order is not None
             made = await request_refund(
                 self.worker, order, reason, wanted, ACTOR, self.clock[0], self.rng
             )

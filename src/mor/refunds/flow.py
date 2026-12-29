@@ -24,7 +24,7 @@ from mor.config import Environment
 from mor.db.connect import Connection
 from mor.ids import ActorId, PspRefundId, RefundId, RefundRequestId
 from mor.messaging.facts import RefundEventsWantedV1, RefundPollDueV1
-from mor.messaging.guard import DuplicateGuard, VendorRequestState
+from mor.messaging.guard import VendorRequestState, may_send
 from mor.messaging.store import append_fact
 from mor.payments.attempts import read_attempt
 from mor.payments.inbound import store_inbox
@@ -160,23 +160,10 @@ async def prepare_create(
         return NoCall(Stale())  # an event or an older try answered first
     newest = (await tries_of(conn, refund.id))[-1]
     account = await refund_account(conn, refund)
-    match newest.state:
-        case VendorRequestState.NOT_SENT:
-            pass
-        case VendorRequestState.SENT:
-            match account.refund_guard:
-                case DuplicateGuard.VENDOR_CONSTRAINT:
-                    pass
-                case DuplicateGuard.NONE:
-                    return FindCall(account, newest.id, str(refund.id))
-                case DuplicateGuard.COMPENSABLE:
-                    raise AssertionError("a refund is never compensable")
-        case VendorRequestState.SUCCEEDED | VendorRequestState.REFUSED:
-            # An answer gives the try its outcome in the transaction that finishes
-            # the request.
-            raise AssertionError(f"refund {refund.id} requested, try {newest.state}")
+    if not may_send(newest.state, account.refund_guard):
+        return FindCall(account, newest.id, str(refund.id))
     attempt = await read_attempt(conn, refund.attempt_id)
-    assert attempt is not None and attempt.provider_payment_id is not None, refund.id
+    assert attempt.provider_payment_id is not None, refund.id
     await _mark_sent(conn, newest.id)
     return CreateCall(
         account=account,

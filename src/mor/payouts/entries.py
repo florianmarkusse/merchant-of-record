@@ -44,7 +44,6 @@ from mor.ids import (
     RailAccountId,
 )
 from mor.ledger.account import (
-    Account,
     FundsInTransit,
     FxFeeCollected,
     FxPosition,
@@ -54,18 +53,10 @@ from mor.ledger.account import (
     Reserve,
     TransferFeeCollected,
 )
-from mor.ledger.entry import JournalEntry, Line, build_entry, credit, debit
-from mor.money.amount import Money
+from mor.ledger.entry import JournalEntry, Line, build_entry, credit, debit, post
+from mor.money.amount import Money, negated
 from mor.money.currency import Currency
 from mor.payouts.deciding import Pays, ReserveUse
-
-
-def _post(lines: list[Line], account: Account, amount: Money) -> None:
-    """A debit, or a credit of what is below zero. Nothing for zero."""
-    if amount.amount_minor > 0:
-        lines.append(debit(account, amount))
-    elif amount.amount_minor < 0:
-        lines.append(credit(account, Money(-amount.amount_minor, amount.currency)))
 
 
 def reserve_entry(
@@ -104,21 +95,17 @@ def payout_entry(
     lines: list[Line] = []
     for part in pays.parts:
         rest = part.payable_minor - part.reserve_minor
-        _post(
+        post(
             lines,
             MerchantPayable(merchant_id),
             Money(part.payable_minor, part.currency),
         )
-        _post(lines, Reserve(merchant_id), Money(-part.reserve_minor, part.currency))
+        post(lines, Reserve(merchant_id), Money(-part.reserve_minor, part.currency))
         if part.currency != paid_in:
-            _post(lines, FxPosition(), Money(-rest, part.currency))
-            _post(lines, FxPosition(), Money(part.paid_minor, paid_in))
+            post(lines, FxPosition(), Money(-rest, part.currency))
+            post(lines, FxPosition(), Money(part.paid_minor, paid_in))
     lines.append(credit(MerchantPayoutInTransit(merchant_id), pays.amount))
-    _post(
-        lines,
-        TransferFeeCollected(),
-        Money(-pays.transfer_fee.amount_minor, paid_in),
-    )
+    post(lines, TransferFeeCollected(), negated(pays.transfer_fee))
     return build_entry(
         JournalKey(f"merchant-payout:{run_id}"),
         "payout to the merchant",
@@ -155,14 +142,14 @@ def withdrawn_entry(
     lines: list[Line] = []
     for part in parts:
         rest = Money(part.rest_minor, part.currency)
-        _post(
+        post(
             lines, MerchantPayable(merchant_id), Money(-part.rest_minor, part.currency)
         )
         if part.currency != amount.currency:
-            _post(lines, FxPosition(), rest)
-            _post(lines, FxPosition(), Money(-part.paid_minor, amount.currency))
+            post(lines, FxPosition(), rest)
+            post(lines, FxPosition(), Money(-part.paid_minor, amount.currency))
     lines.append(debit(MerchantPayoutInTransit(merchant_id), amount))
-    _post(lines, TransferFeeCollected(), transfer_fee)
+    post(lines, TransferFeeCollected(), transfer_fee)
     return build_entry(
         JournalKey(f"merchant-payout-withdrawn:{run_id}"),
         "payout withdrawn",
@@ -226,9 +213,9 @@ def conversion_entry(
     """`worth`: what was bought, at our reference rate, in the currency sold."""
     in_transit = FundsInTransit(rail_account_id)
     lines = [credit(in_transit, sold), debit(in_transit, bought)]
-    _post(lines, FxPosition(), worth)
+    post(lines, FxPosition(), worth)
     cost = Money(sold.amount_minor - worth.amount_minor, sold.currency)
-    _post(lines, FxVariance(), cost)
+    post(lines, FxVariance(), cost)
     lines.append(credit(FxPosition(), bought))
     return build_entry(
         JournalKey(f"payout-conversion:{conversion_id}"),
@@ -253,8 +240,8 @@ def fee_cleared_entry(
     than was left."""
     lines: list[Line] = []
     for fee in fees:
-        _post(lines, FxFeeCollected(), fee)
-        _post(lines, FxVariance(), Money(-fee.amount_minor, fee.currency))
+        post(lines, FxFeeCollected(), fee)
+        post(lines, FxVariance(), negated(fee))
     return build_entry(
         JournalKey(f"payout-conversion-fee:{run_id}"),
         "conversion fees held against what converting cost",

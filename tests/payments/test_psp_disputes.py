@@ -413,7 +413,7 @@ def test_an_answer_sent_again_after_a_lost_one_follows_the_guard(
     async def body(setup: Setup) -> None:
         async with await connect(setup.url) as conn:
             account = await read_psp_account(conn, setup.shop.account.id)
-        assert account is not None and account.evidence_guard == guard
+        assert account.evidence_guard == guard
         send = _answer if operation == "evidence" else _accept
         dispute_id = await _disputed(setup, await captured(setup))
         setup.wired.network.refuse_next = 1

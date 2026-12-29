@@ -39,7 +39,7 @@ from mor.audit import Actor, ActorKind
 from mor.carriers import registry
 from mor.carriers.accounts import read_carrier_account
 from mor.carriers.port import CarrierEvent
-from mor.carriers.records import CarrierAccount, CarrierTrackingMode
+from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection
 from mor.ids import (
     ActorId,
@@ -128,12 +128,6 @@ async def _inbox(conn: Connection, inbox_id: CarrierInboxId) -> _InboxRow:
         {"inbox": inbox_id},
         _InboxRow,
     )
-
-
-async def _account(conn: Connection, account_id: CarrierAccountId) -> CarrierAccount:
-    account = await read_carrier_account(conn, account_id)
-    assert account is not None, f"no carrier account {account_id}"
-    return account
 
 
 @dataclass(frozen=True)
@@ -235,7 +229,7 @@ async def decode_inbox(
     account_id = stored_fact.carrier_account_id
     inbox_id = stored_fact.inbox_id
     stored = await _inbox(conn, inbox_id)
-    account = await _account(conn, account_id)
+    account = await read_carrier_account(conn, account_id)
 
     match stored.mode:
         case CarrierTrackingMode.PUSH_THIN:
@@ -319,7 +313,7 @@ async def match_unmatched(
         waiting = await cur.fetchall()
     if not waiting:
         return Stale()
-    account = await _account(conn, account_id)
+    account = await read_carrier_account(conn, account_id)
     wanted: set[CarrierEventId] = set()
     inbox_ids: list[CarrierInboxId] = []
     for row in waiting:

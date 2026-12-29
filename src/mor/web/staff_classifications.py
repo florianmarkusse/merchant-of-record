@@ -53,7 +53,7 @@ from mor.merchants.classifications import (
     parse_our_code,
 )
 from mor.merchants.records import Merchant
-from mor.merchants.store import merchants, read_merchant
+from mor.merchants.store import find_merchant, merchants
 from mor.public_ids import merchant_public_id, parse_merchant_id
 from mor.web.forms import read_form, same_origin
 from mor.web.staff_layout import staff_page
@@ -120,7 +120,7 @@ async def set_code(
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        if await read_merchant(conn, merchant_id) is None:
+        if await find_merchant(conn, merchant_id) is None:
             return Response("no such merchant", status_code=404)
         await classify(conn, merchant_id, MerchantSku(sku), hs_code, PERSON, now, rng)
     return _back(f"{sku} is now {hs_code}")

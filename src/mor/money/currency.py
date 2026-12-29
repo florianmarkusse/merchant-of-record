@@ -23,6 +23,14 @@ class Currency(StrEnum):
     KRW = "KRW"
 
 
+def currency_of(code: str | None) -> Currency | None:
+    """The currency a text from outside names, or None for one we do not support."""
+    for currency in Currency:
+        if currency.value == code:
+            return currency
+    return None
+
+
 def exponent(currency: Currency) -> int:
     """The one table of minor-unit exponents: an amount in minor units is the
     major amount times 10 ** exponent. Exhaustive, so pyright refuses a

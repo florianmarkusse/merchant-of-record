@@ -601,7 +601,6 @@ class DisputeFlow(RuleBasedStateMachine):
         async def step() -> None:
             async with transaction(self.worker):
                 order = await lock_order(self.worker, order_id)
-                assert order is not None
                 made = await request_refund(
                     self.worker,
                     order,

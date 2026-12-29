@@ -17,7 +17,7 @@ from mor.ids import ActorId, ShopAppId, ShopConnectionId
 from mor.merchants.records import Merchant
 from mor.merchants.store import read_merchant
 from mor.shops import registry
-from mor.shops.apps import read_app
+from mor.shops.apps import find_app
 from mor.shops.port import SessionRefused
 from mor.shops.records import ConnectionState, OpenedShop, ShopApp
 from mor.shops.store import connection_of_shop
@@ -61,7 +61,7 @@ async def visitor_of(
     app_id = parse_app_id(request)
     if app_id is None:
         return not_found()
-    app = await read_app(conn, settings.secret_keys, app_id)
+    app = await find_app(conn, settings.secret_keys, app_id)
     if app is None:
         return not_found()
     session_token = bearer(request)
@@ -79,5 +79,4 @@ async def visitor_of(
         case ConnectionState.NEEDS_RECONNECT | ConnectionState.UNINSTALLED:
             return not_connected()
     seller = await read_merchant(conn, standing.merchant_id)
-    assert seller is not None, "a connection's merchant exists: a foreign key says so"
     return Visitor(app=app, opened=opened, connection_id=standing.id, seller=seller)

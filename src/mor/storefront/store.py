@@ -224,8 +224,7 @@ async def make_example(
     rng: random.Random,
 ) -> None:
     """The storefront of a merchant of our own with made-up products, if it has none."""
-    known = await lock_merchant(conn, merchant_id)
-    assert known, "the caller made or read it"
+    await lock_merchant(conn, merchant_id)
     if await storefront_of(conn, merchant_id) is None:
         await _insert(conn, merchant_id, slug, actor, now, rng, example=True)
 
@@ -241,12 +240,10 @@ async def shop_came(
     """A shop of the merchant connected, for the first time or after it had left: its
     storefront is there, and open to be made live again if it was closed. After the
     connection's row lock."""
-    known = await lock_merchant(conn, merchant_id)
-    assert known, "the connection's foreign key"
+    await lock_merchant(conn, merchant_id)
     storefront = await storefront_of(conn, merchant_id)
     if storefront is None:
         seller = await read_merchant(conn, merchant_id)
-        assert seller is not None
         slug = slug_from(seller.display_name, shop_domain)
         await _insert(conn, merchant_id, slug, actor, now, rng, example=False)
     elif storefront.state == StorefrontState.CLOSED:
@@ -260,8 +257,7 @@ async def shop_left(
     one the storefront closes. After the connection's row lock. The merchant's is taken
     whichever shop it is: of two that leave at once the second sees the first, and who
     starts a checkout holds it shared and so sees none of them leave."""
-    known = await lock_merchant(conn, merchant_id)
-    assert known, "the connection's foreign key"
+    await lock_merchant(conn, merchant_id)
     has_shop = await has_row(
         conn,
         """

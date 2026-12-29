@@ -37,8 +37,7 @@ from mor.ids import (
     new_uuid7,
 )
 from mor.ledger.store import record_entry
-from mor.markets.fx import FxMissing, chained_rate
-from mor.markets.store import read_fx_rates
+from mor.markets.store import quoted_rate
 from mor.messaging.facts import RefundRequestedV1, RefundRetriedV1
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
@@ -314,7 +313,6 @@ async def request_refund(
     ):
         return NotRefundable("not_confirmed")
     session = await session_by_id(conn, order.session_id)
-    assert session is not None, order.id
     sold = session.lines
     units = [0] * len(sold)
     for wanted in asked:
@@ -349,7 +347,6 @@ async def request_refund(
     if held_up is not None:
         return NotRefundable(held_up)
     account = await read_psp_account(conn, attempt.psp_account_id)
-    assert account is not None, order.id
     if not account.partial_refunds and amount != attempt.amount:
         return NotRefundable("whole_only")
 
@@ -360,11 +357,7 @@ async def request_refund(
             pass
         case RefundBearer.MERCHANT:
             to = sold[0].unit_price.currency
-            priced_in = chained_rate(
-                await read_fx_rates(conn, quote.load_id), to, quote.currency
-            )
-            # The quote converted the merchant's price by it.
-            assert not isinstance(priced_in, FxMissing), order.id
+            priced_in = await quoted_rate(conn, quote.load_id, to, quote.currency)
             passed_before = await _passed_before(conn, order.id, quote.currency, to)
             borne = Money(besides_goods(reason, share), quote.currency)
             conversion = _Conversion(
@@ -373,7 +366,6 @@ async def request_refund(
                 quote.load_id,
             )
     address = await read_address(conn, order.address_id)
-    assert address is not None, order.id
     service = quote.options[order.option_no].service
     refund_id = await _insert_refund(
         conn,
@@ -417,7 +409,6 @@ async def units_left(conn: Connection, order: Order) -> list[RefundUnits]:
     """Every unit of the order not refunded yet. A step that decides by it holds the
     order's lock; a page only shows it."""
     session = await session_by_id(conn, order.session_id)
-    assert session is not None, order.id
     before = await _refunded_lines(conn, order.id, len(session.lines))
     left: list[RefundUnits] = []
     for number, line in enumerate(session.lines):
@@ -466,15 +457,11 @@ async def _release_held(
     if sums.shipping + sums.duties == 0:
         return False
     session = await session_by_id(conn, order.session_id)
-    assert session is not None, order.id
     quote = await read_made_quote(conn, order.quote_id)
     given: Passed | None = None
     if sums.merchants != 0:
         to = session.lines[0].unit_price.currency
-        priced_in = chained_rate(
-            await read_fx_rates(conn, quote.load_id), to, quote.currency
-        )
-        assert not isinstance(priced_in, FxMissing), order.id  # as the quote did
+        priced_in = await quoted_rate(conn, quote.load_id, to, quote.currency)
         given = passed_on(
             Money(-sums.merchants, quote.currency),
             await _passed_before(conn, order.id, quote.currency, to),

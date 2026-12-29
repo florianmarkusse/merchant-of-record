@@ -5,11 +5,9 @@ bank: which account a payout lands in is data."""
 
 import random
 import uuid
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from postgresql_kit.rows import maybe_value
-from psycopg.rows import class_row
+from postgresql_kit.rows import fetch_one, maybe_value, one_row
 
 from mor.bank.port import BankAccount, BankProvider
 from mor.db.connect import Connection
@@ -18,31 +16,10 @@ from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
 
 
-@dataclass(frozen=True, kw_only=True)
-class _AccountRow:
-    id: BankAccountId
-    name: str
-    provider: BankProvider
-    kind: ProviderAccountKind
-    base_url: str
-    timeout_ms: int
-    external_ref: str
-    currency: Currency
-    statement_interval_s: int
-
-
-def _account(row: _AccountRow) -> BankAccount:
-    return BankAccount(
-        id=row.id,
-        name=row.name,
-        provider=row.provider,
-        kind=row.kind,
-        base_url=row.base_url,
-        timeout=timedelta(milliseconds=row.timeout_ms),
-        external_ref=row.external_ref,
-        currency=row.currency,
-        statement_interval=timedelta(seconds=row.statement_interval_s),
-    )
+_ACCOUNT_COLUMNS = """
+id, name, provider, kind, base_url, timeout_ms * interval '1 millisecond' AS timeout,
+external_ref, currency, statement_interval_s * interval '1 second' AS statement_interval
+"""
 
 
 async def create_bank_account(
@@ -60,17 +37,18 @@ async def create_bank_account(
 ) -> BankAccount:
     """Its statement is read once `mor.bank.fetch.start_reading` starts it,
     as the seed does. Never commits."""
-    account_id = BankAccountId(new_uuid7(now, rng))
-    await conn.execute(
-        """
+    return await one_row(
+        conn,
+        f"""
         INSERT INTO bank_account
           (id, name, provider, kind, base_url, timeout_ms, external_ref,
            currency, statement_interval_s, created_at)
         VALUES (%(id)s, %(name)s, %(provider)s, %(kind)s, %(base_url)s, %(timeout_ms)s,
             %(external_ref)s, %(currency)s, %(statement_interval_s)s, %(created_at)s)
+        RETURNING {_ACCOUNT_COLUMNS}
         """,
         {
-            "id": account_id,
+            "id": new_uuid7(now, rng),
             "name": name,
             "provider": provider,
             "kind": kind,
@@ -81,54 +59,26 @@ async def create_bank_account(
             "statement_interval_s": int(statement_interval.total_seconds()),
             "created_at": now,
         },
-    )
-    return BankAccount(
-        id=account_id,
-        name=name,
-        provider=provider,
-        kind=kind,
-        base_url=base_url,
-        timeout=timeout,
-        external_ref=external_ref,
-        currency=currency,
-        statement_interval=statement_interval,
+        BankAccount,
     )
 
 
-_ACCOUNT_COLUMNS = """
-id, name, provider, kind, base_url, timeout_ms, external_ref, currency,
-statement_interval_s
-"""
-
-
-async def read_bank_account(
-    conn: Connection, account_id: BankAccountId
-) -> BankAccount | None:
-    async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
-        await cur.execute(
-            f"""
-            SELECT {_ACCOUNT_COLUMNS}
-            FROM bank_account
-            WHERE id = %(account_id)s
-            """,
-            {"account_id": account_id},
-        )
-        row = await cur.fetchone()
-    return None if row is None else _account(row)
+async def read_bank_account(conn: Connection, account_id: BankAccountId) -> BankAccount:
+    return await one_row(
+        conn,
+        f"SELECT {_ACCOUNT_COLUMNS} FROM bank_account WHERE id = %(account_id)s",
+        {"account_id": account_id},
+        BankAccount,
+    )
 
 
 async def bank_account_by_name(conn: Connection, name: str) -> BankAccount | None:
-    async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
-        await cur.execute(
-            f"""
-            SELECT {_ACCOUNT_COLUMNS}
-            FROM bank_account
-            WHERE name = %(name)s
-            """,
-            {"name": name},
-        )
-        row = await cur.fetchone()
-    return None if row is None else _account(row)
+    return await fetch_one(
+        conn,
+        f"SELECT {_ACCOUNT_COLUMNS} FROM bank_account WHERE name = %(name)s",
+        {"name": name},
+        BankAccount,
+    )
 
 
 async def set_payout_destination(

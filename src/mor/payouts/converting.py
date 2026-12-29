@@ -27,7 +27,7 @@ from mor.messaging.facts import (
     PayoutConversionPollDueV1,
     PayoutConversionWantedV1,
 )
-from mor.messaging.guard import DuplicateGuard, VendorRequestState
+from mor.messaging.guard import VendorRequestState, may_send
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.payouts.conversions import (
@@ -66,6 +66,7 @@ type ConversionFact = (
 @dataclass(frozen=True)
 class ConvertCall:
     account: RailAccount
+    before: VendorRequestState  # the conversion's, before this call marked it sent
     request: ConversionRequest
 
 
@@ -79,6 +80,7 @@ class FindCall:
 
 @dataclass(frozen=True)
 class ConvertSent:
+    call: ConvertCall
     result: ConversionResult
 
 
@@ -111,7 +113,6 @@ async def prepare_convert(
     payout = await lock_payout(conn, fact.payout_id)
     conversion = await conversion_of(conn, payout, fact.conversion_id)
     account = await read_rail_account(conn, conversion.rail_account_id)
-    assert account is not None, conversion.id  # its foreign key
     find = FindCall(account, str(conversion.id))
     match fact:
         case PayoutConversionDoubtedV1():
@@ -132,23 +133,12 @@ async def prepare_convert(
         case PayoutConversionWantedV1():
             if conversion.state != ConversionState.REQUESTED:
                 return NoCall(Stale())
-    match conversion.request_state:
-        case VendorRequestState.NOT_SENT:
-            pass
-        case VendorRequestState.SENT:
-            match account.convert_guard:
-                case DuplicateGuard.VENDOR_CONSTRAINT:
-                    pass
-                case DuplicateGuard.NONE:
-                    return find
-                case DuplicateGuard.COMPENSABLE:
-                    raise AssertionError("a conversion is never compensable")
-        case VendorRequestState.SUCCEEDED | VendorRequestState.REFUSED:
-            # An answer moves the conversion on in the same transaction.
-            raise AssertionError(f"conversion {conversion.id} answered, not moved on")
+    if not may_send(conversion.request_state, account.convert_guard):
+        return find
     await _mark_sent(conn, conversion.id)
     return ConvertCall(
         account,
+        conversion.request_state,
         ConversionRequest(
             reference=str(conversion.id),
             sell=conversion.sell_currency,
@@ -165,7 +155,7 @@ async def send_convert(
     match call:
         case ConvertCall(account=account, request=request):
             made = await registry.convert(http, environment, account, request)
-            return ConvertSent(made)
+            return ConvertSent(call, made)
         case FindCall(account=account, reference=reference):
             found = await registry.find_conversions(
                 http, environment, account, reference
@@ -283,8 +273,9 @@ async def complete_convert(
             detail = f"the rail's answer: {body}"
         case Unavailable(detail=why):
             if isinstance(answer, ConvertSent):
-                # It never left: the retry sends it with the same key.
-                await _set_request(conn, conversion.id, VendorRequestState.NOT_SENT)
+                # This call never left, so the conversion stands as before it: one
+                # sent earlier without an answer may have. The retry has the same key.
+                await _set_request(conn, conversion.id, answer.call.before)
             return RetryLater(f"rail unavailable: {why}")
         case OutcomeUnknown(detail=why):
             return RetryLater(f"rail outcome unknown: {why}")

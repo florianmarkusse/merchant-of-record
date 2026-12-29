@@ -437,7 +437,6 @@ async def decode_inbox(
         bytes,
     )
     account = await read_carrier_account(conn, stored_fact.carrier_account_id)
-    assert account is not None, f"no carrier account {stored_fact.carrier_account_id}"
     bills = registry.decode_invoices(account, body)
     if isinstance(bills, UndecodableBody):
         raise UndecodableInbox(UndecodableKind.CARRIER_INVOICES, inbox_id, bills.detail)

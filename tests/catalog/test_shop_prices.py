@@ -151,7 +151,6 @@ async def _catalog(shops: Shops) -> SellerCatalog:
     merchant_id = (await the_connection(shops)).merchant_id
     async with await connect(shops.url) as conn:
         seller = await read_merchant(conn, merchant_id)
-        assert seller is not None
         return await read_seller_catalog(conn, seller, ())
 
 

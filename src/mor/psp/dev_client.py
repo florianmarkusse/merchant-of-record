@@ -16,7 +16,6 @@ How a call ends:
 - anything else it does not document: `UndecodableBody`.
 """
 
-import asyncio
 import csv
 import io
 from fractions import Fraction
@@ -36,7 +35,7 @@ from mor.ids import (
     PspRefundId,
 )
 from mor.money.amount import Money
-from mor.money.currency import Currency, exponent
+from mor.money.currency import Currency, currency_of, exponent
 from mor.psp.port import (
     ActionKind,
     AlreadyFinal,
@@ -97,6 +96,7 @@ from mor.psp.port import (
     SettlementPayout,
     ThinNotice,
 )
+from mor.vendor_calls import answer_to
 from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
 from mor.vendor_inbox import hmac_sha256_signed
 
@@ -253,10 +253,7 @@ def to_provider_amount(money: Money) -> int:
 
 
 def _currency(code: str) -> Currency | UndecodableBody:
-    for known in Currency:
-        if known.value == code:
-            return known
-    return UndecodableBody(f"currency {code!r}")
+    return currency_of(code) or UndecodableBody(f"currency {code!r}")
 
 
 def exact_amount(amount: int, currency: Currency) -> Fraction:
@@ -309,19 +306,16 @@ async def _send(
     headers: dict[str, str] = {}
     if key is not None:
         headers["Idempotency-Key"] = str(key)
-    try:
-        async with asyncio.timeout(account.timeout.total_seconds()):
-            if method == "GET":
-                return await http.get(account.base_url + path, params=params)
-            return await http.post(
-                account.base_url + path,
-                content=msgspec.json.encode(body),
-                headers={**headers, "Content-Type": "application/json"},
-            )
-    except httpx2.ConnectError as error:
-        return Unavailable(repr(error))
-    except (TimeoutError, httpx2.TransportError) as error:
-        return OutcomeUnknown(repr(error))
+    if method == "GET":
+        request = http.build_request(method, account.base_url + path, params=params)
+    else:
+        request = http.build_request(
+            method,
+            account.base_url + path,
+            content=msgspec.json.encode(body),
+            headers={**headers, "Content-Type": "application/json"},
+        )
+    return await answer_to(http, account.timeout, request)
 
 
 def _one(response: httpx2.Response) -> ProviderPayment | UndecodableBody:
@@ -361,8 +355,6 @@ async def create_payment(
     )
     if not isinstance(sent, httpx2.Response):
         return sent
-    if sent.status_code >= 500:
-        return OutcomeUnknown(f"status {sent.status_code}")
     if sent.status_code == 402:
         refused = _refusal(sent, "declined")
         if isinstance(refused, UndecodableBody):
@@ -381,8 +373,6 @@ async def find_payments(
     )
     if not isinstance(sent, httpx2.Response):
         return sent
-    if sent.status_code >= 500:
-        return OutcomeUnknown(f"status {sent.status_code}")
     if sent.status_code != 200:
         return UndecodableBody(f"status {sent.status_code}")
     try:
@@ -415,8 +405,6 @@ async def capture(
     )
     if not isinstance(sent, httpx2.Response):
         return sent
-    if sent.status_code >= 500:
-        return OutcomeUnknown(f"status {sent.status_code}")
     if sent.status_code == 409:
         refused = _refusal(sent, "not_capturable")
         if isinstance(refused, UndecodableBody):
@@ -435,8 +423,6 @@ async def cancel(
     )
     if not isinstance(sent, httpx2.Response):
         return sent
-    if sent.status_code >= 500:
-        return OutcomeUnknown(f"status {sent.status_code}")
     if sent.status_code == 409:
         refused = _refusal(sent, "already_final")
         if isinstance(refused, UndecodableBody):
@@ -491,8 +477,6 @@ async def create_refund(
     )
     if not isinstance(sent, httpx2.Response):
         return sent
-    if sent.status_code >= 500:
-        return OutcomeUnknown(f"status {sent.status_code}")
     try:
         if sent.status_code == 409:
             refusal = msgspec.json.decode(sent.content, type=_RefundRefusal)
@@ -555,8 +539,6 @@ def _dispute_answer(
 ) -> DisputeResult:
     if not isinstance(sent, httpx2.Response):
         return sent
-    if sent.status_code >= 500:
-        return OutcomeUnknown(f"status {sent.status_code}")
     try:
         if sent.status_code == 409:
             refusal = msgspec.json.decode(sent.content, type=_DisputeRefusal)
@@ -822,13 +804,10 @@ async def _get(
     path: str,
     params: dict[str, str] | None = None,
 ) -> httpx2.Response | Unavailable | OutcomeUnknown | UndecodableBody:
-    """A read: a 5xx is an outcome unknown, any other status but 200 an
-    answer we do not understand."""
+    """A read: any status below 500 but 200 is an answer we do not understand."""
     sent = await _send(http, account, "GET", path, params=params)
     if not isinstance(sent, httpx2.Response):
         return sent
-    if sent.status_code >= 500:
-        return OutcomeUnknown(f"status {sent.status_code}")
     if sent.status_code != 200:
         return UndecodableBody(f"status {sent.status_code}")
     return sent

@@ -251,8 +251,8 @@ shipment_cancellation   shipment_id (PK), state (asked | by_hand | cancelled |
   offered the withdrawal (§8), or sent to the merchant where that is not possible.
 - **While a booking's answer is out the shipment stays `booking`**, as its label may
   exist. The label is cancelled once it comes; a refusal ends in `cancelled`. Only a
-  booking that was never sent, or once and surely did nothing, is cancelled at once,
-  as is a `label_failed` shipment.
+  booking no call of which ever reached the carrier is cancelled at once, as is a
+  `label_failed` shipment.
 - **Not every carrier can cancel**: ShipX's API has no such call. The account says
   so (`cancel_mode`: `api` or `by_hand`), and `by_hand` waits for a person who has asked
   the carrier. So does an answer we cannot read, and a `needs_person` shipment, whose

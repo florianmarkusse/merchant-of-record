@@ -675,7 +675,6 @@ async def _read(
         )
     seller = await read_merchant(conn, facts.merchant_id)
     destination = await destination_in_force(conn, facts.merchant_id)
-    assert seller is not None, "a foreign key"
     assert destination is not None, "a merchant without one has no payouts"
     rail = await payout_rail(conn, facts.currency)
     balance = await merchant_balance(conn, facts.merchant_id, now)

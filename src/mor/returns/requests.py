@@ -102,7 +102,6 @@ async def lock_with_order(
     """The order's lock, then the return's. The caller has the id from a fact, or
     read the return."""
     order = await lock_order(conn, await order_of_return(conn, return_id))
-    assert order is not None, return_id  # the return's foreign key
     return OrderAndReturn(order, await lock_return(conn, return_id))
 
 
@@ -262,7 +261,6 @@ async def ask_return(
             return NotReturnable("no_units")
     asked = _by_line(units)
     session = await session_by_id(conn, order.session_id)
-    assert session is not None, order.id  # the order's foreign key
     refused = await _units_refused(conn, order, asked, len(session.lines))
     if refused is not None:
         return NotReturnable(refused)
@@ -279,7 +277,6 @@ async def ask_return(
     in_force = await load_in_force(conn)
     assert in_force is not None, order.id  # the order was quoted from a load
     buyer = await read_address(conn, order.address_id)
-    assert buyer is not None, order.id  # the order's foreign key
     choice_id = await choice_in_force(conn, order.merchant_id, buyer.country)
     goes_to = await _goes_to(conn, choice_id)
     goes_back = False

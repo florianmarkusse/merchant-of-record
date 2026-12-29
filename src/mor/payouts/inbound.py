@@ -153,7 +153,6 @@ async def decode_inbox(
         conn, "SELECT body FROM rail_inbox WHERE id = %(id)s", {"id": inbox_id}, bytes
     )
     account = await read_rail_account(conn, account_id)
-    assert account is not None, account_id
     events = registry.decode_events(account, body)
     if isinstance(events, UndecodableBody):
         raise UndecodableInbox(UndecodableKind.RAIL_EVENTS, inbox_id, events.detail)
@@ -232,7 +231,6 @@ async def apply_event(
         return Stale()
     instruction = await instruction_of(conn, payout, event.instruction_id)
     account = await read_rail_account(conn, instruction.rail_account_id)
-    assert account is not None, instruction.id  # its foreign key
     known = instruction.provider_transfer_id
     if known is not None and known != event.provider_transfer_id:
         # A second transfer under our reference is none of ours.

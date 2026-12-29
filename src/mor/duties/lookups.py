@@ -23,7 +23,7 @@ from typing import Literal
 
 import httpx2
 from messaging_kit.outcome import Applied, Done, NoCall, RetryLater, Stale
-from postgresql_kit.rows import maybe_value, one_value
+from postgresql_kit.rows import fetch_one, maybe_value, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -99,16 +99,6 @@ class _LookupRow:
 
 
 @dataclass(frozen=True, kw_only=True)
-class _AccountRow:
-    id: DutyVendorAccountId
-    vendor_name: DutyVendorName
-    provider: DutyProvider
-    kind: ProviderAccountKind
-    base_url: str
-    timeout_ms: int
-
-
-@dataclass(frozen=True, kw_only=True)
 class _AnswerRow:
     charge: Charge
     formula: str
@@ -154,22 +144,15 @@ async def create_vendor_account(
 async def vendor_account(
     conn: Connection, vendor_name: DutyVendorName
 ) -> DutyVendorAccount | None:
-    async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
-        await cur.execute(
-            "SELECT id, vendor_name, provider, kind, base_url, timeout_ms"
-            " FROM duty_vendor_account WHERE vendor_name = %(vendor_name)s",
-            {"vendor_name": vendor_name},
-        )
-        row = await cur.fetchone()
-    if row is None:
-        return None
-    return DutyVendorAccount(
-        id=row.id,
-        vendor_name=row.vendor_name,
-        provider=row.provider,
-        kind=row.kind,
-        base_url=row.base_url,
-        timeout=timedelta(milliseconds=row.timeout_ms),
+    return await fetch_one(
+        conn,
+        """
+        SELECT id, vendor_name, provider, kind, base_url,
+               timeout_ms * interval '1 millisecond' AS timeout
+        FROM duty_vendor_account WHERE vendor_name = %(vendor_name)s
+        """,
+        {"vendor_name": vendor_name},
+        DutyVendorAccount,
     )
 
 

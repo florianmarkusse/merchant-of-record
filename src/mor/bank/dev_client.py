@@ -7,7 +7,6 @@ One that is not a whole number in our minor units is `UndecodableBody`:
 a bank books what it holds, so it is not ours to round.
 """
 
-import asyncio
 from datetime import date
 from fractions import Fraction
 
@@ -18,7 +17,8 @@ from mor.bank.port import BankAccount, BankTransaction, PageResult, Transactions
 from mor.ids import BankTransactionId
 from mor.money.amount import Money
 from mor.money.currency import Currency, exponent
-from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
+from mor.vendor_calls import answer_to
+from mor.vendor_failures import UndecodableBody
 
 
 class _Transaction(msgspec.Struct, frozen=True, kw_only=True, rename="camel"):
@@ -52,15 +52,12 @@ async def list_transactions(
     params: dict[str, str] = {}
     if page_key is not None:
         params["pageKey"] = page_key
-    try:
-        async with asyncio.timeout(account.timeout.total_seconds()):
-            sent = await http.get(account.base_url + "/transactions", params=params)
-    except httpx2.ConnectError as error:
-        return Unavailable(repr(error))
-    except (TimeoutError, httpx2.TransportError) as error:
-        return OutcomeUnknown(repr(error))
-    if sent.status_code >= 500:
-        return OutcomeUnknown(f"status {sent.status_code}")
+    request = http.build_request(
+        "GET", account.base_url + "/transactions", params=params
+    )
+    sent = await answer_to(http, account.timeout, request)
+    if not isinstance(sent, httpx2.Response):
+        return sent
     if sent.status_code != 200:
         return UndecodableBody(f"status {sent.status_code}")
     try:

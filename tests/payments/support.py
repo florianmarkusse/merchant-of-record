@@ -222,7 +222,7 @@ async def quoted_session(
             assert not isinstance(address, dict), address
             await submit_address(conn, session.id, address, ENV, now, rng)
         quoted = await session_by_id(conn, session.id)
-        assert quoted is not None and quoted.quote_id is not None
+        assert quoted.quote_id is not None
         quote = await read_quote(conn, quoted.quote_id)
     assert isinstance(quote, MadeQuote), quote
     if service is None:
@@ -333,7 +333,6 @@ async def attempts_of(setup: Setup) -> list[Attempt]:
 async def session_state(setup: Setup) -> str:
     async with await connect(setup.url) as conn:
         session = await session_by_id(conn, setup.session_id)
-    assert session is not None
     return session.state.value
 
 
@@ -405,6 +404,15 @@ async def try_once(setup: Setup, consumer: ConsumerName) -> None:
         await run_one(
             worker, setup.wired.http, ENV, KEYS, only, setup.clock[0], setup.rng
         )
+
+
+async def try_then_refuse(setup: Setup, consumer: ConsumerName) -> None:
+    """Its delivery is tried as the caller scripted the vendor to answer, and tried
+    again by a call that never leaves."""
+    await try_once(setup, consumer)
+    setup.clock[0] += timedelta(minutes=2)
+    setup.wired.network.refuse_next = 1
+    await try_once(setup, consumer)
 
 
 async def merchant_auth(setup: Setup) -> dict[str, str]:

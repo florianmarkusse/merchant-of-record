@@ -22,6 +22,7 @@ from mor.ids import (
     ZoneCode,
     new_uuid7,
 )
+from mor.markets.fx import FxMissing, chained_rate
 from mor.markets.records import (
     Amount,
     Band,
@@ -924,6 +925,16 @@ async def read_fx_rates(conn: Connection, load_id: MarketLoadId) -> tuple[FxRate
             )
         )
     return tuple(fx_rates)
+
+
+async def quoted_rate(
+    conn: Connection, load_id: MarketLoadId, base: Currency, quote: Currency
+) -> Fraction:
+    """`chained_rate` by the load a quote was made with, for a pair that quote needed:
+    one that is missing is a bug."""
+    found = chained_rate(await read_fx_rates(conn, load_id), base, quote)
+    assert not isinstance(found, FxMissing), found
+    return found
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -452,7 +452,6 @@ async def refresh_quote(
     if not isinstance(stored, MadeQuote) or now < stored.valid_until:
         return NotRefreshable()
     address = await read_address(conn, session.address_id)
-    assert address is not None
     return await _attempt(
         conn, session, session.address_id, address.country, environment, FLOW, now, rng
     )
@@ -547,7 +546,6 @@ async def build_waiting(
     ):
         return Stale()
     address = await read_address(conn, address_id)
-    assert address is not None
     await _attempt(
         conn, session, address_id, address.country, environment, FLOW, now, rng
     )

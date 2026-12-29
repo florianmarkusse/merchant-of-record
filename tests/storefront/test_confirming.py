@@ -326,7 +326,6 @@ def test_nothing_is_refunded_by_itself_while_the_order_waits(database_url: str) 
         order_id = await buy(shops, merchant_id)
         async with await connect(shops.url) as conn, transaction(conn):
             order = await lock_order(conn, order_id)
-            assert order is not None
             refused = await request_refund(
                 conn,
                 order,
@@ -420,7 +419,6 @@ def test_a_confirmation_and_an_end_wait_for_each_other(
                     await cancel_order(conn, order_id, BUYER, now, rng)
                 case "time is up":
                     order = await lock_order(conn, order_id)
-                    assert order is not None
                     await time_out(conn, order, now, rng)
                 case _:
                     entry = await lock_entry_by_hand(conn, merchant_id)

@@ -18,6 +18,7 @@ from mor.ledger.entry import build_entry, credit, debit
 from mor.ledger.store import record_entry
 from mor.messaging.facts import MerchantPayoutApprovedV1
 from mor.messaging.guard import DuplicateGuard
+from mor.messaging.routing import ConsumerName
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payouts.buying import worth_at_reference
@@ -41,7 +42,13 @@ from mor.payouts.transfers import TransferState
 from mor.public_ids import payout_public_id
 from mor.rails.port import RailAccount, RailStatusMode
 from tests.helpers import ENV, count_rows
-from tests.payments.support import ACTOR, Setup, drain
+from tests.payments.support import (
+    ACTOR,
+    Setup,
+    drain,
+    drain_all_but,
+    try_then_refuse,
+)
 from tests.payouts.support import (
     SAME_SITE,
     approve_payout,
@@ -444,6 +451,27 @@ def test_a_rail_with_keys_is_asked_again_for_a_lost_conversion(
         payout_id = (await _waiting(setup, KEYED)).payout_id
         await rail_fault(setup, "fail_500")
         await approve_payout(setup, payout_id)
+        assert await _sent(setup, payout_id)
+        assert await _made(setup) == 1
+
+    with_sold(database_url, None, body)
+
+
+def test_a_conversion_that_may_be_made_stays_sent_after_a_resend_that_never_left(
+    database_url: str,
+) -> None:
+    async def body(setup: Setup, _sold: Sold) -> None:
+        payout_id = (await _waiting(setup, KEYED)).payout_id
+        await press_approve(setup, payout_id)
+        await drain_all_but(setup, ConsumerName.RAIL_CONVERT)
+        await rail_fault(setup, "timeout_after_work")
+        await try_then_refuse(setup, ConsumerName.RAIL_CONVERT)
+        sent = (
+            "SELECT count(*) FROM payout_conversion"
+            " WHERE request_state = 'sent' AND sends = 2"
+        )
+        assert await count_rows(setup.url, sent) == 1
+        await drain(setup)
         assert await _sent(setup, payout_id)
         assert await _made(setup) == 1
 

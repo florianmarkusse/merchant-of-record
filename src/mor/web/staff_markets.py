@@ -44,7 +44,7 @@ from mor.carriers.prices import (
 )
 from mor.carriers.records import Parcel, PriceHeld, PriceQuestion
 from mor.checkout.quotes import session_quotes
-from mor.checkout.sessions import address_countries, recent_sessions, session_by_id
+from mor.checkout.sessions import address_countries, find_session, recent_sessions
 from mor.db.connect import Connection, connect
 from mor.duties.lookups import (
     NoVendorAccount,
@@ -70,7 +70,7 @@ from mor.markets.records import (
 from mor.markets.store import market_in_force, read_market, recent_loads
 from mor.merchants.store import read_merchant
 from mor.money.amount import InvalidAmount, Money, parse_major
-from mor.money.currency import Currency
+from mor.money.currency import Currency, currency_of
 from mor.orders.store import order_by_session
 from mor.payments.attempts import session_attempts
 from mor.psp.accounts import read_psp_account
@@ -154,10 +154,7 @@ def read_order(fields: dict[str, str]) -> OrderForm | dict[str, str] | None:
     if not country or not goods_text:
         return None
     errors: dict[str, str] = {}
-    currency: Currency | None = None
-    for option in Currency:
-        if option.value == fields.get("currency", "USD"):
-            currency = option
+    currency = currency_of(fields.get("currency", "USD"))
     if currency is None:
         errors["goods"] = "Choose a currency."
         currency = Currency.USD
@@ -539,18 +536,16 @@ async def session_page(
     if session_id is None:
         return Response("no such session", status_code=404)
     async with await connect(database_url, open_connection=open_connection) as conn:
-        session = await session_by_id(conn, session_id)
+        session = await find_session(conn, session_id)
         if session is None:
             return Response("no such session", status_code=404)
         seller = await read_merchant(conn, session.merchant_id)
-        assert seller is not None
         countries = await address_countries(conn, session_id)
         quotes = await session_quotes(conn, session_id)
         attempts = await session_attempts(conn, session_id)
         account_names: dict[str, str] = {}
         for attempt in attempts:
             account = await read_psp_account(conn, attempt.psp_account_id)
-            assert account is not None
             account_names[account.id.hex] = account.name
         order = await order_by_session(conn, session_id)
         tax_invoice = None if order is None else await invoice_for_order(conn, order.id)

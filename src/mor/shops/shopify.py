@@ -5,7 +5,7 @@ products, inventory, locales and the shop's brand, and changes nothing.
 The brand is in the Storefront API alone. The shop's Admin token opens that too, in a
 header of its own, as it carries the permission `unauthenticated_read_product_listings`.
 
-How a call ends, beside `mor.shops.calling`:
+How a call ends, beside `mor.vendor_calls`:
 
 - a token: `AccessRefused` only for the error `app_not_installed`. Any other refusal may
   be about our own key, which must not disconnect every shop: `UndecodableBody`;
@@ -54,7 +54,7 @@ from mor.ids import (
 from mor.money.amount import InvalidAmount, Money, parse_major
 from mor.money.currency import Currency
 from mor.shops import reading
-from mor.shops.calling import answer_to, given_twice, object_of
+from mor.shops.calling import given_twice, object_of
 from mor.shops.port import (
     AccessGranted,
     AccessRefused,
@@ -88,6 +88,7 @@ from mor.shops.port import (
     WebhookHeaders,
 )
 from mor.shops.records import OpenedShop, ShopApp
+from mor.vendor_calls import answer_to
 from mor.vendor_failures import CallFailure, OutcomeUnknown, UndecodableBody
 from mor.vendor_inbox import hmac_sha256_signed_base64
 
@@ -292,7 +293,7 @@ async def ask_access(
         data=form,
         headers={"Accept": "application/json"},
     )
-    response = await answer_to(http, app, asked)
+    response = await answer_to(http, app.timeout, asked)
     if not isinstance(response, httpx2.Response):
         return response
     answer = object_of(response.content)
@@ -369,7 +370,7 @@ async def _ask(
         json={"query": query, "variables": dict(variables)},
         headers={"X-Shopify-Access-Token": access_token},
     )
-    response = await answer_to(http, app, request)
+    response = await answer_to(http, app.timeout, request)
     if not isinstance(response, httpx2.Response):
         return response
     match response.status_code:
@@ -433,7 +434,7 @@ async def read_brand(
         json={"query": BRAND_QUERY},
         headers={"Shopify-Storefront-Private-Token": access_token},
     )
-    response = await answer_to(http, app, request)
+    response = await answer_to(http, app.timeout, request)
     if not isinstance(response, httpx2.Response):
         return response
     match response.status_code:

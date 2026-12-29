@@ -52,8 +52,7 @@ async def set_ship_from(
 ) -> MerchantShipFromId:
     """A new address in force from now; earlier ones stay as they were. The
     next number is taken under the merchant's lock."""
-    known = await lock_merchant(conn, merchant_id)
-    assert known, "the caller read the merchant, and one is never removed"
+    await lock_merchant(conn, merchant_id)
     ship_from_id = MerchantShipFromId(new_uuid7(now, rng))
     await conn.execute(
         """

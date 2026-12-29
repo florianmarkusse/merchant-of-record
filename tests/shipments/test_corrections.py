@@ -359,7 +359,7 @@ def test_a_correction_does_not_wait_for_a_step_that_holds_the_order(
         ):
             await person.execute("SET lock_timeout = '5s'")
             async with transaction(step):
-                assert await lock_order(step, shipment.order_id) is not None
+                await lock_order(step, shipment.order_id)
                 change = State(KIND.DELIVERED, now)
                 await correct_as_shown(person, shipment.id, change, now, setup.rng)
         corrected = await shipment_of_session(setup)
@@ -544,7 +544,6 @@ def test_a_correction_made_as_another_is_waits_and_is_refused(
         ]
         async with await connect(setup.url) as conn:
             after = await read_shipment(conn, shipment.id)
-        assert after is not None
         assert after.tracking_status == TrackingStatus.DELIVERED
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))

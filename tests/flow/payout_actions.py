@@ -849,7 +849,6 @@ async def ask_for_a_return(
     setup = state.setup
     async with transaction(conn):
         order = await lock_order(conn, order_id)
-        assert order is not None
         return await ask_return(
             conn,
             order,

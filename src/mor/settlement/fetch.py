@@ -172,7 +172,6 @@ async def prepare_fetch(
     conn: Connection, account_id: PspAccountId, now: datetime, rng: random.Random
 ) -> NoCall | SettlementCall:
     account = await read_psp_account(conn, account_id)
-    assert account is not None, f"no psp account {account_id}"
     cursor = await _lock_cursor(conn, account_id)
     if cursor.pending is None:
         return ListCall(account, cursor.last_read or "")

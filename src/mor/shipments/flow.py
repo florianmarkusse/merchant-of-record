@@ -97,7 +97,7 @@ from mor.messaging.facts import (
     ShipmentLabelFailedV1,
     ShipmentNeedsPersonV1,
 )
-from mor.messaging.guard import DuplicateGuard, VendorRequestState
+from mor.messaging.guard import DuplicateGuard, VendorRequestState, may_send
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.orders.confirmations import may_be_sent, read_confirmation
@@ -241,7 +241,6 @@ async def create_shipment(
     if not may_be_sent(await read_confirmation(conn, paid_order.id)):
         return Stale()
     session = await session_by_id(conn, paid_order.session_id)
-    assert session is not None  # the order's foreign key
     quote = await read_made_quote(conn, paid_order.quote_id)
     option = quote.options[paid_order.option_no]
     service = await _service(conn, quote.load_id, option.service)
@@ -418,10 +417,11 @@ async def book_again(
 # --- carrier_book: calls, what prepare asks for and call carries out --------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class BookCall:
     account: CarrierAccount
     request_id: CarrierRequestId
+    before: VendorRequestState  # the request's, before this call marked it sent
     request: BookRequest
 
 
@@ -431,10 +431,11 @@ class FindCall:
     reference: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CancelCall:
     account: CarrierAccount
     request_id: CarrierRequestId
+    before: VendorRequestState  # as `BookCall`'s
     tracking_number: TrackingNumber
 
 
@@ -493,9 +494,7 @@ def _party_from_address(address: Address) -> Party:
 async def _account(conn: Connection, shipment: LockedShipment) -> CarrierAccount:
     # Only a shipment that failed for want of one has no account (a CHECK).
     assert shipment.carrier_account_id is not None, shipment.id
-    account = await read_carrier_account(conn, shipment.carrier_account_id)
-    assert account is not None  # the shipment's foreign key
-    return account
+    return await read_carrier_account(conn, shipment.carrier_account_id)
 
 
 async def shipper_of(conn: Connection, shipment: Shipment) -> Party:
@@ -506,7 +505,6 @@ async def shipper_of(conn: Connection, shipment: Shipment) -> Party:
             return _party_from_ship_from(ship_from)
         case OfReturn(shipper_address_id=address_id):
             buyer = await read_address(conn, address_id)
-            assert buyer is not None  # the shipment's foreign key
             return _party_from_address(buyer)
 
 
@@ -514,7 +512,6 @@ async def receiver_of(conn: Connection, shipment: Shipment) -> Party:
     match shipment.journey:
         case ToBuyer(receiver_address_id=address_id):
             buyer = await read_address(conn, address_id)
-            assert buyer is not None  # the shipment's foreign key
             return _party_from_address(buyer)
         case OfReturn(receiver_choice_id=choice_id):
             wanted = await read_choice(conn, choice_id)
@@ -585,7 +582,12 @@ async def prepare_book(
                 # Cancelling twice leaves a label cancelled: always resend.
                 assert cancel.target_tracking_number is not None  # a CHECK
                 await mark_sent(conn, cancel.id)
-                return CancelCall(account, cancel.id, cancel.target_tracking_number)
+                return CancelCall(
+                    account=account,
+                    request_id=cancel.id,
+                    before=cancel.state,
+                    tracking_number=cancel.target_tracking_number,
+                )
             return FindCall(account, str(shipment.id))
         case BookingState.BOOKING:
             return await _prepare_send(conn, shipment)
@@ -596,26 +598,13 @@ async def _prepare_send(conn: Connection, shipment: LockedShipment) -> CarrierCa
     request = await latest_request(conn, shipment.id, CarrierOperation.BOOK)
     # Made with the shipment, or by a person's book again, before `booking`.
     assert request is not None, shipment.id
-    match request.state:
-        case VendorRequestState.NOT_SENT:
-            # New, or the carrier said an earlier send did nothing.
-            pass
-        case VendorRequestState.SENT:
-            # Marked sent, no answer recorded: an earlier run died mid-call
-            # or got no answer. Whether to send again is the carrier's
-            # promise, as the account states it.
-            match account.book_guard:
-                case DuplicateGuard.VENDOR_CONSTRAINT | DuplicateGuard.COMPENSABLE:
-                    pass
-                case DuplicateGuard.NONE:
-                    return FindCall(account, str(shipment.id))
-        case VendorRequestState.SUCCEEDED | VendorRequestState.REFUSED:
-            # An answer moves the shipment past `booking` in the transaction
-            # that finishes the request; book again opens a new request.
-            raise AssertionError(f"{shipment.id} booking but its request is done")
+    if not may_send(request.state, account.book_guard):
+        return FindCall(account, str(shipment.id))
     await mark_sent(conn, request.id)
     book = await _book_request(conn, shipment, request.idempotency_key)
-    return BookCall(account, request.id, book)
+    return BookCall(
+        account=account, request_id=request.id, before=request.state, request=book
+    )
 
 
 async def call_carrier(
@@ -834,7 +823,7 @@ async def _complete_send(
                 conn, shipment, _failure(refusal), detail, now, rng
             )
         case Unavailable(detail=detail):
-            await unsend_request(conn, request.id)
+            await unsend_request(conn, request.id, book.before)
             return RetryLater(f"book unavailable: {detail}")
         case OutcomeUnknown(detail=detail):
             return RetryLater(f"book outcome unknown: {detail}")
@@ -991,7 +980,7 @@ async def _complete_cancel(
             )
             return Again()
         case Unavailable(detail=detail):
-            await unsend_request(conn, cancel.request_id)
+            await unsend_request(conn, cancel.request_id, cancel.before)
             return RetryLater(f"cancel unavailable: {detail}")
         case OutcomeUnknown(detail=detail):
             return RetryLater(f"cancel outcome unknown: {detail}")

@@ -418,7 +418,6 @@ async def _start(
             state.orders.append(OrderId(row))
             async with transaction(conn):
                 order = await lock_order(conn, OrderId(row))
-                assert order is not None
                 made = await request_refund(
                     conn,
                     order,

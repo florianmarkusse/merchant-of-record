@@ -96,8 +96,7 @@ async def write_product(
 ) -> Written:
     """Under the merchant's lock and then the product's: which products carry a SKU
     decides its code."""
-    merchant_known = await lock_merchant(conn, merchant_id)
-    assert merchant_known, "the connection's foreign key"
+    await lock_merchant(conn, merchant_id)
     known = await lock_product(conn, product_id)
     held = await _held_variants(conn, product_id)
     skus = _skus(
@@ -228,8 +227,7 @@ async def remove_product(
 ) -> bool:
     """The shop has it no more: it carries no SKU from now, and what we decided of it
     stays, should the shop bring it back. False if we never had it, or had it so."""
-    merchant_known = await lock_merchant(conn, merchant_id)
-    assert merchant_known, "the connection's foreign key"
+    await lock_merchant(conn, merchant_id)
     await lock_product(conn, product_id)
     held = await _held_variants(conn, product_id)
     removed = await has_row(

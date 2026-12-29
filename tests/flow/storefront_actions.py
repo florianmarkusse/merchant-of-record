@@ -210,7 +210,7 @@ async def open_address_form(
     """The staff page, with the address a person is about to type."""
     seller = await read_merchant(conn, merchant_id)
     storefront = await storefront_of(conn, merchant_id)
-    assert seller is not None and storefront is not None
+    assert storefront is not None
     slug = picks.choice(ADDRESSES)
     return Naming(
         seen=Names(seller.legal_name, seller.display_name, storefront.slug),
@@ -262,7 +262,6 @@ async def _variants(
 ) -> list[VariantId]:
     """Of the merchant's products; `sellable`: only those that need nothing now."""
     seller = await read_merchant(conn, merchant_id)
-    assert seller is not None
     categories = categories_of(await market_in_force(conn))
     catalog = await read_seller_catalog(conn, seller, categories)
     found: list[VariantId] = []

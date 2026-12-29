@@ -459,7 +459,6 @@ async def product_page(
         if merchant_id is None:
             return Response("no such product", status_code=404)
         seller = await read_merchant(conn, merchant_id)
-        assert seller is not None, "a product's merchant exists: a foreign key says so"
         market = await market_in_force(conn)
         catalog = await read_seller_catalog(conn, seller, categories_of(market))
         product = product_of_id(catalog, product_id)
@@ -588,7 +587,6 @@ async def ask_prices(
         if merchant_id is None:
             return Response("no such product", status_code=404)
         seller = await read_merchant(conn, merchant_id)
-        assert seller is not None, "a product's merchant exists: a foreign key says so"
         country = CountryCode(sent.country)
         asked = await ask_abroad(
             conn,

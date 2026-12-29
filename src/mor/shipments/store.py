@@ -313,7 +313,7 @@ async def lock_shipment(conn: Connection, shipment_id: ShipmentId) -> LockedShip
     return LockedShipment(_shipment(row))
 
 
-async def read_shipment(conn: Connection, shipment_id: ShipmentId) -> Shipment | None:
+async def find_shipment(conn: Connection, shipment_id: ShipmentId) -> Shipment | None:
     """The shipment as it is now, for a page: a link may name none."""
     async with conn.cursor(row_factory=class_row(_ShipmentRow)) as cur:
         await cur.execute(
@@ -322,6 +322,13 @@ async def read_shipment(conn: Connection, shipment_id: ShipmentId) -> Shipment |
         )
         row = await cur.fetchone()
     return None if row is None else _shipment(row)
+
+
+async def read_shipment(conn: Connection, shipment_id: ShipmentId) -> Shipment:
+    """For an id of ours, so it is there. One from outside: `find_shipment`."""
+    found = await find_shipment(conn, shipment_id)
+    assert found is not None, shipment_id
+    return found
 
 
 async def order_shipment(conn: Connection, order_id: OrderId) -> Shipment | None:
@@ -819,12 +826,15 @@ async def finish_request(
     )
 
 
-async def unsend_request(conn: Connection, request_id: CarrierRequestId) -> None:
-    """The carrier said the call did nothing (Unavailable): the request
-    goes back to `not_sent`, and the retry sends it with the same key."""
+async def unsend_request(
+    conn: Connection, request_id: CarrierRequestId, before: VendorRequestState
+) -> None:
+    """The call did nothing (`Unavailable`), so the request stands as before it, and
+    the retry sends it with the same key. One sent earlier without an answer may have
+    done its work."""
     await conn.execute(
-        "UPDATE carrier_request SET state = %(NOT_SENT)s WHERE id = %(request_id)s",
-        {"NOT_SENT": VendorRequestState.NOT_SENT, "request_id": request_id},
+        "UPDATE carrier_request SET state = %(before)s WHERE id = %(request_id)s",
+        {"before": before, "request_id": request_id},
     )
 
 

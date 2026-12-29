@@ -156,7 +156,6 @@ def test_a_paid_order_gets_one_label_with_its_customs_and_documents(
         # The paid order met again makes no second shipment.
         async with await connect(setup.url) as conn, transaction(conn):
             order = await lock_order(conn, shipment.order_id)
-            assert order is not None
             met = await create_shipment(conn, order, setup.clock[0], setup.rng)
         assert met == Stale()
         await drain(setup)

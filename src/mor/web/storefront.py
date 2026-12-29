@@ -176,7 +176,6 @@ async def _visit(
         return entrance
     market = await market_in_force(conn)
     seller = await read_merchant(conn, found.merchant_id)
-    assert seller is not None, "the storefront's foreign key"
     if market is None:
         return _page(message_page("Not available", "Please come back later."), 503)
     open_to = sold_into(market, now.date())

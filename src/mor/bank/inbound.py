@@ -95,7 +95,6 @@ async def decode_inbox(
         conn, "SELECT body FROM bank_inbox WHERE id = %(id)s", {"id": inbox_id}, bytes
     )
     account = await read_bank_account(conn, account_id)
-    assert account is not None, f"no bank account {account_id}"
     transactions = registry.decode_transactions(account, body)
     if isinstance(transactions, UndecodableBody):
         raise UndecodableInbox(

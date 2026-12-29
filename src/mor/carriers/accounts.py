@@ -3,10 +3,9 @@
 never its provider. Never commits."""
 
 import random
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from psycopg.rows import class_row
+from postgresql_kit.rows import fetch_one
 
 from mor.carriers.records import (
     CarrierAccount,
@@ -19,41 +18,6 @@ from mor.db.connect import Connection
 from mor.ids import CarrierAccountId, CarrierCode, new_uuid7
 from mor.messaging.guard import DuplicateGuard
 from mor.provider_accounts import ProviderAccountKind
-
-
-@dataclass(frozen=True, kw_only=True)
-class _AccountRow:
-    id: CarrierAccountId
-    carrier: CarrierCode
-    provider: CarrierProvider
-    kind: ProviderAccountKind
-    base_url: str
-    timeout_ms: int
-    price_valid_for_s: int
-    price_expiry: PriceExpiry
-    book_guard: DuplicateGuard
-    cancel_mode: CarrierCancelMode
-    tracking_mode: CarrierTrackingMode
-    poll_interval_s: int
-    webhook_secret: str
-
-
-def _account(row: _AccountRow) -> CarrierAccount:
-    return CarrierAccount(
-        id=row.id,
-        carrier=row.carrier,
-        provider=row.provider,
-        kind=row.kind,
-        base_url=row.base_url,
-        timeout=timedelta(milliseconds=row.timeout_ms),
-        price_valid_for=timedelta(seconds=row.price_valid_for_s),
-        price_expiry=row.price_expiry,
-        book_guard=row.book_guard,
-        cancel_mode=row.cancel_mode,
-        tracking_mode=row.tracking_mode,
-        poll_interval=timedelta(seconds=row.poll_interval_s),
-        webhook_secret=row.webhook_secret,
-    )
 
 
 async def create_carrier_account(
@@ -106,36 +70,39 @@ async def create_carrier_account(
 
 
 _ACCOUNT_COLUMNS = """
-id, carrier, provider, kind, base_url, timeout_ms, price_valid_for_s,
-price_expiry, book_guard, cancel_mode, tracking_mode, poll_interval_s, webhook_secret
+id, carrier, provider, kind, base_url, timeout_ms * interval '1 millisecond' AS timeout,
+price_valid_for_s * interval '1 second' AS price_valid_for, price_expiry, book_guard,
+cancel_mode, tracking_mode, poll_interval_s * interval '1 second' AS poll_interval,
+webhook_secret
 """
 
 
 async def carrier_account(
     conn: Connection, carrier: CarrierCode
 ) -> CarrierAccount | None:
-    async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
-        await cur.execute(
-            f"""
-            SELECT {_ACCOUNT_COLUMNS}
-            FROM carrier_account WHERE carrier = %(carrier)s
-            """,
-            {"carrier": carrier},
-        )
-        row = await cur.fetchone()
-    return None if row is None else _account(row)
+    return await fetch_one(
+        conn,
+        f"SELECT {_ACCOUNT_COLUMNS} FROM carrier_account WHERE carrier = %(carrier)s",
+        {"carrier": carrier},
+        CarrierAccount,
+    )
+
+
+async def find_carrier_account(
+    conn: Connection, account_id: CarrierAccountId
+) -> CarrierAccount | None:
+    return await fetch_one(
+        conn,
+        f"SELECT {_ACCOUNT_COLUMNS} FROM carrier_account WHERE id = %(account_id)s",
+        {"account_id": account_id},
+        CarrierAccount,
+    )
 
 
 async def read_carrier_account(
     conn: Connection, account_id: CarrierAccountId
-) -> CarrierAccount | None:
-    async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
-        await cur.execute(
-            f"""
-            SELECT {_ACCOUNT_COLUMNS}
-            FROM carrier_account WHERE id = %(account_id)s
-            """,
-            {"account_id": account_id},
-        )
-        row = await cur.fetchone()
-    return None if row is None else _account(row)
+) -> CarrierAccount:
+    """For an id of ours, so it is there. One from outside: `find_carrier_account`."""
+    found = await find_carrier_account(conn, account_id)
+    assert found is not None, account_id
+    return found

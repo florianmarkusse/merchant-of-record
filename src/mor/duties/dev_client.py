@@ -10,7 +10,6 @@ How a call ends:
 - anything else it does not document: `UndecodableBody`.
 """
 
-import asyncio
 from fractions import Fraction
 
 import httpx2
@@ -27,7 +26,8 @@ from mor.duties.port import (
 )
 from mor.ids import HsCode
 from mor.markets.records import Charge
-from mor.vendor_failures import OutcomeUnknown, Unavailable, UndecodableBody
+from mor.vendor_calls import answer_to
+from mor.vendor_failures import UndecodableBody
 
 
 class _Line(msgspec.Struct, frozen=True):
@@ -75,22 +75,18 @@ def _rate(charge: Charge, lines: list[_Line]) -> VendorRate:
 async def ask_rates(
     http: httpx2.AsyncClient, account: DutyVendorAccount, question: RateQuestion
 ) -> AskResult:
-    try:
-        async with asyncio.timeout(account.timeout.total_seconds()):
-            response = await http.post(
-                account.base_url + "/rates",
-                json={
-                    "destination": question.destination,
-                    "origin": question.origin,
-                    "hs_code": question.hs_code,
-                },
-            )
-    except httpx2.ConnectError as error:
-        return Unavailable(repr(error))
-    except (TimeoutError, httpx2.TransportError) as error:
-        return OutcomeUnknown(repr(error))
-    if response.status_code >= 500:
-        return OutcomeUnknown(f"status {response.status_code}")
+    request = http.build_request(
+        "POST",
+        account.base_url + "/rates",
+        json={
+            "destination": question.destination,
+            "origin": question.origin,
+            "hs_code": question.hs_code,
+        },
+    )
+    response = await answer_to(http, account.timeout, request)
+    if not isinstance(response, httpx2.Response):
+        return response
     if response.status_code == 404:
         try:
             error = msgspec.json.decode(response.content, type=_Error)

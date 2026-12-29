@@ -97,7 +97,7 @@ kyb_state, support_email
 """
 
 
-async def read_merchant(conn: Connection, merchant_id: MerchantId) -> Merchant | None:
+async def find_merchant(conn: Connection, merchant_id: MerchantId) -> Merchant | None:
     async with conn.cursor(row_factory=class_row(Merchant)) as cur:
         await cur.execute(
             f"""
@@ -107,6 +107,13 @@ async def read_merchant(conn: Connection, merchant_id: MerchantId) -> Merchant |
             {"merchant_id": merchant_id},
         )
         return await cur.fetchone()
+
+
+async def read_merchant(conn: Connection, merchant_id: MerchantId) -> Merchant:
+    """For an id of ours, so it is there. One from outside: `find_merchant`."""
+    found = await find_merchant(conn, merchant_id)
+    assert found is not None, merchant_id
+    return found
 
 
 async def merchants(conn: Connection) -> list[Merchant]:
@@ -120,19 +127,20 @@ async def merchants(conn: Connection) -> list[Merchant]:
         return await cur.fetchall()
 
 
-async def lock_merchant(conn: Connection, merchant_id: MerchantId) -> bool:
+async def lock_merchant(conn: Connection, merchant_id: MerchantId) -> None:
     """The merchant's row lock, held to the end of the transaction: one
-    writer at a time of what the merchant has one of in force. False if
-    there is no such merchant.
+    writer at a time of what the merchant has one of in force. An id from outside is
+    looked up first (`find_merchant`), as no merchant is ever removed.
 
     `FOR NO KEY UPDATE`: a second writer and a pay step's `FOR SHARE` wait
     for it, but an insert that references the merchant (a session, an
     order) does not, as it would for `FOR UPDATE`."""
-    return await has_row(
+    known = await has_row(
         conn,
         "SELECT 1 FROM merchant WHERE id = %(merchant)s FOR NO KEY UPDATE",
         {"merchant": merchant_id},
     )
+    assert known, merchant_id
 
 
 async def share_merchant(conn: Connection, merchant_id: MerchantId) -> None:
@@ -157,8 +165,9 @@ async def set_kyb_state(
     """Under the merchant's row lock, so a change and a pay step (which
     reads the state `FOR SHARE`) cannot cross. Records who changed it.
     False if there is no such merchant. Never commits."""
-    if not await lock_merchant(conn, merchant_id):
+    if await find_merchant(conn, merchant_id) is None:
         return False
+    await lock_merchant(conn, merchant_id)
     await conn.execute(
         "UPDATE merchant SET kyb_state = %(state)s WHERE id = %(merchant_id)s",
         {"state": state.value, "merchant_id": merchant_id},
@@ -346,5 +355,4 @@ async def authenticate(
     if not matches or row.env != env or row.state != KeyState.ACTIVE:
         return None
     seller = await read_merchant(conn, row.merchant_id)
-    assert seller is not None, "a key's merchant exists: a foreign key says so"
     return Authenticated(key_id, seller)

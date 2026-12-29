@@ -84,7 +84,6 @@ async def _look(
     conn: Connection, shipment_id: ShipmentId
 ) -> Changes | Unchanged | Unreadable:
     shipment = await read_shipment(conn, shipment_id)
-    assert shipment is not None  # none is ever deleted
     return await rule_outcome(conn, shipment)
 
 

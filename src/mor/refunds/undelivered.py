@@ -132,9 +132,7 @@ async def refund_undelivered(
     that holds a shipment locks an order. So a parcel that turns up meanwhile is seen
     here, or comes after the refund."""
     named = await read_shipment(conn, shipment_id)
-    assert named is not None, "the caller read it"
     order = await lock_order(conn, named.order_id)
-    assert order is not None  # the shipment's foreign key
     shipment = await lock_shipment(conn, shipment_id)
     ended = undelivered(shipment)
     if ended is None or ended != seen or reason not in reasons_for(ended):

@@ -14,35 +14,11 @@ from mor.provider_accounts import ProviderAccountKind
 from mor.rails.port import RailAccount, RailProvider, RailStatusMode
 
 
-@dataclass(frozen=True, kw_only=True)
-class _AccountRow:
-    id: RailAccountId
-    name: str
-    provider: RailProvider
-    kind: ProviderAccountKind
-    base_url: str
-    timeout_ms: int
-    status_mode: RailStatusMode
-    transfer_guard: DuplicateGuard
-    convert_guard: DuplicateGuard
-    poll_interval_s: int
-    webhook_secret: str
-
-
-def _account(row: _AccountRow) -> RailAccount:
-    return RailAccount(
-        id=row.id,
-        name=row.name,
-        provider=row.provider,
-        kind=row.kind,
-        base_url=row.base_url,
-        timeout=timedelta(milliseconds=row.timeout_ms),
-        status_mode=row.status_mode,
-        transfer_guard=row.transfer_guard,
-        convert_guard=row.convert_guard,
-        poll_interval=timedelta(seconds=row.poll_interval_s),
-        webhook_secret=row.webhook_secret,
-    )
+_COLUMNS = """
+id, name, provider, kind, base_url, timeout_ms * interval '1 millisecond' AS timeout,
+status_mode, transfer_guard, convert_guard,
+poll_interval_s * interval '1 second' AS poll_interval, webhook_secret
+"""
 
 
 async def create_rail_account(
@@ -60,30 +36,19 @@ async def create_rail_account(
     rng: random.Random,
     poll_interval: timedelta = timedelta(minutes=10),
 ) -> RailAccount:
-    account = RailAccount(
-        id=RailAccountId(new_uuid7(now, rng)),
-        name=name,
-        provider=provider,
-        kind=kind,
-        base_url=base_url,
-        timeout=timeout,
-        status_mode=status_mode,
-        transfer_guard=transfer_guard,
-        convert_guard=convert_guard,
-        poll_interval=poll_interval,
-        webhook_secret=webhook_secret,
-    )
-    await conn.execute(
-        """
+    return await one_row(
+        conn,
+        f"""
         INSERT INTO rail_account
           (id, name, provider, kind, base_url, timeout_ms, status_mode, transfer_guard,
            convert_guard, poll_interval_s, webhook_secret, uses, created_at)
         VALUES (%(id)s, %(name)s, %(provider)s, %(kind)s, %(base_url)s, %(timeout_ms)s,
                 %(status_mode)s, %(transfer_guard)s, %(convert_guard)s,
                 %(poll_interval_s)s, %(webhook_secret)s, 0, %(now)s)
+        RETURNING {_COLUMNS}
         """,
         {
-            "id": account.id,
+            "id": new_uuid7(now, rng),
             "name": name,
             "provider": provider,
             "kind": kind,
@@ -96,36 +61,35 @@ async def create_rail_account(
             "webhook_secret": webhook_secret,
             "now": now,
         },
+        RailAccount,
     )
-    return account
 
 
-_COLUMNS = """
-id, name, provider, kind, base_url, timeout_ms, status_mode, transfer_guard,
-convert_guard, poll_interval_s, webhook_secret
-"""
-
-
-async def read_rail_account(
+async def find_rail_account(
     conn: Connection, account_id: RailAccountId
 ) -> RailAccount | None:
-    row = await fetch_one(
+    return await fetch_one(
         conn,
         f"SELECT {_COLUMNS} FROM rail_account WHERE id = %(account)s",
         {"account": account_id},
-        _AccountRow,
+        RailAccount,
     )
-    return None if row is None else _account(row)
+
+
+async def read_rail_account(conn: Connection, account_id: RailAccountId) -> RailAccount:
+    """For an id of ours, so it is there. One from outside: `find_rail_account`."""
+    found = await find_rail_account(conn, account_id)
+    assert found is not None, account_id
+    return found
 
 
 async def rail_account_by_name(conn: Connection, name: str) -> RailAccount | None:
-    row = await fetch_one(
+    return await fetch_one(
         conn,
         f"SELECT {_COLUMNS} FROM rail_account WHERE name = %(name)s",
         {"name": name},
-        _AccountRow,
+        RailAccount,
     )
-    return None if row is None else _account(row)
 
 
 # --- its uses (docs/design-payouts.md §7) ---------------------------------------------

@@ -239,7 +239,6 @@ async def settle_refund_lines(
     if not lines:
         return Stale()
     attempt = await read_attempt(conn, refund.attempt_id)
-    assert attempt is not None, refund.id  # its foreign key
     tries = await tries_of(conn, refund.id)
     for line in lines:
         await _settle(conn, refund, attempt, tries, line, now, rng)

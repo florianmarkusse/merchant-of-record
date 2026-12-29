@@ -148,9 +148,7 @@ async def refund_account(conn: Connection, refund: Refund) -> PspAccount:
         uuid.UUID,
     )
     assert account_id is not None, refund.id  # its foreign key
-    account = await read_psp_account(conn, PspAccountId(account_id))
-    assert account is not None, refund.id
-    return account
+    return await read_psp_account(conn, PspAccountId(account_id))
 
 
 @dataclass(frozen=True, kw_only=True)

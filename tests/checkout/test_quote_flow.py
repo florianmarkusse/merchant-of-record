@@ -219,7 +219,7 @@ def test_an_address_gets_a_stored_quote_and_the_page_shows_four_lines(
 
         async with await connect(setup.url) as conn:
             session = await session_by_id(conn, setup.session_id)
-            assert session is not None and session.state.value == "quoted"
+            assert session.state.value == "quoted"
             assert session.quote_id is not None and session.address_id is not None
             stored = await read_quote(conn, session.quote_id)
         assert isinstance(stored, MadeQuote)
@@ -371,7 +371,7 @@ def test_the_page_waits_while_the_carriers_price_is_fetched(
         await _drain(setup)
         async with await connect(setup.url) as conn:
             session = await session_by_id(conn, setup.session_id)
-            assert session is not None and session.state.value == "quoted"
+            assert session.state.value == "quoted"
             assert session.quote_id is not None
             stored = await read_quote(conn, session.quote_id)
         assert isinstance(stored, MadeQuote)
@@ -432,7 +432,7 @@ def test_an_expired_session_sends_the_buyer_back_to_the_shop(
         await _drain(setup)
         async with await connect(setup.url) as conn:
             session = await session_by_id(conn, setup.session_id)
-        assert session is not None and session.state.value == "expired"
+        assert session.state.value == "expired"
 
     asyncio.run(_with_setup(database_url, body))
 

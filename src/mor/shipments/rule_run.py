@@ -99,7 +99,6 @@ async def _read_again(
     """The events the rule reads otherwise than they were last read."""
     assert shipment.carrier_account_id is not None  # labelled: `shipment`'s CHECK
     account = await read_carrier_account(conn, shipment.carrier_account_id)
-    assert account is not None  # the shipment's foreign key
     pages: dict[CarrierInboxId, tuple[CarrierEvent, ...]] = {}
     for stored in await stored_bodies(conn, shipment.id):
         decoded = registry.decode_events(account, stored.body)
