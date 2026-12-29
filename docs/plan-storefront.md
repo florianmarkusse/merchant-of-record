@@ -5,7 +5,7 @@ session.
 
 ## Where this stands
 
-Steps 1 to 12a are built and not deployed: `mor.catalog` and
+Steps 1 to 12b are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify` (both `signed_key` and `refresh_token` via token exchange with
@@ -15,7 +15,10 @@ comparison, MSI stock with legacy fallback, and `media_origin` per-storefront `i
 CSP; registered via `python -m mor.shops add-magento` and `connect-magento`),
 `mor.shops.bigcommerce` (read-only, a store-level API token per shop on the same
 `static_credential` and `polling`; registered via `add-bigcommerce` and
-`connect-bigcommerce`; tried on no real store yet), `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
+`connect-bigcommerce`; tried on no real store yet),
+`mor.shops.woocommerce` (read-only, a shop's Read key on the same two; registered via
+`add-woocommerce` and `connect-woocommerce`; its reads were tried on a real 11.4.2, connecting
+one from the command line was not), `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
 (the merchant's pages) with `mor.web.shop_storefront` (its storefront, and sharing it) and
 `mor.web.shop_quantities` (how many it sells) and `mor.web.shop_orders` (its orders),
 `mor.web.staff_merchants` (`/staff/merchants`), `mor.sealed`, the fake platform
@@ -24,7 +27,7 @@ carts, selling, showing, brands), how many it sells (`mor.catalog.quantities`, f
 alone or with others),
 orders that wait for their merchant (`mor.orders.confirmations`, `confirming`, `review`), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090`, `0091` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
+`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090`, `0091`, `0092` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
 `0030`, `0031`, `0032`, `0033`. Shopify's module was tried on
 a development store on 27-Dec-2026, and its logo and color on 28-Dec-2026. A shop's products are read after its webhooks and compared every
 night (or hourly for polling-only platforms). Connecting and the sync are fuzzed serially
@@ -36,13 +39,16 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 12b**, WooCommerce, whose docs are read and which needs nothing more. Its module
-answers with `ShopProduct.pools` and names one per variant (`mor.shops.port`); a variation that
-stands for several choices becomes several variants on one pool, and they may share its SKU. Then
-Haravan (13), whose docs are still to be read, also for whether trying it needs a test store the
-owner sets up. `static_credential`, `polling` and per-storefront `media_origin` CSP are already
-built for self-hosted platforms, with registering, connecting and rotating a shop's token
-(`add_static_app`, `connect_static_shop`).
+**Next: step 12c**, one Magento product in several listings. An option's variant gets an id
+of its parent's and its own there; WooCommerce's open variations already have ids made of
+two parts (`19&Size=M`), and share a pool within one product. `Need.UNIQUE_CHOICE` (two
+variants of a product with the same options, `variants_alike`) is beside the SKU rule that
+12c changes. The catalog machine's scenes in a polled shop compare it after each change
+(`_read_the_change`), as no webhook tells of one. Then Haravan (13), whose docs are still to be
+read, also for whether trying it needs a test store the owner sets up. `static_credential`,
+`polling` and per-storefront `media_origin` CSP are already built for self-hosted platforms,
+with registering, connecting and rotating a shop's token (`add_static_app`,
+`connect_static_shop`).
 
 Waiting on the owner, blocking no step: a BigCommerce test store to try step 11 on (its
 docs do not list what `weight_units` may say, so look at that first); sending Shopify the questions in
@@ -376,39 +382,9 @@ Done.
 
 Tier: heavy — a self-hosted platform, and variations that stand for several choices.
 
-Docs and the source of 11.4.2 were read on 29-Dec-2026. Write this into S §12, then build the
-read-only module:
+S §12 says how it is read, and S §4 that a choice given twice is not sold.
 
-- **Connecting**: a Read key made under a shop manager's account (settings need
-  `manage_woocommerce`), as `static_credential`, with `connect-woocommerce`. HTTP Basic over HTTPS,
-  never the key in the address. `/wc-auth/v1/authorize` waits for the merchant portal.
-- **Refused** only by a 401 or 403 whose JSON `code` starts with `woocommerce_rest_`: a firewall's
-  403 must not close a storefront. A 404 `woocommerce_rest_product_invalid_id` is a product gone.
-- **Sync** by `polling`: a Read key cannot register webhooks.
-- **Settings**: `system_status?_fields=environment.language,settings` gives the language, `currency`,
-  `store_base_country` and `prices_include_tax` (already false where taxes are off). Without
-  `_fields` it calls other sites. The unit is `settings/products/woocommerce_weight_unit`.
-- **Products**: `products?orderby=id&order=asc`, pages counted by `X-WP-TotalPages`, and
-  `products/{id}/variations` for each `variable` one. `simple` and `variable` only; active when
-  published, not hidden, without a password, and not virtual. `price` is the current one.
-- **Pools**: a variation's `manage_stock` is `true` (its own count), `"parent"` (the product's) or
-  `false` (not counted: `instock` has no limit, `outofstock` and `onbackorder` are 0).
-- **"Any" variations**: an attribute a variation leaves out stands for each of the product's
-  options. It becomes one variant per choice, all drawing on that variation's pool, so buyers pick a
-  size and the order names it. Its id is the variation's with the choices. Bound how many one
-  product may become.
-- **A choice given twice** (a "Red, M" beside a "Red, any size") is flagged, not resolved: both
-  variants are kept and neither is sold, with a new `Need` that tells the merchant and staff which to
-  mend in the shop. It is worked out from two variants of a product with the same option values, on
-  every platform, and never stored. The product's other choices go on selling.
-- **SKUs**: a variation without one of its own answers with its product's, so many share one. 12a's
-  rule allows that.
-- **Origin and HS code**: `customs_country_of_origin` and `customs_commodity_code` (from 11.3, 6 to
-  14 digits; `reading.hs_code` takes 10 at most).
-- **Not for now**: a shop in a subfolder (`shop_domain` has no path), and pictures on another host.
-
-Then try it on a real WooCommerce in a throwaway Docker container with made-up goods, removed
-afterwards (the owner agreed). It needs HTTPS there, as the module speaks nothing else.
+Done.
 
 ### 12c. One Magento product in several listings
 
