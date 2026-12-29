@@ -68,7 +68,11 @@ posts as two) were left. Step 7 is done: a later step uses `web/buyer_layout.py`
 (`web/shop_html.py`), `countries_named` (`checkout/countries.py`), `order_url`
 (`tests/payments/support.py`) and `settings_at` (`tests/helpers.py`). Report 10's item 10
 (`shops.py` answers with `api_wire.json_response`) touches the sign-in and moved to step 12.
-**Next is step 8.**
+Step 8 was split by report (8a to 8d) so each session stays focused and runs its own flow
+fuzzers. Step 8a is done: `Invoice` and `CreditNote` are flat row types with separate line
+readers (`invoice_lines_of`, `credit_note_lines_of`), `payments` and `psp/dev_client.py`
+dropped their repeated shapes, and `tests/payments/psp_calls.py` holds `ask_refund`.
+**Next is step 8b.**
 
 ## Decisions
 
@@ -235,11 +239,36 @@ What touches the shop admin's sign-in waits for step 9 of `plan-storefront.md`.
 
 Done.
 
-### 8. Payments, settlement, bank, refunds, disputes, returns, payouts
+### 8a. Payments, PSP, orders and invoices
 
 Tier: heavy — money flows.
 
-01, 02, 03 and 00 refunds, less what step 5 took. Split by report if it outgrows a session.
+Report 01, less what step 5 took (`may_send`, `create_psp_account`, `lock_order`). Verified
+with full checks and soak-budget `payment-flow`, `order-flow`, `payment-runs` and `order-runs`.
+
+Done.
+
+### 8b. Settlement, bank, ledger, money and db
+
+Tier: heavy — money flows.
+
+Report 02, less what step 5 took (`post`, `negated`, `bank/accounts.py`). Check
+`settlement-flow` and `settlement-runs` on the soak budget.
+
+### 8c. Payouts and rails
+
+Tier: heavy — money flows.
+
+Report 03, less what step 5 took (`rails/accounts.py`). Check `payout-flow` and `payout-runs`
+on the soak budget.
+
+### 8d. Refunds, disputes and returns
+
+Tier: heavy — money flows.
+
+Report 00 (`00-refunds-disputes-returns.md`), less what step 5 took. Check `refund-flow`,
+`refund-runs`, `return-flow`, `return-runs`, `dispute-flow` and `dispute-runs` on the soak
+budget.
 
 ### 9. Shipments, carrier invoices, messaging
 
