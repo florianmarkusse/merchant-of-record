@@ -7,7 +7,13 @@ from mor.ids import PspIdempotencyKey, PspPaymentId
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.psp import registry
-from mor.psp.port import PaymentMethod, PaymentRequest, ProviderPayment
+from mor.psp.port import (
+    PaymentMethod,
+    PaymentRequest,
+    ProviderPayment,
+    RefundRequest,
+    RefundResult,
+)
 from tests.helpers import ENV
 from tests.payments.support import Setup
 
@@ -45,6 +51,22 @@ async def captured(
     payment_id = await payment(setup, amount, method)
     await tell(setup, f"payments/{payment_id}/release", {"outcome": "paid"})
     return payment_id
+
+
+async def ask_refund(
+    setup: Setup, payment_id: PspPaymentId, amount: Money = PAID, key: str = "key-1"
+) -> RefundResult:
+    return await registry.create_refund(
+        setup.wired.http,
+        ENV,
+        setup.shop.account,
+        RefundRequest(
+            reference="refund-1",
+            provider_payment_id=payment_id,
+            amount=amount,
+            idempotency_key=PspIdempotencyKey(key),
+        ),
+    )
 
 
 async def tell(setup: Setup, path: str, body: dict[str, str | int]) -> None:

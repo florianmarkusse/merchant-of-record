@@ -50,7 +50,12 @@ from mor.messaging.facts import (
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.payments.attempts import LockedAttempt, attempt_of_account, move
+from mor.payments.attempts import (
+    LockedAttempt,
+    attempt_of_account,
+    move,
+    record_payment,
+)
 from mor.payments.transitions import StaleEvent, after_event
 from mor.psp import registry
 from mor.psp.accounts import read_psp_account
@@ -58,6 +63,7 @@ from mor.psp.port import (
     DisputeEvent,
     DisputeNotice,
     InboundMode,
+    PspEvent,
     RefundEvent,
     RefundNotice,
     ThinNotice,
@@ -217,91 +223,65 @@ async def decode_inbox(
     if isinstance(events, UndecodableBody):
         raise UndecodableInbox(UndecodableKind.PSP_EVENTS, inbox_id, events.detail)
     for event in events:
-        if isinstance(event, DisputeEvent):
-            disputed = await attempt_of_account(conn, account_id, event.reference)
-            if disputed is None:
-                await record_unmatched(
-                    conn,
-                    account_id,
-                    event.vendor_event_id,
-                    event.reference,
-                    inbox_id,
-                    now,
-                )
-                continue
-            await append_fact(
-                conn,
-                DisputeEventReceivedV1(
-                    payment_attempt_id=disputed,
-                    vendor_event_id=event.vendor_event_id,
-                    provider_dispute_id=event.provider_dispute_id,
-                    provider_payment_id=event.provider_payment_id,
-                    kind=event.kind,
-                    amount_minor=event.amount.amount_minor,
-                    currency=event.amount.currency.value,
-                    reason=event.reason,
-                    vendor_reason=event.vendor_reason,
-                    respond_by=event.respond_by,
-                    occurred_at=event.occurred_at,
-                    inbox_id=inbox_id,
-                ),
-                DECODER,
-                now,
-                rng,
-            )
-            continue
-        if isinstance(event, RefundEvent):
-            refund_id = await refund_of_account(conn, account_id, event.reference)
-            if refund_id is None:
-                await record_unmatched(
-                    conn,
-                    account_id,
-                    event.vendor_event_id,
-                    event.reference,
-                    inbox_id,
-                    now,
-                )
-                continue
-            await append_fact(
-                conn,
-                RefundEventReceivedV1(
-                    refund_id=refund_id,
-                    vendor_event_id=event.vendor_event_id,
-                    provider_refund_id=event.provider_refund_id,
-                    kind=event.kind,
-                    amount_minor=event.amount.amount_minor,
-                    currency=event.amount.currency.value,
-                    failure=event.failure,
-                    occurred_at=event.occurred_at,
-                    inbox_id=inbox_id,
-                ),
-                DECODER,
-                now,
-                rng,
-            )
-            continue
-        attempt_id = await attempt_of_account(conn, account_id, event.reference)
-        if attempt_id is None:
+        received: (
+            DisputeEventReceivedV1 | RefundEventReceivedV1 | PspEventReceivedV1 | None
+        ) = None
+        match event:
+            case DisputeEvent():
+                disputed = await attempt_of_account(conn, account_id, event.reference)
+                if disputed is not None:
+                    received = DisputeEventReceivedV1(
+                        payment_attempt_id=disputed,
+                        vendor_event_id=event.vendor_event_id,
+                        provider_dispute_id=event.provider_dispute_id,
+                        provider_payment_id=event.provider_payment_id,
+                        kind=event.kind,
+                        amount_minor=event.amount.amount_minor,
+                        currency=event.amount.currency.value,
+                        reason=event.reason,
+                        vendor_reason=event.vendor_reason,
+                        respond_by=event.respond_by,
+                        occurred_at=event.occurred_at,
+                        inbox_id=inbox_id,
+                    )
+            case RefundEvent():
+                refund_id = await refund_of_account(conn, account_id, event.reference)
+                if refund_id is not None:
+                    received = RefundEventReceivedV1(
+                        refund_id=refund_id,
+                        vendor_event_id=event.vendor_event_id,
+                        provider_refund_id=event.provider_refund_id,
+                        kind=event.kind,
+                        amount_minor=event.amount.amount_minor,
+                        currency=event.amount.currency.value,
+                        failure=event.failure,
+                        occurred_at=event.occurred_at,
+                        inbox_id=inbox_id,
+                    )
+            case PspEvent():
+                attempt_id = await attempt_of_account(conn, account_id, event.reference)
+                if attempt_id is not None:
+                    received = PspEventReceivedV1(
+                        payment_attempt_id=attempt_id,
+                        vendor_event_id=event.vendor_event_id,
+                        provider_payment_id=event.provider_payment_id,
+                        kind=event.kind,
+                        amount_minor=event.amount.amount_minor,
+                        currency=event.amount.currency.value,
+                        occurred_at=event.occurred_at,
+                        inbox_id=inbox_id,
+                    )
+        if received is None:
             await record_unmatched(
-                conn, account_id, event.vendor_event_id, event.reference, inbox_id, now
+                conn,
+                account_id,
+                event.vendor_event_id,
+                event.reference,
+                inbox_id,
+                now,
             )
             continue
-        await append_fact(
-            conn,
-            PspEventReceivedV1(
-                payment_attempt_id=attempt_id,
-                vendor_event_id=event.vendor_event_id,
-                provider_payment_id=event.provider_payment_id,
-                kind=event.kind,
-                amount_minor=event.amount.amount_minor,
-                currency=event.amount.currency.value,
-                occurred_at=event.occurred_at,
-                inbox_id=inbox_id,
-            ),
-            DECODER,
-            now,
-            rng,
-        )
+        await append_fact(conn, received, DECODER, now, rng)
     return Applied()
 
 
@@ -381,13 +361,8 @@ async def apply_event(
         return Stale()  # the same event, already recorded
     if attempt.provider_payment_id is None:
         # The webhook beat the create call's answer: keep the PSP's id now.
-        await conn.execute(
-            "UPDATE payment_attempt SET provider_payment_id = %(provider_payment_id)s"
-            " WHERE id = %(attempt_id)s",
-            {
-                "provider_payment_id": event.provider_payment_id,
-                "attempt_id": attempt.id,
-            },
+        attempt = await record_payment(
+            conn, attempt, event.provider_payment_id, None, now
         )
     target = after_event(attempt.state, event.kind)
     if isinstance(target, StaleEvent):

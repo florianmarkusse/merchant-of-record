@@ -7,6 +7,7 @@ What a tax invoice must show per country, and in which words, waits for
 an adviser (§9): the fields are here, the wording is a placeholder.
 """
 
+from collections.abc import Sequence
 from types import MappingProxyType
 from typing import Final
 
@@ -67,7 +68,7 @@ def _row(line: InvoiceLine, currency: Currency) -> Html:
     )
 
 
-def _lines(lines: tuple[InvoiceLine, ...], total_label: str, total: Money) -> Html:
+def _lines(lines: Sequence[InvoiceLine], total_label: str, total: Money) -> Html:
     rows: list[Child] = []
     for part in InvoiceSection:
         heading = SECTION_HEADINGS[part]
@@ -109,7 +110,6 @@ def _parties(tax_invoice: Invoice) -> Html:
         registration = p(
             {}, f"{tax_invoice.seller_tax_label}: {tax_invoice.seller_tax_id}"
         )
-    buyer = tax_invoice.buyer
     return section(
         {"class": "parties"},
         div(
@@ -125,20 +125,20 @@ def _parties(tax_invoice: Invoice) -> Html:
             h2({}, "Buyer"),
             address_block(
                 [
-                    buyer.name,
-                    buyer.line1,
-                    buyer.line2,
-                    buyer.city,
-                    buyer.region,
-                    buyer.postcode,
-                    str(buyer.country),
+                    tax_invoice.buyer_name,
+                    tax_invoice.buyer_line1,
+                    tax_invoice.buyer_line2,
+                    tax_invoice.buyer_city,
+                    tax_invoice.buyer_region,
+                    tax_invoice.buyer_postcode,
+                    str(tax_invoice.buyer_country),
                 ]
             ),
         ),
     )
 
 
-def invoice_body(tax_invoice: Invoice) -> Html:
+def invoice_body(tax_invoice: Invoice, lines: Sequence[InvoiceLine]) -> Html:
     return article(
         {"class": "invoice"},
         h1({}, "Invoice ", tax_invoice.number_text),
@@ -153,7 +153,7 @@ def invoice_body(tax_invoice: Invoice) -> Html:
         ),
         _parties(tax_invoice),
         _lines(
-            tax_invoice.lines,
+            lines,
             "Total paid",
             Money(tax_invoice.total_minor, tax_invoice.currency),
         ),
@@ -164,7 +164,9 @@ def invoice_body(tax_invoice: Invoice) -> Html:
     )
 
 
-def credit_note_body(note: CreditNote, tax_invoice: Invoice) -> Html:
+def credit_note_body(
+    note: CreditNote, lines: Sequence[InvoiceLine], tax_invoice: Invoice
+) -> Html:
     return article(
         {"class": "invoice"},
         h1({}, "Credit note ", note.number_text),
@@ -182,7 +184,7 @@ def credit_note_body(note: CreditNote, tax_invoice: Invoice) -> Html:
             ),
         ),
         _parties(tax_invoice),
-        _lines(note.lines, "Total credited", Money(note.total_minor, note.currency)),
+        _lines(lines, "Total credited", Money(note.total_minor, note.currency)),
         p(
             {"class": "note"},
             f"This amount is taken off invoice {tax_invoice.number_text} and"
@@ -191,16 +193,25 @@ def credit_note_body(note: CreditNote, tax_invoice: Invoice) -> Html:
     )
 
 
-def invoice_document(tax_invoice: Invoice, for_pdf: bool) -> Html:
+def invoice_document(
+    tax_invoice: Invoice, lines: Sequence[InvoiceLine], for_pdf: bool
+) -> Html:
     return _document(
-        f"Invoice {tax_invoice.number_text}", invoice_body(tax_invoice), for_pdf
+        f"Invoice {tax_invoice.number_text}", invoice_body(tax_invoice, lines), for_pdf
     )
 
 
-def credit_note_document(note: CreditNote, tax_invoice: Invoice, for_pdf: bool) -> Html:
+def credit_note_document(
+    note: CreditNote,
+    lines: Sequence[InvoiceLine],
+    tax_invoice: Invoice,
+    for_pdf: bool,
+) -> Html:
     """`tax_invoice`: the one it takes from, whose parties are its own."""
     return _document(
-        f"Credit note {note.number_text}", credit_note_body(note, tax_invoice), for_pdf
+        f"Credit note {note.number_text}",
+        credit_note_body(note, lines, tax_invoice),
+        for_pdf,
     )
 
 

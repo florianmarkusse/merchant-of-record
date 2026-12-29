@@ -253,14 +253,13 @@ class CreateCall:
     request: PaymentRequest
 
 
-@dataclass(frozen=True, kw_only=True)
+@dataclass(frozen=True)
 class FindCall:
     """Guard `none` after an answer was lost: look only, never resend."""
 
     account: PspAccount
     request_id: PspRequestId
     reference: str
-    operation: Literal[PspOperation.CREATE, PspOperation.CAPTURE]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -506,12 +505,7 @@ async def prepare_create(
     if request is None:
         request = await _new_request(conn, attempt.id, PspOperation.CREATE, 1, now, rng)
     if not may_send(request.state, account.create_guard):
-        return FindCall(
-            account=account,
-            request_id=request.id,
-            reference=str(attempt.id),
-            operation=PspOperation.CREATE,
-        )
+        return FindCall(account, request.id, str(attempt.id))
     await _mark_sent(conn, request.id)
     return CreateCall(
         account=account,
@@ -645,12 +639,7 @@ async def prepare_capture(
             conn, attempt.id, PspOperation.CAPTURE, 1, now, rng
         )
     if not may_send(request.state, account.capture_guard):
-        return FindCall(
-            account=account,
-            request_id=request.id,
-            reference=str(attempt.id),
-            operation=PspOperation.CAPTURE,
-        )
+        return FindCall(account, request.id, str(attempt.id))
     await _mark_sent(conn, request.id)
     return CaptureCall(
         account=account,

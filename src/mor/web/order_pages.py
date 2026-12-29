@@ -27,9 +27,9 @@ from mor.checkout.sessions import read_address, session_by_id
 from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId, OrderId, TrackingNumber
-from mor.invoices.credit_notes import credit_note_of_order
-from mor.invoices.records import CreditNote, Invoice
-from mor.invoices.store import invoice_for_order
+from mor.invoices.credit_notes import credit_note_lines_of, credit_note_of_order
+from mor.invoices.records import CreditNote, Invoice, InvoiceLine
+from mor.invoices.store import invoice_for_order, invoice_lines_of
 from mor.merchants.store import read_merchant
 from mor.orders.confirmations import read_confirmation
 from mor.orders.confirming import NoShipmentYet, cancel_order, order_cancellation
@@ -276,9 +276,12 @@ async def invoice_page(
         if order is None:
             return not_found()
         tax_invoice = await invoice_for_order(conn, order.id)
-    if tax_invoice is None:
-        return not_found()
-    return HTMLResponse(invoice_document(tax_invoice, False).markup, headers=PRIVATE)
+        if tax_invoice is None:
+            return not_found()
+        lines = await invoice_lines_of(conn, tax_invoice.id)
+    return HTMLResponse(
+        invoice_document(tax_invoice, lines, False).markup, headers=PRIVATE
+    )
 
 
 async def invoice_pdf_route(
@@ -291,9 +294,10 @@ async def invoice_pdf_route(
         if order is None:
             return not_found()
         tax_invoice = await invoice_for_order(conn, order.id)
-    if tax_invoice is None:
-        return not_found()
-    pdf = await invoice_pdf(invoice_document(tax_invoice, True).markup)
+        if tax_invoice is None:
+            return not_found()
+        lines = await invoice_lines_of(conn, tax_invoice.id)
+    pdf = await invoice_pdf(invoice_document(tax_invoice, lines, True).markup)
     return pdf_response(pdf, tax_invoice.number_text)
 
 
@@ -311,6 +315,7 @@ def pdf_response(pdf: bytes, number_text: str) -> Response:
 @dataclass(frozen=True)
 class _Credited:
     note: CreditNote
+    lines: list[InvoiceLine]
     invoice: Invoice
 
 
@@ -327,9 +332,10 @@ async def _credited(
         note = await credit_note_of_order(conn, order.id, request.path_params["number"])
         if note is None:
             return None
+        lines = await credit_note_lines_of(conn, note.id)
         tax_invoice = await invoice_for_order(conn, order.id)
     assert tax_invoice is not None, note.id  # its foreign key
-    return _Credited(note, tax_invoice)
+    return _Credited(note, lines, tax_invoice)
 
 
 async def credit_note_page(
@@ -338,7 +344,7 @@ async def credit_note_page(
     found = await _credited(request, settings, open_connection)
     if found is None:
         return not_found()
-    page = credit_note_document(found.note, found.invoice, False)
+    page = credit_note_document(found.note, found.lines, found.invoice, False)
     return HTMLResponse(page.markup, headers=PRIVATE)
 
 
@@ -348,5 +354,5 @@ async def credit_note_pdf_route(
     found = await _credited(request, settings, open_connection)
     if found is None:
         return not_found()
-    page = credit_note_document(found.note, found.invoice, True)
+    page = credit_note_document(found.note, found.lines, found.invoice, True)
     return pdf_response(await invoice_pdf(page.markup), found.note.number_text)

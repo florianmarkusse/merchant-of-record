@@ -12,7 +12,6 @@ from mor.ids import (
     EntityCode,
     InvoiceId,
     InvoiceSeriesCode,
-    OrderId,
     TaxNumber,
 )
 from mor.money.currency import Currency
@@ -38,19 +37,6 @@ class InvoiceLine:
 
 
 @dataclass(frozen=True, kw_only=True)
-class BuyerAddress:
-    """Copied from the session's address. No email or phone."""
-
-    name: str
-    line1: str
-    line2: str | None
-    city: str
-    region: str | None
-    postcode: str | None
-    country: CountryCode
-
-
-@dataclass(frozen=True, kw_only=True)
 class Series:
     """A numbering series, as `invoice_series` holds it."""
 
@@ -64,9 +50,6 @@ class Series:
 @dataclass(frozen=True, kw_only=True)
 class Invoice:
     id: InvoiceId
-    order_id: OrderId
-    series: InvoiceSeriesCode
-    number: int  # gapless within its series
     number_text: str  # as printed, stored whole: `INV-2026-000001`
     issued_at: datetime
     paid_at: datetime
@@ -77,8 +60,13 @@ class Invoice:
     seller_tax_label: str | None
     seller_tax_id: TaxNumber | None
     merchant_legal_name: str
-    buyer: BuyerAddress
-    lines: tuple[InvoiceLine, ...]
+    buyer_name: str
+    buyer_line1: str
+    buyer_line2: str | None
+    buyer_city: str
+    buyer_region: str | None
+    buyer_postcode: str | None
+    buyer_country: CountryCode
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -91,4 +79,3 @@ class CreditNote:
     issued_at: datetime
     currency: Currency
     total_minor: int
-    lines: tuple[InvoiceLine, ...]

@@ -51,7 +51,6 @@ from tests.payments.support import (
     SECRET,
     SGD_PRICE,
     Setup,
-    Wiring,
     attempts_of,
     drain,
     drain_all_but_invoices,
@@ -69,6 +68,18 @@ from tests.undecodable import assert_failed_undecodable, rows_written
 
 # How many orders of a double press are tried.
 DOUBLE_PAYS = 10
+
+
+async def _charges(setup: Setup) -> int:
+    return await count_rows(
+        setup.url, "SELECT count(*) FROM fake_vendor.psp_fake_charge"
+    )
+
+
+async def _payments(setup: Setup) -> int:
+    return await count_rows(
+        setup.url, "SELECT count(*) FROM fake_vendor.psp_fake_payment"
+    )
 
 
 def test_card_payment_completes_the_session_with_one_order_and_its_entry(
@@ -106,12 +117,7 @@ def test_card_payment_completes_the_session_with_one_order_and_its_entry(
         (attempt,) = await attempts_of(setup)
         assert attempt.state == AttemptState.CAPTURED
         assert await count_rows(setup.url, "SELECT count(*) FROM order_") == 1
-        assert (
-            await count_rows(
-                setup.url, "SELECT count(*) FROM fake_vendor.psp_fake_charge"
-            )
-            == 1
-        )
+        assert await _charges(setup) == 1
         async with await connect(setup.url) as conn:
             clearing = await balance(
                 conn,
@@ -169,7 +175,8 @@ def test_card_payment_completes_the_session_with_one_order_and_its_entry(
 def test_poll_account_captures_once_after_the_buyer_approves(
     database_url: str,
 ) -> None:
-    wiring = Wiring(
+    wiring = replace(
+        FAT_SALE_KEYED,
         status_mode=StatusMode.POLL,
         capture_mode=CaptureMode.AUTHORISE_CAPTURE,
         guard=DuplicateGuard.NONE,
@@ -185,12 +192,7 @@ def test_poll_account_captures_once_after_the_buyer_approves(
         (attempt,) = await attempts_of(setup)
         assert attempt.state == AttemptState.CAPTURED
         assert await session_state(setup) == "completed"
-        assert (
-            await count_rows(
-                setup.url, "SELECT count(*) FROM fake_vendor.psp_fake_charge"
-            )
-            == 1
-        )
+        assert await _charges(setup) == 1
         # Polling stops at the end: the poll already scheduled finds the
         # attempt captured and schedules no other.
         setup.clock[0] += timedelta(minutes=1)
@@ -211,11 +213,7 @@ def test_poll_account_captures_once_after_the_buyer_approves(
 def test_qr_payment_on_thin_webhooks_shows_the_code_and_completes(
     database_url: str,
 ) -> None:
-    wiring = Wiring(
-        status_mode=StatusMode.PUSH_THIN,
-        capture_mode=CaptureMode.SALE,
-        guard=DuplicateGuard.VENDOR_CONSTRAINT,
-    )
+    wiring = replace(FAT_SALE_KEYED, status_mode=StatusMode.PUSH_THIN)
 
     async def body(setup: Setup) -> None:
         await pay_on_page(setup, "qr")
@@ -230,34 +228,6 @@ def test_qr_payment_on_thin_webhooks_shows_the_code_and_completes(
         assert await session_state(setup) == "completed"
 
     asyncio.run(with_setup(database_url, wiring, body))
-
-
-def test_declined_card_lets_the_buyer_pay_again(database_url: str) -> None:
-    async def body(setup: Setup) -> None:
-        await pay_on_page(setup)
-        await drain(setup)
-        (attempt,) = await attempts_of(setup)
-        await release(setup, attempt, "declined")
-        await drain(setup)
-        assert await session_state(setup) == "quoted"
-        page = words((await setup.wired.control.get(setup.page)).text)
-        assert "Your payment was declined. You can try again." in page
-
-        await pay_on_page(setup)
-        await drain(setup)
-        first, second = await attempts_of(setup)
-        assert first.state == AttemptState.DECLINED
-        await release(setup, second, "paid")
-        await drain(setup)
-        assert await session_state(setup) == "completed"
-        assert (
-            await count_rows(
-                setup.url, "SELECT count(*) FROM fake_vendor.psp_fake_charge"
-            )
-            == 1
-        )
-
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
 
 def test_an_earlier_attempts_end_met_again_leaves_the_open_one_paying(
@@ -401,8 +371,11 @@ def test_a_capture_after_paying_another_way_is_honoured(database_url: str) -> No
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
 
-def test_a_lost_create_answer_is_sent_again_on_a_keyed_account(
-    database_url: str,
+@pytest.mark.parametrize(
+    "guard", [DuplicateGuard.VENDOR_CONSTRAINT, DuplicateGuard.NONE]
+)
+def test_a_lost_create_answer_makes_one_payment(
+    database_url: str, guard: DuplicateGuard
 ) -> None:
     async def body(setup: Setup) -> None:
         await script(setup, "create", "fail_500_after_work")
@@ -410,15 +383,10 @@ def test_a_lost_create_answer_is_sent_again_on_a_keyed_account(
         await drain(setup)
         (attempt,) = await attempts_of(setup)
         assert attempt.state == AttemptState.ACTION_REQUIRED
-        # The key was replayed: the PSP made one payment.
-        assert (
-            await count_rows(
-                setup.url, "SELECT count(*) FROM fake_vendor.psp_fake_payment"
-            )
-            == 1
-        )
+        # Keyed: the key was replayed. Unkeyed: looked up instead of resent.
+        assert await _payments(setup) == 1
 
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
+    asyncio.run(with_setup(database_url, replace(FAT_SALE_KEYED, guard=guard), body))
 
 
 def test_a_create_that_may_have_arrived_stays_sent_after_a_resend_that_never_left(
@@ -437,39 +405,10 @@ def test_a_create_that_may_have_arrived_stays_sent_after_a_resend_that_never_lef
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
 
-def test_a_lost_create_answer_is_looked_up_on_an_unkeyed_account(
-    database_url: str,
-) -> None:
-    wiring = Wiring(
-        status_mode=StatusMode.PUSH_FAT,
-        capture_mode=CaptureMode.SALE,
-        guard=DuplicateGuard.NONE,
-    )
-
-    async def body(setup: Setup) -> None:
-        await script(setup, "create", "fail_500_after_work")
-        await pay_on_page(setup)
-        await drain(setup)
-        (attempt,) = await attempts_of(setup)
-        assert attempt.state == AttemptState.ACTION_REQUIRED
-        assert (
-            await count_rows(
-                setup.url, "SELECT count(*) FROM fake_vendor.psp_fake_payment"
-            )
-            == 1
-        )
-
-    asyncio.run(with_setup(database_url, wiring, body))
-
-
 def test_a_lost_create_the_psp_never_shows_goes_to_a_person(
     database_url: str,
 ) -> None:
-    wiring = Wiring(
-        status_mode=StatusMode.PUSH_FAT,
-        capture_mode=CaptureMode.SALE,
-        guard=DuplicateGuard.NONE,
-    )
+    wiring = replace(FAT_SALE_KEYED, guard=DuplicateGuard.NONE)
 
     async def body(setup: Setup) -> None:
         await script(setup, "create", "fail_500")
@@ -479,12 +418,7 @@ def test_a_lost_create_the_psp_never_shows_goes_to_a_person(
         # A 500 may have done the work; the PSP does not show it, which
         # proves nothing. Never sent again on a `none` guard.
         assert attempt.state == AttemptState.NEEDS_PERSON
-        assert (
-            await count_rows(
-                setup.url, "SELECT count(*) FROM fake_vendor.psp_fake_payment"
-            )
-            == 0
-        )
+        assert await _payments(setup) == 0
         page = words((await setup.wired.control.get(setup.page)).text)
         assert "You won't be charged twice" in page
 
@@ -623,11 +557,7 @@ def test_a_card_declined_at_once_lets_the_buyer_pay_again(database_url: str) -> 
 def test_a_lost_capture_answer_on_a_keyed_account_captures_once(
     database_url: str,
 ) -> None:
-    wiring = Wiring(
-        status_mode=StatusMode.PUSH_FAT,
-        capture_mode=CaptureMode.AUTHORISE_CAPTURE,
-        guard=DuplicateGuard.VENDOR_CONSTRAINT,
-    )
+    wiring = replace(FAT_SALE_KEYED, capture_mode=CaptureMode.AUTHORISE_CAPTURE)
 
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
@@ -638,12 +568,7 @@ def test_a_lost_capture_answer_on_a_keyed_account_captures_once(
         await drain(setup)
         (attempt,) = await attempts_of(setup)
         assert attempt.state == AttemptState.CAPTURED
-        assert (
-            await count_rows(
-                setup.url, "SELECT count(*) FROM fake_vendor.psp_fake_charge"
-            )
-            == 1
-        )
+        assert await _charges(setup) == 1
         assert await count_rows(setup.url, "SELECT count(*) FROM order_") == 1
 
     asyncio.run(with_setup(database_url, wiring, body))
@@ -652,7 +577,8 @@ def test_a_lost_capture_answer_on_a_keyed_account_captures_once(
 def test_a_lost_capture_answer_on_an_unkeyed_account_goes_to_a_person(
     database_url: str,
 ) -> None:
-    wiring = Wiring(
+    wiring = replace(
+        FAT_SALE_KEYED,
         status_mode=StatusMode.POLL,
         capture_mode=CaptureMode.AUTHORISE_CAPTURE,
         guard=DuplicateGuard.NONE,
@@ -670,12 +596,7 @@ def test_a_lost_capture_answer_on_an_unkeyed_account_goes_to_a_person(
         # The PSP still shows it authorised, which proves nothing: never
         # captured again by itself.
         assert attempt.state == AttemptState.NEEDS_PERSON
-        assert (
-            await count_rows(
-                setup.url, "SELECT count(*) FROM fake_vendor.psp_fake_charge"
-            )
-            == 0
-        )
+        assert await _charges(setup) == 0
         assert await session_state(setup) == "paying"
 
     asyncio.run(with_setup(database_url, wiring, body))
@@ -725,6 +646,30 @@ def test_a_webhook_for_an_unknown_account_is_refused(database_url: str) -> None:
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
 
+def _event_item(
+    event_id: PspEventId,
+    payment_id: PspPaymentId,
+    reference: str,
+    *,
+    kind: str = "captured",
+    amount_minor: int = 5000,
+    currency: str = "SGD",
+) -> dict[str, object]:
+    return {
+        "id": str(event_id),
+        "payment_id": str(payment_id),
+        "reference": reference,
+        "kind": kind,
+        "amount_minor": amount_minor,
+        "currency": currency,
+        "occurred_at": "2043-11-18T12:00:00Z",
+    }
+
+
+def _events_body(*items: dict[str, object]) -> bytes:
+    return json.dumps({"events": list(items)}).encode()
+
+
 def test_a_psp_event_naming_no_payment_is_kept_once_for_a_person(
     database_url: str,
 ) -> None:
@@ -732,21 +677,11 @@ def test_a_psp_event_naming_no_payment_is_kept_once_for_a_person(
         account = setup.shop.account
 
         async def post(reference: str) -> int:
-            body = json.dumps(
-                {
-                    "events": [
-                        {
-                            "id": "EV-STRAY",
-                            "payment_id": "PAY-STRAY",
-                            "reference": reference,
-                            "kind": "captured",
-                            "amount_minor": 5000,
-                            "currency": "SGD",
-                            "occurred_at": "2043-11-18T12:00:00Z",
-                        }
-                    ]
-                }
-            ).encode()
+            body = _events_body(
+                _event_item(
+                    PspEventId("EV-STRAY"), PspPaymentId("PAY-STRAY"), reference
+                )
+            )
             response = await setup.wired.control.post(
                 f"http://mor/webhooks/psp/{account.id}",
                 content=body,
@@ -783,21 +718,16 @@ def test_a_psp_event_naming_no_payment_is_kept_once_for_a_person(
 
 
 def _event(attempt: Attempt, payment_id: PspPaymentId, kind: str) -> bytes:
-    return json.dumps(
-        {
-            "events": [
-                {
-                    "id": "EV-OTHER",
-                    "payment_id": payment_id,
-                    "reference": str(attempt.id),
-                    "kind": kind,
-                    "amount_minor": attempt.amount.amount_minor,
-                    "currency": attempt.amount.currency.value,
-                    "occurred_at": "2043-11-18T12:00:00Z",
-                }
-            ]
-        }
-    ).encode()
+    return _events_body(
+        _event_item(
+            PspEventId("EV-OTHER"),
+            payment_id,
+            str(attempt.id),
+            kind=kind,
+            amount_minor=attempt.amount.amount_minor,
+            currency=attempt.amount.currency.value,
+        )
+    )
 
 
 def test_an_event_of_another_payment_at_the_psp_goes_to_a_person_and_moves_nothing(
@@ -883,30 +813,10 @@ def test_an_answer_about_another_payment_than_its_event_named_goes_to_a_person(
 
 
 # A good event, then one whose currency we do not know.
-_HALF_READABLE = json.dumps(
-    {
-        "events": [
-            {
-                "id": "EV-1",
-                "payment_id": "PAY-1",
-                "reference": "not-ours",
-                "kind": "captured",
-                "amount_minor": 5000,
-                "currency": "SGD",
-                "occurred_at": "2043-11-18T12:00:00Z",
-            },
-            {
-                "id": "EV-2",
-                "payment_id": "PAY-2",
-                "reference": "not-ours",
-                "kind": "captured",
-                "amount_minor": 5000,
-                "currency": "XXX",
-                "occurred_at": "2043-11-18T12:00:00Z",
-            },
-        ]
-    }
-).encode()
+_HALF_READABLE = _events_body(
+    _event_item(PspEventId("EV-1"), PspPaymentId("PAY-1"), "not-ours"),
+    _event_item(PspEventId("EV-2"), PspPaymentId("PAY-2"), "not-ours", currency="XXX"),
+)
 
 
 @pytest.mark.parametrize(

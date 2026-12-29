@@ -117,9 +117,7 @@ class _Payment(msgspec.Struct, frozen=True, kw_only=True):
     amount_minor: int
     currency: str
     method: str
-    status: Literal[
-        "requires_action", "authorised", "captured", "declined", "expired", "cancelled"
-    ]
+    status: PaymentStatus
     action: _Action | None
 
 
@@ -289,7 +287,7 @@ def _payment(raw: _Payment) -> ProviderPayment | UndecodableBody:
         provider_payment_id=PspPaymentId(raw.id),
         reference=raw.reference,
         amount=amount,
-        status=PaymentStatus(raw.status),
+        status=raw.status,
         action=action,
     )
 
@@ -368,13 +366,9 @@ async def create_payment(
 async def find_payments(
     http: httpx2.AsyncClient, account: PspAccount, reference: str
 ) -> FindResult:
-    sent = await _send(
-        http, account, "GET", "/payments", params={"reference": reference}
-    )
+    sent = await _get(http, account, "/payments", {"reference": reference})
     if not isinstance(sent, httpx2.Response):
         return sent
-    if sent.status_code != 200:
-        return UndecodableBody(f"status {sent.status_code}")
     try:
         answer = msgspec.json.decode(sent.content, type=_Payments)
     except msgspec.DecodeError as error:
@@ -433,17 +427,23 @@ async def cancel(
     return _one(sent)
 
 
-async def fetch_events(
-    http: httpx2.AsyncClient, account: PspAccount, provider_payment_id: PspPaymentId
+async def _events_page(
+    http: httpx2.AsyncClient, account: PspAccount, path: str
 ) -> FetchResult:
-    """One payment with all its events, raw: stored like a webhook and
-    decoded on the same path. A read, so asking again is always safe."""
-    sent = await _send(http, account, "GET", f"/payments/{provider_payment_id}")
+    sent = await _send(http, account, "GET", path)
     if not isinstance(sent, httpx2.Response):
         return sent
     if sent.status_code != 200:
         return OutcomeUnknown(f"status {sent.status_code}")
     return Page(sent.content)
+
+
+async def fetch_events(
+    http: httpx2.AsyncClient, account: PspAccount, provider_payment_id: PspPaymentId
+) -> FetchResult:
+    """One payment with all its events, raw: stored like a webhook and
+    decoded on the same path. A read, so asking again is always safe."""
+    return await _events_page(http, account, f"/payments/{provider_payment_id}")
 
 
 def _provider_refund(raw: _Refund) -> ProviderRefund | UndecodableBody:
@@ -512,12 +512,7 @@ async def fetch_refund_events(
     http: httpx2.AsyncClient, account: PspAccount, provider_refund_id: PspRefundId
 ) -> FetchResult:
     """One refund with all its events, raw, as `fetch_events` for a payment."""
-    sent = await _send(http, account, "GET", f"/refunds/{provider_refund_id}")
-    if not isinstance(sent, httpx2.Response):
-        return sent
-    if sent.status_code != 200:
-        return OutcomeUnknown(f"status {sent.status_code}")
-    return Page(sent.content)
+    return await _events_page(http, account, f"/refunds/{provider_refund_id}")
 
 
 def _dispute_reason(vendor_reason: str) -> DisputeReason:
@@ -584,12 +579,7 @@ async def fetch_dispute_events(
     http: httpx2.AsyncClient, account: PspAccount, provider_dispute_id: PspDisputeId
 ) -> FetchResult:
     """One dispute with all its events, raw, as `fetch_events` for a payment."""
-    sent = await _send(http, account, "GET", f"/disputes/{provider_dispute_id}")
-    if not isinstance(sent, httpx2.Response):
-        return sent
-    if sent.status_code != 200:
-        return OutcomeUnknown(f"status {sent.status_code}")
-    return Page(sent.content)
+    return await _events_page(http, account, f"/disputes/{provider_dispute_id}")
 
 
 async def submit_evidence(

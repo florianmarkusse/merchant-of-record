@@ -10,6 +10,7 @@ import html
 
 from mor.dev_vendors.psp import CARD_APPROVES, CARD_ASKS_3DS, CARD_DECLINES
 from mor.payments.transitions import AttemptState
+from tests.helpers import count_rows
 from tests.payments.support import (
     FAT_SALE_KEYED,
     Setup,
@@ -27,11 +28,11 @@ PSP_ORIGIN = "http://psp.mor"
 
 
 async def _waiting_on_card(setup: Setup) -> str:
-    """Paid by card on our page: the fields' secret."""
+    """Paid by card on our page: the newest attempt's fields secret."""
     paid = await pay_on_page(setup)
     assert paid.status_code == 303, paid.text
     await drain(setup)
-    (attempt,) = await attempts_of(setup)
+    attempt = (await attempts_of(setup))[-1]
     assert attempt.state == AttemptState.ACTION_REQUIRED
     assert attempt.action is not None and attempt.action.fields_secret is not None
     return attempt.action.fields_secret
@@ -90,20 +91,18 @@ def test_a_card_typed_in_the_psps_frame_is_decided_by_the_psp(
         page = words((await setup.wired.control.get(setup.page)).text)
         assert "Your payment was declined. You can try again." in page
 
-        secret = await _waiting_on_card_again(setup)
+        secret = await _waiting_on_card(setup)
         assert await _type_card(setup, secret, CARD_APPROVES) == 303
         await drain(setup)
         assert await session_state(setup) == "completed"
+        assert (
+            await count_rows(
+                setup.url, "SELECT count(*) FROM fake_vendor.psp_fake_charge"
+            )
+            == 1
+        )
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
-
-
-async def _waiting_on_card_again(setup: Setup) -> str:
-    await pay_on_page(setup)
-    await drain(setup)
-    attempt = (await attempts_of(setup))[-1]
-    assert attempt.action is not None and attempt.action.fields_secret is not None
-    return attempt.action.fields_secret
 
 
 def test_a_card_that_asks_for_3ds_is_paid_once_the_buyer_passes_it(

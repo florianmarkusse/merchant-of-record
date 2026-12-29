@@ -5,7 +5,7 @@ Every function runs under the caller's transaction and never commits;
 
 import random
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import NewType
 
@@ -293,22 +293,7 @@ async def record_payment(
         },
     )
     return LockedAttempt(
-        Attempt(
-            id=attempt.id,
-            session_id=attempt.session_id,
-            quote_id=attempt.quote_id,
-            option_no=attempt.option_no,
-            psp_account_id=attempt.psp_account_id,
-            route_id=attempt.route_id,
-            method=attempt.method,
-            amount=attempt.amount,
-            return_url=attempt.return_url,
-            state=attempt.state,
-            provider_payment_id=provider_payment_id,
-            action=keep,
-            ended_reason=attempt.ended_reason,
-            created_at=attempt.created_at,
-        )
+        replace(attempt, provider_payment_id=provider_payment_id, action=keep)
     )
 
 
@@ -415,21 +400,17 @@ async def _schedule_polls(
     each poll schedules the next), and a pushing account asks once when a
     QR's time is up, in case the PSP's news was lost. What the PSP then
     says decides."""
+    deliver_at: datetime | None = None
     if account.status_mode == StatusMode.POLL:
-        await append_fact(
-            conn,
-            PaymentPollDueV1(payment_attempt_id=attempt.id),
-            FLOW,
-            now,
-            rng,
-            deliver_at=now + account.poll_interval,
-        )
+        deliver_at = now + account.poll_interval
     elif attempt.action is not None and attempt.action.expires_at is not None:
+        deliver_at = attempt.action.expires_at
+    if deliver_at is not None:
         await append_fact(
             conn,
             PaymentPollDueV1(payment_attempt_id=attempt.id),
             FLOW,
             now,
             rng,
-            deliver_at=attempt.action.expires_at,
+            deliver_at=deliver_at,
         )

@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from mor.db.connect import connect
-from mor.ids import PspIdempotencyKey, PspPaymentId, PspRefundId
+from mor.ids import PspPaymentId, PspRefundId
 from mor.messaging.guard import DuplicateGuard
 from mor.money.amount import Money
 from mor.money.currency import Currency
@@ -22,14 +22,20 @@ from mor.psp.port import (
     RefundEventKind,
     RefundRefusal,
     RefundRefused,
-    RefundRequest,
-    RefundResult,
     RefundStatus,
     StatusMode,
 )
 from mor.vendor_failures import OutcomeUnknown, Unavailable
 from tests.helpers import ENV, count_rows
-from tests.payments.psp_calls import PAID, captured, payment, script, sgd, tell
+from tests.payments.psp_calls import (
+    PAID,
+    ask_refund,
+    captured,
+    payment,
+    script,
+    sgd,
+    tell,
+)
 from tests.payments.support import FAT_SALE_KEYED, Setup, drain, with_setup
 
 
@@ -37,28 +43,12 @@ PENDING = replace(FAT_SALE_KEYED, refunds="pending")
 UNKEYED = replace(FAT_SALE_KEYED, guard=DuplicateGuard.NONE)
 
 
-async def _refund(
-    setup: Setup, payment_id: PspPaymentId, amount: Money = PAID, key: str = "key-1"
-) -> RefundResult:
-    return await registry.create_refund(
-        setup.wired.http,
-        ENV,
-        setup.shop.account,
-        RefundRequest(
-            reference="refund-1",
-            provider_payment_id=payment_id,
-            amount=amount,
-            idempotency_key=PspIdempotencyKey(key),
-        ),
-    )
-
-
 async def _made(
     setup: Setup, payment_id: PspPaymentId, amount: Money = PAID, key: str = "key-1"
 ) -> ProviderRefund:
-    refund = await _refund(setup, payment_id, amount, key)
-    assert isinstance(refund, ProviderRefund), refund
-    return refund
+    made = await ask_refund(setup, payment_id, amount, key)
+    assert isinstance(made, ProviderRefund), made
+    return made
 
 
 async def _found(setup: Setup) -> tuple[ProviderRefund, ...]:
@@ -131,7 +121,7 @@ def test_parts_are_refunded_up_to_what_was_captured(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup)
         await _made(setup, payment_id, sgd(3000), "key-1")
-        assert await _refund(setup, payment_id, sgd(2001), "key-2") == RefundRefused(
+        assert await ask_refund(setup, payment_id, sgd(2001), "key-2") == RefundRefused(
             RefundRefusal.AMOUNT_TOO_LARGE
         )
         await _made(setup, payment_id, sgd(2000), "key-3")
@@ -148,11 +138,11 @@ def test_what_was_not_captured_or_only_goes_back_whole_is_refused(
 ) -> None:
     async def body(setup: Setup) -> None:
         payment_id = await payment(setup)
-        assert await _refund(setup, payment_id) == RefundRefused(
+        assert await ask_refund(setup, payment_id) == RefundRefused(
             RefundRefusal.NOT_CAPTURED
         )
         await tell(setup, f"payments/{payment_id}/release", {"outcome": "paid"})
-        assert await _refund(setup, payment_id, sgd(4999)) == RefundRefused(
+        assert await ask_refund(setup, payment_id, sgd(4999)) == RefundRefused(
             RefundRefusal.PARTIAL_NOT_SUPPORTED
         )
         await _made(setup, payment_id)
@@ -175,7 +165,7 @@ def test_a_refund_sent_again_after_a_lost_answer_follows_the_guard(
         assert account.refund_guard == guard
         payment_id = await captured(setup)
         await script(setup, "refund", fault)
-        lost = await _refund(setup, payment_id, sgd(1000))
+        lost = await ask_refund(setup, payment_id, sgd(1000))
         assert isinstance(lost, OutcomeUnknown), lost
         assert len(await _found(setup)) == 1, "the work was done"
         await _made(setup, payment_id, sgd(1000))
@@ -188,9 +178,9 @@ def test_a_refund_that_never_reached_the_psp_made_nothing(database_url: str) -> 
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup)
         setup.wired.network.refuse_next = 1
-        assert isinstance(await _refund(setup, payment_id), Unavailable)
+        assert isinstance(await ask_refund(setup, payment_id), Unavailable)
         await script(setup, "refund", "fail_500")
-        assert isinstance(await _refund(setup, payment_id), OutcomeUnknown)
+        assert isinstance(await ask_refund(setup, payment_id), OutcomeUnknown)
         assert await _found(setup) == ()
 
     asyncio.run(with_setup(database_url, UNKEYED, body))

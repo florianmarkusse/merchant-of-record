@@ -35,8 +35,6 @@ from mor.psp.port import (
     ProviderRefund,
     RefundRefusal,
     RefundRefused,
-    RefundRequest,
-    RefundResult,
     SettlementDocument,
     SettlementFile,
     SettlementList,
@@ -46,7 +44,15 @@ from mor.psp.port import (
 from mor.settlement.fetch import start_settlement_reading
 from mor.vendor_failures import OutcomeUnknown, Unavailable
 from tests.helpers import ENV, count_rows
-from tests.payments.psp_calls import PAID, captured, payment, script, sgd, tell
+from tests.payments.psp_calls import (
+    PAID,
+    ask_refund,
+    captured,
+    payment,
+    script,
+    sgd,
+    tell,
+)
 from tests.payments.support import ACTOR, FAT_SALE_KEYED, Setup, drain, with_setup
 
 
@@ -147,22 +153,6 @@ async def _accept(
         setup.shop.account,
         dispute_id,
         PspIdempotencyKey(key),
-    )
-
-
-async def _refund(
-    setup: Setup, payment_id: PspPaymentId, amount: Money
-) -> RefundResult:
-    return await registry.create_refund(
-        setup.wired.http,
-        ENV,
-        setup.shop.account,
-        RefundRequest(
-            reference="refund-1",
-            provider_payment_id=payment_id,
-            amount=amount,
-            idempotency_key=PspIdempotencyKey(f"refund-{amount.amount_minor}"),
-        ),
     )
 
 
@@ -443,17 +433,22 @@ def test_no_refund_while_a_dispute_is_open_nor_of_what_one_took(
     async def body(setup: Setup) -> None:
         payment_id = await captured(setup)
         dispute_id = await _disputed(setup, payment_id, 3000, stage="inquiry")
-        assert isinstance(await _refund(setup, payment_id, sgd(500)), ProviderRefund)
+        assert isinstance(
+            await ask_refund(setup, payment_id, sgd(500), "refund-500"), ProviderRefund
+        )
         await _bank(setup, dispute_id, "opened")
         disputed = RefundRefused(RefundRefusal.DISPUTED)
-        assert await _refund(setup, payment_id, sgd(100)) == disputed
+        assert await ask_refund(setup, payment_id, sgd(100), "refund-100") == disputed
         await _answer(setup, dispute_id)
-        assert await _refund(setup, payment_id, sgd(100)) == disputed
+        assert await ask_refund(setup, payment_id, sgd(100), "refund-100") == disputed
         await _bank(setup, dispute_id, "lost")
-        assert await _refund(setup, payment_id, sgd(1501)) == RefundRefused(
-            RefundRefusal.AMOUNT_TOO_LARGE
+        assert await ask_refund(
+            setup, payment_id, sgd(1501), "refund-1501"
+        ) == RefundRefused(RefundRefusal.AMOUNT_TOO_LARGE)
+        assert isinstance(
+            await ask_refund(setup, payment_id, sgd(1500), "refund-1500"),
+            ProviderRefund,
         )
-        assert isinstance(await _refund(setup, payment_id, sgd(1500)), ProviderRefund)
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 

@@ -12,12 +12,10 @@ the tax as owed already.
 """
 
 import random
-from dataclasses import dataclass
 from datetime import datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
-from postgresql_kit.rows import has_row, one_value
-from psycopg.rows import class_row
+from postgresql_kit.rows import fetch_all, fetch_one, has_row, one_value
 
 from mor.audit import Actor, ActorKind
 from mor.checkout.quotes import read_made_quote
@@ -26,25 +24,16 @@ from mor.db.connect import Connection
 from mor.entity import ENTITY, registration_for
 from mor.ids import (
     ActorId,
-    CountryCode,
     InvoiceId,
-    InvoiceSeriesCode,
     OrderId,
-    TaxNumber,
     new_uuid7,
 )
 from mor.invoices.lines import invoice_lines
 from mor.invoices.numbering import SERIES, number_text, series_for
-from mor.invoices.records import (
-    BuyerAddress,
-    Invoice,
-    InvoiceLine,
-    Series,
-)
+from mor.invoices.records import Invoice, InvoiceLine, Series
 from mor.merchants.store import read_merchant
 from mor.messaging.facts import InvoiceIssuedV1
 from mor.messaging.store import append_fact
-from mor.money.currency import Currency
 from mor.orders.store import LockedOrder
 
 
@@ -168,81 +157,31 @@ async def issue_invoice(
     return Applied()
 
 
-@dataclass(frozen=True, kw_only=True)
-class _InvoiceRow:
-    id: InvoiceId
-    order_id: OrderId
-    series: InvoiceSeriesCode
-    number: int
-    number_text: str
-    issued_at: datetime
-    paid_at: datetime
-    currency: Currency
-    total_minor: int
-    seller_name: str
-    seller_address: str
-    seller_tax_label: str | None
-    seller_tax_id: TaxNumber | None
-    merchant_legal_name: str
-    buyer_name: str
-    buyer_line1: str
-    buyer_line2: str | None
-    buyer_city: str
-    buyer_region: str | None
-    buyer_postcode: str | None
-    buyer_country: CountryCode
-
-
 async def invoice_for_order(conn: Connection, order_id: OrderId) -> Invoice | None:
     """The order's invoice, once issued."""
-    async with conn.cursor(row_factory=class_row(_InvoiceRow)) as cur:
-        await cur.execute(
-            """
-            SELECT id, order_id, series, number, number_text, issued_at, paid_at,
-                   currency, total_minor, seller_name, seller_address,
-                   seller_tax_label, seller_tax_id, merchant_legal_name,
-                   buyer_name, buyer_line1, buyer_line2, buyer_city, buyer_region,
-                   buyer_postcode, buyer_country
-            FROM invoice WHERE order_id = %(order_id)s
-            """,
-            {"order_id": order_id},
-        )
-        row = await cur.fetchone()
-    if row is None:
-        return None
-    async with conn.cursor(row_factory=class_row(InvoiceLine)) as cur:
-        await cur.execute(
-            """
-            SELECT section, description, quantity, amount_minor, rule_text,
-                   source
-            FROM invoice_line WHERE invoice_id = %(invoice_id)s ORDER BY line_no
-            """,
-            {"invoice_id": row.id},
-        )
-        lines = await cur.fetchall()
-    return Invoice(
-        id=row.id,
-        order_id=row.order_id,
-        series=row.series,
-        number=row.number,
-        number_text=row.number_text,
-        issued_at=row.issued_at,
-        paid_at=row.paid_at,
-        currency=row.currency,
-        total_minor=row.total_minor,
-        seller_name=row.seller_name,
-        seller_address=row.seller_address,
-        seller_tax_label=row.seller_tax_label,
-        seller_tax_id=row.seller_tax_id,
-        merchant_legal_name=row.merchant_legal_name,
-        buyer=BuyerAddress(
-            name=row.buyer_name,
-            line1=row.buyer_line1,
-            line2=row.buyer_line2,
-            city=row.buyer_city,
-            region=row.buyer_region,
-            postcode=row.buyer_postcode,
-            country=row.buyer_country,
-        ),
-        lines=tuple(lines),
+    return await fetch_one(
+        conn,
+        """
+        SELECT id, number_text, issued_at, paid_at, currency, total_minor,
+               seller_name, seller_address, seller_tax_label, seller_tax_id,
+               merchant_legal_name, buyer_name, buyer_line1, buyer_line2,
+               buyer_city, buyer_region, buyer_postcode, buyer_country
+        FROM invoice WHERE order_id = %(order_id)s
+        """,
+        {"order_id": order_id},
+        Invoice,
+    )
+
+
+async def invoice_lines_of(
+    conn: Connection, invoice_id: InvoiceId
+) -> list[InvoiceLine]:
+    return await fetch_all(
+        conn,
+        """
+        SELECT section, description, quantity, amount_minor, rule_text, source
+        FROM invoice_line WHERE invoice_id = %(invoice_id)s ORDER BY line_no
+        """,
+        {"invoice_id": invoice_id},
+        InvoiceLine,
     )

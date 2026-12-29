@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
-from postgresql_kit.rows import fetch_all, maybe_value
+from postgresql_kit.rows import fetch_all, fetch_one, maybe_value
 
 from mor.audit import Actor, ActorKind
 from mor.checkout.quotes import MadeQuote, read_made_quote
@@ -160,47 +160,32 @@ async def issue_credit_notes(
     return Applied()
 
 
-@dataclass(frozen=True, kw_only=True)
-class _NoteRow:
-    id: CreditNoteId
-    number_text: str
-    issued_at: datetime
-    currency: Currency
-    total_minor: int
-
-
 async def credit_note_of_order(
     conn: Connection, order_id: OrderId, wanted: str
 ) -> CreditNote | None:
     """The order's credit note with the printed number `wanted`."""
-    notes = await fetch_all(
+    return await fetch_one(
         conn,
         """
         SELECT n.id, n.number_text, n.issued_at, n.currency, n.total_minor
         FROM credit_note n JOIN invoice i ON i.id = n.invoice_id
-        WHERE i.order_id = %(order)s ORDER BY n.id
+        WHERE i.order_id = %(order)s AND n.number_text = %(wanted)s
+        ORDER BY n.id LIMIT 1
         """,
-        {"order": order_id},
-        _NoteRow,
+        {"order": order_id, "wanted": wanted},
+        CreditNote,
     )
-    for note in notes:
-        if note.number_text != wanted:
-            continue
-        lines = await fetch_all(
-            conn,
-            """
-            SELECT section, description, quantity, amount_minor, rule_text, source
-            FROM credit_note_line WHERE credit_note_id = %(note)s ORDER BY line_no
-            """,
-            {"note": note.id},
-            InvoiceLine,
-        )
-        return CreditNote(
-            id=note.id,
-            number_text=note.number_text,
-            issued_at=note.issued_at,
-            currency=note.currency,
-            total_minor=note.total_minor,
-            lines=tuple(lines),
-        )
-    return None
+
+
+async def credit_note_lines_of(
+    conn: Connection, credit_note_id: CreditNoteId
+) -> list[InvoiceLine]:
+    return await fetch_all(
+        conn,
+        """
+        SELECT section, description, quantity, amount_minor, rule_text, source
+        FROM credit_note_line WHERE credit_note_id = %(note)s ORDER BY line_no
+        """,
+        {"note": credit_note_id},
+        InvoiceLine,
+    )

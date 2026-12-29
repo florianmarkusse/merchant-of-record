@@ -6,7 +6,7 @@ up."""
 
 import asyncio
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 
 from messaging_kit.outcome import Stale
@@ -20,8 +20,8 @@ from postgresql_kit.rows import (
 from mor.audit import ActorKind
 from mor.checkout.records import SESSION_LIFETIME, AfterPayment
 from mor.db.connect import connect
-from mor.merchants.records import KeyEnv, KybState
-from mor.merchants.store import create_api_key, set_kyb_state
+from mor.merchants.records import KybState
+from mor.merchants.store import set_kyb_state
 from mor.messaging.consumers import run_local
 from mor.messaging.facts import OrderPaidV1
 from mor.messaging.routing import ConsumerName
@@ -42,6 +42,8 @@ from tests.payments.support import (
     attempts_of,
     drain,
     drain_all_but_invoices,
+    merchant_auth,
+    order_url,
     pay_on_page,
     quoted_session,
     stranger_auth,
@@ -56,41 +58,26 @@ class _InvoiceTotals:
     lines_minor: int
 
 
-async def _order_page_url(setup: Setup) -> str:
-    async with await connect(setup.url) as conn:
-        order = await order_by_session(conn, setup.session_id)
-    assert order is not None
-    return f"http://mor/o/{order.buyer_token}"
-
-
-async def _key(setup: Setup) -> dict[str, str]:
-    async with await connect(setup.url) as conn, transaction(conn):
-        key = await create_api_key(
-            conn, setup.shop.merchant_id, KeyEnv.TEST, NOW, setup.rng
-        )
-    return {"authorization": f"Bearer {key.text}"}
-
-
 def test_a_paid_order_gets_one_numbered_invoice_as_a_page_and_a_pdf(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain_all_but_invoices(setup)
-        order_url = await _order_page_url(setup)
+        page_url = await order_url(setup)
 
         # Paid, and the invoice not issued yet: the page waits for it.
-        waiting = await setup.wired.control.get(order_url)
+        waiting = await setup.wired.control.get(page_url)
         assert waiting.status_code == 200
         assert "Your invoice is being prepared" in words(waiting.text)
         assert '<noscript><meta http-equiv="refresh"' in waiting.text
-        status = await setup.wired.control.get(f"{order_url}/status")
+        status = await setup.wired.control.get(f"{page_url}/status")
         assert status.json() == {"status": "preparing"}
-        missing = await setup.wired.control.get(f"{order_url}/invoice")
+        missing = await setup.wired.control.get(f"{page_url}/invoice")
         assert missing.status_code == 404
 
         await drain(setup)
-        page = await setup.wired.control.get(order_url)
+        page = await setup.wired.control.get(page_url)
         assert page.headers["referrer-policy"] == "no-referrer"
         assert page.headers["x-robots-tag"] == "noindex"
         assert page.headers["cache-control"] == "no-store"
@@ -101,10 +88,10 @@ def test_a_paid_order_gets_one_numbered_invoice_as_a_page_and_a_pdf(
         assert "Tan Mei Ling" in shown and "1 Example Road" in shown
         assert "nothing more is due on delivery" in shown
         assert 'rel="noreferrer"' in page.text
-        status = await setup.wired.control.get(f"{order_url}/status")
+        status = await setup.wired.control.get(f"{page_url}/status")
         assert status.json() == {"status": "invoiced"}
 
-        invoice_page = await setup.wired.control.get(f"{order_url}/invoice")
+        invoice_page = await setup.wired.control.get(f"{page_url}/invoice")
         assert invoice_page.status_code == 200
         text = words(invoice_page.text)
         assert "Invoice INV-2043-000001" in text
@@ -113,7 +100,7 @@ def test_a_paid_order_gets_one_numbered_invoice_as_a_page_and_a_pdf(
         (attempt,) = await attempts_of(setup)
         assert f"Total paid {money_text(attempt.amount)}" in text
 
-        pdf = await setup.wired.control.get(f"{order_url}/invoice.pdf")
+        pdf = await setup.wired.control.get(f"{page_url}/invoice.pdf")
         assert pdf.status_code == 200
         assert pdf.headers["content-type"] == "application/pdf"
         assert pdf.content.startswith(b"%PDF-")
@@ -143,15 +130,7 @@ def test_invoice_numbers_run_on_across_orders_and_a_redelivery_takes_none(
         quoted = await quoted_session(
             setup.url, setup.shop.merchant_id, SGD_PRICE, setup.rng, setup.clock[0]
         )
-        second = Setup(
-            url=setup.url,
-            wired=setup.wired,
-            clock=setup.clock,
-            rng=setup.rng,
-            shop=setup.shop,
-            session_id=quoted.session_id,
-            option=quoted.option,
-        )
+        second = replace(setup, session_id=quoted.session_id, option=quoted.option)
         await approve_at_the_psp(second)
         await drain(second)
 
@@ -200,9 +179,7 @@ def test_the_checkout_link_leads_to_the_order_page_only_while_the_session_lives(
         await drain(setup)
         landing = await setup.wired.control.get(setup.page)
         assert landing.status_code == 303
-        assert f"http://mor{landing.headers['location']}" == await _order_page_url(
-            setup
-        )
+        assert f"http://mor{landing.headers['location']}" == await order_url(setup)
 
         setup.clock[0] = NOW + SESSION_LIFETIME
         later = await setup.wired.control.get(setup.page)
@@ -211,7 +188,7 @@ def test_the_checkout_link_leads_to_the_order_page_only_while_the_session_lives(
         assert "Thank you, your order is paid" in shown
         assert "/o/" not in later.text
         # The order link itself still works: it is the buyer's receipt.
-        kept = await setup.wired.control.get(await _order_page_url(setup))
+        kept = await setup.wired.control.get(await order_url(setup))
         assert kept.status_code == 200
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
@@ -287,7 +264,7 @@ def test_the_orders_api_shows_the_merchant_its_own_order_with_the_invoice(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        auth = await _key(setup)
+        auth = await merchant_auth(setup)
         api = setup.wired.control
         session_url = f"http://mor/v1/checkout_sessions/cs_{setup.session_id.hex}"
         before = (await api.get(session_url, headers=auth)).json()
@@ -317,7 +294,7 @@ def test_the_orders_api_shows_the_merchant_its_own_order_with_the_invoice(
         assert order["ship_to"]["phone"] == "+6591234567"
         assert order["lines"][0]["merchant_sku"] == "LIN-01"
         assert order["merchant_reference"] == "order-1"
-        assert order["order_url"] == await _order_page_url(setup)
+        assert order["order_url"] == await order_url(setup)
 
         # Another merchant's order, or no such order, is not found.
         other = await stranger_auth(setup)
@@ -336,7 +313,7 @@ def test_the_merchant_sets_its_support_email_and_its_buyers_see_it(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        auth = await _key(setup)
+        auth = await merchant_auth(setup)
         api = setup.wired.control
         bad = await api.post(
             "http://mor/v1/merchant/settings",
@@ -356,7 +333,7 @@ def test_the_merchant_sets_its_support_email_and_its_buyers_see_it(
 
         await approve_at_the_psp(setup)
         await drain(setup)
-        page = await api.get(await _order_page_url(setup))
+        page = await api.get(await order_url(setup))
         assert "mailto:help@shop.example" in page.text
 
         cleared = await api.post(
@@ -365,7 +342,7 @@ def test_the_merchant_sets_its_support_email_and_its_buyers_see_it(
             headers=auth,
         )
         assert cleared.json()["support_email"] is None
-        page = await api.get(await _order_page_url(setup))
+        page = await api.get(await order_url(setup))
         assert "mailto:" not in page.text
         async with await connect(setup.url) as conn:
             actor_kind = await one_value(
