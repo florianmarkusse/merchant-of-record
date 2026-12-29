@@ -55,8 +55,9 @@ positional, `_get`/`_post` in `main.py`).
 Step 1 is done: the bugs the survey found are fixed, save the market hash (step 10), and
 the tests that checked less than they said now check it. Step 2 is done: the shared helpers are
 in the conventions (d73d9dc). Step 3 is done: the concurrent runs share their harness, and the flow
-fuzzers and other tests their helpers (`tests/helpers.py`). Nothing is deployed. **Next is
-step 4**: it asks the user before it starts readers, once two domains are compared.
+fuzzers and other tests their helpers (`tests/helpers.py`). Step 4 is done: every layer was
+compared across the domains, and what they can share is in steps 4b, 4c and 5. Nothing is
+deployed. **Next is step 4b**, in the conventions; the user approved the function it adds.
 
 ## Decisions
 
@@ -72,6 +73,18 @@ Not done, though they save lines:
 - The numbering's series per country (01, about 20) and automatic payout approval (03, about
   13): unused now, but the designs describe them.
 - `open_connection` positional (11, about 200): it only lets the formatter join lines.
+
+Alike in every domain, and still not shared. The tables differ and SQL is literal, so one
+version would take table names or callbacks:
+
+- `store_inbox` (six, 65 to 89 % the same), the step, event and decision inserts, and
+  `_mark_sent`, `_set_request` and `_finish` per request table.
+- `complete_poll` and `apply_event`: what follows the shared first lines is each domain's rule.
+- The call, answer and `FindCall` records of each vendor call, and the webhook handlers.
+- The two lines that take an amount through `fx_position`: with `post` and `negated` (step 5)
+  they are two short lines.
+- The fuzzers' actions and checks: refunds, returns and disputes share theirs already, and the
+  others have only `fetch_all` with a query of their own in common.
 
 Done:
 
@@ -132,32 +145,83 @@ Done.
 
 Tier: heavy — it decides what the steps after it share, on money flows too.
 
-The survey read area by area, so what is the same in every domain could show only by chance;
-only the test harness was read across. Read one layer through all domains at a time, with
-the reports at hand (their part C names candidates), before any domain is changed:
+Each layer read through all domains: vendor calls, what comes in, storage, entries, pages,
+fuzzers. No readers were needed: the best pairs were read in full, and scripts counted
+the rest over the whole tree.
 
-- a vendor call's life: request row, prepare, send, complete, poll, ask a person (payments,
-  refunds, disputes, transfers, conversions, shipments, shops, lookups);
-- what comes in: webhook, inbox, decode, unmatched, apply, and the vendor clients;
-- storage: `store.py`, `accounts.py` and `review.py`, records, locks, numbers, notes;
-- entries, amounts and the settling of what is owed;
-- pages, forms and API answers across staff, shop, buyer and sandbox;
-- the state machines, checks and actions of the fuzzers.
+Done.
 
-First compare two domains side by side in full, line by line: a layer whose best pair shares
-little needs no reader. State the cost and ask the user before starting readers. For each
-candidate say what the shared code must know about each caller, and count the lines with it
-written. A large one gets its design here and the user's answer before a step builds it. Then
-rewrite the steps below.
+### 4b. A list reader in the conventions
+
+Repo: conventions
+
+Tier: heavy — a shared package, and the checks that read its callers must learn it.
+
+`all_values(conn, sql, params, value_type: type[T]) -> list[T]`, beside `one_value` in
+`postgresql_kit.rows` and `rows_sync`, and in `sqlite_kit` alike: every row's one column, in the
+query's order, each checked against `value_type`. More than one column raises, and so does a
+null, as a list of values has no place for it. pyright refuses a `NewType` as `type[T]`, so an
+id is read as `uuid.UUID` and wrapped at the call, as with `one_value`.
+
+What lists the readers by name has to learn it, each with a case in its tests: the ast-grep
+rules `connection-parameter-first` and `no-sql-composition`, and, if a list of a closed column
+read as `str` is to be found, `typed_checks/rows.py`. The row-order check finds a reader by its
+`LiteralString` parameter, so there only a case is added. `storage.md` names the readers too.
+
+### 4c. One-column lists read by it
+
+Tier: light — one pattern over 89 reads; a codemod script.
+
+80 private records have one field and only list reads use them: 11 in `src`, 69 in tests. The
+record goes, and `[row.id for row in rows]` becomes `[OrderId(found) for found in …]`. About
+380 lines less, 50 of them in `src`. A check that only compares the list with `[]` wraps
+nothing. Not these: a field that may be None (`decided_by` in `catalog_checks.py`), `_Asked`
+(`test_payment_runs.py`) and `_Tracked` (`test_shipment_flow_fuzz.py`), which are used as
+records too. The fuzzers' draws stay, as a list keeps its order and length.
+A read whose rows nobody uses, only locked (`catalog/forgetting.py`, `catalog/quantities.py`),
+may take `all_values` too.
 
 ### 5. What the domains share
 
 Tier: heavy — money flows and duplicate guards.
 
-`may_send(state, guard)` (seven places, 01); `post` and `negated` in the ledger (02); one
-`answer_to` for vendor calls (04, 03); accounts read with intervals (02, 03); `lock_order`,
-`lock_merchant`, `read_address` and the account reads raise instead of returning None (01, 04, 06, 07);
-`currency_of` (04). Everything after this builds on it.
+The first four were written in a copy of the tree, where `src` passed pyright, and their lines
+counted there; the others are estimates. Everything after this builds on it.
+
+- **`may_send(state, guard) -> bool`** in `messaging/guard.py`, for the match in seven places
+  (01): 80 lines less. False means look it up, or for a dispute's answer ask a person. It
+  sends on `COMPENSABLE`, where six sites raise now; CHECKs refuse that value on their
+  accounts, so only `book_guard` has it. The assertion for a request that was answered loses
+  the row's id.
+- **`answer_to(http, timeout, request)`** in a new `mor/vendor_calls.py`, moved from
+  `shops/calling.py`: 33 less. It has the ten copies of connect, timeout and 5xx in
+  the bank, carrier (five), duty, PSP, rail and shop clients. It knows only the account's
+  timeout; the caller builds the request with `http.build_request`. The PSP client's own seven
+  5xx checks go; its three event fetches already gave `OutcomeUnknown` for any status but 200.
+- **`post(lines, account, amount)`** in `ledger/entry.py` and **`negated(amount)`** in
+  `money/amount.py` (02): 16 less by replacing alone, about 40 with `invoice_entry`,
+  `reversal_entry`, `released_entry` and the bank's `_post` rewritten by hand. The order of an
+  entry's lines stays.
+- **Accounts read with intervals** (02, 03): `timeout_ms * interval '1 millisecond' AS timeout`
+  straight into the public record. Rails, carriers and bank: 102 less; the duty vendor's about
+  20. The PSP's keeps its row, as `methods` is a tuple there, and is made with `RETURNING` (01, 4);
+  the shop's keeps it for its sealed fields.
+- **Reads that raise.** Nearly every caller asserts on the next line that these found their
+  row, about 100 times in `src` and 36 in tests: `read_merchant`, `read_address`,
+  `read_psp_account`, `session_by_id`, `lock_order`, `read_carrier_account`, `read_app`,
+  `read_shipment`, `read_rail_account`, `read_attempt`, `read_bank_account`. They raise. Where
+  an id from outside may name nothing (a webhook, a page, a CLI), a `find_…` beside it returns
+  None: merchant, session, shipment, app, and the PSP, rail and carrier accounts. About 100
+  less in all, with the wrappers that only assert (`_account` in `payments/flow.py`,
+  `_rail_account` in `payouts/sending.py`, one in `disputes/polling.py`). `lock_merchant`
+  raises too, but `storefront/approving.py` and `merchants/store.py` answer its False, so they
+  look for the merchant first. Not `read_confirmation`, `latest_request`, `lock_dispute`,
+  `lock_payee` and `carrier_account`: None is an answer there.
+- **`quoted_rate(conn, load_id, base, quote) -> Fraction`** beside `read_fx_rates`: a rate the
+  quote was made with is there, or it is a bug. Five times in `refunds/requests.py`,
+  `disputes/decisions.py` and `carrier_invoices/decisions.py`, about 12 less.
+- **`currency_of(code) -> Currency | None`** in `money/currency.py` (04), for the loops in the
+  quote, the carrier, rail and PSP clients, `api_wire.py` and `markets/source.py`: about 12 less.
 
 With `may_send`, one rule for a call that never left (`Unavailable`): the request goes back to
 what it was before that call, not to `not_sent`, as an earlier send without an answer may have
@@ -175,9 +239,11 @@ this is for consistency and changes no result. Two things to keep in mind:
 
 Tier: standard — report 09 gives each function and its home.
 
-`grid`, `{id:uuid}` routes, `back_to`, `posted_form`, `hidden`. `whole_number` (`forms.py`)
-reads a typed number; `order_return_form.py` and the carrier case pages still do it by hand. Needs step 2 for `hidden`.
-Look at the pages in the browser before and after.
+`grid`, `{id:uuid}` routes, `back_to`, `posted_form`, `hidden`. The bank and settlement pages
+are the most alike (`render_accounts`, 84 %), and `grid` takes nearly all of that.
+`whole_number` (`forms.py`) reads a typed number; `order_return_form.py` and the carrier case
+pages still do it by hand. Needs step 2 for `hidden`. Look at the pages in the browser before
+and after.
 
 ### 7. API, shop admin and buyer pages
 
