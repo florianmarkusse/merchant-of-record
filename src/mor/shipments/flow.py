@@ -50,7 +50,7 @@ from postgresql_kit.rows import has_row, one_row
 
 from mor.audit import Actor, ActorKind
 from mor.carriers import registry
-from mor.carriers.accounts import carrier_account, read_carrier_account
+from mor.carriers.accounts import carrier_account
 from mor.carriers.port import (
     BookRefusal,
     BookRefused,
@@ -119,8 +119,8 @@ from mor.shipments.records import (
     ToBuyer,
 )
 from mor.shipments.store import (
-    CustomsLine,
     NewShipment,
+    booked_account,
     customs_lines,
     finish_request,
     insert_customs_lines,
@@ -156,12 +156,12 @@ def incoterm_for(option: StoredOption) -> Incoterm:
     return Incoterm.DAP
 
 
-def customs_from(lines: tuple[SoldLine, ...]) -> list[CustomsLine]:
+def customs_from(lines: tuple[SoldLine, ...]) -> list[CustomsItem]:
     """Every sold line at its whole value, under our HS code."""
-    customs: list[CustomsLine] = []
+    customs: list[CustomsItem] = []
     for line in lines:
         customs.append(
-            CustomsLine(
+            CustomsItem(
                 description=line.customs.description,
                 hs_code=line.customs.hs_code,
                 origin=line.customs.origin_country,
@@ -289,7 +289,7 @@ async def create_shipment(
             rng,
         )
         return Applied()
-    await new_request(conn, shipment_id, CarrierOperation.BOOK, 1, None, now, rng)
+    await new_request(conn, shipment_id, CarrierOperation.BOOK, None, now, rng)
     await append_fact(
         conn,
         ShipmentCreatedV1(shipment_id=shipment_id, order_id=paid_order.id),
@@ -380,7 +380,6 @@ async def book_again(
     match shipment.journey:
         case ToBuyer(ship_from_id=ship_from_id):
             ship_from = await read_ship_from(conn, ship_from_id)
-            assert ship_from is not None  # the shipment's foreign key
             service = await _service(conn, shipment.market_load_id, shipment.service)
             blocked = cannot_book(
                 ship_from.country, shipment.service, service.origin_iso2, account
@@ -398,9 +397,7 @@ async def book_again(
                 return NotRetryable("refunded_without")
     if account is None:
         return NotRetryable("no_carrier_account")
-    last = await latest_request(conn, shipment.id, CarrierOperation.BOOK)
-    number = 1 if last is None else last.number + 1
-    await new_request(conn, shipment.id, CarrierOperation.BOOK, number, None, now, rng)
+    await new_request(conn, shipment.id, CarrierOperation.BOOK, None, now, rng)
     await set_booking(
         conn, shipment, BookingState.BOOKING, now, carrier_account_id=account.id
     )
@@ -463,61 +460,40 @@ class CancelAnswer:
 type CarrierAnswer = BookAnswer | FindAnswer | CancelAnswer
 
 
-def _party_from_ship_from(ship_from: ShipFrom) -> Party:
+def _party(who: ShipFrom | Address) -> Party:
     return Party(
-        name=ship_from.name,
-        email=ship_from.email,
-        phone=ship_from.phone_dial_code + ship_from.phone_number,
-        line1=ship_from.line1,
-        line2=ship_from.line2,
-        city=ship_from.city,
-        region=ship_from.region,
-        postcode=ship_from.postcode,
-        country=ship_from.country,
+        name=who.name,
+        email=who.email,
+        phone=who.phone_dial_code + who.phone_number,
+        line1=who.line1,
+        line2=who.line2,
+        city=who.city,
+        region=who.region,
+        postcode=who.postcode,
+        country=who.country,
     )
-
-
-def _party_from_address(address: Address) -> Party:
-    return Party(
-        name=address.name,
-        email=address.email,
-        phone=address.phone_dial_code + address.phone_number,
-        line1=address.line1,
-        line2=address.line2,
-        city=address.city,
-        region=address.region,
-        postcode=address.postcode,
-        country=address.country,
-    )
-
-
-async def _account(conn: Connection, shipment: LockedShipment) -> CarrierAccount:
-    # Only a shipment that failed for want of one has no account (a CHECK).
-    assert shipment.carrier_account_id is not None, shipment.id
-    return await read_carrier_account(conn, shipment.carrier_account_id)
 
 
 async def shipper_of(conn: Connection, shipment: Shipment) -> Party:
     match shipment.journey:
         case ToBuyer(ship_from_id=ship_from_id):
             ship_from = await read_ship_from(conn, ship_from_id)
-            assert ship_from is not None  # the shipment's foreign key
-            return _party_from_ship_from(ship_from)
+            return _party(ship_from)
         case OfReturn(shipper_address_id=address_id):
             buyer = await read_address(conn, address_id)
-            return _party_from_address(buyer)
+            return _party(buyer)
 
 
 async def receiver_of(conn: Connection, shipment: Shipment) -> Party:
     match shipment.journey:
         case ToBuyer(receiver_address_id=address_id):
             buyer = await read_address(conn, address_id)
-            return _party_from_address(buyer)
+            return _party(buyer)
         case OfReturn(receiver_choice_id=choice_id):
             wanted = await read_choice(conn, choice_id)
             # A return with a shipment goes back (`mor.returns.flow`).
             assert not isinstance(wanted, KeepIt), shipment.id
-            return _party_from_address(wanted)
+            return _party(wanted)
 
 
 async def _original_export(
@@ -535,17 +511,6 @@ async def _original_export(
 async def _book_request(
     conn: Connection, shipment: LockedShipment, key: CarrierIdempotencyKey
 ) -> BookRequest:
-    items: list[CustomsItem] = []
-    for line in await customs_lines(conn, shipment.id):
-        items.append(
-            CustomsItem(
-                description=line.description,
-                hs_code=line.hs_code,
-                origin=line.origin,
-                quantity=line.quantity,
-                value=line.value,
-            )
-        )
     return BookRequest(
         reference=str(shipment.id),
         key=key,
@@ -554,7 +519,7 @@ async def _book_request(
         receiver=await receiver_of(conn, shipment),
         parcel=shipment.parcel,
         incoterm=shipment.incoterm,
-        items=tuple(items),
+        items=tuple(await customs_lines(conn, shipment.id)),
         original_export_declaration_no=await _original_export(conn, shipment),
     )
 
@@ -573,7 +538,7 @@ async def prepare_book(
         ):
             return NoCall(Stale())
         case BookingState.DEDUPLICATING:
-            account = await _account(conn, shipment)
+            account = await booked_account(conn, shipment)
             cancel = await latest_request(conn, shipment.id, CarrierOperation.CANCEL)
             if cancel is not None and cancel.state in (
                 VendorRequestState.NOT_SENT,
@@ -594,7 +559,7 @@ async def prepare_book(
 
 
 async def _prepare_send(conn: Connection, shipment: LockedShipment) -> CarrierCall:
-    account = await _account(conn, shipment)
+    account = await booked_account(conn, shipment)
     request = await latest_request(conn, shipment.id, CarrierOperation.BOOK)
     # Made with the shipment, or by a person's book again, before `booking`.
     assert request is not None, shipment.id
@@ -705,7 +670,7 @@ async def _labelled(
         await start_cancelling(
             conn,
             shipment,
-            await _account(conn, shipment),
+            await booked_account(conn, shipment),
             label.tracking_number,
             BOOK_ACTOR,
             now,
@@ -911,13 +876,10 @@ async def _complete_dedupe_find(
                 else:
                     extras.append(label.tracking_number)
             if extras:
-                last = await latest_request(conn, shipment.id, CarrierOperation.CANCEL)
-                number = 1 if last is None else last.number + 1
                 await new_request(
                     conn,
                     shipment.id,
                     CarrierOperation.CANCEL,
-                    number,
                     extras[0],
                     now,
                     rng,

@@ -43,8 +43,7 @@ def test_next_retry_counts_only_deliveries_that_could_run_next(
                 )
             results = await drain_once(worker, NO_HTTP, ENV, KEYS, NOW, rng)
             assert len(results) == 1 and isinstance(results[0], Failed)
-            # A second fact for the same probe is due now but waits behind
-            # the failed one: it must not make the idle wait zero.
+            # A delivery already due must not make the idle wait zero.
             async with await connect(database_url) as conn, transaction(conn):
                 await append_fact(
                     conn, ProbeStartedV1(probe_id=probe_id), ACTOR, NOW, rng

@@ -17,7 +17,7 @@ from mor.dev_vendors.carrier import SCRIPTS
 from mor.ids import CarrierEventId, ShipmentId
 from mor.messaging.facts import CarrierEventReceivedV2
 from mor.shipments.inbound import store_inbox
-from mor.shipments.records import Shipment, TrackingStatus
+from mor.shipments.records import TrackingStatus
 from mor.shipments.store import lock_shipment
 from mor.shipments.tracking import apply_event
 from mor.vendor_inbox import Stored
@@ -28,18 +28,9 @@ from tests.shipments.support import (
     Carrier,
     labelled_shipment,
     make_carrier,
+    release_events,
     shipment_of_session,
 )
-
-
-async def _release(
-    setup: Setup, carrier: Carrier, shipment: Shipment, **extra: object
-) -> None:
-    released = await setup.wired.control.post(
-        f"{carrier.base}/events/release",
-        json={"tracking_number": shipment.tracking_number, **extra},
-    )
-    assert released.status_code == 200, released.text
 
 
 @pytest.mark.parametrize(
@@ -61,12 +52,14 @@ def test_a_journey_ends_in_its_status_though_a_step_came_early(
         shipment = await labelled_shipment(setup)
         assert shipment.tracking_status == TrackingStatus.NONE
         setup.clock[0] += timedelta(hours=6)
-        await _release(setup, carrier, shipment, step=1)
+        await release_events(setup, carrier, shipment.tracking_number, step=1)
         await drain(setup)
         moving = await shipment_of_session(setup)
         assert moving.tracking_status == TrackingStatus.IN_TRANSIT
         setup.clock[0] += timedelta(hours=6)
-        await _release(setup, carrier, shipment, all=True, push="twice")
+        await release_events(
+            setup, carrier, shipment.tracking_number, whole=True, push="twice"
+        )
         await drain(setup)
         ended = await shipment_of_session(setup)
         assert ended.tracking_status == status
@@ -137,7 +130,7 @@ def test_a_parcel_delivered_again_after_a_withdrawal_says_so_again(
         shipment = await labelled_shipment(setup)
         for _ in SCRIPTS["withdrawn"]:
             setup.clock[0] += timedelta(hours=1)
-            await _release(setup, carrier, shipment, push="twice")
+            await release_events(setup, carrier, shipment.tracking_number, push="twice")
             await drain(setup)
         assert await _sent_milestones(setup) == [
             _SentMilestone("shipment_picked_up", 1),
@@ -233,13 +226,13 @@ def test_staff_see_which_carrier_dates_its_events_ahead(database_url: str) -> No
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
         setup.clock[0] += timedelta(hours=1)
-        await _release(setup, carrier, shipment)
+        await release_events(setup, carrier, shipment.tracking_number)
         await drain(setup)
         page = await setup.wired.control.get("http://mor/staff/shipments")
         assert "Some events are dated in the future" not in page.text
         assert "Event dates by carrier" in page.text  # its shortest delay
 
-        await _release(setup, carrier, shipment, dated_ahead=True)
+        await release_events(setup, carrier, shipment.tracking_number, dated_ahead=True)
         await drain(setup)
         page = await setup.wired.control.get("http://mor/staff/shipments")
         assert "Some events are dated in the future" in page.text

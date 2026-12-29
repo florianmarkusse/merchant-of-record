@@ -19,7 +19,7 @@ from mor.carriers.dev_client import SIGNATURE_HEADER
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import connect
-from mor.ids import CarrierEventId, CarrierInboxId, TrackingNumber
+from mor.ids import CarrierEventId, CarrierInboxId
 from mor.messaging.facts import (
     CarrierEventReceivedV2,
     CarrierInboxStoredV1,
@@ -47,7 +47,9 @@ from tests.shipments.support import (
     fat_body,
     fault,
     labelled_shipment,
+    labels_at_the_carrier,
     make_carrier,
+    release_events,
     shipment_of_session,
 )
 from tests.undecodable import assert_failed_undecodable, rows_written
@@ -164,10 +166,7 @@ def test_a_push_sent_twice_is_stored_once(database_url: str) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
         assert shipment.tracking_number is not None
-        await setup.wired.control.post(
-            f"{carrier.base}/events/release",
-            json={"tracking_number": shipment.tracking_number, "push": "twice"},
-        )
+        await release_events(setup, carrier, shipment.tracking_number, push="twice")
         await drain(setup)
         assert await count_rows(setup.url, "SELECT count(*) FROM carrier_inbox") == 1
         assert len(await _received(setup)) == 1
@@ -200,11 +199,7 @@ def test_a_thin_push_fetches_the_shipments_events(database_url: str) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_THIN)
         shipment = await labelled_shipment(setup)
         assert shipment.tracking_number is not None
-        released = await setup.wired.control.post(
-            f"{carrier.base}/events/release",
-            json={"tracking_number": shipment.tracking_number},
-        )
-        assert released.status_code == 200
+        await release_events(setup, carrier, shipment.tracking_number)
         await drain(setup)
         wanted = await _facts(setup, MessageType.SHIPMENT_EVENTS_WANTED)
         assert wanted == [ShipmentEventsWantedV1(shipment_id=shipment.id)]
@@ -227,22 +222,11 @@ def test_an_event_before_the_label_is_ours_is_matched_once_it_is(
         await drain_all_but_invoices(setup)
         booking = await shipment_of_session(setup)
         assert booking.booking_state == BookingState.BOOKING
-        async with await connect(setup.url) as conn:
-            found = await one_value(
-                conn,
-                "SELECT tracking_number FROM fake_vendor.carrier_shipment"
-                " WHERE reference = %(reference)s",
-                {"reference": str(booking.id)},
-                str,
-            )
-        tracking_number = TrackingNumber(found)
+        (label,) = await labels_at_the_carrier(setup, booking)
+        tracking_number = label.tracking_number
 
         # The parcel is picked up and the carrier pushes it at once.
-        released = await setup.wired.control.post(
-            f"{carrier.base}/events/release",
-            json={"tracking_number": tracking_number},
-        )
-        assert released.status_code == 200
+        await release_events(setup, carrier, tracking_number)
         await drain_all_but_invoices(setup)
         assert (
             await count_rows(setup.url, "SELECT count(*) FROM carrier_event_unmatched")
@@ -290,11 +274,7 @@ def test_an_event_waits_while_extra_labels_are_sorted_out(database_url: str) -> 
         assert sorting.booking_state == BookingState.DEDUPLICATING
         assert sorting.tracking_number is not None
 
-        released = await setup.wired.control.post(
-            f"{carrier.base}/events/release",
-            json={"tracking_number": sorting.tracking_number},
-        )
-        assert released.status_code == 200
+        await release_events(setup, carrier, sorting.tracking_number)
         await _run_only(setup, ConsumerName.CARRIER_INBOX_DECODE)
         await _run_only(setup, ConsumerName.CARRIER_EVENT_MATCH)
         assert await _received(setup) == []
@@ -332,20 +312,11 @@ def test_an_event_decoded_while_its_label_commits_is_matched_by_its_own_fact(
         await drain_all_but_invoices(setup)
         booking = await shipment_of_session(setup)
         assert booking.booking_state == BookingState.BOOKING
-        async with await connect(setup.url) as conn:
-            found = await one_value(
-                conn,
-                "SELECT tracking_number FROM fake_vendor.carrier_shipment"
-                " WHERE reference = %(reference)s",
-                {"reference": str(booking.id)},
-                str,
-            )
-        released = await setup.wired.control.post(
-            f"{carrier.base}/events/release", json={"tracking_number": found}
-        )
-        assert released.status_code == 200
+        (label,) = await labels_at_the_carrier(setup, booking)
+        await release_events(setup, carrier, label.tracking_number)
         page = await setup.wired.control.get(
-            f"{carrier.base}/tracking", params={"tracking_number": found}
+            f"{carrier.base}/tracking",
+            params={"tracking_number": label.tracking_number},
         )
         assert page.status_code == 200
         async with await connect(setup.url) as conn, transaction(conn):
@@ -377,7 +348,7 @@ def test_an_event_decoded_while_its_label_commits_is_matched_by_its_own_fact(
             await _run_only(setup, ConsumerName.CARRIER_BOOK)
             labelled = await shipment_of_session(setup)
             assert labelled.booking_state == BookingState.LABELLED
-            assert labelled.tracking_number == found
+            assert labelled.tracking_number == label.tracking_number
             await _run_only(setup, ConsumerName.CARRIER_EVENT_MATCH)
             assert await _received(setup) == []
 
@@ -503,14 +474,8 @@ def test_a_match_that_meets_an_undecodable_body_sends_none_of_its_events(
         await approve_at_the_psp(setup)
         await drain_all_but_invoices(setup)
         booking = await shipment_of_session(setup)
-        async with await connect(setup.url) as conn:
-            tracking_number = await one_value(
-                conn,
-                "SELECT tracking_number FROM fake_vendor.carrier_shipment"
-                " WHERE reference = %(reference)s",
-                {"reference": str(booking.id)},
-                str,
-            )
+        (label,) = await labels_at_the_carrier(setup, booking)
+        tracking_number = label.tracking_number
         good = fat_body(CarrierEventId("TE-1"), tracking_number)
         assert await _post_carrier(setup, carrier, good) == 200
         await drain_all_but_invoices(setup)

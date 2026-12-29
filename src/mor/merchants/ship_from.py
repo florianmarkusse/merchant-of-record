@@ -6,6 +6,7 @@ import random
 from dataclasses import dataclass
 from datetime import datetime
 
+from postgresql_kit.rows import one_row
 from psycopg.rows import class_row
 
 from mor.audit import Actor
@@ -114,14 +115,14 @@ async def ship_from_in_force(
 
 async def read_ship_from(
     conn: Connection, ship_from_id: MerchantShipFromId
-) -> ShipFrom | None:
+) -> ShipFrom:
     """One row, in force or not: a shipment names the one it was made with."""
-    async with conn.cursor(row_factory=class_row(ShipFrom)) as cur:
-        await cur.execute(
-            f"""
-            SELECT {_SHIP_FROM_COLUMNS}
-            FROM merchant_ship_from WHERE id = %(ship_from_id)s
-            """,
-            {"ship_from_id": ship_from_id},
-        )
-        return await cur.fetchone()
+    return await one_row(
+        conn,
+        f"""
+        SELECT {_SHIP_FROM_COLUMNS}
+        FROM merchant_ship_from WHERE id = %(ship_from_id)s
+        """,
+        {"ship_from_id": ship_from_id},
+        ShipFrom,
+    )

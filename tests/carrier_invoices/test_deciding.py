@@ -8,10 +8,7 @@ import re
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from fractions import Fraction
-from urllib.parse import parse_qs, urlsplit
 
-import httpx2
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import (
     all_values,
@@ -55,7 +52,9 @@ from mor.shipments.records import BookingState, Shipment
 from mor.shipments.store import lock_shipment, set_booking
 from mor.web.staff_carrier_forms import INVOICES
 from tests.carrier_invoices.support import (
+    ECONOMY_VND,
     SAME_SITE,
+    VND_PER_SGD,
     At,
     Desk,
     balances,
@@ -63,6 +62,7 @@ from tests.carrier_invoices.support import (
     fake_charge,
     fake_invoice,
     fake_line,
+    redirect_note,
     take,
 )
 from tests.helpers import count_rows
@@ -81,14 +81,11 @@ from tests.shipments.support import (
     fault,
     labelled_shipment,
     make_carrier,
+    release_events,
     shipment_of_session,
 )
 
 
-# The set's rates, chained: dong per Singapore dollar. An order below the tax limit
-# is sent by the economy card, priced in dong.
-VND_PER_SGD = Fraction("1.1165") * 25_600 / Fraction("1.4309")
-ECONOMY_VND = 150_000
 VARIANCE = At(AccountKind.CARRIER_VARIANCE, Currency.VND)
 SUSPENSE = At(AccountKind.CARRIER_SUSPENSE, Currency.VND)
 MERCHANT = At(AccountKind.MERCHANT_PAYABLE, Currency.SGD)
@@ -157,16 +154,11 @@ async def _line_of(desk: Desk, number: str) -> CarrierInvoiceLineId:
         )
 
 
-def _note(answer: httpx2.Response) -> str:
-    assert answer.status_code == 303, answer.text
-    return parse_qs(urlsplit(answer.headers["location"]).query)["note"][0]
-
-
 async def _decide(
     desk: Desk, case_id: VarianceCaseId, number: int, verdict: Verdict
 ) -> str:
     """The page's note on it."""
-    return _note(
+    return redirect_note(
         await desk.wired.control.post(
             f"{CASES}/{case_id}",
             data={
@@ -183,7 +175,7 @@ async def _decide(
 async def _on_line(desk: Desk, number: str, step: str, form: Mapping[str, str]) -> str:
     invoice_id = await _invoice_of(desk, number)
     line_id = await _line_of(desk, number)
-    return _note(
+    return redirect_note(
         await desk.wired.control.post(
             f"http://mor/staff/carrier-invoices/{invoice_id}/lines/{line_id}/{step}",
             data=form,
@@ -428,7 +420,7 @@ def test_the_small_ones_of_an_invoice_and_group_are_taken_together(
         of = f"{await _invoice_of(desk, 'IN1')}:carriage"
 
         async def small(up_to: str, cause: str = "our_rate_table") -> str:
-            return _note(
+            return redirect_note(
                 await desk.wired.control.post(
                     f"{CASES}/small",
                     data={"of": of, "up_to": up_to, "cause": cause},
@@ -662,7 +654,7 @@ def test_the_sandbox_bills_the_labels_and_hands_over_the_files(
         address = "http://mor/_fake/sandbox/carrier-invoice"
         form = {"carrier_account_id": str(desk.account_id), "fault": "unknown_label"}
         cut = await desk.wired.control.post(address, data=form, headers=SAME_SITE)
-        assert "billed" in _note(cut)
+        assert "billed" in redirect_note(cut)
         page = await desk.wired.control.get(f"http://mor{cut.headers['location']}")
         (path,) = re.findall(r'href="([^"]*/invoices/[^"]+)"', page.text)
         file = await desk.wired.control.get(path)
@@ -677,7 +669,7 @@ def test_the_sandbox_bills_the_labels_and_hands_over_the_files(
         refused = await desk.wired.control.post(
             address, data=nobodys, headers=SAME_SITE
         )
-        assert "no fake carrier account" in _note(refused)
+        assert "no fake carrier account" in redirect_note(refused)
         for data, headers, status in (
             (form | {"fault": "no such"}, SAME_SITE, 400),
             (form, {"origin": "http://evil.example"}, 403),
@@ -723,11 +715,7 @@ def test_what_a_buyer_paid_is_listed_until_a_line_clears_it(database_url: str) -
         tracking_number = (await labelled_shipment(setup)).tracking_number
         address = "http://mor/staff/carrier-unbilled?days="
         assert "None." in await _page(desk, f"{address}0")
-        released = await desk.wired.control.post(
-            f"{carrier.base}/events/release",
-            json={"tracking_number": tracking_number, "all": True},
-        )
-        assert released.status_code == 200, released.text
+        await release_events(setup, carrier, tracking_number, whole=True)
         for _ in range(3):
             await drain(setup)
         listed = await _page(desk, f"{address}0")

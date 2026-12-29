@@ -134,7 +134,6 @@ class OwnPrice:
 class StoredPrice:
     total: Money
     parts: tuple[PricePart, ...]  # in the total's currency; they sum to it
-    carrier_valid_until: datetime | None
     own: OwnPrice | None
 
 

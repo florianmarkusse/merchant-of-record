@@ -35,7 +35,7 @@ from mor.shipments.records import (
     PollingState,
     TrackingStatus,
 )
-from mor.shipments.store import end_polls, latest_request, new_request, set_booking
+from mor.shipments.store import end_polls, new_request, set_booking
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -134,13 +134,10 @@ async def start_cancelling(
     await set_booking(conn, shipment, BookingState.CANCELLING, now)
     match account.cancel_mode:
         case CarrierCancelMode.API:
-            last = await latest_request(conn, shipment.id, CarrierOperation.CANCEL)
-            number = 1 if last is None else last.number + 1
             await new_request(
                 conn,
                 shipment.id,
                 CarrierOperation.CANCEL,
-                number,
                 tracking_number,
                 now,
                 rng,

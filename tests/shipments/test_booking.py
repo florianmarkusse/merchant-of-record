@@ -6,17 +6,14 @@ API's answer out. Every merchant, buyer and address here is made up."""
 
 import asyncio
 import uuid
-from dataclasses import dataclass, replace
-from datetime import timedelta
+from dataclasses import replace
 
 import pytest
 from messaging_kit.outcome import Stale
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
-from psycopg.rows import class_row
 
-from mor.carriers.accounts import create_carrier_account
-from mor.carriers.records import CarrierProvider, PriceExpiry
+from mor.carriers.records import CarrierTrackingMode
 from mor.checkout import addresses
 from mor.db.connect import connect
 from mor.ids import CountryCode, ShipmentId
@@ -29,9 +26,7 @@ from mor.messaging.worker import find_candidates
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.orders.store import lock_order
-from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import order_public_id, shipment_public_id
-from mor.seed import carrier_flavour
 from mor.shipments.flow import create_shipment
 from mor.shipments.records import (
     BookingState,
@@ -40,7 +35,7 @@ from mor.shipments.records import (
     ShipmentFailure,
 )
 from mor.shipments.store import customs_lines, merchant_document
-from tests.helpers import VENDOR_TIMEOUT, count_rows, crash_around_a_call, deliver
+from tests.helpers import count_rows, crash_around_a_call, deliver
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
@@ -49,53 +44,23 @@ from tests.payments.support import (
     Setup,
     approve_at_the_psp,
     drain,
+    drain_all_but,
     with_setup,
     words,
 )
 from tests.quote.fixtures import WAREHOUSE
-from tests.shipments.support import CARRIER, fault, shipment_of_session
-
-
-async def _carrier_account(setup: Setup, guard: DuplicateGuard) -> None:
-    async with await connect(setup.url) as conn, transaction(conn):
-        await create_carrier_account(
-            conn,
-            CARRIER,
-            CarrierProvider.FAKE,
-            ProviderAccountKind.FAKE,
-            f"http://mor/_fake/carrier/{carrier_flavour(guard)}/acct",
-            VENDOR_TIMEOUT,
-            timedelta(hours=24),
-            PriceExpiry.CARRIER_FIRST,
-            NOW,
-            setup.rng,
-            book_guard=guard,
-        )
+from tests.shipments.support import (
+    FakeLabel,
+    fault,
+    labels_at_the_carrier,
+    make_carrier,
+    shipment_of_session,
+)
 
 
 async def _paid(setup: Setup) -> None:
     await approve_at_the_psp(setup)
     await drain(setup)
-
-
-@dataclass(frozen=True)
-class _FakeLabel:
-    tracking_number: str
-    state: str
-
-
-async def _labels_at_the_carrier(setup: Setup, shipment: Shipment) -> list[_FakeLabel]:
-    async with await connect(setup.url) as conn:
-        async with conn.cursor(row_factory=class_row(_FakeLabel)) as cur:
-            await cur.execute(
-                """
-                SELECT tracking_number, state::text AS state
-                FROM fake_vendor.carrier_shipment
-                WHERE reference = %(reference)s ORDER BY tracking_number
-                """,
-                {"reference": str(shipment.id)},
-            )
-            return await cur.fetchall()
 
 
 async def _book_requests(setup: Setup, shipment: Shipment) -> int:
@@ -126,14 +91,14 @@ def test_a_paid_order_gets_one_label_with_its_customs_and_documents(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        await _carrier_account(setup, DuplicateGuard.VENDOR_CONSTRAINT)
+        await make_carrier(setup, CarrierTrackingMode.POLL)
         await _paid(setup)
         shipment = await shipment_of_session(setup)
         assert shipment.booking_state == BookingState.LABELLED
         assert shipment.tracking_number is not None
         assert shipment.export_declaration_no is not None
-        labels = await _labels_at_the_carrier(setup, shipment)
-        assert labels == [_FakeLabel(shipment.tracking_number, "live")]
+        labels = await labels_at_the_carrier(setup, shipment)
+        assert labels == [FakeLabel(shipment.tracking_number, "live")]
         async with await connect(setup.url) as conn:
             customs = await customs_lines(conn, shipment.id)
             label = await merchant_document(
@@ -184,13 +149,13 @@ def test_a_lost_booking_answer_leaves_one_live_label_under_each_guard(
     database_url: str, guard: DuplicateGuard
 ) -> None:
     async def body(setup: Setup) -> None:
-        await _carrier_account(setup, guard)
+        await make_carrier(setup, CarrierTrackingMode.POLL, guard)
         # The carrier books, then the answer never comes.
         await fault(setup, "timeout_after_work")
         await _paid(setup)
         shipment = await shipment_of_session(setup)
         assert shipment.booking_state == BookingState.LABELLED
-        labels = await _labels_at_the_carrier(setup, shipment)
+        labels = await labels_at_the_carrier(setup, shipment)
         live: list[str] = []
         for label in labels:
             if label.state == "live":
@@ -211,20 +176,20 @@ def test_a_booking_lost_on_a_carrier_without_keys_waits_for_a_person(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        await _carrier_account(setup, DuplicateGuard.NONE)
+        await make_carrier(setup, CarrierTrackingMode.POLL, DuplicateGuard.NONE)
         # A 500 before the work: nothing booked, and we cannot know that.
         await fault(setup, "fail_500")
         await _paid(setup)
         stuck = await shipment_of_session(setup)
         assert stuck.booking_state == BookingState.NEEDS_PERSON
-        assert await _labels_at_the_carrier(setup, stuck) == []
+        assert await labels_at_the_carrier(setup, stuck) == []
 
         note = await _book_again(setup, stuck)
         assert f"{shipment_public_id(stuck.id)} is booked again" in note
         await drain(setup)
         booked = await shipment_of_session(setup)
         assert booked.booking_state == BookingState.LABELLED
-        assert len(await _labels_at_the_carrier(setup, booked)) == 1
+        assert len(await labels_at_the_carrier(setup, booked)) == 1
         assert await _book_requests(setup, booked) == 2
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
@@ -236,7 +201,7 @@ def test_a_refused_address_fails_the_label_and_booking_again_asks_again(
     buyer = SG_ADDRESS | {addresses.LINE1: "REFUSE 1 Example Road"}
 
     async def body(setup: Setup) -> None:
-        await _carrier_account(setup, DuplicateGuard.VENDOR_CONSTRAINT)
+        await make_carrier(setup, CarrierTrackingMode.POLL)
         await _paid(setup)
         refused = await shipment_of_session(setup)
         assert refused.booking_state == BookingState.LABEL_FAILED
@@ -247,7 +212,7 @@ def test_a_refused_address_fails_the_label_and_booking_again_asks_again(
         again = await shipment_of_session(setup)
         assert again.booking_state == BookingState.LABEL_FAILED
         assert await _book_requests(setup, again) == 2
-        assert await _labels_at_the_carrier(setup, again) == []
+        assert await labels_at_the_carrier(setup, again) == []
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body, buyer=buyer))
 
@@ -256,7 +221,7 @@ def test_a_ship_from_moved_after_the_quote_fails_without_asking_the_carrier(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        await _carrier_account(setup, DuplicateGuard.VENDOR_CONSTRAINT)
+        await make_carrier(setup, CarrierTrackingMode.POLL)
         # Quoted from VN; by the time the buyer pays, the merchant ships
         # from TH, where no service of ours leaves from.
         async with await connect(setup.url) as conn, transaction(conn):
@@ -288,7 +253,7 @@ def test_a_carrier_without_an_account_is_booked_once_it_has_one(
         note = await _book_again(setup, waiting)
         assert "has no account here yet" in note
 
-        await _carrier_account(setup, DuplicateGuard.COMPENSABLE)
+        await make_carrier(setup, CarrierTrackingMode.POLL, DuplicateGuard.COMPENSABLE)
         await _book_again(setup, waiting)
         await drain(setup)
         booked = await shipment_of_session(setup)
@@ -316,7 +281,7 @@ def test_the_merchant_gets_its_label_and_no_other_merchant_does(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        await _carrier_account(setup, DuplicateGuard.VENDOR_CONSTRAINT)
+        await make_carrier(setup, CarrierTrackingMode.POLL)
         await _paid(setup)
         shipment = await shipment_of_session(setup)
         public = order_public_id(shipment.order_id)
@@ -382,7 +347,7 @@ def test_a_shipment_with_no_account_and_a_moved_ship_from_waits_for_the_account(
         assert shipment.failure == ShipmentFailure.NO_CARRIER_ACCOUNT
 
         # Once there is an account, booking again meets the ship-from.
-        await _carrier_account(setup, DuplicateGuard.VENDOR_CONSTRAINT)
+        await make_carrier(setup, CarrierTrackingMode.POLL)
         note = await _book_again(setup, shipment)
         assert "by hand" in note
 
@@ -397,25 +362,15 @@ def test_many_lost_booking_answers_on_a_compensable_carrier_still_deduplicate(
     the shipment-flow soak, seed 296814172)."""
 
     async def body(setup: Setup) -> None:
-        await _carrier_account(setup, DuplicateGuard.COMPENSABLE)
+        await make_carrier(setup, CarrierTrackingMode.POLL, DuplicateGuard.COMPENSABLE)
         await approve_at_the_psp(setup)
+        await drain_all_but(setup, ConsumerName.CARRIER_BOOK)
         async with await connect(setup.url) as worker:
-            # Drain everything up to CARRIER_BOOK so the booking delivery is due.
-            for _ in range(20):
-                candidates = await find_candidates(worker, setup.clock[0], 50)
-                booking = [
-                    c for c in candidates if c.consumer == ConsumerName.CARRIER_BOOK
-                ]
-                if booking:
-                    candidate = booking[0]
-                    break
-                assert candidates, "expected carrier_book candidate"
-                for other in candidates:
-                    await deliver(
-                        worker, setup.wired.http, other, setup.clock[0], setup.rng
-                    )
-            else:
-                raise AssertionError("carrier_book never became due")
+            (candidate,) = [
+                candidate
+                for candidate in await find_candidates(worker, setup.clock[0], 50)
+                if candidate.consumer == ConsumerName.CARRIER_BOOK
+            ]
 
             for _ in range(26):
                 crashed = await crash_around_a_call(
@@ -434,7 +389,7 @@ def test_many_lost_booking_answers_on_a_compensable_carrier_still_deduplicate(
 
         shipment = await shipment_of_session(setup)
         assert shipment.booking_state == BookingState.LABELLED
-        labels = await _labels_at_the_carrier(setup, shipment)
+        labels = await labels_at_the_carrier(setup, shipment)
         live: list[str] = []
         for label in labels:
             if label.state == "live":

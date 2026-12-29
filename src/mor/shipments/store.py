@@ -7,11 +7,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
-from postgresql_kit.rows import has_row, one_row, one_value
+from postgresql_kit.rows import has_row, maybe_value, one_row, one_value
 from psycopg.rows import class_row
 
-from mor.carriers.port import Incoterm, Label
-from mor.carriers.records import CarrierTrackingMode, Parcel
+from mor.carriers.accounts import read_carrier_account
+from mor.carriers.port import CustomsItem, Incoterm, Label
+from mor.carriers.records import CarrierAccount, CarrierTrackingMode, Parcel
 from mor.db.connect import Connection
 from mor.ids import (
     CarrierAccountId,
@@ -156,15 +157,6 @@ class NewShipment:
     detail: str | None
 
 
-@dataclass(frozen=True, kw_only=True)
-class CustomsLine:
-    description: str
-    hs_code: HsCode
-    origin: CountryCode
-    quantity: int
-    value: Money
-
-
 async def insert_shipment(
     conn: Connection, new: NewShipment, now: datetime, rng: random.Random
 ) -> ShipmentId | None:
@@ -229,7 +221,7 @@ async def insert_shipment(
 
 
 async def insert_customs_lines(
-    conn: Connection, shipment_id: ShipmentId, lines: list[CustomsLine]
+    conn: Connection, shipment_id: ShipmentId, lines: list[CustomsItem]
 ) -> None:
     for line_no, line in enumerate(lines):
         await conn.execute(
@@ -263,7 +255,7 @@ class _CustomsRow:
     currency: Currency
 
 
-async def customs_lines(conn: Connection, shipment_id: ShipmentId) -> list[CustomsLine]:
+async def customs_lines(conn: Connection, shipment_id: ShipmentId) -> list[CustomsItem]:
     async with conn.cursor(row_factory=class_row(_CustomsRow)) as cur:
         await cur.execute(
             """
@@ -274,10 +266,10 @@ async def customs_lines(conn: Connection, shipment_id: ShipmentId) -> list[Custo
             {"shipment_id": shipment_id},
         )
         rows = await cur.fetchall()
-    lines: list[CustomsLine] = []
+    lines: list[CustomsItem] = []
     for row in rows:
         lines.append(
-            CustomsLine(
+            CustomsItem(
                 description=row.description,
                 hs_code=row.hs_code,
                 origin=row.origin,
@@ -311,6 +303,12 @@ async def lock_shipment(conn: Connection, shipment_id: ShipmentId) -> LockedShip
         _ShipmentRow,
     )
     return LockedShipment(_shipment(row))
+
+
+async def booked_account(conn: Connection, shipment: Shipment) -> CarrierAccount:
+    """A shipment in booking or with a label has an account by the shipment CHECK."""
+    assert shipment.carrier_account_id is not None, shipment.id
+    return await read_carrier_account(conn, shipment.carrier_account_id)
 
 
 async def find_shipment(conn: Connection, shipment_id: ShipmentId) -> Shipment | None:
@@ -559,11 +557,6 @@ async def end_polls(
     )
 
 
-@dataclass(frozen=True)
-class _ClosesAt:
-    closes_at: datetime | None
-
-
 async def return_window_days(conn: Connection, shipment: Shipment) -> int:
     """The return window of the quote the order was bought on: only a made
     quote, which has one, is ever ordered."""
@@ -584,13 +577,12 @@ async def return_closes_at(
     """The last moment to send the return; none before its label is known. Read without
     the return's lock, which goes before the shipment's: a step that sets a later one
     schedules the close that goes with it."""
-    row = await one_row(
+    return await maybe_value(
         conn,
         "SELECT closes_at FROM return_request WHERE id = %(return_id)s",
         {"return_id": return_id},
-        _ClosesAt,
+        datetime,
     )
-    return row.closes_at
 
 
 async def insert_milestone(
@@ -764,39 +756,36 @@ async def new_request(
     conn: Connection,
     shipment_id: ShipmentId,
     operation: CarrierOperation,
-    number: int,
     target: TrackingNumber | None,
     now: datetime,
     rng: random.Random,
-) -> CarrierRequest:
+) -> None:
+    """Start the next request of this operation under the shipment's lock.
+    For a newly inserted shipment the inserting transaction already owns the row."""
     request_id = CarrierRequestId(new_uuid7(now, rng))
-    key = CarrierIdempotencyKey(f"ship:{shipment_id}:{operation}:{number}")
     await conn.execute(
         """
+        WITH next_request AS (
+            SELECT coalesce(max(number), 0) + 1 AS number
+            FROM carrier_request
+            WHERE shipment_id = %(shipment_id)s AND operation = %(operation)s
+        )
         INSERT INTO carrier_request
           (id, shipment_id, operation, number, idempotency_key, state,
            target_tracking_number, created_at)
-        VALUES (%(id)s, %(shipment_id)s, %(operation)s, %(number)s, %(idempotency_key)s,
-            %(state)s, %(target_tracking_number)s, %(created_at)s)
+        SELECT %(id)s, %(shipment_id)s, %(operation)s, number, %(key_prefix)s || number,
+               %(state)s, %(target_tracking_number)s, %(created_at)s
+        FROM next_request
         """,
         {
             "id": request_id,
             "shipment_id": shipment_id,
             "operation": operation,
-            "number": number,
-            "idempotency_key": key,
+            "key_prefix": f"ship:{shipment_id}:{operation}:",
             "state": VendorRequestState.NOT_SENT,
             "target_tracking_number": target,
             "created_at": now,
         },
-    )
-    return CarrierRequest(
-        id=request_id,
-        number=number,
-        idempotency_key=key,
-        state=VendorRequestState.NOT_SENT,
-        sends=0,
-        target_tracking_number=target,
     )
 
 

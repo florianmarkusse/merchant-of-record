@@ -71,7 +71,9 @@ from tests.shipments.support import (
     Carrier,
     fault,
     labelled_shipment,
+    labels_at_the_carrier,
     make_carrier,
+    release_events,
     shipment_of_session,
 )
 
@@ -113,31 +115,9 @@ async def _answer(
         return await step(conn, shipment.id, PERSON, setup.clock[0], setup.rng)
 
 
-@dataclass(frozen=True)
-class _Label:
-    tracking_number: TrackingNumber
-    state: str
-
-
-async def _labels(setup: Setup) -> list[_Label]:
-    """At the carrier, for the session's shipment."""
-    shipment = await shipment_of_session(setup)
-    async with await connect(setup.url) as conn:
-        return await fetch_all(
-            conn,
-            """
-            SELECT tracking_number, state::text AS state
-            FROM fake_vendor.carrier_shipment
-            WHERE reference = %(reference)s ORDER BY tracking_number
-            """,
-            {"reference": str(shipment.id)},
-            _Label,
-        )
-
-
 async def _live(setup: Setup) -> int:
     live = 0
-    for label in await _labels(setup):
+    for label in await labels_at_the_carrier(setup, await shipment_of_session(setup)):
         if label.state == "live":
             live += 1
     return live
@@ -195,14 +175,6 @@ async def _assert_stands(setup: Setup) -> Shipment:
     assert await _live(setup) == 1
     assert await _refunds(setup) == []
     return shipment
-
-
-async def _scan(setup: Setup, carrier: Carrier, number: TrackingNumber | None) -> None:
-    """The carrier scans the parcel; who listens hears of it later."""
-    released = await setup.wired.control.post(
-        f"{carrier.base}/events/release", json={"tracking_number": number}
-    )
-    assert released.status_code == 200, released.text
 
 
 async def _phone(setup: Setup, carrier: Carrier, number: TrackingNumber | None) -> int:
@@ -306,7 +278,7 @@ def test_a_scan_we_know_of_is_too_late_without_asking(database_url: str) -> None
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
-        await _scan(setup, carrier, shipment.tracking_number)
+        await release_events(setup, carrier, shipment.tracking_number)
         await drain(setup)
         assert await _ask(setup) == OnItsWay()
         assert await _state(setup) is None
@@ -323,7 +295,7 @@ def test_the_carrier_says_it_has_the_parcel_before_we_heard_of_a_scan(
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
         shipment = await labelled_shipment(setup)
-        await _scan(setup, carrier, shipment.tracking_number)
+        await release_events(setup, carrier, shipment.tracking_number)
         assert (await shipment_of_session(setup)).tracking_status == TrackingStatus.NONE
         await _ask(setup)
         await drain(setup)
@@ -347,7 +319,7 @@ def test_a_cancelled_label_that_travels_all_the_same_is_a_person_s(
             (quiet,) = await recent_shipments(conn, 10)
         assert not quiet.waits_for_person
 
-        await _scan(setup, carrier, shipment.tracking_number)
+        await release_events(setup, carrier, shipment.tracking_number)
         await drain(setup)
         travelling = await _assert_cancelled(setup)
         assert travelling.tracking_status == TrackingStatus.PICKED_UP
@@ -359,11 +331,7 @@ def test_a_cancelled_label_that_travels_all_the_same_is_a_person_s(
         said = "the carrier has the parcel though its label is cancelled"
         assert said in page.text
 
-        released = await setup.wired.control.post(
-            f"{carrier.base}/events/release",
-            json={"tracking_number": shipment.tracking_number, "all": True},
-        )
-        assert released.status_code == 200, released.text
+        await release_events(setup, carrier, shipment.tracking_number, whole=True)
         await drain(setup)
         back = await _assert_cancelled(setup)
         assert back.tracking_status == TrackingStatus.RETURNED
@@ -446,7 +414,7 @@ def test_a_person_hears_that_the_carrier_has_the_parcel(database_url: str) -> No
             setup, CarrierTrackingMode.POLL, DuplicateGuard.NONE
         )
         shipment = await labelled_shipment(setup)
-        await _scan(setup, carrier, shipment.tracking_number)
+        await release_events(setup, carrier, shipment.tracking_number)
         await _ask(setup)
         assert await _phone(setup, carrier, shipment.tracking_number) == 409
         assert await _answer(setup, carrier_has_it) == CancelEnded()
@@ -492,7 +460,9 @@ def test_a_booking_never_sent_is_cancelled_without_a_call(database_url: str) -> 
         assert asked.state == CancellationState.CANCELLED
         await drain(setup)
         assert (await _assert_cancelled(setup)).tracking_number is None
-        assert await _labels(setup) == []
+        assert (
+            await labels_at_the_carrier(setup, await shipment_of_session(setup)) == []
+        )
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
@@ -521,9 +491,9 @@ def test_a_label_whose_answer_comes_after_the_request_is_cancelled_at_once(
                 assert await _answer(setup, confirm_cancelled) == CancelEnded()
                 await drain(setup)
         await _assert_cancelled(setup)
-        assert len(await _labels(setup)) == (
-            2 if guard == DuplicateGuard.COMPENSABLE else 1
-        )
+        assert len(
+            await labels_at_the_carrier(setup, await shipment_of_session(setup))
+        ) == (2 if guard == DuplicateGuard.COMPENSABLE else 1)
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
@@ -542,7 +512,9 @@ def test_a_booking_no_call_of_which_left_is_cancelled_without_one(
         assert asked.state == CancellationState.CANCELLED
         await drain(setup)
         await _assert_cancelled(setup)
-        assert await _labels(setup) == []
+        assert (
+            await labels_at_the_carrier(setup, await shipment_of_session(setup)) == []
+        )
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
@@ -655,16 +627,16 @@ def test_an_extra_label_that_cannot_be_cancelled_is_the_one_we_keep(
         await fault(setup, "timeout_after_work")
         await approve_at_the_psp(setup)
         await _work_now(setup)
-        (first,) = await _labels(setup)
+        (first,) = await labels_at_the_carrier(setup, await shipment_of_session(setup))
         # The second booking, whose answer is lost too, so both wait to be found.
         await fault(setup, "timeout_after_work")
         setup.clock[0] += timedelta(minutes=2)
         await _work_now(setup)
-        labels = await _labels(setup)
+        labels = await labels_at_the_carrier(setup, await shipment_of_session(setup))
         assert len(labels) >= 2
         extra = labels[-1] if labels[-1] != first else labels[0]
         for label in labels if both else [extra]:
-            await _scan(setup, carrier, label.tracking_number)
+            await release_events(setup, carrier, label.tracking_number)
         await drain(setup)
         shipment = await shipment_of_session(setup)
         if both:
@@ -785,7 +757,11 @@ def test_a_request_beside_the_booking_leaves_no_live_label(database_url: str) ->
             waited += waited_at_a_lock(race)
             await drain(order)
             await _assert_nothing_left(order)
-            made.add(len(await _labels(order)))
+            made.add(
+                len(
+                    await labels_at_the_carrier(order, await shipment_of_session(order))
+                )
+            )
         assert waited > 0
         assert made == {0, 1}
 
@@ -808,7 +784,7 @@ async def _scan_some_turns_in(
     async with await connect(order.url, open_connection=race.open_connection) as conn:
         for _ in range(order.rng.randrange(60)):
             await conn.execute("SELECT 1")
-    await _scan(order, carrier, number)
+    await release_events(order, carrier, number)
 
 
 def test_a_request_beside_the_pickup_is_the_carriers_to_decide(

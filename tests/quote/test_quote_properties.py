@@ -256,7 +256,6 @@ def test_any_carrier_price_quotes_consistently_with_each_part_charged(
     price = StoredPrice(
         total=Money(total, currency),
         parts=tuple(parts),
-        carrier_valid_until=None,
         own=None,
     )
     held = PriceHeld(

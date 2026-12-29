@@ -28,6 +28,8 @@ from mor.shipments.cancelling import ask_cancel, carrier_has_it, confirm_cancell
 from mor.shipments.records import BookingState
 from mor.shipments.store import lock_shipment
 from tests.carrier_invoices.support import (
+    ECONOMY_VND,
+    VND_PER_SGD,
     At,
     Desk,
     balances,
@@ -73,15 +75,10 @@ from tests.shipments.support import (
 # Two of these are above Singapore's limit: tax and the fee for paying it are due
 # at the border.
 DUTIABLE = Money(30_000, Currency.SGD)
-# The set's rates, chained: dong per Singapore dollar.
-VND_PER_SGD = Fraction("1.1165") * 25_600 / Fraction("1.4309")
 # What the set's express card charges for the parcel: 30.00 freight, 1.00 demand
 # surcharge and half as much again for fuel; and its least fee for paying duties.
 CARRIAGE = 4_650
 DUTY_PAID_FEE = 1_000
-# The economy card's price in dong, which an order below the limit is sent for. The
-# buyer paid it in Singapore dollars, rounded up to a cent.
-ECONOMY_VND = 150_000
 
 
 def _in_vnd(held_cents: int) -> int:

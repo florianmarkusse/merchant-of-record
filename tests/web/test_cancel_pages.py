@@ -31,9 +31,9 @@ from tests.payments.support import (
     words,
 )
 from tests.shipments.support import (
-    Carrier,
     labelled_shipment,
     make_carrier,
+    release_events,
     shipment_of_session,
 )
 
@@ -41,14 +41,6 @@ from tests.shipments.support import (
 SAME_SITE = {"origin": "http://mor"}
 CROSS_SITE = {"origin": "http://evil"}
 ASKED = "SELECT count(*) FROM shipment_cancellation"
-
-
-async def _scan(setup: Setup, carrier: Carrier, shipment: Shipment) -> None:
-    released = await setup.wired.control.post(
-        f"{carrier.base}/events/release",
-        json={"tracking_number": shipment.tracking_number},
-    )
-    assert released.status_code == 200, released.text
 
 
 # --- the merchant's API -------------------------------------------------------
@@ -148,7 +140,7 @@ def test_a_merchant_too_late_is_told_so(database_url: str, known: bool) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
         auth = await merchant_auth(setup)
-        await _scan(setup, carrier, shipment)
+        await release_events(setup, carrier, shipment.tracking_number)
         if known:
             await drain(setup)
         else:
@@ -244,7 +236,7 @@ def test_a_buyer_too_late_is_told_whom_to_ask(database_url: str) -> None:
         shipment = await labelled_shipment(setup)
         api = setup.wired.control
         url = await order_url(setup)
-        await _scan(setup, carrier, shipment)
+        await release_events(setup, carrier, shipment.tracking_number)
         await api.post(f"{url}/cancel", headers=SAME_SITE)
         await drain(setup)
         page = words((await api.get(url)).text)
@@ -264,7 +256,7 @@ def test_a_merchants_try_that_came_too_late_is_not_the_buyers_to_read(
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
-        await _scan(setup, carrier, shipment)
+        await release_events(setup, carrier, shipment.tracking_number)
         await _cancel(setup, await merchant_auth(setup), shipment, "k-1")
         await drain(setup)
         page = (await setup.wired.control.get(await order_url(setup))).text
@@ -337,7 +329,7 @@ def test_staff_hear_that_the_carrier_has_it_and_cannot_ask_once_scanned(
         api = setup.wired.control
         address = f"http://mor/staff/shipments/{shipment_public_id(shipment.id)}"
         await api.post(f"{address}/cancel", data={"step": "ask"}, headers=SAME_SITE)
-        await _scan(setup, carrier, shipment)
+        await release_events(setup, carrier, shipment.tracking_number)
         await api.post(
             f"{address}/cancel", data={"step": "carrier_has_it"}, headers=SAME_SITE
         )
@@ -356,7 +348,7 @@ def test_staff_are_not_offered_to_cancel_a_parcel_on_its_way(
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
-        await _scan(setup, carrier, shipment)
+        await release_events(setup, carrier, shipment.tracking_number)
         await drain(setup)
         api = setup.wired.control
         address = f"http://mor/staff/shipments/{shipment_public_id(shipment.id)}"

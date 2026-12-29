@@ -50,10 +50,10 @@ from tests.payments.support import (
 )
 from tests.races import second_waits
 from tests.shipments.support import (
-    Carrier,
     fat_body,
     labelled_shipment,
     make_carrier,
+    release_events,
     shipment_of_session,
 )
 
@@ -64,17 +64,6 @@ KIND = ShipmentEventKind
 
 def _page(shipment: Shipment) -> str:
     return f"http://mor/staff/shipments/{shipment_public_id(shipment.id)}"
-
-
-async def _release(
-    setup: Setup, carrier: Carrier, shipment: Shipment, **extra: object
-) -> None:
-    released = await setup.wired.control.post(
-        f"{carrier.base}/events/release",
-        json={"tracking_number": shipment.tracking_number, **extra},
-    )
-    assert released.status_code == 200, released.text
-    await drain(setup)
 
 
 async def _shown(setup: Setup, shipment: Shipment, **fields: str) -> dict[str, str]:
@@ -158,7 +147,8 @@ def test_a_stated_delivery_opens_the_return_window_from_its_date(
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
         setup.clock[0] += timedelta(days=2)
-        await _release(setup, carrier, shipment)
+        await release_events(setup, carrier, shipment.tracking_number)
+        await drain(setup)
         setup.clock[0] += timedelta(days=5)
         delivered_at = (setup.clock[0] - timedelta(days=1)).replace(
             second=0, microsecond=0
@@ -195,7 +185,8 @@ def test_a_disregarded_delivery_is_withdrawn_and_the_next_one_counts(
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
         setup.clock[0] += timedelta(hours=1)
-        await _release(setup, carrier, shipment, all=True)
+        await release_events(setup, carrier, shipment.tracking_number, whole=True)
+        await drain(setup)
         wrong = await _event_id(setup, KIND.DELIVERED)
         setup.clock[0] += timedelta(hours=1)
         corrected_at = setup.clock[0]
@@ -257,7 +248,8 @@ def test_a_return_corrected_away_shows_the_delivery_again_and_is_polled(
         carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
         shipment = await labelled_shipment(setup)
         setup.clock[0] += timedelta(days=1)
-        await _release(setup, carrier, shipment, all=True)
+        await release_events(setup, carrier, shipment.tracking_number, whole=True)
+        await drain(setup)
         setup.clock[0] += timedelta(days=1)
         await drain(setup)
         over = await shipment_of_session(setup)
@@ -382,7 +374,8 @@ def test_a_form_sent_twice_or_after_other_news_corrects_nothing(
             "occurred_at": utc_minute_text(setup.clock[0]),
         }
         old = await _shown(setup, shipment, **lost)
-        await _release(setup, carrier, shipment)
+        await release_events(setup, carrier, shipment.tracking_number)
+        await drain(setup)
         assert "look again" in await _confirm(setup, shipment, old)
 
         seen = await _shown(setup, shipment, **lost)
@@ -399,7 +392,8 @@ def test_what_cannot_be_corrected_is_refused_with_its_reason(database_url: str) 
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
         setup.clock[0] += timedelta(hours=1)
-        await _release(setup, carrier, shipment)
+        await release_events(setup, carrier, shipment.tracking_number)
+        await drain(setup)
         event = await _event_id(setup, KIND.PICKED_UP)
         now = setup.clock[0]
         refused = (

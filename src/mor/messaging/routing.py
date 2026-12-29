@@ -458,80 +458,39 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return ()
 
 
+# Keep the inferred tuple type so pyright narrows both branches.
+EFFECT_CONSUMERS = (
+    ConsumerName.DUTY_RATE_ASK,
+    ConsumerName.SHIPPING_PRICE_ASK,
+    ConsumerName.PSP_PAYMENT_CREATE,
+    ConsumerName.PSP_PAYMENT_CAPTURE,
+    ConsumerName.PSP_PAYMENT_CANCEL,
+    ConsumerName.PSP_PAYMENT_ABANDON,
+    ConsumerName.PSP_PAYMENT_POLL,
+    ConsumerName.PSP_PAYMENT_FETCH,
+    ConsumerName.PSP_SETTLEMENT_FETCH,
+    ConsumerName.BANK_STATEMENT_FETCH,
+    ConsumerName.CARRIER_BOOK,
+    ConsumerName.CARRIER_POLL,
+    ConsumerName.CARRIER_CANCEL,
+    ConsumerName.PSP_REFUND_CREATE,
+    ConsumerName.PSP_REFUND_POLL,
+    ConsumerName.PSP_DISPUTE_LIST,
+    ConsumerName.PSP_DISPUTE_POLL,
+    ConsumerName.PSP_DISPUTE_ANSWER,
+    ConsumerName.SHOP_ACCESS_RENEW,
+    ConsumerName.SHOP_PRODUCT_READ,
+    ConsumerName.CATALOG_PAGE_READ,
+    ConsumerName.SHOP_BRAND_READ,
+    ConsumerName.PAYOUT_FUND,
+    ConsumerName.RAIL_CONVERT,
+    ConsumerName.RAIL_TRANSFER_CREATE,
+    ConsumerName.RAIL_TRANSFER_POLL,
+)
+
+
 def consumer_kind(consumer: ConsumerName) -> Local | Effect:
     """The consumer, narrowed to its kind."""
-    match consumer:
-        case (
-            ConsumerName.PROBE_ECHO
-            | ConsumerName.PROBE_FINISH
-            | ConsumerName.QUOTE_WAIT_NOTIFY
-            | ConsumerName.QUOTE_BUILD
-            | ConsumerName.CHECKOUT_SESSION_EXPIRE
-            | ConsumerName.PSP_INBOX_DECODE
-            | ConsumerName.PAYMENT_EVENT_APPLY
-            | ConsumerName.ORDER_CREATE
-            | ConsumerName.ORDER_CONFIRMATION_EXPIRE
-            | ConsumerName.INVOICE_ISSUE
-            | ConsumerName.SESSION_PAYMENT_ENDED
-            | ConsumerName.SETTLEMENT_LINE_BOOK
-            | ConsumerName.SETTLEMENT_PAYOUT_BOOK
-            | ConsumerName.SETTLEMENT_PAYOUT_RECONCILE
-            | ConsumerName.BANK_INBOX_DECODE
-            | ConsumerName.BANK_ENTRY_MATCH
-            | ConsumerName.SHIPMENT_CREATE
-            | ConsumerName.CARRIER_INBOX_DECODE
-            | ConsumerName.CARRIER_EVENT_MATCH
-            | ConsumerName.SHIPMENT_EVENT_APPLY
-            | ConsumerName.SHIPMENT_TRACKING_START
-            | ConsumerName.SHIPMENT_CANCEL_REFUND
-            | ConsumerName.CARRIER_INVOICE_DECODE
-            | ConsumerName.CARRIER_INVOICE_LINE_MATCH
-            | ConsumerName.REFUND_SECOND_CAPTURE
-            | ConsumerName.REFUND_EVENT_APPLY
-            | ConsumerName.CREDIT_NOTE_ISSUE
-            | ConsumerName.DISPUTE_EVENT_APPLY
-            | ConsumerName.DISPUTE_REFUNDS_RESUME
-            | ConsumerName.RETURN_LABEL_CREATE
-            | ConsumerName.RETURN_REFUND
-            | ConsumerName.RETURN_SEND_BY
-            | ConsumerName.RETURN_CLOSE
-            | ConsumerName.SHOP_INBOX_DECODE
-            | ConsumerName.SHOP_NOTICE_MATCH
-            | ConsumerName.SHOP_REDACT
-            | ConsumerName.SHOP_STOCK_MATCH
-            | ConsumerName.CATALOG_RUN_START
-            | ConsumerName.MERCHANT_PAYOUT_RUN
-            | ConsumerName.RAIL_INBOX_DECODE
-            | ConsumerName.RAIL_EVENT_APPLY
-            | ConsumerName.CART_EXPIRE
-        ):
-            return Local(consumer)
-        case (
-            ConsumerName.DUTY_RATE_ASK
-            | ConsumerName.SHIPPING_PRICE_ASK
-            | ConsumerName.PSP_PAYMENT_CREATE
-            | ConsumerName.PSP_PAYMENT_CAPTURE
-            | ConsumerName.PSP_PAYMENT_CANCEL
-            | ConsumerName.PSP_PAYMENT_ABANDON
-            | ConsumerName.PSP_PAYMENT_POLL
-            | ConsumerName.PSP_PAYMENT_FETCH
-            | ConsumerName.PSP_SETTLEMENT_FETCH
-            | ConsumerName.BANK_STATEMENT_FETCH
-            | ConsumerName.CARRIER_BOOK
-            | ConsumerName.CARRIER_POLL
-            | ConsumerName.CARRIER_CANCEL
-            | ConsumerName.PSP_REFUND_CREATE
-            | ConsumerName.PSP_REFUND_POLL
-            | ConsumerName.PSP_DISPUTE_LIST
-            | ConsumerName.PSP_DISPUTE_POLL
-            | ConsumerName.PSP_DISPUTE_ANSWER
-            | ConsumerName.SHOP_ACCESS_RENEW
-            | ConsumerName.SHOP_PRODUCT_READ
-            | ConsumerName.CATALOG_PAGE_READ
-            | ConsumerName.SHOP_BRAND_READ
-            | ConsumerName.PAYOUT_FUND
-            | ConsumerName.RAIL_CONVERT
-            | ConsumerName.RAIL_TRANSFER_CREATE
-            | ConsumerName.RAIL_TRANSFER_POLL
-        ):
-            return Effect(consumer)
+    if consumer in EFFECT_CONSUMERS:
+        return Effect(consumer)
+    return Local(consumer)

@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 
 import httpx2
 from messaging_kit.outcome import Applied, Done, NoCall, RetryLater, Stale
-from postgresql_kit.rows import maybe_value
+from postgresql_kit.rows import maybe_value, one_row
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -296,7 +296,6 @@ async def _finished(
         price = StoredPrice(
             total=Money(row.total_minor, row.currency),
             parts=tuple(parts),
-            carrier_valid_until=row.carrier_valid_until,
             own=own,
         )
     return FinishedLookup(
@@ -318,18 +317,15 @@ async def _finished(
 async def _lock_lookup(
     conn: Connection, lookup_id: ShippingPriceLookupId
 ) -> _LookupRow:
-    async with conn.cursor(row_factory=class_row(_LookupRow)) as cur:
-        await cur.execute(
-            f"""
-            SELECT {_LOOKUP_COLUMNS}
-            FROM shipping_price_lookup WHERE id = %(lookup_id)s FOR UPDATE
-            """,
-            {"lookup_id": lookup_id},
-        )
-        row = await cur.fetchone()
-    if row is None:
-        raise LookupError(f"shipping price lookup {lookup_id} does not exist")
-    return row
+    return await one_row(
+        conn,
+        f"""
+        SELECT {_LOOKUP_COLUMNS}
+        FROM shipping_price_lookup WHERE id = %(lookup_id)s FOR UPDATE
+        """,
+        {"lookup_id": lookup_id},
+        _LookupRow,
+    )
 
 
 def _question(row: _LookupRow) -> PriceQuestion:
@@ -524,7 +520,6 @@ async def _store_price(
 class LivePriceRow:
     """One carrier answer for a person: its price beside our card's."""
 
-    lookup_id: ShippingPriceLookupId
     question: PriceQuestion
     state: PriceState
     calls: int
@@ -565,7 +560,6 @@ async def live_prices(conn: Connection, limit: int) -> list[LivePriceRow]:
             own = finished.price.own
         result.append(
             LivePriceRow(
-                lookup_id=row.id,
                 question=_question(row),
                 state=row.state,
                 calls=row.calls,

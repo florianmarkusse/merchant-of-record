@@ -177,7 +177,7 @@ async def create_label(
         )
         await append_fact(conn, failed, LABEL_ACTOR, now, rng)
         return Applied()
-    await new_request(conn, shipment_id, CarrierOperation.BOOK, 1, None, now, rng)
+    await new_request(conn, shipment_id, CarrierOperation.BOOK, None, now, rng)
     created = ShipmentCreatedV1(shipment_id=shipment_id, order_id=order.id)
     await append_fact(conn, created, LABEL_ACTOR, now, rng)
     return Applied()

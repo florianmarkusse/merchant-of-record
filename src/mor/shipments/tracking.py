@@ -194,14 +194,8 @@ def _status_while_moving(kind: ShipmentEventKind) -> TrackingStatus | None:
 
 def _standing_delivery(events: frozenset[EventInForce]) -> _Place | None:
     """The latest delivery, unless a withdrawal came after it."""
-    delivered: _Place | None = None
-    withdrawn: _Place | None = None
-    for event in events:
-        place = _place(event)
-        if event.kind == ShipmentEventKind.DELIVERED:
-            delivered = place if delivered is None else max(delivered, place)
-        if event.kind == ShipmentEventKind.DELIVERY_WITHDRAWN:
-            withdrawn = place if withdrawn is None else max(withdrawn, place)
+    delivered = _latest(events, ShipmentEventKind.DELIVERED)
+    withdrawn = _latest(events, ShipmentEventKind.DELIVERY_WITHDRAWN)
     if delivered is None or (withdrawn is not None and delivered <= withdrawn):
         return None
     return delivered
@@ -229,15 +223,13 @@ class Derived:
     since: datetime | None  # the date of the event that gives it; none for `none`
 
 
-def _latest(
-    events: frozenset[EventInForce], kind: ShipmentEventKind
-) -> datetime | None:
+def _latest(events: frozenset[EventInForce], kind: ShipmentEventKind) -> _Place | None:
     latest: _Place | None = None
     for event in events:
         if event.kind == kind:
             place = _place(event)
             latest = place if latest is None else max(latest, place)
-    return None if latest is None else latest.counted_at
+    return latest
 
 
 def derive(events: frozenset[EventInForce]) -> Derived:
@@ -248,16 +240,16 @@ def derive(events: frozenset[EventInForce]) -> Derived:
     shows after a release."""
     returned = _latest(events, ShipmentEventKind.RETURNED)
     if returned is not None:
-        return Derived(TrackingStatus.RETURNED, returned)
+        return Derived(TrackingStatus.RETURNED, returned.counted_at)
     destroyed = _latest(events, ShipmentEventKind.DESTROYED)
     if destroyed is not None:
-        return Derived(TrackingStatus.DESTROYED, destroyed)
+        return Derived(TrackingStatus.DESTROYED, destroyed.counted_at)
     delivered = _standing_delivery(events)
     if delivered is not None:
         return Derived(TrackingStatus.DELIVERED, delivered.counted_at)
     lost = _latest(events, ShipmentEventKind.LOST)
     if lost is not None:
-        return Derived(TrackingStatus.LOST, lost)
+        return Derived(TrackingStatus.LOST, lost.counted_at)
     status = TrackingStatus.NONE
     latest: _Place | None = None
     for event in events:

@@ -131,7 +131,6 @@ async def merchant_share(
 
 @dataclass(frozen=True)
 class _Case:
-    id: VarianceCaseId
     difference_minor: int
     currency: Currency
 
@@ -251,7 +250,7 @@ async def decide(
     case = await one_row(
         conn,
         """
-        SELECT id, difference_minor, currency FROM variance_case
+        SELECT difference_minor, currency FROM variance_case
         WHERE id = %(case)s AND shipment_id = %(shipment)s
         """,
         {"case": case_id, "shipment": shipment.id},
@@ -274,13 +273,8 @@ async def decide(
     blocker = verdict_blocker(verdict, share)
     if blocker is not None:
         return NotDecided(blocker)
-    passed: PassedOn | None = None
-    match verdict.bearer:
-        case VarianceBearer.OURS:
-            pass
-        case VarianceBearer.MERCHANT:
-            assert isinstance(share.passed, PassedOn), "refused above"
-            passed = share.passed
+    passed = share.passed if verdict.bearer == VarianceBearer.MERCHANT else None
+    assert not isinstance(passed, str), "refused above"
     if not await _insert_decision(
         conn, case_id, number, verdict, passed, share, actor, now
     ):

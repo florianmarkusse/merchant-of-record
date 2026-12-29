@@ -60,7 +60,6 @@ CARD_LIKE = StoredPrice(
         PricePart(PricePartKind.SURCHARGE, "demand", 100),
         PricePart(PricePartKind.FUEL, "fuel", 1550),
     ),
-    carrier_valid_until=None,
     own=None,
 )
 
@@ -157,7 +156,6 @@ def test_a_carrier_price_in_another_currency_is_converted_and_rounded_up() -> No
     in_vnd = StoredPrice(
         total=Money(500_001, Currency.VND),
         parts=(PricePart(PricePartKind.FREIGHT, "freight", 500_001),),
-        carrier_valid_until=None,
         own=None,
     )
     held = _held(price=in_vnd)

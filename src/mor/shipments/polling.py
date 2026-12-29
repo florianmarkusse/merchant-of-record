@@ -42,7 +42,6 @@ from messaging_kit.outcome import (
 
 from mor.audit import Actor, ActorKind
 from mor.carriers import registry
-from mor.carriers.accounts import read_carrier_account
 from mor.carriers.port import FetchResult, Page
 from mor.carriers.records import CarrierAccount, CarrierTrackingMode
 from mor.config import Environment
@@ -61,6 +60,7 @@ from mor.shipments.records import (
     label_of,
 )
 from mor.shipments.store import (
+    booked_account,
     count_poll,
     end_polls,
     lock_shipment,
@@ -153,12 +153,6 @@ def next_poll(polled: Polled, now: datetime) -> NextPoll:
     return PollAt(now + wait)
 
 
-async def _account(conn: Connection, shipment: LockedShipment) -> CarrierAccount:
-    """A labelled shipment has an account (`shipment`'s CHECK)."""
-    assert shipment.carrier_account_id is not None
-    return await read_carrier_account(conn, shipment.carrier_account_id)
-
-
 async def start_tracking(
     conn: Connection, shipment: LockedShipment, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
@@ -166,7 +160,7 @@ async def start_tracking(
     shipment. A carrier that pushes is waited for."""
     if shipment.polling_state != PollingState.NOT_POLLED:
         return Stale()
-    account = await _account(conn, shipment)
+    account = await booked_account(conn, shipment)
     match account.tracking_mode:
         case CarrierTrackingMode.PUSH_FAT | CarrierTrackingMode.PUSH_THIN:
             return Stale()
@@ -291,7 +285,7 @@ async def prepare_poll(
                 return NoCall(Applied())
         case ShipmentEventsWantedV1():
             pass
-    return FetchCall(await _account(conn, shipment), tracking_number)
+    return FetchCall(await booked_account(conn, shipment), tracking_number)
 
 
 async def fetch_page(

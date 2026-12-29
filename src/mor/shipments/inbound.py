@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
-from postgresql_kit.rows import has_row, one_row, one_value
+from postgresql_kit.rows import has_row, maybe_value, one_row, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -130,11 +130,6 @@ async def _inbox(conn: Connection, inbox_id: CarrierInboxId) -> _InboxRow:
     )
 
 
-@dataclass(frozen=True)
-class _Labelled:
-    id: ShipmentId
-
-
 async def _shipment_of_label(
     conn: Connection, account_id: CarrierAccountId, tracking_number: TrackingNumber
 ) -> ShipmentId | None:
@@ -143,22 +138,22 @@ async def _shipment_of_label(
     sorting out extra labels has the number it means to keep, but a person may
     yet book another in its place: its events wait for `shipment_label_booked`,
     as those of a lost answer do."""
-    async with conn.cursor(row_factory=class_row(_Labelled)) as cur:
-        await cur.execute(
-            """
-            SELECT id FROM shipment
-            WHERE carrier_account_id = %(account_id)s
-              AND tracking_number = %(tracking_number)s
-              AND booking_state = ANY(%(with_label)s)
-            """,
-            {
-                "account_id": account_id,
-                "tracking_number": tracking_number,
-                "with_label": list(WITH_LABEL),
-            },
-        )
-        found = await cur.fetchone()
-    return None if found is None else found.id
+    found = await maybe_value(
+        conn,
+        """
+        SELECT id FROM shipment
+        WHERE carrier_account_id = %(account_id)s
+          AND tracking_number = %(tracking_number)s
+          AND booking_state = ANY(%(with_label)s)
+        """,
+        {
+            "account_id": account_id,
+            "tracking_number": tracking_number,
+            "with_label": list(WITH_LABEL),
+        },
+        uuid.UUID,
+    )
+    return None if found is None else ShipmentId(found)
 
 
 def _received(

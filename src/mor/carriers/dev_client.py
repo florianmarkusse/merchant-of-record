@@ -81,13 +81,13 @@ from mor.vendor_inbox import hmac_sha256_signed
 
 
 class _Part(msgspec.Struct, frozen=True):
-    kind: str
+    kind: PricePartKind
     name: str
     amount_minor: int
 
 
 class _Answer(msgspec.Struct, frozen=True, kw_only=True):
-    currency: str
+    currency: Currency
     total_minor: int
     parts: list[_Part]
     valid_until: AwareDatetime | None
@@ -103,13 +103,6 @@ class _Error(msgspec.Struct, frozen=True):
 
 class _CancelAnswer(msgspec.Struct, frozen=True):
     state: Literal["cancelled"]
-
-
-def _kind(text: str) -> PricePartKind | None:
-    for kind in PricePartKind:
-        if kind.value == text:
-            return kind
-    return None
 
 
 async def quote_rate(
@@ -146,17 +139,11 @@ async def quote_rate(
         answer = msgspec.json.decode(response.content, type=_Answer)
     except msgspec.DecodeError as error:
         return UndecodableBody(str(error))
-    currency = currency_of(answer.currency)
-    if currency is None:
-        return UndecodableBody(f"unknown currency {answer.currency!r}")
-    parts: list[PricePart] = []
-    for part in answer.parts:
-        kind = _kind(part.kind)
-        if kind is None:
-            return UndecodableBody(f"unknown part kind {part.kind!r}")
-        parts.append(PricePart(kind, part.name, part.amount_minor))
+    parts = tuple(
+        PricePart(part.kind, part.name, part.amount_minor) for part in answer.parts
+    )
     valid_until = None if answer.valid_until is None else to_utc(answer.valid_until)
-    return carrier_price(currency, answer.total_minor, tuple(parts), valid_until)
+    return carrier_price(answer.currency, answer.total_minor, parts, valid_until)
 
 
 # --- booking ----------------------------------------------------------------
@@ -172,7 +159,7 @@ class _LabelAnswer(msgspec.Struct, frozen=True, kw_only=True):
 class _FoundAnswer(msgspec.Struct, frozen=True, kw_only=True):
     tracking_number: str
     export_declaration_no: str
-    state: Literal["live", "cancelled"]
+    state: LabelState
     label_pdf: bytes
     commercial_invoice_pdf: bytes
 
@@ -226,23 +213,18 @@ def _book_body(request: BookRequest) -> dict[str, object]:
     }
 
 
-def _label(
-    tracking_number: str,
-    export_declaration_no: str,
-    label_pdf: bytes,
-    commercial_invoice_pdf: bytes,
-) -> Label | UndecodableBody:
-    if not tracking_number or not export_declaration_no:
+def _label(answer: _LabelAnswer | _FoundAnswer) -> Label | UndecodableBody:
+    if not answer.tracking_number or not answer.export_declaration_no:
         return UndecodableBody("a label without its numbers")
-    if not label_pdf.startswith(PDF_MAGIC) or not commercial_invoice_pdf.startswith(
+    if not answer.label_pdf.startswith(
         PDF_MAGIC
-    ):
+    ) or not answer.commercial_invoice_pdf.startswith(PDF_MAGIC):
         return UndecodableBody("a document that is not a PDF")
     return Label(
-        tracking_number=TrackingNumber(tracking_number),
-        export_declaration_no=ExportDeclarationNo(export_declaration_no),
-        label_pdf=label_pdf,
-        commercial_invoice_pdf=commercial_invoice_pdf,
+        tracking_number=TrackingNumber(answer.tracking_number),
+        export_declaration_no=ExportDeclarationNo(answer.export_declaration_no),
+        label_pdf=answer.label_pdf,
+        commercial_invoice_pdf=answer.commercial_invoice_pdf,
     )
 
 
@@ -277,12 +259,7 @@ async def book(
         answer = msgspec.json.decode(response.content, type=_LabelAnswer)
     except msgspec.DecodeError as error:
         return UndecodableBody(str(error))
-    return _label(
-        answer.tracking_number,
-        answer.export_declaration_no,
-        answer.label_pdf,
-        answer.commercial_invoice_pdf,
-    )
+    return _label(answer)
 
 
 async def find_by_reference(
@@ -302,20 +279,10 @@ async def find_by_reference(
         return UndecodableBody(str(error))
     found: list[FoundLabel] = []
     for shipment in answer.shipments:
-        label = _label(
-            shipment.tracking_number,
-            shipment.export_declaration_no,
-            shipment.label_pdf,
-            shipment.commercial_invoice_pdf,
-        )
+        label = _label(shipment)
         if isinstance(label, UndecodableBody):
             return label
-        match shipment.state:
-            case "live":
-                state = LabelState.LIVE
-            case "cancelled":
-                state = LabelState.CANCELLED
-        found.append(FoundLabel(label, state))
+        found.append(FoundLabel(label, shipment.state))
     return Found(tuple(found))
 
 

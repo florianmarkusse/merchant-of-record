@@ -22,7 +22,6 @@ from datetime import datetime
 
 from mor.audit import Actor
 from mor.carriers import registry
-from mor.carriers.accounts import read_carrier_account
 from mor.carriers.port import CarrierEvent
 from mor.db.connect import Connection
 from mor.ids import CarrierEventId, CarrierInboxId, CorrectionNumber, ShipmentId
@@ -43,7 +42,7 @@ from mor.shipments.records import (
     ShipmentEvent,
     label_of,
 )
-from mor.shipments.store import lock_shipment, shipment_events
+from mor.shipments.store import booked_account, lock_shipment, shipment_events
 from mor.shipments.tracking import events_in_force, move_tracking
 from mor.vendor_failures import UndecodableBody
 
@@ -97,8 +96,7 @@ async def _read_again(
     conn: Connection, shipment: Shipment, recorded: Sequence[RecordedEvent]
 ) -> tuple[Reading, ...] | Unreadable:
     """The events the rule reads otherwise than they were last read."""
-    assert shipment.carrier_account_id is not None  # labelled: `shipment`'s CHECK
-    account = await read_carrier_account(conn, shipment.carrier_account_id)
+    account = await booked_account(conn, shipment)
     pages: dict[CarrierInboxId, tuple[CarrierEvent, ...]] = {}
     for stored in await stored_bodies(conn, shipment.id):
         decoded = registry.decode_events(account, stored.body)

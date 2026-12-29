@@ -87,7 +87,7 @@ from tests.returns.support import (
     step,
     with_sold,
 )
-from tests.shipments.support import shipment_of_session
+from tests.shipments.support import release_events, shipment_of_session
 
 
 def _back(return_id: ReturnRequestId, units: int = 1) -> PaidBack:
@@ -271,11 +271,7 @@ def test_a_return_whose_scan_was_a_mistake_closes_after_its_last_day(
         assert closes_at is not None
         parcel = await sent_parcel(setup, return_id)
         setup.clock[0] = closes_at
-        told = await setup.wired.control.post(
-            f"{sold.carrier.base}/events/release",
-            json={"tracking_number": parcel.tracking_number},
-        )
-        assert told.status_code == 200, told.text
+        await release_events(setup, sold.carrier, parcel.tracking_number)
         async with await connect(setup.url) as worker:
             for consumer in (
                 ConsumerName.CARRIER_INBOX_DECODE,
@@ -720,11 +716,7 @@ def test_its_arrival_and_its_14_days_at_once_refund_it_once(database_url: str) -
         return_id = await asked(setup, sold)
         parcel = await sent_parcel(setup, return_id)
         setup.clock[0] += 14 * DAY
-        told = await setup.wired.control.post(
-            f"{sold.carrier.base}/events/release",
-            json={"tracking_number": parcel.tracking_number, "all": True},
-        )
-        assert told.status_code == 200, told.text
+        await release_events(setup, sold.carrier, parcel.tracking_number, whole=True)
         await drain_all_but(setup, ConsumerName.RETURN_REFUND)
         assert await paid_back(setup) == []
 

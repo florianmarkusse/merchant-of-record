@@ -7,9 +7,7 @@ import random
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from fractions import Fraction
-from urllib.parse import parse_qs, urlsplit
 
-import httpx2
 import pytest
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
@@ -38,6 +36,7 @@ from tests.carrier_invoices.support import (
     fake_line,
     one_file,
     owed,
+    redirect_note,
     take,
     upload,
     with_desk,
@@ -64,11 +63,6 @@ async def _stored(desk: Desk, number: str) -> CarrierInvoice:
     async with await connect(desk.url) as conn:
         found = await read_invoice(conn, desk.account_id, CarrierInvoiceNo(number))
     return found.bill
-
-
-def _note(sent: httpx2.Response) -> str:
-    assert sent.status_code == 303, sent.text
-    return parse_qs(urlsplit(sent.headers["location"]).query)["note"][0]
 
 
 async def _page(desk: Desk) -> str:
@@ -105,7 +99,7 @@ def test_an_uploaded_invoice_is_stored_whole_and_booked_as_owed(
         await book_label(desk, "dap")
         transport, customs = await cut(desk)
         sent = await upload(desk, transport)
-        assert "stored: 1 invoice" in _note(sent)
+        assert "stored: 1 invoice" in redirect_note(sent)
         await work(desk)
         # 605,000 of carriage a parcel, and 432,000 for paying the duties of one.
         assert await owed(desk) == 2 * 605_000 + 432_000
@@ -145,7 +139,7 @@ def test_an_invoice_that_comes_again_adds_nothing(database_url: str) -> None:
         second = fake_invoice("IN2", fake_line("FK2", fake_charge("FF", 7_000)))
         await take(desk, invoice_file(first))
         again = await upload(desk, invoice_file(first))
-        assert "uploaded before" in _note(again)
+        assert "uploaded before" in redirect_note(again)
         # Another file that holds it too, beside a new one.
         await take(desk, one_file([second, first]))
         await take(desk, invoice_file(second))

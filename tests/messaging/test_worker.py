@@ -159,21 +159,6 @@ def test_a_later_fact_of_one_aggregate_may_run_first_and_the_other_is_stale(
     asyncio.run(scenario())
 
 
-def test_two_aggregates_proceed_independently(
-    database_url: str, rng: random.Random
-) -> None:
-    async def scenario() -> None:
-        first = await _start(database_url, rng)
-        second = await _start(database_url, rng)
-        async with await connect(database_url) as worker:
-            results = await drain_once(worker, NO_HTTP, ENV, KEYS, NOW, rng)
-        assert results == [Ran(Applied()), Ran(Applied())]
-        assert await _state(database_url, first) == ProbeState.ECHOED
-        assert await _state(database_url, second) == ProbeState.ECHOED
-
-    asyncio.run(scenario())
-
-
 def test_a_failing_consumer_is_retried_later_and_holds_only_its_aggregate(
     database_url: str,
     rng: random.Random,

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from postgresql_kit.connection import transaction
+from postgresql_kit.rows import fetch_all
 
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import (
@@ -16,7 +17,8 @@ from mor.carriers.records import (
     PriceExpiry,
 )
 from mor.db.connect import connect
-from mor.ids import CarrierAccountId, CarrierCode, CarrierEventId
+from mor.dev_vendors.carrier import PushHow
+from mor.ids import CarrierAccountId, CarrierCode, CarrierEventId, TrackingNumber
 from mor.messaging.guard import DuplicateGuard
 from mor.orders.store import order_by_session
 from mor.provider_accounts import ProviderAccountKind
@@ -54,6 +56,49 @@ async def shipment_of_session(setup: Setup) -> Shipment:
 class Carrier:
     id: CarrierAccountId
     base: str  # the fake's path for this account
+
+
+async def release_events(
+    setup: Setup,
+    carrier: Carrier,
+    number: TrackingNumber | None,
+    *,
+    whole: bool = False,
+    push: PushHow = "once",
+    step: int | None = None,
+    dated_ahead: bool = False,
+) -> None:
+    released = await setup.wired.control.post(
+        f"{carrier.base}/events/release",
+        json={
+            "tracking_number": number,
+            "all": whole,
+            "push": push,
+            "step": step,
+            "dated_ahead": dated_ahead,
+        },
+    )
+    assert released.status_code == 200, released.text
+
+
+@dataclass(frozen=True)
+class FakeLabel:
+    tracking_number: TrackingNumber
+    state: str
+
+
+async def labels_at_the_carrier(setup: Setup, shipment: Shipment) -> list[FakeLabel]:
+    async with await connect(setup.url) as conn:
+        return await fetch_all(
+            conn,
+            """
+            SELECT tracking_number, state::text AS state
+            FROM fake_vendor.carrier_shipment
+            WHERE reference = %(reference)s ORDER BY tracking_number
+            """,
+            {"reference": str(shipment.id)},
+            FakeLabel,
+        )
 
 
 async def make_carrier(

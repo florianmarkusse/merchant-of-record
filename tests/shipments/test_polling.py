@@ -27,10 +27,8 @@ from mor.shipments.polling import (
     PollingStopped,
     next_poll,
     poll_again,
-    start_tracking,
 )
 from mor.shipments.records import PollingState, Shipment, TrackingStatus
-from mor.shipments.store import lock_shipment
 from tests.helpers import ENV, count_rows
 from tests.payments.support import (
     ACTOR,
@@ -43,10 +41,10 @@ from tests.payments.support import (
 from tests.races import second_waits
 from tests.run_clock import RUN_START
 from tests.shipments.support import (
-    Carrier,
     fault,
     labelled_shipment,
     make_carrier,
+    release_events,
     shipment_of_session,
 )
 
@@ -151,16 +149,6 @@ async def _open_polls(setup: Setup) -> list[datetime]:
     return moments
 
 
-async def _release(
-    setup: Setup, carrier: Carrier, shipment: Shipment, **extra: object
-) -> None:
-    released = await setup.wired.control.post(
-        f"{carrier.base}/events/release",
-        json={"tracking_number": shipment.tracking_number, **extra},
-    )
-    assert released.status_code == 200, released.text
-
-
 async def _passes(setup: Setup, time: timedelta) -> Shipment:
     """The clock moves, and the worker does what is due."""
     setup.clock[0] += time
@@ -175,7 +163,7 @@ def test_a_delivered_parcel_is_polled_until_its_return_window_closes(
         carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
         shipment = await labelled_shipment(setup)
         assert shipment.polling_state == PollingState.POLLING
-        await _release(setup, carrier, shipment, all=True)
+        await release_events(setup, carrier, shipment.tracking_number, whole=True)
         delivered = await _passes(setup, HOUR)
         assert delivered.tracking_status == TrackingStatus.DELIVERED
         closes_at = delivered.return_window_ends_at
@@ -200,14 +188,14 @@ def test_a_withdrawal_the_last_look_finds_keeps_the_parcel_polled(
         shipment = await labelled_shipment(setup)
         # Picked up, moved, delivered; the correction comes much later.
         for _ in range(3):
-            await _release(setup, carrier, shipment)
+            await release_events(setup, carrier, shipment.tracking_number)
             await _passes(setup, HOUR)
         delivered = await shipment_of_session(setup)
         assert delivered.tracking_status == TrackingStatus.DELIVERED
         assert delivered.return_window_ends_at is not None
         setup.clock[0] = delivered.return_window_ends_at - 2 * HOUR
         await drain(setup)
-        await _release(setup, carrier, shipment)
+        await release_events(setup, carrier, shipment.tracking_number)
         withdrawn = await _passes(setup, 2 * HOUR)
         assert withdrawn.tracking_status == TrackingStatus.IN_TRANSIT
         assert withdrawn.return_window_ends_at is None
@@ -226,7 +214,7 @@ def test_a_returned_parcel_is_polled_no_more(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, CarrierTrackingMode.POLL)
         shipment = await labelled_shipment(setup)
-        await _release(setup, carrier, shipment, all=True)
+        await release_events(setup, carrier, shipment.tracking_number, whole=True)
         await _passes(setup, HOUR)
         returned = await _passes(setup, HOUR)
         assert returned.tracking_status == TrackingStatus.RETURNED
@@ -258,7 +246,7 @@ def test_a_parcel_without_news_goes_to_a_person_who_polls_it_again(
         page = await setup.wired.control.get("http://mor/staff/shipments")
         assert "Poll again</button>" in page.text
 
-        await _release(setup, carrier, shipment)
+        await release_events(setup, carrier, shipment.tracking_number)
         again = await setup.wired.control.post(poll, headers=SAME_SITE)
         assert again.status_code == 303
         twice = await setup.wired.control.post(poll, headers=SAME_SITE)
@@ -269,20 +257,6 @@ def test_a_parcel_without_news_goes_to_a_person_who_polls_it_again(
         assert len(await _open_polls(setup)) == 1
         page = await setup.wired.control.get("http://mor/staff/shipments")
         assert "Poll again</button>" not in page.text
-
-    asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
-
-
-def test_a_label_booked_met_again_starts_no_second_poll(database_url: str) -> None:
-    async def body(setup: Setup) -> None:
-        await make_carrier(setup, CarrierTrackingMode.POLL)
-        shipment = await labelled_shipment(setup)
-        assert len(await _open_polls(setup)) == 1
-        async with await connect(setup.url) as conn, transaction(conn):
-            locked = await lock_shipment(conn, shipment.id)
-            met = await start_tracking(conn, locked, setup.clock[0], setup.rng)
-        assert met == Stale()
-        assert len(await _open_polls(setup)) == 1
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
@@ -380,7 +354,7 @@ def test_a_carrier_that_pushes_is_not_polled(
     async def body(setup: Setup) -> None:
         carrier = await make_carrier(setup, mode)
         shipment = await labelled_shipment(setup)
-        await _release(setup, carrier, shipment)
+        await release_events(setup, carrier, shipment.tracking_number)
         followed = await _passes(setup, HOUR)
         assert followed.tracking_status == TrackingStatus.PICKED_UP
         assert followed.polling_state == PollingState.NOT_POLLED

@@ -144,6 +144,8 @@ async def billed_shipment(
 @dataclass(frozen=True, kw_only=True)
 class _OpenLine:
     id: CarrierInvoiceLineId
+    account_id: CarrierAccountId
+    carrier: CarrierCode
     line_no: int
     tracking_number: TrackingNumber | None
     vendor_invoice_no: CarrierInvoiceNo
@@ -186,9 +188,10 @@ async def _open_lines(conn: Connection, shipment: LockedShipment) -> list[_OpenL
         conn,
         """
         SELECT l.id, l.line_no, l.tracking_number, i.vendor_invoice_no, i.currency,
-               i.invoiced_on
+               i.invoiced_on, i.account_id, a.carrier
         FROM carrier_invoice_line l
         JOIN carrier_invoice i ON i.id = l.invoice_id
+        JOIN carrier_account a ON a.id = i.account_id
         WHERE l.id = ANY(%(ids)s)
           AND NOT EXISTS (SELECT 1 FROM carrier_invoice_line_match m
                           WHERE m.line_id = l.id)
@@ -432,21 +435,6 @@ async def _charge_return(
         await decide(conn, shipment, case_id, 1, verdict, MATCHER, now, rng)
 
 
-def _still_open(
-    groups: tuple[HeldGroup, ...], outcomes: Sequence[GroupOutcome]
-) -> tuple[HeldGroup, ...]:
-    """`groups` less those a line has just cleared."""
-    cleared: list[ChargeGroup] = []
-    for outcome in outcomes:
-        if outcome.cleared is not None:
-            cleared.append(outcome.group)
-    left: list[HeldGroup] = []
-    for held in groups:
-        if held.group not in cleared:
-            left.append(held)
-    return tuple(left)
-
-
 async def match_shipment(
     conn: Connection, shipment: LockedShipment, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
@@ -462,7 +450,7 @@ async def match_shipment(
     if not lines:
         return Stale()
     uncleared = await _uncleared(conn, shipment)
-    open_groups = uncleared.groups
+    open_groups = list(uncleared.groups)
     fx_rates = await read_fx_rates(conn, uncleared.load_id)
     matched = False
     for line in lines:
@@ -485,7 +473,9 @@ async def match_shipment(
         # An extra label is our own doing, so its bill is for a person.
         if kept and isinstance(shipment.journey, OfReturn):
             await _charge_return(conn, shipment, opened, now, rng)
-        open_groups = _still_open(open_groups, outcomes)
+        for outcome in outcomes:
+            if outcome.cleared is not None:
+                open_groups.remove(outcome.cleared.held)
         matched = True
     return Applied() if matched else Stale()
 
@@ -651,12 +641,6 @@ async def prospects(
     return found
 
 
-@dataclass(frozen=True)
-class _LineAccount:
-    account_id: CarrierAccountId
-    carrier: CarrierCode
-
-
 async def _lock_line(
     conn: Connection, line_id: CarrierInvoiceLineId
 ) -> _OpenLine | None:
@@ -666,9 +650,10 @@ async def _lock_line(
         conn,
         """
         SELECT l.id, l.line_no, l.tracking_number, i.vendor_invoice_no, i.currency,
-               i.invoiced_on
+               i.invoiced_on, i.account_id, a.carrier
         FROM carrier_invoice_line l
         JOIN carrier_invoice i ON i.id = l.invoice_id
+        JOIN carrier_account a ON a.id = i.account_id
         WHERE l.id = %(line)s
         FOR UPDATE OF l
         """,
@@ -692,24 +677,7 @@ async def _lock_line(
     return None if left else line
 
 
-async def _account_of(conn: Connection, line_id: CarrierInvoiceLineId) -> _LineAccount:
-    return await one_row(
-        conn,
-        """
-        SELECT a.id AS account_id, a.carrier
-        FROM carrier_invoice_line l
-        JOIN carrier_invoice i ON i.id = l.invoice_id
-        JOIN carrier_account a ON a.id = i.account_id
-        WHERE l.id = %(line)s
-        """,
-        {"line": line_id},
-        _LineAccount,
-    )
-
-
-async def _an_extra_label_of(
-    conn: Connection, line: _OpenLine, account_id: CarrierAccountId
-) -> ShipmentId | None:
+async def _an_extra_label_of(conn: Connection, line: _OpenLine) -> ShipmentId | None:
     """The shipment of this carrier account that the line's number was an extra
     label of, labelled or not."""
     found = await maybe_value(
@@ -722,7 +690,7 @@ async def _an_extra_label_of(
           AND s.carrier_account_id = %(account)s
         ORDER BY s.id, r.id LIMIT 1
         """,
-        {"number": line.tracking_number, "account": account_id},
+        {"number": line.tracking_number, "account": line.account_id},
         uuid.UUID,
     )
     return None if found is None else ShipmentId(found)
@@ -768,8 +736,7 @@ async def link_line(
     prospect = (await prospects(conn, [line_id])).get(line_id)
     if prospect is not None:
         return NotLinked(prospect)
-    account = await _account_of(conn, line_id)
-    if shipment.carrier_account_id != account.account_id:
+    if shipment.carrier_account_id != line.account_id:
         return NotLinked("another_carriers")
     match shipment.booking_state:
         case BookingState.BOOKING | BookingState.DEDUPLICATING:
@@ -784,7 +751,7 @@ async def link_line(
             | BookingState.CANCELLED
         ):
             labelled = False
-    extra_of = await _an_extra_label_of(conn, line, account.account_id)
+    extra_of = await _an_extra_label_of(conn, line)
     if extra_of is not None and extra_of != shipment.id:
         return NotLinked("anothers_label")
     uncleared = await _uncleared(conn, shipment)
@@ -868,7 +835,7 @@ async def take_line(
         line.vendor_invoice_no,
         line.line_no,
         line.invoiced_on,
-        (await _account_of(conn, line_id)).carrier,
+        line.carrier,
         Money(billed, line.currency),
         actor,
         now,

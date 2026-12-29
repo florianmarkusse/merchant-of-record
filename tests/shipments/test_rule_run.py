@@ -13,17 +13,10 @@ from postgresql_kit.rows import fetch_all
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection, connect
-from mor.ids import CarrierEventId, CorrectionNumber
+from mor.ids import CarrierEventId
 from mor.messaging.facts import CarrierEventReceivedV2
 from mor.public_ids import shipment_public_id
 from mor.shipments.__main__ import RunTotals, rule_run
-from mor.shipments.corrections import (
-    Corrected,
-    Outcome,
-    correct,
-    preview_correction,
-    shown_as,
-)
 from mor.shipments.inbound import store_inbox
 from mor.shipments.records import (
     CarrierTarget,
@@ -36,6 +29,7 @@ from mor.shipments.rule_run import Changes, Unchanged, Unreadable, run_rule
 from mor.shipments.store import carrier_dates, labelled_shipments, lock_shipment
 from mor.shipments.tracking import apply_event
 from mor.vendor_inbox import Stored
+from tests.flow.correction_actions import correct_as_shown
 from tests.helpers import count_rows
 from tests.payments.support import (
     ACTOR,
@@ -53,6 +47,10 @@ from tests.shipments.support import (
     shipment_of_session,
 )
 
+
+SHIPMENT_EVENT_READING = "SELECT count(*) FROM shipment_event_reading"
+
+SHIPMENT_CORRECTION = "SELECT count(*) FROM shipment_correction"
 
 KIND = ShipmentEventKind
 EVENT = CarrierEventId("TE-1")
@@ -134,20 +132,6 @@ async def _milestones(setup: Setup) -> list[_Milestone]:
         )
 
 
-async def _count(setup: Setup, table: str) -> int:
-    match table:
-        case "readings":
-            return await count_rows(
-                setup.url, "SELECT count(*) FROM shipment_event_reading"
-            )
-        case "corrections":
-            return await count_rows(
-                setup.url, "SELECT count(*) FROM shipment_correction"
-            )
-        case _:
-            raise AssertionError(table)
-
-
 def test_a_code_now_known_delivers_the_parcel_once(
     database_url: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -169,7 +153,7 @@ def test_a_code_now_known_delivers_the_parcel_once(
         assert f"{shipment_public_id(shipment.id)}: none -> delivered" in printed
         assert "sends delivered" in printed
         assert "TE-1 read as delivered" in printed
-        assert await _count(setup, "corrections") == 0
+        assert await count_rows(setup.url, SHIPMENT_CORRECTION) == 0
         assert (await shipment_of_session(setup)).tracking_status == "none"
 
         setup.clock[0] += timedelta(hours=1)
@@ -186,7 +170,7 @@ def test_a_code_now_known_delivers_the_parcel_once(
 
         # Again: the rule gives what is stored.
         assert await _run(setup, "once more") == NOTHING
-        assert await _count(setup, "corrections") == 1
+        assert await count_rows(setup.url, SHIPMENT_CORRECTION) == 1
         assert await _milestones(setup) == reached
 
         page = await setup.wired.control.get(
@@ -220,7 +204,7 @@ def test_a_date_read_otherwise_is_stored_though_nothing_follows_from_it_yet(
         before = await _milestones(setup)
         totals = await _run(setup, "its times are local")
         assert totals == RunTotals(shipments=1, moved=0, only_read=1, unreadable=0)
-        assert await _count(setup, "readings") == 1
+        assert await count_rows(setup.url, SHIPMENT_EVENT_READING) == 1
         assert await _milestones(setup) == before
 
         moving_at = held_at + timedelta(hours=2)
@@ -277,21 +261,8 @@ def test_an_event_a_person_disregarded_stays_so_when_read_otherwise(
         )
         await _said(setup, carrier, shipment, said)
         change = Disregard(CarrierTarget(EVENT))
-        async with await connect(setup.url) as conn, transaction(conn):
-            current = await lock_shipment(conn, shipment.id)
-            outcome = await preview_correction(conn, current, change, ACTOR, now)
-            assert isinstance(outcome, Outcome)
-            corrected = await correct(
-                conn,
-                shipment.id,
-                change,
-                "another parcel",
-                shown_as(outcome),
-                ACTOR,
-                now,
-                setup.rng,
-            )
-            assert corrected == Corrected(CorrectionNumber(1))
+        async with await connect(setup.url) as conn:
+            await correct_as_shown(conn, shipment.id, change, now, setup.rng)
         totals = await _run(setup, "returned was read as lost")
         assert totals == RunTotals(shipments=1, moved=0, only_read=1, unreadable=0)
         after = await shipment_of_session(setup)
@@ -317,7 +288,7 @@ def test_a_status_derived_otherwise_is_put_right_with_no_event_read_again(
             await conn.execute("UPDATE shipment SET tracking_status = 'in_transit'")
         totals = await _run(setup, "a loss ends a journey")
         assert totals == RunTotals(shipments=1, moved=1, only_read=0, unreadable=0)
-        assert await _count(setup, "readings") == 0
+        assert await count_rows(setup.url, SHIPMENT_EVENT_READING) == 0
         after = await shipment_of_session(setup)
         assert after.tracking_status == TrackingStatus.LOST
         assert (await _milestones(setup))[-1].correction_number == 1
@@ -386,7 +357,7 @@ def test_an_event_no_longer_in_its_bytes_leaves_the_shipment_as_it_is(
         assert totals == RunTotals(shipments=1, moved=0, only_read=0, unreadable=1)
         assert "no event TE-1" in capsys.readouterr().err
         assert await shipment_of_session(setup) == before
-        assert await _count(setup, "corrections") == 0
+        assert await count_rows(setup.url, SHIPMENT_CORRECTION) == 0
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 

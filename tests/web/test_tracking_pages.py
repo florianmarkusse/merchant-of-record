@@ -13,7 +13,7 @@ from postgresql_kit.rows import one_value
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import connect
 from mor.dev_vendors.carrier import SCRIPTS
-from mor.ids import CarrierEventId
+from mor.ids import CarrierEventId, TrackingNumber
 from mor.messaging.guard import DuplicateGuard
 from mor.orders.store import order_by_session
 from mor.public_ids import order_public_id
@@ -35,6 +35,7 @@ from tests.shipments.support import (
     fault,
     labelled_shipment,
     make_carrier,
+    release_events,
     shipment_of_session,
 )
 
@@ -61,16 +62,6 @@ async def _api_milestones(setup: Setup, shipment: Shipment) -> list[dict[str, ob
     )
     assert order.status_code == 200, order.text
     return order.json()["shipment"]["milestones"]
-
-
-async def _release(
-    setup: Setup, carrier: Carrier, tracking_number: str | None, **extra: object
-) -> None:
-    released = await setup.wired.control.post(
-        f"{carrier.base}/events/release",
-        json={"tracking_number": tracking_number, **extra},
-    )
-    assert released.status_code == 200, released.text
 
 
 def _assert_in_order(page: str, *texts: str) -> None:
@@ -118,7 +109,7 @@ def test_the_buyer_reads_where_the_parcel_is(
         shipment = await labelled_shipment(setup)
         for _ in range(steps):
             setup.clock[0] += timedelta(hours=1)
-            await _release(setup, carrier, shipment.tracking_number)
+            await release_events(setup, carrier, shipment.tracking_number)
         await drain(setup)
         page = await _order_page(setup)
         assert said in page
@@ -140,7 +131,7 @@ def test_milestones_of_one_page_are_listed_in_the_order_reached(
         shipment = await labelled_shipment(setup)
         for _ in SCRIPTS["withdrawn"]:
             setup.clock[0] += timedelta(hours=1)
-            await _release(setup, carrier, shipment.tracking_number)
+            await release_events(setup, carrier, shipment.tracking_number)
         await drain(setup)
         async with await connect(setup.url) as conn:
             moments = await one_value(
@@ -183,7 +174,7 @@ def test_a_milestone_dated_ahead_shows_when_we_heard_of_it(database_url: str) ->
         shipment = await labelled_shipment(setup)
         setup.clock[0] += timedelta(hours=1)
         heard_at = setup.clock[0]
-        await _release(setup, carrier, shipment.tracking_number, dated_ahead=True)
+        await release_events(setup, carrier, shipment.tracking_number, dated_ahead=True)
         await drain(setup)
         assert await _api_milestones(setup, shipment) == [
             {
@@ -254,7 +245,7 @@ def test_staff_see_events_of_no_shipment_until_a_label_has_them(
         await fault(setup, "timeout_after_work")
         await approve_at_the_psp(setup)
         await drain_all_but_invoices(setup)
-        await _release(setup, carrier, await _number_at_the_carrier(setup))
+        await release_events(setup, carrier, await _number_at_the_carrier(setup))
         await drain_all_but_invoices(setup)
         page = await _staff_page(setup)
         _assert_in_order(page, "Events of no shipment", "unknown")
@@ -267,11 +258,16 @@ def test_staff_see_events_of_no_shipment_until_a_label_has_them(
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
 
 
-async def _number_at_the_carrier(setup: Setup) -> str:
+async def _number_at_the_carrier(setup: Setup) -> TrackingNumber:
     """The one label the carrier holds, whose number we were not told."""
     async with await connect(setup.url) as conn:
-        return await one_value(
-            conn, "SELECT tracking_number FROM fake_vendor.carrier_shipment", {}, str
+        return TrackingNumber(
+            await one_value(
+                conn,
+                "SELECT tracking_number FROM fake_vendor.carrier_shipment",
+                {},
+                str,
+            )
         )
 
 

@@ -29,7 +29,7 @@ from watchfiles.main import FileChange
 from mor.config import Environment, Settings, load_settings
 from mor.db.connect import Connection, connect
 from mor.messaging import consumers
-from mor.messaging.delivery import Candidate
+from mor.messaging.delivery import Candidate, EffectRun
 from mor.messaging.facts import decode
 from mor.messaging.routing import Effect, Local, LocalConsumer, consumer_kind
 from mor.sealed import SecretKeys
@@ -107,17 +107,16 @@ async def run_one(
                     )
                 if isinstance(fact, Skipped):
                     return fact
-                return await consumers.run_effect(
-                    conn,
-                    http,
-                    environment,
-                    secret_keys,
-                    candidate,
-                    effect,
-                    fact,
-                    now,
-                    rng,
+                run = EffectRun(
+                    conn=conn,
+                    http=http,
+                    environment=environment,
+                    secret_keys=secret_keys,
+                    candidate=candidate,
+                    now=now,
+                    rng=rng,
                 )
+                return await consumers.run_effect(run, effect, fact)
             except Exception as error:
                 return await _record_failure(conn, candidate, repr(error), now)
             finally:

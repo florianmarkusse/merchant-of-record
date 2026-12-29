@@ -42,7 +42,12 @@ from tests.payments.support import (
 )
 from tests.races import second_waits
 from tests.refunds.support import made_refund, only_order
-from tests.shipments.support import labelled_shipment, make_carrier, shipment_of_session
+from tests.shipments.support import (
+    labelled_shipment,
+    make_carrier,
+    release_events,
+    shipment_of_session,
+)
 
 
 def _with_parcel(
@@ -54,11 +59,7 @@ def _with_parcel(
         carrier = await make_carrier(setup, CarrierTrackingMode.PUSH_FAT)
         shipment = await labelled_shipment(setup)
         setup.clock[0] += timedelta(hours=6)
-        released = await setup.wired.control.post(
-            f"{carrier.base}/events/release",
-            json={"tracking_number": shipment.tracking_number, "all": True},
-        )
-        assert released.status_code == 200, released.text
+        await release_events(setup, carrier, shipment.tracking_number, whole=True)
         await drain(setup)
         await body(setup)
 

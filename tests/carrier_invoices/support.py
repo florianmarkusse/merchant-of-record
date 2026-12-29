@@ -8,6 +8,8 @@ import random
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from fractions import Fraction
+from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 from postgresql_kit.connection import transaction
@@ -39,6 +41,14 @@ CARRIER = CarrierCode("carrier")
 BASE = "http://mor/_fake/carrier/cancellable/acct"
 PAGE = "http://mor/staff/carrier-invoices"
 SAME_SITE = {"origin": "http://mor"}
+# The market set's chained rate and its economy card's price.
+VND_PER_SGD = Fraction("1.1165") * 25_600 / Fraction("1.4309")
+ECONOMY_VND = 150_000
+
+
+def redirect_note(answer: httpx2.Response) -> str:
+    assert answer.status_code == 303, answer.text
+    return parse_qs(urlsplit(answer.headers["location"]).query)["note"][0]
 
 
 @dataclass(frozen=True, kw_only=True)

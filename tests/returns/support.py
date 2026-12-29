@@ -41,7 +41,12 @@ from tests.payments.support import (
     with_setup,
 )
 from tests.refunds.support import only_order
-from tests.shipments.support import Carrier, labelled_shipment, make_carrier
+from tests.shipments.support import (
+    Carrier,
+    labelled_shipment,
+    make_carrier,
+    release_events,
+)
 
 
 BUYER = Actor(ActorKind.BUYER, ActorId("buyer"))
@@ -78,11 +83,7 @@ class Sold:
 
 async def scan(setup: Setup, carrier: Carrier, shipment: Shipment, whole: bool) -> None:
     """The next event of its script, or the whole rest, taken in."""
-    released = await setup.wired.control.post(
-        f"{carrier.base}/events/release",
-        json={"tracking_number": shipment.tracking_number, "all": whole},
-    )
-    assert released.status_code == 200, released.text
+    await release_events(setup, carrier, shipment.tracking_number, whole=whole)
     await drain(setup)
 
 
