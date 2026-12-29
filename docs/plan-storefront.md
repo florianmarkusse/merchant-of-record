@@ -5,7 +5,7 @@ session.
 
 ## Where this stands
 
-Steps 1 to 11 are built and not deployed: `mor.catalog` and
+Steps 1 to 12a are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify` (both `signed_key` and `refresh_token` via token exchange with
@@ -20,12 +20,12 @@ CSP; registered via `python -m mor.shops add-magento` and `connect-magento`),
 `mor.web.shop_quantities` (how many it sells) and `mor.web.shop_orders` (its orders),
 `mor.web.staff_merchants` (`/staff/merchants`), `mor.sealed`, the fake platform
 `mor.dev_vendors.shop` (including the `static` polling-only flavour), `mor.storefront` (addresses, slugs, store, settings, approving,
-carts, selling, showing, brands), how many it sells (`mor.catalog.quantities`, with one count shared by a product's
-variants where its shop counts so),
+carts, selling, showing, brands), how many it sells (`mor.catalog.quantities`, from the stock pool each variant draws on,
+alone or with others),
 orders that wait for their merchant (`mor.orders.confirmations`, `confirming`, `review`), its pages `mor.web.storefront` at hosts of their own (`mor.web.hosts`),
 and migrations `0058`, `0061`, `0062`, `0065`, `0066`, `0070`, `0071`,
-`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
-`0030`, `0031`, `0032`. Shopify's module was tried on
+`0072`, `0078`, `0079`, `0084`, `0085`, `0086`, `0088`, `0089`, `0090`, `0091` and the fakes' `0021`, `0022`, `0024`, `0025`, `0026`,
+`0030`, `0031`, `0032`, `0033`. Shopify's module was tried on
 a development store on 27-Dec-2026, and its logo and color on 28-Dec-2026. A shop's products are read after its webhooks and compared every
 night (or hourly for polling-only platforms). Connecting and the sync are fuzzed serially
 (`tests/flow/test_connecting_flow_fuzz.py`, `test_catalog_flow_fuzz.py`) and together in
@@ -36,9 +36,11 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 12a**, stock pools. It depends on nothing and its design is agreed. Then WooCommerce
-(12b), whose docs are read and which needs 12a, and Haravan (13), whose docs are still to be read,
-also for whether trying it needs a test store the owner sets up. `static_credential`, `polling` and per-storefront `media_origin` CSP are already
+**Next: step 12b**, WooCommerce, whose docs are read and which needs nothing more. Its module
+answers with `ShopProduct.pools` and names one per variant (`mor.shops.port`); a variation that
+stands for several choices becomes several variants on one pool, and they may share its SKU. Then
+Haravan (13), whose docs are still to be read, also for whether trying it needs a test store the
+owner sets up. `static_credential`, `polling` and per-storefront `media_origin` CSP are already
 built for self-hosted platforms, with registering, connecting and rotating a shop's token
 (`add_static_app`, `connect_static_shop`).
 
@@ -364,36 +366,11 @@ Done.
 
 Tier: heavy — how a payment takes goods, its locks, and a migration of the takings.
 
-Today a product shares one count between all its variants (`product.shared_stock`) or none.
-Decided with the owner: one generic model instead. Every variant draws on exactly one
-`stock_pool`, and any number of variants may draw on the same one.
+One generic model, decided with the owner: every variant draws on exactly one `stock_pool`, and any
+number may draw on the same one, in place of a count per variant or one for a whole product
+(S §3, §7). A SKU is refused only where more than one product carries it (S §4).
 
-- `stock_pool`: id, connection_id (empty for goods made by hand), `platform_item_id` (what the shop
-  counts, unique per connection), quantity (empty: not counted). `variant.stock_pool_id` replaces
-  `variant.stock`, `variant.platform_item_id` and `product.shared_stock`. The port's `ShopProduct`
-  lists its pools and each variant names one, so `shared_stock` goes there and in the fake too.
-- `stock_taking` and `stock_hold` name the pool they drew on. What counts against a pool: takings
-  from it, a deleted variant's included, and those of a variant that draws on it now but drew on
-  another then, so a change of tracking frees nothing still being paid for (S §7).
-- A payment locks the pools in the order of their ids, after the merchant's lock, shared, in place
-  of products and then variants. A number the merchant set stays the variant's own.
-- Everything moves to it, with no second way left: Shopify, Magento, BigCommerce, the fake, goods made
-  by hand, the seed, the cart, the pages (which say which variants share a count) and the fuzzers.
-- **A pool says nothing of SKUs**: variants of one pool may have the same SKU or different ones.
-  `skus_given_twice` refuses a SKU only where more than one *product* carries it. Within a product it
-  is harmless: the code is set per product (`carriers_of` counts products already), and an order's
-  line names the options chosen (`line_name`). The needs, the list of such SKUs and S §4 follow.
-- News of an item's stock finds its pool, and through it the product to read.
-- The fake offers products whose variants mix shared and own pools. The catalog machine, `shop-runs`
-  and `confirming-runs` cover it, each check seen to fail on a planted bug. The migration's backfill
-  is tried as `commands-and-tests.md` says. S §3 and §7 are rewritten.
-- Where it is today: `mor.catalog.quantities` (`supplies_of`, `available_for_line`, `hold_goods`,
-  `take`, `_release`), `mor.catalog.synced`, `mor.catalog.store`, `mor.storefront.selling`,
-  `mor.shops.syncing` (items), `stock_text` in `mor.web.staff_layout`, migrations `0070`, `0085`,
-  `0086` and `0090`, and the checks in `tests/flow/taking_checks.py`.
-- `stock_taking` is append-only by a trigger, which the backfill has to get past. A deleted
-  variant's takings have no variant to find a pool by, and a shop's deletion (`mor.shops.forgetting`)
-  has to take its pools too, while the takings stay.
+Done.
 
 ### 12b. WooCommerce
 
