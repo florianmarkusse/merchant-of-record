@@ -81,7 +81,12 @@ Step 8c is done: `Payout` is a flat row type with `month` and `run_number`, `con
 `_listed`, `schedule_poll` computes its own wait, unread fields are dropped, and
 `tests/payouts/support.py` shares `IN_VND`, `banked`, `book`, `their_transfer`, `release`, and
 `send_unasked`.
-**Next is step 8d.**
+Step 8d is done. Refund and dispute histories share the store's readers and records.
+`order_by_attempt` finds the disputed order, and `try_entry` books a refund payment or its
+return. Returns read straight into `ReturnRequest` and `ReturnUnits`. An unknown line
+has no free units, so it gets `more_than_left`. Each quantity is still checked before
+summing so a negative quantity cannot cancel a positive one on the same line.
+**Next is step 9.**
 
 ## Decisions
 
@@ -282,6 +287,8 @@ Tier: heavy — money flows.
 Report 00 (`00-refunds-disputes-returns.md`), less what step 5 took. Check `refund-flow`,
 `refund-runs`, `return-flow`, `return-runs`, `dispute-flow` and `dispute-runs` on the soak
 budget.
+
+Done.
 
 ### 9. Shipments, carrier invoices, messaging
 
