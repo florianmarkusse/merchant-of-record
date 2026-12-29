@@ -54,8 +54,9 @@ positional, `_get`/`_post` in `main.py`).
 
 Step 1 is done: the bugs the survey found are fixed, save the market hash (step 10), and
 the tests that checked less than they said now check it. Step 2 is done: the shared helpers are
-in the conventions (d73d9dc). Step 3a is done: the concurrent runs share their harness. Nothing
-is deployed. **Next is step 3b**.
+in the conventions (d73d9dc). Step 3 is done: the concurrent runs share their harness, and the flow
+fuzzers and other tests their helpers (`tests/helpers.py`). Nothing is deployed. **Next is
+step 4**: it asks the user before it starts readers, once two domains are compared.
 
 ## Decisions
 
@@ -82,6 +83,13 @@ Done:
 
 One step per session. Each ends with the full checks; a step that touches a fuzzed flow also runs that
 flow's fuzzers on the bigger budget (`.ai/rules/commands-and-tests.md`).
+
+To show that a change leaves the fuzzers' draws alone, compare a copy of the tree from before
+with one from after, each with its own cluster and `PYTHONPATH`: for a state machine the
+trace (`HYPOTHESIS_PROFILE=replay SOAK_EXAMPLES=60 REPLAY_TRACE=<file>`, a fixed
+`PYTHONHASHSEED`), with `cmp`; for a concurrent run a hash of the steps of `_one_run` on a few
+seeds, from a scratch test beside the others. A concurrent run's steps hold the SQL text, so a
+reworded query can change the hash and not the draws.
 
 ### 1. The bugs and the tests that cannot fail
 
@@ -116,15 +124,9 @@ Done.
 
 Tier: heavy — fuzzers, whose draws must not change.
 
-00 test harness, A3 to A10 and A13. `drain` takes `may_fail` for a test about a failed delivery.
+00 test harness, A3 to A10 and A13.
 
-- A4: `fuzz_check.replay.run_rounds`, with `TALLY.clear()` staying before it.
-- A10 is done for the concurrent runs' setup (`started` in `tests/concurrent/run.py`), not for
-  the four `_drain_and_check` and the other sites.
-- A7 names sites in the concurrent runs too (payment, settlement, shipment, shop).
-- To show that draws did not change: a scratch test that runs `_one_run` on a few seeds and
-  hashes its steps, before and after, beside the other tests in `tests/concurrent/`. A state
-  machine's trace (`docs/design-replay.md`) does the same for a flow fuzzer.
+Done.
 
 ### 4. Search across the domains
 
