@@ -60,7 +60,11 @@ compared across the domains, and what they can share is in steps 4b, 4c and 5. N
 deployed. Step 4b is done: the kits read a
 one-column list with `all_values` (162f7b0). Step 4c is done: the one-field records that only
 list reads used are gone, and `_Number` (`return_actions.py`) stays, as a single read uses it
-too. Step 5 is done: a later step uses its helpers, and adds no copy of one. **Next is step 6.**
+too. Step 5 is done: a later step uses its helpers, and adds no copy of one. Step 6 is done:
+`posted_form` (`web/forms.py`), and `grid`, `fact`, `back_to`, `amount_text` and `plain_words`
+(`web/staff_layout.py`) are there for the pages of step 7, with `hidden` from `html-builder`.
+The report's medium findings (one labelled field, one-button forms, the payout page's four
+posts as two) were left. **Next is step 7.**
 
 ## Decisions
 
@@ -216,6 +220,8 @@ are the most alike (`render_accounts`, 84 %), and `grid` takes nearly all of tha
 `whole_number` (`forms.py`) reads a typed number; `order_return_form.py` and the carrier case
 pages still do it by hand. Needs step 2 for `hidden`. Look at the pages in the browser before
 and after.
+
+Done.
 
 ### 7. API, shop admin and buyer pages
 
