@@ -5,10 +5,11 @@ session.
 
 ## Where this stands
 
-Steps 1 to 8 are built and not deployed: `mor.catalog` and
+Steps 1 to 9 are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
-`mor.shops.shopify`, `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
+`mor.shops.shopify` (both `signed_key` and `refresh_token` via token exchange with
+expiring offline tokens), `mor.web.shops` (the shell, and opening our app), `mor.web.shop_pages`
 (the merchant's pages) with `mor.web.shop_storefront` (its storefront, and sharing it) and
 `mor.web.shop_quantities` (how many it sells) and `mor.web.shop_orders` (its orders),
 `mor.web.staff_merchants` (`/staff/merchants`), `mor.sealed`, the fake platform
@@ -27,18 +28,14 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 9**, a custom app in a merchant's own Shopify store, which starts with reading
-Shopify's docs on token exchange. It depends on nothing else in this plan: `shop_app` holds
-several apps already, each with its `token_mode`, and only `signed_key` is built for Shopify,
-which opens no store outside our organization before public distribution. The app
-`bordertabby-dev` keeps `signed_key`. Trying the new mode needs a second app with custom
-distribution, and a store outside the Partner organization BorderTabby to show that it works
-there: the owner makes both, as an app's distribution cannot be changed later. That does not
-block building it against the fake. Haravan (step 10) comes after; whether trying it needs an
-account there, which the owner makes, is to be found out first.
+**Next: step 10**, Haravan. Whether trying it needs an account there, which the owner makes,
+is to be found out first from its docs.
 
 Waiting on the owner, blocking no step: sending Shopify the questions in
-`research/shopify-merchant-of-record.md` §4 and §8.
+`research/shopify-merchant-of-record.md` §4 and §8, and trying step 9's `refresh_token` mode
+against a real custom-distribution app in a store outside the Partner organization
+BorderTabby (the owner makes both, as an app's distribution cannot be changed later;
+`bordertabby-dev` keeps `signed_key`).
 
 Our example storefront is at `http://example.localhost:8741` once seeded. The Sandbox
 Shop's goes live from our app in its fake shop's admin (Storefront, Go live), as
@@ -323,6 +320,8 @@ the mode for it, in `mor.shops.shopify` and the fake `mor.dev_vendors.shop`, or
 `refresh_token` if that fits, joined to the fuzzers of connecting and the concurrent run; and
 how staff set up a merchant's app (`python -m mor.shops`), the addresses we call from
 included.
+
+Done.
 
 ### 10. Haravan
 
