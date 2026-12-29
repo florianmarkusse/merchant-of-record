@@ -64,7 +64,11 @@ too. Step 5 is done: a later step uses its helpers, and adds no copy of one. Ste
 `posted_form` (`web/forms.py`), and `grid`, `fact`, `back_to`, `amount_text` and `plain_words`
 (`web/staff_layout.py`) are there for the pages of step 7, with `hidden` from `html-builder`.
 The report's medium findings (one labelled field, one-button forms, the payout page's four
-posts as two) were left. **Next is step 7.**
+posts as two) were left. Step 7 is done: a later step uses `web/buyer_layout.py`, `one_button`
+(`web/shop_html.py`), `countries_named` (`checkout/countries.py`), `order_url`
+(`tests/payments/support.py`) and `settings_at` (`tests/helpers.py`). Report 10's item 10
+(`shops.py` answers with `api_wire.json_response`) touches the sign-in and moved to step 12.
+**Next is step 8.**
 
 ## Decisions
 
@@ -229,6 +233,8 @@ Tier: standard — step 6's functions again, then 10 and 11.
 
 What touches the shop admin's sign-in waits for step 9 of `plan-storefront.md`.
 
+Done.
+
 ### 8. Payments, settlement, bank, refunds, disputes, returns, payouts
 
 Tier: heavy — money flows.
@@ -256,7 +262,7 @@ the shipment and return runs: the report marks them.
 
 ### 12. Shops, catalog, storefront, checkout, quote
 
-Tier: standard — 06 and 07, less what step 5 took.
+Tier: standard — 06 and 07, less what step 5 took, and report 10's item 10 (`shops.py`).
 
 After step 9 of `plan-storefront.md` (Haravan). Then delete this plan and
 `docs/simplify-survey/`.
