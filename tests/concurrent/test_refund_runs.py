@@ -476,7 +476,7 @@ async def _drain_and_check(state: _Refunds, seed: int) -> None:
         keyed=state.world.keyed,
         late=state.world.late,
     )
-    try:
+    async with wired.http, wired.control:
         async with await connect(TEST_URL) as conn:
             await drain_refunds(conn, world)
             await check_every_action(conn)
@@ -485,9 +485,6 @@ async def _drain_and_check(state: _Refunds, seed: int) -> None:
             await check_refunds_drained(conn, world.late)
             await check_settlement_drained(conn)
             await check_moments(conn, RUN_START, clock[0])
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
 
 
 async def _reached(state: _Refunds) -> set[str]:

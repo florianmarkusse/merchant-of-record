@@ -157,6 +157,7 @@ from tests.helpers import (
     RefusingTransport,
     Wired,
     WorkerCrash,
+    shop_faults_off,
 )
 from tests.run_clock import RUN_START, check_moments
 from tests.shops.catalog import (
@@ -551,15 +552,7 @@ async def _check_still_connected(state: _World) -> None:
 
 async def _faults_off(state: _World) -> None:
     async with await open_ours(state.run) as conn, transaction(conn):
-        await conn.execute(
-            """
-            WITH faults AS (
-              SELECT seq FROM fake_vendor.shop_fake_fault ORDER BY seq FOR UPDATE
-            )
-            DELETE FROM fake_vendor.shop_fake_fault f
-            USING faults WHERE f.seq = faults.seq
-            """
-        )
+        await shop_faults_off(conn)
 
 
 async def _check_told(state: _World) -> None:

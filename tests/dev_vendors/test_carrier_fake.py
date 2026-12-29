@@ -19,6 +19,7 @@ from mor.dev_vendors.carrier import (
     make_app,
     sign,
 )
+from tests.carrier_invoices.support import party
 from tests.helpers import NO_HTTP, never_answer
 
 
@@ -61,26 +62,12 @@ def _receiving(
     return httpx2.AsyncClient(transport=httpx2.MockTransport(answer))
 
 
-def _party(line1: str, country: str) -> dict[str, str | None]:
-    return {
-        "name": "Lan Nguyen",
-        "email": "lan@example.test",
-        "phone": "+6500000000",
-        "line1": line1,
-        "line2": None,
-        "city": "Singapore",
-        "region": None,
-        "postcode": "018956",
-        "country": country,
-    }
-
-
 def _book_body(line1: str) -> dict[str, object]:
     return {
         "reference": "shp-1",
         "service": "FAKE-EXPRESS",
-        "shipper": _party("2 Workshop Lane", "VN"),
-        "receiver": _party(line1, "SG"),
+        "shipper": party("VN", "2 Workshop Lane"),
+        "receiver": party("SG", line1),
         "parcel": {"weight_g": 400, "length_mm": 300, "width_mm": 200, "height_mm": 50},
         "incoterm": "dap",
         "items": [

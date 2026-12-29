@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 
 import pytest
-from messaging_kit.outcome import Failed, Stale
+from messaging_kit.outcome import Stale
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
@@ -25,7 +25,7 @@ from mor.merchants.ship_from import set_ship_from
 from mor.merchants.store import create_api_key, create_merchant
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import find_candidates, run_one
+from mor.messaging.worker import find_candidates
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.orders.store import lock_order
@@ -40,7 +40,7 @@ from mor.shipments.records import (
     ShipmentFailure,
 )
 from mor.shipments.store import customs_lines, merchant_document
-from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, count_rows, crash_around_a_call
+from tests.helpers import VENDOR_TIMEOUT, count_rows, crash_around_a_call, deliver
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
@@ -412,16 +412,9 @@ def test_many_lost_booking_answers_on_a_compensable_carrier_still_deduplicate(
                     break
                 assert candidates, "expected carrier_book candidate"
                 for other in candidates:
-                    result = await run_one(
-                        worker,
-                        setup.wired.http,
-                        ENV,
-                        KEYS,
-                        other,
-                        setup.clock[0],
-                        setup.rng,
+                    await deliver(
+                        worker, setup.wired.http, other, setup.clock[0], setup.rng
                     )
-                    assert not isinstance(result, Failed), result
             else:
                 raise AssertionError("carrier_book never became due")
 
@@ -436,16 +429,9 @@ def test_many_lost_booking_answers_on_a_compensable_carrier_still_deduplicate(
                 )
                 assert crashed
 
-            result = await run_one(
-                worker,
-                setup.wired.http,
-                ENV,
-                KEYS,
-                candidate,
-                setup.clock[0],
-                setup.rng,
+            await deliver(
+                worker, setup.wired.http, candidate, setup.clock[0], setup.rng
             )
-            assert not isinstance(result, Failed), result
 
         shipment = await shipment_of_session(setup)
         assert shipment.booking_state == BookingState.LABELLED

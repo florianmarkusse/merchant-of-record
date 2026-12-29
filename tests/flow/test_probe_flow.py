@@ -28,10 +28,9 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
-from messaging_kit.outcome import Failed, Skipped
+from messaging_kit.outcome import Skipped
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
-from postgresql_test_kit.digest import table_digests_async
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -45,6 +44,7 @@ from mor.messaging.worker import find_candidates, handle_delivery, run_one
 from mor.probe.flow import start_probe
 from mor.probe.records import ProbeState
 from tests.budget import Profile, examples
+from tests.flow.payment_checks import check_no_advisory_lock_is_held
 from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
@@ -52,8 +52,10 @@ from tests.helpers import (
     NO_HTTP,
     TEST_URL,
     crash,
+    deliver,
     empty_tables,
     local_consumer,
+    trace_state,
 )
 from tests.run_clock import RUN_START, check_moments
 
@@ -126,10 +128,7 @@ class ProbeFlow(RuleBasedStateMachine):
         if not candidates:
             return
         candidate = data.draw(strategies.sampled_from(candidates))
-        result = self.run(
-            run_one(self.worker, NO_HTTP, ENV, KEYS, candidate, self.now, self.rng)
-        )
-        assert not isinstance(result, Failed), result
+        self.run(deliver(self.worker, NO_HTTP, candidate, self.now, self.rng))
 
     @rule(data=strategies.data())
     def run_any_open_delivery(self, data: strategies.DataObject) -> None:
@@ -139,10 +138,7 @@ class ProbeFlow(RuleBasedStateMachine):
         if not open_deliveries:
             return
         candidate = data.draw(strategies.sampled_from(open_deliveries))
-        result = self.run(
-            run_one(self.worker, NO_HTTP, ENV, KEYS, candidate, self.now, self.rng)
-        )
-        assert not isinstance(result, Failed), result
+        self.run(deliver(self.worker, NO_HTTP, candidate, self.now, self.rng))
 
     @rule(data=strategies.data())
     def crash_mid_delivery(self, data: strategies.DataObject) -> None:
@@ -225,8 +221,7 @@ class ProbeFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        if replay.tracing():
-            replay.write_table_digests(self.run(table_digests_async(self.worker)))
+        self.run(trace_state(self.worker))
 
     @invariant()
     def states_only_move_forward(self) -> None:
@@ -243,7 +238,7 @@ class ProbeFlow(RuleBasedStateMachine):
 
     @invariant()
     def no_advisory_lock_is_left_held(self) -> None:
-        assert self.run(self._advisory_locks()) == 0
+        self.run(check_no_advisory_lock_is_held(self.worker))
 
     # --- queries ---------------------------------------------------------
 
@@ -266,16 +261,6 @@ class ProbeFlow(RuleBasedStateMachine):
         for echoed in await cur.fetchall():
             counts[ProbeId(echoed.aggregate_id)] = echoed.count
         return counts
-
-    async def _advisory_locks(self) -> int:
-        return await one_value(
-            self.worker,
-            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
-            " AND database = (SELECT oid FROM pg_database"
-            " WHERE datname = current_database())",
-            {},
-            int,
-        )
 
     async def _deliveries(self, handled: bool) -> list[Candidate]:
         cur = await self.worker.cursor(row_factory=class_row(_DeliveryRow)).execute(
@@ -305,10 +290,7 @@ class ProbeFlow(RuleBasedStateMachine):
             if not candidates:
                 break
             for candidate in candidates:
-                result = await run_one(
-                    self.worker, NO_HTTP, ENV, KEYS, candidate, self.now, self.rng
-                )
-                assert not isinstance(result, Failed), result
+                await deliver(self.worker, NO_HTTP, candidate, self.now, self.rng)
         states = await self._states()
         for state in states.values():
             assert state == ProbeState.FINISHED
@@ -323,10 +305,9 @@ class ProbeFlow(RuleBasedStateMachine):
             int,
         )
         assert unfinished == 0
-        assert await self._advisory_locks() == 0
+        await check_no_advisory_lock_is_held(self.worker)
         await check_moments(self.worker, T0, self.now)
-        if replay.tracing():
-            replay.write_table_digests(await table_digests_async(self.worker))
+        await trace_state(self.worker)
 
 
 def test_probe_flow_survives_any_order_of_steps_crashes_and_repeats(

@@ -31,10 +31,9 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
-from messaging_kit.outcome import Failed, Skipped
+from messaging_kit.outcome import Skipped
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
-from postgresql_test_kit.digest import table_digests_async
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -54,6 +53,7 @@ from mor.messaging.routing import ConsumerName, Effect, consumer_kind
 from mor.messaging.worker import find_candidates, run_one
 from mor.provider_accounts import ProviderAccountKind
 from tests.budget import Profile, examples
+from tests.flow.payment_checks import catch_up, check_no_advisory_lock_is_held
 from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
@@ -61,7 +61,9 @@ from tests.helpers import (
     TEST_URL,
     VENDOR_TIMEOUT,
     crash_around_a_call,
+    deliver,
     empty_tables,
+    trace_state,
     wire,
 )
 from tests.markets.fixtures import SG_GST, TH_BORDER, market_texts
@@ -179,10 +181,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
         candidate = self._draw_candidate(data)
         if candidate is None:
             return
-        result = self.run(
-            run_one(self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng)
-        )
-        assert not isinstance(result, Failed), result
+        self.run(deliver(self.worker, self.http, candidate, self.now, self.rng))
 
     @rule()
     def the_worker_catches_up(self) -> None:
@@ -245,8 +244,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        if replay.tracing():
-            replay.write_table_digests(self.run(table_digests_async(self.worker)))
+        self.run(trace_state(self.worker))
 
     @invariant()
     def each_lookup_was_needed_once(self) -> None:
@@ -318,17 +316,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
 
     @invariant()
     def no_advisory_lock_is_left_held(self) -> None:
-        held = self.run(
-            one_value(
-                self.worker,
-                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
-                " AND database = (SELECT oid FROM pg_database"
-                " WHERE datname = current_database())",
-                {},
-                int,
-            )
-        )
-        assert held == 0
+        self.run(check_no_advisory_lock_is_held(self.worker))
 
     # --- helpers ---------------------------------------------------------
 
@@ -369,16 +357,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
         return used
 
     async def _catch_up(self) -> None:
-        for _ in range(100):
-            candidates = await find_candidates(self.worker, self.now, 50)
-            if not candidates:
-                return
-            for candidate in candidates:
-                result = await run_one(
-                    self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
-                )
-                assert not isinstance(result, Failed), result
-        raise AssertionError("the worker never caught up")
+        await catch_up(self.worker, self.http, self.now, self.rng)
 
     def _draw_candidate(self, data: strategies.DataObject) -> Candidate | None:
         candidates = self.run(find_candidates(self.worker, self.now, 50))
@@ -435,8 +414,7 @@ class DutyLookupFlow(RuleBasedStateMachine):
         )
         assert open_deliveries == 0, "a delivery is still open after the drain"
         await check_moments(self.worker, T0, self.now)
-        if replay.tracing():
-            replay.write_table_digests(await table_digests_async(self.worker))
+        await trace_state(self.worker)
 
 
 def test_duty_lookups_survive_faults_crashes_and_lost_answers(

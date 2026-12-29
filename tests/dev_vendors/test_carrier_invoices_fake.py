@@ -21,26 +21,13 @@ from mor.carriers.port import (
 )
 from mor.money.currency import Currency
 from mor.vendor_failures import UndecodableBody
+from tests.carrier_invoices.support import party
 from tests.helpers import NO_HTTP, never_answer
 from tests.races import new_race, run_race, turns_from, waited_at_a_lock
 
 
 NOW = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
 A = "/_fake/carrier/cancellable/acct"
-
-
-def _party(country: str) -> dict[str, str | None]:
-    return {
-        "name": "Lan Nguyen",
-        "email": "lan@example.test",
-        "phone": "+6500000000",
-        "line1": "1 Test Street",
-        "line2": None,
-        "city": "Singapore",
-        "region": None,
-        "postcode": "018956",
-        "country": country,
-    }
 
 
 async def _book(
@@ -51,8 +38,8 @@ async def _book(
         json={
             "reference": "shp-1",
             "service": service,
-            "shipper": _party("VN"),
-            "receiver": _party("SG"),
+            "shipper": party("VN"),
+            "receiver": party("SG"),
             "parcel": {
                 "weight_g": 400,
                 "length_mm": 300,

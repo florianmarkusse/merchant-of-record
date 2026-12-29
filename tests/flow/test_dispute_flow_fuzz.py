@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Literal
 
-from fuzz_check import replay, rounds
+from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -37,10 +37,8 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, has_row, one_value
-from postgresql_test_kit.digest import table_digests_async
+from postgresql_kit.rows import fetch_all, has_row
 
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import Connection, connect
@@ -52,7 +50,7 @@ from mor.ids import OrderId, PspDisputeId, PspPaymentId
 from mor.messaging.delivery import Candidate
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import find_candidates, run_one
+from mor.messaging.worker import find_candidates
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.orders.store import lock_order
@@ -106,14 +104,14 @@ from tests.flow.dispute_checks import (
     moment_now,
 )
 from tests.flow.payment_checks import (
-    StoredDelivery,
     catch_up,
     check_drained,
     check_every_action,
     check_settlement_drained,
     crash_in_a_local_step,
-    handled_locally,
+    handled_of,
     meet_again,
+    psp_faults_waiting,
 )
 from tests.flow.refund_actions import (
     KINDS,
@@ -138,7 +136,15 @@ from tests.flow.refund_actions import (
 from tests.flow.refund_checks import check_refunds, check_refunds_drained
 from tests.flow.run_rng import run_rngs
 from tests.flow.settlement_checks import lines_waiting
-from tests.helpers import ENV, KEYS, TEST_URL, crash_around_a_call, empty_tables, wire
+from tests.helpers import (
+    TEST_URL,
+    crash_around_a_call,
+    deliver,
+    due_of,
+    empty_tables,
+    trace_state,
+    wire,
+)
 from tests.payments.support import ACTOR, Setup, Wiring, make_shop, quoted_session
 from tests.quote.fixtures import CONVERTED, quote_market
 from tests.run_clock import RUN_START, check_moments
@@ -668,7 +674,7 @@ class DisputeFlow(RuleBasedStateMachine):
 
     # --- the PSP ----------------------------------------------------------
 
-    @precondition(lambda self: self.run(self._faults_waiting()) < 2)
+    @precondition(lambda self: self.run(psp_faults_waiting(self.worker)) < 2)
     @rule(
         operation=strategies.sampled_from(("evidence", "evidence", "accept")),
         fault=strategies.sampled_from(ANSWER_FAULTS),
@@ -676,7 +682,7 @@ class DisputeFlow(RuleBasedStateMachine):
     def the_next_answer_goes_wrong(self, operation: str, fault: str) -> None:
         self.run(script_fault(self.world, operation, fault))
 
-    @precondition(lambda self: self.run(self._faults_waiting()) < 2)
+    @precondition(lambda self: self.run(psp_faults_waiting(self.worker)) < 2)
     @rule(
         operation=strategies.sampled_from(("get", "get", "refund")),
         fault=strategies.sampled_from(READ_FAULTS),
@@ -721,7 +727,7 @@ class DisputeFlow(RuleBasedStateMachine):
         row = self._hear_of(theirs)
         if row is None:
             return
-        if reply == "is lost" and self.run(self._faults_waiting()) == 0:
+        if reply == "is lost" and self.run(psp_faults_waiting(self.worker)) == 0:
             self.run(script_fault(self.world, "evidence", "timeout_after_work"))
         self._answer(row, row.answers + 1, "evidence")
         self.run(run_only(self.worker, self.world, ANSWER_ONLY))
@@ -891,10 +897,16 @@ class DisputeFlow(RuleBasedStateMachine):
         self.met.add(f"crash in {candidate.consumer.value}")
         self.run(crash_in_a_local_step(candidate, self.clock[0], self.rng))
 
-    @precondition(lambda self: self.run(self._handled()) != [])
+    @precondition(
+        lambda self: self.run(handled_of(self.worker, DISPUTE_LOCAL_STEPS)) != []
+    )
     @rule(data=strategies.data())
     def a_dispute_step_meets_its_fact_again(self, data: strategies.DataObject) -> None:
-        chosen = data.draw(strategies.sampled_from(self.run(self._handled())))
+        chosen = data.draw(
+            strategies.sampled_from(
+                self.run(handled_of(self.worker, DISPUTE_LOCAL_STEPS))
+            )
+        )
         self.met.add(f"met again: {chosen.consumer}")
         self.run(meet_again(chosen, self.clock[0], self.rng))
 
@@ -922,8 +934,7 @@ class DisputeFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        if replay.tracing():
-            replay.write_table_digests(self.run(table_digests_async(self.worker)))
+        self.run(trace_state(self.worker))
 
     @precondition(lambda self: self.started)
     @invariant()
@@ -943,32 +954,12 @@ class DisputeFlow(RuleBasedStateMachine):
     # --- helpers ---------------------------------------------------------
 
     def _run(self, candidate: Candidate) -> None:
-        result = self.run(
-            run_one(
-                self.worker,
-                self.wired.http,
-                ENV,
-                KEYS,
-                candidate,
-                self.clock[0],
-                self.rng,
-            )
+        self.run(
+            deliver(self.worker, self.wired.http, candidate, self.clock[0], self.rng)
         )
-        assert not isinstance(result, Failed), result
 
     def _due(self, among: tuple[ConsumerName, ...]) -> list[Candidate]:
-        due: list[Candidate] = []
-        for candidate in self.run(find_candidates(self.worker, self.clock[0], 50)):
-            if candidate.consumer in among:
-                due.append(candidate)
-        return due
-
-    async def _handled(self) -> list[StoredDelivery]:
-        found: list[StoredDelivery] = []
-        for handled in await handled_locally(self.worker):
-            if ConsumerName(handled.consumer) in DISPUTE_LOCAL_STEPS:
-                found.append(handled)
-        return found
+        return self.run(due_of(self.worker, self.clock[0], among))
 
     async def _movable(self) -> list[TheirDispute]:
         return [
@@ -985,14 +976,6 @@ class DisputeFlow(RuleBasedStateMachine):
             if self.clock[0] < row.respond_by:
                 waiting.append(row)
         return sorted(waiting, key=lambda row: (row.respond_by, row.id))
-
-    async def _faults_waiting(self) -> int:
-        return await one_value(
-            self.worker,
-            "SELECT count(*) FROM fake_vendor.psp_fake_fault_next",
-            {},
-            int,
-        )
 
     async def _has_stuck_refund(self, payment_id: PspPaymentId) -> bool:
         return await has_row(
@@ -1030,8 +1013,7 @@ class DisputeFlow(RuleBasedStateMachine):
         await check_settlement_drained(self.worker)
         await check_disputes_drained(self.worker)
         await check_moments(self.worker, RUN_START, self.clock[0])
-        if replay.tracing():
-            replay.write_table_digests(await table_digests_async(self.worker))
+        await trace_state(self.worker)
 
 
 def test_each_dispute_is_booked_answered_and_borne_once_through_crashes_and_faults(
@@ -1039,16 +1021,12 @@ def test_each_dispute_is_booked_answered_and_borne_once_through_crashes_and_faul
     hypothesis_profile: Profile,
 ) -> None:
     TALLY.clear()
-    machine_settings = settings(deadline=None)
-
-    def one_round(each: rounds.Round) -> None:
-        replay.run_machine(DisputeFlow, machine_settings, each=each)
-
-    rounds.run(
+    replay.run_rounds(
         "dispute-flow",
+        DisputeFlow,
         MILESTONES,
         TALLY,
-        one_round,
+        settings(deadline=None),
         examples=examples(hypothesis_profile, 30),
         reach_dir=reach.REACH_DIR,
     )

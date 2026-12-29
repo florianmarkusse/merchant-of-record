@@ -60,7 +60,7 @@ from mor.psp.port import (
     SettlementMode,
     StatusMode,
 )
-from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, Wired, wire
+from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, Wired, run_all_but, wire
 from tests.quote.fixtures import WAREHOUSE, quote_market
 from tests.run_clock import RUN_START
 
@@ -271,7 +271,7 @@ async def with_setup(
     rng = random.Random(1)
     clock = [NOW]
     wired = wire(url, lambda: clock[0], lambda: rng)
-    try:
+    async with wired.http, wired.control:
         shop = await make_shop(url, wired.control, wiring, rng, market=market)
         quoted = await quoted_session(
             url,
@@ -294,9 +294,6 @@ async def with_setup(
                 option=quoted.option,
             )
         )
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
 
 
 async def pay_on_page(setup: Setup, method: str = "card") -> httpx2.Response:
@@ -395,24 +392,9 @@ async def drain_all_but_invoices(setup: Setup) -> None:
 async def drain_all_but(setup: Setup, held_back: ConsumerName) -> None:
     """The worker, at the clock's moment, holding back one consumer."""
     async with await connect(setup.url) as worker:
-        for _ in range(50):
-            ran = False
-            for candidate in await find_candidates(worker, setup.clock[0], 50):
-                if candidate.consumer == held_back:
-                    continue
-                result = await run_one(
-                    worker,
-                    setup.wired.http,
-                    ENV,
-                    KEYS,
-                    candidate,
-                    setup.clock[0],
-                    setup.rng,
-                )
-                assert not isinstance(result, Failed), result
-                ran = True
-            if not ran:
-                return
+        await run_all_but(
+            worker, setup.wired.http, (held_back,), setup.clock[0], setup.rng
+        )
 
 
 async def try_once(setup: Setup, consumer: ConsumerName) -> None:

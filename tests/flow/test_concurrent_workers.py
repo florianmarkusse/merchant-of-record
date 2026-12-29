@@ -24,7 +24,7 @@ from mor.messaging.worker import find_candidates, run_one
 from mor.payments.flow import CaptureCall
 from mor.payments.transitions import AttemptState
 from mor.psp.port import CaptureMode, StatusMode
-from tests.helpers import ENV, KEYS, NO_HTTP, advisory_locks_held, count_rows
+from tests.helpers import ENV, KEYS, NO_HTTP, advisory_locks_held, count_rows, deliver
 from tests.payments.support import (
     FAT_SALE_KEYED,
     SGD_PRICE,
@@ -142,10 +142,7 @@ def test_a_webhook_is_applied_while_the_capture_call_is_out(
                 if found.consumer == ConsumerName.PSP_PAYMENT_CAPTURE:
                     capture = found
                 else:
-                    result = await run_one(
-                        other, setup.wired.http, ENV, KEYS, found, now, setup.rng
-                    )
-                    assert not isinstance(result, Failed), result
+                    await deliver(other, setup.wired.http, found, now, setup.rng)
             if capture is not None:
                 break
         assert capture is not None

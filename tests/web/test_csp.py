@@ -32,12 +32,9 @@ def test_our_pages_carry_the_policy_with_the_fake_psps_origin(
 ) -> None:
     async def body() -> None:
         wired = wire(database_url, lambda: NOW, lambda: rng)
-        try:
+        async with wired.http, wired.control:
             staff = await wired.control.get("http://mor/staff/settlement")
             fake = await wired.control.get("http://mor/_fake/psp/js/fields.js")
-        finally:
-            await wired.http.aclose()
-            await wired.control.aclose()
         policy = _directives(staff.headers["content-security-policy"])
         assert policy["default-src"] == "'self'"
         assert policy["script-src"] == "'self' http://psp.mor"

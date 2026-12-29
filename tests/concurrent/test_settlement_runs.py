@@ -88,6 +88,7 @@ from tests.flow.payment_checks import (
     check_every_action,
     check_every_moment,
     check_settlement_drained,
+    psp_faults_waiting,
 )
 from tests.flow.settlement_checks import (
     SETTLEMENT_STEPS,
@@ -245,9 +246,7 @@ async def _book_at_bank(state: _Settlement) -> None:
 
 async def _a_settlement_read_fails(state: _Settlement) -> None:
     async with await open_ours(state.run) as conn:
-        waiting = await one_value(
-            conn, "SELECT count(*)::int FROM fake_vendor.psp_fake_fault_next", {}, int
-        )
+        waiting = await psp_faults_waiting(conn)
     if waiting < 2:
         response = await state.control.post(
             "http://mor/_fake/psp/faults",

@@ -649,7 +649,7 @@ def test_a_live_price_is_fetched_once_while_the_merchant_waits(
                 NOW,
                 rng,
             )
-        try:
+        async with wired.http, wired.control:
             for _ in range(2):
                 pending = await _call(
                     database_url,
@@ -680,9 +680,6 @@ def test_a_live_price_is_fetched_once_while_the_merchant_waits(
             assert ready.status_code == 200, ready.text
             keys = [option["key"] for option in ready.json()["options"]]
             assert "live:exp" in keys
-        finally:
-            await wired.http.aclose()
-            await wired.control.aclose()
 
     asyncio.run(body())
 

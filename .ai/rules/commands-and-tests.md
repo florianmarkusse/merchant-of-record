@@ -37,11 +37,13 @@ uv run python -m tests.messaging.fact_schemas  # record a new fact version's sha
 - A new property test or fuzzer joins a target in `deploy/soak.toml` in the
   same change, with a budget from a timed run; `tests/test_soak_targets.py`
   fails until it does.
-- A state machine runs through `fuzz_check.replay.run_machine`; after each
-  step and after its drain, when `replay.tracing()`, it hands
-  `postgresql_test_kit.digest.table_digests_async` to
-  `replay.write_table_digests`; it is in a replay target of `deploy/soak.toml`
+- A state machine runs through `fuzz_check.replay.run_rounds`, or `run_machine`
+  when it has no milestones; after each step and after its drain it calls
+  `trace_state`; it is in a replay target of `deploy/soak.toml`
   (`docs/design-replay.md`).
+- A test runs deliveries through `tests/helpers.py`: `deliver` for one, `due_of`
+  to pick, `run_only` and `run_all_but` until nothing of them is due. A delivery
+  that fails, fails the test.
 - Every query of `src/mor`, of the tests a fuzzer runs, of the migrations
   and of the migrated test database's functions and views (the
   `test_support` ones too) is proven to give its rows in one order, or

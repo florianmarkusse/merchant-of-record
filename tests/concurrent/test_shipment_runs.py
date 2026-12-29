@@ -182,6 +182,7 @@ from tests.helpers import (
     VENDOR_TIMEOUT,
     RefusingTransport,
     carrier_faults_off,
+    carrier_faults_waiting,
 )
 from tests.payments.support import (
     ACTOR,
@@ -533,9 +534,7 @@ async def _redeliver(state: _Shipments) -> None:
 
 async def _a_fault_is_scripted(state: _Shipments) -> None:
     async with await open_ours(state.run) as conn:
-        waiting = await one_value(
-            conn, "SELECT count(*)::int FROM fake_vendor.carrier_fault", {}, int
-        )
+        waiting = await carrier_faults_waiting(conn)
     if waiting < 2:
         operation, fault = state.rng.choice(FAULTS)
         response = await state.control.post(

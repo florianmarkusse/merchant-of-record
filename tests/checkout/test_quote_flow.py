@@ -166,7 +166,7 @@ async def _with_setup(
             NOW,
             rng,
         )
-    try:
+    async with wired.http, wired.control:
         await body(
             Setup(
                 url=url,
@@ -177,9 +177,6 @@ async def _with_setup(
                 rng=rng,
             )
         )
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
 
 
 async def _post(setup: Setup, path: str, data: dict[str, str]) -> httpx2.Response:

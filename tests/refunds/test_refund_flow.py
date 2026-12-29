@@ -33,6 +33,7 @@ from mor.refunds.requests import (
 )
 from mor.refunds.store import lock_refund
 from tests.helpers import count_rows
+from tests.payments.psp_calls import script
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
@@ -57,7 +58,6 @@ from tests.refunds.support import (
     made_refund,
     paid_order,
     refunds_at_the_psp,
-    script_refund_fault,
     tries_seen,
 )
 
@@ -193,7 +193,7 @@ def test_a_lost_answer_never_pays_twice(
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
-        await script_refund_fault(setup, fault)
+        await script(setup, "refund", fault)
         await made_refund(setup, order_id, 2)
         await drain(setup)
         assert await refunds_at_the_psp(setup) == 1
@@ -210,7 +210,7 @@ def test_one_the_psp_does_not_show_goes_to_a_person_who_tries_again(
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
-        await script_refund_fault(setup, "fail_500")
+        await script(setup, "refund", "fail_500")
         made = await made_refund(setup, order_id, 2)
         await drain(setup)
         # A 500 may have done the work: never sent again by itself.
@@ -228,7 +228,7 @@ def test_one_the_psp_does_not_show_goes_to_a_person_who_tries_again(
 def test_a_lost_try_that_paid_after_all_is_not_paid_again(database_url: str) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
-        await script_refund_fault(setup, "timeout_after_work")
+        await script(setup, "refund", "timeout_after_work")
         made = await made_refund(setup, order_id, 2)
         async with await connect(setup.url) as conn, transaction(conn):
             await conn.execute(
@@ -268,7 +268,7 @@ def test_a_lost_try_is_still_a_lost_one_after_a_resend_that_never_left(
 ) -> None:
     async def body(setup: Setup) -> None:
         order_id = await paid_order(setup)
-        await script_refund_fault(setup, "timeout_after_work")
+        await script(setup, "refund", "timeout_after_work")
         made = await made_refund(setup, order_id, 2)
         await try_once(setup, ConsumerName.PSP_REFUND_CREATE)
         setup.clock[0] += timedelta(minutes=2)
@@ -349,7 +349,7 @@ async def _hear(
 
 async def _lost_at_the_psp(setup: Setup) -> RefundMade:
     order_id = await paid_order(setup)
-    await script_refund_fault(setup, "fail_500")
+    await script(setup, "refund", "fail_500")
     made = await made_refund(setup, order_id, 2)
     await drain(setup)
     (lost,) = await tries_seen(setup)

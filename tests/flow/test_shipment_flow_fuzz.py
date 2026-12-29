@@ -56,7 +56,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
-from fuzz_check import replay, rounds
+from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -65,10 +65,8 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, has_row, one_value
-from postgresql_test_kit.digest import table_digests_async
 from psycopg.rows import class_row
 
 from mor.audit import Actor
@@ -82,7 +80,7 @@ from mor.ids import CarrierAccountId, CarrierCode, ShipmentId
 from mor.messaging.delivery import Candidate
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName, Effect, Local, consumer_kind
-from mor.messaging.worker import find_candidates, run_one
+from mor.messaging.worker import find_candidates
 from mor.payments.flow import Paying, pay
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import CaptureMode, StatusMode
@@ -142,6 +140,7 @@ from tests.flow.label_checks import check_every_booking_ended, check_labels
 from tests.flow.payment_checks import (
     PlannedFault,
     StoredDelivery,
+    catch_up,
     check_drained,
     check_every_action,
     crash_in_a_local_step,
@@ -187,13 +186,16 @@ from tests.flow.undelivered_actions import (
     undelivered_orders,
 )
 from tests.helpers import (
-    ENV,
-    KEYS,
     TEST_URL,
     VENDOR_TIMEOUT,
     carrier_faults_off,
+    carrier_faults_waiting,
     crash_around_a_call,
+    deliver,
+    due_of,
     empty_tables,
+    run_all_but,
+    trace_state,
     wire,
 )
 from tests.payments.support import (
@@ -532,10 +534,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         candidate = self._draw(data, None)
         if candidate is None:
             return
-        result = self.run(
-            run_one(self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng)
-        )
-        assert not isinstance(result, Failed), result
+        self.run(deliver(self.worker, self.http, candidate, self.now, self.rng))
 
     @rule()
     def the_worker_catches_up(self) -> None:
@@ -686,10 +685,7 @@ class ShipmentFlow(RuleBasedStateMachine):
 
         async def step() -> None:
             await self._script_fault(PlannedFault("book", "timeout_after_work"))
-            result = await run_one(
-                self.worker, self.http, ENV, KEYS, booking, self.now, self.rng
-            )
-            assert not isinstance(result, Failed), result
+            await deliver(self.worker, self.http, booking, self.now, self.rng)
             await self._cancel(found[0], ASKERS[0])
             if looked:
                 self.now += timedelta(minutes=5)
@@ -854,7 +850,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         self.met.add(f"met again: {chosen.consumer}")
         self.run(meet_again(chosen, self.now, self.rng))
 
-    @precondition(lambda self: self.run(self._faults_waiting()) < 2)
+    @precondition(lambda self: self.run(carrier_faults_waiting(self.worker)) < 2)
     @rule(planned=strategies.sampled_from(FAULTS))
     def script_a_fault(self, planned: PlannedFault) -> None:
         self.run(self._script_fault(planned))
@@ -883,8 +879,7 @@ class ShipmentFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        if replay.tracing():
-            replay.write_table_digests(self.run(table_digests_async(self.worker)))
+        self.run(trace_state(self.worker))
 
     @invariant()
     def the_payment_and_label_rules_hold(self) -> None:
@@ -999,31 +994,10 @@ class ShipmentFlow(RuleBasedStateMachine):
         return await silent_labels(self.worker) if self.cancels else []
 
     async def _catch_up_but_shipping(self) -> None:
-        for _ in range(100):
-            due: list[Candidate] = []
-            for candidate in await find_candidates(self.worker, self.now, 50):
-                if candidate.consumer not in HELD_BACK:
-                    due.append(candidate)
-            if not due:
-                return
-            for candidate in due:
-                result = await run_one(
-                    self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
-                )
-                assert not isinstance(result, Failed), result
-        raise AssertionError("the worker never caught up")
+        await run_all_but(self.worker, self.http, HELD_BACK, self.now, self.rng)
 
     async def _catch_up(self) -> None:
-        for _ in range(100):
-            candidates = await find_candidates(self.worker, self.now, 50)
-            if not candidates:
-                return
-            for candidate in candidates:
-                result = await run_one(
-                    self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
-                )
-                assert not isinstance(result, Failed), result
-        raise AssertionError("the worker never caught up")
+        await catch_up(self.worker, self.http, self.now, self.rng)
 
     async def _script_fault(self, planned: PlannedFault) -> None:
         response = await self.control.post(
@@ -1031,14 +1005,6 @@ class ShipmentFlow(RuleBasedStateMachine):
             json={"operation": planned.operation, "fault": planned.fault},
         )
         assert response.status_code == 204, response.text
-
-    async def _faults_waiting(self) -> int:
-        return await one_value(
-            self.worker,
-            "SELECT count(*)::int FROM fake_vendor.carrier_fault",
-            {},
-            int,
-        )
 
     async def _stuck(self) -> list[ShipmentId]:
         shipments = await fetch_all(
@@ -1180,10 +1146,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         """See a_booking_answer_is_lost_and_the_carrier_pushes_first."""
         self.met.add("a booking answer lost")
         await self._script_fault(PlannedFault("book", "timeout_after_work"))
-        result = await run_one(
-            self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
-        )
-        assert not isinstance(result, Failed), result
+        await deliver(self.worker, self.http, candidate, self.now, self.rng)
         # One parcel, so one label of those its bookings made.
         for tracking_number in (await self._labels_not_ours(candidate))[:1]:
             if self.mode != CarrierTrackingMode.POLL:
@@ -1207,13 +1170,8 @@ class ShipmentFlow(RuleBasedStateMachine):
 
     async def _run_only(self, consumer: ConsumerName) -> None:
         """Run the due deliveries of one consumer only, once each."""
-        for candidate in await find_candidates(self.worker, self.now, 50):
-            if candidate.consumer != consumer:
-                continue
-            result = await run_one(
-                self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
-            )
-            assert not isinstance(result, Failed), result
+        for candidate in await due_of(self.worker, self.now, (consumer,)):
+            await deliver(self.worker, self.http, candidate, self.now, self.rng)
 
     async def _book_when_due(self) -> None:
         """The clock to the open bookings' retry, never back, and only the
@@ -1340,8 +1298,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         await check_refunds_ended(self.worker, ())
         await check_tracking_drained(self.worker, self._account(), self.mode)
         await check_moments(self.worker, T0, self.now, dated_ahead=self.dates_ahead)
-        if replay.tracing():
-            replay.write_table_digests(await table_digests_async(self.worker))
+        await trace_state(self.worker)
 
 
 def test_every_paid_order_gets_one_label_and_its_events_through_faults_and_crashes(
@@ -1349,16 +1306,12 @@ def test_every_paid_order_gets_one_label_and_its_events_through_faults_and_crash
     hypothesis_profile: Profile,
 ) -> None:
     TALLY.clear()
-    machine_settings = settings(deadline=None)
-
-    def one_round(each: rounds.Round) -> None:
-        replay.run_machine(ShipmentFlow, machine_settings, each=each)
-
-    rounds.run(
+    replay.run_rounds(
         "shipment-flow",
+        ShipmentFlow,
         MILESTONES,
         TALLY,
-        one_round,
+        settings(deadline=None),
         examples=examples(hypothesis_profile, 30),
         reach_dir=reach.REACH_DIR,
     )

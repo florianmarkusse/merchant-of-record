@@ -692,7 +692,7 @@ async def _drain_and_check(state: _Disputes, seed: int) -> None:
         keyed=state.world.keyed,
         late=set(),
     )
-    try:
+    async with wired.http, wired.control:
         async with await connect(TEST_URL) as conn:
             await drain_disputes(conn, world)
             await check_every_action(conn)
@@ -703,9 +703,6 @@ async def _drain_and_check(state: _Disputes, seed: int) -> None:
             await check_settlement_drained(conn)
             await check_disputes_drained(conn)
             await check_moments(conn, RUN_START, clock[0])
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
 
 
 async def _reached(state: _Disputes) -> set[str]:

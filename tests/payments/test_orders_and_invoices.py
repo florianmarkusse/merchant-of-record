@@ -16,9 +16,8 @@ from postgresql_kit.rows import fetch_all, one_row, one_value
 from mor.audit import ActorKind
 from mor.checkout.records import SESSION_LIFETIME, AfterPayment
 from mor.db.connect import connect
-from mor.ids import CountryCode
 from mor.merchants.records import KeyEnv, KybState
-from mor.merchants.store import create_api_key, create_merchant, set_kyb_state
+from mor.merchants.store import create_api_key, set_kyb_state
 from mor.messaging.consumers import run_local
 from mor.messaging.facts import OrderPaidV1
 from mor.messaging.routing import ConsumerName
@@ -41,6 +40,7 @@ from tests.payments.support import (
     drain_all_but_invoices,
     pay_on_page,
     quoted_session,
+    stranger_auth,
     with_setup,
     words,
 )
@@ -326,7 +326,7 @@ def test_the_orders_api_shows_the_merchant_its_own_order_with_the_invoice(
         assert order["order_url"] == await _order_page_url(setup)
 
         # Another merchant's order, or no such order, is not found.
-        other = await _other_merchant_key(setup)
+        other = await stranger_auth(setup)
         hidden = await api.get(f"http://mor/v1/orders/{order_id}", headers=other)
         assert hidden.status_code == 404
         unknown = await api.get(
@@ -336,22 +336,6 @@ def test_the_orders_api_shows_the_merchant_its_own_order_with_the_invoice(
         assert (await api.get(f"http://mor/v1/orders/{order_id}")).status_code == 401
 
     asyncio.run(with_setup(database_url, FAT_SALE_KEYED, body))
-
-
-async def _other_merchant_key(setup: Setup) -> dict[str, str]:
-    async with await connect(setup.url) as conn, transaction(conn):
-        other = await create_merchant(
-            conn,
-            "Other Shop Co.",
-            "Other Shop",
-            CountryCode("TH"),
-            100,
-            ACTOR,
-            NOW,
-            setup.rng,
-        )
-        key = await create_api_key(conn, other.id, KeyEnv.TEST, NOW, setup.rng)
-    return {"authorization": f"Bearer {key.text}"}
 
 
 def test_the_merchant_sets_its_support_email_and_its_buyers_see_it(

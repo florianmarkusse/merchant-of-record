@@ -43,6 +43,7 @@ from mor.psp.port import CaptureMode, InboundMode, PspEventKind, StatusMode
 from mor.vendor_inbox import Stored, UndecodableKind
 from mor.web.staff_layout import money_text
 from tests.helpers import ENV, count_rows, wire
+from tests.payments.psp_calls import script
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
@@ -403,14 +404,7 @@ def test_a_lost_create_answer_is_sent_again_on_a_keyed_account(
     database_url: str,
 ) -> None:
     async def body(setup: Setup) -> None:
-        await setup.wired.control.post(
-            "http://mor/_fake/psp/faults",
-            json={
-                "account": "acct",
-                "operation": "create",
-                "fault": "fail_500_after_work",
-            },
-        )
+        await script(setup, "create", "fail_500_after_work")
         await pay_on_page(setup)
         await drain(setup)
         (attempt,) = await attempts_of(setup)
@@ -436,14 +430,7 @@ def test_a_lost_create_answer_is_looked_up_on_an_unkeyed_account(
     )
 
     async def body(setup: Setup) -> None:
-        await setup.wired.control.post(
-            "http://mor/_fake/psp/faults",
-            json={
-                "account": "acct",
-                "operation": "create",
-                "fault": "fail_500_after_work",
-            },
-        )
+        await script(setup, "create", "fail_500_after_work")
         await pay_on_page(setup)
         await drain(setup)
         (attempt,) = await attempts_of(setup)
@@ -468,10 +455,7 @@ def test_a_lost_create_the_psp_never_shows_goes_to_a_person(
     )
 
     async def body(setup: Setup) -> None:
-        await setup.wired.control.post(
-            "http://mor/_fake/psp/faults",
-            json={"account": "acct", "operation": "create", "fault": "fail_500"},
-        )
+        await script(setup, "create", "fail_500")
         await pay_on_page(setup)
         await drain(setup)
         (attempt,) = await attempts_of(setup)
@@ -609,10 +593,7 @@ def test_the_status_route_changes_when_the_page_would(database_url: str) -> None
 
 def test_a_card_declined_at_once_lets_the_buyer_pay_again(database_url: str) -> None:
     async def body(setup: Setup) -> None:
-        await setup.wired.control.post(
-            "http://mor/_fake/psp/faults",
-            json={"account": "acct", "operation": "create", "fault": "decline"},
-        )
+        await script(setup, "create", "decline")
         await pay_on_page(setup)
         await drain(setup)
         (attempt,) = await attempts_of(setup)
@@ -634,14 +615,7 @@ def test_a_lost_capture_answer_on_a_keyed_account_captures_once(
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
         await drain(setup)
-        await setup.wired.control.post(
-            "http://mor/_fake/psp/faults",
-            json={
-                "account": "acct",
-                "operation": "capture",
-                "fault": "fail_500_after_work",
-            },
-        )
+        await script(setup, "capture", "fail_500_after_work")
         (attempt,) = await attempts_of(setup)
         await release(setup, attempt, "paid")
         await drain(setup)
@@ -670,10 +644,7 @@ def test_a_lost_capture_answer_on_an_unkeyed_account_goes_to_a_person(
     async def body(setup: Setup) -> None:
         await pay_on_page(setup)
         await drain_all_but_invoices(setup)  # a polled clock runs past its time
-        await setup.wired.control.post(
-            "http://mor/_fake/psp/faults",
-            json={"account": "acct", "operation": "capture", "fault": "fail_500"},
-        )
+        await script(setup, "capture", "fail_500")
         (attempt,) = await attempts_of(setup)
         await release(setup, attempt, "paid")
         setup.clock[0] += timedelta(minutes=1)

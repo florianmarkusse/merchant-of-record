@@ -4,13 +4,12 @@ merchant wants done with the goods, what the carriers say, a scan that was a mis
 and what people do until nothing waits."""
 
 import random
-from collections.abc import Container, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal
 
 import httpx2
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_row
 
@@ -19,7 +18,7 @@ from mor.db.connect import Connection
 from mor.ids import CountryCode, OrderId, ReturnRequestId, ShipmentId
 from mor.merchants.return_settings import KeepIt, Wanted
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import find_candidates, run_one
+from mor.messaging.worker import find_candidates
 from mor.orders.store import lock_order
 from mor.refunds.records import RefundReason
 from mor.refunds.requests import RefundUnits, request_refund
@@ -56,7 +55,6 @@ from tests.flow.return_checks import (
     units_free,
 )
 from tests.flow.undelivered_actions import REASONS, confirm, undelivered_orders
-from tests.helpers import ENV, KEYS
 from tests.payments.support import SG_ADDRESS, Setup, approve_at_the_psp
 from tests.returns.support import DAY, HOUR, STAFF, depot
 from tests.shipments.support import Carrier
@@ -370,27 +368,6 @@ async def take_scans_back(
 
 
 # --- the worker -----------------------------------------------------------------------
-
-
-async def run_all_but(
-    worker: Connection,
-    http: httpx2.AsyncClient,
-    withheld: Container[ConsumerName],
-    now: datetime,
-    rng: random.Random,
-) -> None:
-    """All that is due and what it leads to, but `withheld`."""
-    for _ in range(100):
-        ran = False
-        for candidate in await find_candidates(worker, now, 100):
-            if candidate.consumer in withheld:
-                continue
-            result = await run_one(worker, http, ENV, KEYS, candidate, now, rng)
-            assert not isinstance(result, Failed), result
-            ran = True
-        if not ran:
-            return
-    raise AssertionError("the worker never caught up")
 
 
 async def crash_first(

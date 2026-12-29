@@ -99,6 +99,7 @@ from tests.carrier_invoices.support import fake_charge, fake_invoice, fake_line
 from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, shown_on
 from tests.disputes.support import dispute, our_dispute
 from tests.helpers import KEYS, VENDOR_TIMEOUT
+from tests.payments.psp_calls import script
 from tests.payments.support import (
     ACTOR,
     PARCEL,
@@ -122,7 +123,6 @@ from tests.quote.fixtures import live_market
 from tests.refunds.support import (
     end_at_the_psp,
     made_refund,
-    script_refund_fault,
     tries_seen,
 )
 from tests.returns.support import depot
@@ -826,7 +826,7 @@ async def _refund_pages(setup: Setup) -> list[PageState]:
     ]
     await end_at_the_psp(setup, (await tries_seen(setup))[-1], "failed")
     await drain(setup)
-    await script_refund_fault(setup, "fail_500")
+    await script(setup, "refund", "fail_500")
     await made_refund(setup, order.id, 1)
     await drain(setup)
     pages.append(

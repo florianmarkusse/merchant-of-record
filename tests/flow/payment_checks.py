@@ -6,14 +6,13 @@ database's worker connection."""
 
 import random
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
 import httpx2
 import postgresql_kit.connection
 from messaging_kit.codec import UndecodableFact
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import Connect, transaction
 from postgresql_kit.rows import fetch_all, one_row, one_value
 from psycopg.rows import class_row
@@ -38,8 +37,8 @@ from mor.messaging.delivery import (
 from mor.messaging.facts import AggregateType, MessageType, decode
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName, Local, consumer_kind
-from mor.messaging.worker import find_candidates, handle_delivery, run_one
-from tests.helpers import ENV, KEYS, TEST_URL, crash, local_consumer
+from mor.messaging.worker import handle_delivery
+from tests.helpers import ENV, TEST_URL, crash, local_consumer, run_all_but
 
 
 # --- after every action -------------------------------------------------------
@@ -874,14 +873,7 @@ async def check_settlement_drained(conn: Connection) -> None:
 async def catch_up(
     worker: Connection, http: httpx2.AsyncClient, now: datetime, rng: random.Random
 ) -> None:
-    for _ in range(100):
-        candidates = await find_candidates(worker, now, 50)
-        if not candidates:
-            return
-        for candidate in candidates:
-            result = await run_one(worker, http, ENV, KEYS, candidate, now, rng)
-            assert not isinstance(result, Failed), result
-    raise AssertionError("the worker never caught up")
+    await run_all_but(worker, http, (), now, rng)
 
 
 class _CrashBeforeCommit(Exception):
@@ -908,6 +900,12 @@ async def psp_faults_off(conn: Connection) -> None:
         DELETE FROM fake_vendor.psp_fake_fault_next f
         USING faults WHERE f.seq = faults.seq
         """
+    )
+
+
+async def psp_faults_waiting(conn: Connection) -> int:
+    return await one_value(
+        conn, "SELECT count(*)::int FROM fake_vendor.psp_fake_fault_next", {}, int
     )
 
 
@@ -969,6 +967,16 @@ async def handled_locally(worker: Connection) -> list[StoredDelivery]:
             """
         )
         return _local_ones(await cur.fetchall())
+
+
+async def handled_of(
+    conn: Connection, among: Container[ConsumerName]
+) -> list[StoredDelivery]:
+    found: list[StoredDelivery] = []
+    for handled in await handled_locally(conn):
+        if ConsumerName(handled.consumer) in among:
+            found.append(handled)
+    return found
 
 
 async def due_locally(conn: Connection, now: datetime) -> list[StoredDelivery]:

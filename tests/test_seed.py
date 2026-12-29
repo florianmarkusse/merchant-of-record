@@ -162,7 +162,7 @@ def test_psp_accounts_are_seeded_once_per_wiring_with_one_default_route(
             storefront_origin="http://{slug}.shops.mor",
             secret_keys=KEYS,
         )
-        try:
+        async with wired.http, wired.control:
             names: set[str] = set()
             for _ in range(2):
                 async with await connect(database_url) as conn, transaction(conn):
@@ -191,9 +191,6 @@ def test_psp_accounts_are_seeded_once_per_wiring_with_one_default_route(
                 f"{SELF_URL}/_fake/psp/{DEFAULT_PSP}/payments?reference=none"
             )
             assert cur_count.json() == {"payments": []}
-        finally:
-            await wired.http.aclose()
-            await wired.control.aclose()
 
     asyncio.run(body())
 
@@ -212,7 +209,7 @@ def test_a_bank_account_per_currency_is_seeded_once_with_every_psp_paying_in(
             storefront_origin="http://{slug}.shops.mor",
             secret_keys=KEYS,
         )
-        try:
+        async with wired.http, wired.control:
             psp_count = 0
             bank_count = 0
             for _ in range(2):
@@ -245,9 +242,6 @@ def test_a_bank_account_per_currency_is_seeded_once_with_every_psp_paying_in(
             assert await count_rows(
                 database_url, "SELECT count(*) FROM bank_cursor"
             ) == len(Currency)
-        finally:
-            await wired.http.aclose()
-            await wired.control.aclose()
 
     asyncio.run(body())
 

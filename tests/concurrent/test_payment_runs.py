@@ -78,6 +78,7 @@ from tests.flow.payment_checks import (
     handled_locally,
     meet_again,
     psp_faults_off,
+    psp_faults_waiting,
 )
 from tests.helpers import TEST_URL, RefusingTransport
 from tests.payments.psp_calls import psp_sends_again
@@ -423,9 +424,7 @@ async def _script_fault(state: _Payments, planned: PlannedFault) -> None:
 
 async def _a_psp_call_fails(state: _Payments) -> None:
     async with await open_ours(state.run) as conn:
-        waiting = await one_value(
-            conn, "SELECT count(*)::int FROM fake_vendor.psp_fake_fault_next", {}, int
-        )
+        waiting = await psp_faults_waiting(conn)
     if waiting < MOST_FAULTS:
         await _script_fault(state, _drawn_fault(state.rng))
 

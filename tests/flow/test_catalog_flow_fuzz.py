@@ -40,7 +40,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Literal
 
-from fuzz_check import replay, rounds
+from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -52,7 +52,6 @@ from hypothesis.stateful import (
 from messaging_kit.outcome import Failed, Ran
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
-from postgresql_test_kit.digest import table_digests_async
 
 from mor.catalog.classifying import ChangedSince, Classified
 from mor.db.connect import Connection, connect
@@ -75,7 +74,7 @@ from mor.ids import (
 )
 from mor.messaging.delivery import Candidate
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import drain_once, find_candidates, run_one
+from mor.messaging.worker import drain_once
 from mor.orders.confirmations import TIME_TO_CONFIRM
 from mor.payments.attempts import TIME_TO_PAY
 from mor.shops.comparing import RunStarted, ask_for_run, next_night
@@ -203,7 +202,12 @@ from tests.helpers import (
     KEYS,
     TEST_URL,
     crash_around_a_call,
+    deliver,
+    due_of,
     empty_tables,
+    shop_faults_off,
+    shop_faults_waiting,
+    trace_state,
     wire,
 )
 from tests.run_clock import RUN_START, check_moments
@@ -1160,7 +1164,7 @@ class CatalogFlow(RuleBasedStateMachine):
     def the_platform_sends_what_it_held(self) -> None:
         self.run(release_webhooks(self.world))
 
-    @precondition(lambda self: self.run(self._faults_waiting()) < 2)
+    @precondition(lambda self: self.run(shop_faults_waiting(self.worker)) < 2)
     @rule(
         kind=strategies.sampled_from(
             ("fail_500", "timeout_after_work", "rate_limited", "rate_limited")
@@ -1276,8 +1280,7 @@ class CatalogFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        if replay.tracing():
-            replay.write_table_digests(self.run(table_digests_async(self.worker)))
+        self.run(trace_state(self.worker))
 
     @precondition(lambda self: self.started)
     @invariant()
@@ -1662,10 +1665,7 @@ class CatalogFlow(RuleBasedStateMachine):
         raise AssertionError("the other worker never came to an end")
 
     async def _deliver(self, candidate: Candidate) -> None:
-        result = await run_one(
-            self.worker, self.wired.http, ENV, KEYS, candidate, self.clock[0], self.rng
-        )
-        assert not isinstance(result, Failed), result
+        await deliver(self.worker, self.wired.http, candidate, self.clock[0], self.rng)
 
     async def _catch_up(self) -> None:
         await catch_up(self.worker, self.wired.http, self.clock[0], self.rng)
@@ -1697,30 +1697,13 @@ class CatalogFlow(RuleBasedStateMachine):
         return self.run(self._due_now(among))
 
     async def _due_now(self, among: tuple[ConsumerName, ...]) -> list[Candidate]:
-        due: list[Candidate] = []
-        for candidate in await find_candidates(self.worker, self.clock[0], 50):
-            if candidate.consumer in among:
-                due.append(candidate)
-        return due
-
-    async def _faults_waiting(self) -> int:
-        return await one_value(
-            self.worker, "SELECT count(*) FROM fake_vendor.shop_fake_fault", {}, int
-        )
+        return await due_of(self.worker, self.clock[0], among)
 
     # --- the drain -------------------------------------------------------
 
     async def _faults_off(self) -> None:
         async with transaction(self.worker):
-            await self.worker.execute(
-                """
-                WITH faults AS (
-                  SELECT seq FROM fake_vendor.shop_fake_fault ORDER BY seq FOR UPDATE
-                )
-                DELETE FROM fake_vendor.shop_fake_fault f
-                USING faults WHERE f.seq = faults.seq
-                """
-            )
+            await shop_faults_off(self.worker)
         self.wired.network.refuse_next = 0
 
     async def _drain_and_check(self) -> None:
@@ -1749,8 +1732,7 @@ class CatalogFlow(RuleBasedStateMachine):
         await check_none_left_open(self.worker, self.clock[0])
         self.met |= await check_carts_end(self.worker, self.wired, self.clock, self.rng)
         await check_moments(self.worker, RUN_START, self.clock[0])
-        if replay.tracing():
-            replay.write_table_digests(await table_digests_async(self.worker))
+        await trace_state(self.worker)
 
     async def _settle(self) -> None:
         """Past every retry, of which one may wait an hour."""
@@ -1773,16 +1755,12 @@ def test_what_we_hold_is_what_the_shop_has_through_lost_webhooks_and_crashes(
     hypothesis_profile: Profile,
 ) -> None:
     TALLY.clear()
-    machine_settings = settings(deadline=None)
-
-    def one_round(each: rounds.Round) -> None:
-        replay.run_machine(CatalogFlow, machine_settings, each=each)
-
-    rounds.run(
+    replay.run_rounds(
         "catalog-flow",
+        CatalogFlow,
         MILESTONES,
         TALLY,
-        one_round,
+        settings(deadline=None),
         examples=examples(hypothesis_profile, 30),
         reach_dir=reach.REACH_DIR,
     )

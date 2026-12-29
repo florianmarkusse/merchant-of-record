@@ -129,15 +129,3 @@ async def end_at_the_psp(setup: Setup, tried: Try, outcome: str) -> None:
         json={"outcome": outcome},
     )
     assert told.status_code == 200, told.text
-
-
-async def script_refund_fault(setup: Setup, fault: str) -> None:
-    scripted = await setup.wired.control.post(
-        "http://mor/_fake/psp/faults",
-        json={
-            "account": setup.shop.account.name,
-            "operation": "refund",
-            "fault": fault,
-        },
-    )
-    assert scripted.status_code == 204, scripted.text

@@ -83,12 +83,12 @@ def desk_at(setup: Setup, carrier: Carrier) -> Desk:
     )
 
 
-def _party(country: str) -> dict[str, str | None]:
+def party(country: str, line1: str = "1 Test Street") -> dict[str, str | None]:
     return {
         "name": "Lan Nguyen",
         "email": "lan@example.test",
         "phone": "+6500000000",
-        "line1": "1 Test Street",
+        "line1": line1,
         "line2": None,
         "city": "Singapore",
         "region": None,
@@ -103,8 +103,8 @@ async def book_label(desk: Desk, incoterm: str = "ddp") -> None:
         json={
             "reference": "shp-1",
             "service": "FAKE-EXPRESS",
-            "shipper": _party("VN"),
-            "receiver": _party("SG"),
+            "shipper": party("VN"),
+            "receiver": party("SG"),
             "parcel": {
                 "weight_g": 400,
                 "length_mm": 300,

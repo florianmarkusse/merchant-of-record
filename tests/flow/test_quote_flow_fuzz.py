@@ -33,10 +33,8 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
-from postgresql_test_kit.digest import table_digests_async
 
 from mor.audit import Actor, ActorKind
 from mor.carriers.accounts import create_carrier_account
@@ -73,22 +71,25 @@ from mor.messaging.delivery import (
     Candidate,
 )
 from mor.messaging.routing import Effect, consumer_kind
-from mor.messaging.worker import find_candidates, run_one
+from mor.messaging.worker import find_candidates
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import session_public_id
 from tests.budget import Profile, examples
+from tests.flow.payment_checks import catch_up, check_no_advisory_lock_is_held
 from tests.flow.run_rng import run_rngs
 from tests.helpers import (
     ENV,
-    KEYS,
     TEST_URL,
     VENDOR_TIMEOUT,
     carrier_faults_off,
+    carrier_faults_waiting,
     crash,
     crash_around_a_call,
+    deliver,
     empty_tables,
+    trace_state,
     wire,
 )
 from tests.quote.fixtures import WAREHOUSE, live_market
@@ -260,10 +261,7 @@ class QuoteFlow(RuleBasedStateMachine):
         candidate = self._draw_candidate(data)
         if candidate is None:
             return
-        result = self.run(
-            run_one(self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng)
-        )
-        assert not isinstance(result, Failed), result
+        self.run(deliver(self.worker, self.http, candidate, self.now, self.rng))
 
     @rule()
     def the_worker_catches_up(self) -> None:
@@ -285,7 +283,7 @@ class QuoteFlow(RuleBasedStateMachine):
             )
         )
 
-    @precondition(lambda self: self.run(self._faults_waiting()) < 2)
+    @precondition(lambda self: self.run(carrier_faults_waiting(self.worker)) < 2)
     @rule(fault=strategies.sampled_from(FAULTS))
     def script_a_fault(self, fault: str) -> None:
         response = self.run(
@@ -341,8 +339,7 @@ class QuoteFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        if replay.tracing():
-            replay.write_table_digests(self.run(table_digests_async(self.worker)))
+        self.run(trace_state(self.worker))
 
     @invariant()
     def each_state_matches_its_address_and_quote(self) -> None:
@@ -465,17 +462,7 @@ class QuoteFlow(RuleBasedStateMachine):
 
     @invariant()
     def no_advisory_lock_is_left_held(self) -> None:
-        held = self.run(
-            one_value(
-                self.worker,
-                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
-                " AND database = (SELECT oid FROM pg_database"
-                " WHERE datname = current_database())",
-                {},
-                int,
-            )
-        )
-        assert held == 0
+        self.run(check_no_advisory_lock_is_held(self.worker))
 
     # --- helpers ---------------------------------------------------------
 
@@ -548,22 +535,8 @@ class QuoteFlow(RuleBasedStateMachine):
                 sessions.append(session.id)
         return sessions
 
-    async def _faults_waiting(self) -> int:
-        return await one_value(
-            self.worker, "SELECT count(*) FROM fake_vendor.carrier_fault", {}, int
-        )
-
     async def _catch_up(self) -> None:
-        for _ in range(100):
-            candidates = await find_candidates(self.worker, self.now, 50)
-            if not candidates:
-                return
-            for candidate in candidates:
-                result = await run_one(
-                    self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
-                )
-                assert not isinstance(result, Failed), result
-        raise AssertionError("the worker never caught up")
+        await catch_up(self.worker, self.http, self.now, self.rng)
 
     def _draw_candidate(self, data: strategies.DataObject) -> Candidate | None:
         candidates = self.run(find_candidates(self.worker, self.now, 50))
@@ -605,8 +578,7 @@ class QuoteFlow(RuleBasedStateMachine):
         )
         assert alive == 0, "a session outlived its life"
         await check_moments(self.worker, T0, self.now)
-        if replay.tracing():
-            replay.write_table_digests(await table_digests_async(self.worker))
+        await trace_state(self.worker)
 
 
 def test_quotes_survive_faults_crashes_double_submits_and_deadlines(

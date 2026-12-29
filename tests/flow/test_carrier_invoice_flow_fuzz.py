@@ -28,7 +28,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
 
-from fuzz_check import replay, rounds
+from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -37,20 +37,17 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
-from postgresql_test_kit.digest import table_digests_async
 
 from mor.audit import Actor
 from mor.carrier_invoices.records import VarianceBearer
 from mor.db.connect import Connection, connect
 from mor.dev_vendors.carrier_invoices import InvoiceFault
 from mor.ids import CarrierAccountId
-from mor.messaging.delivery import Candidate
 from mor.messaging.guard import DuplicateGuard
-from mor.messaging.routing import ConsumerName, Local, consumer_kind
-from mor.messaging.worker import find_candidates, run_one
+from mor.messaging.routing import ConsumerName
+from mor.messaging.worker import find_candidates
 from mor.money.amount import Money
 from mor.payments.flow import Paying, pay
 from mor.psp.port import CaptureMode, StatusMode
@@ -94,16 +91,15 @@ from tests.flow.carrier_invoice_checks import (
     invoices_reached,
 )
 from tests.flow.payment_checks import (
-    StoredDelivery,
     catch_up,
     check_drained,
     check_every_action,
     crash_in_a_local_step,
-    handled_locally,
+    handled_of,
     meet_again,
 )
 from tests.flow.run_rng import run_rngs
-from tests.helpers import ENV, KEYS, TEST_URL, empty_tables, wire
+from tests.helpers import TEST_URL, deliver, due_of, empty_tables, trace_state, wire
 from tests.payments.support import ACTOR, Wiring, make_shop, quoted_session
 from tests.run_clock import RUN_START, check_moments
 
@@ -309,27 +305,28 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
         if not found:
             return
         candidate = data.draw(strategies.sampled_from(found))
-        result = self.run(
-            run_one(self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng)
-        )
-        assert not isinstance(result, Failed), result
+        self.run(deliver(self.worker, self.http, candidate, self.now, self.rng))
 
     @rule()
     def the_worker_catches_up(self) -> None:
         self.run(self._catch_up())
 
-    @precondition(lambda self: self.run(self._steps_due()) != [])
+    @precondition(lambda self: self.run(due_of(self.worker, self.now, STEPS)) != [])
     @rule(data=strategies.data())
     def crash_inside_a_local_step(self, data: strategies.DataObject) -> None:
-        candidate = data.draw(strategies.sampled_from(self.run(self._steps_due())))
+        candidate = data.draw(
+            strategies.sampled_from(self.run(due_of(self.worker, self.now, STEPS)))
+        )
         self.met.add(f"crash in {candidate.consumer.value}")
         self.run(crash_in_a_local_step(candidate, self.now, self.rng))
 
-    @precondition(lambda self: self.run(self._steps_handled()) != [])
+    @precondition(lambda self: self.run(handled_of(self.worker, STEPS)) != [])
     @rule(data=strategies.data())
     def a_consumer_meets_its_fact_again(self, data: strategies.DataObject) -> None:
         """See payment_checks.meet_again."""
-        chosen = data.draw(strategies.sampled_from(self.run(self._steps_handled())))
+        chosen = data.draw(
+            strategies.sampled_from(self.run(handled_of(self.worker, STEPS)))
+        )
         self.met.add(f"met again: {chosen.consumer}")
         self.run(meet_again(chosen, self.now, self.rng))
 
@@ -456,8 +453,7 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        if replay.tracing():
-            replay.write_table_digests(self.run(table_digests_async(self.worker)))
+        self.run(trace_state(self.worker))
 
     @invariant()
     def the_ledger_says_what_the_rows_do(self) -> None:
@@ -491,21 +487,6 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
         if await upload_bills(self.control, self.account_id, bills) != "stored":
             self.met.add("a file uploaded twice")
         self.uploaded.extend(bills)
-
-    async def _steps_due(self) -> list[Candidate]:
-        found: list[Candidate] = []
-        for candidate in await find_candidates(self.worker, self.now, 50):
-            if candidate.consumer in STEPS:
-                assert isinstance(consumer_kind(candidate.consumer), Local)
-                found.append(candidate)
-        return found
-
-    async def _steps_handled(self) -> list[StoredDelivery]:
-        found: list[StoredDelivery] = []
-        for delivery in await handled_locally(self.worker):
-            if ConsumerName(delivery.consumer) in STEPS:
-                found.append(delivery)
-        return found
 
     async def _charges(self) -> list[Case]:
         """The differences a merchant bears, or can be made to at once."""
@@ -553,8 +534,7 @@ class CarrierInvoiceFlow(RuleBasedStateMachine):
         )
         assert suspense == 0
         await check_moments(self.worker, T0, self.now)
-        if replay.tracing():
-            replay.write_table_digests(await table_digests_async(self.worker))
+        await trace_state(self.worker)
 
 
 def test_every_bill_is_booked_once_and_each_difference_borne_by_one(
@@ -562,16 +542,12 @@ def test_every_bill_is_booked_once_and_each_difference_borne_by_one(
     hypothesis_profile: Profile,
 ) -> None:
     TALLY.clear()
-    machine_settings = settings(deadline=None)
-
-    def one_round(each: rounds.Round) -> None:
-        replay.run_machine(CarrierInvoiceFlow, machine_settings, each=each)
-
-    rounds.run(
+    replay.run_rounds(
         "carrier-invoice-flow",
+        CarrierInvoiceFlow,
         MILESTONES,
         TALLY,
-        one_round,
+        settings(deadline=None),
         examples=examples(hypothesis_profile, 30),
         reach_dir=reach.REACH_DIR,
     )

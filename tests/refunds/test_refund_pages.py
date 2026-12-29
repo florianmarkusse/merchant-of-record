@@ -15,6 +15,7 @@ from mor.messaging.guard import DuplicateGuard
 from mor.public_ids import order_public_id, refund_public_id
 from mor.refunds.records import RefundReason, RefundState
 from tests.helpers import count_rows
+from tests.payments.psp_calls import script
 from tests.payments.support import (
     FAT_SALE_KEYED,
     Setup,
@@ -33,7 +34,6 @@ from tests.refunds.support import (
     made_refund,
     paid_order,
     refunds_at_the_psp,
-    script_refund_fault,
     tries_seen,
 )
 
@@ -289,7 +289,7 @@ def test_staff_see_what_waits_first_and_try_a_lost_refund_again_once(
         order_id = await paid_order(setup)
         paid = await made_refund(setup, order_id, 1)
         await drain(setup)
-        await script_refund_fault(setup, "fail_500")
+        await script(setup, "refund", "fail_500")
         lost = await made_refund(setup, order_id, 1, RefundReason.LOST)
         await drain(setup)
         listing = words((await api.get(STAFF)).text)
@@ -319,7 +319,7 @@ def test_staff_see_what_waits_first_and_try_a_lost_refund_again_once(
         twice = await api.post(send, data={"seen": "1"}, headers=SAME_SITE)
         assert "it+is+requested" in twice.headers["location"]
         # The second try is lost as well: the form of the first asks for no third.
-        await script_refund_fault(setup, "fail_500")
+        await script(setup, "refund", "fail_500")
         await drain(setup)
         stale = await api.post(send, data={"seen": "1"}, headers=SAME_SITE)
         assert "try+2+was+made+since" in stale.headers["location"]

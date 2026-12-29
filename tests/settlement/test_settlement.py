@@ -12,7 +12,7 @@ from datetime import timedelta
 from fractions import Fraction
 
 import pytest
-from messaging_kit.outcome import Failed, Stale
+from messaging_kit.outcome import Stale
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
 from psycopg.rows import class_row
@@ -37,25 +37,25 @@ from mor.messaging.consumers import run_local
 from mor.messaging.facts import SettlementLineReceivedV1, SettlementPayoutReportedV1
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import find_candidates, run_one
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payments.inbound import store_inbox
 from mor.psp.port import CaptureMode, InboundMode, SettlementMode, StatusMode
 from mor.settlement.fetch import start_settlement_reading
 from mor.vendor_inbox import Stored, UndecodableKind
-from tests.helpers import ENV, KEYS, count_rows
+from tests.bank.support import pay_again
+from tests.flow.payment_checks import catch_up
+from tests.helpers import ENV, count_rows, deliver, due_of, run_all_but, run_only
+from tests.payments.psp_calls import script
 from tests.payments.support import (
     ACTOR,
     NOW,
-    SGD_PRICE,
     Setup,
     Wiring,
     approve_at_the_psp,
     attempts_of,
     drain,
     pay_on_page,
-    quoted_session,
     release,
     session_state,
     with_setup,
@@ -76,20 +76,6 @@ def _wiring(mode: SettlementMode, status: StatusMode = StatusMode.PUSH_FAT) -> W
         guard=DuplicateGuard.VENDOR_CONSTRAINT,
         settlement_mode=mode,
     )
-
-
-async def _pay(setup: Setup) -> Setup:
-    """Another session of the same shop, paid by card and drained."""
-    quoted = await quoted_session(
-        setup.url, setup.shop.merchant_id, SGD_PRICE, setup.rng, setup.clock[0]
-    )
-    other = dataclasses.replace(
-        setup, session_id=quoted.session_id, option=quoted.option
-    )
-    await approve_at_the_psp(other)
-    await drain(other)
-    assert await session_state(other) == "completed"
-    return other
 
 
 async def _start_reading(setup: Setup) -> None:
@@ -223,8 +209,8 @@ def test_a_cut_settles_every_payment_once_and_clears_psp_clearing(
         await approve_at_the_psp(setup)
         await drain(setup)
         # Three payments: an API batch then needs two pages of two lines.
-        await _pay(setup)
-        await _pay(setup)
+        await pay_again(setup)
+        await pay_again(setup)
         await _start_reading(setup)
         await drain(setup)
         assert (
@@ -275,7 +261,7 @@ def test_each_fault_in_a_batch_is_one_exception_and_the_rest_is_booked(
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain(setup)
-        await _pay(setup)
+        await pay_again(setup)
         await _start_reading(setup)
         await _cut(setup, fault)
         await _read_settlement(setup)
@@ -335,7 +321,7 @@ def test_a_balance_transfer_holds_part_of_one_payout_for_the_next(
         # Held back at the PSP: still in psp_clearing.
         assert await _balance(setup, PspClearing) == HELD_BACK_MINOR
 
-        await _pay(setup)
+        await pay_again(setup)
         await _cut(setup)
         await _read_settlement(setup)
 
@@ -367,18 +353,7 @@ def test_a_payout_whose_lines_are_not_listed_yet_waits_open(
         setup.clock[0] += setup.shop.account.settlement_interval
         await _cut(setup)
         async with await connect(setup.url) as worker:
-            for _ in range(10):
-                for candidate in await find_candidates(worker, setup.clock[0], 50):
-                    result = await run_one(
-                        worker,
-                        setup.wired.http,
-                        ENV,
-                        KEYS,
-                        candidate,
-                        setup.clock[0],
-                        setup.rng,
-                    )
-                    assert not isinstance(result, Failed), result
+            await catch_up(worker, setup.wired.http, setup.clock[0], setup.rng)
         assert await _line_states(setup) == []
         assert await _reconciliations(setup) == ["open"]
         captured = (await attempts_of(setup))[0].amount.amount_minor
@@ -428,23 +403,12 @@ def test_settlement_ahead_of_our_books_waits_for_the_order(database_url: str) ->
         await _cut(setup)
         setup.clock[0] += setup.shop.account.settlement_interval
         async with await connect(setup.url) as worker:
-            for _ in range(20):
-                for candidate in await find_candidates(worker, setup.clock[0], 50):
-                    if candidate.consumer in (
-                        ConsumerName.PSP_SETTLEMENT_FETCH,
-                        ConsumerName.PSP_INBOX_DECODE,
-                        ConsumerName.SETTLEMENT_LINE_BOOK,
-                    ):
-                        result = await run_one(
-                            worker,
-                            setup.wired.http,
-                            ENV,
-                            KEYS,
-                            candidate,
-                            setup.clock[0],
-                            setup.rng,
-                        )
-                        assert not isinstance(result, Failed), result
+            among = (
+                ConsumerName.PSP_SETTLEMENT_FETCH,
+                ConsumerName.PSP_INBOX_DECODE,
+                ConsumerName.SETTLEMENT_LINE_BOOK,
+            )
+            await run_only(worker, setup.wired.http, among, setup.clock[0], setup.rng)
         assert await _line_states(setup) == ["waiting"]
 
         # The line asked for the payment's news: the order follows, and
@@ -477,50 +441,20 @@ def test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first(
         await _cut(setup, "settled_again")
         setup.clock[0] += setup.shop.account.settlement_interval
         async with await connect(setup.url) as worker:
-            for _ in range(20):
-                for candidate in await find_candidates(worker, setup.clock[0], 50):
-                    if candidate.consumer == ConsumerName.PSP_SETTLEMENT_FETCH:
-                        result = await run_one(
-                            worker,
-                            setup.wired.http,
-                            ENV,
-                            KEYS,
-                            candidate,
-                            setup.clock[0],
-                            setup.rng,
-                        )
-                        assert not isinstance(result, Failed), result
-            decodes = [
-                candidate
-                for candidate in await find_candidates(worker, setup.clock[0], 50)
-                if candidate.consumer == ConsumerName.PSP_INBOX_DECODE
-            ]
+            http, now = setup.wired.http, setup.clock[0]
+            fetching = (ConsumerName.PSP_SETTLEMENT_FETCH,)
+            await run_only(worker, http, fetching, now, setup.rng)
+            decodes = await due_of(worker, now, (ConsumerName.PSP_INBOX_DECODE,))
             assert len(decodes) == 2
             if later_stored_first:
                 decodes.reverse()
             for decode in decodes:
-                result = await run_one(
-                    worker,
-                    setup.wired.http,
-                    ENV,
-                    KEYS,
-                    decode,
-                    setup.clock[0],
-                    setup.rng,
-                )
-                assert not isinstance(result, Failed), result
+                await deliver(worker, http, decode, now, setup.rng)
             assert await _line_states(setup) == ["received", "received"]
             # The later line's own delivery first.
-            bookings = [
-                candidate
-                for candidate in await find_candidates(worker, setup.clock[0], 50)
-                if candidate.consumer == ConsumerName.SETTLEMENT_LINE_BOOK
-            ]
+            bookings = await due_of(worker, now, (ConsumerName.SETTLEMENT_LINE_BOOK,))
             later = bookings[0] if later_stored_first else bookings[-1]
-            result = await run_one(
-                worker, setup.wired.http, ENV, KEYS, later, setup.clock[0], setup.rng
-            )
-            assert not isinstance(result, Failed), result
+            await deliver(worker, http, later, now, setup.rng)
         await drain(setup)
 
         assert await _line_states(setup) == ["booked", "exception"]
@@ -541,56 +475,26 @@ def test_a_payout_and_its_pages_add_up_in_whatever_order_they_are_decoded(
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain(setup)
-        await _pay(setup)
-        await _pay(setup)
+        await pay_again(setup)
+        await pay_again(setup)
         await _start_reading(setup)
         await _cut(setup)
         setup.clock[0] += setup.shop.account.settlement_interval
-        now = setup.clock[0]
-        decoding = ConsumerName.PSP_INBOX_DECODE
+        http, now = setup.wired.http, setup.clock[0]
+        decoding = (ConsumerName.PSP_INBOX_DECODE,)
         async with await connect(setup.url) as worker:
             # The payout and both pages of its lines fetched, none decoded.
-            for _ in range(10):
-                for candidate in await find_candidates(worker, now, 50):
-                    if candidate.consumer == ConsumerName.PSP_SETTLEMENT_FETCH:
-                        result = await run_one(
-                            worker,
-                            setup.wired.http,
-                            ENV,
-                            KEYS,
-                            candidate,
-                            now,
-                            setup.rng,
-                        )
-                        assert not isinstance(result, Failed), result
-            decodes = [
-                candidate
-                for candidate in await find_candidates(worker, now, 50)
-                if candidate.consumer == decoding
-            ]
+            fetching = (ConsumerName.PSP_SETTLEMENT_FETCH,)
+            await run_only(worker, http, fetching, now, setup.rng)
+            decodes = await due_of(worker, now, decoding)
             assert len(decodes) == 3  # the payout, then two pages
             if newest_first:
                 decodes.reverse()
             # Each decoded alone, and everything it leads to run before the
             # next: the payout booked and reconciled with what is there.
             for decode in decodes:
-                result = await run_one(
-                    worker, setup.wired.http, ENV, KEYS, decode, now, setup.rng
-                )
-                assert not isinstance(result, Failed), result
-                for _ in range(5):
-                    for candidate in await find_candidates(worker, now, 50):
-                        if candidate.consumer != decoding:
-                            result = await run_one(
-                                worker,
-                                setup.wired.http,
-                                ENV,
-                                KEYS,
-                                candidate,
-                                now,
-                                setup.rng,
-                            )
-                            assert not isinstance(result, Failed), result
+                await deliver(worker, http, decode, now, setup.rng)
+                await run_all_but(worker, http, decoding, now, setup.rng)
         await drain(setup)
 
         assert await _exceptions(setup) == []
@@ -727,15 +631,7 @@ def test_a_failing_read_is_tried_again_and_reads_once(database_url: str) -> None
         await drain(setup)
         await _cut(setup)
         for fault in ("fail_500", "timeout_after_work"):
-            response = await setup.wired.control.post(
-                "http://mor/_fake/psp/faults",
-                json={
-                    "account": setup.shop.account.name,
-                    "operation": "settlements",
-                    "fault": fault,
-                },
-            )
-            assert response.status_code == 204
+            await script(setup, "settlements", fault)
         await _read_settlement(setup)
         setup.clock[0] += timedelta(minutes=30)
         await drain(setup)

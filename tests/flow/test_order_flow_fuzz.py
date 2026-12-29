@@ -24,7 +24,7 @@ from collections import Counter
 from collections.abc import Coroutine
 from datetime import timedelta
 
-from fuzz_check import replay, rounds
+from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -33,10 +33,8 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
-from postgresql_test_kit.digest import table_digests_async
 
 from mor.checkout.records import SESSION_LIFETIME
 from mor.db.connect import Connection, connect
@@ -46,7 +44,7 @@ from mor.messaging.delivery import (
 )
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName, Effect, Local, consumer_kind
-from mor.messaging.worker import find_candidates, run_one
+from mor.messaging.worker import find_candidates
 from mor.payments.flow import Paying, pay
 from mor.psp.port import CaptureMode, StatusMode
 from tests.budget import Profile, examples
@@ -61,7 +59,14 @@ from tests.flow.payment_checks import (
     meet_again,
 )
 from tests.flow.run_rng import run_rngs
-from tests.helpers import ENV, KEYS, TEST_URL, crash_around_a_call, empty_tables, wire
+from tests.helpers import (
+    TEST_URL,
+    crash_around_a_call,
+    deliver,
+    empty_tables,
+    trace_state,
+    wire,
+)
 from tests.payments.psp_calls import psp_sends_again
 from tests.payments.support import (
     ACTOR,
@@ -196,10 +201,7 @@ class OrderFlow(RuleBasedStateMachine):
         candidate = self._draw(data, None)
         if candidate is None:
             return
-        result = self.run(
-            run_one(self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng)
-        )
-        assert not isinstance(result, Failed), result
+        self.run(deliver(self.worker, self.http, candidate, self.now, self.rng))
 
     @rule()
     def the_worker_catches_up(self) -> None:
@@ -277,8 +279,7 @@ class OrderFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        if replay.tracing():
-            replay.write_table_digests(self.run(table_digests_async(self.worker)))
+        self.run(trace_state(self.worker))
 
     @invariant()
     def the_payment_rules_hold(self) -> None:
@@ -321,8 +322,7 @@ class OrderFlow(RuleBasedStateMachine):
         await check_drained(self.worker)
         await check_each_approval_ended(self.worker, len(self.sessions), self.guard)
         await check_moments(self.worker, T0, self.now)
-        if replay.tracing():
-            replay.write_table_digests(await table_digests_async(self.worker))
+        await trace_state(self.worker)
 
 
 def test_what_follows_an_approval_survives_crashes_and_redeliveries(
@@ -330,16 +330,12 @@ def test_what_follows_an_approval_survives_crashes_and_redeliveries(
     hypothesis_profile: Profile,
 ) -> None:
     TALLY.clear()
-    machine_settings = settings(deadline=None)
-
-    def one_round(each: rounds.Round) -> None:
-        replay.run_machine(OrderFlow, machine_settings, each=each)
-
-    rounds.run(
+    replay.run_rounds(
         "order-flow",
+        OrderFlow,
         MILESTONES,
         TALLY,
-        one_round,
+        settings(deadline=None),
         examples=examples(hypothesis_profile, 30),
         reach_dir=reach.REACH_DIR,
     )

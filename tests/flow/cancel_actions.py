@@ -7,7 +7,6 @@ from datetime import datetime
 from typing import Literal
 
 import httpx2
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all
 
@@ -18,7 +17,7 @@ from mor.ids import ActorId, OrderId, ShipmentId, TrackingNumber
 from mor.messaging.delivery import Candidate
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import find_candidates, run_one
+from mor.messaging.worker import find_candidates
 from mor.orders.store import lock_order
 from mor.refunds.records import OrderRefundReason, RefundReason
 from mor.refunds.requests import RefundUnits, request_refund
@@ -32,8 +31,8 @@ from mor.shipments.cancelling import (
 from mor.shipments.records import BookingState, Cancellation, TrackingStatus
 from mor.shipments.store import read_shipment
 from tests.flow.payment_checks import catch_up, crash_in_a_local_step
-from tests.helpers import KEYS
-from tests.payments.support import ACTOR, ENV
+from tests.helpers import deliver
+from tests.payments.support import ACTOR
 
 
 ASKERS = (
@@ -171,8 +170,7 @@ async def follow(
                 await crash_in_a_local_step(candidate, now, rng)
             return refunds != []
         for candidate in due:
-            result = await run_one(worker, http, ENV, KEYS, candidate, now, rng)
-            assert not isinstance(result, Failed), result
+            await deliver(worker, http, candidate, now, rng)
     raise AssertionError("the worker never caught up")
 
 

@@ -9,14 +9,13 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 import httpx2
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, has_row, one_value
 
+import tests.helpers
 from mor.db.connect import Connection
 from mor.ids import PspPaymentId, PspRefundId, RefundId
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import find_candidates, run_one
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.payments.flow import Paying, pay
@@ -28,7 +27,7 @@ from mor.refunds.requests import (
     try_again,
 )
 from tests.flow.payment_checks import catch_up, psp_faults_off
-from tests.helpers import ENV, KEYS, TEST_URL, RefusingTransport
+from tests.helpers import TEST_URL, RefusingTransport, run_all_but
 from tests.payments.support import ACTOR, SGD_PRICE, Shop, quoted_session, want_again
 
 
@@ -100,30 +99,15 @@ async def books_but(
     """All that is due, but those of `withheld`; a polled account's look is due only
     later, so the clock passes it first."""
     world.clock[0] += timedelta(minutes=1)
-    among: list[ConsumerName] = []
-    for consumer in ConsumerName:
-        if consumer not in withheld:
-            among.append(consumer)
-    await run_only(worker, world, among)
+    await run_all_but(worker, world.http, withheld, world.clock[0], world.rng)
 
 
 async def run_only(
     worker: Connection, world: Refunding, among: Container[ConsumerName]
 ) -> None:
     """What is due of `among`, and what it leads to of them."""
-    for _ in range(50):
-        ran = False
-        for candidate in await find_candidates(worker, world.clock[0], 100):
-            if candidate.consumer not in among:
-                continue
-            result = await run_one(
-                worker, world.http, ENV, KEYS, candidate, world.clock[0], world.rng
-            )
-            assert not isinstance(result, Failed), result
-            ran = True
-        if not ran:
-            return
-    raise AssertionError("the books never caught up")
+    now = world.clock[0]
+    await tests.helpers.run_only(worker, world.http, among, now, world.rng)
 
 
 async def _attempt_paid(

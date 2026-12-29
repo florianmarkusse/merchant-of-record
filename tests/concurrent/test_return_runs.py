@@ -84,7 +84,6 @@ from tests.flow.return_actions import (
     closed,
     drain_returns,
     release,
-    run_all_but,
     send_order,
     take_scans_back,
     to_judge,
@@ -111,6 +110,7 @@ from tests.helpers import (
     TEST_URL,
     RefusingTransport,
     carrier_faults_off,
+    run_all_but,
     wire,
 )
 from tests.payments.support import (
@@ -708,7 +708,7 @@ async def _drain_and_check(state: _Returns, seed: int, guard: DuplicateGuard) ->
     clock = state.run.clock
     ids = parallel_run.seeded(seed, "drain")
     wired = wire(TEST_URL, lambda: clock[0], lambda: ids)
-    try:
+    async with wired.http, wired.control:
         async with await connect(TEST_URL) as conn:
             async with transaction(conn):
                 await carrier_faults_off(conn)
@@ -725,9 +725,6 @@ async def _drain_and_check(state: _Returns, seed: int, guard: DuplicateGuard) ->
             await check_polling_ended(conn)
             await check_tracking_drained(conn, state.carrier.id, state.mode)
             await check_moments(conn, RUN_START, clock[0])
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
 
 
 async def _how_it_ended(conn: Connection, state: _Returns) -> set[str]:

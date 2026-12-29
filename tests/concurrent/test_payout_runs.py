@@ -659,7 +659,7 @@ async def _drain_and_check(state: _Payouts, seed: int) -> None:
     )
     setup = replace(state.paying.setup, wired=wired, rng=ids)
     paying = replace(state.paying, setup=setup, world=world)
-    try:
+    async with wired.http, wired.control:
         async with await connect(TEST_URL) as conn:
             await drain_payouts(conn, paying)
             await check_every_action(conn)
@@ -675,9 +675,6 @@ async def _drain_and_check(state: _Payouts, seed: int) -> None:
             await check_payouts_drained(conn)
             await check_one_run_is_scheduled(conn)
             await check_moments(conn, RUN_START, clock[0])
-    finally:
-        await wired.http.aclose()
-        await wired.control.aclose()
 
 
 async def _reached(state: _Payouts) -> set[str]:

@@ -12,7 +12,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from conventions_core.dates import rfc3339_seconds
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all
 
 from mor.audit import Actor, ActorKind
 from mor.carriers import registry
@@ -48,7 +47,7 @@ from mor.messaging.worker import drain_once
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import AccountNotAllowed, ProviderAccountKind
-from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, Wired, count_rows, wire
+from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT, Wired, count_rows, fact_types, wire
 from tests.quote.fixtures import quote_market
 
 
@@ -93,11 +92,8 @@ async def _with_setup(url: str, body: Callable[[Setup], Awaitable[None]]) -> Non
                 NOW,
                 rng,
             )
-        try:
+        async with wired.http, wired.control:
             await body(Setup(url=url, wired=wired, worker=worker, rng=rng))
-        finally:
-            await wired.http.aclose()
-            await wired.control.aclose()
 
 
 async def _ask(setup: Setup, now: datetime = NOW) -> ShippingPriceLookupId:
@@ -124,27 +120,6 @@ async def _latest(setup: Setup) -> FinishedLookup:
 
 async def _carrier_calls(setup: Setup) -> int:
     return await count_rows(setup.url, "SELECT count(*) FROM fake_vendor.carrier_call")
-
-
-@dataclass(frozen=True)
-class _Fact:
-    message_type: str
-
-
-async def _facts(setup: Setup, lookup_id: ShippingPriceLookupId) -> list[str]:
-    async with await connect(setup.url) as conn:
-        facts = await fetch_all(
-            conn,
-            "SELECT message_type::text AS message_type FROM outbox"
-            " WHERE aggregate_id = %(lookup_id)s"
-            " ORDER BY seq",
-            {"lookup_id": lookup_id},
-            _Fact,
-        )
-    types: list[str] = []
-    for fact in facts:
-        types.append(fact.message_type)
-    return types
 
 
 async def _fault(setup: Setup, fault: str) -> None:
@@ -196,7 +171,7 @@ def test_a_price_is_asked_once_while_open_and_stored_with_its_parts(
         assert latest.price.total == Money(605_000, Currency.VND)
         assert latest.usable_until == NOW + VALID_FOR
         assert await _carrier_calls(setup) == 1
-        assert await _facts(setup, first) == [
+        assert await fact_types(setup.url, first) == [
             "shipping_price_needed",
             "shipping_price_found",
         ]
@@ -302,7 +277,7 @@ def test_not_served_or_an_unreadable_answer_is_held_without_a_price(
         latest = await _latest(setup)
         assert latest.state == state and latest.price is None
         assert latest.detail
-        facts = await _facts(setup, lookup_id)
+        facts = await fact_types(setup.url, lookup_id)
         assert facts[-1] == f"shipping_price_{state.value}"
         # Held like a price, so asking again within the period asks nobody.
         assert await _ask(setup) == lookup_id

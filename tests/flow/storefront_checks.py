@@ -5,18 +5,17 @@ import random
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_value
 
 from mor.db.connect import Connection
 from mor.ids import CartId, MerchantId, StorefrontId, StorefrontSlug, VariantId
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import find_candidates, run_one
+from mor.messaging.worker import find_candidates
 from mor.storefront.carts import lock_cart, set_quantity
 from mor.storefront.records import CART_LIFETIME, StorefrontState
 from tests.flow.payment_checks import crash_in_a_local_step
-from tests.helpers import ENV, KEYS, Wired
+from tests.helpers import Wired, deliver
 
 
 # From each state, the ones that may follow.
@@ -175,8 +174,7 @@ async def _end_what_is_due(
     for candidate in await find_candidates(conn, now, 1000):
         if candidate.consumer == ConsumerName.CART_EXPIRE:
             await crash_in_a_local_step(candidate, now, rng)
-            result = await run_one(conn, wired.http, ENV, KEYS, candidate, now, rng)
-            assert not isinstance(result, Failed), result
+            await deliver(conn, wired.http, candidate, now, rng)
 
 
 @dataclass(frozen=True)

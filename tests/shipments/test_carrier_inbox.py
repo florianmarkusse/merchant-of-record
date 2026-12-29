@@ -11,7 +11,6 @@ from datetime import timedelta
 
 import pytest
 from messaging_kit.codec import UndecodableFact
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 from psycopg.rows import class_row
@@ -21,7 +20,6 @@ from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import connect
 from mor.ids import CarrierEventId, CarrierInboxId, TrackingNumber
-from mor.messaging.delivery import Candidate
 from mor.messaging.facts import (
     CarrierEventReceivedV2,
     CarrierInboxStoredV1,
@@ -31,11 +29,10 @@ from mor.messaging.facts import (
 )
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import find_candidates, run_one
 from mor.shipments.inbound import decode_inbox, store_inbox
 from mor.shipments.records import BookingState, TrackingStatus
 from mor.vendor_inbox import Stored, UndecodableKind
-from tests.helpers import ENV, KEYS, count_rows
+from tests.helpers import count_rows, run_only
 from tests.payments.support import (
     FAT_SALE_KEYED,
     Setup,
@@ -270,25 +267,7 @@ def test_an_event_before_the_label_is_ours_is_matched_once_it_is(
 async def _run_only(setup: Setup, consumer: ConsumerName) -> None:
     """The worker, running only `consumer`'s deliveries until none is due."""
     async with await connect(setup.url) as worker:
-        for _ in range(20):
-            due: list[Candidate] = []
-            for candidate in await find_candidates(worker, setup.clock[0], 50):
-                if candidate.consumer == consumer:
-                    due.append(candidate)
-            if not due:
-                return
-            for candidate in due:
-                result = await run_one(
-                    worker,
-                    setup.wired.http,
-                    ENV,
-                    KEYS,
-                    candidate,
-                    setup.clock[0],
-                    setup.rng,
-                )
-                assert not isinstance(result, Failed), result
-    raise AssertionError(f"{consumer} never caught up")
+        await run_only(worker, setup.wired.http, (consumer,), setup.clock[0], setup.rng)
 
 
 def test_an_event_waits_while_extra_labels_are_sorted_out(database_url: str) -> None:

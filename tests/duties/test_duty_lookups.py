@@ -12,7 +12,6 @@ from fractions import Fraction
 import httpx2
 import pytest
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all
 
 import mor.dev_vendors.connection
 from mor.audit import Actor, ActorKind
@@ -36,7 +35,14 @@ from mor.markets.source import parse
 from mor.markets.store import load_market
 from mor.messaging.worker import drain_once
 from mor.provider_accounts import AccountNotAllowed, ProviderAccountKind
-from tests.helpers import ENV, KEYS, RefusingTransport, count_rows, never_answer
+from tests.helpers import (
+    ENV,
+    KEYS,
+    RefusingTransport,
+    count_rows,
+    fact_types,
+    never_answer,
+)
 from tests.markets.fixtures import SG_GST, TH_BORDER, market_texts
 
 
@@ -110,27 +116,6 @@ async def _vendor_calls(setup: Setup) -> int:
     return await count_rows(setup.url, "SELECT count(*) FROM fake_vendor.duty_call")
 
 
-@dataclass(frozen=True)
-class _Fact:
-    message_type: str
-
-
-async def _facts(setup: Setup, lookup_id: DutyLookupId) -> list[str]:
-    async with await connect(setup.url) as conn:
-        facts = await fetch_all(
-            conn,
-            "SELECT message_type::text AS message_type FROM outbox"
-            " WHERE aggregate_id = %(lookup_id)s"
-            " ORDER BY seq",
-            {"lookup_id": lookup_id},
-            _Fact,
-        )
-    types: list[str] = []
-    for fact in facts:
-        types.append(fact.message_type)
-    return types
-
-
 async def _fault(setup: Setup, fault: str) -> None:
     response = await setup.http.post(
         "http://fake/_fake/duty/faults", json={"fault": fault}
@@ -172,7 +157,10 @@ def test_a_combination_is_asked_once_and_its_rates_stored(database_url: str) -> 
             Charge.IMPORT_TAX: Fraction(1, 10),
         }
         assert await _vendor_calls(setup) == 1
-        assert await _facts(setup, first) == ["duty_rate_needed", "duty_rate_found"]
+        assert await fact_types(setup.url, first) == [
+            "duty_rate_needed",
+            "duty_rate_found",
+        ]
 
     asyncio.run(_with_setup(database_url, body))
 
@@ -188,7 +176,7 @@ def test_an_answer_that_differs_from_our_row_is_recorded(database_url: str) -> N
         duty = _answer(lookup, Charge.DUTY)
         assert duty.rate == Fraction(1, 4)
         assert duty.own_rate == Fraction(3, 10) and duty.own_line_no == 2
-        assert await _facts(setup, lookup_id) == [
+        assert await fact_types(setup.url, lookup_id) == [
             "duty_rate_needed",
             "duty_rate_disagreed",
             "duty_rate_found",
@@ -245,7 +233,7 @@ def test_an_unknown_code_or_an_unreadable_answer_ends_the_lookup(
         await drain_once(setup.worker, setup.http, ENV, KEYS, NOW, setup.rng)
         lookup = await _lookup(setup)
         assert lookup.state == state and lookup.answers == ()
-        facts = await _facts(setup, lookup_id)
+        facts = await fact_types(setup.url, lookup_id)
         assert facts[-1] == f"duty_rate_{state.value}"
 
     asyncio.run(_with_setup(database_url, body))

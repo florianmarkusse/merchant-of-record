@@ -44,7 +44,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
 
-from fuzz_check import replay, rounds
+from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -53,10 +53,8 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all, one_row, one_value
-from postgresql_test_kit.digest import table_digests_async
 
 from mor.audit import Actor, ActorKind
 from mor.bank.accounts import create_bank_account, set_payout_destination
@@ -80,7 +78,7 @@ from mor.messaging.delivery import (
 )
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName, Effect, Local, consumer_kind
-from mor.messaging.worker import find_candidates, run_one
+from mor.messaging.worker import find_candidates
 from mor.money.currency import Currency
 from mor.payments.flow import Paying, pay
 from mor.provider_accounts import ProviderAccountKind
@@ -90,7 +88,6 @@ from tests.budget import Profile, examples
 from tests.flow import reach
 from tests.flow.payment_checks import (
     CreditLink,
-    StoredDelivery,
     catch_up,
     check_bank_drained,
     check_bank_matches,
@@ -99,7 +96,9 @@ from tests.flow.payment_checks import (
     check_settlement_drained,
     crash_in_a_local_step,
     handled_locally,
+    handled_of,
     meet_again,
+    psp_faults_waiting,
 )
 from tests.flow.run_rng import run_rngs
 from tests.flow.settlement_checks import (
@@ -110,12 +109,14 @@ from tests.flow.settlement_checks import (
     settlement_reached,
 )
 from tests.helpers import (
-    ENV,
-    KEYS,
     TEST_URL,
     VENDOR_TIMEOUT,
     crash_around_a_call,
+    deliver,
+    due_of,
     empty_tables,
+    run_only,
+    trace_state,
     wire,
 )
 from tests.payments.psp_calls import psp_sends_again
@@ -394,10 +395,7 @@ class SettlementFlow(RuleBasedStateMachine):
         candidate = self._draw(data, None)
         if candidate is None:
             return
-        result = self.run(
-            run_one(self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng)
-        )
-        assert not isinstance(result, Failed), result
+        self.run(deliver(self.worker, self.http, candidate, self.now, self.rng))
 
     @rule()
     def the_worker_catches_up(self) -> None:
@@ -428,23 +426,29 @@ class SettlementFlow(RuleBasedStateMachine):
             )
         )
 
-    @precondition(lambda self: self.run(self._settlement_steps_due()) != [])
+    @precondition(
+        lambda self: self.run(due_of(self.worker, self.now, SETTLEMENT_STEPS)) != []
+    )
     @rule(data=strategies.data())
     def crash_inside_a_settlement_step(self, data: strategies.DataObject) -> None:
         """Only drawn while one is due: booking a line or a payout is a
         short moment among many deliveries."""
         candidate = data.draw(
-            strategies.sampled_from(self.run(self._settlement_steps_due()))
+            strategies.sampled_from(
+                self.run(due_of(self.worker, self.now, SETTLEMENT_STEPS))
+            )
         )
         self.met.add(f"crash in {candidate.consumer.value}")
         self.run(crash_in_a_local_step(candidate, self.now, self.rng))
 
-    @precondition(lambda self: self.run(self._settlement_steps_handled()) != [])
+    @precondition(
+        lambda self: self.run(handled_of(self.worker, SETTLEMENT_STEPS)) != []
+    )
     @rule(data=strategies.data())
     def a_settlement_step_meets_its_fact_again(
         self, data: strategies.DataObject
     ) -> None:
-        handled = self.run(self._settlement_steps_handled())
+        handled = self.run(handled_of(self.worker, SETTLEMENT_STEPS))
         chosen = data.draw(strategies.sampled_from(handled))
         self.met.add(f"met again: {chosen.consumer}")
         self.run(meet_again(chosen, self.now, self.rng))
@@ -499,7 +503,7 @@ class SettlementFlow(RuleBasedStateMachine):
         )
         assert response.status_code == 204, response.text
 
-    @precondition(lambda self: self.run(self._faults_waiting()) < 2)
+    @precondition(lambda self: self.run(psp_faults_waiting(self.worker)) < 2)
     @rule(fault=strategies.sampled_from(READ_FAULTS))
     def a_settlement_read_fails(self, fault: str) -> None:
         response = self.run(
@@ -570,8 +574,7 @@ class SettlementFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        if replay.tracing():
-            replay.write_table_digests(self.run(table_digests_async(self.worker)))
+        self.run(trace_state(self.worker))
 
     @invariant()
     def the_payment_rules_hold(self) -> None:
@@ -625,7 +628,7 @@ class SettlementFlow(RuleBasedStateMachine):
         return len(page.entries) >= entries and len(page.payouts) >= payouts
 
     async def _a_match_is_due_on_the_page(self) -> bool:
-        for candidate in await self._settlement_steps_due():
+        for candidate in await due_of(self.worker, self.now, SETTLEMENT_STEPS):
             if candidate.consumer == ConsumerName.BANK_ENTRY_MATCH:
                 return await self._page_offers(1, 1)
         return False
@@ -687,44 +690,25 @@ class SettlementFlow(RuleBasedStateMachine):
     async def _fetch_only(self, reader: ConsumerName) -> None:
         """Only that reader's looks, until none is due: every document
         stored, none decoded."""
-        for _ in range(50):
-            ran = False
-            for candidate in await find_candidates(self.worker, self.now, 50):
-                if candidate.consumer == reader:
-                    result = await run_one(
-                        self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
-                    )
-                    assert not isinstance(result, Failed), result
-                    ran = True
-            if not ran:
-                return
-        raise AssertionError("the reading never finished")
+        await run_only(self.worker, self.http, (reader,), self.now, self.rng)
 
     async def _run_only(self, consumer: ConsumerName) -> None:
         """That consumer's deliveries due now, once each."""
-        for candidate in await find_candidates(self.worker, self.now, 50):
-            if candidate.consumer == consumer:
-                result = await run_one(
-                    self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
-                )
-                assert not isinstance(result, Failed), result
+        for candidate in await due_of(self.worker, self.now, (consumer,)):
+            await deliver(self.worker, self.http, candidate, self.now, self.rng)
 
     async def _decode_in_order(self, order: random.Random, book: bool) -> None:
         """Each stored document decoded in the drawn order; with `book`, the
         settlement steps it leads to run before the next is decoded, so a
         payout is reconciled against some of its lines."""
         for _ in range(50):
-            decodes: list[Candidate] = []
-            for candidate in await find_candidates(self.worker, self.now, 50):
-                if candidate.consumer == ConsumerName.PSP_INBOX_DECODE:
-                    decodes.append(candidate)
+            decodes = await due_of(
+                self.worker, self.now, (ConsumerName.PSP_INBOX_DECODE,)
+            )
             if not decodes:
                 return
             chosen = order.choice(decodes)
-            result = await run_one(
-                self.worker, self.http, ENV, KEYS, chosen, self.now, self.rng
-            )
-            assert not isinstance(result, Failed), result
+            await deliver(self.worker, self.http, chosen, self.now, self.rng)
             if book:
                 await self._book_settlement()
             self.met |= await self._arrival_orders()
@@ -733,27 +717,10 @@ class SettlementFlow(RuleBasedStateMachine):
     async def _book_settlement(self) -> None:
         """The settlement steps due now, once each: nothing else runs, so a
         line whose payment is not in our books yet waits."""
-        for candidate in await self._settlement_steps_due():
-            result = await run_one(
-                self.worker, self.http, ENV, KEYS, candidate, self.now, self.rng
-            )
-            assert not isinstance(result, Failed), result
+        for candidate in await due_of(self.worker, self.now, SETTLEMENT_STEPS):
+            await deliver(self.worker, self.http, candidate, self.now, self.rng)
         if await lines_waiting(self.worker):
             self.met.add("a line waited for its order")
-
-    async def _settlement_steps_due(self) -> list[Candidate]:
-        found: list[Candidate] = []
-        for candidate in await find_candidates(self.worker, self.now, 50):
-            if candidate.consumer in SETTLEMENT_STEPS:
-                found.append(candidate)
-        return found
-
-    async def _settlement_steps_handled(self) -> list[StoredDelivery]:
-        found: list[StoredDelivery] = []
-        for handled in await handled_locally(self.worker):
-            if ConsumerName(handled.consumer) in SETTLEMENT_STEPS:
-                found.append(handled)
-        return found
 
     async def _cut(self, faults: list[CutFault], bank_faults: list[BankFault]) -> None:
         response = await self.control.post(
@@ -770,14 +737,6 @@ class SettlementFlow(RuleBasedStateMachine):
         return await one_value(
             self.worker,
             "SELECT count(*) FROM fake_vendor.bank_fake_scripted",
-            {},
-            int,
-        )
-
-    async def _faults_waiting(self) -> int:
-        return await one_value(
-            self.worker,
-            "SELECT count(*) FROM fake_vendor.psp_fake_fault_next",
             {},
             int,
         )
@@ -865,8 +824,7 @@ class SettlementFlow(RuleBasedStateMachine):
         if self.guard == DuplicateGuard.VENDOR_CONSTRAINT:
             assert states == {"completed": len(self.sessions)}, states
         await check_moments(self.worker, T0, self.now)
-        if replay.tracing():
-            replay.write_table_digests(await table_digests_async(self.worker))
+        await trace_state(self.worker)
 
 
 def test_settlement_books_each_line_once_through_crashes_and_faults(
@@ -874,16 +832,12 @@ def test_settlement_books_each_line_once_through_crashes_and_faults(
     hypothesis_profile: Profile,
 ) -> None:
     TALLY.clear()
-    machine_settings = settings(deadline=None)
-
-    def one_round(each: rounds.Round) -> None:
-        replay.run_machine(SettlementFlow, machine_settings, each=each)
-
-    rounds.run(
+    replay.run_rounds(
         "settlement-flow",
+        SettlementFlow,
         MILESTONES,
         TALLY,
-        one_round,
+        settings(deadline=None),
         examples=examples(hypothesis_profile, 30),
         reach_dir=reach.REACH_DIR,
     )

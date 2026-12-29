@@ -1,6 +1,7 @@
 import random
+import uuid
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Container
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, LiteralString
@@ -9,8 +10,11 @@ import conventions_core.tasks
 import httpx2
 import postgresql_kit.connection
 import psycopg
+from fuzz_check import replay
+from messaging_kit.outcome import Failed
 from postgresql_kit.connection import Connect, transaction
-from postgresql_kit.rows import has_row, one_value
+from postgresql_kit.rows import fetch_all, has_row, one_value
+from postgresql_test_kit.digest import table_digests_async
 from postgresql_test_kit.reset import reset_async
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -24,15 +28,14 @@ from mor.messaging.delivery import (
     Candidate,
 )
 from mor.messaging.routing import (
+    ConsumerName,
     Effect,
     EffectConsumer,
     Local,
     LocalConsumer,
     consumer_kind,
 )
-from mor.messaging.worker import (
-    run_one,
-)
+from mor.messaging.worker import find_candidates, run_one
 from mor.sealed import parse_secret_keys
 
 
@@ -77,6 +80,25 @@ async def count_rows(url: str, sql: LiteralString) -> int:
         return await one_value(conn, sql, {}, int)
 
 
+@dataclass(frozen=True)
+class _Fact:
+    message_type: str
+
+
+async def fact_types(url: str, aggregate_id: uuid.UUID) -> list[str]:
+    """The facts sent about it, oldest first."""
+    async with await connect(url) as conn:
+        facts = await fetch_all(
+            conn,
+            "SELECT message_type::text AS message_type FROM outbox"
+            " WHERE aggregate_id = %(aggregate_id)s"
+            " ORDER BY seq",
+            {"aggregate_id": aggregate_id},
+            _Fact,
+        )
+    return [fact.message_type for fact in facts]
+
+
 async def carrier_faults_off(conn: Connection) -> None:
     """Every fault scripted at the fake carrier and not yet met goes, locked
     first in their order (the row-order check, `tests/row_order/`)."""
@@ -88,6 +110,38 @@ async def carrier_faults_off(conn: Connection) -> None:
         DELETE FROM fake_vendor.carrier_fault f USING faults WHERE f.seq = faults.seq
         """
     )
+
+
+async def carrier_faults_waiting(conn: Connection) -> int:
+    """How many scripted at the fake carrier are not yet met."""
+    return await one_value(
+        conn, "SELECT count(*)::int FROM fake_vendor.carrier_fault", {}, int
+    )
+
+
+async def shop_faults_off(conn: Connection) -> None:
+    """The same at the fake shop platform."""
+    await conn.execute(
+        """
+        WITH faults AS (
+          SELECT seq FROM fake_vendor.shop_fake_fault ORDER BY seq FOR UPDATE
+        )
+        DELETE FROM fake_vendor.shop_fake_fault f USING faults WHERE f.seq = faults.seq
+        """
+    )
+
+
+async def shop_faults_waiting(conn: Connection) -> int:
+    return await one_value(
+        conn, "SELECT count(*)::int FROM fake_vendor.shop_fake_fault", {}, int
+    )
+
+
+async def trace_state(conn: Connection) -> None:
+    """What the database holds now, for the replay check
+    (docs/design-replay.md); nothing when no trace is written."""
+    if replay.tracing():
+        replay.write_table_digests(await table_digests_async(conn))
 
 
 ENV = Environment.TEST
@@ -257,6 +311,58 @@ def wire(
         network=network,
         control=httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app)),
     )
+
+
+async def deliver(
+    worker: Connection,
+    http: httpx2.AsyncClient,
+    candidate: Candidate,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """The worker runs one delivery, or finds it done or busy. One that fails is a
+    bug of ours."""
+    result = await run_one(worker, http, ENV, KEYS, candidate, now, rng)
+    assert not isinstance(result, Failed), result
+
+
+async def due_of(
+    conn: Connection, now: datetime, among: Container[ConsumerName]
+) -> list[Candidate]:
+    due: list[Candidate] = []
+    for candidate in await find_candidates(conn, now, 100):
+        if candidate.consumer in among:
+            due.append(candidate)
+    return due
+
+
+async def run_only(
+    worker: Connection,
+    http: httpx2.AsyncClient,
+    among: Container[ConsumerName],
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """What is due of `among`, and what it leads to of them."""
+    for _ in range(100):
+        due = await due_of(worker, now, among)
+        if not due:
+            return
+        for candidate in due:
+            await deliver(worker, http, candidate, now, rng)
+    raise AssertionError("the worker never caught up")
+
+
+async def run_all_but(
+    worker: Connection,
+    http: httpx2.AsyncClient,
+    withheld: Container[ConsumerName],
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """All that is due and what it leads to, but `withheld`."""
+    among = [consumer for consumer in ConsumerName if consumer not in withheld]
+    await run_only(worker, http, among, now, rng)
 
 
 async def crash(conn: psycopg.AsyncConnection[tuple[object, ...]]) -> None:

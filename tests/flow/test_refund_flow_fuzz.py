@@ -28,7 +28,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
 
-from fuzz_check import replay, rounds
+from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -37,17 +37,15 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
-from postgresql_kit.rows import fetch_all, has_row, one_value
-from postgresql_test_kit.digest import table_digests_async
+from postgresql_kit.rows import fetch_all, has_row
 
 from mor.db.connect import Connection, connect
 from mor.ids import OrderId, RefundId
 from mor.messaging.delivery import Candidate
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import find_candidates, run_one
+from mor.messaging.worker import find_candidates
 from mor.money.amount import Money
 from mor.orders.store import lock_order
 from mor.psp.port import CaptureMode, SettlementMode, StatusMode
@@ -66,14 +64,14 @@ from mor.settlement.fetch import start_settlement_reading
 from tests.budget import Profile, examples
 from tests.flow import reach
 from tests.flow.payment_checks import (
-    StoredDelivery,
     catch_up,
     check_drained,
     check_every_action,
     check_settlement_drained,
     crash_in_a_local_step,
-    handled_locally,
+    handled_of,
     meet_again,
+    psp_faults_waiting,
 )
 from tests.flow.refund_actions import (
     KINDS,
@@ -108,7 +106,15 @@ from tests.flow.refund_checks import (
 )
 from tests.flow.run_rng import run_rngs
 from tests.flow.settlement_checks import lines_waiting
-from tests.helpers import ENV, KEYS, TEST_URL, crash_around_a_call, empty_tables, wire
+from tests.helpers import (
+    TEST_URL,
+    crash_around_a_call,
+    deliver,
+    due_of,
+    empty_tables,
+    trace_state,
+    wire,
+)
 from tests.payments.support import ACTOR, Wiring, make_shop
 from tests.run_clock import RUN_START, check_moments
 
@@ -516,12 +522,12 @@ class RefundFlow(RuleBasedStateMachine):
         if self.run(dashboard_refund(self.worker, self.world, amount)):
             self.met.add("a refund made on the dashboard")
 
-    @precondition(lambda self: self.run(self._faults_waiting()) < 2)
+    @precondition(lambda self: self.run(psp_faults_waiting(self.worker)) < 2)
     @rule(fault=strategies.sampled_from(REFUND_FAULTS))
     def the_next_refund_call_goes_wrong(self, fault: str) -> None:
         self.run(script_fault(self.world, "refund", fault))
 
-    @precondition(lambda self: self.run(self._faults_waiting()) < 2)
+    @precondition(lambda self: self.run(psp_faults_waiting(self.worker)) < 2)
     @rule(fault=strategies.sampled_from(LOOKUP_FAULTS))
     def the_next_look_goes_wrong(self, fault: str) -> None:
         self.run(script_fault(self.world, "get", fault))
@@ -608,10 +614,16 @@ class RefundFlow(RuleBasedStateMachine):
         self.met.add(f"crash in {candidate.consumer.value}")
         self.run(crash_in_a_local_step(candidate, self.clock[0], self.rng))
 
-    @precondition(lambda self: self.run(self._handled()) != [])
+    @precondition(
+        lambda self: self.run(handled_of(self.worker, REFUND_LOCAL_STEPS)) != []
+    )
     @rule(data=strategies.data())
     def a_refund_step_meets_its_fact_again(self, data: strategies.DataObject) -> None:
-        chosen = data.draw(strategies.sampled_from(self.run(self._handled())))
+        chosen = data.draw(
+            strategies.sampled_from(
+                self.run(handled_of(self.worker, REFUND_LOCAL_STEPS))
+            )
+        )
         self.met.add(f"met again: {chosen.consumer}")
         self.run(meet_again(chosen, self.clock[0], self.rng))
 
@@ -631,8 +643,7 @@ class RefundFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        if replay.tracing():
-            replay.write_table_digests(self.run(table_digests_async(self.worker)))
+        self.run(trace_state(self.worker))
 
     @precondition(lambda self: self.started)
     @invariant()
@@ -669,32 +680,12 @@ class RefundFlow(RuleBasedStateMachine):
     # --- helpers ---------------------------------------------------------
 
     def _run(self, candidate: Candidate) -> None:
-        result = self.run(
-            run_one(
-                self.worker,
-                self.wired.http,
-                ENV,
-                KEYS,
-                candidate,
-                self.clock[0],
-                self.rng,
-            )
+        self.run(
+            deliver(self.worker, self.wired.http, candidate, self.clock[0], self.rng)
         )
-        assert not isinstance(result, Failed), result
 
     def _due(self, among: tuple[ConsumerName, ...]) -> list[Candidate]:
-        due: list[Candidate] = []
-        for candidate in self.run(find_candidates(self.worker, self.clock[0], 50)):
-            if candidate.consumer in among:
-                due.append(candidate)
-        return due
-
-    async def _handled(self) -> list[StoredDelivery]:
-        found: list[StoredDelivery] = []
-        for handled in await handled_locally(self.worker):
-            if ConsumerName(handled.consumer) in REFUND_LOCAL_STEPS:
-                found.append(handled)
-        return found
+        return self.run(due_of(self.worker, self.clock[0], among))
 
     async def _a_try_is_held_back(self) -> bool:
         return await has_row(
@@ -703,14 +694,6 @@ class RefundFlow(RuleBasedStateMachine):
             " WHERE r.state = 'succeeded' AND t.outcome = 'requested' AND t.sends = 0"
             " LIMIT 1",
             {},
-        )
-
-    async def _faults_waiting(self) -> int:
-        return await one_value(
-            self.worker,
-            "SELECT count(*) FROM fake_vendor.psp_fake_fault_next",
-            {},
-            int,
         )
 
     async def _orders(self) -> list[_OrderRow]:
@@ -750,8 +733,7 @@ class RefundFlow(RuleBasedStateMachine):
         await check_refunds_drained(self.worker, self.world.late)
         await check_settlement_drained(self.worker)
         await check_moments(self.worker, RUN_START, self.clock[0])
-        if replay.tracing():
-            replay.write_table_digests(await table_digests_async(self.worker))
+        await trace_state(self.worker)
 
 
 def test_each_buyer_gets_their_money_back_once_through_crashes_and_faults(
@@ -759,16 +741,12 @@ def test_each_buyer_gets_their_money_back_once_through_crashes_and_faults(
     hypothesis_profile: Profile,
 ) -> None:
     TALLY.clear()
-    machine_settings = settings(deadline=None)
-
-    def one_round(each: rounds.Round) -> None:
-        replay.run_machine(RefundFlow, machine_settings, each=each)
-
-    rounds.run(
+    replay.run_rounds(
         "refund-flow",
+        RefundFlow,
         MILESTONES,
         TALLY,
-        one_round,
+        settings(deadline=None),
         examples=examples(hypothesis_profile, 30),
         reach_dir=reach.REACH_DIR,
     )

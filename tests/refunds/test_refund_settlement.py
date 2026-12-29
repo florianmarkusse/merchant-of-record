@@ -6,21 +6,19 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 import pytest
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import fetch_all
 
 from mor.db.connect import connect
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
-from mor.messaging.worker import find_candidates, run_one
 from mor.payments.inbound import store_inbox
 from mor.psp.dev_client import CSV_HEADER
 from mor.psp.port import InboundMode, SettlementMode, StatusMode
 from mor.refunds.records import RefundState
 from mor.refunds.requests import RefundMade, TriedAgain
 from mor.settlement.fetch import start_settlement_reading
-from tests.helpers import ENV, KEYS
+from tests.helpers import run_only
 from tests.payments.support import (
     ACTOR,
     FAT_SALE_KEYED,
@@ -183,19 +181,7 @@ def test_a_polled_account_learns_from_its_settlement_that_the_money_came_back(
 
 async def _run_only(setup: Setup, consumers: Sequence[ConsumerName]) -> None:
     async with await connect(setup.url) as worker:
-        for _ in range(20):
-            for candidate in await find_candidates(worker, setup.clock[0], 50):
-                if candidate.consumer in consumers:
-                    ran = await run_one(
-                        worker,
-                        setup.wired.http,
-                        ENV,
-                        KEYS,
-                        candidate,
-                        setup.clock[0],
-                        setup.rng,
-                    )
-                    assert not isinstance(ran, Failed), ran
+        await run_only(worker, setup.wired.http, consumers, setup.clock[0], setup.rng)
 
 
 def test_a_line_ahead_of_the_refund_s_own_news_waits_for_it(database_url: str) -> None:

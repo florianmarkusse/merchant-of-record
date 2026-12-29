@@ -29,7 +29,7 @@ from collections.abc import Coroutine, Sequence
 from datetime import timedelta
 from typing import Literal
 
-from fuzz_check import replay, rounds
+from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -38,10 +38,8 @@ from hypothesis.stateful import (
     precondition,
     rule,
 )
-from messaging_kit.outcome import Failed
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
-from postgresql_test_kit.digest import table_digests_async
 
 from mor.audit import Actor
 from mor.carriers.records import CarrierTrackingMode
@@ -51,7 +49,7 @@ from mor.merchants.return_settings import Wanted
 from mor.messaging.delivery import Candidate
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName, Effect, Local, consumer_kind
-from mor.messaging.worker import find_candidates, run_one
+from mor.messaging.worker import find_candidates
 from mor.orders.store import lock_order
 from mor.psp.port import CaptureMode, StatusMode
 from mor.refunds.records import RefundReason
@@ -119,7 +117,6 @@ from tests.flow.return_actions import (
     open_again,
     refusals,
     release,
-    run_all_but,
     send_order,
     take_scans_back,
     to_judge,
@@ -155,11 +152,15 @@ from tests.flow.undelivered_actions import (
 )
 from tests.helpers import (
     ENV,
-    KEYS,
     TEST_URL,
     carrier_faults_off,
+    carrier_faults_waiting,
     crash_around_a_call,
+    deliver,
+    due_of,
     empty_tables,
+    run_all_but,
+    trace_state,
     wire,
 )
 from tests.payments.support import (
@@ -885,7 +886,7 @@ class ReturnFlow(RuleBasedStateMachine):
             await carrier_leaves(self.setup)
         self.account_ended = not self.account_ended
 
-    @precondition(lambda self: self.run(self._faults_waiting()) < 2)
+    @precondition(lambda self: self.run(carrier_faults_waiting(self.worker)) < 2)
     @rule(planned=strategies.sampled_from(FAULTS))
     def script_a_fault(self, planned: PlannedFault) -> None:
         self.run(self._script_fault(planned))
@@ -1030,27 +1031,26 @@ class ReturnFlow(RuleBasedStateMachine):
         candidate = self._draw(data, None)
         if candidate is None:
             return
-        result = self.run(
-            run_one(
-                self.worker,
-                self.wired.http,
-                ENV,
-                KEYS,
-                candidate,
-                self.clock[0],
-                self.rng,
-            )
+        self.run(
+            deliver(self.worker, self.wired.http, candidate, self.clock[0], self.rng)
         )
-        assert not isinstance(result, Failed), result
 
     @rule()
     def the_worker_catches_up(self) -> None:
         self.run(self._catch_up())
 
-    @precondition(lambda self: self.run(self._steps_due()) != [])
+    @precondition(
+        lambda self: (
+            self.run(due_of(self.worker, self.clock[0], RETURN_LOCAL_STEPS)) != []
+        )
+    )
     @rule(data=strategies.data())
     def crash_a_step_of_a_return(self, data: strategies.DataObject) -> None:
-        candidate = data.draw(strategies.sampled_from(self.run(self._steps_due())))
+        candidate = data.draw(
+            strategies.sampled_from(
+                self.run(due_of(self.worker, self.clock[0], RETURN_LOCAL_STEPS))
+            )
+        )
         self.met.add(f"crash in {candidate.consumer.value}")
         self.run(crash_in_a_local_step(candidate, self.clock[0], self.rng))
 
@@ -1107,8 +1107,7 @@ class ReturnFlow(RuleBasedStateMachine):
 
     @invariant()
     def the_trace_holds_the_state(self) -> None:
-        if replay.tracing():
-            replay.write_table_digests(self.run(table_digests_async(self.worker)))
+        self.run(trace_state(self.worker))
 
     @invariant()
     def the_rules_hold(self) -> None:
@@ -1168,21 +1167,6 @@ class ReturnFlow(RuleBasedStateMachine):
         )
         assert response.status_code == 204, response.text
 
-    async def _faults_waiting(self) -> int:
-        return await one_value(
-            self.worker,
-            "SELECT count(*)::int FROM fake_vendor.carrier_fault",
-            {},
-            int,
-        )
-
-    async def _steps_due(self) -> list[Candidate]:
-        found: list[Candidate] = []
-        for candidate in await find_candidates(self.worker, self.clock[0], 50):
-            if candidate.consumer in RETURN_LOCAL_STEPS:
-                found.append(candidate)
-        return found
-
     def _draw(
         self, data: strategies.DataObject, kind: type[Local] | type[Effect] | None
     ) -> Candidate | None:
@@ -1216,8 +1200,7 @@ class ReturnFlow(RuleBasedStateMachine):
         await check_polling_ended(self.worker)
         await check_tracking_drained(self.worker, self.carrier.id, self.mode)
         await check_moments(self.worker, RUN_START, self.clock[0])
-        if replay.tracing():
-            replay.write_table_digests(await table_digests_async(self.worker))
+        await trace_state(self.worker)
 
     async def _unbooked(self) -> set[str]:
         failed = await one_value(
@@ -1234,16 +1217,12 @@ def test_every_return_is_refunded_once_or_ends_unsent(
     hypothesis_profile: Profile,
 ) -> None:
     TALLY.clear()
-    machine_settings = settings(deadline=None)
-
-    def one_round(each: rounds.Round) -> None:
-        replay.run_machine(ReturnFlow, machine_settings, each=each)
-
-    rounds.run(
+    replay.run_rounds(
         "return-flow",
+        ReturnFlow,
         MILESTONES,
         TALLY,
-        one_round,
+        settings(deadline=None),
         examples=examples(hypothesis_profile, 30),
         reach_dir=reach.REACH_DIR,
     )
