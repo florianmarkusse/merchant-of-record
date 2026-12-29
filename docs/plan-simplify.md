@@ -145,6 +145,18 @@ Tier: heavy — money flows and duplicate guards.
 `lock_merchant`, `read_address` and the account reads raise instead of returning None (01, 04, 06, 07);
 `currency_of` (04). Everything after this builds on it.
 
+With `may_send`, one rule for a call that never left (`Unavailable`): the request goes back to
+what it was before that call, not to `not_sent`, as an earlier send without an answer may have
+done the work. Refunds and payout transfers do so (`before` on their `CreateCall`, tested by
+`test_a_lost_try_is_still_a_lost_one…` and `test_a_transfer_that_may_have_left…`). Payments,
+disputes, conversions and shipments still write `not_sent`; nothing reads it wrongly there, so
+this is for consistency and changes no result. Two things to keep in mind:
+
+- The `UPDATE` stays one per table: a shared one would be SQL built at runtime.
+- `_nothing_was_booked` (`shipments/cancelling.py`) asks for `sends <= 1` because of the old
+  reset. Once shipments follow the rule, `not_sent` alone says it, and the count can go. That
+  also cancels at once after two calls that never left, so it needs a test.
+
 ### 6. Staff pages
 
 Tier: standard — report 09 gives each function and its home.
