@@ -53,8 +53,8 @@ positional, `_get`/`_post` in `main.py`).
 ## Where this stands
 
 Step 1 is done: the bugs the survey found are fixed, save the market hash (step 10), and
-the tests that checked less than they said now check it. Nothing is deployed. **Next is
-step 2**, in the conventions; it depends on nothing here.
+the tests that checked less than they said now check it. Step 2 is done: the shared helpers are
+in the conventions (d73d9dc). Nothing is deployed. **Next is step 3**.
 
 ## Decisions
 
@@ -100,6 +100,8 @@ Tier: heavy — a shared package, and the soak check must keep seeing every fuzz
 `soak.py` recognising callers of both; `hidden(name, value)` in `html-builder` (09).
 fruggals, news-check and recruitment have the same shapes.
 
+Done. Conventions d73d9dc.
+
 ### 3. The test harness
 
 Tier: heavy — fuzzers and concurrent runs, whose draws must not change.
@@ -111,8 +113,16 @@ meet it. `test_settlement_runs.py` with `seed=96` shows it.
 
 00 test harness, A1 to A13. The 12 runs' `except` also names `scheduler.Finding`, which the
 shared version of A2 keeps, and `drain` takes `may_fail` for a test about a failed delivery.
-Needs step 2. Keep the replay test of each concurrent run. Split
+Keep the replay test of each concurrent run. Split
 the flow fuzzers from the concurrent runs if it outgrows a session.
+
+How the shared helpers of step 2 are used:
+
+- `run_seeds` is called in each test file, never in a helper: the soak check refuses it there.
+- `one_run` is async and returns `parallel_run.Ended`; pinned seeds go in `pinned`.
+- `TALLY.clear()` stays before `run_rounds`.
+- The replay assertion (`assert_replays`) belongs in `tests/concurrent/run.py`, as its lock
+  milestone is the project's own.
 
 ### 4. Search across the domains
 
