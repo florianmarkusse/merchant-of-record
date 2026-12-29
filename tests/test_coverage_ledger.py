@@ -89,6 +89,7 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "settlement/fetch.py::_look_now": "flow/test_settlement_flow_fuzz.py",
         "settlement/fetch.py::_look_later": "flow/test_settlement_flow_fuzz.py",
         "settlement/store.py::record_document": "flow/test_settlement_flow_fuzz.py",
+        "settlement/store.py::book_fee": "flow/test_settlement_flow_fuzz.py",
         "settlement/store.py::_settle": "flow/test_settlement_flow_fuzz.py",
         "settlement/store.py::book_payout": "flow/test_settlement_flow_fuzz.py",
         "settlement/store.py::reconcile_payout": "flow/test_settlement_flow_fuzz.py",

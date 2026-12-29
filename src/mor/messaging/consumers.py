@@ -628,8 +628,7 @@ async def run_local(
                 fact, SettlementLineReceivedV1 | SettlementPayoutReportedV1
             ):
                 raise WrongFact(expected="settlement_payout_reconcile", actual=fact)
-            key = await mor.settlement.store.payout_key(conn, fact)
-            payout = await mor.settlement.store.lock_payout_by_key(conn, key)
+            payout = await mor.settlement.store.lock_payout_of(conn, fact)
             return await mor.settlement.store.reconcile_payout(conn, payout, now, rng)
         case ConsumerName.BANK_INBOX_DECODE:
             # Locks nothing: reads its inbox row, which never changes; each
@@ -658,7 +657,7 @@ async def run_local(
                         conn, rail_account_id, currency
                     )
             if shown_at is None:
-                return await mor.bank.matching.match_account(conn, None, now, rng)
+                return Stale()
             bank_account = await mor.bank.matching.lock_bank_account(conn, shown_at)
             return await mor.bank.matching.match_account(conn, bank_account, now, rng)
         case ConsumerName.SHIPMENT_CREATE:

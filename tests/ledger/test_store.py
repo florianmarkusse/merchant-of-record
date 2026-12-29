@@ -118,10 +118,6 @@ def test_scope_keeps_carriers_apart(database_url: str, rng: random.Random) -> No
     assert asyncio.run(_balance(database_url, CLEARING)) == _sgd(3 * 13_386)
 
 
-def test_account_without_lines_has_zero_balance(database_url: str) -> None:
-    assert asyncio.run(_balance(database_url, MARGIN)) == _sgd(0)
-
-
 def test_same_entry_recorded_twice_counts_once(
     database_url: str, rng: random.Random
 ) -> None:

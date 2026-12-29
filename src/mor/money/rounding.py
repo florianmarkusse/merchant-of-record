@@ -1,6 +1,5 @@
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
 
@@ -33,24 +32,6 @@ def round_fraction(value: Fraction, mode: RoundingMode) -> int:
             return math.floor(value)
         case RoundingMode.CEILING:
             return math.ceil(value)
-
-
-@dataclass(frozen=True)
-class Divided:
-    """`result` plus `remainder` is the exact value; the remainder is in minor
-    units and is what the caller books (AGENTS.md: never dropped)."""
-
-    result: Money
-    remainder: Fraction
-
-
-def divide(money: Money, ratio: Fraction, mode: RoundingMode) -> Divided:
-    """Multiply by an exact ratio (a tax rate, an FX rate, a fee percentage)
-    and round with a named mode. The currency stays the same; converting
-    between currencies is FX, a ledger event of its own (a later slice)."""
-    exact = money.amount_minor * ratio
-    rounded = round_fraction(exact, mode)
-    return Divided(Money(rounded, money.currency), exact - rounded)
 
 
 def allocate(total: Money, weights: Sequence[int]) -> list[Money]:

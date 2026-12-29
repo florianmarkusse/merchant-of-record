@@ -99,30 +99,17 @@ def line_entry(
 
 
 @dataclass(frozen=True)
-class AddedUp:
-    """The net is what the lines say, up to the PSP's own rounding to our
-    units: `rounding` is that difference (reported less booked)."""
-
-    rounding: int
-
-
-@dataclass(frozen=True)
-class NetDiffers:
-    expected: Fraction  # the lines' exact net, in our minor units
-    reported: Fraction
-
-
-@dataclass(frozen=True)
 class LineAmounts:
     gross: Fraction
     fee: Fraction
 
 
-def check_net(reported: Fraction, lines: Sequence[LineAmounts]) -> AddedUp | NetDiffers:
+def rounding_of(reported: Fraction, lines: Sequence[LineAmounts]) -> int | None:
     """Does the reported net add up? The exact net is the lines' gross less
     their exact fees; the PSP may round it either way to our units, never
     more. Booked, the lines leave their rounded gross less rounded fees in
-    `psp_clearing`; the gap to the reported net is the rounding."""
+    `psp_clearing`; the gap to the reported net is the rounding, or None
+    when the net does not add up."""
     exact = Fraction(0)
     booked = 0
     for line in lines:
@@ -131,8 +118,8 @@ def check_net(reported: Fraction, lines: Sequence[LineAmounts]) -> AddedUp | Net
     if reported.denominator != 1 or (
         reported != math.floor(exact) and reported != math.ceil(exact)
     ):
-        return NetDiffers(exact, reported)
-    return AddedUp(int(reported) - booked)
+        return None
+    return int(reported) - booked
 
 
 def payout_entry(
@@ -171,22 +158,20 @@ def rounding_entry(
     actor: Actor,
     now: datetime,
     rng: random.Random,
-) -> JournalEntry | None:
+) -> JournalEntry:
     """Move a payout's booked rounding by `change` (reported net less what
     its lines left in `psp_clearing`): a positive one is paid out beyond
-    the lines, so `psp_clearing` gets it back from `rounding`. None for no
-    change."""
-    lines: list[Line] = []
-    post(lines, PspClearing(account_id), change)
-    post(lines, Rounding(account_id), negated(change))
-    if not lines:
-        return None
+    the lines, so `psp_clearing` gets it back from `rounding`. `change` is
+    never zero."""
     return build_entry(
         rounding_key(account_id, vendor_payout_id, number),
         f"rounding of payout {vendor_payout_id}",
         effective_at,
         actor,
-        lines,
+        [
+            Line(PspClearing(account_id), change),
+            Line(Rounding(account_id), negated(change)),
+        ],
         now,
         rng,
     )

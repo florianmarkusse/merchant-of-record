@@ -19,7 +19,6 @@ from psycopg.rows import class_row
 
 from mor.db.connect import Connection
 from mor.ids import PspRefundId, RefundId
-from mor.ledger.store import record_entry
 from mor.messaging.facts import RefundEventsWantedV1
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
@@ -27,12 +26,12 @@ from mor.payments.attempts import Attempt, read_attempt
 from mor.psp.port import LineType
 from mor.refunds.records import RefundState
 from mor.refunds.store import LockedRefund, RefundTry, tries_of, try_named
-from mor.settlement.entries import line_entry
 from mor.settlement.records import ExceptionKind, LineState
 from mor.settlement.store import (
     LINE_BOOKER,
     LINE_COLUMNS,
     LockedLine,
+    book_fee,
     record_exception,
     set_line_state,
 )
@@ -197,20 +196,8 @@ async def _settle(
                 rng,
             )
         case "book":
-            currency = refund.amount.currency
-            entry = line_entry(
-                line.account_id,
-                line.vendor_line_id,
-                Money(0, currency),  # the buyer paid for no refund's fee
-                Money(line.fee_minor, currency),
-                line.settled_at,
-                LINE_BOOKER,
-                now,
-                rng,
-            )
-            if entry is not None:
-                await record_entry(conn, entry)
-            await set_line_state(conn, line.id, LineState.BOOKED, now)
+            # The buyer paid for no refund's fee.
+            await book_fee(conn, line, Money(0, refund.amount.currency), now, rng)
 
 
 async def _lock_pending_lines(

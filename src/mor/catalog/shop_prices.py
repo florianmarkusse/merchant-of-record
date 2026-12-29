@@ -20,7 +20,7 @@ from mor.db.connect import Connection
 from mor.ids import MerchantId, ShopConnectionId
 from mor.merchants.store import lock_merchant
 from mor.money.amount import Money
-from mor.money.rounding import RoundingMode, divide
+from mor.money.rounding import RoundingMode, round_fraction
 
 
 @dataclass(frozen=True)
@@ -65,7 +65,10 @@ def price_without_tax(listed: Money, shop: ShopPrices) -> Money | None:
         case TaxTakenOut(rate=rate):
             # No price is below zero, so away from zero is up.
             mode = RoundingMode.HALF_AWAY_FROM_ZERO
-            return divide(listed, 1 / (1 + rate), mode).result
+            return Money(
+                round_fraction(listed.amount_minor / (1 + rate), mode),
+                listed.currency,
+            )
 
 
 @dataclass(frozen=True, kw_only=True)

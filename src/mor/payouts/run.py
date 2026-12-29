@@ -19,6 +19,7 @@ from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from postgresql_kit.rows import fetch_all, fetch_one, one_value
 
 from mor.audit import Actor, ActorKind
+from mor.dates import start_of_day
 from mor.db.connect import Connection
 from mor.ids import (
     ActorId,
@@ -57,7 +58,6 @@ from mor.payouts.settings import (
     LockedPayee,
     destination_in_force,
     month_after,
-    month_start,
     payout_currencies,
     payout_terms,
     schedule_run,
@@ -389,7 +389,7 @@ async def _finish(
         return run_id
     following = month_after(month)
     await schedule_run(
-        conn, merchant_id, following, month_start(following), RUN_ACTOR, now, rng
+        conn, merchant_id, following, start_of_day(following), RUN_ACTOR, now, rng
     )
     return run_id
 

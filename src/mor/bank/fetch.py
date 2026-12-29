@@ -140,13 +140,14 @@ async def complete_fetch(
             else:
                 await _look_later(conn, page_call.account, now, rng)
             return Done(Applied())
-        case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):
-            # A read: trying again later is always safe.
+        case (
+            Unavailable(detail=detail)
+            | OutcomeUnknown(detail=detail)
+            | UndecodableBody(detail=detail)
+        ):
+            # A read: trying again later is always safe, and an undecodable
+            # answer stays visible as a failing delivery until fixed.
             return RetryLater(f"bank: {detail}")
-        case UndecodableBody(detail=detail):
-            # An answer the bank does not document: retried, and visible as
-            # a failing delivery until a person or a fixed client reads it.
-            return RetryLater(f"bank answer: {detail}")
 
 
 async def _look_later(

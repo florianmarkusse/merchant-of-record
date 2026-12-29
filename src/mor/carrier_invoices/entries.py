@@ -43,12 +43,13 @@ a difference the merchant bears (a credit the other way):
 import random
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import date, datetime
 
 from mor.audit import Actor
 from mor.carrier_invoices.attribution import PassedOn
 from mor.carrier_invoices.clearing import GroupOutcome, HeldChargeGroup
 from mor.carriers.port import CarrierInvoice, ChargeGroup
+from mor.dates import start_of_day
 from mor.ids import (
     CarrierAccountId,
     CarrierCode,
@@ -82,11 +83,6 @@ def invoice_key(
 
 def line_key(line_id: CarrierInvoiceLineId) -> JournalKey:
     return JournalKey(f"carrier-line:{line_id}")
-
-
-def _invoice_day(invoiced_on: date) -> datetime:
-    """The start of the invoice's day, in UTC: a carrier dates by day."""
-    return datetime.combine(invoiced_on, time(), UTC)
 
 
 def billed_minor(bill: CarrierInvoice) -> int:
@@ -126,7 +122,7 @@ def invoice_entry(
     return build_entry(
         invoice_key(account_id, bill.vendor_invoice_no),
         f"carrier invoice {bill.vendor_invoice_no}",
-        _invoice_day(bill.invoiced_on),
+        start_of_day(bill.invoiced_on),
         actor,
         lines,
         now,
@@ -173,7 +169,7 @@ def line_entry(
     return build_entry(
         line_key(line_id),
         f"line {line_no} of carrier invoice {vendor_invoice_no}",
-        _invoice_day(invoiced_on),
+        start_of_day(invoiced_on),
         actor,
         lines,
         now,
@@ -238,7 +234,7 @@ def taken_entry(
     return build_entry(
         line_key(line_id),
         f"line {line_no} of carrier invoice {vendor_invoice_no}, taken as ours",
-        _invoice_day(invoiced_on),
+        start_of_day(invoiced_on),
         actor,
         lines,
         now,

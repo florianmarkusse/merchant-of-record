@@ -15,23 +15,21 @@ from typing import Literal
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
 from postgresql_kit.rows import one_row
-from psycopg.rows import class_row
 
 from mor.db.connect import Connection
 from mor.disputes.store import DisputeNews, events_of, lock_dispute
-from mor.ids import PaymentAttemptId, PspDisputeId
-from mor.ledger.store import record_entry
+from mor.ids import PspDisputeId
 from mor.messaging.facts import DisputeEventsWantedV1
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.payments.attempts import LockedAttempt
 from mor.psp.port import DisputeEventKind, LineType
-from mor.settlement.entries import line_entry
 from mor.settlement.records import ExceptionKind, LineState
 from mor.settlement.store import (
     LINE_BOOKER,
-    LINE_COLUMNS,
     LockedLine,
+    book_fee,
+    lock_pending_lines,
     record_exception,
     set_line_state,
 )
@@ -177,45 +175,17 @@ async def _settle(
                 rng,
             )
         case "book":
-            entry = line_entry(
-                line.account_id,
-                line.vendor_line_id,
-                Money(0, currency),  # the buyer paid for no dispute's fee
-                Money(line.fee_minor, currency),
-                line.settled_at,
-                LINE_BOOKER,
-                now,
-                rng,
-            )
-            if entry is not None:
-                await record_entry(conn, entry)
-            await set_line_state(conn, line.id, LineState.BOOKED, now)
-
-
-async def _lock_pending_lines(
-    conn: Connection, attempt_id: PaymentAttemptId
-) -> list[LockedLine]:
-    """In the order `mor.settlement.store` takes an attempt's, and for its reason."""
-    async with conn.cursor(row_factory=class_row(LockedLine)) as cur:
-        await cur.execute(
-            f"""
-            SELECT {LINE_COLUMNS}
-            FROM settlement_line l
-            WHERE l.attempt_id = %(attempt)s
-              AND l.type IN ('dispute', 'dispute_returned')
-              AND l.state IN ('received', 'waiting')
-            ORDER BY l.settled_at, l.vendor_line_id, l.account_id FOR UPDATE OF l
-            """,
-            {"attempt": attempt_id},
-        )
-        return await cur.fetchall()
+            # The buyer paid for no dispute's fee.
+            await book_fee(conn, line, Money(0, currency), now, rng)
 
 
 async def settle_dispute_lines(
     conn: Connection, attempt: LockedAttempt, now: datetime, rng: random.Random
 ) -> ConsumerOutcome:
     """Consumer `settlement_line_book`, the attempt locked; it locks the lines."""
-    lines = await _lock_pending_lines(conn, attempt.id)
+    lines = await lock_pending_lines(
+        conn, attempt.id, (LineType.DISPUTE, LineType.DISPUTE_RETURNED)
+    )
     if not lines:
         return Stale()
     for line in lines:

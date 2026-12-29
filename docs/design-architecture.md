@@ -732,8 +732,7 @@ soak.
 
 **Layer 1: properties of pure functions** (no database).
 
-- `money`: `allocate` sums to the total; `divide` result plus remainder is
-  exact.
+- `money`: `allocate` sums to the total.
 - `build_quote`: the total equals the sum of its parts in one currency;
   never a negative line; the merchant's part equals its price exactly; a
   border-paid order never gets a service that is not duty-paid; every

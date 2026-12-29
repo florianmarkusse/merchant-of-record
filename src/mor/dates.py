@@ -3,7 +3,7 @@ UTC: inbound ones are converted where they are decoded (`AwareDatetime`,
 `parse_instant`), and the database hands them back in UTC (`mor.db.connect`).
 Days, and what a person or a machine reads, are `conventions_core.dates`."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from typing import Annotated
 
 import msgspec
@@ -13,6 +13,11 @@ import msgspec
 # without an offset, so a vendor's local time is never taken for ours. The
 # decoder then converts it with `to_utc`.
 type AwareDatetime = Annotated[datetime, msgspec.Meta(tz=True)]
+
+
+def start_of_day(day: date) -> datetime:
+    """The start of a calendar day, in UTC."""
+    return datetime.combine(day, time(), UTC)
 
 
 def to_utc(moment: datetime) -> datetime:

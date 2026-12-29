@@ -5,7 +5,7 @@ from hypothesis import example, given, strategies
 
 from mor.money.amount import Money
 from mor.money.currency import Currency
-from mor.money.rounding import RoundingMode, allocate, divide, round_fraction
+from mor.money.rounding import RoundingMode, allocate, round_fraction
 
 
 @pytest.mark.parametrize(
@@ -28,36 +28,6 @@ def test_round_fraction_per_mode_including_negatives(
     for value in values:
         rounded.append(round_fraction(Fraction(value), mode))
     assert rounded == expected
-
-
-def test_sg_gst_at_the_half_cent_boundary_rounds_half_even() -> None:
-    # SGD 0.50 at 9% GST is 4.5 cents exactly.
-    divided = divide(Money(50, Currency.SGD), Fraction(9, 100), RoundingMode.HALF_EVEN)
-    assert divided.result == Money(4, Currency.SGD)
-    assert divided.remainder == Fraction(1, 2)
-    # SGD 1.50 at 9% is 13.5 cents: half-even goes up to the even 14.
-    divided = divide(Money(150, Currency.SGD), Fraction(9, 100), RoundingMode.HALF_EVEN)
-    assert divided.result == Money(14, Currency.SGD)
-    assert divided.remainder == Fraction(-1, 2)
-
-
-def test_id_vat_on_a_zero_decimal_amount() -> None:
-    # IDR 123,457 at 11% is 13,580.27 rupiah; IDR has no minor unit.
-    divided = divide(
-        Money(123_457, Currency.IDR), Fraction(11, 100), RoundingMode.HALF_EVEN
-    )
-    assert divided.result == Money(13_580, Currency.IDR)
-    assert divided.remainder == Fraction(27, 100)
-
-
-def test_refund_amount_rounds_symmetrically_with_half_away_from_zero() -> None:
-    tax = divide(
-        Money(150, Currency.SGD), Fraction(9, 100), RoundingMode.HALF_AWAY_FROM_ZERO
-    )
-    refund_tax = divide(
-        Money(-150, Currency.SGD), Fraction(9, 100), RoundingMode.HALF_AWAY_FROM_ZERO
-    )
-    assert refund_tax.result.amount_minor == -tax.result.amount_minor
 
 
 def test_allocate_vnd_one_million_three_ways() -> None:
@@ -101,25 +71,6 @@ def test_allocate_refuses_weights_that_cannot_split() -> None:
 
 
 amounts = strategies.integers(min_value=-(10**15), max_value=10**15)
-ratios = strategies.fractions(min_value=-10, max_value=10, max_denominator=10**6)
-
-
-@given(amount_minor=amounts, ratio=ratios, mode=strategies.sampled_from(RoundingMode))
-def test_divide_result_plus_remainder_is_exact(
-    amount_minor: int, ratio: Fraction, mode: RoundingMode
-) -> None:
-    divided = divide(Money(amount_minor, Currency.SGD), ratio, mode)
-    assert divided.result.amount_minor + divided.remainder == amount_minor * ratio
-    assert abs(divided.remainder) < 1
-
-
-@given(amount_minor=amounts, ratio=ratios)
-def test_half_modes_leave_at_most_half_a_unit(
-    amount_minor: int, ratio: Fraction
-) -> None:
-    for mode in [RoundingMode.HALF_EVEN, RoundingMode.HALF_AWAY_FROM_ZERO]:
-        divided = divide(Money(amount_minor, Currency.SGD), ratio, mode)
-        assert abs(divided.remainder) <= Fraction(1, 2)
 
 
 @given(

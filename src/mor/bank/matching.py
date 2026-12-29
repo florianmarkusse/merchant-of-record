@@ -70,6 +70,13 @@ from mor.messaging.facts import BankShowedConversionV1, BankShowedTransferV1
 from mor.messaging.store import append_fact
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.settlement.review import (
+    AlreadyNoted,
+    EmptyNote,
+    Noted,
+    NoteResult,
+    NothingToNote,
+)
 
 
 MATCHER = Actor(ActorKind.SYSTEM, ActorId("bank_entry_match"))
@@ -78,7 +85,6 @@ MATCHER = Actor(ActorKind.SYSTEM, ActorId("bank_entry_match"))
 @dataclass(frozen=True)
 class LockedBankAccount:
     id: BankAccountId
-    currency: Currency
 
 
 async def lock_bank_account(
@@ -86,7 +92,7 @@ async def lock_bank_account(
 ) -> LockedBankAccount:
     return await one_row(
         conn,
-        "SELECT id, currency FROM bank_account WHERE id = %(account)s FOR UPDATE",
+        "SELECT id FROM bank_account WHERE id = %(account)s FOR UPDATE",
         {"account": account_id},
         LockedBankAccount,
     )
@@ -115,34 +121,24 @@ async def destination_of(
 # --- what is unmatched --------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _Entry:
-    entry_id: BankEntryId
-    amount_minor: int
-    remittance: str
-
-
 async def _unmatched_entries(
     conn: Connection, account_id: BankAccountId
 ) -> list[UnmatchedEntry]:
-    rows = await fetch_all(
+    return await fetch_all(
         conn,
         """
-        SELECT e.id AS entry_id, e.amount_minor, e.remittance
+        SELECT e.id AS entry_id,
+               (CASE WHEN e.amount_minor > 0 THEN 'in' ELSE 'out' END)::bank_side
+                 AS side,
+               e.remittance
         FROM bank_entry e
         WHERE e.bank_account_id = %(account_id)s
           AND NOT EXISTS (SELECT 1 FROM bank_match m WHERE m.entry_id = e.id)
         ORDER BY e.id
         """,
         {"account_id": account_id},
-        _Entry,
+        UnmatchedEntry,
     )
-    found: list[UnmatchedEntry] = []
-    for row in rows:
-        found.append(
-            UnmatchedEntry(row.entry_id, side_of(row.amount_minor), row.remittance)
-        )
-    return found
 
 
 @dataclass(frozen=True)
@@ -454,15 +450,12 @@ async def _book_match(
 
 async def match_account(
     conn: Connection,
-    account: LockedBankAccount | None,
+    account: LockedBankAccount,
     now: datetime,
     rng: random.Random,
 ) -> ConsumerOutcome:
     """Consumer `bank_entry_match`, under the bank account's lock: every
-    pair the rule finds among what is unmatched. None: no bank account of ours is named
-    as the one that shows it, so it stays in transit."""
-    if account is None:
-        return Stale()
+    pair the rule finds among what is unmatched."""
     entries = await _unmatched_entries(conn, account.id)
     found = pairs(entries, await _expected(conn, account.id, entries))
     if not found:
@@ -512,29 +505,6 @@ async def link(
     return NotLinkable("that is matched already, or is none of this account's")
 
 
-@dataclass(frozen=True)
-class Noted:
-    pass
-
-
-@dataclass(frozen=True)
-class AlreadyNoted:
-    pass
-
-
-@dataclass(frozen=True)
-class EmptyNote:
-    pass
-
-
-@dataclass(frozen=True)
-class NothingToNote:
-    pass
-
-
-type NoteResult = Noted | AlreadyNoted | EmptyNote | NothingToNote
-
-
 async def note_entry(
     conn: Connection,
     account_id: BankAccountId,
@@ -565,48 +535,6 @@ async def note_entry(
         """,
         {
             "entry": entry_id,
-            "note": note.strip(),
-            "now": now,
-            "actor_kind": actor.kind,
-            "actor_id": actor.id,
-        },
-    )
-    if not inserted:
-        return AlreadyNoted()
-    return Noted()
-
-
-async def note_payout(
-    conn: Connection,
-    psp_account_id: PspAccountId,
-    payout_id: SettlementPayoutId,
-    note: str,
-    actor: Actor,
-    now: datetime,
-) -> NoteResult:
-    """A person says what they found about a flagged payout. Once. Books
-    nothing."""
-    if not note.strip():
-        return EmptyNote()
-    known = await has_row(
-        conn,
-        "SELECT 1 FROM settlement_payout"
-        " WHERE id = %(payout)s AND account_id = %(account)s",
-        {"payout": payout_id, "account": psp_account_id},
-    )
-    if not known:
-        return NothingToNote()
-    inserted = await has_row(
-        conn,
-        """
-        INSERT INTO settlement_payout_note
-          (payout_id, note, noted_at, actor_kind, actor_id)
-        VALUES (%(payout)s, %(note)s, %(now)s, %(actor_kind)s, %(actor_id)s)
-        ON CONFLICT (payout_id) DO NOTHING
-        RETURNING payout_id
-        """,
-        {
-            "payout": payout_id,
             "note": note.strip(),
             "now": now,
             "actor_kind": actor.kind,

@@ -68,6 +68,26 @@ def post(lines: list[Line], account: Account, amount: Money) -> None:
         lines.append(Line(account, amount))
 
 
+@dataclass(frozen=True)
+class _Balance:
+    account: Account
+    currency: Currency
+
+
+def summed(lines: Sequence[Line]) -> list[Line]:
+    """Combine lines on the same account and currency, keeping first-seen order
+    and dropping zero sums."""
+    totals: dict[_Balance, int] = {}
+    for line in lines:
+        key = _Balance(line.account, line.amount.currency)
+        totals[key] = totals.get(key, 0) + line.amount.amount_minor
+    result: list[Line] = []
+    for balance, amount in totals.items():
+        if amount != 0:
+            result.append(Line(balance.account, Money(amount, balance.currency)))
+    return result
+
+
 def _require_utc(name: str, moment: datetime) -> None:
     if moment.utcoffset() != timedelta(0):
         raise ValueError(f"{name} must be aware UTC, got {moment!r}")

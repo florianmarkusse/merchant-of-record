@@ -21,10 +21,11 @@ import random
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import date, datetime
 
 from mor.audit import Actor
 from mor.bank.port import BankSide
+from mor.dates import start_of_day
 from mor.ids import (
     BankAccountId,
     BankEntryId,
@@ -52,11 +53,6 @@ def match_key(
     return JournalKey(f"bank-match:{bank_account_id}:{vendor_entry_id}")
 
 
-def booked_at(booked_on: date) -> datetime:
-    """A bank books by day: the entry is effective at its start, in UTC."""
-    return datetime.combine(booked_on, time(), UTC)
-
-
 def bank_entry(
     bank_account_id: BankAccountId,
     vendor_entry_id: BankTransactionId,
@@ -74,7 +70,7 @@ def bank_entry(
     return build_entry(
         entry_key(bank_account_id, vendor_entry_id),
         f"bank entry {vendor_entry_id}",
-        booked_at(booked_on),
+        start_of_day(booked_on),
         actor,
         lines,
         now,
@@ -101,7 +97,7 @@ def match_entry(
     return build_entry(
         match_key(bank_account_id, vendor_entry_id),
         f"bank entry {vendor_entry_id} is {what}",
-        booked_at(booked_on),
+        start_of_day(booked_on),
         actor,
         lines,
         now,

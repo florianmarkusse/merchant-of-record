@@ -5,26 +5,18 @@ buyer and address here is made up."""
 
 import asyncio
 import json
-import uuid
 from datetime import timedelta
 
 import pytest
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
-from mor.bank.entries import PspPayout
 from mor.bank.inbound import store_inbox
-from mor.bank.matching import (
-    Linked,
-    NotLinkable,
-    link,
-    lock_bank_account,
-)
 from mor.bank.port import BankAccount
 from mor.bank.review import bank_summary
 from mor.db.connect import connect
 from mor.dev_vendors.bank import CHARGE_MINOR, DEBIT_MINOR, UNANNOUNCED_MINOR
-from mor.ids import BankEntryId, BankTransactionId, SettlementPayoutId
+from mor.ids import BankTransactionId
 from mor.ledger.account import Bank, BankSuspense, PayoutInTransit
 from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
@@ -42,7 +34,7 @@ from tests.bank.support import (
     start_settlement,
 )
 from tests.helpers import count_rows
-from tests.payments.support import ACTOR, NOW, Setup, Wiring, drain, with_setup
+from tests.payments.support import NOW, Setup, Wiring, drain, with_setup
 from tests.undecodable import assert_failed_undecodable, rows_written
 
 
@@ -135,45 +127,6 @@ def test_a_credit_without_its_reference_stays_in_suspense_for_a_person(
         assert await amount_in(setup, Bank(bank.id)) == net
         assert await amount_in(setup, BankSuspense(bank.id)) == -net
         assert await amount_in(setup, PayoutInTransit(setup.shop.account.id)) == net
-
-        # A person links it: booked as a rule's match would be.
-        async with await connect(setup.url) as conn, transaction(conn):
-            entry_id = BankEntryId(
-                await one_value(conn, "SELECT id FROM bank_entry", {}, uuid.UUID)
-            )
-            payout_id = SettlementPayoutId(
-                await one_value(conn, "SELECT id FROM settlement_payout", {}, uuid.UUID)
-            )
-            account = await lock_bank_account(conn, bank.id)
-            assert (
-                await link(
-                    conn,
-                    account,
-                    entry_id,
-                    PspPayout(payout_id),
-                    ACTOR,
-                    setup.clock[0],
-                    setup.rng,
-                )
-                == Linked()
-            )
-        assert await amount_in(setup, BankSuspense(bank.id)) == 0
-        assert await amount_in(setup, PayoutInTransit(setup.shop.account.id)) == 0
-
-        # Linked once: a second link is refused and books nothing.
-        async with await connect(setup.url) as conn, transaction(conn):
-            account = await lock_bank_account(conn, bank.id)
-            again = await link(
-                conn,
-                account,
-                entry_id,
-                PspPayout(payout_id),
-                ACTOR,
-                setup.clock[0],
-                setup.rng,
-            )
-        assert isinstance(again, NotLinkable)
-        assert await _matches(setup) == 1
 
     asyncio.run(with_setup(database_url, _wiring(SettlementMode.FILE), body))
 

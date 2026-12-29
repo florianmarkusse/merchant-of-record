@@ -23,7 +23,6 @@ conversion's rounding sits in `fx_position`.
 """
 
 import random
-from dataclasses import dataclass
 from datetime import datetime
 
 from mor.audit import Actor
@@ -50,7 +49,7 @@ from mor.ledger.account import (
     ShippingPayable,
     TaxPayable,
 )
-from mor.ledger.entry import JournalEntry, Line, build_entry
+from mor.ledger.entry import JournalEntry, Line, build_entry, summed
 from mor.markets.records import Collector
 from mor.money.amount import Money, negated
 from mor.money.currency import Currency
@@ -102,12 +101,6 @@ def _account_of(
                     raise AssertionError(f"{part.kind} part without a collector")
 
 
-@dataclass(frozen=True)
-class _Balance:
-    account: Account
-    currency: Currency
-
-
 def capture_entry(
     order_id: OrderId,
     attempt_id: PaymentAttemptId,
@@ -127,39 +120,28 @@ def capture_entry(
     zero sums are left out (the ledger refuses a zero line)."""
     option = quote.options[option_no]
     currency = quote.currency
-    sums: dict[_Balance, int] = {}
-
-    def add(account: Account, amount: Money) -> None:
-        key = _Balance(account, amount.currency)
-        sums[key] = sums.get(key, 0) + amount.amount_minor
-
-    add(
-        PspClearing(psp_account_id),
-        Money(option.total_minor, currency),
-    )
+    raw: list[Line] = [
+        Line(PspClearing(psp_account_id), Money(option.total_minor, currency))
+    ]
     parts: list[Part] = []
     parts.extend(quote.goods)
     parts.extend(option.parts)
     for part in parts:
         account = _account_of(part, lines, currency, merchant_id, country, carrier)
-        add(account, negated(part.amount))
+        raw.append(Line(account, negated(part.amount)))
     for line in lines:
         price = line.unit_price
         if price.currency == currency:
             continue
         exact = Money(price.amount_minor * line.quantity, price.currency)
-        add(FxPosition(), exact)
-        add(MerchantPayable(merchant_id), negated(exact))
-    entry_lines: list[Line] = []
-    for balance, amount in sums.items():
-        if amount != 0:
-            entry_lines.append(Line(balance.account, Money(amount, balance.currency)))
+        raw.append(Line(FxPosition(), exact))
+        raw.append(Line(MerchantPayable(merchant_id), negated(exact)))
     return build_entry(
         capture_key(attempt_id),
         f"capture of payment attempt {attempt_id}",
         captured_at,
         actor,
-        entry_lines,
+        summed(raw),
         now,
         rng,
         order_id=order_id,

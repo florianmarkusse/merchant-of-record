@@ -46,7 +46,7 @@ from mor.payments.inbound import store_inbox
 from mor.psp.port import CaptureMode, InboundMode, SettlementMode, StatusMode
 from mor.settlement.fetch import start_settlement_reading
 from mor.vendor_inbox import Stored, UndecodableKind
-from tests.bank.support import pay_again
+from tests.bank.support import look_again, pay_again, start_settlement
 from tests.flow.payment_checks import catch_up
 from tests.helpers import ENV, count_rows, deliver, due_of, run_all_but, run_only
 from tests.payments.psp_calls import script
@@ -81,13 +81,6 @@ def _wiring(mode: SettlementMode, status: StatusMode = StatusMode.PUSH_FAT) -> W
     )
 
 
-async def _start_reading(setup: Setup) -> None:
-    async with await connect(setup.url) as conn, transaction(conn):
-        assert await start_settlement_reading(
-            conn, setup.shop.account.id, ACTOR, NOW, setup.rng
-        )
-
-
 async def _cut(setup: Setup, *faults: str) -> list[str]:
     response = await setup.wired.control.post(
         f"http://mor/_fake/psp/{setup.shop.account.name}/settlements",
@@ -95,12 +88,6 @@ async def _cut(setup: Setup, *faults: str) -> list[str]:
     )
     assert response.status_code == 200, response.text
     return response.json()["batches"]
-
-
-async def _read_settlement(setup: Setup) -> None:
-    """The next look is due after the account's interval: move past it."""
-    setup.clock[0] += setup.shop.account.settlement_interval
-    await drain(setup)
 
 
 async def _balance(
@@ -196,7 +183,7 @@ def test_a_cut_settles_every_payment_once_and_clears_psp_clearing(
         # Three payments: an API batch then needs two pages of two lines.
         await pay_again(setup)
         await pay_again(setup)
-        await _start_reading(setup)
+        await start_settlement(setup)
         await drain(setup)
         assert (
             await count_rows(setup.url, "SELECT count(*) FROM settlement_payout") == 0
@@ -204,7 +191,7 @@ def test_a_cut_settles_every_payment_once_and_clears_psp_clearing(
 
         batches = await _cut(setup)
         assert len(batches) == 1
-        await _read_settlement(setup)
+        await look_again(setup)
 
         assert await _line_states(setup) == ["booked", "booked", "booked"]
         assert await _exceptions(setup) == []
@@ -220,9 +207,9 @@ def test_a_cut_settles_every_payment_once_and_clears_psp_clearing(
         assert collected == Money(0, Currency.SGD)
 
         # Read again: nothing new, nothing booked twice.
-        await _read_settlement(setup)
+        await look_again(setup)
         assert await _cut(setup) == []
-        await _read_settlement(setup)
+        await look_again(setup)
         assert await count_rows(setup.url, "SELECT count(*) FROM settlement_line") == 3
         assert (
             await count_rows(setup.url, "SELECT count(*) FROM journal_entry")
@@ -247,9 +234,9 @@ def test_each_fault_in_a_batch_is_one_exception_and_the_rest_is_booked(
         await approve_at_the_psp(setup)
         await drain(setup)
         await pay_again(setup)
-        await _start_reading(setup)
+        await start_settlement(setup)
         await _cut(setup, fault)
-        await _read_settlement(setup)
+        await look_again(setup)
 
         assert await _exceptions(setup) == [kind]
         states = await _line_states(setup)
@@ -275,9 +262,9 @@ def test_a_net_that_does_not_add_up_is_booked_as_paid_and_shown_open(
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain(setup)
-        await _start_reading(setup)
+        await start_settlement(setup)
         await _cut(setup, "net_differs")
-        await _read_settlement(setup)
+        await look_again(setup)
 
         assert await _exceptions(setup) == []
         assert await _line_states(setup) == ["booked"]
@@ -299,16 +286,16 @@ def test_a_balance_transfer_holds_part_of_one_payout_for_the_next(
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain(setup)
-        await _start_reading(setup)
+        await start_settlement(setup)
         await _cut(setup, "balance_transfer")
-        await _read_settlement(setup)
+        await look_again(setup)
         assert await _reconciliations(setup) == ["balanced"]
         # Held back at the PSP: still in psp_clearing.
         assert await _balance(setup, PspClearing) == HELD_BACK_MINOR
 
         await pay_again(setup)
         await _cut(setup)
-        await _read_settlement(setup)
+        await look_again(setup)
 
         assert await _exceptions(setup) == []
         assert await _reconciliations(setup) == ["balanced", "balanced"]
@@ -333,7 +320,7 @@ def test_a_payout_whose_lines_are_not_listed_yet_waits_open(
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain(setup)
-        await _start_reading(setup)
+        await start_settlement(setup)
         # The look comes due, and the cut lands just then.
         setup.clock[0] += setup.shop.account.settlement_interval
         await _cut(setup)
@@ -346,7 +333,7 @@ def test_a_payout_whose_lines_are_not_listed_yet_waits_open(
         assert 0 < net < captured
         assert await _differences(setup) == [net]
 
-        await _read_settlement(setup)
+        await look_again(setup)
         assert await _line_states(setup) == ["booked"]
         assert await _reconciliations(setup) == ["balanced"]
         assert await _balance(setup, PspClearing) == 0
@@ -360,13 +347,13 @@ def test_a_payment_settled_again_in_a_later_batch_is_an_exception(
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain(setup)
-        await _start_reading(setup)
+        await start_settlement(setup)
         await _cut(setup)
-        await _read_settlement(setup)
+        await look_again(setup)
         in_transit = await _balance(setup, PayoutInTransit)
 
         await _cut(setup, "settled_again")
-        await _read_settlement(setup)
+        await look_again(setup)
 
         assert await _exceptions(setup) == ["settled_twice"]
         assert await _line_states(setup) == ["booked", "exception"]
@@ -384,7 +371,7 @@ def test_settlement_ahead_of_our_books_waits_for_the_order(database_url: str) ->
         await approve_at_the_psp(setup)
         (attempt,) = await attempts_of(setup)
         assert attempt.state.value == "action_required"
-        await _start_reading(setup)
+        await start_settlement(setup)
         await _cut(setup)
         setup.clock[0] += setup.shop.account.settlement_interval
         async with await connect(setup.url) as worker:
@@ -421,7 +408,7 @@ def test_a_payment_settled_twice_keeps_its_first_line_whichever_runs_first(
         await approve_at_the_psp(setup)
         await drain(setup)
         assert await session_state(setup) == "completed"
-        await _start_reading(setup)
+        await start_settlement(setup)
         await _cut(setup)
         await _cut(setup, "settled_again")
         setup.clock[0] += setup.shop.account.settlement_interval
@@ -462,7 +449,7 @@ def test_a_payout_and_its_pages_add_up_in_whatever_order_they_are_decoded(
         await drain(setup)
         await pay_again(setup)
         await pay_again(setup)
-        await _start_reading(setup)
+        await start_settlement(setup)
         await _cut(setup)
         setup.clock[0] += setup.shop.account.settlement_interval
         http, now = setup.wired.http, setup.clock[0]
@@ -568,9 +555,9 @@ def test_a_line_and_a_payout_met_again_book_nothing_more(database_url: str) -> N
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain(setup)
-        await _start_reading(setup)
+        await start_settlement(setup)
         await _cut(setup)
-        await _read_settlement(setup)
+        await look_again(setup)
         entries = await count_rows(setup.url, "SELECT count(*) FROM journal_entry")
         async with await connect(setup.url) as conn, transaction(conn):
             line_id = SettlementLineId(
@@ -612,12 +599,12 @@ def test_a_failing_read_is_tried_again_and_reads_once(database_url: str) -> None
     async def body(setup: Setup) -> None:
         await approve_at_the_psp(setup)
         await drain(setup)
-        await _start_reading(setup)
+        await start_settlement(setup)
         await drain(setup)
         await _cut(setup)
         for fault in ("fail_500", "timeout_after_work"):
             await script(setup, "settlements", fault)
-        await _read_settlement(setup)
+        await look_again(setup)
         setup.clock[0] += timedelta(minutes=30)
         await drain(setup)
         assert await _line_states(setup) == ["booked"]

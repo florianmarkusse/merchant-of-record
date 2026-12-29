@@ -62,7 +62,7 @@ _MAJOR = re.compile(r"(-?)([0-9]+)(?:\.([0-9]+))?")
 def parse_major(text: str, currency: Currency) -> Money | InvalidAmount:
     """Parse a decimal string in major units ("12.34") at an edge. Digits are
     read by hand, never through float. More decimals than the currency has is
-    refused: a caller that must round does so explicitly with `divide`."""
+    refused: a caller that must round does so explicitly with `round_fraction`."""
     match = _MAJOR.fullmatch(text)
     if match is None:
         return InvalidAmount(text, "not_a_number")

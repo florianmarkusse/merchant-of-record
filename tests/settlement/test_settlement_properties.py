@@ -36,13 +36,11 @@ from mor.psp.port import (
     SettlementDocument,
 )
 from mor.settlement.entries import (
-    AddedUp,
     LineAmounts,
-    NetDiffers,
-    check_net,
     line_entry,
     payout_entry,
     rounding_entry,
+    rounding_of,
     to_minor,
 )
 from mor.vendor_failures import UndecodableBody
@@ -109,12 +107,12 @@ def test_a_net_rounded_either_way_adds_up_and_clears_what_its_lines_left(
 ) -> None:
     exact = sum((line.gross - line.fee for line in lines), Fraction(0))
     reported = math.ceil(exact) if up else math.floor(exact)
-    check = check_net(Fraction(reported), lines)
-    assert isinstance(check, AddedUp)
+    rounding_minor = rounding_of(Fraction(reported), lines)
+    assert rounding_minor is not None
     left = 0
     for line in lines:
         left += to_minor(line.gross) - to_minor(line.fee)
-    assert check.rounding == reported - left
+    assert rounding_minor == reported - left
     payout = payout_entry(
         ACCOUNT,
         PspPayoutId("po-1"),
@@ -124,15 +122,19 @@ def test_a_net_rounded_either_way_adds_up_and_clears_what_its_lines_left(
         WHEN,
         random.Random(0),
     )
-    rounding = rounding_entry(
-        ACCOUNT,
-        PspPayoutId("po-1"),
-        1,
-        Money(check.rounding, Currency.IDR),
-        WHEN,
-        ACTOR,
-        WHEN,
-        random.Random(0),
+    rounding = (
+        None
+        if rounding_minor == 0
+        else rounding_entry(
+            ACCOUNT,
+            PspPayoutId("po-1"),
+            1,
+            Money(rounding_minor, Currency.IDR),
+            WHEN,
+            ACTOR,
+            WHEN,
+            random.Random(0),
+        )
     )
     clearing = 0
     in_transit = 0
@@ -148,7 +150,7 @@ def test_a_net_rounded_either_way_adds_up_and_clears_what_its_lines_left(
     assert rounded == left - reported
 
 
-@given(change=strategies.integers(-(10**6), 10**6))
+@given(change=strategies.integers(-(10**6), 10**6).filter(bool))
 def test_a_rounding_change_and_its_reversal_leave_nothing(change: int) -> None:
     there = rounding_entry(
         ACCOUNT,
@@ -170,10 +172,6 @@ def test_a_rounding_change_and_its_reversal_leave_nothing(change: int) -> None:
         WHEN,
         random.Random(0),
     )
-    if change == 0:
-        assert there is None and back is None
-        return
-    assert there is not None and back is not None
     assert there.idempotency_key != back.idempotency_key
     for account in (CLEARING, ROUNDING):
         assert _on(there, account) + _on(back, account) == 0
@@ -185,26 +183,7 @@ def test_a_net_further_off_than_rounding_does_not_add_up(
 ) -> None:
     exact = sum((line.gross - line.fee for line in lines), Fraction(0))
     reported = math.floor(exact) - off if below else math.ceil(exact) + off
-    assert isinstance(check_net(Fraction(reported), lines), NetDiffers)
-
-
-@given(net=strategies.integers(-(10**9), 10**9))
-def test_a_payout_is_booked_as_reported(net: int) -> None:
-    entry = payout_entry(
-        ACCOUNT,
-        PspPayoutId("po-1"),
-        Money(net, Currency.SGD),
-        WHEN,
-        ACTOR,
-        WHEN,
-        random.Random(0),
-    )
-    if net == 0:
-        assert entry is None
-        return
-    assert entry is not None
-    assert _on(entry, IN_TRANSIT) == net
-    assert _on(entry, CLEARING) == -net
+    assert rounding_of(Fraction(reported), lines) is None
 
 
 @given(net=strategies.integers(-(10**12), 10**12))

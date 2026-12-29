@@ -42,24 +42,19 @@ class Balance:
 
 
 @dataclass(frozen=True, kw_only=True)
+class AccountFigures:
+    id: PspAccountId
+    name: str
+    settlement_mode: SettlementMode
+    last_read: str | None
+    open_exceptions: int
+    open_payouts: int
+
+
+@dataclass(frozen=True)
 class AccountSummary:
-    id: PspAccountId
-    name: str
-    settlement_mode: SettlementMode
-    last_read: str | None
+    account: AccountFigures
     balances: tuple[Balance, ...]
-    open_exceptions: int
-    open_payouts: int
-
-
-@dataclass(frozen=True, kw_only=True)
-class _AccountRow:
-    id: PspAccountId
-    name: str
-    settlement_mode: SettlementMode
-    last_read: str | None
-    open_exceptions: int
-    open_payouts: int
 
 
 async def _balances(conn: Connection, account_id: PspAccountId) -> tuple[Balance, ...]:
@@ -84,7 +79,7 @@ async def _balances(conn: Connection, account_id: PspAccountId) -> tuple[Balance
 
 
 async def account_summaries(conn: Connection) -> list[AccountSummary]:
-    async with conn.cursor(row_factory=class_row(_AccountRow)) as cur:
+    async with conn.cursor(row_factory=class_row(AccountFigures)) as cur:
         await cur.execute(
             """
             SELECT a.id, a.name, a.settlement_mode,
@@ -104,17 +99,7 @@ async def account_summaries(conn: Connection) -> list[AccountSummary]:
         rows = await cur.fetchall()
     found: list[AccountSummary] = []
     for row in rows:
-        found.append(
-            AccountSummary(
-                id=row.id,
-                name=row.name,
-                settlement_mode=row.settlement_mode,
-                last_read=row.last_read,
-                balances=await _balances(conn, row.id),
-                open_exceptions=row.open_exceptions,
-                open_payouts=row.open_payouts,
-            )
-        )
+        found.append(AccountSummary(row, await _balances(conn, row.id)))
     return found
 
 
@@ -122,7 +107,7 @@ async def account_summary(
     conn: Connection, account_id: PspAccountId
 ) -> AccountSummary | None:
     for summary in await account_summaries(conn):
-        if summary.id == account_id:
+        if summary.account.id == account_id:
             return summary
     return None
 
@@ -296,17 +281,12 @@ async def settled_of_refund(
 
 
 @dataclass(frozen=True)
-class Resolved:
+class Noted:
     pass
 
 
 @dataclass(frozen=True)
-class AlreadyResolved:
-    pass
-
-
-@dataclass(frozen=True)
-class NoSuchException:
+class AlreadyNoted:
     pass
 
 
@@ -315,7 +295,12 @@ class EmptyNote:
     pass
 
 
-type ResolveResult = Resolved | AlreadyResolved | NoSuchException | EmptyNote
+@dataclass(frozen=True)
+class NothingToNote:
+    pass
+
+
+type NoteResult = Noted | AlreadyNoted | EmptyNote | NothingToNote
 
 
 async def resolve_exception(
@@ -325,7 +310,7 @@ async def resolve_exception(
     note: str,
     actor: Actor,
     now: datetime,
-) -> ResolveResult:
+) -> NoteResult:
     """Record that a person looked, once: the insert is the guard, so a
     second form sent leaves the first note as it is."""
     if not note.strip():
@@ -337,7 +322,7 @@ async def resolve_exception(
         {"exception": exception_id, "account": account_id},
     )
     if not known:
-        return NoSuchException()
+        return NothingToNote()
     inserted = await has_row(
         conn,
         """
@@ -356,5 +341,47 @@ async def resolve_exception(
         },
     )
     if not inserted:
-        return AlreadyResolved()
-    return Resolved()
+        return AlreadyNoted()
+    return Noted()
+
+
+async def note_payout(
+    conn: Connection,
+    psp_account_id: PspAccountId,
+    payout_id: SettlementPayoutId,
+    note: str,
+    actor: Actor,
+    now: datetime,
+) -> NoteResult:
+    """A person says what they found about a flagged payout. Once. Books
+    nothing."""
+    if not note.strip():
+        return EmptyNote()
+    known = await has_row(
+        conn,
+        "SELECT 1 FROM settlement_payout"
+        " WHERE id = %(payout)s AND account_id = %(account)s",
+        {"payout": payout_id, "account": psp_account_id},
+    )
+    if not known:
+        return NothingToNote()
+    inserted = await has_row(
+        conn,
+        """
+        INSERT INTO settlement_payout_note
+          (payout_id, note, noted_at, actor_kind, actor_id)
+        VALUES (%(payout)s, %(note)s, %(now)s, %(actor_kind)s, %(actor_id)s)
+        ON CONFLICT (payout_id) DO NOTHING
+        RETURNING payout_id
+        """,
+        {
+            "payout": payout_id,
+            "note": note.strip(),
+            "now": now,
+            "actor_kind": actor.kind,
+            "actor_id": actor.id,
+        },
+    )
+    if not inserted:
+        return AlreadyNoted()
+    return Noted()

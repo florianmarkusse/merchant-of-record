@@ -24,12 +24,13 @@ Persistence functions take the connection first and never commit.
 
 import random
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from fractions import Fraction
 
 from messaging_kit.outcome import Applied, ConsumerOutcome, Stale
-from postgresql_kit.rows import has_row, maybe_value, one_row, one_value
+from postgresql_kit.rows import fetch_one, has_row, maybe_value, one_row, one_value
 from psycopg.rows import class_row
 
 from mor.audit import Actor, ActorKind
@@ -69,13 +70,11 @@ from mor.psp.registry import SettlementInbound
 from mor.refunds.store import refund_of_account
 from mor.settlement.entries import (
     ROUNDING,
-    AddedUp,
     LineAmounts,
-    NetDiffers,
-    check_net,
     line_entry,
     payout_entry,
     rounding_entry,
+    rounding_of,
     to_minor,
 )
 from mor.settlement.records import ExceptionKind, LineState, Reconciliation
@@ -284,23 +283,24 @@ async def lock_line(conn: Connection, line_id: SettlementLineId) -> LockedLine:
     )
 
 
-async def _lock_pending_lines(
-    conn: Connection, attempt_id: PaymentAttemptId
+async def lock_pending_lines(
+    conn: Connection, attempt_id: PaymentAttemptId, types: Sequence[LineType]
 ) -> list[LockedLine]:
-    """An attempt's capture lines not settled yet, by the PSP's own facts (when it
-    settled them, then its line ids): the same order whichever was stored
-    first. Lines of one report share their moment, so there the id
+    """An attempt's lines of `types` not settled yet, by the PSP's own facts
+    (when it settled them, then its line ids): the same order whichever was
+    stored first. Lines of one report share their moment, so there the id
     decides, and a PSP's ids need not sort by when they were made."""
     async with conn.cursor(row_factory=class_row(LockedLine)) as cur:
         await cur.execute(
             f"""
             SELECT {LINE_COLUMNS}
             FROM settlement_line l
-            WHERE l.attempt_id = %(attempt)s AND l.type = 'capture'
+            WHERE l.attempt_id = %(attempt)s
+              AND l.type = ANY(%(types)s::settlement_line_type[])
               AND l.state IN ('received', 'waiting')
             ORDER BY l.settled_at, l.vendor_line_id, l.account_id FOR UPDATE OF l
             """,
-            {"attempt": attempt_id},
+            {"attempt": attempt_id, "types": list(types)},
         )
         return await cur.fetchall()
 
@@ -366,59 +366,63 @@ async def _estimate(
     return Money(-collected, currency)  # collected is a credit
 
 
-async def _settle(
+async def book_fee(
     conn: Connection,
     line: LockedLine,
-    attempt: Attempt,
+    estimate: Money,
     now: datetime,
     rng: random.Random,
 ) -> None:
-    """One capture line against its attempt, both locked: book it, wait for
-    the order, or record why not."""
+    """Book a settled line's PSP fee against its estimate and mark the line
+    booked. The caller has already checked `line.currency`."""
+    entry = line_entry(
+        line.account_id,
+        line.vendor_line_id,
+        estimate,
+        Money(line.fee_minor, line.currency),
+        line.settled_at,
+        LINE_BOOKER,
+        now,
+        rng,
+    )
+    if entry is not None:
+        await record_entry(conn, entry)
+    await set_line_state(conn, line.id, LineState.BOOKED, now)
+
+
+@dataclass(frozen=True)
+class _Misfit:
+    kind: ExceptionKind
+    detail: str
+
+
+async def _misfit(
+    conn: Connection, line: LockedLine, attempt: Attempt
+) -> _Misfit | None:
     if line.provider_payment_id != attempt.provider_payment_id:
-        await record_exception(
-            conn,
-            line,
+        return _Misfit(
             ExceptionKind.UNKNOWN_REFERENCE,
             f"payment {line.provider_payment_id!r} is not the PSP's id for"
             f" attempt {attempt.id} ({attempt.provider_payment_id!r})",
-            now,
-            rng,
         )
-        return
     currency = attempt.amount.currency
     if line.currency != currency:
-        await record_exception(
-            conn,
-            line,
+        return _Misfit(
             ExceptionKind.CURRENCY_DIFFERS,
             f"line in {line.currency}, payment in {currency.value}",
-            now,
-            rng,
         )
-        return
     if attempt.state in ENDED_OTHERWISE:
-        await record_exception(
-            conn,
-            line,
+        return _Misfit(
             ExceptionKind.NOT_CAPTURED,
             f"attempt {attempt.id} is {attempt.state.value}",
-            now,
-            rng,
         )
-        return
     gross = Fraction(line.gross_numerator, line.gross_denominator)
     if gross != attempt.amount.amount_minor:
-        await record_exception(
-            conn,
-            line,
+        return _Misfit(
             ExceptionKind.AMOUNT_DIFFERS,
             f"gross {gross} {currency.value} minor, captured"
             f" {attempt.amount.amount_minor}",
-            now,
-            rng,
         )
-        return
     # One capture line of an attempt is booked at most: a second becomes
     # this exception.
     earlier = await maybe_value(
@@ -432,14 +436,25 @@ async def _settle(
         str,
     )
     if earlier is not None:
-        await record_exception(
-            conn,
-            line,
+        return _Misfit(
             ExceptionKind.SETTLED_TWICE,
             f"attempt {attempt.id} was settled by line {earlier}",
-            now,
-            rng,
         )
+    return None
+
+
+async def _settle(
+    conn: Connection,
+    line: LockedLine,
+    attempt: Attempt,
+    now: datetime,
+    rng: random.Random,
+) -> None:
+    """One capture line against its attempt, both locked: book it, wait for
+    the order, or record why not."""
+    misfit = await _misfit(conn, line, attempt)
+    if misfit is not None:
+        await record_exception(conn, line, misfit.kind, misfit.detail, now, rng)
         return
     # A capture that makes no order was booked as owed back
     # (docs/design-refunds.md §5): its line waits for nothing.
@@ -462,20 +477,8 @@ async def _settle(
                     rng,
                 )
         return
-    estimate = await _estimate(conn, attempt.id, currency)
-    entry = line_entry(
-        line.account_id,
-        line.vendor_line_id,
-        estimate,
-        Money(line.fee_minor, currency),
-        line.settled_at,
-        LINE_BOOKER,
-        now,
-        rng,
-    )
-    if entry is not None:
-        await record_entry(conn, entry)
-    await set_line_state(conn, line.id, LineState.BOOKED, now)
+    estimate = await _estimate(conn, attempt.id, attempt.amount.currency)
+    await book_fee(conn, line, estimate, now, rng)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -614,7 +617,7 @@ async def settle_pending(
     (found by the order fuzzer, 20-Nov-2026). Consumer
     `settlement_line_book`, the attempt locked; it locks the lines it
     books."""
-    lines = await _lock_pending_lines(conn, attempt.id)
+    lines = await lock_pending_lines(conn, attempt.id, (LineType.CAPTURE,))
     if not lines:
         return Stale()
     for line in lines:
@@ -640,8 +643,9 @@ class LockedPayout:
 
 
 _PAYOUT_COLUMNS = """
-id, account_id, vendor_payout_id, currency, net_numerator, net_denominator,
-paid_out_at, booked_at, rounding_minor, rounding_entries
+p.id, p.account_id, p.vendor_payout_id, p.currency, p.net_numerator,
+p.net_denominator, p.paid_out_at, p.booked_at, p.rounding_minor,
+p.rounding_entries
 """
 
 
@@ -650,8 +654,8 @@ async def lock_payout(conn: Connection, payout_id: SettlementPayoutId) -> Locked
         conn,
         f"""
         SELECT {_PAYOUT_COLUMNS}
-        FROM settlement_payout
-        WHERE id = %(payout)s FOR UPDATE
+        FROM settlement_payout p
+        WHERE p.id = %(payout)s FOR UPDATE OF p
         """,
         {"payout": payout_id},
         LockedPayout,
@@ -685,56 +689,29 @@ async def book_payout(
     return Applied()
 
 
-@dataclass(frozen=True)
-class PayoutKey:
-    account_id: PspAccountId
-    vendor_payout_id: PspPayoutId
-
-
-_PAYOUT_KEY_COLUMNS = "account_id, vendor_payout_id"
-
-
-async def payout_key(
+async def lock_payout_of(
     conn: Connection, fact: SettlementLineReceivedV1 | SettlementPayoutReportedV1
-) -> PayoutKey:
-    """Which payout a fact is about, by the PSP's id: a line names it before
-    the payout may be stored."""
+) -> LockedPayout | None:
+    """Lock the payout a fact is about, if it is stored yet: a line names it
+    by the PSP's id before the payout may have arrived."""
     match fact:
-        case SettlementLineReceivedV1(settlement_line_id=line_id):
-            return await one_row(
-                conn,
-                f"SELECT {_PAYOUT_KEY_COLUMNS} FROM settlement_line"
-                " WHERE id = %(line)s",
-                {"line": line_id},
-                PayoutKey,
-            )
         case SettlementPayoutReportedV1(settlement_payout_id=payout_id):
-            return await one_row(
+            return await lock_payout(conn, payout_id)
+        case SettlementLineReceivedV1(settlement_line_id=line_id):
+            return await fetch_one(
                 conn,
-                f"SELECT {_PAYOUT_KEY_COLUMNS} FROM settlement_payout"
-                " WHERE id = %(payout)s",
-                {"payout": payout_id},
-                PayoutKey,
+                f"""
+                SELECT {_PAYOUT_COLUMNS}
+                FROM settlement_payout p
+                JOIN settlement_line l
+                  ON l.account_id = p.account_id
+                 AND l.vendor_payout_id = p.vendor_payout_id
+                WHERE l.id = %(line)s
+                FOR UPDATE OF p
+                """,
+                {"line": line_id},
+                LockedPayout,
             )
-
-
-async def lock_payout_by_key(conn: Connection, key: PayoutKey) -> LockedPayout | None:
-    """The payout a key names, under its lock, if it is stored yet."""
-    async with conn.cursor(row_factory=class_row(LockedPayout)) as cur:
-        await cur.execute(
-            f"""
-            SELECT {_PAYOUT_COLUMNS}
-            FROM settlement_payout
-            WHERE account_id = %(account_id)s
-              AND vendor_payout_id = %(vendor_payout_id)s
-            FOR UPDATE
-            """,
-            {
-                "account_id": key.account_id,
-                "vendor_payout_id": key.vendor_payout_id,
-            },
-        )
-        return await cur.fetchone()
 
 
 async def reconcile_payout(
@@ -773,14 +750,11 @@ async def reconcile_payout(
         amounts.append(LineAmounts(gross=gross, fee=fee))
         exact += gross - fee
     reported = Fraction(payout.net_numerator, payout.net_denominator)
-    reconciliation = Reconciliation.OPEN
-    target = 0
-    match check_net(reported, amounts):
-        case AddedUp(rounding=rounding):
-            reconciliation = Reconciliation.BALANCED
-            target = rounding
-        case NetDiffers():
-            pass
+    rounding = rounding_of(reported, amounts)
+    reconciliation = (
+        Reconciliation.OPEN if rounding is None else Reconciliation.BALANCED
+    )
+    target = 0 if rounding is None else rounding
     rounding_entries = payout.rounding_entries
     change = target - payout.rounding_minor
     if change != 0:
@@ -795,7 +769,6 @@ async def reconcile_payout(
             now,
             rng,
         )
-        assert entry is not None  # a change is never zero here
         await record_entry(conn, entry)
     difference = reported - exact
     await conn.execute(

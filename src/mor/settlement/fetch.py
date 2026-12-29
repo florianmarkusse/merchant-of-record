@@ -234,14 +234,9 @@ async def complete_fetch(
 
 
 def _retry(failure: Unavailable | OutcomeUnknown | UndecodableBody) -> RetryLater:
-    match failure:
-        case Unavailable(detail=detail) | OutcomeUnknown(detail=detail):
-            # Reads only: trying again later is always safe.
-            return RetryLater(f"settlement: {detail}")
-        case UndecodableBody(detail=detail):
-            # An answer the PSP does not document: retried, and visible as
-            # a failing delivery until a person or a fixed client reads it.
-            return RetryLater(f"settlement answer: {detail}")
+    """Reads only: trying again later is always safe, and an undecodable answer
+    stays visible as a failing delivery until fixed."""
+    return RetryLater(f"settlement: {failure.detail}")
 
 
 async def _look_now(

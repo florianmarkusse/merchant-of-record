@@ -42,7 +42,6 @@ from mor.ids import (
     RefundId,
 )
 from mor.ledger.account import (
-    Account,
     DutiesPayable,
     FxFeeCollected,
     FxPosition,
@@ -53,7 +52,15 @@ from mor.ledger.account import (
     ShippingPayable,
     TaxPayable,
 )
-from mor.ledger.entry import JournalEntry, Line, build_entry, credit, debit, post
+from mor.ledger.entry import (
+    JournalEntry,
+    Line,
+    build_entry,
+    credit,
+    debit,
+    post,
+    summed,
+)
 from mor.money.amount import Money, negated
 from mor.money.convert import converted_minor
 from mor.money.currency import Currency
@@ -75,10 +82,10 @@ class Passed:
 
 
 def sum_of(parts: Sequence[RefundPart]) -> Share:
-    summed = Share()
+    total = Share()
     for part in parts:
-        summed = plus(summed, part.share)
-    return summed
+        total = plus(total, part.share)
+    return total
 
 
 def besides_goods(reason: OrderRefundReason, share: Share) -> int:
@@ -112,12 +119,6 @@ class OrderScope:
     carrier: CarrierCode
 
 
-@dataclass(frozen=True)
-class _Balance:
-    account: Account
-    currency: Currency
-
-
 def request_entry(
     refund_id: RefundId,
     reason: OrderRefundReason,
@@ -131,26 +132,24 @@ def request_entry(
     rng: random.Random,
 ) -> JournalEntry:
     """`passed`: None when the refund is ours."""
-    sums: dict[_Balance, int] = {}
-
-    def add(account: Account, amount: Money) -> None:
-        key = _Balance(account, amount.currency)
-        sums[key] = sums.get(key, 0) + amount.amount_minor
-
     share = sum_of(parts)
     total = total_of(share)
-    add(TaxPayable(scope.country), Money(share.tax, currency))
+    raw: list[Line] = [Line(TaxPayable(scope.country), Money(share.tax, currency))]
     match bearer_of(reason):
         case RefundBearer.OURS:
             assert passed is None, refund_id
-            add(RefundBorne(), Money(total - share.tax, currency))
+            raw.append(Line(RefundBorne(), Money(total - share.tax, currency)))
         case RefundBearer.MERCHANT:
             assert passed is not None, refund_id
             if never_sent(reason):
-                add(ShippingPayable(scope.carrier), Money(share.shipping, currency))
+                raw.append(
+                    Line(
+                        ShippingPayable(scope.carrier), Money(share.shipping, currency)
+                    )
+                )
                 held = share.duty_paid_fee + share.border
-                add(DutiesPayable(scope.carrier), Money(held, currency))
-            add(FxFeeCollected(), Money(share.conversion_fee, currency))
+                raw.append(Line(DutiesPayable(scope.carrier), Money(held, currency)))
+            raw.append(Line(FxFeeCollected(), Money(share.conversion_fee, currency)))
             seller = MerchantPayable(scope.merchant_id)
             for part in parts:
                 if part.line is None or part.units is None:
@@ -158,30 +157,26 @@ def request_entry(
                 goods = Money(part.share.goods, currency)
                 price = sold[part.line].unit_price
                 if price.currency == currency:
-                    add(seller, goods)
+                    raw.append(Line(seller, goods))
                     continue
                 exact = price.amount_minor * part.units
-                add(FxPosition(), goods)
-                add(FxPosition(), Money(-exact, price.currency))
-                add(seller, Money(exact, price.currency))
+                raw.append(Line(FxPosition(), goods))
+                raw.append(Line(FxPosition(), Money(-exact, price.currency)))
+                raw.append(Line(seller, Money(exact, price.currency)))
             if passed.merchant.currency == currency:
-                add(seller, passed.of_refund)
+                raw.append(Line(seller, passed.of_refund))
             else:
                 converted = passed.merchant
-                add(FxPosition(), passed.of_refund)
-                add(FxPosition(), negated(converted))
-                add(seller, converted)
-    add(RefundPayable(scope.psp_account_id), Money(-total, currency))
-    lines: list[Line] = []
-    for balance, amount in sums.items():
-        if amount != 0:
-            lines.append(Line(balance.account, Money(amount, balance.currency)))
+                raw.append(Line(FxPosition(), passed.of_refund))
+                raw.append(Line(FxPosition(), negated(converted)))
+                raw.append(Line(seller, converted))
+    raw.append(Line(RefundPayable(scope.psp_account_id), Money(-total, currency)))
     return build_entry(
         JournalKey(f"refund:{refund_id}"),
         f"refund {refund_id}: {reason.value}",
         now,
         actor,
-        lines,
+        summed(raw),
         now,
         rng,
         order_id=scope.order_id,

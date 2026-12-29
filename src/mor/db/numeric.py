@@ -18,8 +18,6 @@ class WholeNumericLoader(Loader):
     """Text format only: no cursor of ours asks for binary results."""
 
     def load(self, data: Buffer) -> int:
-        text = bytes(data).decode("ascii")
-        if not text.removeprefix("-").isdigit():
-            # A CHECK keeps every numeric column whole: this is a bug.
-            raise ValueError(f"numeric {text!r} is not a whole number")
-        return int(text)
+        # A CHECK keeps every numeric column whole; a fractional one raises
+        # ValueError here.
+        return int(bytes(data))

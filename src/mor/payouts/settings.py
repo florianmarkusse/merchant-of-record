@@ -5,12 +5,13 @@ newest in force. Never commits."""
 import random
 import re
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from postgresql_kit.rows import fetch_all, fetch_one, maybe_value
 
 from mor.audit import Actor
+from mor.dates import start_of_day
 from mor.db.connect import Connection
 from mor.ids import (
     MerchantId,
@@ -231,10 +232,6 @@ def account_number_place(destination_id: MerchantPayoutDestinationId) -> str:
     return f"merchant_payout_destination.account_number:{destination_id}"
 
 
-def month_start(month: date) -> datetime:
-    return datetime.combine(month, time(), UTC)
-
-
 def month_after(month: date) -> date:
     return (month.replace(day=1) + timedelta(days=32)).replace(day=1)
 
@@ -322,6 +319,6 @@ async def set_destination(
     if number == 1:
         month = month_after(now.date())
         await schedule_run(
-            conn, payee.merchant_id, month, month_start(month), actor, now, rng
+            conn, payee.merchant_id, month, start_of_day(month), actor, now, rng
         )
     return None

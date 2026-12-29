@@ -46,23 +46,23 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-import mor.bank.matching
 from mor.audit import Actor, ActorKind
 from mor.db.connect import connect
 from mor.ids import ActorId, PspAccountId, SettlementExceptionId, SettlementPayoutId
 from mor.settlement.records import Reconciliation
 from mor.settlement.review import (
     AccountSummary,
-    AlreadyResolved,
+    AlreadyNoted,
     EmptyNote,
     ExceptionRow,
-    NoSuchException,
+    Noted,
+    NothingToNote,
     PayoutRow,
-    Resolved,
     UnmatchedEvent,
     account_summaries,
     account_summary,
     exceptions_of,
+    note_payout,
     payout_difference,
     payout_flagged,
     payouts_of,
@@ -96,15 +96,16 @@ def _balances(summary: AccountSummary) -> Child:
 def render_accounts(summaries: list[AccountSummary]) -> Html:
     rows: list[Child] = []
     for summary in summaries:
+        account = summary.account
         rows.append(
             tr(
                 {},
-                td({}, a({"href": f"{PAGE}/{summary.id}"}, summary.name)),
-                td({}, summary.settlement_mode),
-                td({}, summary.last_read or "—"),
+                td({}, a({"href": f"{PAGE}/{account.id}"}, account.name)),
+                td({}, account.settlement_mode),
+                td({}, account.last_read or "—"),
                 td({}, _balances(summary)),
-                td({"class": "num"}, str(summary.open_exceptions)),
-                td({"class": "num"}, str(summary.open_payouts)),
+                td({"class": "num"}, str(account.open_exceptions)),
+                td({"class": "num"}, str(account.open_payouts)),
             )
         )
     listing: Child = p({"class": "muted"}, "No PSP accounts yet.")
@@ -279,25 +280,26 @@ def render_account(
     note: str | None,
     now: datetime,
 ) -> Html:
+    account = summary.account
     return staff_page(
-        summary.name,
+        account.name,
         PAGE,
         p({}, a({"href": PAGE}, "All accounts")),
-        h1({}, f"Settlement: {summary.name}"),
+        h1({}, f"Settlement: {account.name}"),
         p({"role": "status"}, strong({}, note)) if note else None,
         div({"class": "balances"}, _balances(summary)),
         p(
             {"class": "muted"},
-            f"Settles by {summary.settlement_mode}; last read "
-            f"{summary.last_read or 'nothing yet'}. Resolving an exception"
+            f"Settles by {account.settlement_mode}; last read "
+            f"{account.last_read or 'nothing yet'}. Resolving an exception"
             " records what was found and books nothing: a correction is a"
             " journal entry made by hand. A payout is open until the lines"
             " that have arrived add up to its net; lines may still be on"
             " their way. Once its credit is in our bank, a payout still open,"
             " or whose credit is not its net, is flagged.",
         ),
-        section({}, h2({}, "Exceptions"), _exception_rows(summary.id, found)),
-        section({}, h2({}, "Payouts"), _payout_rows(summary.id, payouts, now)),
+        section({}, h2({}, "Exceptions"), _exception_rows(account.id, found)),
+        section({}, h2({}, "Payouts"), _payout_rows(account.id, payouts, now)),
         section(
             {},
             h2({}, "Events naming no payment"),
@@ -351,13 +353,13 @@ async def resolve(
             conn, account_id, exception_id, sent.note, PERSON, now
         )
     match result:
-        case Resolved():
+        case Noted():
             note = "resolved"
-        case AlreadyResolved():
+        case AlreadyNoted():
             note = "already resolved: the first note stands"
         case EmptyNote():
             note = "not resolved: write what was found"
-        case NoSuchException():
+        case NothingToNote():
             return Response("no such exception", status_code=404)
     return back_to(f"{PAGE}/{account_id}", note)
 
@@ -378,16 +380,14 @@ async def note_on_payout(
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        result = await mor.bank.matching.note_payout(
-            conn, account_id, payout_id, sent.note, PERSON, now
-        )
+        result = await note_payout(conn, account_id, payout_id, sent.note, PERSON, now)
     match result:
-        case mor.bank.matching.Noted():
+        case Noted():
             note = "noted"
-        case mor.bank.matching.AlreadyNoted():
+        case AlreadyNoted():
             note = "already noted: the first note stands"
-        case mor.bank.matching.EmptyNote():
+        case EmptyNote():
             note = "not noted: write what was found"
-        case mor.bank.matching.NothingToNote():
+        case NothingToNote():
             return Response("no such payout", status_code=404)
     return back_to(f"{PAGE}/{account_id}", note)
