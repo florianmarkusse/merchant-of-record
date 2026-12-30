@@ -57,6 +57,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
+import pytest
 from fuzz_check import replay
 from hypothesis import settings, strategies
 from hypothesis.stateful import (
@@ -733,7 +734,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         reason=strategies.sampled_from(REASONS),
         then=strategies.sampled_from(CONFIRMED),
     )
-    def a_parcel_never_arrives_and_a_person_refunds_it(
+    def a_parcelnever_arrives_and_a_person_refunds_it(
         self,
         data: strategies.DataObject,
         reason: UndeliveredReason,
@@ -742,7 +743,7 @@ class ShipmentFlow(RuleBasedStateMachine):
         """The carrier tells the journey until it lost the parcel, brought it back or
         destroyed it. `then`: what follows on the person's reading of that."""
         label = data.draw(strategies.sampled_from(self.run(self._bound_to_fail())))
-        self.run(self._never_arrives(label, reason, then))
+        self.run(self.never_arrives(label, reason, then))
 
     @precondition(lambda self: self.mode != CarrierTrackingMode.POLL)
     @rule()
@@ -954,12 +955,15 @@ class ShipmentFlow(RuleBasedStateMachine):
             self.now += timedelta(hours=12)
             await self._catch_up()
 
-    async def _never_arrives(
+    async def never_arrives(
         self, label: FakeLabel, reason: UndeliveredReason, then: Confirmed
     ) -> None:
+        """It turns up once: not again where the carrier told that before, though we may
+        not have taken it in."""
         script = SCRIPTS[script_of(label)]
-        turns_up = script[-1] == "delivered"
-        for step in unreleased(label):
+        untold = unreleased(label)
+        turns_up = script[-1] == "delivered" and len(script) - 1 in untold
+        for step in untold:
             if not (turns_up and step == len(script) - 1):
                 await self._told(label, step)
         failed: Failing | None = None
@@ -1316,3 +1320,39 @@ def test_every_paid_order_gets_one_label_and_its_events_through_faults_and_crash
         examples=examples(hypothesis_profile, 30),
         reach_dir=reach.REACH_DIR,
     )
+
+
+@pytest.mark.parametrize("then", ["it turned up first", "it turns up"])
+def test_a_parcel_does_not_turn_up_twice_when_the_news_of_it_was_lost(
+    migrated_test_database: str, then: Confirmed
+) -> None:
+    """Of the soak of 29-Dec-2026: the carrier had told, in a push signed badly, that
+    the lost parcel was delivered, and the scene had it tell so again."""
+    flow = ShipmentFlow()
+    try:
+        flow.paid_orders(
+            rng=random.Random(0),
+            guard=DuplicateGuard.VENDOR_CONSTRAINT,
+            lines=["FOUND 1 Example Road"],
+            planned=[],
+            mode=CarrierTrackingMode.PUSH_FAT,
+            pushes_first=False,
+            then="nothing",
+            dates_ahead=False,
+            cancels=False,
+            by_hand=False,
+        )
+        flow.the_worker_catches_up()
+        label = flow.run(labels_with_news(flow.worker))[0]
+        news = {
+            "tracking_number": label.tracking_number,
+            "step": unreleased(label)[-1],
+            "push": "bad_signature",
+        }
+        released = flow.control.post(f"{flow.base}/events/release", json=news)
+        assert flow.run(released).status_code == 200
+        told = flow.run(labels_with_news(flow.worker))[0]
+        flow.run(flow.never_arrives(told, REASONS[0], then))
+        assert "refunded as lost" in flow.met
+    finally:
+        flow.teardown()

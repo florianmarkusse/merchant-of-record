@@ -67,7 +67,7 @@ async def _standings(conn: Connection) -> list[_Standing]:
           coalesce(w.state IN ('out_of_stock', 'timed_out', 'cancelled'), false)
             OR EXISTS (SELECT 1 FROM shipment s WHERE s.order_id = c.order_id
                        AND s.sequence = 0 AND s.booking_state = 'cancelled') AS unsent,
-          n.write_key IS NOT NULL AS connected,
+          n.state = 'connected' AND n.write_key IS NOT NULL AS connected,
           EXISTS (SELECT 1 FROM order_copy_line l
                   WHERE l.copy_id = c.id AND NOT EXISTS (
                     SELECT 1 FROM fake_vendor.shop_fake_variant v

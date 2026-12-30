@@ -75,13 +75,14 @@ from mor.ids import (
     VariantId,
 )
 from mor.messaging.delivery import Candidate
+from mor.messaging.guard import DuplicateGuard
 from mor.messaging.routing import ConsumerName
 from mor.messaging.worker import drain_once
 from mor.orders.confirmations import TIME_TO_CONFIRM
 from mor.payments.attempts import TIME_TO_PAY
-from mor.shops.comparing import RunStarted, ask_for_run, next_night
+from mor.shops.comparing import AlreadyRunning, RunStarted, ask_for_run, next_night
 from mor.shops.port import ShopBrand
-from mor.shops.records import OrderCopies, SyncMode, TokenMode
+from mor.shops.records import CopyStock, OrderCopies, SyncMode, TokenMode
 from mor.storefront.approving import Naming
 from tests.budget import Profile, examples
 from tests.flow import reach
@@ -1873,12 +1874,23 @@ class CatalogFlow(RuleBasedStateMachine):
         await self._compare(shop)
 
     async def _compare(self, shop: ShopDomain) -> None:
+        """By a comparison that begins now. One under way may have read its pages before
+        what the scene changed, or wait to be retried: it ends first."""
+        await self._catch_up()
         for connection in await connections(self.worker):
-            if connection.shop_domain == shop:
+            if connection.shop_domain != shop:
+                continue
+            for _ in range(8):  # past every retry, as in `_settle`
                 async with transaction(self.worker):
-                    await ask_for_run(
+                    asked = await ask_for_run(
                         self.worker, connection.id, STAFF, self.clock[0], self.rng
                     )
+                if not isinstance(asked, AlreadyRunning):
+                    break
+                self.clock[0] += timedelta(minutes=10)
+                await self._catch_up()
+            else:
+                raise AssertionError("a comparison never ended")
         await self._catch_up()
 
     async def _read_the_change(self, shop: ShopDomain) -> None:
@@ -2098,3 +2110,67 @@ def test_what_we_hold_is_what_the_shop_has_through_lost_webhooks_and_crashes(
         examples=examples(hypothesis_profile, 30),
         reach_dir=reach.REACH_DIR,
     )
+
+
+def test_a_scene_goes_on_from_its_change_though_a_comparison_waits_to_be_retried(
+    migrated_test_database: str,
+) -> None:
+    """Of the soak of 30-Dec-2026: a comparison that the shop failed to answer was
+    still under way, so that no other began, and two buyers wanted what we had read of
+    the product before."""
+    shop = SHOPS[0]
+    flow = CatalogFlow()
+    try:
+        flow.shops_are_connected(
+            rng=random.Random(0),
+            picks=random.Random(0),
+            flavour="static",
+            copies=None,
+            one_merchant=False,
+            ran=True,
+        )
+        uncounted = replace(size(PRODUCTS[0], "0", None), stock=None)
+        before = replace(new_goods(PRODUCTS[0], random.Random(0)), sizes=(uncounted,))
+        flow.run(put(flow.world, before, "once", shop))
+        flow.a_person_asks_for_a_comparison(shop=shop)
+        flow.the_worker_catches_up()
+        flow.the_next_call_goes_wrong(kind="fail_500", operation="products")
+        flow.a_person_asks_for_a_comparison(shop=shop)
+        flow.the_worker_catches_up()
+        flow.two_buyers_want_the_last_one(
+            shop=shop,
+            picks=random.Random(0),
+            how="its number",
+            then="counted otherwise",
+        )
+    finally:
+        flow.teardown()
+
+
+def test_a_copy_may_stay_in_a_shop_that_left_without_telling_us(
+    migrated_test_database: str,
+) -> None:
+    """Of a fuzz run of 30-Dec-2026: the shop's word that it removed our app was held,
+    so we still had its key as the order timed out, and the check wanted the copy
+    cancelled there."""
+    shop = SHOPS[0]
+    flow = CatalogFlow()
+    try:
+        flow.shops_are_connected(
+            rng=random.Random(0),
+            picks=random.Random(0),
+            flavour="signed",
+            copies=OrderCopies(CopyStock.TAKES_STOCK, DuplicateGuard.VENDOR_CONSTRAINT),
+            one_merchant=False,
+            ran=True,
+        )
+        flow.two_buyers_want_the_last_one(
+            shop=shop, picks=random.Random(0), how="stock", then="nothing"
+        )
+        flow.the_worker_catches_up()
+        flow.a_buyer_answers_at_the_psp(picks=random.Random(2))  # who pays
+        flow.the_worker_catches_up()
+        assert "a copy made" in flow.run(copies_reached(flow.worker))
+        flow.a_shop_removes_our_app(shop=shop, push="held")
+    finally:
+        flow.teardown()
