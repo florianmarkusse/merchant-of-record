@@ -101,7 +101,19 @@ distinct), fixing the live route service hash bug. `markets/source.py` decodes a
 `duties/lookups.py` and `scripts/markets.py` (now validating through `mor.markets.source.parse`
 and sharing `scroll_table`, `status_cell`, `exponent`, `chained_rate` and domain enums) are
 simplified, and redundant tests in `tests/markets` and `tests/tax` are trimmed.
-**Next is step 11.**
+Step 11 is done. `mor.dev_vendors.answers` shares `ErrorAnswer`, `error_response`, `read_json`
+and `fake_page`; `mor.dev_vendors.webhooks` shares `PushHow`, `sign` and `push_signed`;
+`mor.dev_vendors.connection` shares `next_number` and `new_id`. `psp.py`, `carrier.py`,
+`rail.py`, `bank.py`, `duty.py`, `shop.py`, `carrier_invoices.py` and `migrate.py` read rows
+straight into answer `Struct`s with `fetch_one`/`fetch_all`/`one_row`/`maybe_value`, decode
+faults with `msgspec.convert(taken, Fault | None)`, share `PushBody` in `shop.py`, default
+`_CutLine` and combine the refund loops in `psp.py`, and drop the redundant fault matches in
+`carrier.py`. `public_ids.py` and `sealed.py` are trimmed, `seed.py` keeps the prod guard in
+`lock_seed` alone and sends setup through `tell_fakes` and `FakeCall`, and `tests/test_seed.py`
+and `tests/dev_vendors/test_carrier_fake.py` drop the redundant checks. Report 12's A14
+(unknown-flavour 404 guards), A16 and B3 (statement-count traps for the pinned seeds), B1 and
+B2 (decisions) and T3 were left.
+**Next is step 12.**
 
 ## Decisions
 
@@ -329,6 +341,8 @@ Tier: standard — mostly records copied into identical ones.
 
 12. An item that changes how many statements a fake runs shifts the pinned seeds of
 the shipment and return runs: the report marks them.
+
+Done.
 
 ### 12. Shops, catalog, storefront, checkout, quote
 
