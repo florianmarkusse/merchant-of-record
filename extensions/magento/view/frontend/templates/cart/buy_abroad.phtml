@@ -1,0 +1,35 @@
+<?php
+declare(strict_types=1);
+
+/** @var \BorderTabby\Extension\Block\Cart\BuyAbroad $block */
+if (!$block->isVisible()) {
+    return;
+}
+?>
+<div class="bordertabby-buy-abroad" style="margin-top: 1em; padding: 1em; border: 1px solid #ddd;">
+    <form method="post" action="<?= $block->escapeUrl($block->getActionUrl()) ?>">
+        <?= $block->getBlockHtml('formkey') ?>
+        <div class="field">
+            <label class="label" for="bordertabby-country">
+                <strong><?= $block->escapeHtml(__('Delivering abroad? Choose your country:')) ?></strong>
+            </label>
+            <div class="control" style="margin: 0.5em 0;">
+                <select id="bordertabby-country" name="bordertabby_country" style="width: 100%;">
+                    <?php foreach ($block->getCountries() as $country): ?>
+                        <option value="<?= $block->escapeHtmlAttr($country['code']) ?>">
+                            <?= $block->escapeHtml($country['name']) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+        </div>
+        <div class="actions">
+            <button type="submit" class="action primary checkout" style="width: 100%;">
+                <span><?= $block->escapeHtml(__('Buy from abroad')) ?></span>
+            </button>
+        </div>
+        <p class="bordertabby-notice" style="font-size: 0.9em; margin-top: 0.75em; margin-bottom: 0;">
+            <?= $block->escapeHtml($block->getNoticeText()) ?>
+        </p>
+    </form>
+</div>

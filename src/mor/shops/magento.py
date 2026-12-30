@@ -1,7 +1,8 @@
-"""Magento 2 / Adobe Commerce (docs/design-storefront.md §2, §5, §9, §12): its REST V1
-API over OAuth 1.0a (HMAC-SHA256). Docs read on 29-Dec-2026. Strictly read-only: reads
-store configuration, products (simple and configurable), attributes and inventory (MSI
-with legacy `stock_item` fallback).
+"""Magento 2 / Adobe Commerce (docs/design-storefront.md §2, §5, §9, §12;
+docs/design-in-shop.md §2, §4, §6): its REST V1 API over OAuth 1.0a (HMAC-SHA256) for
+reading store configuration, products (simple and configurable), attributes and
+inventory (MSI with legacy `stock_item` fallback), plus order copies through our
+extension (`extensions/magento/`). Docs read on 29-Dec-2026 and 30-Dec-2026.
 
 A simple product may be listed alone and be an option of several configurables at once
 (`catalog_product_super_link` is unique on the pair, read on 30-Dec-2026). Listed alone,
@@ -43,15 +44,19 @@ from mor.ids import (
     LanguageCode,
     ShopDomain,
     ShopItemId,
+    ShopOrderId,
     ShopProductId,
     ShopVariantId,
 )
 from mor.money.currency import Currency
-from mor.shops import reading
+from mor.shops import extension_copies, reading
 from mor.shops.calling import ill_matched
 from mor.shops.port import (
     AccessRefused,
+    CancelCopyResult,
     CatalogPage,
+    CopyRequest,
+    CreateCopyResult,
     ListedProduct,
     PageResult,
     ProductGone,
@@ -928,4 +933,40 @@ async def read_page(
         next_page=next_page,
         prices_include_tax=True,
         media_origin=config.media_origin,
+    )
+
+
+async def create_copy(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    write_key: str,
+    request: CopyRequest,
+) -> CreateCopyResult:
+    """Our extension's endpoint (`extensions/magento/`), with its own write key."""
+    return await extension_copies.create_copy(
+        http,
+        app.timeout,
+        f"https://{shop_domain}/bordertabby/v1",
+        write_key,
+        request,
+    )
+
+
+async def cancel_copy(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    write_key: str,
+    shop_order_id: ShopOrderId,
+    *,
+    put_back: bool,
+) -> CancelCopyResult:
+    return await extension_copies.cancel_copy(
+        http,
+        app.timeout,
+        f"https://{shop_domain}/bordertabby/v1",
+        write_key,
+        shop_order_id,
+        put_back=put_back,
     )

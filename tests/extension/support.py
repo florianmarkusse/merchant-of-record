@@ -257,7 +257,8 @@ def php_extension(name: str, cart_base: str) -> Extension:
 
 
 WOOCOMMERCE = php_extension("WooCommerce's", f"https://{SHOP}/cart")
-EXTENSIONS = (FAKE, WOOCOMMERCE)
+MAGENTO = php_extension("Magento's", f"https://{SHOP}/checkout/cart")
+EXTENSIONS = (FAKE, WOOCOMMERCE, MAGENTO)
 
 
 # --- its key, and a request of our own making ----------------------------------------

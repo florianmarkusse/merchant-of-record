@@ -3,8 +3,9 @@
 Status: revised with the owner's answers of 30-Dec-2026. Built: order copies on the fake
 shop, when their label is booked, and their pages (§4, `mor.order_copies`); the merchant's
 own address (§3, `mor.hosts`); the extension's protocol, on the fake shop (§2,
-`mor.extension`); WooCommerce's extension (`extensions/woocommerce/`, sharing
-`extensions/php/` and `mor.shops.extension_copies`). It adds to
+`mor.extension`); WooCommerce's extension (`extensions/woocommerce/`) and Magento's
+extension (`extensions/magento/`), both sharing `extensions/php/` and
+`mor.shops.extension_copies`. It adds to
 `design-storefront.md` (S). The step that builds a part rewrites what it overturns there:
 §1 and §8 (nothing is changed in the shop), §7 (every order from the shop's stock waits)
 and §12 (read-only).
@@ -330,6 +331,16 @@ Read on 30-Dec-2026.
   over REST are reported not to take stock, by
   [a vendor's module](https://packagist.org/packages/hyva-themes/magento2-inventory-order-reservation)
   and forum posts, not by Adobe. The marketplace's full terms are not read.
+  - Built in `extensions/magento/` (`BorderTabby_Extension`): custom frontend router
+    endpoints (`/bordertabby/v1/orders` and `…/cancel`) authenticated with
+    `BorderTabby-Write-Key`, `bordertabby_order_copies` InnoDB table (`reference`
+    `PRIMARY KEY`), ascending `product_id` row locks on `cataloginventory_stock_item`,
+    MSI reservations via `PlaceReservationsForSalesEventInterface` (with legacy `qty`
+    fallback), direct `OrderRepositoryInterface::save()` with `can_send_new_email_flag`
+    false (zero emails, exact merchant amounts), and cart form in `checkout.cart.methods`
+    plus `controller_action_predispatch_checkout_cart_index` return check. Not yet tried
+    on a live Magento 2 install (check MSI reservations, zero emails, and cart layout
+    once a real store is available).
 - **BigCommerce.** Its
   [app requirements](https://docs.bigcommerce.com/developer/docs/integrations/apps/guide/approval-requirements)
   pause new payment integrations in the public marketplace, want an app that changes the

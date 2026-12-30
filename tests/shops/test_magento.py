@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 import httpx2
 import pytest
+from conventions_core import json_utils
 from postgresql_kit.connection import transaction
 from postgresql_kit.rows import one_value
 
@@ -25,18 +26,21 @@ from mor.ids import (
     CountryCode,
     LanguageCode,
     MerchantSku,
+    PublicOrderId,
     ShopAppId,
     ShopDomain,
+    ShopOrderId,
     ShopProductId,
     ShopTopic,
     ShopVariantId,
 )
 from mor.merchants.records import DEFAULT_DAILY_VENDOR_ASKS
 from mor.merchants.store import create_merchant
+from mor.messaging.guard import DuplicateGuard
 from mor.money.amount import Money
 from mor.money.currency import Currency
 from mor.provider_accounts import ProviderAccountKind
-from mor.shops import magento, registry
+from mor.shops import extension_copies, magento, registry
 from mor.shops.__main__ import (
     StaticConnected,
     StaticCredentials,
@@ -48,19 +52,30 @@ from mor.shops.comparing import POLL_INTERVAL
 from mor.shops.port import (
     AccessGranted,
     AccessRefused,
+    CancelCopyResult,
     CatalogPage,
+    CopyCancelled,
+    CopyLine,
+    CopyRefused,
+    CopyRequest,
+    CreateCopyResult,
     OtherNotice,
     ProductGone,
     RateLimited,
     SessionRefused,
+    ShippingAddress,
     ShopBrand,
+    ShopOrder,
     ShopPool,
     ShopProduct,
     ShopProfile,
     StaticProbeRequest,
+    TooFewLeft,
 )
 from mor.shops.records import (
     ConnectionState,
+    CopyStock,
+    OrderCopies,
     ShopApp,
     ShopPlatform,
     SyncMode,
@@ -744,3 +759,149 @@ def test_static_flavour_connect_revoke_and_polling_in_fake(database_url: str) ->
         assert ended.state == ConnectionState.UNINSTALLED
 
     asyncio.run(with_shops(database_url, "static", body))
+
+
+# --- order copies & extension capabilities -------------------------------------------
+
+
+COPY_REQUEST = CopyRequest(
+    reference="copy-ref-magento-1",
+    order_number=PublicOrderId("ord_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c"),
+    ships_to=ShippingAddress(
+        name="A Buyer",
+        line1="1 Orchard Rd",
+        line2=None,
+        city="Singapore",
+        region=None,
+        postcode="238823",
+        country=CountryCode("SG"),
+    ),
+    lines=(
+        CopyLine(
+            platform_variant_id=ShopVariantId("20-21"),
+            name="Cotton Tee",
+            quantity=2,
+            unit_price=Money(2550, Currency.SGD),
+            takes_stock=True,
+        ),
+    ),
+)
+
+
+def _create_copy(
+    handler: Answer,
+    write_key: str = "wk-secret",
+) -> CreateCopyResult:
+    async def run() -> CreateCopyResult:
+        async with _client(handler) as http:
+            return await registry.create_copy(
+                http, Environment.TEST, APP, SHOP, write_key, COPY_REQUEST
+            )
+
+    return asyncio.run(run())
+
+
+def _cancel_copy(
+    handler: Answer,
+    *,
+    put_back: bool = True,
+    write_key: str = "wk-secret",
+) -> CancelCopyResult:
+    async def run() -> CancelCopyResult:
+        async with _client(handler) as http:
+            return await registry.cancel_copy(
+                http,
+                Environment.TEST,
+                APP,
+                SHOP,
+                write_key,
+                ShopOrderId("100"),
+                put_back=put_back,
+            )
+
+    return asyncio.run(run())
+
+
+def test_magento_advertises_extension_and_stock_taking_copies() -> None:
+    assert registry.has_extension(ShopPlatform.MAGENTO) is True
+    assert registry.order_copies(ShopPlatform.MAGENTO, None) == OrderCopies(
+        stock=CopyStock.TAKES_STOCK,
+        guard=DuplicateGuard.VENDOR_CONSTRAINT,
+    )
+
+
+def test_create_copy_sends_write_key_and_parses_order() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"order": "100", "took_stock": True})
+
+    result = _create_copy(handler)
+    assert result == ShopOrder(ShopOrderId("100"), took_stock=True)
+    assert len(seen) == 1
+    req = seen[0]
+    assert req.method == "POST"
+    assert str(req.url) == f"https://{SHOP}/bordertabby/v1/orders"
+    assert req.headers[extension_copies.WRITE_KEY_HEADER] == "wk-secret"
+    sent = json_utils.object_or_empty(json_utils.loads(req.content))
+    assert sent["reference"] == "copy-ref-magento-1"
+    assert sent["order_number"] == "ord_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c"
+    lines = json_utils.list_or_empty(sent["lines"])
+    first_line = json_utils.object_or_empty(lines[0])
+    assert first_line["variant"] == "20-21"
+    assert first_line["price_minor"] == 2550
+    assert first_line["currency"] == "SGD"
+    assert first_line["takes_stock"] is True
+
+
+def test_create_copy_maps_errors() -> None:
+    assert (
+        _create_copy(lambda _: httpx2.Response(409, json={"error": "too_few_left"}))
+        == TooFewLeft()
+    )
+    assert isinstance(
+        _create_copy(
+            lambda _: httpx2.Response(
+                401, json={"code": "bordertabby_rest_unauthorized"}
+            )
+        ),
+        AccessRefused,
+    )
+    # A firewall's 403 without our error code must not revoke a good key.
+    assert isinstance(
+        _create_copy(lambda _: httpx2.Response(403, text="Forbidden")),
+        UndecodableBody,
+    )
+    assert _create_copy(
+        lambda _: httpx2.Response(422, json={"error": "unknown product"})
+    ) == CopyRefused("unknown product")
+    assert isinstance(
+        _create_copy(lambda _: httpx2.Response(429, headers={"Retry-After": "12"})),
+        RateLimited,
+    )
+    assert isinstance(
+        _create_copy(lambda _: httpx2.Response(200, json={"order": ""})),
+        UndecodableBody,
+    )
+
+
+def test_cancel_copy_sends_put_back_and_handles_204_and_404() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(204)
+
+    assert _cancel_copy(handler, put_back=False) == CopyCancelled()
+    assert str(seen[0].url) == f"https://{SHOP}/bordertabby/v1/orders/100/cancel"
+    assert json_utils.loads(seen[0].content) == {"put_back": False}
+    assert _cancel_copy(lambda _: httpx2.Response(404)) == CopyCancelled()
+    assert isinstance(
+        _cancel_copy(
+            lambda _: httpx2.Response(
+                401, json={"code": "bordertabby_rest_unauthorized"}
+            )
+        ),
+        AccessRefused,
+    )

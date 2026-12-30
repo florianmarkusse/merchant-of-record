@@ -1,5 +1,6 @@
-"""Runs PHP syntax checks and unit tests for `extensions/php/` and
-`extensions/woocommerce/` so `agent_hook.py checks` covers them too."""
+"""Runs PHP syntax checks and unit tests for `extensions/php/`,
+`extensions/woocommerce/`, and `extensions/magento/` so `agent_hook.py checks` covers
+them too."""
 
 import asyncio
 from pathlib import Path
@@ -23,9 +24,11 @@ async def _run_php(*args: str) -> None:
 
 def test_php_files_pass_lint_and_unit_tests() -> None:
     async def body() -> None:
-        for path in sorted(EXTENSIONS_DIR.rglob("*.php")):
-            await _run_php("-l", str(path))
+        for pattern in ("*.php", "*.phtml"):
+            for path in sorted(EXTENSIONS_DIR.rglob(pattern)):
+                await _run_php("-l", str(path))
         await _run_php(str(EXTENSIONS_DIR / "php" / "tests" / "run.php"))
         await _run_php(str(EXTENSIONS_DIR / "woocommerce" / "tests" / "run.php"))
+        await _run_php(str(EXTENSIONS_DIR / "magento" / "tests" / "run.php"))
 
     asyncio.run(body())

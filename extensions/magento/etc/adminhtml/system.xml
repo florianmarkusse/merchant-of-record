@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_file.xsd">
+    <system>
+        <section id="bordertabby" translate="label" sortOrder="400" showInDefault="1" showInWebsite="1" showInStore="0">
+            <label>BorderTabby</label>
+            <tab>sales</tab>
+            <resource>BorderTabby_Extension::config</resource>
+            <group id="general" translate="label" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="0">
+                <label>International Checkout &amp; Order Copies</label>
+                <comment><![CDATA[Manage your international orders, labels, refunds and settings in your <a href="https://bordertabby.com/merchant" target="_blank" rel="noopener">BorderTabby dashboard</a>.]]></comment>
+                <field id="selling_key" translate="label comment" type="obscure" sortOrder="10"
+                       showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>Selling Key</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <comment>Paste the key from BorderTabby under Sell in your shop. Leave empty to hide the Buy from abroad button.</comment>
+                </field>
+                <field id="write_key" translate="label comment" type="obscure" sortOrder="20"
+                       showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>Order Copies Write Key</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <comment>Secret key used by BorderTabby to create and cancel order copies in this store. Paste the same key in BorderTabby under Orders in your shop.</comment>
+                </field>
+                <field id="base_url" translate="label" type="text" sortOrder="30"
+                       showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>BorderTabby URL</label>
+                </field>
+                <field id="order_email" translate="label comment" type="text" sortOrder="40"
+                       showInDefault="1" showInWebsite="1" showInStore="0">
+                    <label>BorderTabby Order Email</label>
+                    <comment>Used on copied orders so Magento does not email the buyer directly.</comment>
+                </field>
+            </group>
+        </section>
+    </system>
+</config>

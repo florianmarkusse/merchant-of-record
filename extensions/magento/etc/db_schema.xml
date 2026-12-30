@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<schema xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:Setup/Declaration/Schema/etc/schema.xsd">
+    <table name="bordertabby_order_copies" resource="default" engine="innodb"
+           comment="BorderTabby order copies idempotency and stock reservation ledger">
+        <column xsi:type="varchar" name="reference" nullable="false" length="64"
+                comment="BorderTabby order copy reference (duplicate guard)"/>
+        <column xsi:type="int" name="magento_order_id" unsigned="true" nullable="false"
+                comment="Magento sales_order.entity_id"/>
+        <column xsi:type="smallint" name="took_stock" unsigned="true" nullable="false" default="0"
+                comment="1 if stock was reserved or deducted for this copy"/>
+        <column xsi:type="varchar" name="stock_mode" nullable="false" length="16" default="none"
+                comment="msi, legacy, or none"/>
+        <column xsi:type="int" name="stock_id" unsigned="true" nullable="true"
+                comment="MSI stock_id used for reservation and compensation"/>
+        <column xsi:type="text" name="taken_json" nullable="false"
+                comment="JSON list of {product_id, sku, quantity} taken"/>
+        <column xsi:type="datetime" name="cancelled_at" nullable="true"
+                comment="UTC timestamp when copy was cancelled"/>
+        <column xsi:type="datetime" name="created_at" nullable="false"
+                comment="UTC timestamp when copy was created"/>
+        <constraint xsi:type="primary" referenceId="PRIMARY">
+            <column name="reference"/>
+        </constraint>
+        <index referenceId="BORDERTABBY_ORDER_COPIES_MAGENTO_ORDER_ID" indexType="btree">
+            <column name="magento_order_id"/>
+        </index>
+    </table>
+</schema>
