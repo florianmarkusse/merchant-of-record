@@ -429,11 +429,15 @@ Tier: heavy — the first PHP here. I §2, §4, §6; tried on a real install.
 
 ### 13f. Magento's extension
 
-Tier: heavy. As 13e, with stock taken by Magento's own reservations.
+Tier: heavy — a second extension, whose stock is reserved in Magento's own way.
+
+As 13e. I §2, §4, §6.
 
 ### 13g. BigCommerce
 
-Tier: heavy. Once BigCommerce has answered (I §6).
+Tier: heavy — its rules on checkouts, and orders without a guard known.
+
+Once BigCommerce has answered (I §6).
 
 ### 14. Haravan
 

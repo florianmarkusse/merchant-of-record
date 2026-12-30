@@ -187,4 +187,5 @@ sells, and the merchant's home tax on its sale to us (S §12).
 
 ## 7. Order of the work
 
-The engine comes first, on the fake shop, then one adapter at a time. The steps are 13a to 13g of `plan-storefront.md`.
+The engine comes first, on the fake shop, then one adapter at a time. The steps are
+13a to 13g of `plan-storefront.md`.
