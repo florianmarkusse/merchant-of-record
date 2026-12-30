@@ -324,5 +324,5 @@ the shipment and return runs: the report marks them.
 
 Tier: standard — 06 and 07, less what step 5 took, and report 10's item 10 (`shops.py`).
 
-After step 9 of `plan-storefront.md` (Haravan). Then delete this plan and
+After `plan-demo.md` (or once the 4-platform demos are verified). Then delete this plan and
 `docs/simplify-survey/`.

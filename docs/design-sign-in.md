@@ -76,7 +76,7 @@ the same.
 - **A shop that needs connecting again** keeps its pages here, as they read what we have.
   One that uninstalled our app has none: its address says to write to us. So its merchant
   cannot see the orders and labels it still has, at either address
-  (`plan-storefront.md`, Where this stands).
+  (`design-in-shop.md` §7).
 
 ## 6. Not decided
 

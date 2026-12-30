@@ -1,16 +1,8 @@
 # Selling inside the merchant's own shop
 
-Status: revised with the owner's answers of 30-Dec-2026. Built: order copies on the fake
-shop, when their label is booked, and their pages (§4, `mor.order_copies`); the merchant's
-own address (§3, `mor.hosts`); the extension's protocol, on the fake shop (§2,
-`mor.extension`); WooCommerce's extension (`extensions/woocommerce/`) and Magento's
-extension (`extensions/magento/`), both sharing `extensions/php/` and
-`mor.shops.extension_copies`; and BigCommerce order copies over Orders V2 REST
-(`mor.shops.bigcommerce`, `RECORDS_ONLY` + `COMPENSABLE`, in-shop checkout deferred like
-Shopify until BigCommerce answers §6). It adds to
-`design-storefront.md` (S). The step that builds a part rewrites what it overturns there:
-§1 and §8 (nothing is changed in the shop), §7 (every order from the shop's stock waits)
-and §12 (read-only).
+Status: built (order copies, merchant's own address, extension protocol, WooCommerce and
+Magento PHP extensions, and BigCommerce Orders V2 REST order copies; revised with the
+owner's answers of 30-Dec-2026). It adds to `design-storefront.md` (S).
 
 Decided with the owner: Haravan comes last; paid orders are written back to the shop, and
 stay on our platform too; the storefront we host stays; what varies is a small adapter on
@@ -374,7 +366,12 @@ sells, whether a buyer abroad may see the shop's price before ours, whether a pr
 must include tax and duties (the EU, and Singapore for a seller registered for GST, by
 `research/product-compliance/`), and the merchant's home tax on its sale to us (S §12).
 
-## 7. Order of the work
+## 7. Open items (blocking no current flow)
 
-The engine comes first, on the fake shop, then one adapter at a time. The steps are
-13a to 13i of `plan-storefront.md`.
+- A merchant whose shop uninstalled our app sees none of its pages (neither in the shop's
+  admin nor signed in to us), so it cannot see orders or labels it still has; until
+  designed, it writes to us.
+- A merchant whose order was booked `once_taken` (or confirmed by hand) and then cancelled
+  because nothing was on the shelf has the shop put the goods back on its count without a
+  `stock_hold`, so the next buyer may pay for the same missing unit until the merchant
+  corrects its count as prompted.

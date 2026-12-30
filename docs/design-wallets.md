@@ -1,6 +1,6 @@
 # Apple Pay and Google Pay
 
-Status: proposed on 30-Dec-2026, not built, for step 13j of `plan-storefront.md`. The
+Status: proposed on 30-Dec-2026, not built (deferred until after `plan-demo.md` and Stripe's answer). The
 owner wants both, on our own checkout host first, after 13i and the demo for possible
 customers (`README.md`). What Stripe must answer first is in §5.
 

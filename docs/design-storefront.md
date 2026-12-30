@@ -1,7 +1,7 @@
 # The international storefront and the shop platforms
 
-Status: decided, being built by `plan-storefront.md`. Platform facts were read in their docs on
-26-Dec-2026; §12 lists what was not found there.
+Status: built (Shopify, Magento, BigCommerce, WooCommerce; Haravan deferred). Platform
+facts were read in their docs on 26-Dec-2026; §12 lists what was not found there.
 
 ## 1. What this is
 
@@ -41,7 +41,7 @@ It comes next to the other ways in, and all end in the same checkout session:
 | API | merchants with their own site | none, lines per session | built |
 | Payment links | social selling | none, or saved products | not built |
 | **Storefront** | merchants on a shop platform | synced from the platform | this document |
-| The merchant's own shop | the same, where the platform allows it | the same | `design-in-shop.md` §2, on the fake shop |
+| The merchant's own shop | the same, where the platform allows it | the same | `design-in-shop.md` §2 (WooCommerce, Magento) |
 
 ## 2. What is shared and what is per platform
 
@@ -953,6 +953,16 @@ and the source of 11.4.2 read 29-Dec-2026, tried on a real one with made-up good
   The HS code there has 6 to 14 digits, of which we keep 10 as a hint.
 - **Not for now**: a shop in a subfolder (`shop_domain` has no path), pictures on another
   host than the shop's, which are left out, and a language of three letters.
+
+**To verify on real stores** (found while reading docs/source, tried nowhere yet):
+- **Shopify**: `refresh_token` mode against a custom-distribution app in a store outside the
+  BorderTabby Partner organization (the owner makes both, as an app's distribution cannot be
+  changed later; `bordertabby-dev` keeps `signed_key`), a price abroad, a product with more
+  than 25 variants, and `shop/redact` 48 hours after an uninstall.
+- **Magento**: a configurable's disabled options (`status` 2) may not be filtered out, and
+  product lists may omit `stock_item` so goods with `manage_stock` off could be read as
+  counted.
+- **BigCommerce**: exact `weight_units` values returned by Store Information.
 
 **To read in the docs when the part starts:** how Haravan
 installs an app and exposes products, inventory and webhooks.
