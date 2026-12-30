@@ -5,7 +5,7 @@ in order. One step per session.
 
 ## Where this stands
 
-Steps 1 to 12c are built and not deployed: `mor.catalog` and
+Steps 1 to 13c are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify` (both `signed_key` and `refresh_token` via token exchange with
@@ -450,6 +450,8 @@ Tier: heavy — a flow with a vendor call, how stock is counted, and when a labe
 I §1, §4: what a platform allows, the copy with its guard, cancelling it, and how what is
 taken is counted. What is sold from a number set aside only records. The fake offers each
 kind; the fuzzers draw them. Turned on from the command line.
+
+Done.
 
 ### 13d. Labels once taken, and the pages of order copies
 
