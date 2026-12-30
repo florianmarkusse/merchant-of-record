@@ -5,14 +5,16 @@ in order. One step per session.
 
 ## Where this stands
 
-Steps 1 to 13g are built and not deployed: `mor.catalog` and
+Steps 1 to 13h are built and not deployed: `mor.catalog` and
 `/staff/products`; `mor.shops` (port, registry, apps, store, inbound, renewing, syncing,
 comparing, branding, redactions, forgetting),
 `mor.shops.shopify` (both `signed_key` and `refresh_token` via token exchange with
 expiring offline tokens), `mor.shops.magento` (read-only REST V1 over OAuth 1.0a
 `HMAC-SHA256`, `static_credential` non-expiring per-shop credentials, `polling` hourly
 comparison, MSI stock with legacy fallback, and `media_origin` per-storefront `img-src`
-CSP; registered via `python -m mor.shops add-magento` and `connect-magento`),
+CSP, plus order copies via `mor.shops.extension_copies` and its Magento 2 PHP extension in
+`extensions/magento/`; registered via `python -m mor.shops add-magento` and
+`connect-magento`; tried on no real store yet),
 `mor.shops.bigcommerce` (read-only, a store-level API token per shop on the same
 `static_credential` and `polling`; registered via `add-bigcommerce` and
 `connect-bigcommerce`; tried on no real store yet),
@@ -41,19 +43,16 @@ merchant are fuzzed in the catalog machine and in a concurrent run of their own
 the fake shops: `POST S/products` there does, and `POST S/taxes` says whether a shop's
 prices include tax, and `POST S/brand` its logo and color.
 
-**Next: step 13h**, Magento's extension. 13g is done, and 13h can reuse its shared core:
-- `extensions/php/` holds the platform-independent PHP protocol (`Signing.php`,
-  `CheckoutClient.php`, `Money.php`, `CopyWire.php`, plus `tests/bridge.php` and
-  `tests/run.php` verified against `extensions/protocol/signed_requests.json`).
-- `mor.shops.extension_copies` is the shared Python client for our extensions' order-copy
-  REST endpoints (`POST {base}/orders` and `POST {base}/orders/{id}/cancel`, authenticated
-  with `BorderTabby-Write-Key`).
-- `tests.extension.support.php_extension(...)` drives `extensions/php/tests/bridge.php` over
-  stdio so Magento joins `EXTENSIONS` in one line, and `tests/extension/test_php.py` runs
-  `php -l` across `extensions/` plus each extension's PHP test runner.
-- `mor.shops.registry.has_extension` and `order_copies` switch on the merchant's Selling and
-  Keeping pages for Magento once wired. What was verified on a real WooCommerce 11.4.2
-  install (stock locking, zero emails, Cart Block `ExperimentalOrderMeta`) is in I §6.
+**Next: step 13i**, BigCommerce (waiting on BigCommerce's answer per I §6). 13h is done:
+- `extensions/magento/` holds the Magento 2 module (`BorderTabby_Extension`), reusing
+  `extensions/php/` (`Signing.php`, `CheckoutClient.php`, `Money.php`, `CopyWire.php`)
+  and `mor.shops.extension_copies` (`POST /bordertabby/v1/orders` and `…/cancel`).
+- `mor.shops.registry.has_extension` and `order_copies` are enabled for Magento,
+  `tests.extension.support.EXTENSIONS` runs the protocol suite against it, and
+  `tests/extension/test_php.py` lints `*.php`/`*.phtml` and runs `extensions/magento/tests/run.php`.
+- Still to verify once a real Magento 2 store is available: MSI reservation behavior,
+  zero emails on direct `OrderRepositoryInterface::save()`, and the cart layout in
+  `checkout.cart.methods` (I §6).
 
 A merchant's own address is `mor.hosts` with its page `mor.web.shop_address`, and
 `mor.web.hosts` picks the app that answers at a host. A new link to a buyer's checkout or order starts from
@@ -528,6 +527,8 @@ Done.
 Tier: heavy — a second extension, whose stock is reserved in Magento's own way.
 
 As 13g. I §2, §4, §6.
+
+Done.
 
 ### 13i. BigCommerce
 
