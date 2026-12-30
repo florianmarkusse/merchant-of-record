@@ -18,6 +18,7 @@ from tests.payments.support import Setup, with_setup
 from tests.web.page_states import (
     WIRING,
     PageState,
+    copied_order_pages,
     page_states,
     storefront_pages,
 )
@@ -230,6 +231,8 @@ def test_every_page_has_one_h1_ordered_headings_unique_ids_and_named_controls(
     async def at_storefront() -> None:
         await empty_tables(database_url)
         read(await storefront_pages(database_url))
+        await empty_tables(database_url)
+        read(await copied_order_pages(database_url))
 
     asyncio.run(with_setup(database_url, WIRING, body))
     asyncio.run(at_storefront())

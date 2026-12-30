@@ -149,6 +149,7 @@ from tests.flow.copy_actions import (
     ON_THE_WAY,
     STILL_DUE,
     OnTheWay,
+    a_keeping,
     a_person_ends_what_is_left,
 )
 from tests.flow.copy_checks import (
@@ -294,6 +295,7 @@ LOCAL_STEPS = (
     ConsumerName.SHIPMENT_CREATE,
     ConsumerName.DISPUTE_REFUNDS_RESUME,
     ConsumerName.ORDER_COPY_END,
+    ConsumerName.ORDER_CONFIRM_TAKEN,
 )
 # What may follow the word of an order, in the same run.
 type Then = Literal[
@@ -393,6 +395,8 @@ MILESTONES = (
     *COPY_MILESTONES,
     "crash around shop_order_copy",
     "crash in order_copy_end",
+    "a word before its shop's taking confirms it",
+    "crash in order_confirm_taken",
     "a word before its copy",
     "a word before the stock its copy took is read",
     "crash in order_confirmation_expire",
@@ -1201,6 +1205,10 @@ class CatalogFlow(RuleBasedStateMachine):
             else:
                 await self._give_word(order_id, said, picks)
             await check_what_is_left(self.worker)  # before the rest catches up
+            for candidate in await self._due_now((ConsumerName.ORDER_CONFIRM_TAKEN,)):
+                if crash:
+                    self.met.add("crash in order_confirm_taken")
+                    await crash_in_a_local_step(candidate, self.clock[0], self.rng)
             for candidate in await self._due_now((ConsumerName.SHIPMENT_CREATE,)):
                 if crash:
                     self.met.add("crash in shipment_create")
@@ -1520,7 +1528,8 @@ class CatalogFlow(RuleBasedStateMachine):
             return
         for connection in await connections(self.worker):
             if connection.shop_domain == shop and connection.state == CONNECTED:
-                await keep_copies(self.world, shop)
+                keeping = a_keeping(self.world.app.copies, self.picks)
+                await keep_copies(self.world, shop, keeping)
 
     async def _form_of(
         self, shop: ShopDomain, what: What, picks: random.Random
@@ -1614,6 +1623,16 @@ class CatalogFlow(RuleBasedStateMachine):
                 )
                 if await self._due_now((ConsumerName.SHOP_PRODUCT_READ,)):
                     self.met.add("a word before the stock its copy took is read")
+            case "a word before that confirms it":
+                await run_all_but(
+                    self.worker,
+                    self.wired.http,
+                    (ConsumerName.ORDER_CONFIRM_TAKEN,),
+                    self.clock[0],
+                    self.rng,
+                )
+                if await self._due_now((ConsumerName.ORDER_CONFIRM_TAKEN,)):
+                    self.met.add("a word before its shop's taking confirms it")
             case "the worker dies before" | "the worker dies after" | "a word first":
                 await run_all_but(
                     self.worker,

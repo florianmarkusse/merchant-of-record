@@ -8,7 +8,8 @@
     uv run python -m mor.shops connect-magento "app name" <merchant id> <shop domain>
     uv run python -m mor.shops add-woocommerce "app name"
     uv run python -m mor.shops connect-woocommerce "app name" <merchant id> <domain>
-    uv run python -m mor.shops copies "app name" <shop domain> on|off
+    uv run python -m mor.shops copies "app name" <shop domain> \
+        ours_alone|once_confirmed|once_taken
     uv run python -m mor.shops copy <order id>
     uv run python -m mor.shops copy <order id> look|make
     uv run python -m mor.shops show "app name"
@@ -27,10 +28,12 @@ the platform has to be told: our addresses there, the addresses we call from
 (`EGRESS_IPS`), and the public key if any. In `test` the app is a sandbox one, in `prod`
 a live one; `dev` has fakes only.
 
-`copies … on` keeps each new order of ours in that shop too (docs/design-in-shop.md §4),
-with the key in `SHOP_WRITE_KEY`, or the one we hold where that is not set. `copy` shows
-how an order's copies stand; `look` asks its shops once more about one left open, and
-`make` makes one anew, once you saw that the shop has none.
+`copies` chooses for a merchant what its page does (docs/design-in-shop.md §4): whether
+each new order of ours is in that shop too, and whether its label is booked once the
+merchant confirmed it or once the shop took its goods. The key that writes there is
+`SHOP_WRITE_KEY`, or the one we hold where that is not set. `copy` shows how an order's
+copies stand; `look` asks its shops once more about one left open, and `make` makes one
+anew, once you saw that the shop has none.
 """
 
 import argparse
@@ -61,7 +64,9 @@ from mor.ids import (
 )
 from mor.merchants.store import find_merchant
 from mor.order_copies.flow import AskedAgain, NothingToAsk, Retry, ask_again
-from mor.order_copies.store import copies_of, set_copies
+from mor.order_copies.records import Keeping
+from mor.order_copies.settings import KeepingBlocker, KeepingSet, choose_keeping
+from mor.order_copies.store import copies_of
 from mor.provider_accounts import ProviderAccountKind
 from mor.public_ids import parse_merchant_id, parse_order_id
 from mor.shops import magento, registry, shopify, woocommerce
@@ -73,7 +78,6 @@ from mor.shops.port import (
     parse_shop_domain,
 )
 from mor.shops.records import (
-    ConnectionState,
     ShopApp,
     ShopPlatform,
     SyncMode,
@@ -85,7 +89,6 @@ from mor.shops.store import (
     connect_shop,
     connection_lock,
     connection_of_shop,
-    keep_write_key,
     lock_connection,
     opening_lock,
     record_media_origin,
@@ -326,6 +329,7 @@ type Switched = Literal[
     "switched",
     "no such shop",
     "its platform takes no orders from us",
+    "its platform takes no stock for our orders",
     "the shop does not have our app",
     "SHOP_WRITE_KEY is not set, and we hold no key",
 ]
@@ -336,14 +340,13 @@ async def switch_copies(
     settings: Settings,
     app_name: str,
     shop: str,
+    keeping: Keeping,
     write_key: str,
     now: datetime,
     rng: random.Random,
-    *,
-    copies: bool,
 ) -> Switched:
-    """Whether the shop gets a copy of each order from now. An empty key leaves the one
-    we hold. Never commits."""
+    """What the shop's merchant would choose on its page. An empty key leaves the one we
+    hold. Never commits."""
     app_id = await app_named(conn, app_name)
     shop_domain = parse_shop_domain(shop)
     if app_id is None or shop_domain is None:
@@ -351,18 +354,28 @@ async def switch_copies(
     standing = await connection_of_shop(conn, app_id, shop_domain)
     if standing is None:
         return "no such shop"
-    app = await read_app(conn, settings.secret_keys, app_id)
-    if copies and registry.order_copies(app.platform, app.copies) is None:
-        return "its platform takes no orders from us"
-    connection = await lock_connection(conn, settings.secret_keys, standing.id)
-    if connection.state == ConnectionState.UNINSTALLED:
-        return "the shop does not have our app"
-    if write_key != "":
-        await keep_write_key(conn, settings.secret_keys, connection, write_key, rng)
-    elif copies and connection.write_key is None:
-        return "SHOP_WRITE_KEY is not set, and we hold no key"
-    await set_copies(conn, connection.id, CLI_ACTOR, now, copies=copies)
-    return "switched"
+    chosen = await choose_keeping(
+        conn,
+        settings.secret_keys,
+        await read_app(conn, settings.secret_keys, app_id),
+        await lock_connection(conn, settings.secret_keys, standing.id),
+        keeping,
+        write_key or None,
+        CLI_ACTOR,
+        now,
+        rng,
+    )
+    match chosen:
+        case KeepingSet():
+            return "switched"
+        case KeepingBlocker.TAKES_NO_ORDERS:
+            return "its platform takes no orders from us"
+        case KeepingBlocker.TAKES_NO_STOCK:
+            return "its platform takes no stock for our orders"
+        case KeepingBlocker.NOT_INSTALLED:
+            return "the shop does not have our app"
+        case KeepingBlocker.NO_KEY:
+            return "SHOP_WRITE_KEY is not set, and we hold no key"
 
 
 async def _copies_told(
@@ -523,7 +536,7 @@ async def _main(argv: list[str], env: Mapping[str, str]) -> int:
     copies = commands.add_parser("copies", help="keep our orders in a shop too")
     copies.add_argument("app_name")
     copies.add_argument("shop_domain")
-    copies.add_argument("switch", choices=("on", "off"))
+    copies.add_argument("keeping", choices=[each.value for each in Keeping])
     copy = commands.add_parser("copy", help="an order's copies, or one asked again")
     copy.add_argument("order_id")
     copy.add_argument("how", nargs="?", choices=("look", "make"))
@@ -585,15 +598,15 @@ async def _main(argv: list[str], env: Mapping[str, str]) -> int:
                     settings,
                     args.app_name,
                     args.shop_domain,
+                    Keeping(args.keeping),
                     env.get(WRITE_KEY_NAME, ""),
                     now,
                     rng,
-                    copies=args.switch == "on",
                 )
                 if switched != "switched":
                     print(switched, file=sys.stderr)
                     return 1
-                print(f"copies are {args.switch}")
+                print(f"its orders from now: {args.keeping}")
             case "copy":
                 told = await _copies_told(conn, args.order_id, args.how, now, rng)
                 if told is None:

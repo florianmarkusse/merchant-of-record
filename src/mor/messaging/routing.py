@@ -77,6 +77,7 @@ class ConsumerName(StrEnum):
     DISPUTE_REFUNDS_RESUME = "dispute_refunds_resume"
     PSP_DISPUTE_ANSWER = "psp_dispute_answer"
     ORDER_COPY_END = "order_copy_end"
+    ORDER_CONFIRM_TAKEN = "order_confirm_taken"
     SHOP_ORDER_COPY = "shop_order_copy"
 
 
@@ -127,6 +128,7 @@ type LocalConsumer = Literal[
     ConsumerName.RAIL_EVENT_APPLY,
     ConsumerName.CART_EXPIRE,
     ConsumerName.ORDER_COPY_END,
+    ConsumerName.ORDER_CONFIRM_TAKEN,
 ]
 type EffectConsumer = Literal[
     ConsumerName.DUTY_RATE_ASK,
@@ -244,6 +246,8 @@ def consumers_for(message_type: MessageType) -> tuple[ConsumerName, ...]:
             return (ConsumerName.ORDER_COPY_END,)
         case MessageType.ORDER_COPY_ASKED | MessageType.ORDER_COPY_CANCEL_WANTED:
             return (ConsumerName.SHOP_ORDER_COPY,)
+        case MessageType.ORDER_COPY_MADE:
+            return (ConsumerName.ORDER_CONFIRM_TAKEN,)
         case (
             MessageType.PAYMENT_DECLINED
             | MessageType.PAYMENT_EXPIRED

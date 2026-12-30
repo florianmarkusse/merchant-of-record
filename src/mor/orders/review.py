@@ -4,6 +4,7 @@ Reads only."""
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 
 from postgresql_kit.rows import fetch_all, one_row
 
@@ -11,6 +12,8 @@ from mor.db.connect import Connection
 from mor.ids import MerchantId, MerchantSku, OrderId
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.order_copies.records import OrderCopy, OrderCopyState
+from mor.order_copies.store import copies_of_each
 from mor.orders.records import ConfirmationState
 from mor.shipments.records import (
     BookingState,
@@ -19,12 +22,24 @@ from mor.shipments.records import (
 )
 
 
+class StockDuty(StrEnum):
+    """What the merchant does about the stock in its shop, of what an order sold from
+    there (docs/design-in-shop.md §4)."""
+
+    TAKE_OFF = "take_off"  # nobody else does
+    BEING_ASKED = "being_asked"  # its shop is asked to: it leaves that alone
+    UNKNOWN = "unknown"  # nobody knows whether its shop did: it looks there
+    TAKEN = "taken"  # its shop did
+    CORRECT_COUNT = "correct_count"  # its shop had fewer than the order sold
+
+
 @dataclass(frozen=True, kw_only=True)
 class SoldUnits:
     name: str
     merchant_sku: MerchantSku
     quantity: int
     price: Money  # one unit's
+    duty: StockDuty | None  # None: of a number the merchant set aside
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -42,6 +57,7 @@ class OrderStanding:
 class StorefrontOrder:
     standing: OrderStanding
     lines: tuple[SoldUnits, ...]
+    copies: tuple[OrderCopy, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -52,6 +68,25 @@ class _LineRow:
     quantity: int
     unit_price_minor: int
     currency: Currency
+    from_stock: bool
+    copy_state: OrderCopyState | None  # None: its shop gets no copy
+    takes_stock: bool | None
+    had_too_few: bool | None
+    was_made: bool
+
+
+def _duty(line: _LineRow) -> StockDuty | None:
+    if not line.from_stock:
+        return None
+    if line.had_too_few is True:
+        return StockDuty.CORRECT_COUNT
+    if line.takes_stock is not True or line.copy_state == OrderCopyState.FAILED:
+        return StockDuty.TAKE_OFF
+    if line.was_made:
+        return StockDuty.TAKEN
+    if line.copy_state == OrderCopyState.NEEDS_PERSON:
+        return StockDuty.UNKNOWN
+    return StockDuty.BEING_ASKED
 
 
 async def _with_lines(
@@ -64,10 +99,18 @@ async def _with_lines(
         conn,
         """
         SELECT o.id AS order_id, l.name, l.merchant_sku, l.quantity,
-               l.unit_price_minor, l.currency
+               l.unit_price_minor, l.currency,
+               t.stock_pool_id IS NOT NULL AS from_stock, c.state AS copy_state,
+               c.takes_stock, c.had_too_few, c.made_number IS NOT NULL AS was_made
         FROM order_ o JOIN checkout_session_line l ON l.session_id = o.session_id
+        LEFT JOIN stock_taking t
+          ON t.attempt_id = o.attempt_id AND t.variant_id = l.variant_id
+        LEFT JOIN order_copy c ON c.order_id = o.id AND EXISTS (
+          SELECT 1 FROM order_copy_line b
+          WHERE b.copy_id = c.id AND b.line_no = l.line_no
+        )
         WHERE o.id = ANY(%(orders)s)
-        ORDER BY o.id, l.session_id, l.line_no
+        ORDER BY o.id, l.session_id, l.line_no, t.attempt_id, t.variant_id, c.id
         """,
         {"orders": list(lines)},
         _LineRow,
@@ -78,11 +121,21 @@ async def _with_lines(
                 merchant_sku=row.merchant_sku,
                 quantity=row.quantity,
                 price=Money(row.unit_price_minor, row.currency),
+                duty=_duty(row),
             )
         )
+    copies: dict[OrderId, list[OrderCopy]] = {}
+    for copy in await copies_of_each(conn, list(lines)):
+        copies.setdefault(copy.order_id, []).append(copy)
     found: list[StorefrontOrder] = []
     for standing in standings:
-        found.append(StorefrontOrder(standing, tuple(lines[standing.order_id])))
+        found.append(
+            StorefrontOrder(
+                standing,
+                tuple(lines[standing.order_id]),
+                tuple(copies.get(standing.order_id, [])),
+            )
+        )
     return tuple(found)
 
 
@@ -139,7 +192,8 @@ class ConfirmationCounts:
     """What staff follow up with a merchant."""
 
     waiting: int
-    confirmed: int
+    confirmed: int  # by the merchant
+    taken: int  # confirmed as its shop took the goods
     out_of_stock: int
     timed_out: int
     held_back: int  # variants whose pool is not sold from until its count changes
@@ -152,7 +206,14 @@ async def confirmation_counts(
         conn,
         """
         SELECT count(*) FILTER (WHERE c.state = 'awaiting_merchant') AS waiting,
-               count(*) FILTER (WHERE c.state = 'confirmed') AS confirmed,
+               count(*) FILTER (
+                 WHERE c.state = 'confirmed'
+                   AND c.decided_by_id <> 'order_confirm_taken'
+               ) AS confirmed,
+               count(*) FILTER (
+                 WHERE c.state = 'confirmed'
+                   AND c.decided_by_id = 'order_confirm_taken'
+               ) AS taken,
                count(*) FILTER (WHERE c.state = 'out_of_stock') AS out_of_stock,
                count(*) FILTER (WHERE c.state = 'timed_out') AS timed_out,
                (SELECT count(*)

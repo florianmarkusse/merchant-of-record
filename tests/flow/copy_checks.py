@@ -25,6 +25,8 @@ COPY_MILESTONES = (
     "a copy of an order out of stock cancelled",
     "a copy given back to the stock",
     "an answer on a copy lost",
+    "confirmed as its shop took the goods",
+    "waits though its merchant wants its label at once",
 )
 UNDER_WAY = (
     OrderCopyState.ASKED,
@@ -123,8 +125,49 @@ def _check(copy: _Standing) -> None:
             assert copy.unsent, copy
 
 
+async def _check_confirmed_by_shops(conn: Connection) -> None:
+    """In any snapshot: only an order whose every taking from stock its shops took was
+    confirmed by that, and none waits on that nobody will look at again."""
+    assert not await has_row(
+        conn,
+        """
+        SELECT 1 FROM order_confirmation w
+        JOIN order_ o ON o.id = w.order_id
+        JOIN stock_taking t ON t.attempt_id = o.attempt_id
+        LEFT JOIN shop_variant v ON v.id = t.variant_id
+        LEFT JOIN order_copy c
+          ON c.order_id = o.id AND c.connection_id = v.connection_id
+        WHERE w.decided_by_id = 'order_confirm_taken' AND t.quantity_id IS NULL
+          AND v.id IS NOT NULL
+          AND (c.id IS NULL OR c.made_number IS NULL OR NOT c.takes_stock
+               OR c.label_booking <> 'once_taken')
+        """,
+        {},
+    ), "a label by goods that no shop took"
+    assert not await has_row(
+        conn,
+        """
+        SELECT 1 FROM order_confirmation w
+        WHERE w.state = 'awaiting_merchant'
+          AND EXISTS (SELECT 1 FROM order_copy c WHERE c.order_id = w.order_id)
+          AND NOT EXISTS (
+            SELECT 1 FROM order_copy c WHERE c.order_id = w.order_id
+              AND (c.state <> 'made' OR NOT c.takes_stock
+                   OR c.label_booking <> 'once_taken'))
+          AND NOT EXISTS (
+            SELECT 1 FROM order_copy c
+            JOIN outbox m ON m.aggregate_id = c.id
+            JOIN outbox_delivery d ON d.message_id = m.id
+            WHERE c.order_id = w.order_id AND d.consumer = 'order_confirm_taken'
+              AND d.handled_at IS NULL)
+        """,
+        {},
+    ), "its shop took all of it, and it waits for its merchant"
+
+
 async def check_copies(conn: Connection) -> None:
     """In any snapshot."""
+    await _check_confirmed_by_shops(conn)
     for copy in await _standings(conn):
         _check(copy)
     for private in (BUYERS_ADDRESS[addresses.EMAIL], BUYERS_ADDRESS[addresses.PHONE]):
@@ -202,6 +245,22 @@ async def copies_reached(conn: Connection) -> set[str]:
         {},
     ):
         reached.add("a copy that takes no stock after all")
+    if await has_row(
+        conn,
+        "SELECT 1 FROM order_confirmation WHERE decided_by_id = 'order_confirm_taken'",
+        {},
+    ):
+        reached.add("confirmed as its shop took the goods")
+    if await has_row(
+        conn,
+        """
+        SELECT 1 FROM order_copy c JOIN order_confirmation w ON w.order_id = c.order_id
+        WHERE c.label_booking = 'once_taken' AND c.had_too_few
+          AND w.decided_at IS NOT NULL
+        """,
+        {},
+    ):
+        reached.add("waits though its merchant wants its label at once")
     if await has_row(conn, "SELECT 1 FROM order_copy_request WHERE sends > 1", {}):
         reached.add("an answer on a copy lost")
     return reached

@@ -9,7 +9,8 @@ share one count, and two or
 three buyers' paid orders of it. A checkout for what is left is quoted. Something of
 every order is due as the tasks start: the end of its 2 days, the fact that makes its
 label, its bank's dispute, that dispute's end after it was refused, its copy, which
-may go wrong or find too few in the shop, or nothing. Up to eight workers, a monitor,
+may go wrong or find too few in the shop, the fact that its shop took the goods, which
+confirms it where its merchant chose so, or nothing. Up to eight workers, a monitor,
 the driver and two people start on that at once.
 
 The people come for the same order first: the merchant has it or not, or it or the buyer
@@ -44,7 +45,9 @@ from mor.ids import (
     VariantId,
 )
 from mor.messaging.routing import ConsumerName
+from mor.order_copies.records import Keeping
 from mor.orders.confirmations import TIME_TO_CONFIRM
+from mor.shops.records import CopyStock
 from tests.budget import Profile, examples
 from tests.concurrent.actions import (
     a_due_fact_is_met_twice,
@@ -95,7 +98,11 @@ from tests.flow.confirming_checks import (
     nothing_seen,
 )
 from tests.flow.connecting_checks import connections, unhandled_but_renewals
-from tests.flow.copy_actions import COPY_KINDS, a_person_ends_what_is_left
+from tests.flow.copy_actions import (
+    COPY_KINDS,
+    a_keeping,
+    a_person_ends_what_is_left,
+)
 from tests.flow.copy_checks import (
     COPY_MILESTONES,
     check_copies,
@@ -151,6 +158,7 @@ STEPS = (
     ConsumerName.DISPUTE_EVENT_APPLY,
     ConsumerName.DISPUTE_REFUNDS_RESUME,
     ConsumerName.ORDER_COPY_END,
+    ConsumerName.ORDER_CONFIRM_TAKEN,
 )
 # What of the first orders is due at the start; None: nothing.
 DUE = (
@@ -162,6 +170,8 @@ DUE = (
     ConsumerName.SHOP_ORDER_COPY,
     ConsumerName.SHOP_ORDER_COPY,
     ConsumerName.SHOP_ORDER_COPY,
+    ConsumerName.ORDER_CONFIRM_TAKEN,
+    ConsumerName.ORDER_CONFIRM_TAKEN,
     None,
 )
 # The driver's.
@@ -409,9 +419,16 @@ async def _start(state: _World) -> None:
     await put(shops, with_stock(state.shirt, orders + 1))
     opened = await open_app(shops)
     assert opened.status_code == 200, opened.text
-    if shops.app.copies is not None:
-        await keep_copies(shops)
     due = rng.choice(DUE)
+    if shops.app.copies is not None:
+        keeping = a_keeping(shops.app.copies, rng)
+        # Too few in the shop, which leaves it to the merchant, needs a copy still due.
+        at_once = due == ConsumerName.ORDER_CONFIRM_TAKEN or (
+            due == ConsumerName.SHOP_ORDER_COPY and rng.random() < 0.75
+        )
+        if at_once and shops.app.copies.stock == CopyStock.TAKES_STOCK:
+            keeping = Keeping.ONCE_TAKEN
+        await keep_copies(shops, keeping=keeping)
     withheld = () if due is None else (due,)
     async with await open_ours(run) as conn:
         await run_all_but(run, conn, http, ())

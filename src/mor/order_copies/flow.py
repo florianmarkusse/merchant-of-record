@@ -4,6 +4,7 @@
         ─▶ shop_order_copy (effect, the copy's lock): what its state asks for
     order_not_sent | shipment_cancelled
         ─▶ order_copy_end (local, the order's lock)
+    a copy made ─▶ order_copy_made ─▶ order_confirm_taken (`mor.orders.confirming`)
 
     asked ──create──▶ made | not_taken | failed
         ├─ `compensable`, sent twice ─▶ deduplicating ─find, cancel extras─▶ the same
@@ -40,13 +41,18 @@ from mor.checkout.sessions import read_address
 from mor.config import Environment
 from mor.db.connect import Connection
 from mor.ids import ActorId, OrderCopyId, ShopDomain, ShopOrderId
-from mor.messaging.facts import OrderCopyAskedV1, OrderCopyCancelWantedV1
+from mor.messaging.facts import (
+    OrderCopyAskedV1,
+    OrderCopyCancelWantedV1,
+    OrderCopyMadeV1,
+)
 from mor.messaging.guard import DuplicateGuard, VendorRequestState, may_send
 from mor.messaging.store import append_fact
 from mor.order_copies.records import (
     CopyAsk,
     CopyOperation,
     LockedCopy,
+    OrderCopy,
     OrderCopyState,
 )
 from mor.order_copies.store import (
@@ -61,6 +67,7 @@ from mor.order_copies.store import (
     move_copy,
     name_shop_order,
     new_ask,
+    note_too_few,
     products_sold,
     read_copy,
     record_cancelled,
@@ -359,6 +366,8 @@ async def _made(
         for product_id in await products_sold(conn, copy):
             await doubt_product(conn, product_id, COPIER, now, rng)
     if step.not_sent is None:
+        fact = OrderCopyMadeV1(order_copy_id=copy.id, order_id=copy.order_id)
+        await append_fact(conn, fact, COPIER, now, rng)
         return Done(Applied())
     await _start_cancelling(conn, copy, made.shop_order_id, now, rng)
     return Again()
@@ -391,6 +400,7 @@ async def _none_made(
     if refusal is not None:
         await move_copy(conn, copy, OrderCopyState.FAILED, now, detail=refusal)
         return Done(Applied())
+    await note_too_few(conn, copy)
     confirmation = await read_confirmation(conn, step.order.id)
     if (
         confirmation is not None
@@ -627,6 +637,26 @@ class NothingToAsk:
     state: OrderCopyState
 
 
+def ways_to_ask(copy: OrderCopy) -> tuple[Retry, ...]:
+    """What a person may do about one left open, for a page to offer. None may be made
+    beside one that the shop once made."""
+    match copy.state:
+        case OrderCopyState.FAILED:
+            return ("make",)
+        case OrderCopyState.NEEDS_PERSON:
+            return ("look", "make") if copy.made_number is None else ("look",)
+        case (
+            OrderCopyState.ASKED
+            | OrderCopyState.MADE
+            | OrderCopyState.NOT_TAKEN
+            | OrderCopyState.DEDUPLICATING
+            | OrderCopyState.CANCELLING
+            | OrderCopyState.CANCELLED
+            | OrderCopyState.NOT_WANTED
+        ):
+            return ()
+
+
 async def ask_again(
     conn: Connection,
     copy_id: OrderCopyId,
@@ -642,11 +672,10 @@ async def ask_again(
         return None
     order = await lock_order(conn, named.order_id)
     copy = await lock_copy(conn, copy_id)
-    stuck = copy.state == OrderCopyState.NEEDS_PERSON
+    if how not in ways_to_ask(copy):
+        return NothingToAsk(copy.state)
     match how:
         case "look":
-            if not stuck:
-                return NothingToAsk(copy.state)
             created = await latest_ask(conn, copy.id, CopyOperation.CREATE)
             assert created is not None, copy.id
             if copy.made_number is not None:
@@ -659,11 +688,6 @@ async def ask_again(
                     conn, copy, OrderCopyState.DEDUPLICATING, now, detail=copy.detail
                 )
         case "make":
-            if (
-                not (stuck or copy.state == OrderCopyState.FAILED)
-                or copy.made_number is not None
-            ):
-                return NothingToAsk(copy.state)
             if await _not_sent(conn, order) is not None:
                 await move_copy(conn, copy, OrderCopyState.NOT_WANTED, now)
                 return NothingToAsk(OrderCopyState.NOT_WANTED)

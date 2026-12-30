@@ -8,9 +8,10 @@ from postgresql_kit.rows import fetch_all, maybe_value
 
 from mor.db.connect import Connection, connect
 from mor.ids import OrderId, ShopDomain, ShopVariantId
-from mor.order_copies.records import OrderCopy
-from mor.order_copies.store import copies_of, set_copies
-from mor.shops.store import connection_of_shop, keep_write_key, lock_connection
+from mor.order_copies.records import Keeping, OrderCopy
+from mor.order_copies.settings import KeepingSet, choose_keeping
+from mor.order_copies.store import copies_of
+from mor.shops.store import connection_of_shop, lock_connection
 from tests.helpers import KEYS
 from tests.shops.support import SHOP, STAFF, Shops, at_the_platform
 
@@ -22,17 +23,19 @@ async def new_write_key(shops: Shops, shop: ShopDomain = SHOP) -> str:
 
 
 async def keep_copies(
-    shops: Shops, shop: ShopDomain = SHOP, *, copies: bool = True
+    shops: Shops, shop: ShopDomain = SHOP, keeping: Keeping = Keeping.ONCE_CONFIRMED
 ) -> None:
-    """Of each order from now, in a shop that has our app."""
+    """Of each order from now, in a shop that has our app and may have it so."""
     write_key = await new_write_key(shops, shop)
     now, rng = shops.clock[0], shops.rng
     async with await connect(shops.url) as conn, transaction(conn):
         named = await connection_of_shop(conn, shops.app.id, shop)
         assert named is not None, shop
         connection = await lock_connection(conn, KEYS, named.id)
-        await keep_write_key(conn, KEYS, connection, write_key, rng)
-        await set_copies(conn, connection.id, STAFF, now, copies=copies)
+        chosen = await choose_keeping(
+            conn, KEYS, shops.app, connection, keeping, write_key, STAFF, now, rng
+        )
+        assert chosen == KeepingSet(), chosen
 
 
 async def only_copy(shops: Shops, order_id: OrderId) -> OrderCopy:

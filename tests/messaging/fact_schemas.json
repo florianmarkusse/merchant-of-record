@@ -1095,6 +1095,30 @@
     },
     "$ref": "#/$defs/OrderCopyCancelWantedV1"
   },
+  "order_copy_made/v1": {
+    "$defs": {
+      "OrderCopyMadeV1": {
+        "additionalProperties": false,
+        "properties": {
+          "order_copy_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_copy_id",
+          "order_id"
+        ],
+        "title": "OrderCopyMadeV1",
+        "type": "object"
+      }
+    },
+    "$ref": "#/$defs/OrderCopyMadeV1"
+  },
   "order_not_sent/v1": {
     "$defs": {
       "OrderNotSentV1": {

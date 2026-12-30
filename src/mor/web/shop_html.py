@@ -2,7 +2,8 @@
 signed in to us (docs/design-sign-in.md §5): its products and what each still needs, one
 product with its prices abroad, the shop's defaults, and its boxes. Its storefront's
 pages are in `mor.web.shop_storefront_html`, how many it sells in
-`mor.web.shop_quantities_html`, and its people in `mor.web.shop_people`.
+`mor.web.shop_quantities_html`, where its orders are kept in
+`mor.web.shop_keeping_html`, and its people in `mor.web.shop_people`.
 On top of each, until it is answered, how to read the prices of a shop whose prices
 include tax. The handlers are in `mor.web.shop_pages`.
 
@@ -49,6 +50,7 @@ from mor.catalog.shop_prices import AsListed, ShopPrices, TaxTakenOut
 from mor.ids import CountryCode, MakerId, ProductId, ShopProductId
 from mor.markets.changes import percent_text
 from mor.markets.records import MarketSet
+from mor.order_copies.settings import keepings_of
 from mor.public_ids import product_public_id
 from mor.shops import registry
 from mor.shops.records import CatalogRunState
@@ -99,6 +101,9 @@ class Said(StrEnum):
     TOO_LATE_TO_CANCEL = "too_late_to_cancel"
     LABEL_ON_ITS_WAY = "label_on_its_way"
     SOLD_AGAIN = "sold_again"
+    COPY_ASKED = "copy_asked"
+    COPY_NOT_OPEN = "copy_not_open"
+    KEEPING_SAVED = "keeping_saved"
     PERSON_ADDED = "person_added"
     PERSON_ADDED_BEFORE = "person_added_before"
     PERSON_REMOVED = "person_removed"
@@ -153,8 +158,8 @@ def said_text(said: Said) -> str:
             return "Not saved: your shop does not have that variant any more."
         case Said.CONFIRMED:
             return (
-                "Confirmed: its label is here in a moment. Take what it sold off the"
-                " stock in your shop now."
+                "Confirmed: its label is here in a moment. The order says below what to"
+                " do about the stock in your shop."
             )
         case Said.OUT_OF_STOCK:
             return (
@@ -179,6 +184,12 @@ def said_text(said: Said) -> str:
             return "Not cancelled yet: its label is being made. Try again in a moment."
         case Said.SOLD_AGAIN:
             return "We sell it again."
+        case Said.COPY_ASKED:
+            return "We are asking your shop: look again in a moment."
+        case Said.COPY_NOT_OPEN:
+            return "Nothing changed: that is settled already."
+        case Said.KEEPING_SAVED:
+            return "Saved: it holds for each order from now."
         case Said.PERSON_ADDED:
             return "Added. We sent no email: tell your colleague where to sign in."
         case Said.PERSON_ADDED_BEFORE:
@@ -256,6 +267,8 @@ def _menu(view: View, current: str) -> list[MenuLink]:
     ]
     if view.visitor.shop is not None:
         pages.append(("quantities", "How many we sell"))
+        if len(keepings_of(view.visitor.shop.app)) > 1:
+            pages.append(("keeping", "Orders in your shop"))
     if view.has_storefront:
         pages.append(("storefront", "Storefront"))
         pages.append(("share", "Share your store"))

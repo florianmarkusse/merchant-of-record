@@ -28,6 +28,23 @@ class OrderCopyState(StrEnum):
     NOT_WANTED = "not_wanted"  # the order is not sent, and the shop has none
 
 
+class LabelBooking(StrEnum):
+    """When the label of an order that a shop gets too is booked. Matches the
+    `label_booking` enum type."""
+
+    ONCE_CONFIRMED = "once_confirmed"  # by the merchant
+    ONCE_TAKEN = "once_taken"  # as soon as the shop took the goods from its stock
+
+
+class Keeping(StrEnum):
+    """What a merchant chooses for a shop: where its orders are, and when their label
+    is booked."""
+
+    OURS_ALONE = "ours_alone"
+    ONCE_CONFIRMED = "once_confirmed"
+    ONCE_TAKEN = "once_taken"
+
+
 class CopyOperation(StrEnum):
     """Matches the `order_copy_operation` enum type."""
 
@@ -45,6 +62,7 @@ class OrderCopy:
     takes_stock: bool
     shop_order_id: ShopOrderId | None
     made_number: int | None  # the shop's `copy_number`
+    had_too_few: bool  # the shop once made none for that: its count is too low
     detail: str | None
 
 

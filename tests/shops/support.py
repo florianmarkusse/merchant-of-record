@@ -343,8 +343,8 @@ async def open_with(shops: Shops, token: str) -> httpx2.Response:
     )
 
 
-async def open_app(shops: Shops) -> httpx2.Response:
-    return await open_with(shops, await session_token(shops))
+async def open_app(shops: Shops, shop: ShopDomain = SHOP) -> httpx2.Response:
+    return await open_with(shops, await session_token(shops, shop))
 
 
 async def work(shops: Shops) -> list[RunResult]:

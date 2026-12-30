@@ -156,6 +156,7 @@ class MessageType(StrEnum):
     ORDER_NOT_SENT = "order_not_sent"
     ORDER_COPY_ASKED = "order_copy_asked"
     ORDER_COPY_CANCEL_WANTED = "order_copy_cancel_wanted"
+    ORDER_COPY_MADE = "order_copy_made"
     INVOICE_ISSUED = "invoice_issued"
     PSP_SETTLEMENT_DUE = "psp_settlement_due"
     SETTLEMENT_LINE_RECEIVED = "settlement_line_received"
@@ -671,6 +672,17 @@ class OrderCopyCancelWantedV1(msgspec.Struct, frozen=True, forbid_unknown_fields
     """The order will not be sent, and its merchant's shop has it."""
 
     message_type: ClassVar[MessageType] = MessageType.ORDER_COPY_CANCEL_WANTED
+    schema_version: ClassVar[int] = 1
+
+    order_copy_id: OrderCopyId
+    order_id: OrderId
+
+
+class OrderCopyMadeV1(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """An order that is to be sent is in its merchant's shop, which may have taken its
+    goods from its own stock: its label may be booked by that."""
+
+    message_type: ClassVar[MessageType] = MessageType.ORDER_COPY_MADE
     schema_version: ClassVar[int] = 1
 
     order_copy_id: OrderCopyId
@@ -1732,6 +1744,7 @@ type Fact = (
     | OrderNotSentV1
     | OrderCopyAskedV1
     | OrderCopyCancelWantedV1
+    | OrderCopyMadeV1
     | InvoiceIssuedV1
     | PspSettlementDueV1
     | SettlementLineReceivedV1
@@ -1932,6 +1945,7 @@ def aggregate_of(fact: Fact) -> Aggregate:
         case (
             OrderCopyAskedV1(order_copy_id=copy_id)
             | OrderCopyCancelWantedV1(order_copy_id=copy_id)
+            | OrderCopyMadeV1(order_copy_id=copy_id)
         ):
             return Aggregate(AggregateType.ORDER_COPY, copy_id)
         case (
@@ -2123,6 +2137,8 @@ def decode(
             decoded = decode_payload(payload, OrderCopyAskedV1)
         case MessageType.ORDER_COPY_CANCEL_WANTED:
             decoded = decode_payload(payload, OrderCopyCancelWantedV1)
+        case MessageType.ORDER_COPY_MADE:
+            decoded = decode_payload(payload, OrderCopyMadeV1)
         case MessageType.INVOICE_ISSUED:
             decoded = decode_payload(payload, InvoiceIssuedV1)
         case MessageType.PSP_SETTLEMENT_DUE:

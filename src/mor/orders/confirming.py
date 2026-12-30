@@ -7,6 +7,8 @@ sent is refunded in the same transaction; it never had a shipment.
     say_out_of_stock   the merchant does not: refunded, and not sold on until its shop's
                        stock changes
     time_out         ← order_confirmation_due (local): no answer in 2 days: refunded
+    confirm_taken    ← order_copy_made (local): its shops took all of it from their own
+                       stock, and its merchant wants its label then: as `confirm`
     cancel_order       the buyer or the merchant, whether it waits or has a shipment
 
 Never commits."""
@@ -25,6 +27,7 @@ from mor.ids import ActorId, OrderId
 from mor.messaging.facts import OrderConfirmationConfirmedV1, OrderNotSentV1
 from mor.messaging.store import append_fact
 from mor.order_copies.flow import record_what_was_not_taken
+from mor.order_copies.store import shops_took_it_all
 from mor.orders.confirmations import (
     Confirmation,
     decide,
@@ -41,6 +44,7 @@ from mor.shipments.store import order_shipment
 
 
 TIMER = Actor(ActorKind.SYSTEM, ActorId("order_confirmation_expire"))
+SHOPS_STOCK = Actor(ActorKind.SYSTEM, ActorId("order_confirm_taken"))
 
 
 @dataclass(frozen=True)
@@ -93,6 +97,24 @@ async def confirm(
     )
     await record_what_was_not_taken(conn, order, actor, now, rng)
     return Decided()
+
+
+async def confirm_taken(
+    conn: Connection, order: LockedOrder, now: datetime, rng: random.Random
+) -> ConsumerOutcome:
+    """Consumer `order_confirm_taken`, the order locked. Of an order that several shops
+    sold, the last copy made confirms it."""
+    confirmation = await read_confirmation(conn, order.id)
+    if (
+        confirmation is None
+        or confirmation.state != ConfirmationState.AWAITING_MERCHANT
+        or not await shops_took_it_all(conn, order)
+    ):
+        return Stale()
+    await decide(conn, order, ConfirmationState.CONFIRMED, SHOPS_STOCK, now)
+    confirmed = OrderConfirmationConfirmedV1(order_id=order.id)
+    await append_fact(conn, confirmed, SHOPS_STOCK, now, rng)
+    return Applied()
 
 
 async def say_out_of_stock(

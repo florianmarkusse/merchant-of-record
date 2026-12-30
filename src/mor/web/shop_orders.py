@@ -6,6 +6,8 @@ shop's admin and signed in to us, as its other pages (`mor.web.shop_pages`):
     POST /shops/{app_id}/orders/{order_id}/answer        {"answer"}: confirm or
                                                          out_of_stock
     POST /shops/{app_id}/orders/{order_id}/cancel        before the carrier has it
+    POST /shops/{app_id}/orders/{order_id}/copy          {"copy", "how"}: ask its shop
+                                                         again for one left open
     POST /shops/{app_id}/orders/sell-again               {"variant"}: it is there
 """
 
@@ -22,7 +24,9 @@ from starlette.responses import Response
 from mor.catalog.quantities import sell_again
 from mor.config import Settings
 from mor.db.connect import Connection, connect
-from mor.ids import VariantId
+from mor.ids import OrderCopyId, VariantId
+from mor.order_copies.flow import AskedAgain, NothingToAsk, Retry, ask_again
+from mor.order_copies.store import find_copy
 from mor.orders.confirming import (
     Decided,
     DecidedBefore,
@@ -52,6 +56,11 @@ class AnswerForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 class CancelForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     pass
+
+
+class CopyForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    copy: OrderCopyId
+    how: Retry
 
 
 class SellAgainForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -197,6 +206,40 @@ async def post_cancel(
             return lead_to(visitor, "orders", _said_of(state))
         case NoShipmentYet():
             return lead_to(visitor, "orders", Said.LABEL_ON_ITS_WAY)
+
+
+async def post_copy(
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    order_id = parse_order_id(request.path_params["order_id"])
+    async with (
+        await connect(settings.database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        entering = await read_entering(conn, request, CopyForm, settings, now)
+        if isinstance(entering, Response):
+            return entering
+        if isinstance(entering, NotRead):
+            return await _show(conn, request, entering.visitor, UNREADABLE)
+        visitor, sent = entering.visitor, entering.sent
+        copy = await find_copy(conn, sent.copy)
+        if (
+            order_id is None
+            or copy is None
+            or copy.order_id != order_id
+            or await read_order(conn, visitor.seller.id, order_id) is None
+        ):
+            return not_found()
+        ended = await ask_again(conn, copy.id, sent.how, entering.actor, now, rng)
+    match ended:
+        case AskedAgain():
+            return lead_to(visitor, "orders", Said.COPY_ASKED)
+        case NothingToAsk() | None:
+            return lead_to(visitor, "orders", Said.COPY_NOT_OPEN)
 
 
 async def post_sell_again(

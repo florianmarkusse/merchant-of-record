@@ -19,6 +19,8 @@ from postgresql_kit.rows import (
 import tests.disputes.support
 import tests.flow.catalog_actions
 import tests.people.support
+import tests.shops.pages
+import tests.shops.support
 from mor.carriers.accounts import create_carrier_account
 from mor.carriers.port import ShipmentEventKind
 from mor.carriers.records import CarrierProvider, CarrierTrackingMode, PriceExpiry
@@ -62,6 +64,7 @@ from mor.merchants.store import read_merchant
 from mor.messaging.guard import DuplicateGuard
 from mor.money.amount import Money
 from mor.money.currency import Currency
+from mor.order_copies.records import Keeping
 from mor.orders.store import order_by_session
 from mor.payouts.records import PayoutCurrency, PayoutMethod, PayoutRail
 from mor.payouts.review import payout_history, recent_runs
@@ -101,6 +104,7 @@ from mor.shipments.records import Reading, State
 from mor.shipments.rule_run import record_run
 from mor.shipments.store import lock_shipment
 from mor.shops.port import ShopBrand
+from mor.shops.records import CopyStock, OrderCopies
 from tests.bank.support import bank_day, book_at_bank, look_again, open_bank, show_rail
 from tests.carrier_invoices.support import fake_charge, fake_invoice, fake_line
 from tests.catalog.support import LINEN_DRESS, MAILER, dress_size, shown_on
@@ -136,7 +140,8 @@ from tests.refunds.support import (
 )
 from tests.returns.support import depot
 from tests.shipments.support import CARRIER, fat_body, fault, shipment_of_session
-from tests.shops.catalog import goods, one_listing, put, set_stock
+from tests.shops.catalog import goods, one_listing, put, set_stock, with_stock
+from tests.shops.copies import keep_copies, new_write_key
 from tests.shops.pages import enter, fetch
 from tests.shops.support import (
     SHOP,
@@ -151,11 +156,13 @@ from tests.shops.support import (
     uninstall,
     with_shops,
     work,
+    work_after,
 )
 from tests.storefront.support import (
     buy,
     cart_with,
     check_out,
+    live_shop,
     load_a_market,
     open_shop,
     quote,
@@ -1301,6 +1308,57 @@ async def _waiting_order_pages(
             await control.get(f"http://mor{one}"),
         )
     )
+    return pages
+
+
+async def copied_order_pages(database_url: str) -> list[PageState]:
+    """Orders kept in their shop too: the choice before and after it is made, a copy
+    that was refused, one nobody knows of, one the shop has, and one it lacks."""
+    pages: list[PageState] = []
+    kind = OrderCopies(CopyStock.TAKES_STOCK, DuplicateGuard.NONE)
+
+    async def body(shops: Shops) -> None:
+        shirt = goods("p-1", SMALL)
+        merchant_id = await live_shop(shops, with_stock(shirt, 4))
+        pages.append(await _in_admin(shops, "keeping", "ours alone", "Only here"))
+        no_key = await tests.shops.pages.send(
+            shops, "keeping", {"keeping": "once_taken"}
+        )
+        said = "give us a key of your shop"
+        pages.append(_state(f"{ADMIN}/keeping", "refused", said, no_key))
+        await keep_copies(shops, keeping=Keeping.ONCE_TAKEN)
+        await buy(shops, merchant_id)
+        await tests.shops.support.fault(shops, "orders", "fail_500")
+        await buy(shops, merchant_id)
+        await work_after(shops, timedelta(hours=1))
+        key = await new_write_key(shops)  # which nobody gave us
+        await buy(shops, merchant_id)
+        await enter(shops, "keeping", {"keeping": "once_taken", "write_key": key})
+        await set_stock(shops, shirt.sizes[0].platform_variant_id, 0, "held")
+        await buy(shops, merchant_id)
+        pages.append(
+            await _in_admin(shops, "keeping", "once taken", "Leave this empty to keep")
+        )
+        waits = await _in_admin(
+            shops, "orders", "copies of each kind", "Your shop counts too few of these"
+        )
+        for said in ("which refused it", "We do not know whether", "it is order"):
+            assert said in waits.html, said
+        pages.append(waits)
+        one = f"/staff/merchants/{merchant_public_id(merchant_id)}"
+        shown = await shops.wired.control.get(f"http://mor{one}")
+        route = "/staff/merchants/{merchant_id}"
+        pages.append(_state(route, "copies left open", "may lack", shown))
+        await give(shops.wired, merchant_id, "chi@example.com")
+        token = await sign_in(shops.wired, "chi@example.com")
+        place = shop_public_id((await the_connection(shops)).id)
+        base = f"/merchant/{place}"
+        signed_in = await tests.people.support.fetch(
+            shops.wired, f"{base}/keeping", token
+        )
+        pages.append(_state(f"{SIGNED_IN}/keeping", "a shop", "Only here", signed_in))
+
+    await with_shops(database_url, "signed", body, kind)
     return pages
 
 

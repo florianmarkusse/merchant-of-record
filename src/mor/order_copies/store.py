@@ -4,15 +4,24 @@ it. Never commits."""
 
 import random
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from postgresql_kit.rows import all_values, fetch_all, fetch_one, one_row, one_value
+from postgresql_kit.rows import (
+    all_values,
+    fetch_all,
+    fetch_one,
+    has_row,
+    one_row,
+    one_value,
+)
 
 from mor.audit import Actor
 from mor.db.connect import Connection
 from mor.ids import (
+    MerchantId,
     OrderCopyId,
     OrderCopyRequestId,
     OrderId,
@@ -31,10 +40,13 @@ from mor.money.currency import Currency
 from mor.order_copies.records import (
     CopyAsk,
     CopyOperation,
+    Keeping,
+    LabelBooking,
     LockedCopy,
     OrderCopy,
     OrderCopyState,
 )
+from mor.orders.store import LockedOrder
 from mor.shops import registry
 from mor.shops.port import CopyLine
 from mor.shops.records import CopyStock, OrderCopies, ShopPlatform
@@ -51,6 +63,7 @@ class _SoldRow:
     platform: ShopPlatform
     copy_stock: CopyStock | None
     copy_guard: DuplicateGuard | None
+    label_booking: LabelBooking
 
 
 async def _sold_by_shops(
@@ -65,22 +78,19 @@ async def _sold_by_shops(
                  WHERE t.attempt_id = a.id AND t.variant_id = l.variant_id
                    AND t.stock_pool_id IS NOT NULL
                ) AS from_stock,
-               p.platform, p.copy_stock, p.copy_guard
+               p.platform, p.copy_stock, p.copy_guard, s.label_booking
         FROM payment_attempt a
         JOIN checkout_session_line l ON l.session_id = a.session_id
         JOIN shop_variant v ON v.id = l.variant_id
         JOIN shop_connection c ON c.id = v.connection_id
         JOIN shop_app p ON p.id = c.app_id
-        WHERE a.id = %(attempt)s AND c.write_key IS NOT NULL
-          AND EXISTS (
-            SELECT 1 FROM shop_order_setting s
-            WHERE s.connection_id = c.id AND s.copies
-              AND NOT EXISTS (
-                SELECT 1 FROM shop_order_setting n
-                WHERE n.connection_id = s.connection_id AND n.number > s.number
-              )
+        JOIN shop_order_setting s ON s.connection_id = c.id
+        WHERE a.id = %(attempt)s AND c.write_key IS NOT NULL AND s.copies
+          AND NOT EXISTS (
+            SELECT 1 FROM shop_order_setting n
+            WHERE n.connection_id = s.connection_id AND n.number > s.number
           )
-        ORDER BY v.connection_id, l.line_no
+        ORDER BY v.connection_id, l.line_no, s.number
         """,
         {"attempt": attempt_id},
         _SoldRow,
@@ -117,10 +127,10 @@ async def ask_copies(
             await conn.execute(
                 """
                 INSERT INTO order_copy
-                  (id, order_id, connection_id, state, takes_stock, created_at,
-                   updated_at)
+                  (id, order_id, connection_id, state, takes_stock, label_booking,
+                   had_too_few, created_at, updated_at)
                 VALUES (%(id)s, %(order)s, %(connection)s, %(state)s, %(takes)s,
-                        %(now)s, %(now)s)
+                        %(label)s, false, %(now)s, %(now)s)
                 """,
                 {
                     "id": copy_id,
@@ -128,6 +138,7 @@ async def ask_copies(
                     "connection": line.connection_id,
                     "state": OrderCopyState.ASKED,
                     "takes": takes_stock,
+                    "label": line.label_booking,
                     "now": now,
                 },
             )
@@ -150,28 +161,35 @@ async def ask_copies(
         await append_fact(conn, asked, actor, now, rng)
 
 
-async def set_copies(
+async def store_keeping(
     conn: Connection,
     connection_id: ShopConnectionId,
+    keeping: Keeping,
     actor: Actor,
     now: datetime,
-    *,
-    copies: bool,
 ) -> None:
-    """Whether the shop gets a copy of each order from now. Under its connection's row
-    lock; the caller saw that its platform takes them and that we hold its key."""
+    """Of each order from now. Under its connection's row lock; the caller is
+    `mor.order_copies.settings`, which refuses what the shop cannot have."""
+    label_booking = LabelBooking.ONCE_CONFIRMED
+    match keeping:
+        case Keeping.OURS_ALONE | Keeping.ONCE_CONFIRMED:
+            pass
+        case Keeping.ONCE_TAKEN:
+            label_booking = LabelBooking.ONCE_TAKEN
     await conn.execute(
         """
         INSERT INTO shop_order_setting
-          (connection_id, number, copies, created_at, actor_kind, actor_id)
+          (connection_id, number, copies, label_booking, created_at, actor_kind,
+           actor_id)
         VALUES (%(shop)s,
                 (SELECT coalesce(max(number), 0) + 1 FROM shop_order_setting
                  WHERE connection_id = %(shop)s),
-                %(copies)s, %(now)s, %(actor_kind)s, %(actor_id)s)
+                %(copies)s, %(label)s, %(now)s, %(actor_kind)s, %(actor_id)s)
         """,
         {
             "shop": connection_id,
-            "copies": copies,
+            "copies": keeping != Keeping.OURS_ALONE,
+            "label": label_booking,
             "now": now,
             "actor_kind": actor.kind,
             "actor_id": actor.id,
@@ -188,7 +206,7 @@ async def find_copy(conn: Connection, copy_id: OrderCopyId) -> OrderCopy | None:
         conn,
         """
         SELECT id, order_id, connection_id, state, takes_stock, shop_order_id,
-               made_number, detail
+               made_number, had_too_few, detail
         FROM order_copy WHERE id = %(copy)s
         """,
         {"copy": copy_id},
@@ -207,10 +225,25 @@ async def copies_of(conn: Connection, order_id: OrderId) -> list[OrderCopy]:
         conn,
         """
         SELECT id, order_id, connection_id, state, takes_stock, shop_order_id,
-               made_number, detail
+               made_number, had_too_few, detail
         FROM order_copy WHERE order_id = %(order)s ORDER BY id
         """,
         {"order": order_id},
+        OrderCopy,
+    )
+
+
+async def copies_of_each(
+    conn: Connection, order_ids: Sequence[OrderId]
+) -> list[OrderCopy]:
+    return await fetch_all(
+        conn,
+        """
+        SELECT id, order_id, connection_id, state, takes_stock, shop_order_id,
+               made_number, had_too_few, detail
+        FROM order_copy WHERE order_id = ANY(%(orders)s) ORDER BY order_id, id
+        """,
+        {"orders": list(order_ids)},
         OrderCopy,
     )
 
@@ -221,7 +254,7 @@ async def lock_copy(conn: Connection, copy_id: OrderCopyId) -> LockedCopy:
         conn,
         """
         SELECT id, order_id, connection_id, state, takes_stock, shop_order_id,
-               made_number, detail
+               made_number, had_too_few, detail
         FROM order_copy WHERE id = %(copy)s FOR UPDATE
         """,
         {"copy": copy_id},
@@ -235,7 +268,7 @@ async def lock_copies(conn: Connection, order_id: OrderId) -> list[LockedCopy]:
         conn,
         """
         SELECT id, order_id, connection_id, state, takes_stock, shop_order_id,
-               made_number, detail
+               made_number, had_too_few, detail
         FROM order_copy WHERE order_id = %(order)s ORDER BY id FOR UPDATE
         """,
         {"order": order_id},
@@ -303,6 +336,52 @@ async def products_sold(conn: Connection, copy: OrderCopy) -> list[ProductId]:
     return [ProductId(each) for each in found]
 
 
+async def shops_took_it_all(conn: Connection, order: LockedOrder) -> bool:
+    """Whether each thing it sold from stock was taken off by a shop whose merchant
+    wants its labels booked then. Of an order that sold any from stock."""
+    return not await has_row(
+        conn,
+        """
+        SELECT 1 FROM stock_taking t
+        WHERE t.attempt_id = %(attempt)s AND t.stock_pool_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM order_copy c
+            JOIN order_copy_line b ON b.copy_id = c.id
+            JOIN order_ o ON o.id = c.order_id
+            JOIN checkout_session_line l
+              ON l.session_id = o.session_id AND l.line_no = b.line_no
+            WHERE c.order_id = %(order)s AND l.variant_id = t.variant_id
+              AND b.from_stock AND c.takes_stock AND c.state = %(made)s
+              AND c.label_booking = %(once_taken)s
+          )
+        """,
+        {
+            "attempt": order.attempt_id,
+            "order": order.id,
+            "made": OrderCopyState.MADE,
+            "once_taken": LabelBooking.ONCE_TAKEN,
+        },
+    )
+
+
+async def copies_left_open(
+    conn: Connection, merchant_id: MerchantId
+) -> list[OrderCopy]:
+    """Those that wait for a person, of all its shops, the oldest first."""
+    return await fetch_all(
+        conn,
+        """
+        SELECT c.id, c.order_id, c.connection_id, c.state, c.takes_stock,
+               c.shop_order_id, c.made_number, c.had_too_few, c.detail
+        FROM order_copy c JOIN shop_connection n ON n.id = c.connection_id
+        WHERE n.merchant_id = %(merchant)s AND c.state IN ('needs_person', 'failed')
+        ORDER BY c.created_at, c.id
+        """,
+        {"merchant": merchant_id},
+        OrderCopy,
+    )
+
+
 # --- writes --------------------------------------------------------------------------
 
 
@@ -321,6 +400,14 @@ async def move_copy(
         WHERE id = %(copy)s
         """,
         {"state": state, "detail": detail, "now": now, "copy": copy.id},
+    )
+
+
+async def note_too_few(conn: Connection, copy: LockedCopy) -> None:
+    """The shop made none, as it counts too few."""
+    await conn.execute(
+        "UPDATE order_copy SET had_too_few = true WHERE id = %(copy)s",
+        {"copy": copy.id},
     )
 
 

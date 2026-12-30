@@ -1,7 +1,7 @@
 # Selling inside the merchant's own shop
 
 Status: revised with the owner's answers of 30-Dec-2026. Built: order copies on the fake
-shop (§4, `mor.order_copies`), but for `once_taken` and the pages. It adds to
+shop, when their label is booked, and their pages (§4, `mor.order_copies`). It adds to
 `design-storefront.md` (S). The step that builds a part rewrites what it overturns there:
 §1 and §8 (nothing is changed in the shop), §6 (one checkout host), §7 (every order from
 the shop's stock waits) and §12 (read-only).
@@ -168,6 +168,12 @@ the order will not be sent ─▶ `not_wanted` where the shop has none, else `ca
     in one database transaction of the shop, under its own stock rules, so a home buyer and
     ours never both get the last one. Where too few are left it makes no copy and says so,
     and that order waits for the merchant's word instead.
+    - A copy made for an order that is to be sent says so (`order_copy_made`), and
+      `order_confirm_taken` confirms the order (`mor.orders.confirming.confirm_taken`),
+      under its lock, if it still waits and every unit from a shop's stock was taken so. An
+      order of two shops waits until both took theirs.
+    - The setting is kept on each copy as its order is made, so a change holds for the
+      orders after it.
   - It makes our number as right as the shop's, not as the shelf. A merchant that also
     sells from a counter the shop does not know of keeps the first. One that finds nothing
     on the shelf still says so on our platform until the parcel is picked up, and the
@@ -180,6 +186,14 @@ the order will not be sent ─▶ `not_wanted` where the shop has none, else `ca
   - Shopify has no copies, so there a number set aside is the one way not to wait.
 - **Write access** is asked for only when a merchant turns copies on. Reading keeps its
   own read-only key.
+- **The merchant chooses on one page**, "Orders in your shop" (`mor.web.shop_keeping`): only
+  here, in its shop too, or in its shop and booked once taken (`Keeping`). It is there only
+  where the platform takes orders, and offers the last only where it takes stock. The key
+  is typed there and never shown again.
+- **Its Orders page says per line what to do about the stock**: take it off, leave it to the
+  shop, or correct the count, where the shop had too few (`order_copy.had_too_few`). It
+  shows how each copy stands. One left open is asked for again there or on staff's page of
+  the merchant (`/staff/merchants/{id}`), both through `mor.order_copies.flow.ask_again`.
 
 ### When something is wrong with the goods
 

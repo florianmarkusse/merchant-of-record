@@ -507,13 +507,14 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
 - **The label waits for confirmation.** `order_create` writes the `order_confirmation`
   with the order, when its payment took anything from the shop's stock. Both `order_paid`
   and `order_confirmation_confirmed` run `shipment_create`, which under the order's lock
-  makes nothing while it waits or if it will not be sent. So an oversold order never has a
+  makes nothing while it waits or if it will not be sent. Where the merchant chose so, its
+  shop taking the goods for its copy of the order confirms it (`design-in-shop.md` §4). So an oversold order never has a
   label to cancel. API orders have no such row and wait for nobody.
 - **How the merchant confirms.** On the Orders page of our app (`mor.web.shop_orders`),
   which shows the items, SKUs, what it is paid and the deadline. Under the merchant's lock
   and then the order's it says either:
   - **"Confirm stock & get label"**: `confirmed`, and the label is booked. The page
-    reminds it to take the units off in its own shop.
+    reminds it to take the units off in its own shop, unless that shop does it itself.
   - **"Out of stock: refund buyer"**: `out_of_stock`, and the buyer is refunded in full.
 - **Getting the label** is a download that our script starts in the frame the admin puts
   us in. Shopify's frame has no `sandbox` attribute, and its page no such policy, so a
@@ -583,7 +584,8 @@ identically across Shopify, Haravan and social-only merchants.
 - Beside it, built: the storefront's settings (including marketplace opt-in), go live or
   pause, and the share guide (§8). Why a storefront cannot go live is one function
   (`mor.storefront.settings.live_blocker`), for the page and the step alike.
-- And its orders: those that wait for its word, and the others with their labels.
+- And its orders: those that wait for its word, and the others with their labels; and,
+  where its platform takes them, whether they are in its shop too (`design-in-shop.md` §4).
 - Sign-in is the platform's own signed session, so no password of ours is needed. These
   are the first merchant pages, and later the dashboard's.
 - **Each request carries that session** (Shopify's docs read 27-Dec-2026). Shopify wants

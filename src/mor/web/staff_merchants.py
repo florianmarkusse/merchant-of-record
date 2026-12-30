@@ -5,6 +5,8 @@ merchant with the form that approves it under the names and address staff give.
     GET  /staff/merchants/{merchant_id}   one
     POST /staff/merchants/{merchant_id}   its names and address; "decide" says whether
                                           it is approved with them
+    POST …/{merchant_id}/copy             {"copy", "how"}: ask its shop again for the
+                                          copy of an order that was left open
     POST …/{merchant_id}/people           {"email"}: may sign in as it
     POST …/{merchant_id}/people/end       {"person"}: may not any more
 
@@ -47,9 +49,26 @@ from starlette.responses import HTMLResponse, Response
 from mor.audit import Actor, ActorKind
 from mor.config import Settings
 from mor.db.connect import Connection, connect
-from mor.ids import ActorId, MerchantId, PersonId, StorefrontSlug
+from mor.ids import (
+    ActorId,
+    MerchantId,
+    OrderCopyId,
+    PersonId,
+    ShopConnectionId,
+    ShopDomain,
+    StorefrontSlug,
+)
 from mor.merchants.records import KybState, Merchant
 from mor.merchants.store import find_merchant, merchants
+from mor.order_copies.flow import (
+    AskedAgain,
+    NothingToAsk,
+    Retry,
+    ask_again,
+    ways_to_ask,
+)
+from mor.order_copies.records import OrderCopy, OrderCopyState
+from mor.order_copies.store import copies_left_open
 from mor.orders.review import ConfirmationCounts, confirmation_counts
 from mor.people.access import (
     AccessEnded,
@@ -61,7 +80,7 @@ from mor.people.access import (
     people_of,
 )
 from mor.people.records import PersonWithAccess
-from mor.public_ids import merchant_public_id, parse_merchant_id
+from mor.public_ids import merchant_public_id, order_public_id, parse_merchant_id
 from mor.shops.comparing import ComparedShop, compared_shops
 from mor.storefront.addresses import storefront_origin
 from mor.storefront.approving import (
@@ -100,6 +119,11 @@ class PersonForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     email: Annotated[str, Meta(max_length=300)]
 
 
+class CopyForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    copy: OrderCopyId
+    how: Retry
+
+
 class PersonEndForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     person: PersonId
 
@@ -124,6 +148,7 @@ class MerchantSeen:
     shops: tuple[ComparedShop, ...]
     counts: ConfirmationCounts
     people: tuple[PersonWithAccess, ...]
+    left_open: tuple[OrderCopy, ...]
 
 
 def merchant_address(merchant_id: MerchantId) -> str:
@@ -330,9 +355,9 @@ def _confirming(counts: ConfirmationCounts) -> list[Child]:
         h2({}, "Orders it confirms"),
         p(
             {},
-            f"{counts.waiting} waiting, {counts.confirmed} confirmed,"
-            f" {counts.out_of_stock} out of stock, {counts.timed_out} not answered in"
-            " time.",
+            f"{counts.waiting} waiting, {counts.confirmed} confirmed, {counts.taken}"
+            f" confirmed as its shop took the goods, {counts.out_of_stock} out of"
+            f" stock, {counts.timed_out} not answered in time.",
         ),
     ]
     if counts.held_back > 0:
@@ -344,6 +369,66 @@ def _confirming(counts: ConfirmationCounts) -> list[Child]:
             )
         )
     return said
+
+
+def _way_words(copy: OrderCopy, way: Retry) -> str:
+    match way:
+        case "look":
+            return "Ask its shop again"
+        case "make":
+            if copy.state == OrderCopyState.FAILED:
+                return "Try again"
+            return "Its shop has none: make it"
+
+
+def _left_open(seen: MerchantSeen) -> list[Child]:
+    """The copies of its orders that wait for a person: the merchant has the same
+    buttons."""
+    domains: dict[ShopConnectionId, ShopDomain] = {}
+    for shop in seen.shops:
+        domains[shop.connection_id] = shop.shop_domain
+    rows: list[Child] = []
+    for copy in seen.left_open:
+        number = order_public_id(copy.order_id)
+        ways: list[Child] = []
+        for way in ways_to_ask(copy):
+            words = _way_words(copy, way)
+            ways.append(
+                form(
+                    {
+                        "method": "post",
+                        "action": f"{merchant_address(seen.seller.id)}/copy",
+                    },
+                    hidden("copy", str(copy.id)),
+                    hidden("how", way),
+                    button(
+                        {"type": "submit", "aria-label": f"{words}, order {number}"},
+                        words,
+                    ),
+                )
+            )
+        named = "none we know of" if copy.shop_order_id is None else copy.shop_order_id
+        rows.append(
+            tr(
+                {},
+                td({}, number),
+                td({}, domains[copy.connection_id]),
+                td({}, named),
+                td({}, copy.detail or ""),
+                td({}, div({"class": "actions"}, ways)),
+            )
+        )
+    if not rows:
+        return []
+    return [
+        h2({}, "Orders its shop may lack"),
+        p(
+            {},
+            "We could not settle whether its shop has these, or it refused them. The"
+            " orders themselves go on.",
+        ),
+        grid(("Order", "Shop", "Its order there", "Why", ""), rows),
+    ]
 
 
 def _people(seen: MerchantSeen) -> list[Child]:
@@ -421,6 +506,7 @@ def _render(
         p({"class": "notice bad", "role": "alert"}, refused) if refused else None,
         _about(seen, settings),
         _confirming(seen.counts),
+        _left_open(seen),
         h2({}, "Names and approval"),
         _merchant_form(seen, typed),
         _people(seen),
@@ -437,6 +523,7 @@ async def _seen(conn: Connection, merchant_id: MerchantId) -> MerchantSeen | Non
         shops=tuple(await compared_shops(conn, merchant_id)),
         counts=await confirmation_counts(conn, merchant_id),
         people=tuple(await people_of(conn, merchant_id)),
+        left_open=tuple(await copies_left_open(conn, merchant_id)),
     )
 
 
@@ -568,6 +655,32 @@ async def post_merchant(
                 typed,
                 "Not saved: another storefront has that address, or had it once live.",
             )
+
+
+async def post_copy(
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    merchant_id = parse_merchant_id(request.path_params["merchant_id"])
+    if merchant_id is None:
+        return Response(NO_SUCH_MERCHANT, status_code=404)
+    sent = await posted_form(request, CopyForm)
+    if isinstance(sent, Response):
+        return sent
+    async with (
+        await connect(settings.database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        ended = await ask_again(conn, sent.copy, sent.how, PERSON, now, rng)
+    match ended:
+        case AskedAgain():
+            note = "its shop is asked again"
+        case NothingToAsk() | None:
+            note = "nothing to ask: that is settled already"
+    return back_to(merchant_address(merchant_id), note)
 
 
 async def post_person(

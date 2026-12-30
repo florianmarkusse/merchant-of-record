@@ -99,6 +99,7 @@ from mor.messaging.facts import (
     OrderConfirmationDueV1,
     OrderCopyAskedV1,
     OrderCopyCancelWantedV1,
+    OrderCopyMadeV1,
     OrderNotSentV1,
     OrderPaidV1,
     PaymentAbandonDueV1,
@@ -660,6 +661,11 @@ async def run_local(
                 raise WrongFact(expected="order_copy_end", actual=fact)
             ended_order = await lock_order(conn, fact.order_id)
             return await mor.order_copies.flow.end_copies(conn, ended_order, now, rng)
+        case ConsumerName.ORDER_CONFIRM_TAKEN:
+            taken_order = await lock_order(conn, expect(fact, OrderCopyMadeV1).order_id)
+            return await mor.orders.confirming.confirm_taken(
+                conn, taken_order, now, rng
+            )
         case ConsumerName.SHIPMENT_CREATE:
             if not isinstance(fact, OrderPaidV1 | OrderConfirmationConfirmedV1):
                 raise WrongFact(expected="shipment_create", actual=fact)

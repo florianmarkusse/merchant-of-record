@@ -13,6 +13,7 @@ from mor.db.connect import Connection
 from mor.ids import OrderCopyId
 from mor.messaging.guard import DuplicateGuard
 from mor.order_copies.flow import AskedAgain, Retry, ask_again
+from mor.order_copies.records import Keeping
 from mor.order_copies.store import read_copy
 from mor.shops.records import CopyStock, OrderCopies
 from tests.flow.entering_actions import MERCHANT
@@ -26,6 +27,15 @@ COPY_KINDS: tuple[OrderCopies | None, ...] = (
     OrderCopies(CopyStock.TAKES_STOCK, DuplicateGuard.NONE),
     OrderCopies(CopyStock.RECORDS_ONLY, DuplicateGuard.COMPENSABLE),
 )
+
+
+def a_keeping(copies: OrderCopies, picks: random.Random) -> Keeping:
+    """What a merchant chose, of a shop that gets copies."""
+    if copies.stock == CopyStock.TAKES_STOCK and picks.random() < 0.4:
+        return Keeping.ONCE_TAKEN
+    return Keeping.ONCE_CONFIRMED
+
+
 # What meets the first request for a copy.
 type OnTheWay = Literal[
     "nothing",
@@ -37,6 +47,7 @@ type OnTheWay = Literal[
     "the worker dies after",
     "a word first",
     "a word before its stock is read",
+    "a word before that confirms it",
 ]
 ON_THE_WAY: tuple[OnTheWay, ...] = (
     "nothing",
@@ -52,9 +63,15 @@ ON_THE_WAY: tuple[OnTheWay, ...] = (
     "a word first",
     "a word before its stock is read",
     "a word before its stock is read",
+    "a word before that confirms it",
+    "a word before that confirms it",
 )
 # After which the scene goes on with what is due.
-STILL_DUE: tuple[OnTheWay, ...] = ("a word first", "a word before its stock is read")
+STILL_DUE: tuple[OnTheWay, ...] = (
+    "a word first",
+    "a word before its stock is read",
+    "a word before that confirms it",
+)
 
 
 async def orders_open_there(conn: Connection, copy_id: OrderCopyId) -> int:

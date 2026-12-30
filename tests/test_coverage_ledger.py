@@ -84,6 +84,7 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "order_copies/store.py::ask_copies": "flow/test_catalog_flow_fuzz.py",
         "order_copies/flow.py::end_copies": "flow/test_catalog_flow_fuzz.py",
         "order_copies/flow.py::_ask": "flow/test_catalog_flow_fuzz.py",
+        "order_copies/flow.py::_made": "flow/test_catalog_flow_fuzz.py",
         "orders/flow.py::create_order": "flow/test_order_flow_fuzz.py",
         "payments/attempts.py::insert_attempt": "flow/test_payment_flow_fuzz.py",
         "payments/attempts.py::move": "flow/test_payment_flow_fuzz.py",
@@ -157,6 +158,7 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
         "shops/syncing.py::doubt_product": "flow/test_catalog_flow_fuzz.py",
         "shops/syncing.py::doubt_refused_access": "flow/test_catalog_flow_fuzz.py",
         "orders/confirming.py::confirm": "flow/test_catalog_flow_fuzz.py",
+        "orders/confirming.py::confirm_taken": "flow/test_catalog_flow_fuzz.py",
         "orders/confirming.py::say_out_of_stock": "flow/test_catalog_flow_fuzz.py",
         "orders/confirming.py::time_out": "flow/test_catalog_flow_fuzz.py",
         "orders/confirming.py::cancel_order": "flow/test_catalog_flow_fuzz.py",
@@ -276,11 +278,14 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/shop_orders.py::post_answer": HTTP_DELEGATES,
         "web/shop_orders.py::post_cancel": HTTP_DELEGATES,
         "web/shop_orders.py::post_sell_again": HTTP_DELEGATES,
+        "web/shop_orders.py::post_copy": HTTP_DELEGATES,
+        "web/shop_keeping.py::post_keeping": HTTP_DELEGATES,
         "web/shop_storefront.py::post_state": HTTP_DELEGATES,
         "web/shop_storefront.py::post_name": SETTLED,
         "web/shop_storefront.py::post_email": SETTLED,
         "web/shop_storefront.py::post_marketplace": SETTLED,
         "web/staff_merchants.py::post_merchant": HTTP_DELEGATES,
+        "web/staff_merchants.py::post_copy": HTTP_DELEGATES,
         "web/staff_products.py::set_category": (
             "one product_category_choice, numbered under the product's lock: sent"
             " twice, the second is refused, as the first changed what its form was"

@@ -30,6 +30,7 @@ from mor.web import (
     order_pages,
     order_return_form,
     sandbox,
+    shop_keeping,
     shop_orders,
     shop_pages,
     shop_people,
@@ -208,6 +209,19 @@ def make_app(
     async def shop_sell_again(request: Request) -> Response:
         return await shop_orders.post_sell_again(
             request, settings, open_connection, clock()
+        )
+
+    async def shop_ask_copy(request: Request) -> Response:
+        return await shop_orders.post_copy(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def shop_keeping_page(request: Request) -> Response:
+        return await shop_keeping.page(request, settings, open_connection, clock())
+
+    async def shop_choose_keeping(request: Request) -> Response:
+        return await shop_keeping.post_keeping(
+            request, settings, open_connection, clock(), make_rng()
         )
 
     async def shop_quantities_page(request: Request) -> Response:
@@ -621,6 +635,11 @@ def make_app(
     async def staff_one_merchant(request: Request) -> Response:
         return await staff_merchants.merchant_page(request, settings, open_connection)
 
+    async def staff_ask_copy(request: Request) -> Response:
+        return await staff_merchants.post_copy(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
     async def staff_settle_merchant(request: Request) -> Response:
         return await staff_merchants.post_merchant(
             request, settings, open_connection, clock(), make_rng()
@@ -802,6 +821,9 @@ def make_app(
         _get("/orders/{order_id}/label", shop_label),
         _post("/orders/{order_id}/answer", shop_answer_order),
         _post("/orders/{order_id}/cancel", shop_cancel_order),
+        _post("/orders/{order_id}/copy", shop_ask_copy),
+        _get("/keeping", shop_keeping_page),
+        _post("/keeping", shop_choose_keeping),
         _get("/quantities", shop_quantities_page),
         _post("/quantities", shop_set_quantity),
         _post("/quantities/remove", shop_take_back_quantity),
@@ -944,6 +966,7 @@ def make_app(
                 _get("/staff/merchants", staff_merchants_page),
                 _get("/staff/merchants/{merchant_id}", staff_one_merchant),
                 _post("/staff/merchants/{merchant_id}", staff_settle_merchant),
+                _post("/staff/merchants/{merchant_id}/copy", staff_ask_copy),
                 _post("/staff/merchants/{merchant_id}/people", staff_give_access),
                 _post("/staff/merchants/{merchant_id}/people/end", staff_end_access),
                 _get("/staff/classifications", staff_classifications_page),

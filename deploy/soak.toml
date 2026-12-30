@@ -19,7 +19,7 @@
 # - connecting-flow (27-Dec-2026, 6 side by side): ~1.4 s/example (~93m at 4000, ~163m at 7000; rarest 3%)
 # - catalog-flow (30-Dec-2026, 25 beside another): ~1.8 s/example (~60m at 2000, ~180m at 6000; rarest 3%)
 # - shop-runs (27-Dec-2026, 3 side by side): ~3.4 s/run (~28m at 500, ~170m at 3000; rarest 3%, 327 runs on 30-Dec-2026)
-# - confirming-runs (30-Dec-2026, 30 beside another): ~1.6 s/run (~14m at 500, ~67m at 2500; rarest 7%)
+# - confirming-runs (30-Dec-2026, 60 beside others): ~1.7 s/run (~15m at 500, ~100m at 3500; rarest 3%)
 # - return-flow (26-Dec-2026, 6 side by side): ~1.5 s/example (~75m at 3000, ~225m at 9000)
 # - return-runs (26-Dec-2026, 8 side by side): ~2.7 s/run (~23m)
 # - dispute-flow (27-Dec-2026, 100 alone): ~1.94 s/example (~65m at 2000, ~97m at 3000; rarest 6%)
@@ -158,8 +158,8 @@ paths = ["tests/concurrent/test_shop_runs.py"]
 [[targets]]
 name = "confirming-runs"
 examples = 500
-most_examples = 2500
-guard_minutes = 135
+most_examples = 3500
+guard_minutes = 200
 paths = ["tests/concurrent/test_confirming_runs.py"]
 
 [[targets]]
