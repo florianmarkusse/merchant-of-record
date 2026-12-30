@@ -82,7 +82,7 @@ def test_a_person_links_a_credit_no_rule_matched_on_the_bank_page(
         assert await amount_in(setup, BankSuspense(bank.id)) == 0
         assert await amount_in(setup, PayoutInTransit(setup.shop.account.id)) == 0
         page = await setup.wired.control.get(page_url)
-        assert "staff-bank-page" in words(page.text)
+        assert "(dev)" in words(page.text)
 
     asyncio.run(with_setup(database_url, WIRING, body))
 

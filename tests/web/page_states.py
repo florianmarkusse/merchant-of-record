@@ -962,11 +962,30 @@ async def _sign_in_pages(setup: Setup) -> list[PageState]:
         setup, "/staff/merchants/{merchant_id}", "a person", "End access", staff
     )
     token = await sign_in(wired, "linh@example.com")
+    staff_typed = await post(wired, "/staff/sign-in", {"email": "staff"})
+    staff_asked = await post(wired, "/staff/sign-in", {"email": "staff@example.com"})
+    staff_code_path = staff_asked.headers["location"]
+    staff_refused = await post(wired, staff_code_path, {"code": "1", "totp": "2"})
     return [
         await _open(setup, "/sign-in", "empty", "Send me a code"),
         _state("/sign-in", "refused", "not one email address", typed),
         await _open(setup, route, "empty", "Code of six digits", page),
         _state(route, "refused", "That is not the code", refused),
+        await _open(setup, "/staff/sign-in", "empty", "Send me a code"),
+        _state("/staff/sign-in", "refused", "not one email address", staff_typed),
+        await _open(
+            setup,
+            "/staff/sign-in/{code_id}",
+            "empty",
+            "Authenticator app code",
+            staff_code_path,
+        ),
+        _state(
+            "/staff/sign-in/{code_id}",
+            "refused",
+            "That is not right",
+            staff_refused,
+        ),
         who,
         _state("/merchant", "one", "Test Shop", await home(wired, token)),
         *await _shopless_pages(wired, merchant_id, token),

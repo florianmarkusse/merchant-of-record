@@ -296,6 +296,22 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         "web/shop_storefront.py::post_name": SETTLED,
         "web/shop_storefront.py::post_email": SETTLED,
         "web/shop_storefront.py::post_marketplace": SETTLED,
+        "staff/__main__.py::_main": (
+            "staff CLI (enroll, revoke, list), under row locks; tested in"
+            " tests/staff/test_staff_sign_in.py and tests_browser/"
+        ),
+        "web/staff_sign_in.py::post_email": (
+            "staff two-factor sign-in email step, under person lock; tested in"
+            " tests/staff/test_staff_sign_in.py and tests_browser/"
+        ),
+        "web/staff_sign_in.py::post_code": (
+            "staff two-factor sign-in code + TOTP step, under code and totp locks;"
+            " tested (with race) in tests/staff/test_staff_sign_in.py"
+        ),
+        "web/staff_sign_in.py::post_sign_out": (
+            "deletes one staff_session row by token digest; tested in"
+            " tests/staff/test_staff_sign_in.py"
+        ),
         "web/staff_merchants.py::post_merchant": HTTP_DELEGATES,
         "web/staff_merchants.py::post_copy": HTTP_DELEGATES,
         "web/staff_products.py::set_category": (

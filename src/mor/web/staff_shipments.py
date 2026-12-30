@@ -39,10 +39,9 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from mor.audit import Actor, ActorKind
+from mor.audit import Actor
 from mor.carriers.records import CarrierTrackingMode
 from mor.db.connect import connect
-from mor.ids import ActorId
 from mor.public_ids import order_public_id, parse_shipment_id, shipment_public_id
 from mor.shipments.flow import (
     BookingRetried,
@@ -71,7 +70,6 @@ from mor.web.staff_layout import back_to, grid, staff_page
 
 
 PAGE = "/staff/shipments"
-PERSON = Actor(ActorKind.STAFF, ActorId("staff-shipments-page"))
 SHOWN = 100
 DELAY_DAYS = 30  # how far back a carrier's shortest delay looks
 
@@ -91,6 +89,7 @@ async def book(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -105,7 +104,7 @@ async def book(
     ):
         if await find_shipment(conn, shipment_id) is None:
             return Response("no such shipment", status_code=404)
-        retried = await book_again(conn, shipment_id, PERSON, now, rng)
+        retried = await book_again(conn, shipment_id, actor, now, rng)
         match retried:
             case BookingRetried():
                 return back_to(
@@ -119,6 +118,7 @@ async def poll(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -133,7 +133,7 @@ async def poll(
     ):
         if await find_shipment(conn, shipment_id) is None:
             return Response("no such shipment", status_code=404)
-        polled = await poll_again(conn, shipment_id, PERSON, now, rng)
+        polled = await poll_again(conn, shipment_id, actor, now, rng)
         match polled:
             case PolledAgain():
                 return back_to(

@@ -150,6 +150,7 @@ entry-points = [
     "src/mor/seed.py",
     "src/mor/shipments/__main__.py",
     "src/mor/shops/__main__.py",
+    "src/mor/staff/__main__.py",
     "src/mor/web/serve.py",
     "tests/cluster.py",
     "tests/conftest.py",

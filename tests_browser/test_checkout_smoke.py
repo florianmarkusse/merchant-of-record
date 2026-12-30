@@ -19,6 +19,7 @@ from tests_browser.paying import (
     reload_until,
     type_card,
 )
+from tests_browser.signing_in import sign_in_staff
 from tests_browser.watched import Watched, open_page
 
 
@@ -204,8 +205,9 @@ def test_a_carriers_bill_is_uploaded_and_a_difference_decided(
 ) -> None:
     """The sandbox's carrier bills the parcels of the journeys above, by its own
     prices; the staff pages take its file, and a person takes a difference as ours."""
-    watched = open_page(browser, f"{smoke.self_url}/_fake/")
+    watched = sign_in_staff(smoke, browser, "carrier-staff@example.com")
     page = watched.page
+    page.goto(f"{smoke.self_url}/_fake/")
     with connect_sync(DATABASE_URL) as conn:
         carrier = postgresql_kit.rows_sync.one_value(
             conn,
@@ -240,8 +242,9 @@ def test_a_carriers_bill_is_uploaded_and_a_difference_decided(
 def test_the_staff_pages_load_under_the_policy(smoke: Smoke, browser: Browser) -> None:
     """Each staff page, the quote's share bar among them, with rows from
     the journeys above."""
-    watched = open_page(browser, f"{smoke.self_url}/staff/markets")
+    watched = sign_in_staff(smoke, browser, "policy-staff@example.com")
     for link in (
+        "/staff/markets",
         "/staff/markets?country=SG&goods=500.00&currency=SGD&hs=610910"
         "&origin=VN&weight=1000&length=200&width=150&height=100",
         "/staff/markets/answers",

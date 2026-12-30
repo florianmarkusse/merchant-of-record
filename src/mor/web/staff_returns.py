@@ -44,11 +44,11 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from mor.audit import Actor, ActorKind
+from mor.audit import Actor
 from mor.checkout.records import SoldLine
 from mor.checkout.sessions import session_by_id
 from mor.db.connect import Connection, connect
-from mor.ids import ActorId, ReturnRequestId
+from mor.ids import ReturnRequestId
 from mor.public_ids import (
     order_public_id,
     parse_return_id,
@@ -83,7 +83,6 @@ from mor.web.staff_layout import (
 
 
 PAGE = "/staff/returns"
-PERSON = Actor(ActorKind.STAFF, ActorId("staff-returns-page"))
 SHOWN = 100
 
 
@@ -443,30 +442,30 @@ async def _decide(
     conn: Connection,
     return_id: ReturnRequestId,
     sent: DecisionForm,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> str:
     match sent.step:
         case "approve":
-            judged = await approve_claim(conn, return_id, PERSON, now, rng)
+            judged = await approve_claim(conn, return_id, actor, now, rng)
             return _judged_note(judged, "the claim is approved")
         case "reject":
-            judged = await reject_claim(conn, return_id, sent.because, PERSON, now, rng)
+            judged = await reject_claim(conn, return_id, sent.because, actor, now, rng)
             return _judged_note(judged, "the claim is rejected")
         case "refund":
             return _refunded_note(
-                await refund_without_return(conn, return_id, PERSON, now, rng)
+                await refund_without_return(conn, return_id, actor, now, rng)
             )
         case "reopen":
-            return _reopened_note(
-                await reopen_return(conn, return_id, PERSON, now, rng)
-            )
+            return _reopened_note(await reopen_return(conn, return_id, actor, now, rng))
 
 
 async def decide(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -482,5 +481,5 @@ async def decide(
     ):
         if await one_return(conn, return_id, now) is None:
             return Response("no such return", status_code=404)
-        note = await _decide(conn, return_id, sent, now, rng)
+        note = await _decide(conn, return_id, sent, actor, now, rng)
     return back_to(_address(return_id), note)

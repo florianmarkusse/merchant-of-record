@@ -120,7 +120,7 @@ async def _facts_of_people(setup: Setup) -> list[str]:
         rows = await all_values(
             conn,
             "SELECT message_type::text AS message_type FROM outbox"
-            " WHERE actor_id = 'staff-shipments-page' ORDER BY seq",
+            " WHERE actor_id = 'dev' ORDER BY seq",
             {},
             str,
         )

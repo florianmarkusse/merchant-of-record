@@ -1,5 +1,5 @@
-"""How we send an email (docs/design-sign-in.md §4): over SMTP in prod, and nowhere
-outside it, where one to `@example.com` is written to a file to be read by hand."""
+"""How we send an email (docs/design-sign-in.md §4): over SMTP in prod (and in
+test when SMTP settings are configured), and otherwise to `logs/emails.log`."""
 
 from collections.abc import Awaitable, Callable
 from datetime import datetime

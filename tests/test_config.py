@@ -56,6 +56,7 @@ def test_reads_environment_and_database_url() -> None:
             password="synthetic",
             sender="Shop <no-reply@shops.example>",
         ),
+        staff_sign_in_required=True,
     )
 
 
@@ -100,13 +101,55 @@ def test_egress_ips_are_parsed_and_bad_ones_refused() -> None:
 
 
 @pytest.mark.parametrize("name", list(MAIL))
-def test_prod_names_its_mail_server_and_nowhere_else_has_one(name: str) -> None:
+def test_smtp_is_required_in_prod_optional_in_test_and_off_in_dev(name: str) -> None:
     env = {
         "SECRET_KEYS": DEV_SECRET_KEYS,
         "STOREFRONT_ORIGIN": "https://{slug}.shops.example",
         **MAIL,
     }
-    assert load_settings({"ENVIRONMENT": "test", **env}).smtp is None
+    assert load_settings({"ENVIRONMENT": "dev", **env}).smtp is None
+    assert (
+        load_settings({"ENVIRONMENT": "test", "SECRET_KEYS": DEV_SECRET_KEYS}).smtp
+        is None
+    )
+    assert load_settings({"ENVIRONMENT": "test", **env}).smtp == SmtpSettings(
+        host="mail.example",
+        port=587,
+        user="mor",
+        password="synthetic",
+        sender="Shop <no-reply@shops.example>",
+    )
     del env[name]
     with pytest.raises(ValueError, match=name):
+        load_settings({"ENVIRONMENT": "test", **env})
+    with pytest.raises(ValueError, match=name):
         load_settings({"ENVIRONMENT": "prod", **env})
+
+
+def test_staff_sign_in_is_required_outside_dev_and_optional_in_dev() -> None:
+    assert load_settings({}).staff_sign_in_required is False
+    assert load_settings({"STAFF_SIGN_IN": "1"}).staff_sign_in_required is True
+    assert (
+        load_settings(
+            {"ENVIRONMENT": "test", "SECRET_KEYS": DEV_SECRET_KEYS}
+        ).staff_sign_in_required
+        is True
+    )
+    with pytest.raises(ValueError, match="STAFF_SIGN_IN"):
+        load_settings(
+            {
+                "ENVIRONMENT": "test",
+                "SECRET_KEYS": DEV_SECRET_KEYS,
+                "STAFF_SIGN_IN": "0",
+            }
+        )
+    with pytest.raises(ValueError, match="STAFF_SIGN_IN"):
+        load_settings(
+            {
+                "ENVIRONMENT": "prod",
+                "SECRET_KEYS": DEV_SECRET_KEYS,
+                "STOREFRONT_ORIGIN": "https://{slug}.shops.example",
+                "STAFF_SIGN_IN": "0",
+                **MAIL,
+            }
+        )

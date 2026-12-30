@@ -125,7 +125,7 @@ def test_an_uploaded_invoice_is_stored_whole_and_booked_as_owed(
                 str,
             )
         assert effective_at == datetime(2027, 1, 5, tzinfo=UTC)
-        assert uploaded_by == "staff-carrier-invoices-page"
+        assert uploaded_by == "dev"
         text = await _page(desk)
         assert customs_bill.vendor_invoice_no in text
         assert "1,642,000 VND 1,642,000 VND on 2 agrees" in text

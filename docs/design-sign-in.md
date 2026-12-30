@@ -50,10 +50,11 @@ code ─────▶ right, unused, in time ─▶ sign_in_session + cookie
 ## 4. Email
 
 `mor.emails` sends through the conventions' `email-kit`. Prod does not start without a mail
-server (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM`). Outside prod
-nothing leaves the machine: mail to `@example.com` is written to `logs/emails.log`, where the
-code is read when trying it by hand. The buyers' emails (`README.md`, Notify) come to use
-the same.
+server (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM`). In `test`,
+SMTP is optional: when all five settings are given, mail goes out over SMTP (used on the
+sandbox VPS); when none are set, mail is written to `logs/emails.log` so local runs and
+tests stay offline (a partial set is refused at startup). In `dev`, nothing leaves the
+machine. The buyers' emails (`README.md`, Notify) come to use the same.
 
 ## 5. The merchant's pages
 
@@ -78,12 +79,31 @@ the same.
   cannot see the orders and labels it still has, at either address
   (`design-in-shop.md` §7).
 
-## 6. Not decided
+## 6. Staff sign-in (and what remains undecided)
 
-- **Staff**: the same sign-in. Staff approve payouts, so a second factor (an authenticator
-  app) is worth it if their pages are ever on the public internet, and not needed while they
-  are not. Decided at the first deploy.
-- **What a merchant needs to change where its payouts go**: more than a code by email.
+- **Staff (`mor.staff`, `mor.web.staff_sign_in`)**: built. Required in `test` and `prod`
+  (and opt-in in `dev` via `STAFF_SIGN_IN=1`), guarding `/staff/*` and the `/_fake/`
+  control panel (`GET /_fake/` and `POST /_fake/sandbox/*`) while keeping the fake PSP's
+  buyer-facing endpoints (`/js/fields.js`, `/fields/{secret}`, `/pay/{payment_id}`) public.
+  - Access is append-only in `staff_access` (same highest-number pattern as
+    `merchant_access`), checked on every request so revoking access locks a staff person
+    out immediately.
+  - Enrollment is from the CLI (`python -m mor.staff enroll <email> [--rotate-totp]`,
+    `revoke <email>`, `list`), sealing a 20-byte RFC 6238 TOTP secret with `mor.sealed`
+    (`staff_totp`) and printing the Base32 secret, `otpauth://` URI (labelled per
+    environment: `BorderTabby`, `BorderTabby Sandbox`, `BorderTabby Dev`) and a terminal QR
+    code.
+  - Signing in at `/staff/sign-in` asks for an email address (never revealing whether it is
+    staff), sends a 6-digit email code (10-minute lifetime, 3 tries, max 20/day), and on
+    `/staff/sign-in/{code_id}` verifies **both** the email code and a 6-digit TOTP code
+    (±1 step clock-skew window) under row locks, recording `last_used_step` on `staff_totp`
+    to prevent replay within the window.
+  - Staff sessions live in their own `staff_session` table and cookie (`__Host-staff` on
+    HTTPS, `staff` on HTTP; `HttpOnly`, `SameSite=Lax`, 12-hour lifetime), so a 1-factor
+    merchant session can never open `/staff/*`. Every staff write records
+    `Actor(ActorKind.STAFF, ActorId(str(person.id)))`.
+- **What a merchant needs to change where its payouts go**: still undecided — more than a
+  code by email.
 
 ## 7. Rules this applies
 

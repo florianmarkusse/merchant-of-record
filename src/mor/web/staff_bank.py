@@ -40,7 +40,7 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from mor.audit import Actor, ActorKind
+from mor.audit import Actor
 from mor.bank.entries import (
     Carrier,
     Conversion,
@@ -71,7 +71,6 @@ from mor.bank.review import (
 )
 from mor.db.connect import connect
 from mor.ids import (
-    ActorId,
     BankAccountId,
     BankEntryId,
     CarrierCode,
@@ -92,7 +91,6 @@ from mor.web.staff_payout import conversion_text, payout_address, transfer_text
 
 
 PAGE = "/staff/bank"
-PERSON = Actor(ActorKind.STAFF, ActorId("staff-bank-page"))
 ENTRIES_SHOWN = 100
 
 
@@ -360,6 +358,7 @@ async def link_entry(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -378,7 +377,7 @@ async def link_entry(
         if await bank_summary(conn, account_id) is None:
             return Response("no such account", status_code=404)
         account = await lock_bank_account(conn, account_id)
-        result = await link(conn, account, entry_id, named, PERSON, now, rng)
+        result = await link(conn, account, entry_id, named, actor, now, rng)
     match result:
         case Linked():
             return back_to(f"{PAGE}/{account_id}", "linked")
@@ -387,7 +386,11 @@ async def link_entry(
 
 
 async def note_on_entry(
-    request: Request, database_url: str, open_connection: Connect, now: datetime
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    actor: Actor,
+    now: datetime,
 ) -> Response:
     sent = await posted_form(request, NoteForm)
     if isinstance(sent, Response):
@@ -398,7 +401,7 @@ async def note_on_entry(
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        result = await note_entry(conn, account_id, entry_id, sent.note, PERSON, now)
+        result = await note_entry(conn, account_id, entry_id, sent.note, actor, now)
     match result:
         case Noted():
             return back_to(f"{PAGE}/{account_id}", "noted")

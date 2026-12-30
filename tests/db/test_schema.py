@@ -35,6 +35,8 @@ ALLOWED_BLOBS: Final = MappingProxyType[str, str](
         "shop_connection.write_key": "sealed secret (`mor.sealed`)",
         "shop_inbox.body": "raw inbound shop webhook bytes",
         "sign_in_session.token_sha256": "SHA-256 digest of the session's token",
+        "staff_session.token_sha256": "SHA-256 digest of the staff session's token",
+        "staff_totp.secret_sealed": "sealed TOTP secret (`mor.sealed`)",
         "shipment_document.body": "stored shipping label / invoice PDF bytes",
     }
 )

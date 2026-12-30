@@ -56,6 +56,7 @@ SkuClassificationId = NewType("SkuClassificationId", uuid.UUID)
 PersonId = NewType("PersonId", uuid.UUID)
 MerchantHostId = NewType("MerchantHostId", uuid.UUID)
 SignInCodeId = NewType("SignInCodeId", uuid.UUID)
+StaffSignInCodeId = NewType("StaffSignInCodeId", uuid.UUID)
 
 # The catalog
 ProductId = NewType("ProductId", uuid.UUID)

@@ -37,9 +37,9 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from mor.audit import Actor, ActorKind
+from mor.audit import Actor
 from mor.db.connect import connect
-from mor.ids import ActorId, MerchantSku
+from mor.ids import MerchantSku
 from mor.merchants.classifications import (
     SkuClassification,
     classifications_in_force,
@@ -54,7 +54,6 @@ from mor.web.staff_layout import back_to, grid, staff_page
 
 
 PAGE = "/staff/classifications"
-PERSON = Actor(ActorKind.STAFF, ActorId("staff-classifications-page"))
 MAX_SKU = 200
 
 
@@ -89,6 +88,7 @@ async def set_code(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -110,7 +110,7 @@ async def set_code(
     ):
         if await find_merchant(conn, merchant_id) is None:
             return Response("no such merchant", status_code=404)
-        await classify(conn, merchant_id, MerchantSku(sku), hs_code, PERSON, now, rng)
+        await classify(conn, merchant_id, MerchantSku(sku), hs_code, actor, now, rng)
     return back_to(PAGE, f"{sku} is now {hs_code}")
 
 

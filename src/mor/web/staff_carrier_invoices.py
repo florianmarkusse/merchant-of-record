@@ -47,6 +47,7 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
+from mor.audit import Actor
 from mor.carrier_invoices.inbound import store_inbox
 from mor.carrier_invoices.review import (
     AccountChoice,
@@ -71,7 +72,6 @@ from mor.web.forms import FILE_FIELD, TooLarge, Upload, read_upload, same_origin
 from mor.web.staff_carrier_forms import (
     CASES,
     INVOICES,
-    PERSON,
     UNBILLED,
     invoice_address,
 )
@@ -318,6 +318,7 @@ async def upload(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -349,7 +350,7 @@ async def upload(
             refused = f"Not stored: we cannot read this file ({bills.detail})."
             shown = await _render_now(conn, None, refused)
             return HTMLResponse(shown.markup, status_code=400)
-        stored = await store_inbox(conn, account.id, body, PERSON, now, rng)
+        stored = await store_inbox(conn, account.id, body, actor, now, rng)
     match stored:
         case Stored():
             invoices = "1 invoice" if len(bills) == 1 else f"{len(bills)} invoices"

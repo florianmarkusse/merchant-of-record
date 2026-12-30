@@ -35,7 +35,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 import mor.markets.fx
-from mor.audit import Actor, ActorKind
+from mor.audit import Actor
 from mor.carriers.accounts import carrier_account
 from mor.carriers.prices import (
     NoCarrierAccount,
@@ -56,7 +56,7 @@ from mor.duties.lookups import (
 )
 from mor.duties.port import RateQuestion
 from mor.duties.records import VendorLookup
-from mor.ids import ActorId, CarrierCode, CountryCode, GoodsCategory, HsCode
+from mor.ids import CarrierCode, CountryCode, GoodsCategory, HsCode
 from mor.invoices.store import invoice_for_order
 from mor.markets.changes import describe_changes
 from mor.markets.fx import FxMissing
@@ -112,7 +112,6 @@ from mor.web.staff_sessions_html import render_session_page, render_sessions_pag
 LOADS_SHOWN = 10
 ANSWERS_SHOWN = 200
 SIZE_DIGITS = 9  # of a parcel's grams or millimetres: they fit an integer column
-PERSON = Actor(ActorKind.STAFF, ActorId("staff-markets-page"))
 FIELDS = (
     "country",
     "category",
@@ -416,6 +415,7 @@ async def ask_vendor(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -446,7 +446,7 @@ async def ask_vendor(
             conn,
             source.vendor,
             RateQuestion(country, origin, hs_code),
-            PERSON,
+            actor,
             now,
             rng,
         )
@@ -471,6 +471,7 @@ async def ask_carrier(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -510,7 +511,7 @@ async def ask_carrier(
             return Response(
                 f"{form.service} is not priced live into {country}", status_code=409
             )
-        asked = await request_shipping_price(conn, question, PERSON, now, rng)
+        asked = await request_shipping_price(conn, question, actor, now, rng)
         if isinstance(asked, NoCarrierAccount):
             return Response(f"no account for {asked.carrier}", status_code=409)
     separator = "&" if "?" in form.back else "?"

@@ -92,7 +92,10 @@ class SignOutForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 def _is_secure(settings: Settings) -> bool:
-    return settings.environment == Environment.PROD
+    return (
+        settings.self_url.startswith("https://")
+        or settings.environment == Environment.PROD
+    )
 
 
 def cookie_name(settings: Settings) -> str:

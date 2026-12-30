@@ -46,11 +46,10 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from mor.audit import Actor, ActorKind
+from mor.audit import Actor
 from mor.bank.port import BankSide
 from mor.db.connect import Connection, connect
 from mor.ids import (
-    ActorId,
     MerchantPayoutId,
     PayoutConversionId,
     PayoutInstructionId,
@@ -107,7 +106,6 @@ from mor.web.forms import posted_form, same_origin
 from mor.web.staff_layout import amount_text, back_to, fact, grid, staff_page
 
 
-PERSON = Actor(ActorKind.STAFF, ActorId("staff_page"))
 MENU_PAGE = "/staff/payouts"
 NO_SUCH_PAYOUT = "no such payout"
 
@@ -703,6 +701,7 @@ async def post_approve(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -720,7 +719,7 @@ async def post_approve(
         if payee is None:
             return Response(NO_SUCH_PAYOUT, status_code=404)
         result = await approve(
-            conn, payee, payout_id, int(sent.destination), PERSON, now, rng
+            conn, payee, payout_id, int(sent.destination), actor, now, rng
         )
     match result:
         case Approved():
@@ -740,6 +739,7 @@ async def post_refuse(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -755,7 +755,7 @@ async def post_refuse(
         payee = await _lock_its_payee(conn, payout_id)
         if payee is None:
             return Response(NO_SUCH_PAYOUT, status_code=404)
-        result = await refuse(conn, payee, payout_id, PERSON, now, rng)
+        result = await refuse(conn, payee, payout_id, actor, now, rng)
     match result:
         case Withdrawn() as withdrawn:
             note = _withdrawn_note(withdrawn)
@@ -788,6 +788,7 @@ async def post_look_again(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -803,7 +804,7 @@ async def post_look_again(
     ):
         if not await _transfer_named(conn, payout_id, sent.transfer):
             return Response("no such transfer", status_code=404)
-        result = await look_again(conn, payout_id, sent.transfer, PERSON, now, rng)
+        result = await look_again(conn, payout_id, sent.transfer, actor, now, rng)
     return back_to(
         payout_address(payout_id),
         _stuck_note(result, "the rail is asked for it once more"),
@@ -814,6 +815,7 @@ async def post_give_up(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -829,7 +831,7 @@ async def post_give_up(
     ):
         if not await _transfer_named(conn, payout_id, sent.transfer):
             return Response("no such transfer", status_code=404)
-        result = await give_up(conn, payout_id, sent.transfer, PERSON, now, rng)
+        result = await give_up(conn, payout_id, sent.transfer, actor, now, rng)
     return back_to(
         payout_address(payout_id),
         _stuck_note(result, "its money is in the balance again"),
@@ -840,6 +842,7 @@ async def post_look_for_money(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -854,7 +857,7 @@ async def post_look_for_money(
     ):
         if await payout_merchant(conn, payout_id) is None:
             return Response(NO_SUCH_PAYOUT, status_code=404)
-        result = await look_for_money(conn, payout_id, PERSON, now, rng)
+        result = await look_for_money(conn, payout_id, actor, now, rng)
     return back_to(
         payout_address(payout_id),
         _stuck_note(result, "the rail is asked what the account holds"),
@@ -877,6 +880,7 @@ async def post_look_for_conversion(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -893,7 +897,7 @@ async def post_look_for_conversion(
         if not await _conversion_named(conn, payout_id, sent.conversion):
             return Response("no such conversion", status_code=404)
         result = await look_for_conversion(
-            conn, payout_id, sent.conversion, PERSON, now, rng
+            conn, payout_id, sent.conversion, actor, now, rng
         )
     return back_to(
         payout_address(payout_id),
@@ -905,6 +909,7 @@ async def post_give_up_conversion(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -921,7 +926,7 @@ async def post_give_up_conversion(
         if not await _conversion_named(conn, payout_id, sent.conversion):
             return Response("no such conversion", status_code=404)
         result = await give_up_conversion(
-            conn, payout_id, sent.conversion, PERSON, now, rng
+            conn, payout_id, sent.conversion, actor, now, rng
         )
     return back_to(
         payout_address(payout_id), _stuck_note(result, "what is missing is bought anew")

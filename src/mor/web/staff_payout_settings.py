@@ -36,9 +36,9 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import Response
 
-from mor.audit import Actor, ActorKind
+from mor.audit import Actor
 from mor.db.connect import connect
-from mor.ids import ActorId, MerchantId
+from mor.ids import MerchantId
 from mor.markets.changes import percent_text
 from mor.money.currency import Currency
 from mor.payouts.deciding import BPS
@@ -57,7 +57,6 @@ from mor.web.forms import posted_form, read_form, same_origin
 from mor.web.staff_layout import back_to
 
 
-PERSON = Actor(ActorKind.STAFF, ActorId("staff_page"))
 NO_SUCH_MERCHANT = "no such merchant"
 
 type Number = Annotated[str, Meta(pattern=r"^[0-9]{1,6}$")]
@@ -216,6 +215,7 @@ async def post_terms(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -243,7 +243,7 @@ async def post_terms(
         if payee is None:
             return Response(NO_SUCH_MERCHANT, status_code=404)
         was_set = await set_payout_terms(
-            conn, payee, int(sent.number), reserve_bps, PERSON, now, rng
+            conn, payee, int(sent.number), reserve_bps, actor, now, rng
         )
     if not was_set:
         return back_to(
@@ -259,6 +259,7 @@ async def post_destination(
     database_url: str,
     secret_keys: SecretKeys,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -286,7 +287,7 @@ async def post_destination(
                 account_number=sent.account_number,
             ),
             secret_keys,
-            PERSON,
+            actor,
             now,
             rng,
         )

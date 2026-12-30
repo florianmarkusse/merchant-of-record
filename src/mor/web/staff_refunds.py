@@ -42,9 +42,9 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from mor.audit import Actor, ActorKind
+from mor.audit import Actor
 from mor.db.connect import connect
-from mor.ids import ActorId, RefundId
+from mor.ids import RefundId
 from mor.money.amount import Money
 from mor.public_ids import order_public_id, parse_refund_id, refund_public_id
 from mor.refunds.records import RefundBearer, RefundState
@@ -76,7 +76,6 @@ from mor.web.staff_layout import (
 
 
 PAGE = "/staff/refunds"
-PERSON = Actor(ActorKind.STAFF, ActorId("staff-refunds-page"))
 SHOWN = 100
 
 
@@ -398,6 +397,7 @@ async def again(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -413,7 +413,7 @@ async def again(
     ):
         if await refund_history(conn, refund_id) is None:
             return Response("no such refund", status_code=404)
-        tried = await try_again(conn, refund_id, int(sent.seen), PERSON, now, rng)
+        tried = await try_again(conn, refund_id, int(sent.seen), actor, now, rng)
     match tried:
         case TriedAgain(number=number):
             note = f"try {number} is on its way"

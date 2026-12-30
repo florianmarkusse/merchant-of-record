@@ -45,6 +45,7 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
+from mor.audit import Actor
 from mor.carrier_invoices.attribution import PassedOn
 from mor.carrier_invoices.decisions import (
     Decided,
@@ -81,7 +82,6 @@ from mor.web.forms import posted_form, whole_number
 from mor.web.staff_carrier_forms import (
     CASES,
     INVOICES,
-    PERSON,
     UNBILLED,
     case_address,
     cause_select,
@@ -268,7 +268,11 @@ async def cases_page(
 
 
 async def take_small(
-    request: Request, database_url: str, open_connection: Connect, now: datetime
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    actor: Actor,
+    now: datetime,
 ) -> Response:
     sent = await posted_form(request, SmallForm)
     if isinstance(sent, Response):
@@ -296,7 +300,7 @@ async def take_small(
             up_to.amount_minor,
             sent.cause,
             sent.note.strip(),
-            PERSON,
+            actor,
             now,
         )
     match decided:
@@ -491,6 +495,7 @@ async def decide_case(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -511,9 +516,7 @@ async def decide_case(
         if case is None:
             return Response("no such difference", status_code=404)
         shipment = await lock_shipment(conn, case.shipment_id)
-        result = await decide(
-            conn, shipment, case_id, number, verdict, PERSON, now, rng
-        )
+        result = await decide(conn, shipment, case_id, number, verdict, actor, now, rng)
     address = case_address(case_id)
     match result:
         case Decided(passed=passed):

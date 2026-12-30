@@ -48,7 +48,7 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from mor.audit import Actor, ActorKind
+from mor.audit import Actor
 from mor.dates import parse_utc_minute, utc_minute_text
 from mor.db.connect import connect
 from mor.disputes.answers import (
@@ -79,7 +79,7 @@ from mor.disputes.review import (
     waiting_lines,
 )
 from mor.disputes.store import read_dispute
-from mor.ids import ActorId, DisputeId, TrackingNumber
+from mor.ids import DisputeId, TrackingNumber
 from mor.psp.port import DisputeEvidence, DisputeStatus
 from mor.public_ids import (
     dispute_public_id,
@@ -100,7 +100,6 @@ from mor.web.staff_layout import (
 
 
 PAGE = "/staff/disputes"
-PERSON = Actor(ActorKind.STAFF, ActorId("staff-disputes-page"))
 SHOWN = 100
 EXPLANATION_MAX = 20_000
 
@@ -838,6 +837,7 @@ async def answer(
     database_url: str,
     open_connection: Connect,
     record: type[EvidenceForm] | type[AcceptForm],
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -865,7 +865,7 @@ async def answer(
         if await one_dispute(conn, dispute_id, now) is None:
             return Response(NO_SUCH_DISPUTE, status_code=404)
         answered = await decide_answer(
-            conn, dispute_id, int(sent.number), evidence, PERSON, now, rng
+            conn, dispute_id, int(sent.number), evidence, actor, now, rng
         )
     return back_to(_address(dispute_id), _answered_note(answered))
 
@@ -874,6 +874,7 @@ async def decide(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -894,7 +895,7 @@ async def decide(
             dispute_id,
             int(sent.number),
             DisputeVerdict(sent.bearer, sent.cause, sent.note.strip()),
-            PERSON,
+            actor,
             now,
             rng,
         )

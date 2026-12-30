@@ -258,7 +258,12 @@ async def never_answer() -> None:
 VENDOR_TIMEOUT = timedelta(minutes=30)
 
 
-def settings_at(url: str, environment: Environment = ENV) -> Settings:
+def settings_at(
+    url: str,
+    environment: Environment = ENV,
+    *,
+    staff_sign_in_required: bool = False,
+) -> Settings:
     """Our app's settings in a test, on the database at `url`."""
     return Settings(
         environment=environment,
@@ -267,6 +272,7 @@ def settings_at(url: str, environment: Environment = ENV) -> Settings:
         fake_psp_origin="http://psp.mor",
         storefront_origin="http://{slug}.shops.mor",
         secret_keys=KEYS,
+        staff_sign_in_required=staff_sign_in_required,
     )
 
 
@@ -293,6 +299,7 @@ def wire(
     open_connection: Connect = postgresql_kit.connection.connect,
     open_at_fakes: Connect = mor.dev_vendors.connection.connect,
     answered: Callable[[], Awaitable[None]] | None = None,
+    staff_sign_in_required: bool = False,
 ) -> Wired:
     """A concurrent run hands in its scheduler's connections, ours and the
     fakes', and its turn at a vendor's answer (`tests/concurrent/run.py`)."""
@@ -312,7 +319,7 @@ def wire(
     network = RefusingTransport(httpx2.ASGITransport(app=our_app), answered)
     http = httpx2.AsyncClient(transport=network)
     app = mor.web.main.make_app(
-        settings_at(database_url),
+        settings_at(database_url, staff_sign_in_required=staff_sign_in_required),
         mor.web.main.Fakes(fakes, outgoing),
         clock,
         make_rng,

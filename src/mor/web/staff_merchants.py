@@ -46,14 +46,13 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from mor.audit import Actor, ActorKind
+from mor.audit import Actor
 from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.hosts.records import HostState, HostUse, MerchantHost
 from mor.hosts.serving import storefront_address
 from mor.hosts.store import hosts_of
 from mor.ids import (
-    ActorId,
     MerchantId,
     OrderCopyId,
     PersonId,
@@ -103,7 +102,6 @@ from mor.web.staff_layout import back_to, grid, staff_page
 
 
 PAGE = "/staff/merchants"
-PERSON = Actor(ActorKind.STAFF, ActorId("staff-merchants-page"))
 NO_SUCH_MERCHANT = "no such merchant"
 LONGEST_NAME = 200
 
@@ -612,6 +610,7 @@ async def post_merchant(
     request: Request,
     settings: Settings,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -655,7 +654,7 @@ async def post_merchant(
         transaction(conn),
     ):
         settled = await settle_merchant(
-            conn, merchant_id, state, naming, PERSON, now, rng
+            conn, merchant_id, state, naming, actor, now, rng
         )
     match settled:
         case Settled():
@@ -685,6 +684,7 @@ async def post_copy(
     request: Request,
     settings: Settings,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -698,7 +698,7 @@ async def post_copy(
         await connect(settings.database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        ended = await ask_again(conn, sent.copy, sent.how, PERSON, now, rng)
+        ended = await ask_again(conn, sent.copy, sent.how, actor, now, rng)
     match ended:
         case AskedAgain():
             note = "its shop is asked again"
@@ -711,6 +711,7 @@ async def post_person(
     request: Request,
     settings: Settings,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -735,7 +736,7 @@ async def post_person(
     ):
         if await find_merchant(conn, merchant_id) is None:
             return Response(NO_SUCH_MERCHANT, status_code=404)
-        given = await give_access(conn, merchant_id, email, PERSON, now, rng)
+        given = await give_access(conn, merchant_id, email, actor, now, rng)
     match given:
         case AccessGiven():
             note = "access given"
@@ -745,7 +746,11 @@ async def post_person(
 
 
 async def post_person_end(
-    request: Request, settings: Settings, open_connection: Connect, now: datetime
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    actor: Actor,
+    now: datetime,
 ) -> Response:
     merchant_id = parse_merchant_id(request.path_params["merchant_id"])
     if merchant_id is None:
@@ -759,7 +764,7 @@ async def post_person_end(
     ):
         if await find_merchant(conn, merchant_id) is None:
             return Response(NO_SUCH_MERCHANT, status_code=404)
-        ended = await end_access(conn, merchant_id, sent.person, PERSON, now)
+        ended = await end_access(conn, merchant_id, sent.person, actor, now)
     match ended:
         case AccessEnded():
             note = "access ended"

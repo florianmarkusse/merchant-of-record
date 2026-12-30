@@ -46,9 +46,9 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from mor.audit import Actor, ActorKind
+from mor.audit import Actor
 from mor.db.connect import connect
-from mor.ids import ActorId, PspAccountId, SettlementExceptionId, SettlementPayoutId
+from mor.ids import PspAccountId, SettlementExceptionId, SettlementPayoutId
 from mor.settlement.records import Reconciliation
 from mor.settlement.review import (
     AccountSummary,
@@ -74,7 +74,6 @@ from mor.web.staff_layout import amount_text, back_to, grid, staff_page
 
 
 PAGE = "/staff/settlement"
-PERSON = Actor(ActorKind.STAFF, ActorId("staff-settlement-page"))
 PAYOUTS_SHOWN = 50
 
 
@@ -338,7 +337,11 @@ async def account_page(
 
 
 async def resolve(
-    request: Request, database_url: str, open_connection: Connect, now: datetime
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    actor: Actor,
+    now: datetime,
 ) -> Response:
     sent = await posted_form(request, NoteForm)
     if isinstance(sent, Response):
@@ -350,7 +353,7 @@ async def resolve(
         transaction(conn),
     ):
         result = await resolve_exception(
-            conn, account_id, exception_id, sent.note, PERSON, now
+            conn, account_id, exception_id, sent.note, actor, now
         )
     match result:
         case Noted():
@@ -369,7 +372,11 @@ class NoteForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 async def note_on_payout(
-    request: Request, database_url: str, open_connection: Connect, now: datetime
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    actor: Actor,
+    now: datetime,
 ) -> Response:
     sent = await posted_form(request, NoteForm)
     if isinstance(sent, Response):
@@ -380,7 +387,7 @@ async def note_on_payout(
         await connect(database_url, open_connection=open_connection) as conn,
         transaction(conn),
     ):
-        result = await note_payout(conn, account_id, payout_id, sent.note, PERSON, now)
+        result = await note_payout(conn, account_id, payout_id, sent.note, actor, now)
     match result:
         case Noted():
             note = "noted"

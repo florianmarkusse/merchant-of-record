@@ -145,6 +145,7 @@ from mor.shops.records import (
     SyncMode,
     TokenMode,
 )
+from mor.staff.records import StaffAccessState
 from mor.storefront.records import StorefrontState
 
 
@@ -224,6 +225,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("market_group_kind", GroupKind),
     DatabaseEnum("market_status", MarketStatus),
     DatabaseEnum("merchant_access_state", MerchantAccessState),
+    DatabaseEnum("staff_access_state", StaffAccessState),
     DatabaseEnum("merchant_kyb_state", KybState),
     DatabaseEnum("message_type", MessageType, retired=ECHO_FACTS),
     DatabaseEnum("not_offered_reason", NotOfferedReason),

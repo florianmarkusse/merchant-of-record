@@ -44,8 +44,12 @@ class Settings:
     # Public IPs or CIDRs our outbound vendor calls leave from (Shopify's IP allowlist,
     # docs/design-storefront.md §12).
     egress_ips: tuple[str, ...] = ()
-    # The mail server, in prod alone (docs/design-sign-in.md §4).
+    # The mail server: required in prod, optional in test (falls back to
+    # logs/emails.log when unset), never used in dev (docs/design-sign-in.md §4).
     smtp: SmtpSettings | None = None
+    # Whether `/staff/*` and the `/_fake/` control panel require a staff session:
+    # always True in prod and test, False in dev unless STAFF_SIGN_IN=1.
+    staff_sign_in_required: bool = False
 
 
 # In dev only: no secret stored there is a real one.
@@ -106,16 +110,26 @@ def _egress_ips(env: Mapping[str, str]) -> tuple[str, ...]:
     return tuple(parsed)
 
 
+SMTP_FIELDS = ("SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "EMAIL_FROM")
+
+
 def _smtp(env: Mapping[str, str], environment: Environment) -> SmtpSettings | None:
-    """None outside prod, whatever is set: no email leaves this machine there."""
-    if environment != Environment.PROD:
+    """Required in prod; optional in test (if any SMTP_* var is set, all are
+    required; if none are set, falls back to logs/emails.log); never used in dev."""
+    if environment == Environment.DEV:
         return None
     given: dict[str, str] = {}
-    for name in ("SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "EMAIL_FROM"):
+    for name in SMTP_FIELDS:
         value = env.get(name, "")
-        if value == "":
-            raise ValueError(f"{name} must be set in prod: docs/design-sign-in.md §4")
-        given[name] = value
+        if value != "":
+            given[name] = value
+    if environment == Environment.TEST and not given:
+        return None
+    for name in SMTP_FIELDS:
+        if name not in given:
+            raise ValueError(
+                f"{name} must be set in {environment.value}: docs/design-sign-in.md §4"
+            )
     if not (given["SMTP_PORT"].isascii() and given["SMTP_PORT"].isdigit()):
         raise ValueError(f"SMTP_PORT must be a number, got {given['SMTP_PORT']!r}")
     return SmtpSettings(
@@ -125,6 +139,22 @@ def _smtp(env: Mapping[str, str], environment: Environment) -> SmtpSettings | No
         password=given["SMTP_PASSWORD"],
         sender=given["EMAIL_FROM"],
     )
+
+
+def _staff_sign_in_required(env: Mapping[str, str], environment: Environment) -> bool:
+    """Always required in test and prod; off in dev unless STAFF_SIGN_IN=1."""
+    raw = env.get("STAFF_SIGN_IN", "").strip()
+    if environment != Environment.DEV:
+        if raw in ("0", "false", "no"):
+            raise ValueError(f"STAFF_SIGN_IN cannot be disabled in {environment.value}")
+        if raw not in ("", "1", "true", "yes"):
+            raise ValueError(f"STAFF_SIGN_IN must be 0 or 1, got {raw!r}")
+        return True
+    if raw in ("", "0", "false", "no"):
+        return False
+    if raw in ("1", "true", "yes"):
+        return True
+    raise ValueError(f"STAFF_SIGN_IN must be 0 or 1, got {raw!r}")
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -160,4 +190,5 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         secret_keys=parse_secret_keys(raw_keys),
         egress_ips=_egress_ips(env),
         smtp=_smtp(env, environment),
+        staff_sign_in_required=_staff_sign_in_required(env, environment),
     )

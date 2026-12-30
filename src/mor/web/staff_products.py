@@ -57,7 +57,7 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from mor.audit import Actor, ActorKind
+from mor.audit import Actor
 from mor.catalog.abroad import Abroad, abroad
 from mor.catalog.asking import CannotPrice, NoSuchChoice, NothingToAsk, ask_abroad
 from mor.catalog.boxes import Box
@@ -93,7 +93,6 @@ from mor.catalog.suggestions import Suggestion
 from mor.config import Environment
 from mor.db.connect import connect
 from mor.ids import (
-    ActorId,
     CountryCode,
     GoodsCategory,
     MerchantSku,
@@ -124,7 +123,6 @@ from mor.web.staff_layout import back_to, fact, grid, money_text, staff_page, st
 
 
 PAGE = "/staff/products"
-PERSON = Actor(ActorKind.STAFF, ActorId("staff-products-page"))
 
 
 class ClassifyForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -221,6 +219,7 @@ async def compare_shop(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -233,7 +232,7 @@ async def compare_shop(
     ):
         if not await connection_known(conn, sent.connection):
             return Response("no such shop", status_code=404)
-        asked = await ask_for_run(conn, sent.connection, PERSON, now, rng)
+        asked = await ask_for_run(conn, sent.connection, actor, now, rng)
     match asked:
         case RunStarted():
             note = "comparing: look again in a moment"
@@ -494,6 +493,7 @@ async def set_code(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -516,7 +516,7 @@ async def set_code(
         if merchant_id is None:
             return Response("no such product", status_code=404)
         outcome = await classify_product(
-            conn, merchant_id, product_id, hs_code, sent.shown, PERSON, now, rng
+            conn, merchant_id, product_id, hs_code, sent.shown, actor, now, rng
         )
     match outcome:
         case ChangedSince():
@@ -539,7 +539,11 @@ async def set_code(
 
 
 async def set_category(
-    request: Request, database_url: str, open_connection: Connect, now: datetime
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    actor: Actor,
+    now: datetime,
 ) -> Response:
     sent = await posted_form(request, CategoryForm)
     if isinstance(sent, Response):
@@ -560,7 +564,7 @@ async def set_category(
         if sent.category and chosen is None:
             return Response("no such category", status_code=400)
         refused = await choose_category(
-            conn, product_id, chosen, int(sent.seen), PERSON, now
+            conn, product_id, chosen, int(sent.seen), actor, now
         )
     if refused is not None:
         return back_to(
@@ -579,6 +583,7 @@ async def ask_prices(
     database_url: str,
     environment: Environment,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -605,7 +610,7 @@ async def ask_prices(
             sent.variant,
             country,
             environment,
-            PERSON,
+            actor,
             now,
             rng,
         )

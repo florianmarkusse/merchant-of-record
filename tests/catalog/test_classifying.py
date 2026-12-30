@@ -195,7 +195,7 @@ def test_a_products_code_goes_to_each_of_its_skus_with_what_it_was_decided_from(
             product_type="Dresses",
             material="100% linen",
             merchant_hs_codes=[CODE],
-            actor_id=ActorId("staff-products-page"),
+            actor_id=ActorId("dev"),
             suggested=CODE,
             merchant_sku=MerchantSku("DRESS-M"),
         )

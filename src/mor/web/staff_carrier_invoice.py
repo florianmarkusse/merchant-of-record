@@ -36,6 +36,7 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
+from mor.audit import Actor
 from mor.carrier_invoices.matching import (
     LineLinked,
     LineTaken,
@@ -69,7 +70,6 @@ from mor.shipments.store import find_shipment, lock_shipment
 from mor.web.forms import posted_form
 from mor.web.staff_carrier_forms import (
     INVOICES,
-    PERSON,
     case_address,
     cause_select,
     invoice_address,
@@ -364,6 +364,7 @@ async def link(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -383,7 +384,7 @@ async def link(
         if await find_shipment(conn, shipment_id) is None:
             return back_to(address, "not linked: there is no such shipment")
         shipment = await lock_shipment(conn, shipment_id)
-        result = await link_line(conn, shipment, line_id, PERSON, now, rng)
+        result = await link_line(conn, shipment, line_id, actor, now, rng)
     match result:
         case LineLinked():
             return back_to(address, "linked")
@@ -395,6 +396,7 @@ async def take(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -408,7 +410,7 @@ async def take(
         transaction(conn),
     ):
         result = await take_line(
-            conn, line_id, sent.cause, sent.note.strip(), PERSON, now, rng
+            conn, line_id, sent.cause, sent.note.strip(), actor, now, rng
         )
     address = invoice_address(invoice_id)
     match result:

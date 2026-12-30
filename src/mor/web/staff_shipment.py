@@ -52,7 +52,7 @@ from postgresql_kit.connection import Connect, transaction
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
-from mor.audit import ActorKind
+from mor.audit import Actor, ActorKind
 from mor.dates import parse_utc_minute, utc_minute_text
 from mor.db.connect import Connection, connect
 from mor.ids import CarrierEventId, CorrectionNumber, ShipmentId
@@ -133,7 +133,7 @@ from mor.shipments.store import find_shipment, reached_milestones, shipment_even
 from mor.shipments.tracking import events_in_force
 from mor.web.forms import posted_form, read_form, same_origin, whole_number
 from mor.web.staff_layout import back_to, grid, money_text, plain_words, staff_page
-from mor.web.staff_shipments import PAGE, PERSON
+from mor.web.staff_shipments import PAGE
 
 
 class CorrectionForm(
@@ -236,7 +236,11 @@ async def page(
 
 
 async def preview(
-    request: Request, database_url: str, open_connection: Connect, now: datetime
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    actor: Actor,
+    now: datetime,
 ) -> Response:
     shipment_id = parse_shipment_id(request.path_params["shipment_id"])
     if shipment_id is None:
@@ -254,7 +258,7 @@ async def preview(
         shipment = await find_shipment(conn, shipment_id)
         if shipment is None:
             return Response("no such shipment", status_code=404)
-        outcome = await preview_correction(conn, shipment, change, PERSON, now)
+        outcome = await preview_correction(conn, shipment, change, actor, now)
     match outcome:
         case NotCorrectable(reason=reason):
             return back_to(
@@ -268,6 +272,7 @@ async def post_correction(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -290,7 +295,7 @@ async def post_correction(
         if await find_shipment(conn, shipment_id) is None:
             return Response("no such shipment", status_code=404)
         corrected = await correct(
-            conn, shipment_id, change, reason, sent.shown, PERSON, now, rng
+            conn, shipment_id, change, reason, sent.shown, actor, now, rng
         )
         match corrected:
             case Corrected(number=number):
@@ -329,6 +334,7 @@ async def post_cancel(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -346,16 +352,14 @@ async def post_cancel(
             return Response("no such shipment", status_code=404)
         match sent.step:
             case "ask":
-                note = _asked_note(
-                    await ask_cancel(conn, shipment_id, PERSON, now, rng)
-                )
+                note = _asked_note(await ask_cancel(conn, shipment_id, actor, now, rng))
             case "cancelled":
                 note = _ended_note(
-                    await confirm_cancelled(conn, shipment_id, PERSON, now, rng)
+                    await confirm_cancelled(conn, shipment_id, actor, now, rng)
                 )
             case "carrier_has_it":
                 note = _ended_note(
-                    await carrier_has_it(conn, shipment_id, PERSON, now, rng)
+                    await carrier_has_it(conn, shipment_id, actor, now, rng)
                 )
     return back_to(_address(shipment_id), note)
 
@@ -403,6 +407,7 @@ async def post_refund(
     request: Request,
     database_url: str,
     open_connection: Connect,
+    actor: Actor,
     now: datetime,
     rng: random.Random,
 ) -> Response:
@@ -422,7 +427,7 @@ async def post_refund(
         if await find_shipment(conn, shipment_id) is None:
             return Response("no such shipment", status_code=404)
         refunded = await refund_undelivered(
-            conn, shipment_id, sent.seen, reason, PERSON, now, rng
+            conn, shipment_id, sent.seen, reason, actor, now, rng
         )
     return back_to(_address(shipment_id), _refund_note(refunded))
 

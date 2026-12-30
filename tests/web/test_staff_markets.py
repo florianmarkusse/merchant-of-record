@@ -58,7 +58,9 @@ async def _get(
     url: str, environment: Environment, path: str, rng: random.Random
 ) -> httpx2.Response:
     app = make_app(
-        settings_at(url, environment),
+        settings_at(
+            url, environment, staff_sign_in_required=environment == Environment.PROD
+        ),
         None,
         lambda: NOW,
         lambda: rng,
@@ -112,11 +114,14 @@ def test_the_day_asked_for_picks_the_rule_in_force(
     asyncio.run(body())
 
 
-def test_the_page_does_not_exist_in_prod(database_url: str, rng: random.Random) -> None:
+def test_prod_staff_pages_require_sign_in(
+    database_url: str, rng: random.Random
+) -> None:
     async def body() -> None:
         for path in ("/staff/markets", "/staff/markets/answers", "/staff/markets/data"):
             page = await _get(database_url, Environment.PROD, path, rng)
-            assert page.status_code == 404, path
+            assert page.status_code == 303, path
+            assert page.headers["location"].startswith("/staff/sign-in"), path
 
     asyncio.run(body())
 

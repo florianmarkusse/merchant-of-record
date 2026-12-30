@@ -5,17 +5,14 @@ from collections.abc import Sequence
 
 from html_builder import Child, Html, option, select
 
-from mor.audit import Actor, ActorKind
 from mor.carrier_invoices.records import VarianceCause
-from mor.ids import ActorId, CarrierInvoiceId, VarianceCaseId
+from mor.ids import CarrierInvoiceId, VarianceCaseId
 from mor.web.staff_layout import plain_words
 
 
 INVOICES = "/staff/carrier-invoices"
 CASES = "/staff/carrier-differences"
 UNBILLED = "/staff/carrier-unbilled"
-# Until staff sign-in exists the actor is these pages, not a person.
-PERSON = Actor(ActorKind.STAFF, ActorId("staff-carrier-invoices-page"))
 
 
 def invoice_address(invoice_id: CarrierInvoiceId) -> str:
