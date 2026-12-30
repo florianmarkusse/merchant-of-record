@@ -8,6 +8,7 @@ import httpx2
 
 from mor.config import Environment
 from mor.ids import ShopDomain, ShopOrderId, ShopProductId, ShopTopic
+from mor.messaging.guard import DuplicateGuard
 from mor.provider_accounts import require_allowed
 from mor.shops import bigcommerce, dev_client, magento, shopify, woocommerce
 from mor.shops.port import (
@@ -33,7 +34,7 @@ from mor.shops.port import (
     StaticProbeRequest,
     WebhookHeaders,
 )
-from mor.shops.records import OpenedShop, OrderCopies, ShopApp, ShopPlatform
+from mor.shops.records import CopyStock, OpenedShop, OrderCopies, ShopApp, ShopPlatform
 
 
 async def ask_access(
@@ -183,18 +184,22 @@ def order_copies(
             return stored
         case ShopPlatform.SHOPIFY:
             return None  # its API terms forbid it (docs/design-storefront.md §7)
-        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
+        case ShopPlatform.WOOCOMMERCE:
+            return OrderCopies(
+                stock=CopyStock.TAKES_STOCK, guard=DuplicateGuard.VENDOR_CONSTRAINT
+            )
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO:
             return None  # not built yet
 
 
 def has_extension(platform: ShopPlatform) -> bool:
     """Whether its shops can send their buyers abroad to us from their own cart."""
     match platform:
-        case ShopPlatform.FAKE:
+        case ShopPlatform.FAKE | ShopPlatform.WOOCOMMERCE:
             return True
         case ShopPlatform.SHOPIFY:
             return False  # its terms forbid it (docs/design-in-shop.md §1)
-        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO:
             return False  # not built yet
 
 
@@ -212,12 +217,11 @@ async def create_copy(
             return await dev_client.create_copy(
                 http, app, shop_domain, write_key, request
             )
-        case (
-            ShopPlatform.SHOPIFY
-            | ShopPlatform.BIGCOMMERCE
-            | ShopPlatform.MAGENTO
-            | ShopPlatform.WOOCOMMERCE
-        ):
+        case ShopPlatform.WOOCOMMERCE:
+            return await woocommerce.create_copy(
+                http, app, shop_domain, write_key, request
+            )
+        case ShopPlatform.SHOPIFY | ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO:
             raise AssertionError(f"{app.platform} takes no orders from us")
 
 
@@ -238,12 +242,11 @@ async def cancel_copy(
             return await dev_client.cancel_copy(
                 http, app, shop_domain, write_key, shop_order_id, put_back=put_back
             )
-        case (
-            ShopPlatform.SHOPIFY
-            | ShopPlatform.BIGCOMMERCE
-            | ShopPlatform.MAGENTO
-            | ShopPlatform.WOOCOMMERCE
-        ):
+        case ShopPlatform.WOOCOMMERCE:
+            return await woocommerce.cancel_copy(
+                http, app, shop_domain, write_key, shop_order_id, put_back=put_back
+            )
+        case ShopPlatform.SHOPIFY | ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO:
             raise AssertionError(f"{app.platform} takes no orders from us")
 
 

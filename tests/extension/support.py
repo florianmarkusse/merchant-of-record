@@ -1,14 +1,18 @@
 """An extension of ours in a merchant's shop, as its merchant and its buyers use it
 (docs/design-in-shop.md §2, §5). The protocol's tests drive each through these steps
-alone, so that all behave alike: the fake shop's here, a real platform's beside it once
-there is one."""
+alone, so that all behave alike: the fake shop's here, and the PHP extensions beside it
+through `extensions/php/tests/bridge.php`."""
 
+import asyncio
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx2
 import msgspec
+from conventions_core import json_utils
 
 from mor.extension.signing import SHOP_HEADER, SIGNATURE_HEADER, signature
 from mor.ids import CountryCode, ShopDomain, ShopVariantId
@@ -17,6 +21,9 @@ from tests.shops.support import SHOP, Shops, at_the_platform
 
 
 CHECKOUTS = "/extension/v1/checkouts"
+PHP_BRIDGE = (
+    Path(__file__).resolve().parents[2] / "extensions" / "php" / "tests" / "bridge.php"
+)
 
 
 @dataclass(frozen=True)
@@ -28,14 +35,21 @@ class Pressed:
 
 
 @dataclass(frozen=True, kw_only=True)
+class DrivenExtension:
+    """A live extension instance for one test. Each cart is known by its address."""
+
+    put_in_key: Callable[[str], Awaitable[None]]
+    fill_cart: Callable[[Mapping[ShopVariantId, int]], Awaitable[str]]
+    buy_abroad: Callable[[str, CountryCode], Awaitable[Pressed]]
+    look_at_cart: Callable[[str], Awaitable[str]]
+
+
+@dataclass(frozen=True, kw_only=True)
 class Extension:
-    """Each cart is known by its address in the shop."""
+    """An extension under test; `open` yields a driver bound to one `Shops` run."""
 
     name: str
-    put_in_key: Callable[[Shops, str], Awaitable[None]]
-    fill_cart: Callable[[Shops, Mapping[ShopVariantId, int]], Awaitable[str]]
-    buy_abroad: Callable[[Shops, str, CountryCode], Awaitable[Pressed]]
-    look_at_cart: Callable[[Shops, str], Awaitable[str]]
+    open: Callable[[Shops], AbstractAsyncContextManager[DrivenExtension]]
 
 
 # --- the fake shop's -----------------------------------------------------------------
@@ -74,14 +88,176 @@ async def _look_at_cart(shops: Shops, cart: str) -> str:
     return answer.text
 
 
-FAKE = Extension(
-    name="the fake shop's",
-    put_in_key=_put_in_key,
-    fill_cart=_fill_cart,
-    buy_abroad=_buy_abroad,
-    look_at_cart=_look_at_cart,
-)
-EXTENSIONS = (FAKE,)
+@asynccontextmanager
+async def _open_fake(shops: Shops) -> AsyncGenerator[DrivenExtension]:
+    async def put_in_key(key: str) -> None:
+        await _put_in_key(shops, key)
+
+    async def fill_cart(quantities: Mapping[ShopVariantId, int]) -> str:
+        return await _fill_cart(shops, quantities)
+
+    async def buy_abroad(cart: str, country: CountryCode) -> Pressed:
+        return await _buy_abroad(shops, cart, country)
+
+    async def look_at_cart(cart: str) -> str:
+        return await _look_at_cart(shops, cart)
+
+    yield DrivenExtension(
+        put_in_key=put_in_key,
+        fill_cart=fill_cart,
+        buy_abroad=buy_abroad,
+        look_at_cart=look_at_cart,
+    )
+
+
+FAKE = Extension(name="the fake shop's", open=_open_fake)
+
+
+# --- PHP extensions (WooCommerce, and Magento next) ----------------------------------
+
+
+class _BridgeLine(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    variant: ShopVariantId
+    quantity: int
+
+
+class _SetKeyCmd(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    op: str
+    key: str
+
+
+class _FillCartCmd(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    op: str
+    lines: list[_BridgeLine]
+
+
+class _BuyAbroadCmd(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    op: str
+    cart: str
+    country: CountryCode
+
+
+class _LookAtCartCmd(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    op: str
+    cart: str
+
+
+class _HttpReply(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    status: int
+    body: str
+    network_error: bool
+
+
+async def _php_rpc(
+    process: asyncio.subprocess.Process,
+    shops: Shops,
+    command: bytes,
+) -> object:
+    assert process.stdin is not None and process.stdout is not None
+    process.stdin.write(command + b"\n")
+    await process.stdin.drain()
+    while True:
+        raw = await process.stdout.readline()
+        assert raw != b"", "PHP extension bridge exited unexpectedly"
+        message = json_utils.object_or_empty(json_utils.loads(raw))
+        if "done" in message:
+            return message["done"]
+        http = json_utils.object_or_empty(message.get("http"))
+        method = str(http["method"])
+        url = str(http["url"])
+        headers_raw = json_utils.object_or_empty(http.get("headers"))
+        headers: dict[str, str] = {}
+        for header_name, header_value in headers_raw.items():
+            headers[header_name] = str(header_value)
+        body = str(http.get("body", "")).encode()
+        try:
+            async with httpx2.AsyncClient(transport=shops.wired.from_fakes) as client:
+                response = await client.request(
+                    method, url, headers=headers, content=body
+                )
+            reply = _HttpReply(
+                status=response.status_code,
+                body=response.text,
+                network_error=False,
+            )
+        except httpx2.HTTPError:
+            reply = _HttpReply(status=0, body="", network_error=True)
+        process.stdin.write(msgspec.json.encode(reply) + b"\n")
+        await process.stdin.drain()
+
+
+def php_extension(name: str, cart_base: str) -> Extension:
+    """Drives the shared PHP `CheckoutClient` + `Signing` over stdio."""
+
+    @asynccontextmanager
+    async def open_php(shops: Shops) -> AsyncGenerator[DrivenExtension]:
+        process = await asyncio.create_subprocess_exec(
+            "php",
+            str(PHP_BRIDGE),
+            "http://mor",
+            cart_base,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+        )
+        try:
+
+            async def put_in_key(key: str) -> None:
+                await _php_rpc(
+                    process, shops, msgspec.json.encode(_SetKeyCmd("set_key", key))
+                )
+
+            async def fill_cart(quantities: Mapping[ShopVariantId, int]) -> str:
+                lines: list[_BridgeLine] = []
+                for variant, quantity in quantities.items():
+                    lines.append(_BridgeLine(variant, quantity))
+                done = json_utils.object_or_empty(
+                    await _php_rpc(
+                        process,
+                        shops,
+                        msgspec.json.encode(_FillCartCmd("fill_cart", lines)),
+                    )
+                )
+                return str(done["cart"])
+
+            async def buy_abroad(cart: str, country: CountryCode) -> Pressed:
+                done = json_utils.object_or_empty(
+                    await _php_rpc(
+                        process,
+                        shops,
+                        msgspec.json.encode(_BuyAbroadCmd("buy_abroad", cart, country)),
+                    )
+                )
+                leads = done.get("leads_to")
+                return Pressed(
+                    leads if isinstance(leads, str) else None, str(done.get("says", ""))
+                )
+
+            async def look_at_cart(cart: str) -> str:
+                done = json_utils.object_or_empty(
+                    await _php_rpc(
+                        process,
+                        shops,
+                        msgspec.json.encode(_LookAtCartCmd("look_at_cart", cart)),
+                    )
+                )
+                return str(done.get("text", ""))
+
+            yield DrivenExtension(
+                put_in_key=put_in_key,
+                fill_cart=fill_cart,
+                buy_abroad=buy_abroad,
+                look_at_cart=look_at_cart,
+            )
+        finally:
+            if process.stdin is not None:
+                process.stdin.close()
+            await process.wait()
+
+    return Extension(name=name, open=open_php)
+
+
+WOOCOMMERCE = php_extension("WooCommerce's", f"https://{SHOP}/cart")
+EXTENSIONS = (FAKE, WOOCOMMERCE)
 
 
 # --- its key, and a request of our own making ----------------------------------------

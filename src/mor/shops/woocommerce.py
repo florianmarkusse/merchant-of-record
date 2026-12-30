@@ -30,15 +30,19 @@ from mor.ids import (
     LanguageCode,
     ShopDomain,
     ShopItemId,
+    ShopOrderId,
     ShopProductId,
     ShopVariantId,
 )
 from mor.money.currency import Currency
-from mor.shops import reading
+from mor.shops import extension_copies, reading
 from mor.shops.calling import ill_matched
 from mor.shops.port import (
     AccessRefused,
+    CancelCopyResult,
     CatalogPage,
+    CopyRequest,
+    CreateCopyResult,
     ListedProduct,
     PageResult,
     ProductGone,
@@ -720,4 +724,40 @@ async def read_page(
         next_page=str(int(number) + 1) if int(number) < body.pages else None,
         prices_include_tax=config.profile.prices_include_tax,
         media_origin=config.profile.media_origin,
+    )
+
+
+async def create_copy(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    write_key: str,
+    request: CopyRequest,
+) -> CreateCopyResult:
+    """Our plugin's endpoint (`extensions/woocommerce/`), with its own write key."""
+    return await extension_copies.create_copy(
+        http,
+        app.timeout,
+        f"https://{shop_domain}/wp-json/bordertabby/v1",
+        write_key,
+        request,
+    )
+
+
+async def cancel_copy(
+    http: httpx2.AsyncClient,
+    app: ShopApp,
+    shop_domain: ShopDomain,
+    write_key: str,
+    shop_order_id: ShopOrderId,
+    *,
+    put_back: bool,
+) -> CancelCopyResult:
+    return await extension_copies.cancel_copy(
+        http,
+        app.timeout,
+        f"https://{shop_domain}/wp-json/bordertabby/v1",
+        write_key,
+        shop_order_id,
+        put_back=put_back,
     )

@@ -3,7 +3,8 @@
 Status: revised with the owner's answers of 30-Dec-2026. Built: order copies on the fake
 shop, when their label is booked, and their pages (§4, `mor.order_copies`); the merchant's
 own address (§3, `mor.hosts`); the extension's protocol, on the fake shop (§2,
-`mor.extension`). It adds to
+`mor.extension`); WooCommerce's extension (`extensions/woocommerce/`, sharing
+`extensions/php/` and `mor.shops.extension_copies`). It adds to
 `design-storefront.md` (S). The step that builds a part rewrites what it overturns there:
 §1 and §8 (nothing is changed in the shop), §7 (every order from the shop's stock waits)
 and §12 (read-only).
@@ -308,8 +309,22 @@ Read on 30-Dec-2026.
 - **WooCommerce.** WordPress's
   [plugin guidelines](https://developer.wordpress.org/plugins/wordpress-org/detailed-plugin-guidelines/)
   allow plugins for an outside service, paid ones too (6), and forbid sending code to them
-  from outside (8). Creating an order with `set_paid`
-  [is said to reduce stock](https://developer.woocommerce.com/docs/apis/rest-api/v1/orders/).
+  from outside (8). Tried on a real WooCommerce 11.4.2 install on 30-Dec-2026:
+  - Our extension's REST endpoints (`/wp-json/bordertabby/v1/orders` and `…/cancel`)
+    authenticate via `BorderTabby-Write-Key` (avoiding servers that strip `Authorization`),
+    hold our `reference` as `PRIMARY KEY` in an InnoDB table (`vendor_constraint`), lock
+    `_manage_stock`/`_stock`/`_stock_status` in ascending product ID order inside one
+    transaction, refuse with 409 when too few are left, and update both `wp_postmeta` and
+    `wc_product_meta_lookup`. Cancelling with `put_back=true` restores the exact taken
+    quantities once; `put_back=false` leaves stock reduced.
+  - Disabling `woocommerce_email_enabled_*`, `woocommerce_defer_transactional_emails`,
+    `woocommerce_can_reduce_order_stock` and `woocommerce_can_restore_order_stock` around
+    order creation and cancellation sends zero emails (`pre_wp_mail` verified) and prevents
+    double stock adjustments.
+  - On the Cart Block, `wc.blocksCheckout.ExperimentalOrderMeta` renders our country
+    selector, "Buy from abroad" button and notice cleanly inside the filled cart; classic
+    carts use `woocommerce_proceed_to_checkout`. WooCommerce's `get_countries()` returns
+    HTML entities (`Cura&ccedil;ao`), so the extension decodes them before rendering.
 - **Magento.** An extension may be given to a merchant directly, as
   [Global-e does](https://docs.global-e.com/pro/en/installation-262766.html). Orders made
   over REST are reported not to take stock, by
