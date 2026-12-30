@@ -33,6 +33,7 @@ from mor.ids import (
     MerchantId,
     MerchantSku,
     QuoteId,
+    ShopConnectionId,
     SkuClassificationId,
     StorefrontId,
     VariantId,
@@ -60,11 +61,11 @@ async def create_session(
         INSERT INTO checkout_session
           (id, merchant_id, state, merchant_reference, return_url, cancel_url,
            after_payment, weight_g, length_mm, width_mm, height_mm, created_at,
-           expires_at, actor_kind, actor_id, storefront_id)
+           expires_at, actor_kind, actor_id, storefront_id, connection_id, country)
         VALUES (%(session_id)s, %(merchant_id)s, 'open', %(merchant_reference)s,
             %(return_url)s, %(cancel_url)s, %(after_payment)s, %(weight_g)s,
             %(length_mm)s, %(width_mm)s, %(height_mm)s, %(now)s, %(expires_at)s,
-            %(kind)s, %(id)s, %(storefront_id)s)
+            %(kind)s, %(id)s, %(storefront_id)s, %(connection_id)s, %(country)s)
         """,
         {
             "session_id": session_id,
@@ -82,6 +83,8 @@ async def create_session(
             "kind": actor.kind.value,
             "id": actor.id,
             "storefront_id": draft.storefront_id,
+            "connection_id": draft.connection_id,
+            "country": draft.country,
         },
     )
     for line_no, line in enumerate(draft.lines):
@@ -146,6 +149,8 @@ async def create_session(
         cancel_url=draft.cancel_url,
         after_payment=draft.after_payment,
         storefront_id=draft.storefront_id,
+        connection_id=draft.connection_id,
+        country=draft.country,
         created_at=now,
         expires_at=expires_at,
         address_id=None,
@@ -171,6 +176,8 @@ class _SessionRow:
     address_id: CheckoutAddressId | None
     quote_id: QuoteId | None
     storefront_id: StorefrontId | None
+    connection_id: ShopConnectionId | None
+    country: CountryCode | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -243,6 +250,8 @@ async def _session(conn: Connection, row: _SessionRow | None) -> CheckoutSession
         cancel_url=row.cancel_url,
         after_payment=row.after_payment,
         storefront_id=row.storefront_id,
+        connection_id=row.connection_id,
+        country=row.country,
         created_at=row.created_at,
         expires_at=row.expires_at,
         address_id=row.address_id,
@@ -253,7 +262,7 @@ async def _session(conn: Connection, row: _SessionRow | None) -> CheckoutSession
 _SESSION_COLUMNS = """
 id, merchant_id, state, merchant_reference, return_url, cancel_url,
 after_payment, weight_g, length_mm, width_mm, height_mm, created_at,
-expires_at, address_id, quote_id, storefront_id
+expires_at, address_id, quote_id, storefront_id, connection_id, country
 """
 
 

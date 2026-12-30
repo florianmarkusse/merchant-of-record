@@ -48,7 +48,8 @@ of demand.
 3. **International storefront** (`design-storefront.md`). A read-only app in the
    merchant's Shopify or Haravan shop syncs its catalog to a shop we host (and optionally
    our shared marketplace), and the merchant links to it from its own announcement bar,
-   menu or social pages. The merchant's own theme and checkout are not touched.
+   menu or social pages. The merchant's own checkout is not touched. Outside Shopify an
+   extension in its shop can send buyers abroad to us from its cart (`design-in-shop.md` §2).
 4. **Embedded checkout** inside the merchant's site. Not in v1 (v1 is API sessions plus payment links). Later it would be
    our own address, quote and payment steps in an iframe, so the price
    build-up and the seller line still come from us. It needs JavaScript

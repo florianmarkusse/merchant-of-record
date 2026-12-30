@@ -187,6 +187,17 @@ def order_copies(
             return None  # not built yet
 
 
+def has_extension(platform: ShopPlatform) -> bool:
+    """Whether its shops can send their buyers abroad to us from their own cart."""
+    match platform:
+        case ShopPlatform.FAKE:
+            return True
+        case ShopPlatform.SHOPIFY:
+            return False  # its terms forbid it (docs/design-in-shop.md §1)
+        case ShopPlatform.BIGCOMMERCE | ShopPlatform.MAGENTO | ShopPlatform.WOOCOMMERCE:
+            return False  # not built yet
+
+
 async def create_copy(
     http: httpx2.AsyncClient,
     environment: Environment,

@@ -251,6 +251,8 @@ async def _new_session(setup: Setup, hs_code: HsCode) -> Setup:
                 cancel_url="https://shop.example/cart",
                 after_payment=AfterPayment.OUR_PAGE,
                 storefront_id=None,
+                connection_id=None,
+                country=None,
             ),
             ACTOR,
             now,
@@ -1368,6 +1370,36 @@ async def copied_order_pages(database_url: str) -> list[PageState]:
         pages.append(_state(f"{SIGNED_IN}/keeping", "a shop", "Only here", signed_in))
 
     await with_shops(database_url, "signed", body, kind)
+    return pages
+
+
+async def shop_selling_pages(database_url: str) -> list[PageState]:
+    """Selling in the merchant's own shop: before it is approved, without a key, as one
+    is made, with one, and a form that came too late."""
+    pages: list[PageState] = []
+
+    async def body(shops: Shops) -> None:
+        merchant_id = await open_shop(shops, goods("p-1", SMALL))
+        pages.append(
+            await _in_admin(shops, "selling", "not approved", "have to approve your")
+        )
+        await load_a_market(shops)
+        await sell_abroad(shops, merchant_id)
+        pages.append(await _in_admin(shops, "selling", "no key", "has no key yet"))
+        made = await tests.shops.pages.send(shops, "selling/key", {"number": "0"})
+        pages.append(_state(f"{ADMIN}/selling", "a new key", "Your new key", made))
+        pages.append(await _in_admin(shops, "selling", "a key", "Stop selling in my"))
+        late = await tests.shops.pages.send(shops, "selling/key", {"number": "0"})
+        pages.append(_state(f"{ADMIN}/selling", "too late", "Nothing changed", late))
+        await give(shops.wired, merchant_id, "chi@example.com")
+        token = await sign_in(shops.wired, "chi@example.com")
+        place = shop_public_id((await the_connection(shops)).id)
+        signed_in = await tests.people.support.fetch(
+            shops.wired, f"/merchant/{place}/selling", token
+        )
+        pages.append(_state(f"{SIGNED_IN}/selling", "a shop", "Stop", signed_in))
+
+    await with_shops(database_url, "signed", body)
     return pages
 
 

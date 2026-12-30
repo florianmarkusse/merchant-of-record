@@ -27,6 +27,7 @@ from mor.web import (
     api,
     buyer,
     csp,
+    extension,
     order_pages,
     order_return_form,
     sandbox,
@@ -36,6 +37,7 @@ from mor.web import (
     shop_pages,
     shop_people,
     shop_quantities,
+    shop_selling,
     shop_storefront,
     shops,
     sign_in,
@@ -249,6 +251,27 @@ def make_app(
         return await shop_keeping.post_keeping(
             request, settings, open_connection, clock(), make_rng()
         )
+
+    async def shop_selling_page(request: Request) -> Response:
+        return await shop_selling.page(request, settings, open_connection, clock())
+
+    async def shop_make_key(request: Request) -> Response:
+        return await shop_selling.post_step(
+            request, "key", settings, open_connection, clock(), make_rng()
+        )
+
+    async def shop_stop_selling(request: Request) -> Response:
+        return await shop_selling.post_step(
+            request, "remove", settings, open_connection, clock(), make_rng()
+        )
+
+    async def extension_checkout(request: Request) -> Response:
+        return await extension.post_checkout(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def extension_standing(request: Request) -> Response:
+        return await extension.get_checkout(request, settings, open_connection, clock())
 
     async def shop_quantities_page(request: Request) -> Response:
         return await shop_quantities.page(request, settings, open_connection, clock())
@@ -850,6 +873,9 @@ def make_app(
         _post("/orders/{order_id}/copy", shop_ask_copy),
         _get("/keeping", shop_keeping_page),
         _post("/keeping", shop_choose_keeping),
+        _get("/selling", shop_selling_page),
+        _post("/selling/key", shop_make_key),
+        _post("/selling/remove", shop_stop_selling),
         _get("/address", shop_address_page),
         _post("/address", shop_ask_address),
         _post("/address/look", shop_look_at_address),
@@ -974,6 +1000,9 @@ def make_app(
         _post("/v1/disputes/{dispute_id}/statements", api_add_statement),
         _get("/v1/merchant/returns", api_get_returns),
         _post("/v1/merchant/returns", api_post_returns),
+        # Our extension in a merchant's own shop.
+        _post("/extension/v1/checkouts", extension_checkout),
+        _get("/extension/v1/checkouts/{session_id}", extension_standing),
         *buyer_pages,
         # Stylesheets and compiled scripts (static/js/ comes from ts/).
         static,

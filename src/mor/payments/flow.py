@@ -118,6 +118,7 @@ class NotPayable:
         "unknown_method",
         "merchant_not_approved",
         "storefront_closed",
+        "shop_left",
         "sold_out",
     ]
 
@@ -158,9 +159,10 @@ async def pay(
     if await kyb_state_for_pay(conn, session.merchant_id) != KybState.APPROVED:
         return NotPayable("merchant_not_approved")
     # Under the merchant's lock, which its last shop's leaving waits for.
-    if session.storefront_id is not None:
-        if not await may_be_paid(conn, session.storefront_id):
-            return NotPayable("storefront_closed")
+    if not await may_be_paid(conn, session):
+        if session.connection_id is not None:
+            return NotPayable("shop_left")
+        return NotPayable("storefront_closed")
     quote = await read_made_quote(conn, session.quote_id)
     # The price held is a promise until `valid_until`, decided under the lock.
     if now >= quote.valid_until:

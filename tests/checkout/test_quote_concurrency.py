@@ -139,6 +139,8 @@ def test_a_price_finishing_while_an_address_is_quoted_is_never_missed(
                         cancel_url="https://s/c",
                         after_payment=AfterPayment.OUR_PAGE,
                         storefront_id=None,
+                        connection_id=None,
+                        country=None,
                     ),
                     ACTOR,
                     NOW,

@@ -142,7 +142,7 @@ def _refused(
             if item.variant_id not in offers:
                 refused[item.variant_id] = Gone(item.variant_id)
         return refused
-    goods = goods_of(catalog, cart)
+    goods = goods_of(catalog, cart.items)
     if isinstance(goods, LinesRefused):
         for line in goods.lines:
             refused[line.variant_id] = line

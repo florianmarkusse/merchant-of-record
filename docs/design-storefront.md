@@ -26,20 +26,22 @@ merchant's shop (Shopify, Haravan …)            ours
                                                └──────────────────────────────┘
 ```
 
-The merchant's own shop, theme and checkout are never changed, replaced or redirected,
-and our shop app is strictly read-only for products and stock. On a platform that allows
-it, never on Shopify, a merchant may have its shop keep a copy of each of our orders
-(`design-in-shop.md` §4). A visitor who stays in the merchant's shop buys there as before. One who follows
+The merchant's own checkout is never changed or replaced, and our shop app is strictly
+read-only for products and stock. On a platform that allows it, never on Shopify, a merchant
+may have its shop keep a copy of each of our orders (`design-in-shop.md` §4), and may put an
+extension of ours in its shop, whose cart then sends buyers abroad to our checkout (§2
+there). A visitor who stays in the merchant's shop buys there as before. One who follows
 the merchant's link to our international shop (or finds the brand on our optional
 multi-merchant marketplace) buys from us, in our shop, by our terms.
 
-It comes next to the two other ways in, and all three end in the same checkout session:
+It comes next to the other ways in, and all end in the same checkout session:
 
 | Way in | For | Catalog | State |
 |---|---|---|---|
 | API | merchants with their own site | none, lines per session | built |
 | Payment links | social selling | none, or saved products | not built |
 | **Storefront** | merchants on a shop platform | synced from the platform | this document |
+| The merchant's own shop | the same, where the platform allows it | the same | `design-in-shop.md` §2, on the fake shop |
 
 ## 2. What is shared and what is per platform
 
@@ -144,6 +146,11 @@ shop_order_setting  connection_id, number, copies: whether the shop gets copies 
 order_copy          order_id, connection_id UNIQUE together, state, whether it takes
                     stock, the shop's own order; its lines and its requests to the shop
                     beside it (`design-in-shop.md` §4)
+shop_extension_change  connection_id, number, selling, who and when: each key made for our
+                    extension there or taken away; append-only. The key is on the
+                    connection
+shop_checkout       connection_id and request_id together, session_id: what the extension
+                    asked, for good (`design-in-shop.md` §2)
 ```
 
 - **`Product` is the one `design-merchant-surfaces.md` §3 names**, so payment links use
@@ -152,7 +159,7 @@ order_copy          order_id, connection_id UNIQUE together, state, whether it t
 - **Built so far**: `shop_app` to `shop_stock_unmatched` and `catalog_run` (`mor.shops`),
   `product` to `product_classification`, the boxes, `shop_variant`, `storefront_quantity`,
   `stock_taking` and `stock_hold` (`mor.catalog`), `order_confirmation` (`mor.orders`),
-  the last two (`mor.order_copies`).
+  the order copies (`mor.order_copies`), the extension's two (`mor.extension`).
 - **A sold line stays a snapshot** (`checkout_session_line`). No sync changes an order. It
   names its variant for what a payment takes (§7), without a foreign key, as the variant
   may go. A variant its shop took away and brings back has the id it had.
@@ -418,7 +425,9 @@ function as the API**, and the buyer goes on at the existing checkout.
 - **A session from a cart** is made under the cart's row lock and then the merchant's,
   shared. Every write of the merchant's products, codes and boxes, and a shop's leaving,
   takes that lock, so the session holds what may be sold at that moment, and no more than
-  our stored stock. Its prices then hold as those of an API session do.
+  our stored stock. One from the merchant's own shop is made by the same function under the
+  shop's row lock, and does not ask how the storefront stands. Checkout begins with the
+  country the cart was priced for, which the buyer may change. Its prices then hold as those of an API session do.
 - **A cart ends** 30 days after its last change, and starts empty once its newest session
   is paid. Its lines name variants without a foreign key: one that the shop took away
   must not wait for a cart. A page only reads; what costs an ask starts from a form:
@@ -554,7 +563,8 @@ order_paid ─┬─ each line has a number the merchant set ─▶ book the lab
 
 ## 8. Sharing the storefront
 
-We inject no banner, popup or theme extension into the merchant's shop: Shopify's App
+We inject no banner, popup or theme extension into a Shopify shop, and elsewhere only what
+the merchant installs itself (`design-in-shop.md` §2): Shopify's App
 Store rule 1.1.2 and Merchant Terms restrict diverting shoppers off a Shopify storefront
 to an external checkout.
 
@@ -587,6 +597,8 @@ identically across Shopify, Haravan and social-only merchants.
   (`mor.storefront.settings.live_blocker`), for the page and the step alike.
 - And its orders: those that wait for its word, and the others with their labels; and,
   where its platform takes them, whether they are in its shop too (`design-in-shop.md` §4).
+  And, where there is an extension of ours for its platform, the key that lets its shop
+  sell (§2 there).
 - Sign-in is the platform's own signed session, so no password of ours is needed. These
   are the first merchant pages, and later the dashboard's.
 - **Each request carries that session** (Shopify's docs read 27-Dec-2026). Shopify wants

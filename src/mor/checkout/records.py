@@ -17,6 +17,7 @@ from mor.ids import (
     MerchantId,
     MerchantSku,
     QuoteId,
+    ShopConnectionId,
     SkuClassificationId,
     StorefrontId,
     VariantId,
@@ -100,7 +101,10 @@ class SessionDraft:
     return_url: str
     cancel_url: str
     after_payment: AfterPayment
-    storefront_id: StorefrontId | None  # None: of the API
+    # Both None: of the API.
+    storefront_id: StorefrontId | None  # the one we host, from its cart
+    connection_id: ShopConnectionId | None  # the merchant's own shop, from its cart
+    country: CountryCode | None  # where the buyer said to live, before an address
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -115,6 +119,8 @@ class CheckoutSession:
     cancel_url: str
     after_payment: AfterPayment
     storefront_id: StorefrontId | None
+    connection_id: ShopConnectionId | None
+    country: CountryCode | None
     created_at: datetime
     expires_at: datetime
     address_id: CheckoutAddressId | None  # the newest address given

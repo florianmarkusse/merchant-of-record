@@ -18,10 +18,9 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from mor.audit import Actor, ActorKind
 from mor.catalog.quantities import SoldOut, supplies_of, to_take
-from mor.checkout.addresses import ADDRESS_RULES, AddressErrors, parse_address
-from mor.checkout.countries import countries_named
+from mor.checkout.addresses import COUNTRY, AddressErrors, parse_address
+from mor.checkout.countries import countries_named, open_for
 from mor.checkout.flow import (
-    LIVE_STATES,
     NoSession,
     Quoted,
     Refused,
@@ -29,6 +28,7 @@ from mor.checkout.flow import (
     TooManyAddresses,
     Waiting,
     refresh_quote,
+    shown_as_over,
     submit_address,
 )
 from mor.checkout.quotes import MadeQuote, RefusedQuote, read_quote
@@ -38,7 +38,6 @@ from mor.config import Settings
 from mor.db.connect import Connection, connect
 from mor.ids import ActorId, CheckoutSessionId, CountryCode
 from mor.markets.records import MarketSet
-from mor.markets.rules import Open, country_rules
 from mor.markets.store import market_in_force
 from mor.merchants.records import KybState
 from mor.merchants.store import read_merchant
@@ -78,15 +77,6 @@ def _session_id(request: Request) -> CheckoutSessionId | None:
 BUYER = Actor(ActorKind.SYSTEM, ActorId("buyer"))
 
 
-def _over(session: CheckoutSession, now: datetime) -> bool:
-    """Shown as over even before the expiry step has run: the step decides
-    the state under its lock, the page only reads the time. A session being
-    paid or paid is never over."""
-    if session.state in (SessionState.EXPIRED, SessionState.CANCELED):
-        return True
-    return session.state in LIVE_STATES and now >= session.expires_at
-
-
 def status_text(session: CheckoutSession, attempt: Attempt | None) -> str:
     """What the waiting script compares: any change in it is news."""
     attempt_part = "-" if attempt is None else f"{attempt.id.hex}:{attempt.state}"
@@ -106,16 +96,8 @@ def countries_for(
 ) -> frozenset[CountryCode]:
     """Countries this cart may be sent to: open for every line's category,
     and with an address rule."""
-    found: set[CountryCode] = set()
-    for rule in ADDRESS_RULES:
-        open_for_all = True
-        for line in session.lines:
-            answer = country_rules(market, rule.country, line.category, now.date())
-            if not isinstance(answer, Open):
-                open_for_all = False
-        if open_for_all:
-            found.add(rule.country)
-    return frozenset(found)
+    categories = {line.category for line in session.lines}
+    return open_for(market, categories, now.date())
 
 
 async def _view(
@@ -149,9 +131,9 @@ async def _view(
         if session.address_id is not None:
             address = await read_address(conn, session.address_id)
             values = address_values(address)
-    storefront_open = session.storefront_id is None or await may_be_paid(
-        conn, session.storefront_id
-    )
+        elif session.country is not None:
+            values = {COUNTRY: str(session.country)}
+    still_sold = await may_be_paid(conn, session)
     # Only to show it: the pay step asks it under its locks.
     wanted = wanted_of(session.lines)
     enough = to_take(await supplies_of(conn, list(wanted)), wanted)
@@ -180,7 +162,7 @@ async def _view(
         now=now,
         attempt=attempt,
         methods=methods,
-        takes_payments=seller.kyb_state == KybState.APPROVED and storefront_open,
+        takes_payments=seller.kyb_state == KybState.APPROVED and still_sold,
         sold_out=isinstance(enough, SoldOut),
         status=status_text(session, attempt),
         card_fields=card_fields,
@@ -199,7 +181,7 @@ async def buyer_page(
         session = await find_session(conn, session_id)
         if session is None:
             return _not_found()
-        if _over(session, now):
+        if shown_as_over(session, now):
             return RedirectResponse(session.cancel_url, status_code=303)
         if session.state == SessionState.COMPLETED:
             landing = await _landing(conn, session, now)
@@ -272,7 +254,7 @@ async def post_address(
             session = await find_session(conn, session_id)
             if session is None:
                 return _not_found()
-            if _over(session, now):
+            if shown_as_over(session, now):
                 return RedirectResponse(session.cancel_url, status_code=303)
             market = await market_in_force(conn)
             if market is None:
@@ -375,6 +357,7 @@ async def post_pay(
                     | "no_route"
                     | "merchant_not_approved"
                     | "storefront_closed"
+                    | "shop_left"
                     | "sold_out"
                 ):
                     pass  # the page shows why, as it now stands

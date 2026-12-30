@@ -201,6 +201,10 @@ FUZZED: Mapping[str, str] = types.MappingProxyType(
 )
 
 HTTP_DELEGATES = "HTTP handler delegating to fuzzed flow, tested via web tests"
+IN_SHOP = (
+    "what it calls is fuzzed in catalog-flow, shop-runs and confirming-runs"
+    " (`tests.flow.storefront_actions.check_out`), and it is tested in tests/extension"
+)
 # `tests/flow/entering_actions.py` calls the writers these forms call.
 ENTERED = (
     "a merchant's form, under the locks of `mor.catalog.entering`: what it writes is"
@@ -264,6 +268,9 @@ NO_FUZZER_NEEDED: Mapping[str, str] = types.MappingProxyType(
         ),
         "web/staff_products.py::ask_prices": HTTP_DELEGATES,
         "web/shop_pages.py::post_ask": HTTP_DELEGATES,
+        "web/extension.py::post_checkout": IN_SHOP,
+        "web/extension.py::get_checkout": IN_SHOP,
+        "web/shop_selling.py::post_step": IN_SHOP,
         "web/storefront.py::_work_out": HTTP_DELEGATES,
         "web/storefront.py::_change_line": HTTP_DELEGATES,
         "web/storefront.py::post_checkout": HTTP_DELEGATES,

@@ -21,6 +21,7 @@ from tests.web.page_states import (
     copied_order_pages,
     own_address_pages,
     page_states,
+    shop_selling_pages,
     storefront_pages,
 )
 
@@ -31,6 +32,7 @@ CSS = REPO / "static" / "css"
 # What the route table answers with something other than a page.
 NOT_PAGES = frozenset(
     {
+        "/extension/v1/checkouts/{session_id}",
         "/v1/checkout_sessions/{session_id}",
         "/v1/orders/{order_id}",
         "/v1/orders/{order_id}/label",
@@ -238,6 +240,8 @@ def test_every_page_has_one_h1_ordered_headings_unique_ids_and_named_controls(
         read(await copied_order_pages(database_url))
         await empty_tables(database_url)
         read(await own_address_pages(database_url))
+        await empty_tables(database_url)
+        read(await shop_selling_pages(database_url))
 
     asyncio.run(with_setup(database_url, WIRING, body))
     asyncio.run(at_storefront())

@@ -132,6 +132,7 @@ from tests.flow.forgetting_checks import (
 from tests.flow.storefront_actions import (
     MOVES,
     STOREFRONT_MILESTONES,
+    a_way,
     answer_payments,
     cart_of_one,
     check_out,
@@ -736,7 +737,9 @@ async def _buys(state: _World, rng: random.Random) -> None:
         for _ in range(rng.choice(READING_TURNS)):
             await postgresql_scheduler.gate(state.run.schedule, "turn: looks around")
         state.met.add(
-            await check_out(conn, cart_id, state.run.clock[0], ids, alone=False)
+            await check_out(
+                conn, cart_id, state.run.clock[0], ids, way=a_way(rng), alone=False
+            )
         )
 
 
@@ -843,7 +846,7 @@ async def _start_selling(state: _World, merchant_id: MerchantId) -> None:
             if cart_id is not None:
                 state.carts.append(cart_id)
         for cart_id in state.carts[:2]:
-            state.met.add(await check_out(conn, cart_id, now, ids))
+            state.met.add(await check_out(conn, cart_id, now, ids, way=a_way(rng)))
         state.leaving = rng.randrange(3) == 0
         if state.leaving:
             for shop in SHOPS[:2]:
@@ -884,7 +887,7 @@ async def _leave_one(conn: Connection, state: _World, merchant_id: MerchantId) -
     before = set(await quoted_sessions(conn))
     for variant_id in (wanted[0], wanted[-1]):
         cart_id = await cart_of_one(conn, merchant_id, variant_id, now, ids)
-        await check_out(conn, cart_id, now, ids)
+        await check_out(conn, cart_id, now, ids, way=a_way(state.rng))
     for session_id in await quoted_sessions(conn):
         if session_id not in before:
             state.last_ones.append(session_id)

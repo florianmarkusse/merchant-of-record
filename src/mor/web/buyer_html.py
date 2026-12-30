@@ -126,7 +126,7 @@ class BuyerView:
     now: datetime
     attempt: Attempt | None  # the newest payment attempt
     methods: tuple[PaymentMethod, ...]  # what routing offers; none: no route
-    # The merchant's KYB is approved, and the storefront it started in is open.
+    # The merchant's KYB is approved, and what it started in still sells.
     takes_payments: bool
     sold_out: bool  # of a line, since the checkout started
     status: str  # what the waiting script compares (`buyer.status_text`)

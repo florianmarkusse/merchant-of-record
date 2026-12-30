@@ -1,9 +1,12 @@
-"""A checkout session from a cart (docs/design-storefront.md §6), made by the same
-`create_session` as the API's. Decided under the cart's row lock and then the
-merchant's, shared: every write that bears on what may be sold takes that lock, and so
-does a shop that leaves, so what is sold is sellable at that moment. Never commits."""
+"""A checkout session from a cart (docs/design-storefront.md §6), of our storefront or
+of the merchant's own shop (`mor.extension.checkouts`), made by the same
+`create_session` as the API's. Decided under the cart's or the shop's row lock and then
+the merchant's, shared: every write that bears on what may be sold takes that lock, and
+so does a shop that leaves, so what is sold is sellable at that moment. Never
+commits."""
 
 import random
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -24,6 +27,7 @@ from mor.catalog.seller_catalog import (
     chosen_category,
     read_seller_catalog,
 )
+from mor.checkout.countries import open_for
 from mor.checkout.records import (
     AfterPayment,
     CheckoutSession,
@@ -33,11 +37,19 @@ from mor.checkout.records import (
 )
 from mor.checkout.sessions import create_session
 from mor.db.connect import Connection
-from mor.ids import ActorId, StockPoolId, VariantId
+from mor.ids import (
+    ActorId,
+    CountryCode,
+    ShopConnectionId,
+    StockPoolId,
+    StorefrontId,
+    VariantId,
+)
 from mor.markets.store import market_in_force
+from mor.merchants.records import Merchant
 from mor.merchants.store import read_merchant, share_merchant
 from mor.storefront.carts import name_session
-from mor.storefront.records import Cart, LockedCart, StorefrontState
+from mor.storefront.records import CartItem, LockedCart, StorefrontState
 from mor.storefront.store import storefront_by_id
 
 
@@ -91,7 +103,14 @@ class TooHeavy:
     goods_g: int
 
 
-type NoCheckout = NotSelling | EmptyCart | LinesRefused | TooHeavy
+@dataclass(frozen=True)
+class NotSoldThere:
+    """Some of it may not be sent to the buyer's country."""
+
+    country: CountryCode
+
+
+type NoCheckout = NotSelling | EmptyCart | LinesRefused | TooHeavy | NotSoldThere
 
 
 @dataclass(frozen=True)
@@ -156,16 +175,18 @@ class Goods:
     goods_g: int
 
 
-def goods_of(catalog: SellerCatalog, cart: Cart) -> Goods | EmptyCart | LinesRefused:
+def goods_of(
+    catalog: SellerCatalog, items: Sequence[CartItem]
+) -> Goods | EmptyCart | LinesRefused:
     """Pure: what the cart holds as it would be sold."""
-    if not cart.items:
+    if not items:
         return EmptyCart()
     offers = offers_of(catalog)
     refused: list[LineRefusal] = []
     lines: list[SoldLine] = []
     used: dict[StockPoolId, int] = {}
     goods_g = 0
-    for item in cart.items:
+    for item in items:
         offer = offers.get(item.variant_id)
         if offer is None:
             refused.append(Gone(item.variant_id))
@@ -189,15 +210,66 @@ def goods_of(catalog: SellerCatalog, cart: Cart) -> Goods | EmptyCart | LinesRef
     return Goods(tuple(lines), goods_g)
 
 
+@dataclass(frozen=True, kw_only=True)
+class Wanted:
+    """What a buyer takes to checkout, and from where: a storefront or a shop."""
+
+    items: tuple[CartItem, ...]
+    country: CountryCode  # where it said to live; it may choose another at checkout
+    cart_url: str  # where a buyer who turns back, or whose checkout is over, goes
+    storefront_id: StorefrontId | None
+    connection_id: ShopConnectionId | None
+
+
+async def sell(
+    conn: Connection,
+    seller: Merchant,
+    wanted: Wanted,
+    now: datetime,
+    rng: random.Random,
+) -> CheckoutSession | NoCheckout:
+    """Under the merchant's lock, shared. A refusal comes before the first write."""
+    market = await market_in_force(conn)
+    if market is None:
+        return NotSelling()
+    catalog = await read_seller_catalog(conn, seller, categories_of(market))
+    goods = goods_of(catalog, wanted.items)
+    if not isinstance(goods, Goods):
+        return goods
+    categories = {line.category for line in goods.lines}
+    if wanted.country not in open_for(market, categories, now.date()):
+        return NotSoldThere(wanted.country)
+    box = box_for(catalog.facts.boxes, goods.goods_g)
+    if box is None:
+        return TooHeavy(goods.goods_g)
+    return await create_session(
+        conn,
+        seller.id,
+        SessionDraft(
+            lines=goods.lines,
+            parcel=packed(box, goods.goods_g),
+            merchant_reference=None,
+            return_url=wanted.cart_url,
+            cancel_url=wanted.cart_url,
+            after_payment=AfterPayment.OUR_PAGE,
+            storefront_id=wanted.storefront_id,
+            connection_id=wanted.connection_id,
+            country=wanted.country,
+        ),
+        BUYER,
+        now,
+        rng,
+    )
+
+
 async def start_checkout(
     conn: Connection,
     cart: LockedCart,
+    country: CountryCode,
     cart_url: str,
     now: datetime,
     rng: random.Random,
 ) -> CheckoutSession | NoCheckout:
-    """`cart_url`: where a buyer who turns back, or whose checkout is over, goes. A
-    refusal comes before the first write."""
     storefront = await storefront_by_id(conn, cart.storefront_id)
     await share_merchant(conn, storefront.merchant_id)
     # Read again: it may have changed before the lock was ours.
@@ -207,32 +279,19 @@ async def start_checkout(
             pass
         case StorefrontState.PREVIEW | StorefrontState.PAUSED | StorefrontState.CLOSED:
             return NotSelling()
-    market = await market_in_force(conn)
-    if market is None:
-        return NotSelling()
-    seller = await read_merchant(conn, storefront.merchant_id)
-    catalog = await read_seller_catalog(conn, seller, categories_of(market))
-    goods = goods_of(catalog, cart)
-    if not isinstance(goods, Goods):
-        return goods
-    box = box_for(catalog.facts.boxes, goods.goods_g)
-    if box is None:
-        return TooHeavy(goods.goods_g)
-    session = await create_session(
+    session = await sell(
         conn,
-        seller.id,
-        SessionDraft(
-            lines=goods.lines,
-            parcel=packed(box, goods.goods_g),
-            merchant_reference=None,
-            return_url=cart_url,
-            cancel_url=cart_url,
-            after_payment=AfterPayment.OUR_PAGE,
+        await read_merchant(conn, storefront.merchant_id),
+        Wanted(
+            items=cart.items,
+            country=country,
+            cart_url=cart_url,
             storefront_id=storefront.id,
+            connection_id=None,
         ),
-        BUYER,
         now,
         rng,
     )
-    await name_session(conn, cart, session.id)
+    if isinstance(session, CheckoutSession):
+        await name_session(conn, cart, session.id)
     return session

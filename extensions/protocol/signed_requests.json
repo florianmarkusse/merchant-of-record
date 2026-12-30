@@ -1,0 +1,26 @@
+[
+  {
+    "key": "shop_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c.made-up-secret-for-the-examples-0123456789A",
+    "method": "POST",
+    "path": "/extension/v1/checkouts",
+    "body": "{\"request\":\"example-0001\",\"lines\":[{\"variant\":\"p-1-0\",\"quantity\":2}],\"country\":\"SG\",\"cart_url\":\"https://linen.example/cart\"}",
+    "shop": "shop_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c",
+    "signature": "5ca31c23ed0286e9ff0cff1c5c7ab0d291998b12014142209439ca03c70ffe60"
+  },
+  {
+    "key": "shop_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c.made-up-secret-for-the-examples-0123456789A",
+    "method": "POST",
+    "path": "/extension/v1/checkouts",
+    "body": "{\"request\":\"example-0002\",\"lines\":[{\"variant\":\"áo-dài-đỏ\",\"quantity\":1}],\"country\":\"TH\",\"cart_url\":\"https://linen.example/giỏ-hàng\"}",
+    "shop": "shop_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c",
+    "signature": "5bce8921d0316d89397cc09a0bac14085b0198504e2d8f85e400863f42bb6fbc"
+  },
+  {
+    "key": "shop_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c.made-up-secret-for-the-examples-0123456789A",
+    "method": "GET",
+    "path": "/extension/v1/checkouts/cs_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c",
+    "body": "",
+    "shop": "shop_019b8a1c7e5d7c3f8a2b4d6e8f0a1b2c",
+    "signature": "5c3966850026ed7643fee3b0e3d020b63f1d84773ec3de6897a7c9e9582b6201"
+  }
+]

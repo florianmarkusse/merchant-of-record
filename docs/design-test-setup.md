@@ -71,7 +71,9 @@ key and two products, one of them waiting for our HS code, and our app at the fa
 platform per way it gives tokens, in a shop linked to that merchant. Synthetic data only.
 Our app opens in that shop's admin at
 `/_fake/shop/{flavour}/sandbox-{flavour}/sandbox-shop.example/admin`, with the flavours of
-`mor.dev_vendors.shop`; its products are put there with `POST …/products`. Running it again changes nothing: insert, and a
+`mor.dev_vendors.shop`; its products are put there with `POST …/products`. To buy from
+abroad in that shop, make a key in our app there (Sell in your shop), put it in with
+`POST …/extension-key`, and fill a cart at `…/cart`. Running it again changes nothing: insert, and a
 conflict means it was done.
 
 ## 4. The page

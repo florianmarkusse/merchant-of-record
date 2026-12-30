@@ -28,6 +28,22 @@ class NotMoved:
     reason: LiveBlocker | Literal["not_live"]
 
 
+type SellingBlocker = Literal["no_emails", "not_approved"]
+
+
+def selling_blocker(
+    seller: Merchant, environment: Environment
+) -> SellingBlocker | None:
+    """Why no buyer can order from the merchant now, in our storefront or its shop."""
+    # Until a merchant is emailed about an order that waits for it (the notify slice,
+    # docs/README.md): one it misses is refunded after 2 days, and costs it our fees.
+    if environment == Environment.PROD:
+        return "no_emails"
+    if seller.kyb_state != KybState.APPROVED:
+        return "not_approved"
+    return None
+
+
 def live_blocker(
     storefront: Storefront, seller: Merchant, environment: Environment
 ) -> LiveBlocker | None:
@@ -36,13 +52,7 @@ def live_blocker(
         return "closed"
     if storefront.example:
         return "example"
-    # Until a merchant is emailed about an order that waits for it (the notify slice,
-    # docs/README.md): one it misses is refunded after 2 days, and costs it our fees.
-    if environment == Environment.PROD:
-        return "no_emails"
-    if seller.kyb_state != KybState.APPROVED:
-        return "not_approved"
-    return None
+    return selling_blocker(seller, environment)
 
 
 async def go_live(

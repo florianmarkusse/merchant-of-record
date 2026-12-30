@@ -6,6 +6,7 @@ Staff give it another address, on a page they opened now or before.
 What a checkout or a payment was decided on is looked up again in the same transaction,
 by statements of its own: under the locks it still has to be so."""
 
+import hashlib
 import random
 import uuid
 from collections.abc import Sequence
@@ -38,18 +39,32 @@ from mor.checkout import addresses
 from mor.checkout.addresses import parse_address
 from mor.checkout.flow import submit_address
 from mor.checkout.records import CheckoutSession
+from mor.checkout.sessions import session_by_id
 from mor.db.connect import Connection
+from mor.extension.checkouts import (
+    Checkout,
+    RequestReused,
+    ShopLine,
+    ShopLinesRefused,
+    ShopRequest,
+    TooMany,
+    start_in_shop,
+)
+from mor.extension.keys import NewKey, key_standing, make_key, share_selling_shop
 from mor.ids import (
     CartId,
     CheckoutSessionId,
     CountryCode,
+    ExtensionRequestId,
     MerchantId,
     ProductId,
     ShopConnectionId,
+    ShopVariantId,
     StockPoolId,
     StorefrontId,
     StorefrontSlug,
     VariantId,
+    new_uuid7,
 )
 from mor.markets.store import load_market, market_in_force
 from mor.merchants.records import KybState
@@ -67,6 +82,7 @@ from mor.psp.port import (
     StatusMode,
 )
 from mor.shops.records import ConnectionState
+from mor.shops.store import lock_connection
 from mor.storefront.approving import (
     AddressTaken,
     ChangedSince,
@@ -83,6 +99,7 @@ from mor.storefront.selling import (
     EmptyCart,
     LinesRefused,
     NotSelling,
+    NotSoldThere,
     TooHeavy,
     start_checkout,
 )
@@ -91,10 +108,11 @@ from mor.storefront.store import storefront_of
 from tests.flow.catalog_actions import STAFF
 from tests.flow.entering_actions import MERCHANT
 from tests.flow.taking_checks import left_now, taken_of_pool
-from tests.helpers import ENV, VENDOR_TIMEOUT
+from tests.helpers import ENV, KEYS, VENDOR_TIMEOUT
 from tests.quote.fixtures import WAREHOUSE, quote_market
 
 
+SG = CountryCode("SG")
 CART_URL = "https://linen.shop.example/en/sg/cart"
 BUYERS_ADDRESS = {
     addresses.NAME: "Tan Mei Ling",
@@ -105,6 +123,14 @@ BUYERS_ADDRESS = {
     addresses.POSTCODE: "123456",
     addresses.COUNTRY: "SG",
 }
+
+# Where a buyer's cart is: in the storefront we host, or in the merchant's own shop.
+type Way = Literal["our storefront", "its own shop"]
+
+
+def a_way(picks: random.Random) -> Way:
+    return "its own shop" if picks.random() < 0.4 else "our storefront"
+
 
 type Move = Literal["go live", "pause"]
 MOVES: tuple[Move, ...] = ("go live", "go live", "go live", "pause")
@@ -122,10 +148,13 @@ STOREFRONT_MILESTONES = (
     "a storefront closed",
     "a closed storefront opened again",
     "a checkout started from a cart",
+    "a checkout started in a shop",
+    "no checkout: its shop left",
     "no checkout: not selling",
     "no checkout: a line cannot be sold",
     "a checkout can be paid",
     "no payment: the storefront closed",
+    "no payment: its shop left",
     "no payment: sold out",
     "a payment took of a number",
     "a payment took of the shop's stock",
@@ -445,15 +474,18 @@ async def check_out(
     now: datetime,
     rng: random.Random,
     *,
+    way: Way,
     alone: bool = True,
 ) -> str:
     """The buyer goes from its cart to checkout, and gives its address there. `alone`:
     no other buyer pays at this moment, as a checkout holds nothing back from one."""
+    if way == "its own shop":
+        return await _check_out_in_shop(conn, cart_id, now, rng, alone=alone)
     async with transaction(conn):
         cart = await lock_cart(conn, cart_id, now)
         if cart is None:
             return "no checkout: the cart is over"
-        started = await start_checkout(conn, cart, CART_URL, now, rng)
+        started = await start_checkout(conn, cart, SG, CART_URL, now, rng)
         state = await _state_of(conn, cart_id)
         match started:
             case NotSelling():
@@ -465,16 +497,120 @@ async def check_out(
                 return "no checkout: a line cannot be sold"
             case TooHeavy():
                 return "no checkout: too heavy"
+            case NotSoldThere():
+                raise AssertionError("all that is sold may go to Singapore")
             case CheckoutSession():
                 assert state == StorefrontState.LIVE, started
                 assert await _unsellable_lines(conn, started) == 0, started
                 if alone:
                     assert not await _too_few(conn, started.id), started
-    address = parse_address(BUYERS_ADDRESS, frozenset({CountryCode("SG")}))
+    await _give_address(conn, started.id, now, rng)
+    return "a checkout started from a cart"
+
+
+async def _give_address(
+    conn: Connection, session_id: CheckoutSessionId, now: datetime, rng: random.Random
+) -> None:
+    address = parse_address(BUYERS_ADDRESS, frozenset({SG}))
     assert not isinstance(address, dict), address
     async with transaction(conn):
-        await submit_address(conn, started.id, address, ENV, now, rng)
-    return "a checkout started from a cart"
+        await submit_address(conn, session_id, address, ENV, now, rng)
+
+
+@dataclass(frozen=True)
+class _ShopCartRow:
+    connection_id: ShopConnectionId
+    platform_variant_id: ShopVariantId
+    quantity: int
+
+
+async def _in_a_shops_cart(conn: Connection, cart_id: CartId) -> list[_ShopCartRow]:
+    """What of the cart the shop of its first line has, as that shop names it."""
+    rows = await fetch_all(
+        conn,
+        """
+        SELECT v.connection_id, v.platform_variant_id, l.quantity
+        FROM cart_line l JOIN variant v ON v.id = l.variant_id
+        WHERE l.cart_id = %(cart)s AND v.connection_id IS NOT NULL
+        ORDER BY l.position, l.cart_id, v.id
+        """,
+        {"cart": cart_id},
+        _ShopCartRow,
+    )
+    return [row for row in rows if row.connection_id == rows[0].connection_id]
+
+
+async def give_key(
+    conn: Connection,
+    connection_id: ShopConnectionId,
+    now: datetime,
+    rng: random.Random,
+) -> bool:
+    """Its merchant makes one where it has none. False: the shop left."""
+    async with transaction(conn):
+        connection = await lock_connection(conn, KEYS, connection_id)
+        if connection.state == ConnectionState.UNINSTALLED:
+            return False
+        standing = await key_standing(conn, connection_id)
+        if not standing.has_key:
+            made = await make_key(
+                conn, KEYS, connection, standing.number, MERCHANT, now, rng
+            )
+            assert isinstance(made, NewKey), made
+    return True
+
+
+async def _check_out_in_shop(
+    conn: Connection,
+    cart_id: CartId,
+    now: datetime,
+    rng: random.Random,
+    *,
+    alone: bool,
+) -> str:
+    """The same goods, in the cart of the shop itself: its extension asks for a
+    checkout, and once more as if it got no answer. That we host a storefront
+    too, and how it stands, says nothing."""
+    held = await _in_a_shops_cart(conn, cart_id)
+    if not held:
+        return "no checkout: no shop has it"
+    connection_id = held[0].connection_id
+    if not await give_key(conn, connection_id, now, rng):
+        return "no checkout: its shop left"
+    request_id = new_uuid7(now, rng).hex
+    request = ShopRequest(
+        id=ExtensionRequestId(request_id),
+        sha256=hashlib.sha256(request_id.encode()).digest(),
+        lines=tuple(ShopLine(row.platform_variant_id, row.quantity) for row in held),
+        country=SG,
+        cart_url=CART_URL,
+    )
+    async with transaction(conn) as tx:
+        shop = await share_selling_shop(conn, KEYS, connection_id)
+        if shop is None:
+            return "no checkout: its shop left"
+        started = await start_in_shop(conn, shop, request, ENV, now, rng)
+        if not isinstance(started, Checkout):
+            tx.force_rollback = True
+        match started:
+            case ShopLinesRefused():
+                return "no checkout: a line cannot be sold"
+            case TooHeavy():
+                return "no checkout: too heavy"
+            case NotSelling() | NotSoldThere() | TooMany() | RequestReused():
+                raise AssertionError(started)
+            case Checkout(session_id=session_id):
+                session = await session_by_id(conn, session_id)
+                assert await _unsellable_lines(conn, session) == 0, session
+                if alone:
+                    assert not await _too_few(conn, session_id), session
+    async with transaction(conn):
+        shop = await share_selling_shop(conn, KEYS, connection_id)
+        if shop is not None:
+            again = await start_in_shop(conn, shop, request, ENV, now, rng)
+            assert again == started, "one request, and two checkouts"
+    await _give_address(conn, session_id, now, rng)
+    return "a checkout started in a shop"
 
 
 async def quoted_sessions(conn: Connection) -> list[CheckoutSessionId]:
@@ -565,20 +701,24 @@ async def pay_for(
         option = await first_option(conn, session_id)
         too_few = await _too_few(conn, session_id)
         paid = await pay(conn, session_id, option, "card", CART_URL, BUYER, now, rng)
-        state = await _state_of(conn, session_id)
+        in_shop = (await session_by_id(conn, session_id)).connection_id is not None
+        state = None if in_shop else await _state_of(conn, session_id)
+        # Of a checkout in a shop that shop alone counts.
         with_our_app = await one_value(
             conn,
             """
             SELECT count(*) FROM shop_connection c
             JOIN checkout_session s ON s.merchant_id = c.merchant_id
             WHERE s.id = %(session)s AND c.state <> %(uninstalled)s
+              AND (s.connection_id IS NULL OR s.connection_id = c.id)
             """,
             {"session": session_id, "uninstalled": ConnectionState.UNINSTALLED},
             int,
         )
         match paid:
             case Paying():
-                assert state in (StorefrontState.LIVE, StorefrontState.PAUSED), state
+                open_now = (StorefrontState.LIVE, StorefrontState.PAUSED)
+                assert in_shop or state in open_now, state
                 assert with_our_app > 0, "paid at a merchant without a shop"
                 held_back = await _took_what_is_held_back(conn, session_id)
                 assert not held_back, "sold what its merchant does not have"
@@ -587,6 +727,9 @@ async def pay_for(
             case NotPayable(reason="storefront_closed"):
                 assert state in (StorefrontState.CLOSED, StorefrontState.PREVIEW), state
                 return "no payment: the storefront closed"
+            case NotPayable(reason="shop_left"):
+                assert in_shop and with_our_app == 0, session_id
+                return "no payment: its shop left"
             case NotPayable(reason="sold_out"):
                 if alone:
                     assert too_few, "refused for nothing"

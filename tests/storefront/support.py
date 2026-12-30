@@ -56,6 +56,7 @@ from tests.shops.support import (
 
 
 CODE = HsCode("620449")
+SG = CountryCode("SG")
 
 
 def run_shops(
@@ -147,7 +148,7 @@ async def check_out_on(
     """In the caller's transaction."""
     cart = await lock_cart(conn, cart_id, shops.clock[0])
     assert cart is not None
-    return await start_checkout(conn, cart, CART_URL, shops.clock[0], shops.rng)
+    return await start_checkout(conn, cart, SG, CART_URL, shops.clock[0], shops.rng)
 
 
 async def check_out(shops: Shops, cart_id: CartId) -> CheckoutSession | NoCheckout:
@@ -180,9 +181,14 @@ async def buy(
     cart_id = await cart_with(shops, merchant_id, wanted or {MerchantSku("LIN-S"): 1})
     started = await check_out(shops, cart_id)
     assert isinstance(started, CheckoutSession), started
-    await quote(shops, started.id)
+    return await pay_in_full(shops, started.id)
+
+
+async def pay_in_full(shops: Shops, session_id: CheckoutSessionId) -> OrderId:
+    """The buyer gives its address and pays, and the facts of its order are handled."""
+    await quote(shops, session_id)
     async with await connect(shops.url) as conn:
-        ended = await pay_for(conn, started.id, shops.clock[0], shops.rng)
+        ended = await pay_for(conn, session_id, shops.clock[0], shops.rng)
         assert ended == "a checkout can be paid"
     await work(shops)
     async with await connect(shops.url) as conn:
@@ -203,10 +209,15 @@ async def buy(
         made = await one_row(
             conn,
             "SELECT id FROM order_ WHERE session_id = %(session)s",
-            {"session": started.id},
+            {"session": session_id},
             _OrderIdRow,
         )
     return made.id
+
+
+async def count_sessions(shops: Shops) -> int:
+    async with await connect(shops.url) as conn:
+        return await one_value(conn, "SELECT count(*) FROM checkout_session", {}, int)
 
 
 async def count(conn: Connection, table: str) -> int:

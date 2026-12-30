@@ -190,6 +190,7 @@ from tests.flow.storefront_actions import (
     MOVES,
     STOREFRONT_MILESTONES,
     Move,
+    a_way,
     answer_payments,
     cart_of_one,
     check_out,
@@ -990,11 +991,14 @@ class CatalogFlow(RuleBasedStateMachine):
         self.run(step())
 
     @precondition(lambda self: self.open_cart is not None)
-    @rule()
-    def a_buyer_checks_out(self) -> None:
+    @rule(picks=run_rngs())
+    def a_buyer_checks_out(self, picks: random.Random) -> None:
         cart_id = self.open_cart
         assert cart_id is not None
-        self.met.add(self.run(check_out(self.worker, cart_id, self.clock[0], self.rng)))
+        way = a_way(picks)
+        self.met.add(
+            self.run(check_out(self.worker, cart_id, self.clock[0], self.rng, way=way))
+        )
 
     @rule(picks=run_rngs())
     def a_buyer_pays(self, picks: random.Random) -> None:
@@ -1057,7 +1061,9 @@ class CatalogFlow(RuleBasedStateMachine):
                             self.rng,
                         )
                         self.met.add(
-                            await check_out(self.worker, cart_id, now, self.rng)
+                            await check_out(
+                                self.worker, cart_id, now, self.rng, way=a_way(picks)
+                            )
                         )
                         after = await quoted_sessions(self.worker)
                         sessions.extend(each for each in after if each not in before)
@@ -1140,7 +1146,9 @@ class CatalogFlow(RuleBasedStateMachine):
                 await self._happens(shop, then, picks)
             if cart_id is not None:
                 self.met.add(
-                    await check_out(self.worker, cart_id, self.clock[0], self.rng)
+                    await check_out(
+                        self.worker, cart_id, self.clock[0], self.rng, way=a_way(picks)
+                    )
                 )
             if not before_checkout:
                 await self._happens(shop, then, picks)
@@ -1582,7 +1590,8 @@ class CatalogFlow(RuleBasedStateMachine):
             cart_id = await cart_of_one(
                 self.worker, connection.merchant_id, variant_id, now, self.rng
             )
-            self.met.add(await check_out(self.worker, cart_id, now, self.rng))
+            way = a_way(self.picks)
+            self.met.add(await check_out(self.worker, cart_id, now, self.rng, way=way))
             for session_id in await quoted_sessions(self.worker):
                 if session_id not in before:
                     return session_id
@@ -1717,7 +1726,8 @@ class CatalogFlow(RuleBasedStateMachine):
         now = self.clock[0]
         cart_id = await cart_of_one(self.worker, merchant_id, wanted[0], now, self.rng)
         await put_in_the_cart(self.worker, cart_id, wanted[-1], 1, now)
-        started = await check_out(self.worker, cart_id, now, self.rng)
+        way = a_way(self.picks)
+        started = await check_out(self.worker, cart_id, now, self.rng, way=way)
         if started == "no checkout: a line cannot be sold":
             self.met.add("two of a pool were too many")
 

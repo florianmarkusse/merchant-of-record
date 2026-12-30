@@ -584,7 +584,10 @@ async def end_access(
             refresh_token = NULL, sealed_with = NULL,
             write_key = CASE WHEN %(gone)s THEN NULL ELSE write_key END,
             write_key_sealed_with =
-                CASE WHEN %(gone)s THEN NULL ELSE write_key_sealed_with END
+                CASE WHEN %(gone)s THEN NULL ELSE write_key_sealed_with END,
+            extension_key = CASE WHEN %(gone)s THEN NULL ELSE extension_key END,
+            extension_key_sealed_with =
+                CASE WHEN %(gone)s THEN NULL ELSE extension_key_sealed_with END
         WHERE id = %(connection)s
         """,
         {

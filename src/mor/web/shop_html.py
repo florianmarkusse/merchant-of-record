@@ -105,6 +105,7 @@ class Said(StrEnum):
     COPY_ASKED = "copy_asked"
     COPY_NOT_OPEN = "copy_not_open"
     KEEPING_SAVED = "keeping_saved"
+    SELLING_STOPPED = "selling_stopped"
     ADDRESS_ASKED = "address_asked"
     ADDRESS_LOOKED = "address_looked"
     ADDRESS_REMOVED = "address_removed"
@@ -195,6 +196,8 @@ def said_text(said: Said) -> str:
             return "Nothing changed: that is settled already."
         case Said.KEEPING_SAVED:
             return "Saved: it holds for each order from now."
+        case Said.SELLING_STOPPED:
+            return "Stopped: nobody can start an order with us in your shop."
         case Said.ADDRESS_ASKED:
             return "Saved. Add the record below at your domain: we look for it."
         case Said.ADDRESS_LOOKED:
@@ -282,6 +285,8 @@ def _menu(view: View, current: str) -> list[MenuLink]:
         pages.append(("quantities", "How many we sell"))
         if len(keepings_of(view.visitor.shop.app)) > 1:
             pages.append(("keeping", "Orders in your shop"))
+        if registry.has_extension(view.visitor.shop.app.platform):
+            pages.append(("selling", "Sell in your shop"))
     if view.has_storefront:
         pages.append(("storefront", "Storefront"))
         pages.append(("share", "Share your store"))

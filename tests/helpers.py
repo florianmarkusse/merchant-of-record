@@ -194,6 +194,7 @@ class RefusingTransport(httpx2.AsyncBaseTransport):
         self.answered = answered
         self.refuse_next = 0
         self.crash_next: CrashPoint | None = None
+        self.lose_next_answer = False
         self.hold_next_refund = False
         self.held: list[HeldCall] = []
         # How often each idempotency key reached a vendor, whatever it answered.
@@ -221,6 +222,9 @@ class RefusingTransport(httpx2.AsyncBaseTransport):
         if key is not None:
             self.arrived[key] += 1
         response = await self.inner.handle_async_request(request)
+        if self.lose_next_answer:
+            self.lose_next_answer = False
+            raise httpx2.ReadTimeout("the answer was lost", request=request)
         if self.answered is not None:
             await self.answered()
         if self.crash_next == "after_answer":
@@ -276,6 +280,8 @@ class Wired:
     http: httpx2.AsyncClient
     network: RefusingTransport
     mailbox: list[OutgoingEmail]  # what our app sent, oldest first
+    # How the fakes reach us: webhooks, and our extension in a fake shop.
+    from_fakes: RefusingTransport
     control: httpx2.AsyncClient  # test control: bypasses the refusing network
 
 
@@ -298,7 +304,8 @@ def wire(
     async def our_app(scope: Scope, receive: Receive, send: Send) -> None:
         await built[0](scope, receive, send)
 
-    outgoing = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=our_app))
+    from_fakes = RefusingTransport(httpx2.ASGITransport(app=our_app))
+    outgoing = httpx2.AsyncClient(transport=from_fakes)
     fakes = mor.dev_vendors.app.make_app(
         database_url, open_at_fakes, outgoing, clock, time_out_at_once
     )
@@ -318,6 +325,7 @@ def wire(
         app=app,
         http=http,
         network=network,
+        from_fakes=from_fakes,
         mailbox=mailbox,
         control=httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app)),
     )

@@ -405,6 +405,14 @@ def _over(session: CheckoutSession, now: datetime) -> bool:
     return session.state not in LIVE_STATES or now >= session.expires_at
 
 
+def shown_as_over(session: CheckoutSession, now: datetime) -> bool:
+    """For a page, even before the expiry step has run: the step decides the state under
+    its lock, a page only reads the time. A session being paid or paid is never over."""
+    if session.state in (SessionState.EXPIRED, SessionState.CANCELED):
+        return True
+    return session.state in LIVE_STATES and now >= session.expires_at
+
+
 async def submit_address(
     conn: Connection,
     session_id: CheckoutSessionId,

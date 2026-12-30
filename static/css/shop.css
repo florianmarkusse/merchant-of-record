@@ -68,7 +68,7 @@ body {
 }
 
 a { color: var(--accent); }
-h1, h2, li { overflow-wrap: anywhere; } /* a shop names its products */
+h1, h2, li, code { overflow-wrap: anywhere; } /* a shop names its products; a key is long */
 h1 { font-size: var(--text-3xl); }
 h1:focus { outline: none; } /* its script leads there; it does nothing itself */
 h2 { font-size: var(--text-xl); }

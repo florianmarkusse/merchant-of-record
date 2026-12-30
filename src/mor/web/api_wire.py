@@ -429,6 +429,8 @@ def session_draft(
         cancel_url=request.cancel_url,
         after_payment=AfterPayment(request.after_payment),
         storefront_id=None,
+        connection_id=None,
+        country=None,
     )
 
 

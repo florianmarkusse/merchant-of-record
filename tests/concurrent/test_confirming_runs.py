@@ -112,6 +112,7 @@ from tests.flow.copy_checks import (
 from tests.flow.forgetting_checks import enter
 from tests.flow.refund_checks import check_refunds_stay_within_the_capture
 from tests.flow.storefront_actions import (
+    a_way,
     cart_of_one,
     check_out,
     move_storefront,
@@ -400,7 +401,7 @@ async def _checked_out(
     now, ids = state.run.clock[0], stream(state.run)
     before = set(await quoted_sessions(conn))
     cart_id = await cart_of_one(conn, merchant_id, variant_id, now, ids)
-    await check_out(conn, cart_id, now, ids, alone=False)
+    await check_out(conn, cart_id, now, ids, way=a_way(state.rng), alone=False)
     for session_id in await quoted_sessions(conn):
         if session_id not in before:
             return session_id

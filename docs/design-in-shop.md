@@ -2,7 +2,8 @@
 
 Status: revised with the owner's answers of 30-Dec-2026. Built: order copies on the fake
 shop, when their label is booked, and their pages (§4, `mor.order_copies`); the merchant's
-own address (§3, `mor.hosts`). It adds to
+own address (§3, `mor.hosts`); the extension's protocol, on the fake shop (§2,
+`mor.extension`). It adds to
 `design-storefront.md` (S). The step that builds a part rewrites what it overturns there:
 §1 and §8 (nothing is changed in the shop), §7 (every order from the shop's stock waits)
 and §12 (read-only).
@@ -28,7 +29,8 @@ engine asks which platform it is on: it reads what the platform can do.
 | When the label is booked | `once_confirmed`, `once_taken` | order confirmation (S §7) | none |
 
 They are independent: a merchant may use the hosted storefront at its own address and
-have its orders copied, or sell inside its shop and have the hosted one too.
+have its orders copied, or sell inside its shop and have the hosted one too. Pausing the
+hosted one, or never opening it, changes nothing in the shop.
 
 | | hosted | in the shop | order copies |
 |---|---|---|---|
@@ -45,7 +47,8 @@ its terms forbid.
 ## 2. One way into a checkout
 
 The storefront's cart, the API and the extension end in the same function that makes a
-session. The extension is a client of ours, with one protocol for every platform:
+session (`create_session`), and the storefront and the extension, which sell from our
+catalog, share the one before it too (`mor.storefront.selling.sell`). The extension is a client of ours, with one protocol for every platform:
 
 ```
 buyer's browser        the shop, our extension              ours
@@ -63,6 +66,13 @@ buyer's browser        the shop, our extension              ours
   has our fees in it, and shipping, duties and taxes come on top. Decided with the owner
   on 30-Dec-2026; what showing our prices takes is under "Later" below.
 - **Server to server and signed**, with a key per connection. Nothing secret is in a page.
+  The merchant makes the key on its page "Sell in your shop" (`mor.web.shop_selling`),
+  sees it once and pastes it into the extension, in one piece: which shop it is, a point,
+  and the secret. A shop that has a key sells; there is no second switch. A new key ends
+  the one before at once, and uninstalling our app ends it too.
+- **What starts a checkout**: an approved merchant, a key, and goods we may sell to that
+  country; in prod no shop yet, as no hosted storefront (`selling_blocker`). An open
+  checkout can be paid while the shop has our app, also after its key was taken away.
 - **Home buyers never meet us.** If we do not answer, the shop's own checkout goes on for
   them, and a buyer abroad is told to try again.
 - **Coupons and gift cards of the shop do not carry over** in the first version, and the
@@ -70,6 +80,36 @@ buyer's browser        the shop, our extension              ours
 - **Checkout is a page at the merchant's address, not a frame.** Its cookies are then the
   page's own, a wallet has one name to register, and it works without JavaScript. It
   names us as the seller, as our own host does.
+
+### The protocol
+
+Two requests, at our own host (`mor.web.extension` has their shape). Each names its shop in
+`BorderTabby-Shop` and is signed in `BorderTabby-Signature`: HMAC-SHA256 in lowercase hex,
+with the secret, over the method, the path and the body, a line feed after each of the
+first two. `extensions/protocol/signed_requests.json` has signed examples for the tests of
+an extension in any language. There is no time in a signature: a request heard and sent
+again gives nothing but the checkout it gave before.
+
+| Request | Answer |
+|---|---|
+| `POST /extension/v1/checkouts`: an id, variants with quantities, a country, the cart's address | the checkout and its address, or why not |
+| `GET /extension/v1/checkouts/{id}` | `open`, `paid` or `over` |
+
+An extension has to:
+
+- **give each press of the button an id of its own**, and send the same id and the same
+  body again when no answer came. We keep each id for good (`shop_checkout`) and answer a
+  repeat with the same checkout. The same id with another body is refused. A refusal is not
+  kept, so its id is free;
+- **show our sentence as it is** when we refuse, the cart's and each line's, and leave the
+  buyer at the cart. The sentences say that something is not sold abroad, never what the
+  merchant has yet to do;
+- **say "try again" when we do not answer**, and touch nothing of the shop's own checkout;
+- **ask how the checkout stands** when the buyer is back at the cart, and empty the cart
+  only on `paid`. A buyer who paid stays on our order page, so the shop learns it here.
+
+The country is where the buyer said to live. Checkout begins with it chosen, and the buyer
+may choose another there.
 
 An extension holds no rule of ours: no tax, fee, stock or country logic. If one needs an
 `if` about a price, it belongs in our answer.
@@ -253,7 +293,9 @@ of ours in their admin. They have the same pages behind a sign-in of ours
 - **Extensions live in `extensions/<platform>/`.** WooCommerce's and Magento's are PHP, as
   their platforms load nothing else: a new language here, kept to what §2 and §4 say.
 - **One suite of protocol tests runs against every extension** and against the fake shop's,
-  so all behave alike. The fake offers each value of §1, lost answers and repeats.
+  so all behave alike: `tests/extension/test_protocol.py`, for each in
+  `tests.extension.support.EXTENSIONS`. The fake shop's is the simplest there can be
+  (`mor.dev_vendors.shop`), and the one to copy. The fake offers each value of §1, lost answers and repeats.
 - **The fuzzers draw the six choices**, instead of a machine per variant. New invariants:
   each paid order has one copy at most, and exactly one after draining where copies are
   on; a cancelled order has no open copy; nothing is oversold with copies of either kind;

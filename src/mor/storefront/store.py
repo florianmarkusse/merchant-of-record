@@ -13,6 +13,7 @@ from datetime import datetime
 from postgresql_kit.rows import fetch_one, has_row, one_value
 
 from mor.audit import Actor
+from mor.checkout.records import CheckoutSession
 from mor.db.connect import Connection
 from mor.ids import (
     MerchantId,
@@ -274,10 +275,22 @@ async def shop_left(
         await move(conn, storefront, StorefrontState.CLOSED, actor, now)
 
 
-async def may_be_paid(conn: Connection, storefront_id: StorefrontId) -> bool:
-    """Whether a checkout started there can still be paid. The pay step asks it under
-    the merchant's lock, shared; a page asks it only to show it."""
-    storefront = await storefront_by_id(conn, storefront_id)
+async def may_be_paid(conn: Connection, session: CheckoutSession) -> bool:
+    """Whether what a checkout started in lets it still be paid. The pay step asks it
+    under the merchant's lock, shared, which a shop that leaves takes too (`shop_left`);
+    a page asks it only to show it."""
+    if session.connection_id is not None:
+        return await has_row(
+            conn,
+            """
+            SELECT 1 FROM shop_connection
+            WHERE id = %(connection)s AND state <> 'uninstalled'
+            """,
+            {"connection": session.connection_id},
+        )
+    if session.storefront_id is None:
+        return True  # of the API
+    storefront = await storefront_by_id(conn, session.storefront_id)
     match storefront.state:
         case StorefrontState.LIVE | StorefrontState.PAUSED:
             return True

@@ -214,6 +214,8 @@ async def quoted_session(
                     cancel_url="https://shop.example/cart",
                     after_payment=after_payment,
                     storefront_id=None,
+                    connection_id=None,
+                    country=None,
                 ),
                 ACTOR,
                 now,

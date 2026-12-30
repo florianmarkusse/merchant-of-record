@@ -65,11 +65,25 @@ What the merchant and its shop do, called by the seed, the tests and a person:
                                 webhook tells; not so at first
     POST S/write-key            200 {"write_key"}: a new key that may write orders, in
                                 place of the one before; it goes with an uninstall
+    POST S/extension-key        {"key"}: the merchant puts our key into the extension
+                                that this shop has, below
     POST S/brand                {"logo_url", "color"}: how it looks, which no webhook
                                 tells; neither at first
     POST A/webhooks/release     send the webhooks held or failed, the newest first, so
                                 an older one arrives later
     POST /_fake/shop/faults     {"operation", "fault"}: the next such call fails
+
+The shop's own pages, for its buyers, with our extension in the cart
+(docs/design-in-shop.md §2). It is the simplest one there can be, and does what each has
+to. Forms and pages, as a browser asks for them:
+
+    GET  S/cart                 what the shop has, to fill a cart with
+    POST S/cart                 `variant` and `quantity`, repeated: 303 to the cart
+    GET  S/carts/{cart}         the cart. One that went to our checkout is empty once
+                                that was paid, which the extension asks us
+    POST S/carts/{cart}/abroad  `country`: 303 to our checkout, or the cart again with
+                                our reason. Without an answer of ours the same request
+                                is sent by the next press, with the same id
 
 `push` is how the webhook of a change goes out: once, twice, badly signed, or held
 until released. A webhook has one delivery id for good, and is signed with HMAC-SHA256
@@ -87,23 +101,30 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
+import html_builder
 import httpx2
 import msgspec
 from html_builder import (
     Child,
     a,
     body,
+    button,
     document,
     h1,
     head,
+    hidden,
     html,
     iframe,
+    input_,
+    label,
+    li,
     meta,
     p,
     script,
     title,
+    ul,
 )
 from joserfc import jwt
 from joserfc.errors import JoseError
@@ -114,7 +135,7 @@ from psycopg.rows import class_row
 from starlette.applications import Starlette
 from starlette.datastructures import FormData
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, Response
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from mor.dev_vendors.answers import json_answer
@@ -1240,6 +1261,383 @@ async def handle_set_brand(
 # --- the platform's API --------------------------------------------------------------
 
 
+# --- our extension in the shop's cart ------------------------------------------------
+
+
+class ExtensionKeyBody(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    key: str
+
+
+class CartLine(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    variant: str
+    quantity: int
+
+
+class CheckoutAsk(
+    msgspec.Struct, frozen=True, forbid_unknown_fields=True, kw_only=True
+):
+    """What the extension sends us."""
+
+    request: str
+    lines: list[CartLine]
+    country: str
+    cart_url: str
+
+
+class CheckoutAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    checkout: str
+    address: str
+
+
+class StandingAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    state: str
+
+
+class LineRefusal(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    variant: str
+    error: str
+    message: str
+
+
+class RefusalAnswer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    error: str
+    message: str
+    lines: tuple[LineRefusal, ...] = ()
+
+
+NO_ANSWER = "We cannot reach the checkout for buyers abroad. Please try again."
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Cart:
+    token: str
+    lines: str
+    request: str | None
+    asked: str | None
+    checkout: str | None
+
+
+@dataclass(frozen=True)
+class _Extension:
+    """`key` is None until the merchant put one in."""
+
+    key: str | None
+    app_url: str | None
+
+
+async def handle_extension_key(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    try:
+        asked = msgspec.json.decode(await request.body(), type=ExtensionKeyBody)
+    except msgspec.DecodeError:
+        return _error(400, "invalid_body")
+    async with await open_connection(database_url) as conn, transaction(conn):
+        if await _lock_shop(conn, at) is None:
+            return _error(404, "unknown_shop")
+        await conn.execute(
+            """
+            UPDATE shop_fake_shop SET extension_key = %(key)s
+            WHERE flavour = %(flavour)s AND app = %(app)s AND shop = %(shop)s
+            """,
+            {"key": asked.key, "flavour": at.flavour, "app": at.app, "shop": at.shop},
+        )
+    return Response(status_code=204)
+
+
+async def _extension(conn: FakeConnection, at: _At) -> _Extension:
+    async with conn.cursor(row_factory=class_row(_Extension)) as cur:
+        await cur.execute(
+            """
+            SELECT s.extension_key AS key, a.app_url
+            FROM shop_fake_shop s
+            JOIN shop_fake_app a ON a.flavour = s.flavour AND a.app = s.app
+            WHERE s.flavour = %(flavour)s AND s.app = %(app)s AND s.shop = %(shop)s
+            """,
+            {"flavour": at.flavour, "app": at.app, "shop": at.shop},
+        )
+        found = await cur.fetchone()
+    return _Extension(None, None) if found is None else found
+
+
+async def _lock_cart(conn: FakeConnection, at: _At, token: str) -> _Cart | None:
+    async with conn.cursor(row_factory=class_row(_Cart)) as cur:
+        await cur.execute(
+            """
+            SELECT id AS token, lines, request, asked, checkout FROM shop_fake_cart
+            WHERE id = %(id)s AND flavour = %(flavour)s AND app = %(app)s
+              AND shop = %(shop)s
+            FOR UPDATE
+            """,
+            {"id": token, "flavour": at.flavour, "app": at.app, "shop": at.shop},
+        )
+        return await cur.fetchone()
+
+
+async def _ask_us(
+    extension: _Extension,
+    method: str,
+    path: str,
+    sent: bytes,
+    outgoing: httpx2.AsyncClient,
+) -> httpx2.Response | None:
+    """Signed with the part of the key after its point; the part before says which shop
+    this is. None: there is no key, or no answer came."""
+    if extension.key is None or extension.app_url is None:
+        return None
+    shop, _, secret = extension.key.partition(".")
+    signed = f"{method}\n{path}\n".encode() + sent
+    ours = urlsplit(extension.app_url)
+    try:
+        return await outgoing.request(
+            method,
+            f"{ours.scheme}://{ours.netloc}{path}",
+            content=sent,
+            headers={
+                "BorderTabby-Shop": shop,
+                "BorderTabby-Signature": hmac.new(
+                    secret.encode(), signed, hashlib.sha256
+                ).hexdigest(),
+                "Content-Type": "application/json",
+            },
+        )
+    except httpx2.TransportError:
+        return None
+
+
+def _cart_page(
+    cart_path: str,
+    lines: list[CartLine],
+    status: int,
+    said: str,
+    refused: RefusalAnswer | None,
+) -> Response:
+    why: dict[str, str] = {}
+    if refused is not None:
+        said = refused.message
+        for line in refused.lines:
+            why[line.variant] = line.message
+    shown: list[Child] = []
+    for line in lines:
+        reason = why.get(line.variant)
+        shown.append(
+            li({}, f"{line.quantity} × {line.variant}", f": {reason}" if reason else "")
+        )
+    buying: Child = None
+    if lines:
+        buying = html_builder.form(
+            {"method": "post", "action": f"{cart_path}/abroad"},
+            p(
+                {},
+                "Buying from abroad? You pay at another checkout. The price there has"
+                " its fees in it, and shipping, duties and taxes come on top. Coupons"
+                " and gift cards of this shop do not count there.",
+            ),
+            label(
+                {},
+                "Your country, in two letters ",
+                input_({"type": "text", "name": "country", "maxlength": 2}),
+            ),
+            button({"type": "submit"}, "Buy from abroad"),
+        )
+    return _admin_page(
+        status,
+        "Cart",
+        h1({}, "Your cart"),
+        p({"role": "alert"}, said),
+        ul({}, shown) if lines else p({}, "It is empty."),
+        buying,
+        p({}, a({"href": f"{cart_path}/../../cart"}, "Fill another cart")),
+    )
+
+
+async def handle_shelves(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    async with await open_connection(database_url) as conn, transaction(conn):
+        products = await _products(conn, at)
+    fields: list[Child] = []
+    for product in products:
+        for variant in product.variants:
+            fields.append(
+                p(
+                    {},
+                    label(
+                        {},
+                        f"{product.title}, {variant.variant} ",
+                        input_(
+                            {
+                                "type": "number",
+                                "name": "quantity",
+                                "min": "0",
+                                "value": "0",
+                            }
+                        ),
+                    ),
+                    hidden("variant", variant.variant),
+                )
+            )
+    return _admin_page(
+        200,
+        "Shop",
+        h1({}, "The shop"),
+        html_builder.form(
+            {"method": "post", "action": "cart"},
+            fields,
+            button({"type": "submit"}, "To the cart"),
+        ),
+    )
+
+
+async def handle_fill_cart(
+    request: Request, database_url: str, open_connection: Connect
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    async with request.form() as sent:
+        variants = [str(each) for each in sent.getlist("variant")]
+        quantities = [str(each) for each in sent.getlist("quantity")]
+    if len(variants) != len(quantities):
+        return _error(400, "invalid_form")
+    lines: list[CartLine] = []
+    for variant, quantity in zip(variants, quantities, strict=True):
+        if not (quantity.isascii() and quantity.isdigit()):
+            return _error(400, "invalid_form")
+        if int(quantity) > 0:
+            lines.append(CartLine(variant, int(quantity)))
+    async with await open_connection(database_url) as conn, transaction(conn):
+        if await _lock_shop(conn, at) is None:
+            return _error(404, "unknown_shop")
+        token = await _new_token(conn, "cart")
+        await conn.execute(
+            """
+            INSERT INTO shop_fake_cart (id, flavour, app, shop, lines)
+            VALUES (%(id)s, %(flavour)s, %(app)s, %(shop)s, %(lines)s)
+            """,
+            {
+                "id": token,
+                "flavour": at.flavour,
+                "app": at.app,
+                "shop": at.shop,
+                "lines": msgspec.json.encode(lines).decode(),
+            },
+        )
+    return RedirectResponse(f"carts/{token}", status_code=303)
+
+
+async def handle_cart(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    cart_path = request.url.path
+    said = ""
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            cart = await _lock_cart(conn, at, request.path_params["cart"])
+            extension = await _extension(conn, at)
+        if cart is None:
+            return _error(404, "unknown_cart")
+        lines = msgspec.json.decode(cart.lines, type=list[CartLine])
+        if cart.checkout is not None:
+            path = f"/extension/v1/checkouts/{cart.checkout}"
+            answer = await _ask_us(extension, "GET", path, b"", outgoing)
+            # Whatever else it says, or if none came, the cart stays as it is.
+            if answer is not None and answer.status_code == 200:
+                standing = msgspec.json.decode(answer.content, type=StandingAnswer)
+                if standing.state == "paid":
+                    lines, said = [], "Thank you: your order is paid."
+                if standing.state != "open":
+                    async with transaction(conn):
+                        await conn.execute(
+                            """
+                            UPDATE shop_fake_cart SET lines = %(lines)s, checkout = NULL
+                            WHERE id = %(id)s AND checkout = %(checkout)s
+                            """,
+                            {
+                                "lines": msgspec.json.encode(lines).decode(),
+                                "id": cart.token,
+                                "checkout": cart.checkout,
+                            },
+                        )
+    return _cart_page(cart_path, lines, 200, said, None)
+
+
+async def handle_buy_abroad(
+    request: Request,
+    database_url: str,
+    open_connection: Connect,
+    outgoing: httpx2.AsyncClient,
+) -> Response:
+    at = _at(request)
+    if at is None:
+        return _error(404, "unknown_flavour")
+    async with request.form() as sent:
+        country = _field(sent, "country").strip().upper()
+    cart_path = request.url.path.removesuffix("/abroad")
+    async with await open_connection(database_url) as conn:
+        async with transaction(conn):
+            cart = await _lock_cart(conn, at, request.path_params["cart"])
+            if cart is None:
+                return _error(404, "unknown_cart")
+            extension = await _extension(conn, at)
+            lines = msgspec.json.decode(cart.lines, type=list[CartLine])
+            asks = CheckoutAsk(
+                request=cart.request or "",
+                lines=lines,
+                country=country,
+                cart_url=str(request.url).removesuffix("/abroad"),
+            )
+            asked = msgspec.json.encode(asks).decode()
+            if asked != cart.asked:  # another request than the one without an answer
+                asks = msgspec.structs.replace(
+                    asks, request=await _new_token(conn, "request")
+                )
+                asked = msgspec.json.encode(asks).decode()
+                await conn.execute(
+                    """
+                    UPDATE shop_fake_cart SET request = %(request)s, asked = %(asked)s
+                    WHERE id = %(id)s
+                    """,
+                    {"request": asks.request, "asked": asked, "id": cart.token},
+                )
+        path = "/extension/v1/checkouts"
+        answer = await _ask_us(extension, "POST", path, asked.encode(), outgoing)
+        if answer is None or answer.status_code >= 500:
+            return _cart_page(cart_path, lines, 503, NO_ANSWER, None)
+        made: CheckoutAnswer | None = None
+        if answer.status_code == 200:
+            made = msgspec.json.decode(answer.content, type=CheckoutAnswer)
+        async with transaction(conn):
+            await conn.execute(
+                """
+                UPDATE shop_fake_cart
+                SET asked = NULL, checkout = coalesce(%(checkout)s, checkout)
+                WHERE id = %(id)s AND asked = %(asked)s
+                """,
+                {
+                    "checkout": None if made is None else made.checkout,
+                    "id": cart.token,
+                    "asked": asked,
+                },
+            )
+    if made is not None:
+        return RedirectResponse(made.address, status_code=303)
+    refused = msgspec.json.decode(answer.content, type=RefusalAnswer)
+    return _cart_page(cart_path, lines, 409, "", refused)
+
+
 @dataclass(frozen=True)
 class _Refused:
     reason: str
@@ -2098,6 +2496,21 @@ def make_app(
     async def write_key(request: Request) -> Response:
         return await handle_write_key(request, database_url, open_connection)
 
+    async def extension_key(request: Request) -> Response:
+        return await handle_extension_key(request, database_url, open_connection)
+
+    async def shelves(request: Request) -> Response:
+        return await handle_shelves(request, database_url, open_connection)
+
+    async def fill_cart(request: Request) -> Response:
+        return await handle_fill_cart(request, database_url, open_connection)
+
+    async def cart(request: Request) -> Response:
+        return await handle_cart(request, database_url, open_connection, outgoing)
+
+    async def buy_abroad(request: Request) -> Response:
+        return await handle_buy_abroad(request, database_url, open_connection, outgoing)
+
     async def create_order(request: Request) -> Response:
         return await handle_create_order(
             request, database_url, open_connection, outgoing, hang
@@ -2153,6 +2566,11 @@ def make_app(
             Route(f"{at}/brand", set_brand, methods=["POST"]),
             Route(f"{at}/brand", brand, methods=["GET"]),
             Route(f"{at}/write-key", write_key, methods=["POST"]),
+            Route(f"{at}/extension-key", extension_key, methods=["POST"]),
+            Route(f"{at}/cart", shelves, methods=["GET"]),
+            Route(f"{at}/cart", fill_cart, methods=["POST"]),
+            Route(f"{at}/carts/{{cart}}", cart, methods=["GET"]),
+            Route(f"{at}/carts/{{cart}}/abroad", buy_abroad, methods=["POST"]),
             Route(f"{at}/orders", create_order, methods=["POST"]),
             Route(f"{at}/orders", find_orders, methods=["GET"]),
             Route(f"{at}/orders/{{order}}/cancel", cancel_order, methods=["POST"]),

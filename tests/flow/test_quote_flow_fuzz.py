@@ -520,6 +520,8 @@ class QuoteFlow(RuleBasedStateMachine):
                         cancel_url="https://shop.example/cart",
                         after_payment=AfterPayment.OUR_PAGE,
                         storefront_id=None,
+                        connection_id=None,
+                        country=None,
                     ),
                     ACTOR,
                     T0,

@@ -77,6 +77,7 @@ from mor.storefront.selling import (
     EmptyCart,
     LinesRefused,
     NotSelling,
+    NotSoldThere,
     TooHeavy,
     start_checkout,
 )
@@ -554,7 +555,12 @@ async def post_checkout(
                 EmptyCart()
                 if locked is None
                 else await start_checkout(
-                    conn, locked, f"{stand.visit.origin}{path}/cart", now, rng
+                    conn,
+                    locked,
+                    stand.place.country.iso2,
+                    f"{stand.visit.origin}{path}/cart",
+                    now,
+                    rng,
                 )
             )
         match started:
@@ -563,6 +569,8 @@ async def post_checkout(
                 return RedirectResponse(checkout, status_code=303)
             case EmptyCart() | LinesRefused() | TooHeavy():
                 words = "Your cart has changed. Look at it again, please."
+            case NotSoldThere():
+                words = "Some of this cannot be sent to that country."
             case NotSelling():
                 words = "This shop takes no new orders right now."
         # What the refusal was decided on is newer than what was read above.

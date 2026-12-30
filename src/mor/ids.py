@@ -197,6 +197,7 @@ ShopProductId = NewType("ShopProductId", str)  # a product, as the platform name
 ShopVariantId = NewType("ShopVariantId", str)
 ShopItemId = NewType("ShopItemId", str)  # what its variants' stock is counted of
 ShopOrderId = NewType("ShopOrderId", str)  # an order there, copied from ours
+ExtensionRequestId = NewType("ExtensionRequestId", str)  # one press at a shop's cart
 HostName = NewType("HostName", str)  # a merchant's own address, without a port
 DnsLabel = NewType("DnsLabel", str)  # what its record points to, below our domain
 BrandColor = NewType("BrandColor", str)  # a shop's own, `#1d5fd1`, in lower case
