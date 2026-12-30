@@ -10,6 +10,7 @@ import conventions_core.tasks
 import httpx2
 import postgresql_kit.connection
 import psycopg
+from email_kit.dev import OutgoingEmail
 from fuzz_check import replay
 from messaging_kit.outcome import Failed
 from postgresql_kit.connection import Connect, transaction
@@ -28,6 +29,7 @@ import mor.web.main
 import tests.cluster
 from mor.config import DEV_SECRET_KEYS, Environment, Settings
 from mor.db.connect import Connection, connect
+from mor.emails import into_mailbox
 from mor.messaging.delivery import (
     Candidate,
 )
@@ -273,6 +275,7 @@ class Wired:
     app: ASGIApp
     http: httpx2.AsyncClient
     network: RefusingTransport
+    mailbox: list[OutgoingEmail]  # what our app sent, oldest first
     control: httpx2.AsyncClient  # test control: bypasses the refusing network
 
 
@@ -290,6 +293,7 @@ def wire(
     # Our app mounts the fakes and the fakes post webhooks to our app: the
     # fakes' client forwards to an app that exists only a line later.
     built: list[ASGIApp] = []
+    mailbox: list[OutgoingEmail] = []
 
     async def our_app(scope: Scope, receive: Receive, send: Send) -> None:
         await built[0](scope, receive, send)
@@ -307,12 +311,14 @@ def wire(
         make_rng,
         open_connection,
         http,
+        into_mailbox(mailbox),
     )
     built.append(app)
     return Wired(
         app=app,
         http=http,
         network=network,
+        mailbox=mailbox,
         control=httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app)),
     )
 

@@ -69,6 +69,8 @@ AHEAD = frozenset(
         "public.return_request.closes_at",
         "public.shipment.return_window_ends_at",
         "public.shop_connection.access_ends_at",
+        "public.sign_in_code.expires_at",
+        "public.sign_in_session.expires_at",
     }
 )
 

@@ -52,6 +52,10 @@ MerchantReturnChoiceId = NewType("MerchantReturnChoiceId", uuid.UUID)
 MerchantBoxSetId = NewType("MerchantBoxSetId", uuid.UUID)
 SkuClassificationId = NewType("SkuClassificationId", uuid.UUID)
 
+# People who sign in to us
+PersonId = NewType("PersonId", uuid.UUID)
+SignInCodeId = NewType("SignInCodeId", uuid.UUID)
+
 # The catalog
 ProductId = NewType("ProductId", uuid.UUID)
 VariantId = NewType("VariantId", uuid.UUID)

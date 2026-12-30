@@ -6,6 +6,7 @@ requires-python = ">=3.14"
 dependencies = [
     "conventions-core",
     "cryptography>=51.0.1",
+    "email-kit",
     "html-builder",
     "httpx2>=2.18.2",
     "joserfc>=1.8.0",
@@ -103,6 +104,7 @@ no-binary-package = ["mypy"]
 # An absolute path: uv expands no `~`, and the soak's worktree lies elsewhere.
 row-order = { path = "/home/florian/Desktop/conventions", editable = true }
 conventions-core = { path = "/home/florian/Desktop/conventions/conventions-core", editable = true }
+email-kit = { path = "/home/florian/Desktop/conventions/email-kit", editable = true }
 html-builder = { path = "/home/florian/Desktop/conventions/html-builder", editable = true }
 module-state = { path = "/home/florian/Desktop/conventions/module-state", editable = true }
 schema-check = { path = "/home/florian/Desktop/conventions/schema-check", editable = true }

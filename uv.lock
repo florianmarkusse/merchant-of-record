@@ -8,6 +8,15 @@ resolution-markers = [
 ]
 
 [[package]]
+name = "aiosmtplib"
+version = "5.1.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/36/6f/a488cf6de3f83b3bfa9581e66b3d7a53b4ef9e6931bb43be5348fd963ddb/aiosmtplib-5.1.5.tar.gz", hash = "sha256:56e9c6d225d5e7c90f0e0627893c9088e32c5fdcdbbd97b9bfd2c9a6b10de123", size = 86525, upload-time = "2026-12-24T20:22:12.141Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/64/81/f2cd74da0c931fba448f15c5a499ca69267c8b4eaf0ebfb5f0cf4c10450c/aiosmtplib-5.1.5-py3-none-any.whl", hash = "sha256:56af72a7388baa466908aa605862d8b3463a693f972e95307b03122bc5e3226d", size = 33102, upload-time = "2026-12-24T20:22:10.479Z" },
+]
+
+[[package]]
 name = "anyio"
 version = "4.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -313,6 +322,23 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/06/00/2456b6b664c7a770989cbe3c352aac4eb962c938486f03a2e1255ae963c6/cssselect2-0.10.1.tar.gz", hash = "sha256:83b0d820ef589dabaf693289b647c2f5b410f76d285f56deba911ffa75a7b9d1", size = 35653, upload-time = "2026-08-31T21:57:42.59Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/bd/59/6b1daa3b94de8970e2a2787ba73616c2d0675d2f948ef4cad8bef7f21bc6/cssselect2-0.10.1-py3-none-any.whl", hash = "sha256:25cc4494d55985d6a6da359be48da6ce98c28dcbafa2314c383ace3fc32ec868", size = 15489, upload-time = "2026-08-31T21:57:41.162Z" },
+]
+
+[[package]]
+name = "email-kit"
+version = "0.1.0"
+source = { editable = "/home/florian/Desktop/conventions/email-kit" }
+dependencies = [
+    { name = "aiosmtplib" },
+    { name = "conventions-core" },
+    { name = "html-builder" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiosmtplib", specifier = ">=5.1.3" },
+    { name = "conventions-core", editable = "../conventions/conventions-core" },
+    { name = "html-builder", editable = "../conventions/html-builder" },
 ]
 
 [[package]]
@@ -710,6 +736,7 @@ source = { editable = "." }
 dependencies = [
     { name = "conventions-core" },
     { name = "cryptography" },
+    { name = "email-kit" },
     { name = "html-builder" },
     { name = "httpx2" },
     { name = "joserfc" },
@@ -748,6 +775,7 @@ dev = [
 requires-dist = [
     { name = "conventions-core", editable = "/home/florian/Desktop/conventions/conventions-core" },
     { name = "cryptography", specifier = ">=51.0.1" },
+    { name = "email-kit", editable = "/home/florian/Desktop/conventions/email-kit" },
     { name = "html-builder", editable = "/home/florian/Desktop/conventions/html-builder" },
     { name = "httpx2", specifier = ">=2.18.2" },
     { name = "joserfc", specifier = ">=1.8.0" },

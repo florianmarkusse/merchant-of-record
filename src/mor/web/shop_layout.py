@@ -61,7 +61,7 @@ def base_of(app_id: ShopAppId) -> str:
     return f"/shops/{app_id}"
 
 
-def _document(
+def shop_document(
     name: str, extra: list[Child], attrs: Mapping[str, str], *content: Child
 ) -> Html:
     return document(
@@ -100,7 +100,7 @@ def shell(app: ShopApp, frame: AdminFrame) -> Response:
                 words,
             )
         )
-    page = _document(
+    page = shop_document(
         "Opening",
         [
             meta(
@@ -138,7 +138,7 @@ def shop_page(
         if path == current:
             attrs["aria-current"] = "page"
         links.append(a(attrs, label))
-    page = _document(
+    page = shop_document(
         heading,
         [],
         {},
@@ -162,7 +162,7 @@ def shop_page(
 def _refusal(
     status: int, heading: str, words: str, headers: Mapping[str, str] | None = None
 ) -> Response:
-    page = _document(
+    page = shop_document(
         heading,
         [],
         {},

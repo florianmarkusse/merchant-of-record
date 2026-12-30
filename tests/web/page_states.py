@@ -125,6 +125,7 @@ from tests.payments.support import (
     release,
 )
 from tests.payouts.support import fresh_rates
+from tests.people.support import ask, give, home, post, sign_in
 from tests.quote.fixtures import live_market
 from tests.refunds.support import (
     end_at_the_psp,
@@ -928,6 +929,29 @@ async def _cancelled_pages(setup: Setup) -> list[PageState]:
     return pages
 
 
+async def _sign_in_pages(setup: Setup) -> list[PageState]:
+    """How a merchant signs in, and staff saying who may."""
+    wired, route = setup.wired, "/sign-in/{code_id}"
+    merchant_id = setup.shop.merchant_id
+    typed = await post(wired, "/sign-in", {"email": "linh"})
+    page = await ask(wired, "linh@example.com")
+    refused = await post(wired, page, {"code": "1"})
+    await give(wired, merchant_id, "linh@example.com")
+    staff = f"/staff/merchants/{merchant_public_id(merchant_id)}"
+    who = await _open(
+        setup, "/staff/merchants/{merchant_id}", "a person", "End access", staff
+    )
+    token = await sign_in(wired, "linh@example.com")
+    return [
+        await _open(setup, "/sign-in", "empty", "Send me a code"),
+        _state("/sign-in", "refused", "not one email address", typed),
+        await _open(setup, route, "empty", "Code of six digits", page),
+        _state(route, "refused", "That is not the code", refused),
+        who,
+        _state("/merchant", "one", "Test Shop", await home(wired, token)),
+    ]
+
+
 async def _product_pages(setup: Setup) -> list[PageState]:
     """No product, then one with a suggestion that lacks a SKU, before and after it is
     classified, and one that is ready."""
@@ -1605,6 +1629,7 @@ async def page_states(setup: Setup) -> list[PageState]:
             f"/staff/payouts/{merchant_public_id(setup.shop.merchant_id)}",
         ),
     ]
+    pages.extend(await _sign_in_pages(setup))
     pages.extend(await _payout_pages(setup))
     pages.extend(await _product_pages(setup))
     pages.extend(await _synced_shop_pages(setup))

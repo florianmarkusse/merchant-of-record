@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import urlsplit
 
+from email_kit.smtp import SmtpSettings
+
 from mor.sealed import SecretKeys, parse_secret_keys
 
 
@@ -42,6 +44,8 @@ class Settings:
     # Public IPs or CIDRs our outbound vendor calls leave from (Shopify's IP allowlist,
     # docs/design-storefront.md §12).
     egress_ips: tuple[str, ...] = ()
+    # The mail server, in prod alone (docs/design-sign-in.md §4).
+    smtp: SmtpSettings | None = None
 
 
 # In dev only: no secret stored there is a real one.
@@ -102,6 +106,27 @@ def _egress_ips(env: Mapping[str, str]) -> tuple[str, ...]:
     return tuple(parsed)
 
 
+def _smtp(env: Mapping[str, str], environment: Environment) -> SmtpSettings | None:
+    """None outside prod, whatever is set: no email leaves this machine there."""
+    if environment != Environment.PROD:
+        return None
+    given: dict[str, str] = {}
+    for name in ("SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "EMAIL_FROM"):
+        value = env.get(name, "")
+        if value == "":
+            raise ValueError(f"{name} must be set in prod: docs/design-sign-in.md §4")
+        given[name] = value
+    if not (given["SMTP_PORT"].isascii() and given["SMTP_PORT"].isdigit()):
+        raise ValueError(f"SMTP_PORT must be a number, got {given['SMTP_PORT']!r}")
+    return SmtpSettings(
+        host=given["SMTP_HOST"],
+        port=int(given["SMTP_PORT"]),
+        user=given["SMTP_USER"],
+        password=given["SMTP_PASSWORD"],
+        sender=given["EMAIL_FROM"],
+    )
+
+
 def load_settings(env: Mapping[str, str]) -> Settings:
     """Read settings once at startup, from the environment the caller passes
     (`os.environ`). No module reads the environment on import. A bad value is
@@ -134,4 +159,5 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         storefront_origin=_storefront_origin(env, environment, self_url),
         secret_keys=parse_secret_keys(raw_keys),
         egress_ips=_egress_ips(env),
+        smtp=_smtp(env, environment),
     )

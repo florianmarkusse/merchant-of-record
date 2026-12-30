@@ -21,6 +21,7 @@ from mor.carriers.accounts import create_carrier_account
 from mor.carriers.records import CarrierProvider, PriceExpiry
 from mor.config import Environment
 from mor.db.connect import connect
+from mor.emails import into_mailbox
 from mor.ids import (
     ActorId,
     CarrierCode,
@@ -139,6 +140,7 @@ async def _call(
         lambda: rng,
         open_connection,
         NO_HTTP,
+        into_mailbox([]),
     )
     headers: dict[str, str] = {}
     if key is not None:
@@ -838,6 +840,7 @@ async def _staff_classify(
         lambda: rng,
         postgresql_kit.connection.connect,
         NO_HTTP,
+        into_mailbox([]),
     )
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport) as client:

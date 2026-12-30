@@ -22,6 +22,7 @@ from starlette.types import ASGIApp, Lifespan
 import mor.psp.registry
 import mor.shops.registry
 from mor.config import Environment, Settings
+from mor.emails import SendEmail
 from mor.web import (
     api,
     buyer,
@@ -34,6 +35,7 @@ from mor.web import (
     shop_quantities,
     shop_storefront,
     shops,
+    sign_in,
     staff_bank,
     staff_carrier_cases,
     staff_carrier_invoice,
@@ -93,6 +95,7 @@ def make_app(
     make_rng: Callable[[], random.Random],
     open_connection: Connect,
     http: httpx2.AsyncClient,
+    send_email: SendEmail,
     lifespan: Lifespan[Starlette] | None = None,
 ) -> ASGIApp:
     """`clock` gives the current time, aware UTC: `datetime.now(UTC)` when
@@ -100,7 +103,7 @@ def make_app(
     `make_rng` gives a request its random source the same way, and
     `open_connection` how a handler opens its connection: the kit's `connect`,
     or in a parallel fuzzer its scheduler's. `http` is how a handler reaches a
-    vendor (`mor.web.shops` alone does)."""
+    vendor (`mor.web.shops` alone does), and `send_email` how an email leaves."""
     url = settings.database_url
 
     async def psp_webhook(request: Request) -> Response:
@@ -622,6 +625,16 @@ def make_app(
             request, settings, open_connection, clock(), make_rng()
         )
 
+    async def staff_give_access(request: Request) -> Response:
+        return await staff_merchants.post_person(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def staff_end_access(request: Request) -> Response:
+        return await staff_merchants.post_person_end(
+            request, settings, open_connection, clock()
+        )
+
     async def staff_classifications_page(request: Request) -> Response:
         return await staff_classifications.page(request, url, open_connection)
 
@@ -734,6 +747,28 @@ def make_app(
             request, "contact", settings, open_connection, clock()
         )
 
+    async def sign_in_page(request: Request) -> Response:
+        return await sign_in.page(request, settings, open_connection, clock())
+
+    async def sign_in_ask(request: Request) -> Response:
+        return await sign_in.post_email(
+            request, settings, open_connection, send_email, clock(), make_rng()
+        )
+
+    async def sign_in_code_page(request: Request) -> Response:
+        return sign_in.code_page(request)
+
+    async def sign_in_answer(request: Request) -> Response:
+        return await sign_in.post_code(
+            request, settings, open_connection, clock(), make_rng()
+        )
+
+    async def sign_out(request: Request) -> Response:
+        return await sign_in.post_sign_out(request, settings, open_connection)
+
+    async def merchant_home(request: Request) -> Response:
+        return await sign_in.home(request, settings, open_connection, clock())
+
     # A storefront's host has these pages alone, plain and under a preview's link.
     storefront_pages: list[BaseRoute] = [
         _get("/", storefront_pick_country),
@@ -766,6 +801,13 @@ def make_app(
         _post("/webhooks/carrier/{account_id}", carrier_webhook),
         _post("/webhooks/rail/{account_id}", rail_webhook),
         _post("/webhooks/shop/{app_id}", shop_webhook),
+        # A merchant that signs in to us.
+        _get("/sign-in", sign_in_page),
+        _post("/sign-in", sign_in_ask),
+        _get("/sign-in/{code_id}", sign_in_code_page),
+        _post("/sign-in/{code_id}", sign_in_answer),
+        _post("/sign-out", sign_out),
+        _get("/merchant", merchant_home),
         # Our app in a shop's admin: the shell without data, then every other with the
         # platform's session as the bearer.
         _get("/shops/{app_id}", shop_shell),
@@ -879,6 +921,8 @@ def make_app(
                 _get("/staff/merchants", staff_merchants_page),
                 _get("/staff/merchants/{merchant_id}", staff_one_merchant),
                 _post("/staff/merchants/{merchant_id}", staff_settle_merchant),
+                _post("/staff/merchants/{merchant_id}/people", staff_give_access),
+                _post("/staff/merchants/{merchant_id}/people/end", staff_end_access),
                 _get("/staff/classifications", staff_classifications_page),
                 _post("/staff/classifications", staff_classify),
                 _get("/staff/products", staff_products_page),

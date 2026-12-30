@@ -94,6 +94,7 @@ from mor.payouts.records import (
     WithdrawnReason,
 )
 from mor.payouts.transfers import TransferState
+from mor.people.records import MerchantAccessState
 from mor.probe.records import ProbeState
 from mor.provider_accounts import ProviderAccountKind
 from mor.psp.port import (
@@ -216,6 +217,7 @@ DATABASE_ENUMS: tuple[DatabaseEnum, ...] = (
     DatabaseEnum("landed_limit_basis", LimitBasis),
     DatabaseEnum("market_group_kind", GroupKind),
     DatabaseEnum("market_status", MarketStatus),
+    DatabaseEnum("merchant_access_state", MerchantAccessState),
     DatabaseEnum("merchant_kyb_state", KybState),
     DatabaseEnum("message_type", MessageType, retired=ECHO_FACTS),
     DatabaseEnum("not_offered_reason", NotOfferedReason),

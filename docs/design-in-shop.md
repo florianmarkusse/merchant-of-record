@@ -47,9 +47,8 @@ session. The extension is a client of ours, with one protocol for every platform
 
 ```
 buyer's browser        the shop, our extension              ours
-  │  picks Singapore ──▶ │ prices for SG ─────────────────▶ │ from our synced catalog
-  │ ◀── shown prices ─── │ ◀── price, or "not sold there" ─ │
-  │  checks out ───────▶ │ signed: variants, quantities ──▶ │ session, as for a cart
+  │  cart: buy from ───▶ │ signed: variants, quantities, ─▶ │ session, as for a cart,
+  │  abroad, to SG       │ country                          │ or why not
   │ ◀── redirect ─────── │ ◀── the checkout's address ───── │
   │  pays at checkout.merchant.com ────────────────────────▶│
 ```
@@ -57,6 +56,10 @@ buyer's browser        the shop, our extension              ours
 - **It sends variant ids, quantities and a country, never a price.** We price from our own
   catalog with the storefront's functions, so a changed shop page cannot change what is
   paid. What we may not sell is refused with its reason.
+- **The shop's pages keep the shop's own prices**, and the buyer first sees ours at our
+  checkout, before it pays. Beside the button to it the cart says so: the price there
+  has our fees in it, and shipping, duties and taxes come on top. Decided with the owner
+  on 30-Dec-2026; what showing our prices takes is under "Later" below.
 - **Server to server and signed**, with a key per connection. Nothing secret is in a page.
 - **Home buyers never meet us.** If we do not answer, the shop's own checkout goes on for
   them, and a buyer abroad is told to try again.
@@ -68,6 +71,22 @@ buyer's browser        the shop, our extension              ours
 
 An extension holds no rule of ours: no tax, fee, stock or country logic. If one needs an
 `if` about a price, it belongs in our answer.
+
+### Later: our prices on the shop's pages
+
+Postponed by the owner, and nothing above depends on it. A buyer who picked a country
+would see our price, or "not sold there", on product pages, lists, search and the cart.
+
+- **Working it out is there already**: `mor.catalog.prices.goods_price` needs no vendor.
+  The extension would keep a copy of our prices per country and calculate nothing.
+- **Showing it is the work**, as shops cache their pages and themes print prices in many
+  places. WooCommerce: change the price on the server, or fill it in by script where the
+  cache cannot keep a page per country, as
+  [others do](https://wordpress.org/plugins/woocommerce-product-price-based-on-countries/).
+  Magento: a cached page per country, as
+  [ESW has it](https://developer.esw.com/adobe-commerce-magento/integration/calculated-pricing-cache-setup).
+  BigCommerce: not known, probably a script.
+- The country is the buyer's own choice, never guessed, and home buyers see no change.
 
 ## 3. The merchant's own address
 
@@ -145,7 +164,8 @@ follows what we did (refunded, returned), and never the other way round.
 
 So **a merchant must be able to sign in to us**. Today its pages open only inside a shop
 platform's admin, which WooCommerce, Magento and BigCommerce shops do not have from us. They
-get the same pages behind a sign-in of ours, and the extension links there.
+get the same pages behind a sign-in of ours (`design-sign-in.md`), and the extension links
+there.
 
 ## 5. Code and tests
 
@@ -183,13 +203,15 @@ Read on 30-Dec-2026.
   Ask whether sending buyers abroad to our checkout is allowed, also from a private app.
 
 **To check in the step that needs it, on a real install:** what an order does to stock on
-each platform, whether it sends emails, how caches treat a price per country, and whether
-the shop's cart blocks let us replace the checkout button.
+each platform, whether it sends emails, and whether the shop's cart blocks let us put our
+button beside the checkout's.
 
 **Not answered, for a lawyer:** what a page in the merchant's design must say about who
-sells, and the merchant's home tax on its sale to us (S §12).
+sells, whether a buyer abroad may see the shop's price before ours, whether a price there
+must include tax and duties (the EU, and Singapore for a seller registered for GST, by
+`research/product-compliance/`), and the merchant's home tax on its sale to us (S §12).
 
 ## 7. Order of the work
 
 The engine comes first, on the fake shop, then one adapter at a time. The steps are
-13a to 13g of `plan-storefront.md`.
+13a to 13h of `plan-storefront.md`.

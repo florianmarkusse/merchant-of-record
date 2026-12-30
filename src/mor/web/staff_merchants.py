@@ -5,6 +5,8 @@ merchant with the form that approves it under the names and address staff give.
     GET  /staff/merchants/{merchant_id}   one
     POST /staff/merchants/{merchant_id}   its names and address; "decide" says whether
                                           it is approved with them
+    POST …/{merchant_id}/people           {"email"}: may sign in as it
+    POST …/{merchant_id}/people/end       {"person"}: may not any more
 
 The form carries what its page showed, and is refused if that changed since. Suspending
 a merchant is `python -m mor.merchants kyb`. Mounted outside prod only until staff
@@ -17,6 +19,8 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 import msgspec
+from conventions_core.dates import nato_minute
+from email_kit.address import parse_address
 from html_builder import (
     Child,
     Html,
@@ -43,10 +47,20 @@ from starlette.responses import HTMLResponse, Response
 from mor.audit import Actor, ActorKind
 from mor.config import Settings
 from mor.db.connect import Connection, connect
-from mor.ids import ActorId, MerchantId, StorefrontSlug
+from mor.ids import ActorId, MerchantId, PersonId, StorefrontSlug
 from mor.merchants.records import KybState, Merchant
 from mor.merchants.store import find_merchant, merchants
 from mor.orders.review import ConfirmationCounts, confirmation_counts
+from mor.people.access import (
+    AccessEnded,
+    AccessGiven,
+    HasAccess,
+    HasNoAccess,
+    end_access,
+    give_access,
+    people_of,
+)
+from mor.people.records import PersonWithAccess
 from mor.public_ids import merchant_public_id, parse_merchant_id
 from mor.shops.comparing import ComparedShop, compared_shops
 from mor.storefront.addresses import storefront_origin
@@ -62,7 +76,7 @@ from mor.storefront.approving import (
 from mor.storefront.records import Storefront, StorefrontState
 from mor.storefront.slugs import MOST_LETTERS, parse_slug
 from mor.storefront.store import storefront_of
-from mor.web.forms import read_form, same_origin
+from mor.web.forms import posted_form, read_form, same_origin
 from mor.web.staff_layout import back_to, grid, staff_page
 
 
@@ -80,6 +94,14 @@ type Name = Annotated[
     ),
 ]
 type Shown = Annotated[str, Meta(max_length=2000)]
+
+
+class PersonForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    email: Annotated[str, Meta(max_length=300)]
+
+
+class PersonEndForm(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    person: PersonId
 
 
 class MerchantForm(
@@ -101,6 +123,7 @@ class MerchantSeen:
     storefront: Storefront | None
     shops: tuple[ComparedShop, ...]
     counts: ConfirmationCounts
+    people: tuple[PersonWithAccess, ...]
 
 
 def merchant_address(merchant_id: MerchantId) -> str:
@@ -323,6 +346,65 @@ def _confirming(counts: ConfirmationCounts) -> list[Child]:
     return said
 
 
+def _people(seen: MerchantSeen) -> list[Child]:
+    address = f"{merchant_address(seen.seller.id)}/people"
+    listing: Child = p(
+        {"class": "muted"}, "Nobody yet, but whoever opens our app in its shop."
+    )
+    rows: list[Child] = []
+    for person in seen.people:
+        rows.append(
+            tr(
+                {},
+                td({}, person.email),
+                td({}, nato_minute(person.since)),
+                td(
+                    {},
+                    form(
+                        {"method": "post", "action": f"{address}/end"},
+                        hidden("person", str(person.id)),
+                        button(
+                            {
+                                "type": "submit",
+                                "aria-label": f"End access of {person.email}",
+                            },
+                            "End access",
+                        ),
+                    ),
+                ),
+            )
+        )
+    if rows:
+        listing = grid(("Email", "Since", ""), rows)
+    return [
+        h2({}, "Who signs in as it"),
+        listing,
+        form(
+            {"class": "order", "method": "post", "action": address},
+            div(
+                {"class": "fields"},
+                label(
+                    {"class": "field"},
+                    span({"class": "label"}, "Email"),
+                    input_(
+                        {
+                            "type": "email",
+                            "name": "email",
+                            "autocomplete": "off",
+                            "required": True,
+                        }
+                    ),
+                    span(
+                        {"class": "hint"},
+                        "We send nothing: tell them to sign in at /sign-in.",
+                    ),
+                ),
+            ),
+            p({}, button({"type": "submit"}, "Give access")),
+        ),
+    ]
+
+
 def _render(
     seen: MerchantSeen,
     settings: Settings,
@@ -341,6 +423,7 @@ def _render(
         _confirming(seen.counts),
         h2({}, "Names and approval"),
         _merchant_form(seen, typed),
+        _people(seen),
     )
 
 
@@ -353,6 +436,7 @@ async def _seen(conn: Connection, merchant_id: MerchantId) -> MerchantSeen | Non
         storefront=await storefront_of(conn, merchant_id),
         shops=tuple(await compared_shops(conn, merchant_id)),
         counts=await confirmation_counts(conn, merchant_id),
+        people=tuple(await people_of(conn, merchant_id)),
     )
 
 
@@ -484,3 +568,64 @@ async def post_merchant(
                 typed,
                 "Not saved: another storefront has that address, or had it once live.",
             )
+
+
+async def post_person(
+    request: Request,
+    settings: Settings,
+    open_connection: Connect,
+    now: datetime,
+    rng: random.Random,
+) -> Response:
+    merchant_id = parse_merchant_id(request.path_params["merchant_id"])
+    if merchant_id is None:
+        return Response(NO_SUCH_MERCHANT, status_code=404)
+    sent = await posted_form(request, PersonForm)
+    if isinstance(sent, Response):
+        return sent
+    email = parse_address(sent.email)
+    if email is None:
+        return await _refused(
+            settings,
+            open_connection,
+            merchant_id,
+            None,
+            "Not given: that is not one email address.",
+        )
+    async with (
+        await connect(settings.database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        if await find_merchant(conn, merchant_id) is None:
+            return Response(NO_SUCH_MERCHANT, status_code=404)
+        given = await give_access(conn, merchant_id, email, PERSON, now, rng)
+    match given:
+        case AccessGiven():
+            note = "access given"
+        case HasAccess():
+            note = "that person has access already"
+    return back_to(merchant_address(merchant_id), note)
+
+
+async def post_person_end(
+    request: Request, settings: Settings, open_connection: Connect, now: datetime
+) -> Response:
+    merchant_id = parse_merchant_id(request.path_params["merchant_id"])
+    if merchant_id is None:
+        return Response(NO_SUCH_MERCHANT, status_code=404)
+    sent = await posted_form(request, PersonEndForm)
+    if isinstance(sent, Response):
+        return sent
+    async with (
+        await connect(settings.database_url, open_connection=open_connection) as conn,
+        transaction(conn),
+    ):
+        if await find_merchant(conn, merchant_id) is None:
+            return Response(NO_SUCH_MERCHANT, status_code=404)
+        ended = await end_access(conn, merchant_id, sent.person, PERSON, now)
+    match ended:
+        case AccessEnded():
+            note = "access ended"
+        case HasNoAccess():
+            note = "that person has no access any more"
+    return back_to(merchant_address(merchant_id), note)

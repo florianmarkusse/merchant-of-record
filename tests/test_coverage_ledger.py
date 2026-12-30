@@ -14,6 +14,11 @@ EXCLUDE_MODULES = ("db/connect.py", "dev_vendors/*.py")
 
 FUZZED: Mapping[str, str] = types.MappingProxyType(
     {
+        "web/sign_in.py::post_email": "flow/test_sign_in_flow_fuzz.py",
+        "web/sign_in.py::post_code": "flow/test_sign_in_flow_fuzz.py",
+        "web/sign_in.py::post_sign_out": "flow/test_sign_in_flow_fuzz.py",
+        "web/staff_merchants.py::post_person": "flow/test_sign_in_flow_fuzz.py",
+        "web/staff_merchants.py::post_person_end": "flow/test_sign_in_flow_fuzz.py",
         "bank/fetch.py::start_reading": "flow/test_settlement_flow_fuzz.py",
         "bank/fetch.py::complete_fetch": "flow/test_settlement_flow_fuzz.py",
         "bank/fetch.py::_look_later": "flow/test_settlement_flow_fuzz.py",

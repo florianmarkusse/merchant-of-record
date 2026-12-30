@@ -13,6 +13,7 @@ import mor.web.main
 from mor.catalog.store import products_of
 from mor.config import Environment
 from mor.db.connect import Connection, connect
+from mor.emails import into_mailbox
 from mor.ids import CountryCode, MerchantId, ShopDomain, StorefrontSlug
 from mor.merchants.records import KybState, Merchant
 from mor.merchants.store import create_merchant, read_merchant, set_kyb_state
@@ -194,6 +195,7 @@ def test_in_prod_the_page_says_that_no_storefront_goes_live_yet(
             lambda: shops.rng,
             postgresql_kit.connection.connect,
             shops.wired.http,
+            into_mailbox([]),
         )
         token = await session_token(shops)
         async with httpx2.AsyncClient(

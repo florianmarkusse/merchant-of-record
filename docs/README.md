@@ -59,9 +59,9 @@ the Shopify and Haravan apps (`design-storefront.md`), being built by
 
 Slices of their own, placed when needed:
 
-- **Staff sign-in** (staff accounts, password plus a second factor,
-  sessions with a SameSite cookie, the person recorded as actor), before
-  the first prod deploy; until then staff pages are mounted outside prod
+- **Staff sign-in** (the merchants' sign-in for staff too, the person recorded as
+  actor; whether it needs an authenticator app, or staff pages stay off the public
+  internet, is decided then: `design-sign-in.md` §6), before the first prod deploy; until then staff pages are mounted outside prod
   only.
 - **Notify**: buyer emails and merchant webhooks together, with a fake
   mailbox, the email to a merchant whose shop gives a SKU twice
@@ -143,8 +143,9 @@ Slices of their own, placed when needed:
   disputes, merchant webhooks, payouts, Shopify.
 - `design-merchant-surfaces.md`: payment links, the rest of the API, buyer
   pages, the dashboard.
-- `design-in-shop.md` (to be built, 13a to 13g of the plan): selling inside the merchant's own shop, at its own
+- `design-in-shop.md` (to be built, 13a to 13h of the plan): selling inside the merchant's own shop, at its own
   address, with orders copied back.
+- `design-sign-in.md` (being built: the merchant's pages behind it are 13b of the plan): how a merchant signs in to us.
 - `design-storefront.md` (being built): the storefront we host for merchants on
   Shopify, Haravan and others, and the apps that feed it.
 - `shopify-listing.md` (a draft, put off until we publish): the app's listing at Shopify, the notes for its

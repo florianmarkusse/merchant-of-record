@@ -29,6 +29,7 @@ import mor.dev_vendors.app
 import mor.dev_vendors.connection
 from mor.config import Environment, load_settings
 from mor.dev_vendors.hang import hang_a_minute
+from mor.emails import PREVIEW_FILE, into_mailbox, over_smtp
 from mor.web.main import Fakes, make_app
 
 
@@ -69,6 +70,12 @@ def create_app() -> ASGIApp:
             outgoing,
         )
 
+    if settings.smtp is None:
+        PREVIEW_FILE.parent.mkdir(exist_ok=True)
+        send_email = into_mailbox([], PREVIEW_FILE)
+    else:
+        send_email = over_smtp(settings.smtp)
+
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncGenerator[None]:
         yield
@@ -82,6 +89,7 @@ def create_app() -> ASGIApp:
         _rng,
         postgresql_kit.connection.connect,
         vendors,
+        send_email,
         lifespan,
     )
 

@@ -11,6 +11,7 @@ import httpx2
 import postgresql_kit.connection
 
 from mor.config import Environment
+from mor.emails import into_mailbox
 from mor.web.main import make_app
 from tests.helpers import NO_HTTP, settings_at, wire
 
@@ -55,6 +56,7 @@ def test_prod_allows_no_fake_psp(database_url: str, rng: random.Random) -> None:
             lambda: rng,
             postgresql_kit.connection.connect,
             NO_HTTP,
+            into_mailbox([]),
         )
         async with httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=app), base_url="http://mor"

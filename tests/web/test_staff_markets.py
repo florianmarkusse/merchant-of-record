@@ -19,6 +19,7 @@ from mor.config import Environment
 from mor.db.connect import connect
 from mor.duties.lookups import create_vendor_account
 from mor.duties.port import DutyProvider
+from mor.emails import into_mailbox
 from mor.ids import ActorId, CarrierCode, DutyVendorName
 from mor.markets.source import parse
 from mor.markets.store import load_market
@@ -63,6 +64,7 @@ async def _get(
         lambda: rng,
         postgresql_kit.connection.connect,
         NO_HTTP,
+        into_mailbox([]),
     )
     transport = httpx2.ASGITransport(app=app)
     async with httpx2.AsyncClient(transport=transport) as client:

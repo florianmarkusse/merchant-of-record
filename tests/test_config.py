@@ -1,4 +1,5 @@
 import pytest
+from email_kit.smtp import SmtpSettings
 
 from mor.config import (
     DEFAULT_SELF_URL,
@@ -8,6 +9,15 @@ from mor.config import (
     load_settings,
 )
 from tests.helpers import KEYS
+
+
+MAIL = {
+    "SMTP_HOST": "mail.example",
+    "SMTP_PORT": "587",
+    "SMTP_USER": "mor",
+    "SMTP_PASSWORD": "synthetic",
+    "EMAIL_FROM": "Shop <no-reply@shops.example>",
+}
 
 
 def test_defaults_to_dev_and_the_local_dev_database() -> None:
@@ -29,6 +39,7 @@ def test_reads_environment_and_database_url() -> None:
             "SELF_URL": "http://127.0.0.1:9000/",
             "SECRET_KEYS": DEV_SECRET_KEYS,
             "STOREFRONT_ORIGIN": "https://{slug}.shops.example",
+            **MAIL,
         }
     )
     assert settings == Settings(
@@ -38,6 +49,13 @@ def test_reads_environment_and_database_url() -> None:
         fake_psp_origin="http://localhost:9000",
         storefront_origin="https://{slug}.shops.example",
         secret_keys=KEYS,
+        smtp=SmtpSettings(
+            host="mail.example",
+            port=587,
+            user="mor",
+            password="synthetic",
+            sender="Shop <no-reply@shops.example>",
+        ),
     )
 
 
@@ -79,3 +97,16 @@ def test_egress_ips_are_parsed_and_bad_ones_refused() -> None:
         load_settings({"EGRESS_IPS": "not-an-ip"})
     with pytest.raises(ValueError, match="EGRESS_IPS"):
         load_settings({"EGRESS_IPS": "203.0.113.10,"})
+
+
+@pytest.mark.parametrize("name", list(MAIL))
+def test_prod_names_its_mail_server_and_nowhere_else_has_one(name: str) -> None:
+    env = {
+        "SECRET_KEYS": DEV_SECRET_KEYS,
+        "STOREFRONT_ORIGIN": "https://{slug}.shops.example",
+        **MAIL,
+    }
+    assert load_settings({"ENVIRONMENT": "test", **env}).smtp is None
+    del env[name]
+    with pytest.raises(ValueError, match=name):
+        load_settings({"ENVIRONMENT": "prod", **env})
